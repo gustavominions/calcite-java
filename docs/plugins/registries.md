@@ -1,11 +1,11 @@
 ---
 title: Registries
-description: Adding blocks, items, entity types and other registry entries as a plugin loads, and how clients see them.
+description: Adding blocks, items, entity types, recipes and other registry entries as a plugin loads, and how clients see them.
 ---
 
 # Registries
 
-A plugin adds entries to the game's registries while it loads, before the world loads: blocks with their states, items, entity types and the rest. Registries are append-only. A custom entry's numeric ID comes after every vanilla entry in its registry, so no vanilla ID moves, and saves name entries by namespaced ID, so a world keeps its custom blocks and items when a plugin update numbers them differently. Once plugins have loaded, the registries are frozen.
+A plugin adds entries to the game's registries while it loads, before the world loads: blocks with their states, items, entity types and the rest. Registries are append-only. A custom entry's numeric ID comes after every vanilla entry in its registry, so no vanilla ID moves, and saves name entries by namespaced ID, so a world keeps its custom blocks and items when a plugin update numbers them differently. Once plugins have loaded, the registries are frozen, except that a [live reload](reloading.md) can add entries other than recipes where the operator set `plugin-reload-registry-policy=reconfigure`.
 
 ## Example
 
@@ -34,8 +34,8 @@ pub struct LampItem {
 | Attribute | Registers |
 | --- | --- |
 | `@block(id, template:)` | A block that behaves as `template` (default `minecraft:stone`). Each field is one of its properties: a `bool` has the values `false` and `true`, an integer the values of `@range(min, max)`, which fit in its type and don't count from an `i32` past 2,147,483,647, and a `String` those of `@values("a", "b")`, written in lowercase letters, digits and `_`. Each field's default is a literal, and the defaults are its default state. A block has at most 65,536 states. |
-| `@item(id, base:)` | An item whose definition keys are its fields at their defaults: `max_stack` (`i32`), `components` (a `String` of SNBT for a compound, such as `#"{'minecraft:rarity': 'rare'}"#`), `block` and `base` (`String`) and `creative` (`bool`). `base` can be the argument instead of a field. A field with another name or type, or a value the server refuses, such as a `max_stack` outside 1 to 99 or a `block` or `base` that isn't an ID, fails the build. |
-| `@entity(id)` | An entity type, in the same way, with `width`, `height` and `eye_height` (`f32`), `category` (`String`), `tracking_range` and `update_interval` (`i32`), `fire_immune` and `summonable` (`bool`), `data` (a `String` of SNBT for a list of slot compounds) and `callbacks` (`List<String>`). The server checks a `data` slot's `codec`, and that its `default` fits it, when it loads the plugin. |
+| `@item(id, base:)` | An item whose definition keys are its fields at their defaults: `max_stack` (`i32`), `components` (a `String` of SNBT for a compound, such as `#"{'minecraft:rarity': 'rare'}"#`), `block`, `base` and `crafting_remainder` (`String`), `creative`, `swings` and `breaks_blocks` (`bool`), `use_duration` (`i32`) and `callbacks` (a `List<String>` of literals). `base` can be the argument instead of a field. A field with another name or type, or a value the server refuses, such as a `max_stack` outside 1 to 99 or a `block` or `base` that isn't an ID, fails the build. |
+| `@entity(id)` | An entity type, in the same way, with `template` and `display` (`String`), `width`, `height` and `eye_height` (`f32`), `category` (`String`), `tracking_range` and `update_interval` (`i32`), `fire_immune`, `summonable`, `sync_velocity`, `no_gravity`, `no_physics`, `saved`, `solo_rider`, `attached`, `pickable` and `ignore_rider_moves` (`bool`), `pick_item` (`String`), `held` (a `String` of SNBT for a list of 3 numbers), `data` (a `String` of SNBT for a list of slot compounds) and `callbacks` (`List<String>`). The server checks a `data` slot's `codec`, and that its `default` fits it, when it loads the plugin. |
 
 Keys a field can't give, such as a block's `resistance` or its redstone signal in some states, go through `registry_register` and `block_states_register` in a part of their own. The same lamp, as blast resistant as stone and giving a redstone signal of 15 when lit:
 
@@ -66,7 +66,7 @@ fn nbt(snbt: str) -> List<u8> ! AbiError {
 }
 ```
 
-Registering needs the `registries` capability, which only the operator grants:
+Registering needs the `registries` capability, which the server grants when `plugin.toml` asks for it, unless the operator denies it. With `require-trusted-plugins=true`, the operator has to add the plugin to `trusted-plugins` or grant it ([capabilities](capabilities-and-budgets.md#capabilities)):
 
 ```toml
 # plugins/capabilities.toml
@@ -76,7 +76,7 @@ grant = ["registries"]
 
 ## Calls
 
-Both calls work only in the global instance while the plugin loads.
+These calls work only in the global instance while the plugin loads. `recipe_register` has a [section of its own](#recipes).
 
 | Call | Does | Fails with |
 | --- | --- | --- |
@@ -91,20 +91,39 @@ Both calls work only in the global instance while the plugin loads.
 
 | Registry | Definition keys |
 | --- | --- |
-| `REGISTRY_BLOCK` | `template`, the vanilla block whose behavior it has (default `minecraft:stone`); `shown`, the vanilla state vanilla clients are shown in its place, such as `minecraft:oak_slab[type=top]`; `hardness`, `resistance`, `sound`; `light` and `opacity`, 0 to 15; `collision` and `outline`, lists of boxes `[x0, y0, z0, x1, y1, z1]` in sixteenths of a block; `weak`, `strong` and `conductor`, its redstone signal; `replaceable`, `random_ticks`; `block_entity`; `item`; and its states. |
-| `REGISTRY_ITEM` | `max_stack`, 1 to 99 (default 64); `components`, the data components every stack has unless it says otherwise; `block`, the block it places; `base`, the vanilla item vanilla clients are shown in its place; `creative`, whether a creative player can make it (default true). |
-| `REGISTRY_DATA_COMPONENT_TYPE` | `codec`, `persistent`, `synced`. |
+| `REGISTRY_BLOCK` | `template`, the vanilla block whose behavior it has (default `minecraft:stone`); `shown`, the vanilla state vanilla clients are shown in its place, such as `minecraft:oak_slab[type=top]`; `hardness`, `resistance`, `sound`; `light` and `opacity`, 0 to 15; `collision` and `outline`, lists of boxes `[x0, y0, z0, x1, y1, z1]` in sixteenths of a block; `support`, boxes too, the shape that what stands on it or hangs from it goes by (default its collision's); `ignite` and `burn`, 0 to 255, how likely fire beside it catches it and burns it away (default its template's); `weak`, `strong` and `conductor`, its redstone signal; `analog`, whether a comparator reads it (default its template's); `loot_table`, what it drops (default the one of its own ID, `<namespace>:blocks/<path>`, where the plugin's or a world's data pack has it, and else its template's; `minecraft:empty` for nothing), and `tool`, whether it drops only for the right tool; `push`, what a piston does to it: `push_pull`, `push`, `popped`, `immoveable` or `ignore_entity`; `bounce`, how much of a fall it gives back, 0 to 1; `replaceable`, `random_ticks`; `solid`, whether it blocks motion, so that rain stops on it and mobs count it as the top of a column (default whether it has a `collision`); `suffocates`, whether someone with their head in it chokes, `burns`, whether lava sets it alight, and `map_color`, the number of its color on maps (each default its template's); `skylight`, whether the sky's light falls through it whole, `occludes`, `shape_occludes` and `occlusion`, the faces it covers as bits in the order of the directions, which are how it hides light and its neighbours (default its template's); `fluid`, the fluid in it, and `fluid_level`, 0 for a source, 1 to 7 less and less and 8 for falling; `air`; `fall_damage`, the share of a fall onto it that's left to hurt, 0 to 1; `landing_particles`, whether what lands on it throws up its dust (default true); `friction`, how slippery it is; `passes_power`, whether it passes on the power around it where it's a `conductor` (default true); `wire`, the sides redstone wire connects to it from, 1 shifted by the direction from the wire to it (0 down, 1 up, 2 north, 3 south, 4 west, 5 east) and 64 for wire one block higher or lower; `pathfindable`, whether mobs path through it; `picked`, the item it's picked as; `absorbs`, the types of thrown items, such as `minecraft:egg`, that are gone as they hit it with nothing else coming of them; `no_flow`, the axis, `x` or `z`, a fluid over it doesn't flow along, or three steps from -1 to 1 to the block whose `no_flow` it takes; `plain_rail`, whether it's a rail that does only what every rail does, whatever its template does more; `door`, whether it's a `wooden` door, an `iron` one or a `trapdoor` to mobs, wind charges and ladders, which go by its `open`, `half`, `facing` and `powered` and have its plugin open it, its `open` callback; `collision_for`, a compound of its collision for a `player`, an `item` and a `minecart` where it's another for them; `scaffold`, whether its collision is only for what's above it and isn't going down, as scaffolding's, where sneaking climbs down; `counts_as`, the key in its block entity's saved data of the block state (`{id, properties}`) it counts as in its place for how slippery, hard, loud and blast resistant it is, what digs it, how it breaks a fall, what bosses break and whether it powers an enchanting table; `turned`, `left_right` and `front_back`, [what its states become](#blocks-that-turn) as a structure turns or mirrors them; `own_shape`, whether the plugin gives single ones boxes of their own with `live_block_boxes` (default false), which are only their outline where `collision` is empty; `weathers`, the block it weathers into at random, as copper does, `age`, how weathered it is, 0 to 3, and `waxed`, the block a honeycomb makes of it; `block_entity`, and `has_block_entity`, false for states without it; `container`, whether hoppers, droppers and crafters put stacks into it and take them out, as its plugin's live instance answers `container_read`; `item`, the item it is, which a player who picks it gets and which doubles a slab of it (default the first custom item whose `block` it is; without one it has none); and its states. |
+| `REGISTRY_ITEM` | `max_stack`, 1 to 99 (default 64); `components`, the data components every stack has unless it says otherwise; `block`, the block it places where its plugin doesn't take the use itself, by the rules of that block's `template`: a slab doubles, stairs turn, a wall connects and a door gets its upper half; `base`, the vanilla item vanilla clients are shown in its place; `creative`, whether a creative player can make it (default true); `use_duration`, how many ticks a use of it lasts, at least 1 (default what its components say); `crafting_remainder`, the item one of it leaves behind in crafting, brewing or as fuel; `swings`, false where a player's arm that holds it stays still; `breaks_blocks`, false where a player breaks no block with it in the main hand; `callbacks`, a list of `use_tick`, `finish`, `release`, `stacked_on`, `stacked_on_me` and `dispense`. |
+| `REGISTRY_DATA_COMPONENT_TYPE` | `codec`, `persistent`, `synced`; `predicate`, an item predicate that comes with it, for commands and packs: `id`, its name in `minecraft:data_component_predicate_type`, `field`, the field of the codec's record it compares with the value it's given, and `default`, that field's value for a stack without the component. |
 | `REGISTRY_BLOCK_ENTITY_TYPE` | `blocks`, the blocks it can be at; `ticks`; `sync`, whether changes are sent to the chunk's players. |
-| `REGISTRY_ENTITY_TYPE` | `template`, the vanilla type shown to clients without the custom type; `width` and `height`, each finite and 0 or more (0 by 0 as vanilla's `marker` is), and `eye_height`; `category`; `tracking_range` in chunks and `update_interval` in ticks; `fire_immune`, `summonable`; `data`, its own synced data slots. |
-| `REGISTRY_FLUID` | `block`, `bucket`, `tick_rate`, `spread` (1 to 8), `source_conversion`. |
+| `REGISTRY_ENTITY_TYPE` | `template`, the vanilla type shown to clients without the custom type; `width` and `height`, each finite and 0 or more (0 by 0 as vanilla's `marker` is), and `eye_height`; `category`; `tracking_range` in chunks and `update_interval` in ticks; `fire_immune`, `summonable`; `sync_velocity`, whether its motion is sent as it changes (default true); `no_gravity`; `no_physics`, whether it goes through blocks as its plugin moves it; `held`, `[x, y, z]`, where what it rides holds it, from its feet; `saved`, whether it's saved with its chunk, what rides it too (default true); `solo_rider`, whether a player who's alone on it takes it along as they leave, as from a horse, rather than leaving it in its chunk (default true); `attached`, whether it hangs on a block as a painting does: a piston, a shulker or anything else that moves or pushes it calls its `hurt` with `minecraft:generic_kill` instead of moving it, and an explosion that leaves blocks alone or comes from something in water doesn't reach it (default false); `pickable`, whether arrows and other projectiles, fishing hooks and spears hit it, by its box, and call its `hurt` where they do damage (default false); `ignore_rider_moves`, whether nothing comes of what the client of a player riding it says of where it is, for a vehicle that every client moves by itself while the plugin says where it is: without it, one more than a block off is logged and sent back. With it, a place other than the server's only counts as the player doing something, for the idle timeout (default false); `pick_item`, the item a player gets who picks it with the middle mouse button; `data`, its own synced data slots. |
+| `REGISTRY_FLUID` | `block`, its fluid block, whose `level` property says how much of it there is, 0 for a source, 1 to 7 less and less and 8 for falling (without one it doesn't flow); `bucket`, its bucket item, which players and dispensers empty and fill; `tick_rate`, the ticks between its steps (default 5); `spread`, how far it flows on flat ground, 1 to 8 (default 4; of the distances from 4 to 6 vanilla's rules have none, so they come to 3; water's is 7); `slope_distance`, how far it looks for a way down, 1 to 8 (default 4); `source_conversion`, whether two sources make a third (default true); `turns_lava`, two block states, such as `minecraft:oak_log[axis=x]`, that a source of lava and flowing lava beside it turn to; `physics`, how what's in it moves: `none`, as in air (default), `water`, so it swims, floats and drowns as in water, or `lava`, so it's slowed as in shallow lava and doesn't burn, and items sink; and `fall_distance`, the share of a fall that's left after each move in it, 0 to 1 (default 0 for `water`, 0.5 for `lava`, 1 for `none`). Another fluid flows into its place only where its block is in the block tag `minecraft:washed_away_by_fluids`, as water and lava are, which the plugin's data pack adds. There's room for 29 fluids, all plugins' together. |
 | `REGISTRY_MENU` | `slots`, `screen`. |
 | `REGISTRY_PARTICLE_TYPE` | `always_show`, `codec`. |
 | `REGISTRY_SOUND_EVENT` | `range`, the fixed distance it's heard at. |
 | `REGISTRY_RECIPE_SERIALIZER` | `codec`. |
 | `REGISTRY_COMMAND_ARGUMENT_TYPE` | `codec`; `fallback`, a vanilla argument type (default `brigadier:string`). |
 | `REGISTRY_MOB_EFFECT` | `category`, `beneficial`, `harmful` or `neutral`; `color`, `0xRRGGBB`; `instant`. |
+| `REGISTRY_MAP_DECORATION_TYPE` | `asset_id`, its sprite in the client's `map_decorations` atlas (default its own ID); `show_on_item_frame`, whether it's drawn on a map in a frame (default false); `track_count`, whether it counts toward the 256 decorations over which a map takes no more banners (default false). Marks of it are put on maps with [`live_map_mark`](live-instance.md#marks-on-maps). A client without it isn't sent them. |
 
 Keys an entry doesn't have take their defaults, and keys the host doesn't know are kept. Blocks and entity types also take `callbacks`, the methods their plugin handles for them, below. Every other registry, such as biomes, enchantments and damage types, keeps the definition as given, which is the entry's data pack contents; the host doesn't check it.
+
+### Blocks that turn
+
+A structure that's placed turned or mirrored, by `/place`, a structure block, a jigsaw or world generation, and `blocks_transform` turn and mirror the states of vanilla's blocks. A plugin's block stays as it is unless its definition says which of its states each one becomes:
+
+| Key | After |
+| --- | --- |
+| `turned` | A quarter turn clockwise. A half turn is two of them, and a quarter turn counterclockwise three. |
+| `left_right` | Mirrored left to right: north and south change places. |
+| `front_back` | Mirrored front to back: east and west change places. |
+
+Each is an int array with one number for each of the block's states, in the order `block_states_register` gives them, 0 for the first. A block that faces `north`, `east`, `south` or `west`, in that order:
+
+```
+{properties: {facing: ["north", "east", "south", "west"]}, turned: [I; 1, 2, 3, 0], left_right: [I; 2, 1, 0, 3], front_back: [I; 0, 3, 2, 1]}
+```
+
+A list of another length, or with a number that isn't one of the block's states, is refused with `bad_argument`: by `registry_register` where the definition has the `properties`, and else by `block_states_register`. A block that's never given states doesn't turn.
 
 ## Callbacks
 
@@ -116,16 +135,36 @@ The host calls the plugin that registered a custom block or entity type for each
 | Block `tick` | After the template's, as a tick scheduled for it comes. | A delay, or nothing. |
 | Block `random_tick` | After the template's, as it ticks randomly. Its states tick randomly unless a state says otherwise. | A delay, or nothing. |
 | Block `place` | After the template's, as it's placed. | A delay, or nothing. |
-| Block `use` | Before the template's, as a player uses it. | 1 when the plugin handled it, so the template's use doesn't run, or nothing. |
+| Block `use` | Before the template's, as a player uses it. | 1 when the plugin handled it, so the template's use doesn't run, or nothing. After nothing, the click still ends there if the call changed what the hand holds. |
 | Block `break` | After the template's, as a player breaks it outside creative mode with something that harvests it, where vanilla's `playerDestroy` runs. | Nothing. |
+| Block `remove` | As another block takes its place. | Nothing. |
+| Block `shape` | After the template's, as a block next to it changes shape. | Nothing. |
+| Block `inside` | As an entity's box is in the block's space, once a tick. | Nothing. |
+| Block `land` | For each move an entity makes while it stands on it. | Nothing. |
+| Block `step_on` | Each tick an entity is on the ground on it. | Nothing. |
+| Block `fall_on` | As an entity lands on it from a fall, before the fall hurts it or, for a minecart, its riders. | 1 so it doesn't hurt, or nothing, which leaves it to the block's `fall_damage` or what it `counts_as`. It changes nothing for a falling block, or for a TNT minecart that blows up. |
+| Block `projectile` | As a projectile hits it. | Nothing. |
+| Block `minecart` | As a minecart goes along it, where it's a rail. | Nothing. |
+| Block `neighbor_changed_entity` | As what a comparator reads of the block beside it changes, such as a container's stacks. | Nothing. |
+| Block `before_break` | Before a player breaks it, in creative mode too. The block and its block entity are still there. | 1 to have the block stay, or nothing. |
+| Block `pick` | As a player picks it, in place of its `picked` item. | The stack it's picked as, with its length before it as a little-endian `u32`, or nothing for none. |
+| Block `drops` | In place of its loot table, before it drops. As a player breaks it, the block and its block entity are still there. | The stacks to drop, each with its length before it as a little-endian `u32`. |
+| Item `use_tick` | Each tick a player goes on using it. | Nothing. |
+| Item `finish` | As its use has lasted all its ticks. | 1 when the plugin did what it does, or nothing to use up what the call left in the hand, if it's still the same item, as its `minecraft:consumable` says. |
+| Item `release` | As the player lets go of it before then. | 1 where that did something, or nothing. |
+| Item `stacked_on` | As a player clicks a slot with it on the cursor. Creative players' clicks in their own inventory happen on the client. | What the slot and then the cursor hold instead, each stack with its length before it as a little-endian `u32`, or nothing for the click's own effect. |
+| Item `stacked_on_me` | As a player clicks a slot it's in, and the cursor's stack didn't take the click. | As `stacked_on`. |
 | Entity `tick` | After its own tick, as its turn ends. | Nothing. |
+| Entity `physics` | After `tick`, with where the entity is and how it's moving. | A `Vec3`, the motion to move it by, each axis finite and at most 10 blocks. The server stops it at blocks. Returning nothing keeps it still. |
 | Entity `interact` | Before the default, as a player uses it. | 1 when the plugin handled it, so the default doesn't run, or nothing. |
-
-`physics`: Runs after `tick`; answer with a `Vec3` for collision-aware movement or nothing to stay still. `collide`: Reports overlaps only, without pushes. `hurt`: Runs after the combat chain; 1 accepts the hit, and 0 or no answer ignores it.
+| Entity `collide` | As another entity overlaps it. Neither is pushed. | Nothing. |
+| Entity `hurt` | As it's hit, after any combat provider, with the damage type, the attacker and the amount. | 1 to take the hit. 0 or nothing ignores it, so a type without this callback can't be hurt. |
 
 A delay is a little-endian `u32` of 1 to 72000 ticks after which the block ticks again, if it's still the same state then. Any other answer fails the call, and a call that fails changes nothing.
 
-The calls run on the tick thread, in the block's or entity's region, on the tick budget, and can read their region's blocks with `block_get`, `blocks_read` and `world_top_y`. `use`, `break` and `interact` run as the player acts. A block's other callbacks are queued in its level and called as the step that brought them about ends, such as a scheduled tick or a player's packet, in the order they came, and the calls those bring about are queued behind them. A chain more than 512 calls long stops there, and the server logs what it skipped.
+The calls run on the tick thread, in the block's or entity's region, on the tick budget, and can read their region's blocks with `block_get`, `blocks_read` and `world_top_y`, set them with `block_set` and `blocks_write`, and use the [entity calls](entities.md#calls) on what's there. What they set is queued behind the calls already waiting. `use`, `before_break`, `break`, `interact`, and `fall_on` and `drops` where a player falls and digs run as the player acts. What an entity does to a block in its tick, `inside`, `land`, `step_on`, `fall_on` and `minecart`, is called after the entities of its world have ticked, in the order they ticked. A block's other callbacks are queued in its level and called as the step that brought them about ends, such as a scheduled tick or a player's packet, in the order they came, and the calls those bring about are queued behind them. A chain more than 512 calls long stops there, and the server logs what it skipped.
+
+In a plugin with the `live` capability these calls go to its [live instance](live-instance.md#what-a-change-sets-off), can use the `live_*` functions and aren't on the tick budget.
 
 With the SDK, `@block` and `@entity` take an `on_` argument for each callback, naming the function it calls, and add the callback to `callbacks`:
 
@@ -158,7 +197,36 @@ fn lamp_tick(ctx: RegionCtx, call: BlockTickCall) -> u32 ! AbiError {
 }
 ```
 
-A block's `on_neighbor`, `on_tick`, `on_random_tick` and `on_place` functions return a delay, 0 for none; `on_use` and an entity's `on_interact` return whether they handled the use; `on_break` and an entity's `on_tick` return nothing.
+A block's `on_neighbor`, `on_tick`, `on_random_tick` and `on_place` functions return a delay, 0 for none; `on_use` and an entity's `on_interact` return whether they handled the use; `on_break` and an entity's `on_tick` and `on_collide` return nothing. An entity's `on_physics` returns a `Vec3?`, and its `on_hurt` whether it takes the hit.
+
+A wisp that floats up 0.02 blocks a tick and shrugs off everything but magic:
+
+```calx
+import calcite.{EntityHurtCall, EntityPhysicsCall, RegionCtx, RegistryEntry, Vec3}
+import calcite.attrs.{entity, plugin}
+
+@plugin(id: "wisps", name: "Wisps", version: "0.1.0")
+pub struct Wisps {
+    wisp: Wisp
+}
+
+@entity("wisps:wisp", on_physics: "wisp_move", on_hurt: "wisp_hurt")
+pub struct Wisp {
+    pub template: String = "minecraft:interaction"
+    pub width: f32 = 1.0f32
+    pub height: f32 = 1.0f32
+    pub eye_height: f32 = 0.85f32
+    pub summonable: bool = true
+}
+
+fn wisp_move(_ctx: RegionCtx, call: EntityPhysicsCall) -> Vec3? ! AbiError {
+    return some(Vec3 { x: call.vx, y: 0.02, z: call.vz })
+}
+
+fn wisp_hurt(ctx: RegionCtx, call: EntityHurtCall) -> bool ! AbiError {
+    return (try ctx.id_name(RegistryEntry { raw: call.damage_type })) == "minecraft:magic"
+}
+```
 
 A custom block names its block entity type in `block_entity`. With `ticks: 1b` on that type, its registering plugin receives a callback each tick the block entity is eligible to tick, in block entity order. The target is the block entity type's entry handle; the input is `BLOCK_CALLBACK_TICK` followed by `BlockTickCall`, and the answer must be empty. Use `block_entity_nbt_read` and `block_entity_nbt_merge` for its saved data. With `sync: 1b` (the default), changed data and initial chunk data are sent to clients that have a remap or a vanilla view of the type.
 
@@ -186,8 +254,87 @@ An item's `base` is a vanilla item other than air, and every client is sent a st
 
 The server refuses an item with no `base` unless the plugin has the `modded_clients` capability, since only a client with a mod that adds the item can show it.
 
+An item whose `components` make it `enchantable` takes the enchantments its `base` takes: in the enchanting table and the anvil, with `/enchant` and from loot. With `base: "minecraft:mace"` and `enchantable: {value: 15}` it takes `minecraft:density` but not `minecraft:sharpness`. A data pack that changes what the base takes changes it for the item too. An item without `enchantable`, such as a menu's button that looks like a sword, takes nothing by its base. An enchantment whose `supported_items` names an item, or a tag it's in, goes on it whatever its base. Only a `minecraft:mace` makes the mace's smash attack, so Density, which adds to it, does nothing on an item that's only shown as one. Sweeping Edge works only on an item in the item tag `minecraft:swords`, as only those sweep.
+
+An item with a `max_damage` and a `max_stack` of 1 starts with a `damage` of 0, as in vanilla, unless its `components` give another. So it can wear and break, two of it join in an anvil, a grindstone or a crafting grid, and Unbreaking and Mending work on it. What wears it is in its own `components`, not its base's: with `weapon`, each hit does. Give it `unbreakable: {}` if it should never wear.
+
+A dispenser drops a plugin's item, whatever it does with the item's `base`, unless its `components` give a `dispense_behavior`.
+
 `custom_data` is the client's to write in creative mode, as it is in vanilla, so a creative player can make a stack of any custom item by giving a stack of its base the marker. The server makes it the custom item, without the plugin's own components, which the client is never sent. An item with `creative` set to false (default true) can't be made that way. The server ignores a creative slot it would fill, and in creative a stack that is or holds one can't be moved or taken away: the client is sent the slot again.
 
 `"calcite:item"` in `custom_data` is the server's: `registry_register` refuses an item definition whose components set it, and `item_make` refuses components that set it.
+
+## Recipes
+
+`recipe_register(name, definition)` adds a recipe while the plugin loads. `definition` is JSON text in the form a data pack recipe has, with a full `type`. It needs `registries`.
+
+```calx
+import calcite.{AbiError, GlobalCtx}
+import calcite.attrs.{plugin}
+import calcite.kit.{Part}
+
+@plugin(id: "forge", name: "Forge", version: "0.1.0")
+pub struct Forge {
+    recipes: Recipes
+}
+
+pub struct Recipes {}
+
+impl Part for Recipes {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        // Eight sticks around a coal block make 16 torches. Only players can craft it.
+        try ctx.recipe_register(String("torches"), String(#"
+            {
+              "type": "minecraft:crafting_shaped",
+              "pattern": ["///", "/C/", "///"],
+              "key": { "/": "minecraft:stick", "C": "minecraft:coal_block" },
+              "result": { "id": "minecraft:torch", "count": 16 },
+              "player_only": true
+            }
+        "#))
+        try ctx.recipe_register(String("glass_pane"), String(#"
+            {
+              "type": "minecraft:stonecutting",
+              "ingredient": "minecraft:glass",
+              "result": { "id": "minecraft:glass_pane", "count": 2 }
+            }
+        "#))
+    }
+}
+```
+
+| Type | Notes |
+| --- | --- |
+| `crafting_shaped`, `crafting_shapeless` | An ingredient can be `{"item": ..., "components": {...}}`, which must match each listed component in full. Such recipes aren't in the recipe book. |
+| `crafting_transmute` | Copies the `input` item's components to one `result`. `material_count` is 1 to 8. |
+| `smelting`, `blasting`, `smoking`, `campfire_cooking` | One `ingredient` and a `cookingtime` of 1 to 32767 ticks. |
+| `brewing` | `input`, `reagent` and one `output` for each bottle. [`"brew"`](events.md#world) has an example. |
+| `stonecutting` | One `ingredient`. |
+| `smithing_transform` | `base`, and an optional `template` and `addition`. |
+| `smithing_trim` | A `pattern` instead of a `result`. It's skipped if the server doesn't have the pattern. |
+
+Each type starts with `minecraft:`. In the crafting types, `"player_only": true` leaves the recipe to players: crafters skip it. To make a recipe depend on who crafts it, check in [`"craft_item"`](events.md#blocks-items-and-inventories). Ingredients outside the crafting grid are vanilla items. A result can be one of the plugin's own items if it's registered already and has a `base`.
+
+A data pack recipe with the same name wins. A changed or new recipe needs a server restart: a live reload is refused.
+
+It fails with `bad_argument` for a definition that doesn't read or is over 8192 bytes, or a name over 256 bytes or in another namespace, `conflict` for a name already used, `budget_exceeded` past 256 recipes for the plugin or 1024 for all plugins, and `wrong_phase` after load.
+
+## In a data pack
+
+The files in a plugin's `data/`, and in any other data pack, can name the plugin's blocks, items, components, fluids and entity types by their IDs, in recipes, tags, loot tables, advancements, enchantments and block transformers.
+
+A plugin's data pack loads after the world's packs, so its files win over theirs. To let a world's packs change or remove what the plugin ships, as with a Fabric mod, put a `pack.mcmeta` beside its `data/`, in `plugins/<id>/` or at the top of the `.calcite` bundle, with `"calcite": {"below_world": true}` next to `pack`. The pack then loads right after vanilla's.
+
+A recipe's `type` can be a `recipe_serializer` a plugin registered. The server checks only that the file is an object with a type it knows. No recipe book shows the recipe, but advancements and recipe tags can name it. The plugin reads the file itself with `live_resource`, from its [live instance](live-instance.md#data-packs).
+
+The server never makes such a recipe in a furnace or stonecutter. It makes it in a crafting table, a player's own grid and a crafter where the serializer's definition has `crafting: 1b`, as with Java's `CustomRecipe`. The plugin's live instance then says what a grid makes, in the live call `craft`:
+
+- The input is the grid's width and height as little-endian `u32`s, without the empty rows and columns around what's in it, then the recipe's ID, then each slot's stack row by row, all with a count of 1. The ID and each stack have their length before them as a little-endian `u32`.
+- The answer is the stack the grid makes, or nothing if it doesn't match. Then the recipes after it get their turn.
+- Each slot keeps its item's `crafting_remainder`.
+
+The server keeps each answer and asks again only for another grid, after `/reload`, or once the live instance has started anew, so an answer can depend only on the input. The calls come with no player, and a plugin that fails makes nothing. `live_craft` passes over these recipes for grids the server hasn't asked about yet.
+
+Blocks and entities that keep state in memory and act every tick are in [Live instances](live-instance.md).
 
 Reference: [registry](api/registry.md).

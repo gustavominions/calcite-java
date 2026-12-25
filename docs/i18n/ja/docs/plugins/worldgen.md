@@ -32,19 +32,19 @@ pub fn terrain(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiEr
 }
 ```
 
-取得の仕組みは[プロバイダー](providers.md)と同じです。`providers` 権限、`replace: true`、そして `minecraft:overworld` などのディメンション ID か、すべてのディメンションを表す `*` を対象として指定する必要があります。各ディメンションでは優先度が最も高いものが優先され、サーバー管理者は `plugins/overrides.toml` で指定できます。
+取得の仕組みは[プロバイダー](providers.md)と同じです。`providers` 権限が必要で、`minecraft:overworld` などのディメンション ID か、すべてのディメンションを表す `*` を対象として指定する必要があります。ステージをラップする場合を除き、`replace: true` も必要です。各ディメンションでは優先度が最も高いものが優先され、サーバー管理者は `plugins/overrides.toml` で指定できます。`stages:` がなければ、取得の対象はブロックステートを埋める `terrain` ステージだけで、ラップはできません。
+
+`stages:` は、取得の対象をマスクで選びます：各 [`WorldgenStage`](../../../../../docs/plugins/api/types.md#worldgenstage) は `1 << stage`、スポーン位置は 128、構造物の検索は 256 です。`stages: 36` は `terrain` と `features` を対象にします。チャンクのステージをラップするには、`replace: true` を省きます。`stages:` を指定すると、`@override` は `provider_claim` の代わりに `worldgen_claim` で登録します。`worldgen_claim` は、空のマスク、不明なビット、`*` でも名前空間付き ID でもない対象では `bad_argument`、プラグインがその対象のステージのいずれかをすでに取得していれば `conflict`、読み込み後は `wrong_phase` で失敗します。
 
 ## 実行される条件 {#when-it-runs}
 
-ネイティブプロバイダーは SDK のワーカーテーブルを使ってソースからビルドし、`trusted-plugins` ではなく `trusted-source-plugins` に登録します。Wasmtime と地形生成が有効なら WASM プロバイダーも実行できます。記録には確定した地形が保存され、リプレイはプロバイダーを呼び出さずにその結果を読み込みます。
+ネイティブプロバイダーは、`compile-source-plugins=true` を設定し、ID を `trusted-plugins` ではなく `trusted-source-plugins` に登録して、サーバーがソースからビルドする必要があります。ビルド済みのネイティブライブラリでは地形を生成できません。WASM プロバイダーには、どちらの設定も必要ありません。記録には確定した地形が保存され、リプレイはプロバイダーを呼び出さずにその結果を読み込みます。
 
 この機能がないと `provider_claim` は `unsupported` で失敗し、プラグインは読み込まれません。`@override` は機能の有無にかかわらずプラグインの読み込み中に取得を行うため、省略可能にしたいプロバイダーには独自の登録が必要です。1 つの方法は、プロバイダーを別のプラグインに分けることです。プラグインを 1 つのままにするなら、`Part` を自分で実装し、その `part_target` から `has_feature(FEATURE_WORLDGEN)` が真のときだけ生成されたプロバイダーの `part_target` を呼び出し、`part_call` をそれに転送します。
 
-従来のディメンション宣言が置き換えるのは、ブロックステートを埋めるバニラの `terrain` ステージだけです。
-
 `initial_mobs` のラッパーは、バニラのスポーンを維持または抑止し、`worldgen_add_entity` でエンティティを追加できますが、バニラのモブを調べたり書き換えたりすることはできません。バニラのスポーンは引き続き照明計算の後に行われ、プロバイダーのエンティティには通常の ID とシードが使われます。リプレイは記録されたスポーンの判断とエンティティを使います。
 
-明示的な登録関数 `worldgen_claim` にはステージのビットマスクを渡します。このマスクでは、サーフェスルールとカービングは単一の `surface_and_carvers` ステージです。バニラは両方の処理を織り交ぜるため、個別に宣言することはできません。バニラに処理を渡すだけのラッパーは、バニラと完全に同じチャンクを生成する必要があります。
+ステージのマスクでは、サーフェスルールとカービングは単一の `surface_and_carvers` ステージです。バニラは両方の処理を織り交ぜるため、個別に取得することはできません。バニラに処理を渡すだけのラッパーは、バニラと完全に同じチャンクを生成する必要があります。
 
 現在、スポーン位置の選択と構造物の検索は置き換えのみ対応しています。ラップ用のマスクにいずれかを含めると `bad_argument` が返ります。
 
@@ -52,14 +52,53 @@ pub fn terrain(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiEr
 
 呼び出しは複数のワーカースレッドで同時に実行されるため、プロバイダーは呼び出し間で状態を保持してはいけません。チャンクに必要なものはすべて、ステージ、シード、チャンク自身のセクションから得られます。失敗またはフォールトした呼び出しはプラグインのフォールト上限に数えられ、プラグインが無効になると、以降のチャンクは次の取得またはバニラが生成します。
 
+サーバーを起動せずにジェネレーターの地形を描画する方法と、毎回同じチャンクを作るか確認する方法は、[ワールドとジェネレーターの地図](../guide/maps.md)にあります。
+
+## ワーカーキャッシュ {#worker-cache}
+
+ロード時に `provider_claim_ops(claim, 9)` で `init` (3) を、マスク `25` で `init` と `shutdown` (4) を有効にします。チャンクの取得にだけ適用され、スポーン位置と構造物の検索は変わりません。`init` は生のシード、最小 Y、高さ、ワールド ID を受け取ります。`invocation_output` で最大 64 KiB を返します。ステージは `invocation_input` の操作 ID の後ろからバイト列を読みます。ホストは取得とワーカーコピーごとに不変のキャッシュを保持します。
+
+同じ入力から同じバイト列を生成してください。ネイティブのグローバル変数や WASM メモリに状態を保持しないでください。フックにはチャンク、ステージの乱数源、サーバーの時計はありません。アイドル後にはキャッシュが再構築されることがあります。正常にコピーを破棄するとき、`shutdown` はそのバイト列を受け取ります。リプレイは記録済みの地形を読み、フックを実行しません。
+
+## 地物タイプ {#feature-types}
+
+`"feature"` プロバイダーは、プラグイン独自の地物タイプ（バニラの `Feature`）です。クレームのターゲットはタイプの ID です。プラグインやワールドのデータパックの `worldgen/feature` ファイルでその `type` を指定でき、プラグインが必要とするほかの内容も入れられます。配置済み地物、バイオーム、`/place feature` は、ほかのタイプと同じように使います。
+
+```calx
+@override("feature", target: "slab:pillar", replace: true)
+pub fn pillar(ctx: WorldgenCtx, _op: u32, input: List<u8>) -> List<u8> ! AbiError {
+    let (x, y, z) = (i32_le(input, 4), i32_le(input, 8), i32_le(input, 12))
+    var rows = List<u8>()
+    for up in 0..1 + try ctx.worldgen_random_next(2) {
+        put_i32_le(mut rows, x)
+        put_i32_le(mut rows, y + up)
+        put_i32_le(mut rows, z)
+        put_u32_le(mut rows, STONE)
+    }
+    try ctx.worldgen_blocks_write(rows)
+    return [1]
+}
+```
+
+`providers` 権限と `replace: true` が必要です。`provider_claim` は、`*` やラップには `bad_argument`、バニラのタイプには `unsupported`、同じタイプへの 2 つ目のクレームには `conflict` で失敗します。2 つのプラグインがクレームしたタイプは、優先度が最も高いものに渡ります。
+
+入力は、操作 ID、原点の X、Y、Z、ワールドの最も低い Y とその高さ（どれも 4 バイトのリトルエンディアンの数値）、続いて JSON 形式の地物のファイルです。1 バイトで応答し、地物が何かを置いたときは 1 にします。置かなかったときは、`/place feature` が失敗を伝えます。
+
+使える呼び出しは `worldgen_random_next`、`worldgen_height`、`worldgen_blocks_read`、`worldgen_blocks_write` です。これらはこの呼び出しの中でだけ使えます。チャンクのステージでは `wrong_phase` で失敗し、チャンクのステージの呼び出しもここでは同じです。乱数はバニラがその地物に渡すものなので、後に置かれるものは、いくつ引いたかで変わります。同じ入力には同じだけ引いてください。複数のチャンクがそれぞれのスレッドで同時に地物を置くので、呼び出しの間で状態を保持しないでください。
+
+`trusted-plugins` にあるビルド済みのネイティブライブラリは、地形は生成できませんが、地物タイプは追加できます。機能 `feature_types` はありますが、`worldgen` はありません。サーバーは複数のスレッドから同時に呼び出すので、コードはそれに対応している必要があります。プラグインが無効になると、同じタイプを持つ次のプラグインが地物を置き、それもなければ何も置かれません。
+
+記録のリプレイでは、プラグインがもう一度呼び出されます。
+
 ## 呼び出し {#calls}
 
-これらを持つのは `WorldgenCtx` だけです。ほかのスコープから ABI 経由で呼び出すと `wrong_scope` で失敗します。チャンクステージではないワールド生成の呼び出し（ホストが今後行う `spawn_position` 操作やチャンク保存の操作など）では、チャンクステージ用の呼び出しは `wrong_phase` で失敗します。
+これらを持つのは `WorldgenCtx` だけです。ほかのスコープから ABI 経由で呼び出すと `wrong_scope` で失敗します。チャンクステージではないワールド生成の呼び出し（`spawn_position` 操作など）では、チャンクステージ用の呼び出しは `wrong_phase` で失敗します。
 
-| 呼び出し | 戻り値 | 失敗するステータス |
+| 呼び出し | 戻り値 | 規則とエラー |
 | --- | --- | --- |
 | `worldgen_stage()` | `StageInfo`：ワールドのハンドル、ディメンションタイプ、`chunk_x`、`chunk_z`、ワールドの `min_y` と `height`、`stage`。 | |
 | `worldgen_seed()` | ワールドのシード、プラグインの ID、チャンク、ステージから作られる `u64` のシード。チャンクを生成するたびに同じ値になります。 | |
+| `worldgen_raw_seed()` | 元のワールドシード（`i64`）。Vanilla のディメンションはこれを共有し、動的ワールドは `world_create` のシードを使います。 | |
 | `worldgen_section_read(section_y)` | `ChunkSection`：インデックス `(y * 16 + z) * 16 + x` の 4096 個のブロックステート ID、64 個のバイオーム ID、空気以外のブロック数。`section_y` はセクションのインデックスで、ブロックの Y 座標を 16 で割った値です。 | ワールド外のセクションは `bad_argument`。 |
 | `worldgen_section_write(section_y, section)` | なし。ホストが `non_air` を数え直します。 | ワールド外のセクション、または不明なステート ID やバイオーム ID は `bad_argument`。`states` や `biomes` の長さが誤っている場合、または `reserved` が 0 でない場合は `bad_layout`。 |
 | `worldgen_heightmap_write(heightmap, heights)` | なし。 | 最初の空きブロックの高さを `z * 16 + x` 順に並べた、リトルエンディアンの `i32` 256 個です。範囲は `min_y` 以上 `min_y + height` 以下です。 |
@@ -71,6 +110,15 @@ pub fn terrain(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiEr
 
 セクション、高さマップ、エンティティは、呼び出しが成功した場合だけ反映されます。
 
+地物タイプが地物を置くとき：
+
+| 呼び出し | 戻り値 | 規則とエラー |
+| --- | --- | --- |
+| `worldgen_random_next(bits)` | 地物の乱数の次の `bits` ビット、`BitRandomSource.next`。 | ビット数が 1 から 32 でなければ `bad_argument`。 |
+| `worldgen_height(heightmap, x, z)` | その列で高さマップが数える最も高いブロックの 1 つ上、`getHeight`。 | 存在しない高さマップには `bad_argument`。装飾中のチャンクを囲む 3×3 チャンクの外では `out_of_region`。 |
+| `worldgen_blocks_read(x0, y0, z0, x1, y1, z1)` | 箱の中のステート。それぞれリトルエンディアンの `u32` で、Y、Z、X の順に並びます。地物が書き込めない場所は最大の `u32` です。 | 1 辺が 33 ブロックを超えると `bad_argument`。 |
+| `worldgen_blocks_write(blocks)` | なし。鉱石と同じようにステートを置きます。高さマップや隣のブロックは変わらず、ブロックエンティティも作られません。 | 1 ブロックにつき 1 行：X、Y、Z、ステート。地物が書き込めない場所では `out_of_region`。 |
+
 `world_name` もワールド生成の呼び出し内で使え、`StageInfo` のワールドについて返します。
 
-リファレンス（英語）：[ワールド生成](../../../../../docs/plugins/api/worldgen.md)、[`"worldgen"` プロバイダー](../../../../../docs/plugins/api/providers.md)。
+リファレンス（英語）：[ワールド生成](../../../../../docs/plugins/api/worldgen.md)、[`"worldgen"` と `"feature"` のプロバイダー](../../../../../docs/plugins/api/providers.md)。

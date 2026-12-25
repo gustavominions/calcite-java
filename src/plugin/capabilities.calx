@@ -1,8 +1,12 @@
-/// What a plugin may do (P7.4, CAL-1563, D15): the capabilities it's granted from those its
-/// `plugin.toml` asks for, whether it's trusted to run `unsafe` native code, and its budgets.
+/// What a plugin may do (P7.4, CAL-1563, D15, CAL-2621): the capabilities it's granted from those
+/// its `plugin.toml` asks for, whether it's trusted to run `unsafe` native code, and its budgets.
 ///
-/// A capability the ABI marks `granted` is granted on request. The others need the operator, in
-/// `plugins/capabilities.toml`:
+/// By default (`require-trusted-plugins=false`), any known capability a plugin asks for in
+/// `plugin.toml` is granted unless `deny` in `plugins/capabilities.toml` revokes it, and elevated
+/// capabilities (outside `CAPS_GRANTED` and not explicitly granted) are logged at startup.
+///
+/// In strict mode (`require-trusted-plugins=true`), only capabilities the ABI marks `granted` are
+/// granted on request. The others need the operator, in `plugins/capabilities.toml`:
 ///
 /// ```toml
 /// [plugins.homes]
@@ -11,15 +15,20 @@
 /// tick-budget-ms = 20
 /// worldgen-budget-ms = 1000
 /// heap-mb = 512
+/// fault-limit = 0
+/// mining-origin-radius = 32
 /// ```
 ///
-/// `deny` takes away one granted on request. A plugin listed in `trusted-plugins` in
-/// calcite.properties may load a prebuilt native library and is compiled from source
-/// with `--allow-unsafe`; since such code can
-/// reach anything, it's also granted every capability it asks for except `session_op`.
+/// A plugin with `hold_tick` has twice the default memory where the operator left that as it is.
+///
+/// `deny` takes away a capability. A plugin listed in `trusted-plugins` in calcite.properties may
+/// load a prebuilt native library in strict mode and is compiled from source with `--allow-unsafe`;
+/// in strict mode it's also granted every capability it asks for except `session_op`,
+/// `action_audit`, `udp_listen`, `mine_from_origin`, `mine_as_player`, `protect_mining`,
+/// `mining_observer` and `visibility_control`.
 module plugin.capabilities
 
-import plugin.abi_v1.{CAPS_GRANTED}
+import plugin.abi_v1.{CAPS_GRANTED, CAP_HOLD_TICK, PluginLimits}
 import std.fs.{kind, read_text}
 import std.toml
 import std.toml.{Toml}
@@ -28,20 +37,39 @@ import std.toml.{Toml}
 pub const CAPABILITIES_FILE: str = "capabilities.toml"
 
 /// Each capability's name, at its bit.
-pub const CAPABILITY_NAMES: [str; 21] = [
+pub const CAPABILITY_NAMES: [str; 32] = [
     "events", "commands", "world_write", "player_admin", "persistence", "messaging", "virtual", "files", "sqlite",
     "registries", "providers", "dynamic_worlds", "console", "net_http", "sockets", "raw_packets", "auth",
-    "modded_clients", "session_op", "management_rpc", "moderation",
+    "modded_clients", "session_op", "management_rpc", "moderation", "mine_as_player", "protect_mining", "action_audit",
+    "udp_listen", "mine_from_origin", "mining_observer", "visibility_control", "whole_world", "data_folder",
+    "hold_tick", "live",
 ]
 
 /// The default tick handler budget, in milliseconds a plugin may run each tick.
 pub const DEFAULT_TICK_BUDGET_MS: i32 = 10
+/// One translator frame may have to convert an entire registry or chunk before it can return.
+pub const DEFAULT_FRAME_BUDGET_MS: i32 = 20
 /// The most `tick-budget-ms` grants, so the most a call on the tick is ever given.
 pub const MOST_TICK_BUDGET_MS: i64 = 60000
 /// The default worldgen budget, in milliseconds a plugin may run each chunk stage.
 pub const DEFAULT_WORLDGEN_BUDGET_MS: i32 = 500
+/// The most faults `plugin-fault-limit`, or `fault-limit` for one plugin, can be set to.
+pub const MOST_FAULT_LIMIT: i32 = 1000
+/// How many blocks from the block a player mined a plugin with `mine_from_origin` may go on mining
+/// for them, unless `mining-origin-radius` says otherwise.
+pub const DEFAULT_MINING_RADIUS: i32 = 16
+/// The most `mining-origin-radius` can be set to.
+pub const MOST_MINING_RADIUS: i32 = 64
 /// The default plugin heap, in MiB.
 pub const DEFAULT_HEAP_MB: i32 = 256
+/// The same for a plugin with `hold_tick`, whose code was made for a server with memory to spare
+/// (CAL-2839).
+pub const HOLD_HEAP_MB: i32 = 512
+/// How much of the stack a call into a WebAssembly plugin may use, in bytes: four times Wasmtime's
+/// own default, for the methods of a converted plugin that call themselves (CAL-2839). It's the
+/// engine's, so every such plugin has it. It's taken from the thread the call is made on, which has
+/// 8 MiB, and a call in a call from the same: `loader.may_lend` sees that there's enough.
+pub const WASM_STACK: usize = 2097152
 
 /// The bit of the capability named `name`, or none for a name the ABI doesn't have.
 pub fn capability_bit(name: String) -> u32? {
@@ -68,10 +96,36 @@ pub fn capability_names(set: u64) -> List<String> {
 pub struct Budgets {
     /// Milliseconds a tick's call may take.
     pub tick_ms: i32 = DEFAULT_TICK_BUDGET_MS
+    /// Explicit per-frame limit, or the prior per-plugin tick setting for older policies.
+    pub frame_ms: i32? = none
     /// Milliseconds a worldgen chunk stage's call may take.
     pub worldgen_ms: i32 = DEFAULT_WORLDGEN_BUDGET_MS
     /// MiB its heap may hold.
     pub heap_mb: i32 = DEFAULT_HEAP_MB
+    /// Whether it may hold the tick up, with `hold_tick` (CAL-2839): `tick_ms` is then how long,
+    /// and the server's tick deadline doesn't stop it.
+    pub holds: bool = false
+    /// With `holds`, the milliseconds such a plugin has where the operator gave it none by name, which fit
+    /// under the hang restart.
+    pub hold_ms: i32 = 0
+    /// Milliseconds each call of its live instance may take, which fit under the hang restart too,
+    /// or its tick budget where the operator gave it more by name (CAL-2676).
+    pub live_ms: i32 = 5000
+    /// The same for its `start`, which reads all the instance keeps and comes once, not in each tick:
+    /// twice as long, or `live_ms` where that's more.
+    pub live_start_ms: i32 = 10000
+    /// Whether it asks for `hold_tick`, granted or not, as code written for Paper does. All such a
+    /// plugin knows is in its own memory, so it gets no new instance after a fault that broke its own
+    /// (D2612): in one it would do nothing, with no fault to show for it.
+    pub keeps_state: bool = false
+}
+
+impl Budgets {
+    /// Preserve a customized server tick limit on installations predating frame budgets.
+    pub fn frame_limit_ms(self) -> i32 {
+        if let ms = self.frame_ms { return ms }
+        return if self.tick_ms == DEFAULT_TICK_BUDGET_MS { DEFAULT_FRAME_BUDGET_MS } else { self.tick_ms }
+    }
 }
 
 /// What the operator's file says of one plugin.
@@ -79,8 +133,14 @@ pub struct Grant {
     pub grant: List<String> = List<String>()
     pub deny: List<String> = List<String>()
     pub tick_ms: i32? = none
+    pub frame_ms: i32? = none
     pub worldgen_ms: i32? = none
     pub heap_mb: i32? = none
+    /// How many faults disable it, 0 for never.
+    pub faults: i32? = none
+    pub mining_radius: i32 = DEFAULT_MINING_RADIUS
+    /// Whether `mining-origin-radius` isn't a whole number in its range, so the default is used.
+    pub bad_mining_radius: bool = false
 }
 
 /// What a plugin asked for and what it got.
@@ -91,13 +151,16 @@ pub struct Decision {
     pub denied: List<String>
     /// Names it asked for that the ABI doesn't have.
     pub unknown: List<String>
+    /// Elevated capabilities granted automatically because `require-trusted-plugins` is false.
+    pub auto_elevated: List<String> = []
 }
 
-/// The operator's policy: trusted plugins, grants and budgets.
+/// The operator's policy: trusted plugins, grants, budgets and whether capability gating is strict.
 pub struct Policy {
     pub trusted: List<String> = List<String>()
     pub grants: List<(String, Grant)> = List<(String, Grant)>()
     pub defaults: Budgets = Budgets {}
+    pub strict: bool = false
 }
 
 /// `trusted-plugins`: plugin IDs separated by commas or spaces.
@@ -114,9 +177,9 @@ pub fn parse_trusted(setting: String) -> List<String> {
 
 impl Policy {
     /// The policy in `capabilities.toml` at `file`, empty where there's no file.
-    pub fn load(file: String, trusted: own List<String>, defaults: Budgets) -> Policy ! String {
+    pub fn load(file: String, trusted: own List<String>, defaults: Budgets, strict: bool = false) -> Policy ! String {
         match kind(file) {
-            ok(none) => return Policy { trusted: trusted, defaults: defaults },
+            ok(none) => return Policy { trusted: trusted, defaults: defaults, strict: strict },
             ok(some(_)) => {},
             err(e) => fail "{file}: {e}",
         }
@@ -125,19 +188,19 @@ impl Policy {
             ok(none) => fail "{file} isn't UTF-8",
             err(e) => fail "{file}: {e}",
         }
-        return match Policy.parse(text, trusted, defaults) {
+        return match Policy.parse(text, trusted, defaults, strict) {
             ok(p) => p,
             err(e) => fail "{file}: {e}",
         }
     }
 
     /// The policy in `text`, a capabilities.toml.
-    pub fn parse(text: String, trusted: own List<String>, defaults: Budgets) -> Policy ! String {
+    pub fn parse(text: String, trusted: own List<String>, defaults: Budgets, strict: bool = false) -> Policy ! String {
         let doc = match toml.parse(text) {
             ok(d) => d,
             err(e) => fail "{e}",
         }
-        var p = Policy { trusted: trusted, defaults: defaults }
+        var p = Policy { trusted: trusted, defaults: defaults, strict: strict }
         let plugins = doc.get(String("plugins")) else return p
         let table = match plugins {
             Toml.Table(t) => t,
@@ -166,14 +229,23 @@ impl Policy {
                             g.deny.push(name)
                         }
                     }
+                } else if key == "mining-origin-radius" {
+                    match positive(v, id.copy(), key.copy(), i64(MOST_MINING_RADIUS)) {
+                        ok(n) => g.mining_radius = n,
+                        err(_) => g.bad_mining_radius = true,
+                    }
                 } else if key == "tick-budget-ms" {
                     g.tick_ms = some(try positive(v, id.copy(), key.copy(), MOST_TICK_BUDGET_MS))
+                } else if key == "frame-budget-ms" {
+                    g.frame_ms = some(try positive(v, id.copy(), key.copy(), MOST_TICK_BUDGET_MS))
                 } else if key == "worldgen-budget-ms" {
                     g.worldgen_ms = some(try positive(v, id.copy(), key.copy(), 600000))
                 } else if key == "heap-mb" {
                     g.heap_mb = some(try positive(v, id.copy(), key.copy(), 1024))
+                } else if key == "fault-limit" {
+                    g.faults = some(try whole(v, id.copy(), key.copy(), 0, i64(MOST_FAULT_LIMIT)))
                 } else {
-                    fail "[plugins.{id}]: there's no `{key}`; there's grant, deny, tick-budget-ms, worldgen-budget-ms and heap-mb"
+                    fail "[plugins.{id}]: there's no `{key}`; there's grant, deny, mining-origin-radius, tick-budget-ms, frame-budget-ms, worldgen-budget-ms, heap-mb and fault-limit"
                 }
             }
             p.grants.push((id.copy(), g))
@@ -195,24 +267,44 @@ impl Policy {
         return none
     }
 
+    /// How many blocks from the block a player mined `id` may go on mining for them. It still needs
+    /// both `mine_as_player` and `mine_from_origin`.
+    pub fn mining_radius(self, id: String) -> i32 {
+        return (self.grant_of(id) ?? Grant {}).mining_radius
+    }
+
+    /// Whether the operator's radius for `id` was no use, so it has the default.
+    pub fn bad_mining_radius(self, id: String) -> bool {
+        return (self.grant_of(id) ?? Grant {}).bad_mining_radius
+    }
+
     /// What `id`, asking for `requested`, is granted.
     pub fn decide(self, id: String, requested: List<String>) -> Decision {
         let g = self.grant_of(id.copy()) ?? Grant {}
         let trusted = self.is_trusted(id)
-        var d = Decision { granted: 0, denied: [], unknown: [] }
+        var d = Decision { granted: 0, denied: [], unknown: [], auto_elevated: [] }
         for name in requested {
             let bit = capability_bit(name.copy()) else {
                 d.unknown.push(name.copy())
                 continue
             }
             let mask = 1u64 << u64(bit)
-            let allowed = if name == "session_op" {
+            let explicit_only = name == "session_op" or name == "mine_as_player" or name == "protect_mining" or name == "action_audit" or name == "udp_listen" or name == "mine_from_origin" or name == "mining_observer" or name == "visibility_control"
+            let strict_allowed = if explicit_only {
                 g.grant.contains(name.copy()) and not g.deny.contains(name.copy())
             } else {
                 trusted or ((CAPS_GRANTED & mask) != 0 and not g.deny.contains(name.copy())) or g.grant.contains(name.copy())
             }
+            let allowed = if self.strict {
+                strict_allowed
+            } else {
+                not g.deny.contains(name.copy())
+            }
             if allowed {
                 d.granted |= mask
+                if not self.strict and not strict_allowed and not d.auto_elevated.contains(name.copy()) {
+                    d.auto_elevated.push(name.copy())
+                }
             } else {
                 d.denied.push(name.copy())
             }
@@ -220,22 +312,64 @@ impl Policy {
         return d
     }
 
+    /// How many faults disable `id`, 0 for never: the operator's for it, else `usual`.
+    pub fn fault_limit(self, id: String, usual: i32) -> i32 {
+        let g = self.grant_of(id) else return usual
+        return g.faults ?? usual
+    }
+
     /// `id`'s budgets: the operator's for it, else the defaults.
     pub fn budgets(self, id: String) -> Budgets {
         var b = self.defaults
         if let g = self.grant_of(id) {
-            b.tick_ms = g.tick_ms ?? b.tick_ms
+            if let ms = g.tick_ms {
+                b.tick_ms = ms
+                b.frame_ms = some(ms)
+            }
+            if let ms = g.frame_ms { b.frame_ms = some(ms) }
             b.worldgen_ms = g.worldgen_ms ?? b.worldgen_ms
             b.heap_mb = g.heap_mb ?? b.heap_mb
         }
         return b
     }
+
+    /// `id`'s budgets with the capabilities `granted` (CAL-2839): with `hold_tick` it has `hold_ms`
+    /// in a tick, or what the operator gave it by name. A live instance's calls have `hold_ms` each,
+    /// and its `start` twice that, or what the operator gave it where that's more.
+    pub fn budgets_with(self, id: String, granted: u64, hold_ms: i32) -> Budgets {
+        var b = self.budgets(id.copy())
+        var (named, sized) = (false, b.heap_mb != DEFAULT_HEAP_MB)
+        if let g = self.grant_of(id) {
+            named = g.tick_ms != none
+            sized = sized or g.heap_mb != none
+        }
+        b.live_ms = if named { hold_ms.max(b.tick_ms) } else { hold_ms }
+        b.live_start_ms = b.live_ms.max(hold_ms * 2)
+        if granted & (1u64 << CAP_HOLD_TICK) == 0 { return b }
+        b.holds = true
+        b.hold_ms = hold_ms
+        b.frame_ms = some(b.frame_limit_ms())
+        if not named { b.tick_ms = hold_ms.max(b.tick_ms) }
+        if not sized { b.heap_mb = HOLD_HEAP_MB }
+        return b
+    }
+}
+
+impl Budgets {
+    /// What `plugin_limits` answers a plugin with these budgets.
+    pub fn limits(self, native: bool) -> PluginLimits {
+        return PluginLimits { memory_bytes: u64.wrap(self.heap_mb.max(1)) * 1048576, stack_bytes: if native { 0 } else { u64(WASM_STACK) } }
+    }
 }
 
 fn positive(v: Toml, id: String, key: String, most: i64) -> i32 ! String {
+    return try whole(v, id, key, 1, most)
+}
+
+fn whole(v: Toml, id: String, key: String, least: i64, most: i64) -> i32 ! String {
     let n = v.as_i64() else fail "[plugins.{id}] {key} is a whole number"
-    if n < 1 or n > most {
-        fail "[plugins.{id}] {key} is from 1 to {most}"
+    if n < least or n > most {
+        fail "[plugins.{id}] {key} is from {least} to {most}"
     }
     return i32.wrap(n)
 }

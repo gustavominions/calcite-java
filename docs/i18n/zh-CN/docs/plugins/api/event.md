@@ -11,7 +11,7 @@ description: calcite_v1 事件组中的函数。
 
 ## event_subscribe
 
-让插件订阅事件。宿主只分发有插件订阅的事件，因此没有订阅者的事件不产生开销。
+让插件订阅事件。宿主只分发有插件订阅的事件，因此没有订阅者的事件不产生开销。有些事件除 `events` 外还需要另一项能力，没有时返回 `missing_capability`：`block_break_check`、`block_break_committed`、`item_pickup_committed` 和 `world_restore_result` 需要 `action_audit`，以 `observe` 之前的优先级订阅 `player_break_check` 需要 `protect_mining`，`player_mined` 和 `player_break_result` 需要 `mine_as_player`，`virtual_menu` 需要 `virtual`。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
@@ -30,11 +30,11 @@ int32_t calcite_v1_event_subscribe(uint64_t ctx, uint32_t event, uint32_t priori
 
 ## event_cancel
 
-取消当前事件或撤销取消。取消后会保持该状态，除非后续处理程序撤销。在 `observe` 处理程序中，或事件不可取消时（例如不可取消的 `block_break`），返回 `denied`。无论事件最终是否取消，处理程序的操作都会在它返回时提交。
+取消当前事件或撤销取消。取消后会保持该状态，除非后续处理程序撤销。在 `observe` 处理程序中，或事件不可取消时（例如不可取消的 `block_break`），返回 `denied`。无论事件最终是否取消，处理程序的操作都会在它返回时提交。`player_break_check` 或 `block_break_check` 中的否决不可撤销，尝试撤销会返回 `denied`。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 75 | 1.0 | region, global, net | 无 | `core` | 不绑定协议版本 |
+| 75 | 1.0 | region, global, net, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_event_cancel(uint64_t ctx, uint32_t cancelled);
@@ -52,7 +52,7 @@ int32_t calcite_v1_event_cancel(uint64_t ctx, uint32_t cancelled);
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 76 | 1.0 | region, global, net | 无 | `core` | 不绑定协议版本 |
+| 76 | 1.0 | region, global, net, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_event_cancelled(uint64_t ctx);
@@ -62,11 +62,11 @@ int32_t calcite_v1_event_cancelled(uint64_t ctx);
 
 ## event_set_field
 
-修改当前事件的一个可变字段。后续处理程序可以看到更改；若是插件事件，触发者也能看到。在 `observe` 处理程序中、对插件事件的只读字段，或对已不能修改的字段（例如已经生成了部分掉落物的 `block_break` 的 `drops`），返回 `denied`。对于插件事件，模式中不存在的字段返回 `not_found`，NBT 标签类型不符的值返回 `bad_argument`。
+修改当前事件的一个可变字段。后续处理程序可以看到更改；若是插件事件，触发者也能看到。在 `observe` 处理程序中、对插件事件的只读字段，或对已不能修改的字段（例如已经生成了部分掉落物的 `block_break` 的 `drops`），返回 `denied`。对于内置事件，值的类型错误或超出字段范围，或者物品（单独或在列表中）无效或无法保存（例如缺少 `id`、物品未知或数据嵌套过深）时，返回 `bad_argument`。`block_break` 的 `drops` 也不能包含耐久已耗尽的工具。对于插件事件，模式中不存在的字段返回 `not_found`，NBT 标签类型不符的值返回 `bad_argument`。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 77 | 1.0 | region, global, net | 无 | `core` | 不绑定协议版本 |
+| 77 | 1.0 | region, global, net, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_event_set_field(uint64_t ctx, const uint8_t* field_ptr, size_t field_len, const uint8_t* value_ptr, size_t value_len);
@@ -100,11 +100,11 @@ int32_t calcite_v1_event_define(uint64_t ctx, const uint8_t* name_ptr, size_t na
 
 ## event_fire
 
-触发此插件定义的事件。在返回前，于当前作用域内运行订阅处理程序，使用与内置事件相同的顺序和取消机制。处理程序按服务调用的规则运行：不得超过触发者剩余时间，服务调用与事件触发的总深度最多 4 层，且只在触发者的调用成功时保留其操作。时间不足或其插件已在调用链中的处理程序会被跳过。触发其他插件的事件，或在 `mob_ai`、`on_unload` 或权限提供程序的调用中触发时，返回 `denied`。未知事件返回 `not_found`。负载必须按名称包含模式中的全部字段且不能有其他字段，每个字段只出现一次并采用最短形式，字符串不得含原始零字节；不符合要求时，无论是否有人订阅，都会返回 `bad_argument`。在 `on_load` 中返回 `wrong_phase`。不检查字段类型。
+触发此插件定义的事件。在返回前，于当前作用域内运行订阅处理程序，使用与内置事件相同的顺序和取消机制。处理程序按服务调用的规则运行：不得超过触发者剩余时间，服务调用与事件触发的总深度最多 4 层，且只在触发者的调用成功时保留其操作。时间不足或其插件已在调用链中的处理程序会被跳过。触发其他插件的事件，或在 `mob_ai`、`on_unload` 或权限提供程序的调用中触发时，返回 `denied`。未知事件返回 `not_found`。负载必须按名称包含模式中的全部字段且不能有其他字段，每个字段只出现一次并采用最短形式，字符串不得含原始零字节，负载不得超过 1 MiB，每个值的 NBT 类型必须与其字段一致；不符合要求时，无论是否有人订阅，都会返回 `bad_argument`。在 `on_load` 中返回 `wrong_phase`。如果字段的类型是模式自行命名的，则不再进一步检查。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 79 | 1.0 | region, global | `messaging` | `plugin_events` | 不绑定协议版本 |
+| 79 | 1.0 | region, global, server, live | `messaging` | `plugin_events` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_event_fire(uint64_t ctx, uint32_t event, const uint8_t* payload_ptr, size_t payload_len, uint8_t* out_ptr, size_t out_cap);
@@ -135,3 +135,17 @@ int32_t calcite_v1_event_lookup(uint64_t ctx, const uint8_t* plugin_ptr, size_t 
 | `name` | `str` | 事件名称。 |
 
 结果： `u32`. 事件 ID。
+
+## event_flags
+
+处理程序可以对当前事件做什么：能否取消它或修改它的某个字段，以及它目前是否已被取消。有些事件并非总能取消，例如 `block_break`，因此在执行以取消事件为前提的操作之前请先读取。`observe` 处理程序不会得到 `cancellable` 或 `writable`。在事件处理程序之外返回 `wrong_phase`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 275 | 1.17 | region, global, net, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_event_flags(uint64_t ctx, uint32_t* out);
+```
+
+结果： [`enum:EventFlag`](types.md#eventflag). `EventFlag` 位。

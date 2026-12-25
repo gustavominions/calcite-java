@@ -6,6 +6,7 @@ services:
       dockerfile: deploy/store/Site.Dockerfile
       args:
         STORE_BUILD: ${STORE_BUILD:-internal}
+        STORE_INDEXABLE: ${STORE_INDEXABLE:-0}
     environment:
       CALCITE_INTERNAL: ${CALCITE_INTERNAL:-1}
       CALCITE_DIRECTORY_URL: http://directory:8640/
@@ -36,6 +37,9 @@ services:
         source: ${STORE_STATE:?}/directory/data
         target: /data
         bind: {create_host_path: false}
+    # A connection for each request, and a file for each download and image.
+    ulimits:
+      nofile: 8192
     restart: unless-stopped
     stop_grace_period: 60s
     healthcheck:

@@ -163,6 +163,7 @@ impl ThreadTask for RayWorker {
 pub struct Rays {
     to: Sender<RayJob>
     back: Receiver<RayDone>
+    ready: List<RayDone> = List<RayDone>()
     /// The watches away on a thread.
     pub away: usize = 0
 }
@@ -171,10 +172,13 @@ impl Rays {
     pub fn new(threads: usize) -> Rays {
         let jobs = Receiver<RayJob>()
         let back = Receiver<RayDone>()
+        // Made before the threads: a queue with no sender counts as closed, so a thread that looked
+        // at it first would stop for good, and with every one gone no watch would come back.
+        let to = jobs.sender()
         for _ in 0usize..threads.max(1) {
             _ = unsafe { Thread.spawn(RayWorker { jobs: jobs.share(), back: back.sender() }) }
         }
-        return Rays { to: jobs.sender(), back: back }
+        return Rays { to: to, back: back }
     }
 
     /// Hands `job` to a thread.
@@ -186,11 +190,24 @@ impl Rays {
     /// The watches stepped since it was last asked.
     pub fn done(mut self) -> List<RayDone> {
         var out = List<RayDone>()
+        while let d = self.ready.pop() {
+            out.push(d)
+        }
         while let d = self.back.next() {
             self.away -= 1
             out.push(d)
         }
         return out
+    }
+
+    /// Waits for every watch currently away on a worker thread, buffering their results for the
+    /// next `done()` call (CAL-2511).
+    pub fn wait_pending(mut self) {
+        while self.away > 0 {
+            let d = self.back.wait() else panic("every line-of-sight thread has quit, with {self.away} watches still away")
+            self.away -= 1
+            self.ready.push(d)
+        }
     }
 }
 

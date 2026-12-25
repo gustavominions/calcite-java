@@ -24,7 +24,7 @@ A client pinged the server list. Changing the fields changes the reply.
 | Field | Type | Mutable | Description |
 | --- | --- | --- | --- |
 | `connection` | [`handle:connection`](README.md#handles) | no | The pinging connection. |
-| `protocol` | `u32` | no | The protocol version the client said it speaks. |
+| `protocol` | `u32` | yes | The protocol version the client said it speaks; changing it sets the protocol number in the status reply. |
 | `motd` | `text` | yes | The message of the day. |
 | `online` | `i32` | yes | The player count shown. |
 | `max_players` | `i32` | yes | The maximum shown. |
@@ -173,7 +173,7 @@ A player sent a signed chat message. It can be cancelled or masked with vanilla'
 
 ## command_preprocess
 
-A command is about to run, from a player in their region or from the console at the barrier.
+A command is about to run, from a player in their region or from the console at the barrier. Changing the console's `command` needs `console`, and returns `missing_capability` without it.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -182,7 +182,7 @@ A command is about to run, from a player in their region or from the console at 
 | Field | Type | Mutable | Description |
 | --- | --- | --- | --- |
 | `player` | [`handle:player`](README.md#handles) | no | The player who sent it, left out for the console. Optional. |
-| `command` | `str` | yes | The command, without the `/`. |
+| `command` | `str` | yes | The command, without the `/` a player types. One changed to start with a `/` runs only if a plugin's command has that name, such as `//set`, and is dropped otherwise. |
 
 ## player_interact_block
 
@@ -216,7 +216,7 @@ A player used an item on an entity, or clicked it with an empty hand.
 
 ## block_break
 
-A player broke a block. Cancelling restores it. A break can't be cancelled when the advancement rewards it sets off run something the server can't take back, such as a plugin command or a change to another player: by then the block is gone and the reward function has run, so `event_cancel` returns `denied`. Its `drops` and `xp` can still be changed, except a kind of which some has already spawned, such as a chest's contents or a furnace's XP: `event_set_field` returns `denied` for it.
+A player broke a block. Cancelling keeps the block. A break that updates a block a plugin claims with `block_rules` can't be cancelled. Nor can one when the advancement rewards it sets off run something the server can't take back, such as a plugin command or a change to another player or entity: by then the block is gone and the reward function has run, so `event_cancel` returns `denied`. Its `drops` and `xp` can still be changed, except a kind of which some has already spawned, such as a chest's contents or a furnace's XP: `event_set_field` returns `denied` for it.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -229,10 +229,11 @@ A player broke a block. Cancelling restores it. A break can't be cancelled when 
 | `state` | `u32` | no | Its runtime block-state ID. |
 | `drops` | `list:item` | yes | What it drops. |
 | `xp` | `i32` | yes | The experience it drops. |
+| `input_flags` | `i32` | no | Last movement controls reported by the client on the break's execution tick (including secondary breaks): forward 1, backward 2, left 4, right 8, jump 16, sneak 32, sprint 64. Undefined higher bits are cleared. These are inputs, not physical key codes or proof of movement. Optional. |
 
 ## block_place
 
-A player placed a block. Cancelling removes it and gives the item back.
+A player is placing a block. It fires before the server writes the block or uses the item, so cancelling leaves the world and the held stack unchanged.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -247,7 +248,7 @@ A player placed a block. Cancelling removes it and gives the item back.
 
 ## item_drop
 
-A player dropped an item. Cancelling keeps it in their inventory.
+A player is dropping an item. Cancelling keeps it where it was. A creative player's drop makes a new item, so cancelling that adds nothing to their inventory.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -342,10 +343,15 @@ A player is taking a crafting result.
 | `player` | [`handle:player`](README.md#handles) | no | The player. |
 | `recipe` | `str` | no | The recipe's ID. |
 | `result` | `item` | yes | The result. |
+| `grid` | `nbt` | no | Input stacks at the start of this batch, keyed by zero-based slot in row order. Empty slots are omitted. |
+| `width` | `i32` | no | Grid width, 2 for the inventory or 3 for a table. |
+| `batch` | `i32` | no | Batch number in this click, starting at one. |
+| `action` | [`enum:ClickAction`](types.md#clickaction) | no | What the click does. |
+| `button` | `i32` | no | The mouse button or hotbar key. |
 
 ## entity_spawn
 
-An entity is about to spawn. Cancelling stops it.
+An entity is about to spawn. Cancelling stops it. The server doesn't fire this event yet.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -358,7 +364,7 @@ An entity is about to spawn. Cancelling stops it.
 
 ## entity_remove
 
-An entity was removed: killed, discarded or despawned.
+An entity was removed: killed, discarded or despawned. The server doesn't fire this event yet.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -371,7 +377,7 @@ An entity was removed: killed, discarded or despawned.
 
 ## entity_damage
 
-An entity is about to take damage.
+A player or a mob is about to be hurt. Cancelling it undoes the hit as if it never came.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -382,8 +388,8 @@ An entity is about to take damage.
 | `entity` | [`handle:entity`](README.md#handles) | no | The entity. |
 | `source` | [`handle:registry_entry`](README.md#handles) | no | The damage type. |
 | `attacker` | [`handle:entity`](README.md#handles) | no | The attacking entity, if any. Optional. |
-| `amount` | `f32` | yes | The damage, before armor. |
-| `knockback` | `f64` | yes | The knockback strength. |
+| `amount` | `f32` | yes | The damage before a shield and armor, and during the damage cooldown only what's past the last hit. Finite and at least 0. |
+| `knockback` | `f64` | yes | The strength of the push that comes with the damage. Finite and at least 0. |
 
 ## entity_death
 
@@ -400,10 +406,13 @@ A mob died.
 | `weapon` | `item` | no | The killer's weapon at death, as a snapshot. Optional. |
 | `drops` | `list:item` | yes | What it drops. |
 | `xp` | `i32` | yes | The experience it drops. |
+| `source` | [`handle:registry_entry`](README.md#handles) | no | Damage type that killed the victim, when known. Optional. |
+| `attacker` | [`handle:player`](README.md#handles) | no | Connected player who caused the lethal damage, if known. Kill credit can differ. Optional. |
+| `direct` | `bool` | no | Whether the causing entity dealt the damage itself, when both entities are known. Optional. |
 
 ## entity_heal
 
-A living entity is about to heal.
+A player or a mob is about to heal.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -412,12 +421,12 @@ A living entity is about to heal.
 | Field | Type | Mutable | Description |
 | --- | --- | --- | --- |
 | `entity` | [`handle:entity`](README.md#handles) | no | The entity. |
-| `amount` | `f32` | yes | Health points. |
-| `reason` | `str` | no | Why, such as `regen`, `eating` or `magic`. |
+| `amount` | `f32` | yes | Health points, finite and at least 0. |
+| `reason` | `str` | no | Why: `eating`, `peaceful`, `regen`, `magic` or `wither`. |
 
 ## effect_apply
 
-A living entity is about to get a mob effect.
+Before a potion or consumable effect reaches one target. Cancelling skips this dose alone.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -427,12 +436,22 @@ A living entity is about to get a mob effect.
 | --- | --- | --- | --- |
 | `entity` | [`handle:entity`](README.md#handles) | no | The entity. |
 | `effect` | [`handle:registry_entry`](README.md#handles) | no | The mob effect. |
-| `duration` | `i32` | yes | Ticks, or -1 for infinite. |
-| `amplifier` | `i32` | yes | The level minus one. |
+| `duration` | `i32` | yes | Ticks after vanilla scaling, or -1 for infinite. Set a positive value or -1. Read-only when `instant` is true. |
+| `amplifier` | `i32` | yes | Level minus one, from 0 to 255. |
+| `cause` | `str` | no | How it was delivered. One of `drink`, `consume`, `splash`, `cloud` or `arrow`. |
+| `instant` | `bool` | no | Whether this dose applies immediately instead of being added as an active effect. When true, `duration` and `flags` are read-only. |
+| `player` | [`handle:player`](README.md#handles) | no | The player receiving the effect, omitted for mobs. Optional. |
+| `potion` | `str` | no | The namespaced base potion ID, including any `long_` or `strong_` prefix. Absent for custom effects with no base potion. Optional. |
+| `source_uuid` | `str` | no | The UUID of the consumer, thrower, cloud owner or resolved shooter, if known. Optional. |
+| `flags` | `u32` | yes | The same bits as entity_add_effect. Add 1 for ambient, 2 for particles and 4 for the icon. Read-only when `instant` is true. |
+| `current_duration` | `i32` | no | Ticks left on the active effect of this type at dispatch, or -1 for infinite. Absent if the target has none. Optional. |
+| `current_amplifier` | `i32` | no | Amplifier of that active effect. Hidden effects are excluded. Optional. |
+| `current_flags` | `u32` | no | Display flags of that active effect, using the same bits as flags. Optional. |
+| `cloud_uuid` | `str` | no | The area effect cloud's UUID. Repeated doses from that cloud share this value. Only present for cloud doses. Optional. |
 
 ## projectile_hit
 
-A projectile hit an entity or a block. Cancelling lets it pass.
+A projectile is about to hit an entity or a block. Cancelling an entity hit lets it fly on past that entity. Cancelling a block hit leaves the block alone and stops what the projectile would do there.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -446,7 +465,7 @@ A projectile hit an entity or a block. Cancelling lets it pass.
 
 ## explosion
 
-An explosion is about to break blocks and hurt entities.
+An explosion is about to break blocks and hurt entities. Cancelling stops all of it, its sound included. A handler may take blocks out of `blocks`; any it adds are ignored. Changing `power` works out the blocks again, and `blocks` is ignored then. To keep explosions off a place, `world_guards_set` does it without a call.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -459,10 +478,13 @@ An explosion is about to break blocks and hurt entities.
 | `power` | `f32` | yes | Its power. |
 | `blocks` | `list:block_pos` | yes | The blocks it breaks. |
 | `entities` | [`list:handle:entity`](README.md#handles) | no | The entities it reaches. |
+| `cause` | `i32` | no | What kind of explosion it is, as `world_guards_set` numbers causes: 4 for TNT, 5 for a creeper, 6 for a fireball, 7 for the wither and 8 for any other. Hosts from 1.11 on send it. Optional. |
+| `source` | `str` | no | The type of the entity that exploded, such as `minecraft:tnt`, or empty for none, as with a bed. Hosts from 1.11 on send it. Optional. |
+| `actor` | `nbt` | no | Whoever set it off, as a compound with the `uuid` as four ints, where the server knows. Hosts from 1.11 on send it. Optional. |
 
 ## entity_target
 
-A mob is choosing a new target.
+A mob is choosing a new target. The server doesn't fire this event yet.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -475,7 +497,7 @@ A mob is choosing a new target.
 
 ## portal_use
 
-An entity is about to go through a portal.
+A player or another entity is about to go through a portal, before the way out is built.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -485,7 +507,7 @@ An entity is about to go through a portal.
 | --- | --- | --- | --- |
 | `entity` | [`handle:entity`](README.md#handles) | no | The entity. |
 | `from` | [`handle:world`](README.md#handles) | no | The world it leaves. |
-| `to` | [`handle:world`](README.md#handles) | yes | The world it goes to. |
+| `to` | [`handle:world`](README.md#handles) | no | The world it goes to. |
 
 ## chunk_load
 
@@ -531,7 +553,7 @@ A block is about to react to a neighbor's change. Cancelling skips the update.
 
 ## redstone_change
 
-A redstone component's power is changing.
+Redstone dust's power is changing. Other components don't fire this event. A changed `new_power` is clamped to 0 through 15.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -558,6 +580,8 @@ A piston is about to extend or retract.
 | `pos` | `block_pos` | no | The piston. |
 | `extending` | `bool` | no | Whether it extends. |
 | `blocks` | `list:block_pos` | no | The blocks it moves. |
+| `destroyed` | `list:block_pos` | no | The blocks it breaks. Since 1.5. |
+| `affected` | `list:block_pos` | no | Every position the move would change, once each: the piston, its head, the moved blocks' old and new positions, the broken blocks and where a sticky piston's retraction stops a block still moving. Since 1.5. |
 
 ## weather_change
 
@@ -575,11 +599,11 @@ A world's weather is changing.
 
 ## tick_start
 
-A tick is starting, in each region and the global phase.
+A tick is starting.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
-| 39 | 1.0 | region, global | no | `core` |
+| 39 | 1.0 | global | no | `core` |
 
 | Field | Type | Mutable | Description |
 | --- | --- | --- | --- |
@@ -599,7 +623,7 @@ A tick's world phase has finished, in each region and the global phase.
 
 ## datapack_reload
 
-Data packs were reloaded with `/reload`. Resolved tags may have changed.
+Data packs were reloaded, with `/reload` or by changing which packs are selected. Resolved tags may have changed.
 
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
@@ -612,6 +636,10 @@ The server finished starting and listens for players.
 | ID | Since | Scopes | Cancellable | Feature |
 | --- | --- | --- | --- | --- |
 | 42 | 1.0 | global | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `game_port` | `i32` | no | The Java TCP port at startup. Present only when the port is known and the configured local identity provider is active. Optional. |
 
 ## server_stopping
 
@@ -760,6 +788,11 @@ A player died, after Curse of Vanishing items are gone and before anything drops
 | `pos` | `block_pos` | no | Where they died. |
 | `drops` | `list:item` | yes | The inventory and equipment stacks they drop, in slot order. |
 | `xp` | `i32` | yes | The experience they drop. |
+| `source` | [`handle:registry_entry`](README.md#handles) | no | Damage type that killed the victim, when known. Optional. |
+| `attacker` | [`handle:player`](README.md#handles) | no | Connected player who caused the lethal damage, if known. Kill credit can differ. Optional. |
+| `direct` | `bool` | no | Whether the causing entity dealt the damage itself, when both entities are known. Optional. |
+| `killer` | [`handle:player`](README.md#handles) | no | Connected player credited for the kill, if any. Optional. |
+| `weapon` | `item` | no | The credited player's weapon at death, as a snapshot. Optional. |
 
 ## player_swing
 
@@ -820,3 +853,398 @@ A client reported a resource pack status. Configuration replies use net scope, a
 | `player` | [`handle:player`](README.md#handles) | no | The player in play. Optional. |
 | `pack` | `str` | no | The pack UUID in its standard hyphenated form. |
 | `action` | [`enum:ResourcePackAction`](types.md#resourcepackaction) | no | The status reported by the client. |
+
+## player_break_check
+
+A player is about to mine a block. Cancelling prevents the break before the block, tool, drops or advancement rewards change.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 58 | 1.2 | region | yes | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `world` | [`handle:world`](README.md#handles) | no | The world. |
+| `pos` | `block_pos` | no | The block. |
+| `state` | `u32` | no | Its runtime block-state ID before mining. |
+| `op` | `i64` | no | The operation number in this server session. |
+| `origin` | `i64` | no | The direct break's operation number, equal to `op` for direct breaks. |
+| `secondary` | `bool` | no | Whether a plugin requested this break. |
+| `input_flags` | `i32` | no | Last movement controls reported by the client on the break's execution tick (including secondary breaks): forward 1, backward 2, left 4, right 8, jump 16, sneak 32, sprint 64. Undefined higher bits are cleared. These are inputs, not physical key codes or proof of movement. Optional. |
+
+## player_mined
+
+A survival player successfully harvested a block. Only a direct break can start a new series of requests. Requires `mine_as_player`.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 59 | 1.2 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `world` | [`handle:world`](README.md#handles) | no | The world. |
+| `pos` | `block_pos` | no | The block. |
+| `state` | `u32` | no | Its runtime block-state ID before mining. |
+| `op` | `i64` | no | The operation number in this server session. |
+| `origin` | `i64` | no | The direct break's operation number, equal to `op` for direct breaks. |
+| `secondary` | `bool` | no | Whether a plugin requested this break. |
+| `xp` | `i32` | no | Final direct experience still queued for this harvest after drop edits. Zero if unavailable. |
+| `instant_xp` | `bool` | yes | Set to true to request immediate collection for this harvest. Defaults to false. The server repairs eligible equipment before giving the miner the remainder. |
+| `input_flags` | `i32` | no | Last movement controls reported by the client on the break's execution tick (including secondary breaks): forward 1, backward 2, left 4, right 8, jump 16, sneak 32, sprint 64. Undefined higher bits are cleared. These are inputs, not physical key codes or proof of movement. Optional. |
+
+## player_break_result
+
+The result of `try_break_as_player`, delivered only to the requesting plugin while it remains enabled. Requires `mine_as_player`.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 60 | 1.2 | global | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `request` | `i64` | no | The request number. |
+| `origin` | `i64` | no | The original direct break's operation number. |
+| `op` | `i64` | no | The attempted break's operation number, or zero if rejected before the break check. |
+| `pos` | `block_pos` | no | The requested block. |
+| `reason` | `str` | no | `mined` on success. Otherwise `denied`, `offline`, `interrupted`, `wrong_world`, `wrong_region`, `out_of_reach`, `unloaded`, `stale`, `tool_changed` or `not_harvestable`. |
+| `check_failed` | `bool` | no | True only if a required mining check failed or could not run. The reason stays `denied`. A veto alone does not set this field. Optional. |
+
+## virtual_menu
+
+A read-only notification for the owner of a tracked menu. The usual `container_open` and `inventory_click` handlers can still cancel the action.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 61 | 1.4 | region | no | `virtual` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `uuid` | `str` | no | The player's UUID in lowercase with hyphens, even after disconnect. |
+| `view` | `i64` | no | The view number returned by `inventory_track_virtual`. |
+| `key` | `i64` | no | The number the plugin supplied when tracking the menu. |
+| `phase` | [`enum:VirtualMenuPhase`](types.md#virtualmenuphase) | no | What happened to this view. |
+| `size` | `i32` | no | The number of display slots above the player's inventory. |
+| `player` | [`handle:player`](README.md#handles) | no | The player, only while connected. Optional. |
+| `slot` | `i32` | no | The slot, or -999 for outside the window. Optional. |
+| `button` | `i32` | no | The mouse button or hotbar key. Optional. |
+| `action` | [`enum:ClickAction`](types.md#clickaction) | no | What the click does. Optional. |
+| `carried` | `item` | no | The stack on the cursor, left out if empty. Optional. |
+| `inventory` | [`handle:inventory`](README.md#handles) | no | A read-only snapshot in menu slot order, valid only during this callback. With `click`, the menu's slots and then the player's. With `closed`, the menu's own, only if players could move items in it. Optional. |
+
+## block_break_check
+
+Before a player's block break is simulated, with the target's block entity data. Requires `action_audit`. A veto cannot be cleared. Only reads, logging and cancellation are allowed.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 62 | 1.4 | region | yes | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `record` | `nbt` | no | The immutable action record. See the events guide for its fields. |
+
+## block_break_committed
+
+After a player removes a block. Requires `action_audit`. The record describes the target and any item drops traced to its container. It does not describe the whole tick.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 63 | 1.4 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `record` | `nbt` | no | The immutable action record. See the events guide for its fields. |
+
+## item_pickup_committed
+
+After a dropped item changes a player's inventory, including a partial pickup. Requires `action_audit`. A matching item UUID alone does not prove that a stack never merged.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 64 | 1.4 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `record` | `nbt` | no | The immutable action record. See the events guide for its fields. |
+
+## world_restore_result
+
+The result of `world_restore`, delivered only to the requesting plugin while it remains enabled. Requires `action_audit`. A conflict changes nothing.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 65 | 1.5 | global | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `request` | `i64` | no | The request number. |
+| `world` | [`handle:world`](README.md#handles) | no | The world. |
+| `record` | `nbt` | no | The outcome, the plan's `key` and any conflicts. See the worlds and blocks guide for its fields. |
+
+## brew
+
+On the last tick of a valid brew, before consuming the ingredient. Cancelling keeps the inputs and pauses the batch.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 66 | 1.6 | region | yes | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | no | The stand's world. |
+| `pos` | `block_pos` | no | The brewing stand. |
+| `ingredient` | `item` | no | The ingredient stack before the stand takes one. |
+| `bottles` | `nbt` | no | Input stacks keyed by occupied bottle slot (`0`, `1`, `2`). |
+| `recipes` | `nbt` | no | Matched recipe IDs keyed by bottle slot. |
+| `results` | `nbt` | yes | Output stacks keyed by bottle slot. Replace the compound in one edit, keeping the same keys and one item per changed slot. |
+| `ticks` | `i32` | no | The batch's total brewing time in ticks. |
+
+## brew_start
+
+After the brewing stand spends one fuel charge to start a new batch. A saved cook does not start again on load.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 67 | 1.6 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | no | The stand's world. |
+| `pos` | `block_pos` | no | The brewing stand. |
+| `ingredient` | `item` | no | The ingredient stack before the stand takes one. |
+| `bottles` | `nbt` | no | Input stacks keyed by occupied bottle slot (`0`, `1`, `2`). |
+| `recipes` | `nbt` | no | Matched recipe IDs keyed by bottle slot. |
+| `ticks` | `i32` | yes | The computed cook time. Set 1 to 32767 ticks to change both remaining and total time. |
+
+## player_use_item
+
+Before a player uses a held stack outside a targeted block or entity interaction. A client can request this after an interaction passes. Cancelling prevents both normal use and the replacement cooldown.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 68 | 1.6 | region | yes | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `hand` | [`enum:Hand`](types.md#hand) | no | The hand used. |
+| `item` | `item` | no | The held stack. |
+| `sneaking` | `bool` | no | Whether the server sees the player sneaking. |
+| `handled` | `bool` | yes | Set true to replace normal use. The server keeps the item and applies only the requested cooldown. |
+| `cooldown_ticks` | `i32` | yes | 1 to 72000 to start a cooldown of that many ticks for the stack's normal group, handled or not. It starts with the use and replaces the item's own cooldown. 0 starts none, and a normal use keeps the item's own. |
+
+## player_crafted
+
+One batch of a player craft, reported in order after the entire click commits. A rejected click sends no notifications.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 69 | 1.6 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `recipe` | `str` | no | The recipe's ID. |
+| `result` | `item` | no | The approved recipe output before map processing or changes to a thrown item. |
+| `grid` | `nbt` | no | Input stacks at the start of this batch, keyed by zero-based slot in row order. Empty slots are omitted. |
+| `width` | `i32` | no | Grid width, 2 for the inventory or 3 for a table. |
+| `batch` | `i32` | no | Batch number in this click, starting at one. |
+| `batches` | `i32` | no | The total number of committed batches in this click. |
+| `action` | [`enum:ClickAction`](types.md#clickaction) | no | What the click does. |
+| `button` | `i32` | no | The mouse button or hotbar key. |
+
+## player_effect_removed
+
+An effect left a connected player's active list. Delivered in removal order at the next plugin barrier. Promoting a hidden effect is an update. Silent resets on death or disconnect do not fire this event.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 70 | 1.6 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `effect` | [`handle:registry_entry`](README.md#handles) | no | The removed mob effect. |
+| `active_again` | `bool` | no | Whether the same effect type is active again when the notification runs. |
+
+## player_item_wear
+
+Net durability loss after enchantments and same-tick repairs such as Mending, grouped by player on the next play tick with one entry per worn slot.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 71 | 1.6 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `changes` | `nbt` | no | List of compounds with slot (player menu index 0-45, or 46 for the open menu cursor), item (stack before that item's first durability change in the tick), max and left (remaining durability, 0 when broken). |
+
+## player_equipment_changed
+
+A player's final equipment at the plugin barrier. The first observation, respawn and plugin reload start with a fresh snapshot. Later notifications coalesce changes, including item counts and components. Empty slots are omitted.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 72 | 1.7 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player wearing or holding the items. |
+| `revision` | `i64` | no | Positive observation number for this connection. A newer revision replaces the entire previous snapshot. |
+| `initial` | `bool` | no | True on a fresh snapshot, even when every slot is empty. |
+| `before` | `nbt` | no | Previous equipment by slot, or an empty compound on a fresh snapshot. |
+| `after` | `nbt` | no | Current stacks keyed by mainhand, offhand, feet, legs, chest, head, body and saddle. |
+| `unavailable` | `bool` | no | True if the current equipment cannot fit an event. Both compounds are empty. Discard prior bonuses and wait for a fresh snapshot. Optional. |
+
+## player_action
+
+A committed gameplay action. This observation cannot cancel the action. Optional context belongs to this action only. A target ID is a world-local snapshot, never a persistent handle.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 73 | 1.10 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player who acted. |
+| `world` | [`handle:world`](README.md#handles) | no | The world where it happened. |
+| `action` | `str` | no | The action key. See the events guide for supported values. |
+| `tick` | `i64` | no | The server tick of the action. |
+| `x` | `f64` | no | Player x coordinate. |
+| `y` | `f64` | no | Player y coordinate. |
+| `z` | `f64` | no | Player z coordinate. |
+| `target` | `i32` | no | Runtime entity ID at the time of the action. Optional. |
+| `item` | `str` | no | Item registry key associated with the action. Optional. |
+| `weapon` | `str` | no | Registry key of the bow or crossbow that fired the projectile, when provided. Optional. |
+| `slot` | `str` | no | Equipment slot of the repaired item. Optional. |
+| `amount` | `i32` | no | Durability restored by this repair, in points. Optional. |
+| `block` | `block_pos` | no | The target block, when the action has one. Optional. |
+
+## block_placed
+
+A block item successfully placed its primary block. Reports the resulting state after placement callbacks. Use block_place to cancel before the write.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 74 | 1.10 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player who acted. |
+| `world` | [`handle:world`](README.md#handles) | no | The world where it happened. |
+| `pos` | `block_pos` | no | The primary placement position. |
+| `state` | `u32` | no | The live runtime state after placement. |
+| `against` | `block_pos` | no | The clicked block. |
+| `hand` | [`enum:Hand`](types.md#hand) | no | The hand used. |
+| `item` | `str` | no | The original item registry key. |
+| `tick` | `i64` | no | The server tick of the action. |
+
+## piston_committed
+
+A piston started moving blocks. Destinations may contain moving blocks until the movement settles. Recheck the final state before activating a device.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 75 | 1.10 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | no | The world where it happened. |
+| `pos` | `block_pos` | no | The piston. |
+| `extending` | `bool` | no | Whether the piston extends. |
+| `blocks` | `list:block_pos` | no | Source positions in move order. |
+| `destinations` | `list:block_pos` | no | The destination of each source. |
+| `states` | `nbt` | no | Int array of source runtime state IDs in the same order. |
+| `destroyed` | `list:block_pos` | no | Positions destroyed by the move. |
+
+## player_attack_entity
+
+A player is about to hit an entity in reach with their own hand: a mob, another player, an item frame, a painting, an armor stand, a vehicle or anything else that can be hit. A sweep and a stab ask once for each entity they meet. Cancelling leaves the entity as it is, with no damage, knockback or fire. Projectiles don't ask.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 76 | 1.11 | region | yes | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `entity` | [`handle:entity`](README.md#handles) | no | The entity, a player among them. |
+
+## player_boxes_changed
+
+A player is in other tagged boxes of this plugin's own `world_guards_set` than a tick ago: they walked, rode, were teleported, changed worlds or joined, or the boxes themselves changed. Only the plugin whose boxes they are is told, once a tick at most, after the move. A player who leaves the server isn't told of as leaving boxes; `player_quit` is. To keep them in or out, refuse 45 or 46 in the box.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 77 | 1.11 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `world` | [`handle:world`](README.md#handles) | no | The world they're in now, where the boxes they entered are. |
+| `change` | `nbt` | no | A compound of two int arrays of tags: `entered` and `left`. The boxes left may be of the world they were in before. |
+
+## player_experience_gain
+
+A player is about to gain experience from an orb or from a harvest collected with `instant_xp`, after Mending took its share. Cancelling gives none, and the orb is still used up. Commands, advancements and plugins don't fire it.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 78 | 1.15 | region | yes | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `amount` | `i32` | yes | Experience points, at least 0. |
+| `reason` | `str` | no | Where they come from: `orb` or `mining`. |
+
+## player_level_change
+
+A player's level is no longer what plugins last knew, whatever changed it: experience, enchanting, an anvil, a command, a plugin, or respawning without it. Delivered at the next plugin barrier, with changes in between joined into one. Joining doesn't fire it.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 79 | 1.15 | region | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | no | The player. |
+| `old_level` | `i32` | no | The level before. |
+| `new_level` | `i32` | no | The level now. |
+
+## world_state_change
+
+A world's time was moved, its clock started or stopped, or its weather, difficulty, PvP or mob spawning is no longer what it was, whatever changed it. Time passing doesn't fire it. Delivered at the next plugin barrier in the order things changed, one event for each world and field, with changes in between joined into one. `weather_change` can refuse weather beforehand.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 80 | 1.23 | global | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | no | The world. |
+| `what` | [`enum:WorldStateField`](types.md#worldstatefield) | no | What changed. |
+| `cause` | [`enum:StateCause`](types.md#statecause) | no | What changed it, the last where several did. |
+| `before` | `i64` | no | The value before, as `what` says. |
+| `after` | `i64` | no | The value it was changed to. A running clock may have moved on since. |
+
+## game_rule_change
+
+A game rule has a new value. Delivered at the next plugin barrier, in order with `world_state_change`, with changes in between joined into one. Setting a rule to the value it has doesn't fire it.
+
+| ID | Since | Scopes | Cancellable | Feature |
+| --- | --- | --- | --- | --- |
+| 81 | 1.23 | global | no | `core` |
+
+| Field | Type | Mutable | Description |
+| --- | --- | --- | --- |
+| `rule` | `str` | no | The rule's ID, such as `minecraft:keep_inventory`. |
+| `cause` | [`enum:StateCause`](types.md#statecause) | no | What changed it, the last where several did. |
+| `before` | `str` | no | The value before: `true`, `false` or a whole number. |
+| `after` | `str` | no | The value now. |

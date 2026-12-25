@@ -1,4 +1,4 @@
-/// Checks CAL-1559: deferred updater restart logging in all 5 locales, pending-update control-line
+/// Checks CAL-1559: deferred updater restart logging in all 6 locales, pending-update control-line
 /// encoding/decoding, build-identity matching, control-channel handoff into `Restarter.probation`,
 /// and `UpdateMsg.RememberStaged` deduplication so auto-updates do not re-download already-staged
 /// builds and overwrite `.prev`.
@@ -153,7 +153,6 @@ fn remember_staged_skips_redownload() {
         world_dir: dir.copy(),
         backups_dir: path.join(dir.copy(), "backups"),
         auto_update: String("apply"),
-        auto_upgrade: false,
         initial_delay_ms: 50,
         check_interval_ms: 60000,
         current_version: String("26.4"),
@@ -188,7 +187,7 @@ fn remember_staged_skips_redownload() {
         }
         while let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _ } => {
+                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _, client: _ } => {
                     panic("auto-update for an already-staged build should not emit ReadyHotRestart")
                 },
                 _ => {},
@@ -218,7 +217,7 @@ fn remember_staged_skips_redownload() {
         }
         while let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag, commit, auto } => {
+                UpdateEvent.ReadyHotRestart { tag, commit, auto, client: _ } => {
                     check(tag == "nightly-2026-12-12" and commit == "aaaaaaa1234567" and not auto, "manual apply of already-staged build mismatch")
                     got_manual_ready = true
                 },
@@ -238,7 +237,7 @@ fn remember_staged_skips_redownload() {
 }
 
 fn deferred_updater_i18n_all_locales() {
-    let locales: List<Locale> = [Locale.En, Locale.Zh, Locale.Ja, Locale.Es, Locale.Pt]
+    let locales: List<Locale> = Locale.all()
     let tag = String("nightly-2026-12-12")
     let en_wait = updater_waiting_restart(Locale.En, tag.copy())
     let en_resume = updater_restart_resuming(Locale.En, tag.copy())

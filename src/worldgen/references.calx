@@ -15,40 +15,245 @@ pub fn chunk_key(x: i32, z: i32) -> i64 {
     return i64(u32.wrap(x)) | (i64(u32.wrap(z)) << 32)
 }
 
+/// Compact per-region chunk bitset (128 bytes per 32x32 region = 0.125 bytes/chunk) replacing
+/// unbounded per-chunk `OpenHashSet<i64>` tables (CAL-593), by `chunk_key`.
+pub struct ChunkBitset {
+    regions: OpenHashMap<i64, List<u64>> = OpenHashMap<i64, List<u64>>()
+}
+
+impl ChunkBitset {
+    pub fn is_empty(self) -> bool {
+        return self.regions.is_empty()
+    }
+
+    pub fn insert(mut self, k: i64) {
+        let x = i32.wrap(k)
+        let z = i32.wrap(k >> 32)
+        let rk = chunk_key(x >> 5, z >> 5)
+        let bit = (x & 31) + (z & 31) * 32
+        let word = usize.wrap(bit >> 6)
+        let mask = 1u64 << u64.wrap(bit & 63)
+        if self.regions.contains(rk) {
+            self.regions[rk][word] |= mask
+            return
+        }
+        var words: List<u64> = [0u64; 16]
+        words[word] = mask
+        self.regions.insert(rk, words)
+    }
+
+    pub fn contains(self, k: i64) -> bool {
+        let x = i32.wrap(k)
+        let z = i32.wrap(k >> 32)
+        let rk = chunk_key(x >> 5, z >> 5)
+        let words = self.regions.find(rk) else return false
+        let bit = (x & 31) + (z & 31) * 32
+        let word = usize.wrap(bit >> 6)
+        return (words[word] & (1u64 << u64.wrap(bit & 63))) != 0u64
+    }
+
+    pub fn remove(mut self, k: i64) {
+        if not self.contains(k) {
+            return
+        }
+        let x = i32.wrap(k)
+        let z = i32.wrap(k >> 32)
+        let rk = chunk_key(x >> 5, z >> 5)
+        let bit = (x & 31) + (z & 31) * 32
+        let word = usize.wrap(bit >> 6)
+        self.regions[rk][word] ^= 1u64 << u64.wrap(bit & 63)
+    }
+
+    pub fn any_in_box(self, min_x: i32, max_x: i32, min_z: i32, max_z: i32) -> bool {
+        if self.regions.is_empty() {
+            return false
+        }
+        for rz in (min_z >> 5)..(max_z >> 5) + 1 {
+            for rx in (min_x >> 5)..(max_x >> 5) + 1 {
+                let words = self.regions.find(chunk_key(rx, rz)) else continue
+                let lx0 = (min_x - (rx << 5)).max(0)
+                let lx1 = (max_x - (rx << 5)).min(31)
+                let lz0 = (min_z - (rz << 5)).max(0)
+                let lz1 = (max_z - (rz << 5)).min(31)
+                let row_mask = ((1u64 << u64.wrap(lx1 - lx0 + 1)) - 1u64) << u64.wrap(lx0)
+                for lz in lz0..lz1 + 1 {
+                    let word = usize.wrap(lz >> 1)
+                    let shift = u64.wrap((lz & 1) * 32)
+                    if (words[word] & (row_mask << shift)) != 0u64 {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+}
+
+/// The chunks come to `STRUCTURE_STARTS` this run, whose starts `StructureCheck` knows,
+/// `onStructureStartsAvailable` (CAL-526).
+pub struct StartsCame {
+    /// Those that came there by a read, or were made for no more than their starts.
+    pub alone: ChunkBitset = ChunkBitset()
+    /// Those the generator made, which brought each chunk within 11 of them there too.
+    pub made: ChunkBitset = ChunkBitset()
+}
+
+impl StartsCame {
+    /// Whether the chunk x, z has come there.
+    pub fn contains(self, x: i32, z: i32) -> bool {
+        if self.alone.contains(chunk_key(x, z)) {
+            return true
+        }
+        return self.made.any_in_box(x - 11, x + 11, z - 11, z + 11)
+    }
+}
+
 /// A chunk's references to one structure: the chunks its starts are in, in a fastutil set's order.
 pub struct Refs {
     pub structure: usize
     pub chunks: LongOpenHashSet
 }
 
-/// Every chunk's starts, by `chunk_key`.
+const START_CELL_SHIFT: i32 = 4
+
+/// Cached horizontal bounds of a non-empty start, with terrain-adaptation margin applied.
+pub struct StartEntry {
+    pub structure: usize
+    pub min_x: i32
+    pub min_z: i32
+    pub max_x: i32
+    pub max_z: i32
+}
+
+/// Every chunk's starts, by `chunk_key`, with an optional spatial index of non-empty starts
+/// populated by `Scheduler` so `create_references` skips empty chunks and avoids recomputing
+/// `pieces_box` on every query.
 pub struct StartMap {
     pub chunks: Map<i64, Shared<List<Start>>>
+    pub indexed: bool = false
+    pub non_empty: Map<i64, List<StartEntry>> = Map<i64, List<StartEntry>>()
+    pub cells: Map<i64, List<i64>> = Map<i64, List<i64>>()
 }
 
 impl StartMap {
     pub fn new() -> StartMap {
         return StartMap { chunks: Map<i64, Shared<List<Start>>>() }
     }
+
+    pub fn new_indexed() -> StartMap {
+        return StartMap { chunks: Map<i64, Shared<List<Start>>>(), indexed: true }
+    }
+
+    pub fn put(mut self, s: Structures, key: i64, shared: own Shared<List<Start>>) {
+        if self.indexed {
+            var entries = List<StartEntry>()
+            for start in shared.value {
+                let st = s.structure_ids.get(start.id) else continue
+                if start.pieces.is_empty() {
+                    continue
+                }
+                var b = pieces_box(start.pieces)
+                if s.structures[st].adaptation != ADAPT_NONE {
+                    b.min_x -= 12
+                    b.min_z -= 12
+                    b.max_x += 12
+                    b.max_z += 12
+                }
+                entries.push(StartEntry { structure: st, min_x: b.min_x, min_z: b.min_z, max_x: b.max_x, max_z: b.max_z })
+            }
+            let had = self.non_empty.contains(key)
+            if entries.is_empty() {
+                if had {
+                    _ = self.non_empty.remove(key)
+                    self.remove_from_cell(key)
+                }
+            } else {
+                self.non_empty.insert(key, entries)
+                if not had {
+                    let cell = chunk_key(i32.wrap(key) >> START_CELL_SHIFT, i32.wrap(key >> 32) >> START_CELL_SHIFT)
+                    if self.cells.contains(cell) {
+                        self.cells[cell].push(key)
+                    } else {
+                        self.cells.insert(cell, [key])
+                    }
+                }
+            }
+        }
+        self.chunks.insert(key, shared)
+    }
+
+    pub fn remove(mut self, key: i64) -> Shared<List<Start>>? {
+        if self.indexed {
+            match self.non_empty.remove(key) {
+                some(_) => self.remove_from_cell(key),
+                none => {},
+            }
+        }
+        return self.chunks.remove(key)
+    }
+
+    fn remove_from_cell(mut self, key: i64) {
+        let cell = chunk_key(i32.wrap(key) >> START_CELL_SHIFT, i32.wrap(key >> 32) >> START_CELL_SHIFT)
+        if not self.cells.contains(cell) {
+            return
+        }
+        var i: usize = 0
+        while i < self.cells[cell].len() {
+            if self.cells[cell][i] == key {
+                let last = self.cells[cell].len() - 1
+                if i != last {
+                    self.cells[cell].swap(i, last)
+                }
+                _ = self.cells[cell].pop()
+                if self.cells[cell].is_empty() {
+                    _ = self.cells.remove(cell)
+                }
+                return
+            }
+            i += 1
+        }
+    }
 }
 
 /// The structures in the registry's order, as indexes into `s.structures`.
 pub fn registry_order(s: Structures) -> List<usize> {
-    let rank = ranks_of(s)
     var out: List<usize> = [0; s.structures.len()]
+    if s.ranks.len() == s.structures.len() {
+        for i in 0..s.ranks.len() {
+            out[s.ranks[i]] = i
+        }
+        return out
+    }
+    let rank = registry_ranks(s.structures)
     for i in 0..rank.len() {
         out[rank[i]] = i
     }
     return out
 }
 
-// Each structure's place in the registry's order: as `Structures.read` worked it out, or worked
-// out now for structures put together otherwise.
-fn ranks_of(s: Structures) -> List<usize> {
-    if s.ranks.len() == s.structures.len() {
-        return s.ranks.copy()
+// Sorts structure references in the registry's order without copying `s.ranks` when precomputed.
+fn sort_refs_by_rank(s: Structures, refs: mut List<Refs>) {
+    if refs.len() < 2 {
+        return
     }
-    return registry_ranks(s.structures)
+    if s.ranks.len() == s.structures.len() {
+        for i in 1..refs.len() {
+            var j = i
+            while j > 0 and s.ranks[refs[j - 1].structure] > s.ranks[refs[j].structure] {
+                refs.swap(j - 1, j)
+                j -= 1
+            }
+        }
+        return
+    }
+    let rank = registry_ranks(s.structures)
+    for i in 1..refs.len() {
+        var j = i
+        while j > 0 and rank[refs[j - 1].structure] > rank[refs[j].structure] {
+            refs.swap(j - 1, j)
+            j -= 1
+        }
+    }
 }
 
 /// `createReferences` for the chunk: for each structure, the chunks within 8 of it whose start
@@ -58,6 +263,58 @@ pub fn create_references(s: Structures, starts: StartMap, cx: i32, cz: i32) -> L
     var refs = List<Refs>()
     let bx = cx << 4
     let bz = cz << 4
+    if starts.indexed {
+        if starts.non_empty.is_empty() {
+            return refs
+        }
+        var found_opt: List<(i32, i32, i64)>? = none
+        for cell_x in (cx - 8) >> START_CELL_SHIFT..=((cx + 8) >> START_CELL_SHIFT) {
+            for cell_z in (cz - 8) >> START_CELL_SHIFT..=((cz + 8) >> START_CELL_SHIFT) {
+                let list = starts.cells.find(chunk_key(cell_x, cell_z)) else continue
+                for key in list {
+                    let sx = i32.wrap(key)
+                    let sz = i32.wrap(key >> 32)
+                    if sx >= cx - 8 and sx <= cx + 8 and sz >= cz - 8 and sz <= cz + 8 {
+                        if let existing = found_opt.take() {
+                            var updated = existing
+                            updated.push((sx, sz, key))
+                            found_opt = some(updated)
+                        } else {
+                            var first = List<(i32, i32, i64)>()
+                            first.push((sx, sz, key))
+                            found_opt = some(first)
+                        }
+                    }
+                }
+            }
+        }
+        var found = found_opt else return refs
+        if found.len() > 1 {
+            found.sort()
+        }
+        for (_, _, key) in found {
+            let entries = starts.non_empty.find(key) else continue
+            for entry in entries {
+                if entry.max_x >= bx and entry.min_x <= bx + 15 and entry.max_z >= bz and entry.min_z <= bz + 15 {
+                    var at: usize? = none
+                    for i in 0..refs.len() {
+                        if refs[i].structure == entry.structure {
+                            at = some(i)
+                        }
+                    }
+                    if let i = at {
+                        _ = refs[i].chunks.add(key)
+                    } else {
+                        var set = LongOpenHashSet.new()
+                        _ = set.add(key)
+                        refs.push(Refs { structure: entry.structure, chunks: set })
+                    }
+                }
+            }
+        }
+        sort_refs_by_rank(s, mut refs)
+        return refs
+    }
     for sx in cx - 8..cx + 9 {
         for sz in cz - 8..cz + 9 {
             let key = chunk_key(sx, sz)
@@ -93,17 +350,7 @@ pub fn create_references(s: Structures, starts: StartMap, cx: i32, cz: i32) -> L
         }
     }
     // In the registry's order.
-    if refs.len() < 2 {
-        return refs
-    }
-    let rank = ranks_of(s)
-    for i in 1..refs.len() {
-        var j = i
-        while j > 0 and rank[refs[j - 1].structure] > rank[refs[j].structure] {
-            refs.swap(j - 1, j)
-            j -= 1
-        }
-    }
+    sort_refs_by_rank(s, mut refs)
     return refs
 }
 
@@ -148,17 +395,7 @@ pub fn references_read(s: Structures, refs: Tag, cx: i32, cz: i32) -> List<Refs>
             out.push(Refs { structure: st, chunks: set })
         }
     }
-    if out.len() < 2 {
-        return out
-    }
-    let rank = ranks_of(s)
-    for i in 1..out.len() {
-        var j = i
-        while j > 0 and rank[out[j - 1].structure] > rank[out[j].structure] {
-            out.swap(j - 1, j)
-            j -= 1
-        }
-    }
+    sort_refs_by_rank(s, mut out)
     return out
 }
 

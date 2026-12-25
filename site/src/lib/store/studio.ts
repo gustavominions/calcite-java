@@ -4,10 +4,11 @@
 // draft listing stays a draft until its table goes into a bundle. Everything a publisher or the
 // server wrote stays text.
 
-import { api, type ReviewState, type Route } from './admin';
+import { LOCALES, type Locale } from '@/lib/i18n/config';
+import { api, ApiError, type ReviewState, type Route } from './admin';
 import type { Entry } from './directory';
 import { COMMAND_MAX, COMMANDS_MAX, DESCRIPTION_MAX, FOCUS_MAX, SUMMARY_MAX, TAG, TAGS_MAX, translationsOf, type Translations } from './listing';
-import { httpsUrl, imageSrc } from './safe';
+import { directoryText, hasHidden, imageSrc } from './safe';
 
 /** One of the signed-in publisher's uploads, as GET /api/v1/uploads sends it. */
 export interface Upload {
@@ -82,6 +83,8 @@ export interface MediaItem {
 	type: string;
 	width: number;
 	height: number;
+	/** How wide it is in pixels of its own when it's pixel art. */
+	pixels?: number | null;
 	size: number;
 	alt: string;
 	position: number;
@@ -209,7 +212,7 @@ export interface StudioProject {
 	releases: Upload[];
 	/** The release the store serves, if one is. */
 	live: Upload | null;
-	draft: Draft | null;
+	draft: ListedDraft | null;
 	/** When anything last happened to it, in Unix seconds. */
 	touched: number;
 }
@@ -227,7 +230,7 @@ function statusOf(releases: Upload[], live: Upload | null): ProjectStatus {
 const lastTime = (u: Upload) => Math.max(u.staged_at, u.decided_at ?? 0, u.published_at ?? 0, u.revoked_at ?? 0);
 
 /** The projects the uploads and drafts make, the most recently touched first. */
-export function projectsOf(list: Upload[], drafts: Draft[]): StudioProject[] {
+export function projectsOf(list: Upload[], drafts: ListedDraft[]): StudioProject[] {
 	const byId = new Map<string, Upload[]>();
 	for (const u of list) byId.set(u.id, [...(byId.get(u.id) ?? []), u]);
 	const draftOf = new Map(drafts.map((d) => [d.id, d]));
@@ -255,6 +258,12 @@ export function projectsOf(list: Upload[], drafts: Draft[]): StudioProject[] {
 	return out.sort((a, b) => b.touched - a.touched || a.id.localeCompare(b.id));
 }
 
+/** What to call project `id` among its owner's: its name, and its ID as well when another has the same name. */
+export function labelOf(id: string, projects: StudioProject[]): string {
+	const name = directoryText(projects.find((p) => p.id === id)?.name ?? id);
+	return projects.some((p) => p.id !== id && directoryText(p.name) === name) ? `${name} (${id})` : name;
+}
+
 // Draft listings.
 
 /** What plugin.toml's [directory] table and [directory.port] take, as the draft form edits them. */
@@ -280,12 +289,17 @@ export interface Draft {
 	upstream: string;
 	projectPage: string;
 	authors: string[];
+	/** Who maintains the port. A draft kept before CAL-2782, or over MCP, may name no one. */
+	maintainers: string[];
 	permission: string;
 	/** The revision the directory has, or 0 before it's saved. */
 	revision: number;
 	/** When it was last saved, in milliseconds. */
 	updated: number;
 }
+
+/** A draft as the list of them has it, without the texts that can be long. */
+export type ListedDraft = Omit<Draft, 'description' | 'translations'>;
 
 export const emptyDraft = (): Draft => ({
 	id: '',
@@ -306,6 +320,7 @@ export const emptyDraft = (): Draft => ({
 	upstream: '',
 	projectPage: '',
 	authors: [],
+	maintainers: [],
 	permission: '',
 	revision: 0,
 	updated: 0,
@@ -313,6 +328,8 @@ export const emptyDraft = (): Draft => ({
 
 /** A plugin ID: 1 to 64 lowercase letters, digits, `_` and `-`, from a letter. */
 export const PLUGIN_ID = /^[a-z][a-z0-9_-]{0,63}$/;
+/** Plugin IDs reserved by the server or the store's routes under /plugins/<id>. */
+export const RESERVED_IDS = new Set(['minecraft', 'calcite', 'admin', 'creators', 'opengraph-image', 'plugins', 'ports', 'studio']);
 /** The longest text plugin.toml gives a listing, and the longest name and link. */
 export const TEXT_MAX = 256;
 export const NAME_MAX = 100;
@@ -323,6 +340,10 @@ export const MINECRAFT = { version: '26.4.1', protocol: 779 } as const;
 
 /** A comma-separated list as its distinct, trimmed items. */
 export const listOf = (text: string) => [...new Set(text.split(',').map((t) => t.trim()).filter(Boolean))];
+/** `d` with a port that names no maintainers maintained by `publisher`, as the form starts out. */
+export const maintained = (d: Draft, publisher: string): Draft => (d.port && !d.maintainers.length ? { ...d, maintainers: listOf(publisher) } : d);
+/** The name a port's maintainers start with: the publisher's own, else their login. It's one name, so without commas. */
+export const publisherName = (name: string, login?: string | null) => (name || login || '').replace(/\s*,\s*/g, ' ').trim();
 /** Text, one item a line, as its distinct, trimmed lines. */
 export const linesOf = (text: string) => [...new Set(text.split('\n').map((t) => t.trim()).filter(Boolean))];
 
@@ -361,20 +382,43 @@ export function isLink(s: string): boolean {
 	return LINK_PATH.test(slash < 0 ? '' : rest.slice(slash));
 }
 
-/** A link to a page, as the directory's `page_link_problem` takes a trailer: a link with a path,
- *  and not a download. */
+/** A link to a page, as the directory's `page_link_problem` takes a trailer or a port's project
+ *  page: a link with a path, and not a download. */
 export const isPageLink = (s: string) => isLink(s) && s.slice(8).includes('/') && !/\.(jar|zip)$/i.test(s);
 
-export type DraftField = 'id' | 'name' | 'category' | 'summary' | 'tags' | 'source' | 'homepage' | 'issues' | 'license' | 'calcite' | 'upstream' | 'projectPage' | 'permission' | 'description' | 'commands' | 'trailer';
-export type DraftProblem = { field: DraftField; kind: 'required' | 'format' | 'long' | 'taken' | 'tags' | 'commands'; max?: number };
+/** A license as the directory's `license_problem` takes one: an SPDX expression such as `MIT` or
+ *  `(Apache-2.0 OR MIT) AND BSD-3-Clause`. */
+export function isLicense(s: string): boolean {
+	// `l` a license, `x` one that can also be the exception after WITH, `&` AND or OR
+	const kinds = (s.match(/[()]|[^ ()]+/g) ?? []).map((t) => {
+		if (t === '(' || t === ')') return t;
+		if (t === 'AND' || t === 'OR') return '&';
+		if (t === 'WITH') return 'W';
+		const id = /^(?:DocumentRef-(.+):LicenseRef-(.+)|LicenseRef-(.*)|(.+?)(\+?))$/.exec(t);
+		const names = id?.slice(1, 5).filter((n) => n !== undefined) ?? [''];
+		if (names.some((n) => !/^[.-]*[A-Za-z0-9][A-Za-z0-9.-]*$/.test(n))) return '?';
+		return t.includes(':') || t.endsWith('+') ? 'l' : 'x';
+	});
+	let left = kinds.join('').replace(/[lx]Wx/g, 'l').replace(/x/g, 'l');
+	for (let before = ''; before !== left; ) {
+		before = left;
+		left = left.replace(/\(l\)|l&l/g, 'l');
+	}
+	return left === 'l';
+}
+
+export type DraftField = 'id' | 'name' | 'category' | 'summary' | 'tags' | 'source' | 'homepage' | 'issues' | 'license' | 'calcite' | 'upstream' | 'projectPage' | 'permission' | 'description' | 'commands' | 'trailer' | 'authors' | 'maintainers';
+/** What's wrong with a field, or with its translation into `locale`. */
+export type DraftProblem = { field: DraftField; kind: 'required' | 'format' | 'long' | 'taken' | 'tags' | 'commands' | 'link' | 'license' | 'hidden'; max?: number; locale?: Locale };
 
 const chars = (s: string) => [...s].length;
 
-/** What stops a draft becoming a [directory] table, field by field. `taken` are IDs already in use. */
+/** What stops the directory keeping a draft or a bundle using its [directory] table, field by field.
+ *  `taken` are IDs already in use. */
 export function draftProblems(d: Draft, categories: string[], taken: string[] = []): DraftProblem[] {
 	const out: DraftProblem[] = [];
 	if (!d.id) out.push({ field: 'id', kind: 'required' });
-	else if (!PLUGIN_ID.test(d.id)) out.push({ field: 'id', kind: 'format' });
+	else if (!PLUGIN_ID.test(d.id) || RESERVED_IDS.has(d.id)) out.push({ field: 'id', kind: 'format' });
 	else if (taken.includes(d.id)) out.push({ field: 'id', kind: 'taken' });
 	if (!d.name.trim()) out.push({ field: 'name', kind: 'required' });
 	else if (chars(d.name) > NAME_MAX) out.push({ field: 'name', kind: 'long', max: NAME_MAX });
@@ -384,19 +428,40 @@ export function draftProblems(d: Draft, categories: string[], taken: string[] = 
 	if (d.tags.length > TAGS_MAX) out.push({ field: 'tags', kind: 'tags', max: TAGS_MAX });
 	else if (d.tags.some((t) => !TAG.test(t))) out.push({ field: 'tags', kind: 'format' });
 	for (const field of ['source', 'homepage', 'issues'] as const) {
-		if (d[field] && (!httpsUrl(d[field]) || d[field].length > TEXT_MAX)) out.push({ field, kind: 'format' });
+		if (d[field].trim() && !isLink(d[field].trim())) out.push({ field, kind: 'link' });
 	}
 	if (chars(d.license) > TEXT_MAX) out.push({ field: 'license', kind: 'long', max: TEXT_MAX });
+	else if (d.license.trim() && !hasHidden(d.license.trim()) && !isLicense(d.license.trim())) out.push({ field: 'license', kind: 'license' });
 	if (chars(d.description) > DESCRIPTION_MAX) out.push({ field: 'description', kind: 'long', max: DESCRIPTION_MAX });
 	if (d.commands.length > COMMANDS_MAX) out.push({ field: 'commands', kind: 'commands', max: COMMANDS_MAX });
 	else if (d.commands.some((c) => !c.startsWith('/') || c.startsWith('/ ') || chars(c) > COMMAND_MAX)) out.push({ field: 'commands', kind: 'format' });
-	if (d.trailer && !isPageLink(d.trailer)) out.push({ field: 'trailer', kind: 'format' });
+	if (d.trailer.trim() && !isPageLink(d.trailer.trim())) out.push({ field: 'trailer', kind: 'link' });
 	if (!/^\d+\.\d+\.\d+$/.test(d.calcite)) out.push({ field: 'calcite', kind: d.calcite ? 'format' : 'required' });
 	if (d.port) {
+		if (!d.authors.length) out.push({ field: 'authors', kind: 'required' });
+		if (!d.maintainers.length) out.push({ field: 'maintainers', kind: 'required' });
 		if (!d.upstream.trim()) out.push({ field: 'upstream', kind: 'required' });
-		if (!d.projectPage) out.push({ field: 'projectPage', kind: 'required' });
-		else if (!httpsUrl(d.projectPage)) out.push({ field: 'projectPage', kind: 'format' });
+		if (!d.projectPage.trim()) out.push({ field: 'projectPage', kind: 'required' });
+		else if (!isPageLink(d.projectPage.trim())) out.push({ field: 'projectPage', kind: 'link' });
 		if (!d.permission.trim()) out.push({ field: 'permission', kind: 'required' });
+	}
+	const authors = d.authors.join(', ');
+	const maintainers = d.maintainers.join(', ');
+	for (const [field, value] of [['authors', authors], ['maintainers', maintainers], ['upstream', d.upstream], ['permission', d.permission]] as const) {
+		if (chars(value) > TEXT_MAX) out.push({ field, kind: 'long', max: TEXT_MAX });
+	}
+	for (const field of ['name', 'summary', 'license', 'upstream', 'permission'] as const) {
+		if (hasHidden(d[field].trim())) out.push({ field, kind: 'hidden' });
+	}
+	if (hasHidden(authors)) out.push({ field: 'authors', kind: 'hidden' });
+	if (hasHidden(maintainers)) out.push({ field: 'maintainers', kind: 'hidden' });
+	if (hasHidden(d.description, true)) out.push({ field: 'description', kind: 'hidden' });
+	if (d.commands.some((c) => hasHidden(c))) out.push({ field: 'commands', kind: 'hidden' });
+	const translated = translationsOf(d.translations);
+	for (const locale of LOCALES) {
+		for (const field of ['name', 'summary', 'description'] as const) {
+			if (hasHidden(translated[locale]?.[field] ?? '', field === 'description')) out.push({ field, kind: 'hidden', locale });
+		}
 	}
 	return out;
 }
@@ -429,8 +494,8 @@ export function directoryToml(d: Draft): string {
 	if (d.commands.length) lines.push(`commands = ${tomlList(d.commands)}`);
 	if (d.trailer.trim()) lines.push(`trailer = ${tomlString(d.trailer.trim())}`);
 	if (d.port) {
-		lines.push('', '[directory.port]', `upstream = ${tomlString(d.upstream.trim())}`, `project_page = ${tomlString(d.projectPage)}`);
-		lines.push(`authors = ${tomlList(d.authors)}`, `maintainers = []`, `license_or_permission = ${tomlString(d.permission.trim())}`);
+		lines.push('', '[directory.port]', `upstream = ${tomlString(d.upstream.trim())}`, `project_page = ${tomlString(d.projectPage.trim())}`);
+		lines.push(`authors = ${tomlList(d.authors)}`, `maintainers = ${tomlList(d.maintainers)}`, `license_or_permission = ${tomlString(d.permission.trim())}`);
 	}
 	lines.push('', '[[directory.compatibility]]', `mc_version = ${tomlString(MINECRAFT.version)}`, `protocol = ${MINECRAFT.protocol}`);
 	lines.push(`calcite_version = ${tomlString(d.calcite)}`, `players = "no_client_install"`);
@@ -441,7 +506,7 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 const positive = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : 0);
 
 /** A draft as GET /api/v1/projects lists it, or null when it isn't one. */
-export function draftOf(v: unknown): Draft | null {
+export function listedDraftOf(v: unknown): ListedDraft | null {
 	if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
 	const p = v as Record<string, unknown>;
 	const id = text(p.id);
@@ -458,18 +523,25 @@ export function draftOf(v: unknown): Draft | null {
 		homepage: text(p.homepage),
 		issues: text(p.issues),
 		license: text(p.license),
-		description: text(p.description),
-		translations: translationsOf(p.translations),
 		commands: Array.isArray(p.commands) ? p.commands.filter((c): c is string => typeof c === 'string') : [],
 		trailer: text(p.trailer),
 		calcite: text(p.calcite),
 		upstream: text(p.original),
 		projectPage: text(p.upstream),
 		authors: listOf(text(p.authors)),
+		maintainers: listOf(text(p.maintainers)),
 		permission: text(p.permission),
 		revision,
 		updated: positive(p.updated) * 1000,
 	};
+}
+
+/** A draft as GET and PUT /api/v1/projects/<id> answer it, or null when it isn't one. */
+export function draftOf(v: unknown): Draft | null {
+	const listed = listedDraftOf(v);
+	if (!listed) return null;
+	const p = v as Record<string, unknown>;
+	return { ...listed, description: text(p.description), translations: translationsOf(p.translations) };
 }
 
 /** The body PUT /api/v1/projects/<id> takes for the draft: a new one with its kind, or an edit at
@@ -495,23 +567,53 @@ export function fieldsOf(d: Draft): Record<string, unknown> {
 		original: or(d.upstream),
 		upstream: or(d.projectPage),
 		authors: d.authors.length ? d.authors.join(', ') : null,
+		maintainers: d.maintainers.length ? d.maintainers.join(', ') : null,
 		permission: or(d.permission),
 	};
 }
 
-/** The signed-in publisher's drafts, the newest first. */
-export async function drafts(): Promise<Draft[]> {
-	const r = await api<{ projects?: unknown }>('GET', '/projects');
-	return (Array.isArray(r.projects) ? r.projects : []).map(draftOf).filter((x): x is Draft => x !== null);
+/** The form's field for each of the API's that has another name. */
+const API_FIELDS: Record<string, DraftField> = { repository: 'source', original: 'upstream', upstream: 'projectPage' };
+const SAME_FIELDS: DraftField[] = ['id', 'name', 'category', 'summary', 'tags', 'homepage', 'issues', 'license', 'calcite', 'permission', 'description', 'commands', 'trailer', 'authors', 'maintainers'];
+
+/** The form's field a refused draft names, and the language when it's a translation, or null when
+ *  the form has none. */
+export function refusedField(e: unknown): { field: DraftField; locale?: Locale } | null {
+	if (!(e instanceof ApiError)) return null;
+	const [head, language, part] = e.field.split('.');
+	if (head === 'translations') {
+		const locale = LOCALES.find((l) => l === language);
+		const field = (['name', 'summary', 'description'] as const).find((f) => f === part);
+		return locale && field ? { field, locale } : null;
+	}
+	const field = Object.hasOwn(API_FIELDS, head) ? API_FIELDS[head] : SAME_FIELDS.find((f) => f === head);
+	return field ? { field } : null;
 }
 
-/** Saves the draft, answering it as the directory keeps it. */
-export async function saveDraft(token: string, d: Draft): Promise<Draft> {
-	const r = await api<{ project?: unknown }>('PUT', `/projects/${enc(d.id)}`, token, fieldsOf(d));
-	const saved = draftOf(r.project);
-	if (!saved) throw new TypeError('the directory answered something that is not a draft');
-	return saved;
+/** The signed-in publisher's drafts, the newest first. */
+export async function drafts(): Promise<ListedDraft[]> {
+	const r = await api<{ drafts?: unknown }>('GET', '/projects');
+	return (Array.isArray(r.drafts) ? r.drafts : []).map(listedDraftOf).filter((x): x is ListedDraft => x !== null);
 }
+
+/** The whole of the draft `listed` among those `opened`, or null when it has to be read: it hasn't
+ *  been, or it was saved elsewhere since. One deleted and made again starts at revision 1 too. */
+export function wholeOf(listed: ListedDraft | null, opened: ReadonlyMap<string, Draft>): Draft | null {
+	const whole = listed && opened.get(listed.id);
+	return whole && whole.revision === listed.revision && whole.updated === listed.updated ? whole : null;
+}
+
+function answered(r: { project?: unknown }): Draft {
+	const d = draftOf(r.project);
+	if (!d) throw new TypeError('the directory answered something that is not a draft');
+	return d;
+}
+
+/** The signed-in publisher's draft with this ID, whole. */
+export const draft = (id: string) => api<{ project?: unknown }>('GET', `/projects/${enc(id)}`).then(answered);
+
+/** Saves the draft, answering it as the directory keeps it. */
+export const saveDraft = (token: string, d: Draft) => api<{ project?: unknown }>('PUT', `/projects/${enc(d.id)}`, token, fieldsOf(d)).then(answered);
 
 export const removeDraft = (token: string, id: string) => api<{ removed: boolean }>('DELETE', `/projects/${enc(id)}`, token).then(() => undefined);
 
@@ -530,18 +632,24 @@ export const emptyProfile = (): Profile => ({ name: '', bio: '', website: '', di
 export const X_HANDLE = /^@?[A-Za-z0-9_]{1,15}$/;
 
 export type ProfileField = keyof Profile;
-export type ProfileProblem = { field: ProfileField; kind: 'long' | 'format'; max?: number };
+export type ProfileProblem = { field: ProfileField; kind: 'long' | 'format' | 'link' | 'hidden'; max?: number };
 
 export function profileProblems(p: Profile): ProfileProblem[] {
 	const out: ProfileProblem[] = [];
 	if (chars(p.name) > NAME_MAX) out.push({ field: 'name', kind: 'long', max: NAME_MAX });
 	if (chars(p.bio) > BIO_MAX) out.push({ field: 'bio', kind: 'long', max: BIO_MAX });
 	for (const field of ['website', 'discord'] as const) {
-		if (p[field] && !httpsUrl(p[field])) out.push({ field, kind: 'format' });
+		if (p[field] && !isLink(p[field])) out.push({ field, kind: 'link' });
 	}
+	if (hasHidden(p.name)) out.push({ field: 'name', kind: 'hidden' });
+	if (hasHidden(p.bio, true)) out.push({ field: 'bio', kind: 'hidden' });
 	if (p.x && !X_HANDLE.test(p.x)) out.push({ field: 'x', kind: 'format' });
 	return out;
 }
+
+/** The form's field a refused profile names, or null. */
+export const refusedProfileField = (e: unknown): ProfileField | null =>
+	e instanceof ApiError ? ((['name', 'bio', 'website', 'discord', 'x'] as const).find((f) => f === e.field) ?? null) : null;
 
 /** A profile as GET /api/v1/profile gives it, each member text. */
 export function profileOf(v: unknown): Profile {

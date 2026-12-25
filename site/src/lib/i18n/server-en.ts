@@ -109,6 +109,7 @@ export interface ServerDict {
 				again: string;
 				clock: string;
 				caption: string;
+				captionPacks: string;
 				aria: string;
 			};
 		};
@@ -167,6 +168,7 @@ export interface ServerDict {
 			pointsLeftPacks: [string, string, string, string];
 			pointsRightVanilla: [string, string, string, string];
 			pointsRightPacks: [string, string, string, string];
+			listSep: string;
 			andOthers: string;
 		};
 		light: {
@@ -226,7 +228,7 @@ export interface ServerDict {
 export const SERVER_EN: ServerDict = {
 	site: {
 		title: 'calcite · a Minecraft server written in Calx',
-		description: 'Run a Minecraft: Java Edition server on Linux, macOS or Windows. Configure a nightly build and compare world generation with vanilla, Paper and C2ME.',
+		description: 'Run a Minecraft: Java Edition server on Linux, macOS or Windows. Configure a nightly build and compare world generation with Pumpkin, vanilla, Paper and C2ME.',
 		lead: 'A Minecraft: Java Edition server written from scratch in Calx.',
 		suffix: ' · calcite Minecraft server',
 		notMojang: 'Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.',
@@ -237,7 +239,7 @@ export const SERVER_EN: ServerDict = {
 	pages: {
 		benchmarks: {
 			title: 'Benchmarks',
-			description: 'Worldgen, lighting, and client flight benchmarks against Vanilla, Paper, and C2ME.',
+			description: 'World generation beside Pumpkin, vanilla, Paper and C2ME, light beside vanilla, and a real client joining and flying.',
 		},
 		plugins: {
 			title: 'Plugins',
@@ -292,6 +294,7 @@ export const SERVER_EN: ServerDict = {
 		kindLabels: {
 			bug: 'a vanilla bug, fixed',
 			exploit: 'an exploit, closed',
+			feature: 'Calcite does more than vanilla',
 			identity: 'Calcite says what it is',
 			performance: 'a shortcut nothing can see',
 			platform: 'where vanilla depends on its system',
@@ -314,8 +317,8 @@ export const SERVER_EN: ServerDict = {
 		start: 'Installation guide',
 		warning: 'Nightly builds only. Back up your world before opening it.',
 		worlds: { title: 'Moving a vanilla world', text: 'Use a copy of your world folder. Your data packs, whitelist and server.properties work without conversion.' },
-		cores: { title: 'Multithreading', text: 'World generation, lighting and saves run on worker threads. The game simulation still ticks on one thread.' },
-		plugins: { title: 'Plugin support', text: 'Calcite loads native Calx plugins, not Bukkit plugins. Try the SDK preview with a player command and a permission check.' },
+		cores: { title: 'Multithreading', text: 'World generation, lighting and saves run on worker threads. So do spawning, growth and weather where players are far apart. Entities tick on one thread.' },
+		plugins: { title: 'Plugin support', text: 'Calcite loads native Calx and WebAssembly plugins, not Bukkit plugins. Try a player command with a permission check.' },
 		uptime: {
 			lead: 'On Linux and macOS, players stay connected through restarts and crashes. Windows reconnects players after a restart, but a crash stops the server.',
 			title: 'Restarts and crashes',
@@ -355,7 +358,8 @@ export const SERVER_EN: ServerDict = {
 				done: 'all {total} in {s} s',
 				again: 'Generate again',
 				clock: '{s} s',
-				caption: 'Each dot is one of {total} chunks. The maps replay measured speeds on an {cpu} running Minecraft 26.3 (median of {passes} runs).',
+				caption: 'Each dot is one of {total} chunks. The maps replay measured speeds on an {cpu} (median of {passes} runs): Calcite on Minecraft 26.4.1, Pumpkin on 26.4, Java servers on 26.3.',
+				captionPacks: 'Each dot is one of {total} chunks. The maps replay measured speeds with Terralith and Terratonic on an {cpu} running Minecraft 26.3 (median of {passes} runs).',
 				aria: '{name}: {v} chunks a second on {threads}',
 			},
 		},
@@ -392,7 +396,7 @@ export const SERVER_EN: ServerDict = {
 			fig25Title: 'At 25×, {blocks} blocks a second',
 			fig100Title: 'At 100×, {blocks} blocks a second',
 			figNote: '% of the view · higher is better',
-			prose: "At 25 times vanilla's flying speed the client has nearly all of its view the whole way, and what it's missing is at the edge: the nearest chunk it doesn't have is {nearest} chunks away, at the median. At 100 times it flies {chunksPerSec} chunks a second. The circle ahead of it then needs more new chunks each second than {threads} threads can generate, and within seconds the player has outrun them, while the server keeps sending {sent} chunks a second.",
+			prose: "At 25 times vanilla's flying speed the client has nearly all of its view the whole way, and what it's missing is at the edge: the nearest chunk it doesn't have is {nearest} chunks away, at the median. At 100 times it flies {chunksPerSec} chunks a second. The circle ahead of it then needs more new chunks each second than the server can generate and send on this {threads}-thread machine, and within seconds the player has outrun it, while it keeps sending {sent} chunks a second.",
 			wholeTable: 'The whole table',
 			rows: [
 				'Joining, 95% of the chunks',
@@ -411,8 +415,8 @@ export const SERVER_EN: ServerDict = {
 		worldgen: {
 			title: 'Worldgen',
 			switchLabel: 'Data packs',
-			leadVanillaBefore: "Vanilla's own worldgen through the whole server — generated, lit, saved and compressed — beside C2ME, Paper and vanilla on the same machine. Calcite runs it with its own ",
-			leadVanillaAfter: ", and vanilla, Paper and C2ME run it with Chunky. Calcite made {r1} times C2ME's rate on one thread, and {r32} times as many on 32.",
+			leadVanillaBefore: "Vanilla's own worldgen through the whole server (generated, lit, saved and compressed) beside Pumpkin, C2ME, Paper and vanilla on the same machine. Calcite runs it with its own ",
+			leadVanillaAfter: ", Pumpkin with ChunkLoader, and vanilla, Paper and C2ME with Chunky. Calcite made {rp1} times Pumpkin's rate on one thread ({r1} times C2ME's), and {rp32} times Pumpkin's on 32 ({r32} times C2ME's).",
 			leadPacksBefore: 'C2ME publishes a benchmark that generates a world with Terralith and Terratonic, beside Paper and vanilla. Calcite runs it with its own ',
 			leadPacksAfter: ", and vanilla, Paper and C2ME run it with Chunky, on the same machine and set up as C2ME's is. Calcite made {r1} times as many chunks a second as C2ME on one thread, and {r32} times as many on 32.",
 			figCpsTitle: 'Chunks a second',
@@ -428,9 +432,9 @@ export const SERVER_EN: ServerDict = {
 			cols: ['threads', 'Calcite', 'C2ME', 'Paper', 'vanilla', 'Calcite CPU, s'],
 			memCol: "Calcite's memory, MiB",
 			pointsLeftVanilla: [
-				"Vanilla terrain with no data packs, on C2ME's seed, {seed}, on Minecraft 26.3 (Linux, median of {passes} rotating passes, one server at a time).",
+				"Vanilla terrain with no data packs, on C2ME's seed, {seed} (Linux, median of {passes} rotating passes, one server at a time). Calcite ran on Minecraft 26.4.1 and Pumpkin on 26.4; Java baselines are from 26.3 on the same machine.",
 				'Each launch starts on a new world with a {warmup}-block warm-up around the origin, then measures a {radius}-block radius around 1,000,000, 1,000,000: {chunks} chunks.',
-				'The Java servers run on JDK 25 with C2ME’s flags and a 16 GiB heap touched up front, so their peak memory is that heap and isn’t compared.',
+				'The Java servers run on JDK 25 with C2ME’s flags and a 16 GiB heap touched up front, so their peak memory is that heap and isn’t compared. Calcite peaked at 761 to 1,307 MiB RSS and Pumpkin at 668 to 1,079 MiB.',
 				'On a long run, vanilla with Chunky fills its heap, so it’s given vanilla’s own save-all flush every 120 seconds, which costs it about 8%. C2ME’s benchmark gives vanilla a patched Chunky that isn’t published.',
 			],
 			pointsLeftPacks: [
@@ -440,10 +444,10 @@ export const SERVER_EN: ServerDict = {
 				'On a long run, vanilla with Chunky fills its heap, so it’s given vanilla’s own save-all flush every 120 seconds, which costs it about 8%. C2ME’s benchmark gives vanilla a patched Chunky that isn’t published.',
 			],
 			pointsRightVanilla: [
-				'Calcite at {commit}. Vanilla on Fabric {fabric}, Paper {paper} and C2ME {c2me}, each with Chunky {chunky}, at {othersCommit}.',
-				'Paper peaked around 827 chunks a second at 16 threads and dipped slightly at 32. Vanilla leveled off around 230 to 253 a second from 8 threads up.',
-				'The rig checks Calcite’s Overworld, Nether and End generation against vanilla block for block on its seed grid.',
-				'C2ME’s own benchmark uses a 3,072-block radius, which takes vanilla hours on one thread. This one is smaller so all four servers can run across six thread counts over three passes.',
+				'Calcite at {commit}. Pumpkin {pumpkin} (Anvil, ZLib level 6, default lighting) with ChunkLoader {chunkloader} (batch size 256, auto-throttle off). Vanilla on Fabric {fabric}, Paper {paper} and C2ME {c2me}, each with Chunky {chunky}, at {othersCommit}.',
+				'Pumpkin has no worldgen worker-thread setting, so below 32 threads it is pinned with taskset (P-cores first) and runs unrestricted at 32, reaching 1,346 chunks a second. Paper peaked around 827 at 16 threads, and vanilla leveled off around 230 to 253 from 8 threads up.',
+				'The rig checks Calcite’s Overworld, Nether and End generation against vanilla block for block on its seed grid. Pumpkin’s saved .mca chunks reach minecraft:full with sky and block light populated, without a structures compound.',
+				'C2ME’s own benchmark uses a 3,072-block radius, which takes vanilla hours on one thread. This one is smaller so all five servers can run across six thread counts over three passes.',
 			],
 			pointsRightPacks: [
 				'Calcite at {commit}. Vanilla on Fabric {fabric}, Paper {paper} and C2ME {c2me}, each with Chunky {chunky}, at {othersCommit}.',
@@ -451,6 +455,7 @@ export const SERVER_EN: ServerDict = {
 				'The rig checks a sample of 264 of the chunks Calcite generates with the packs, and every one has what must be vanilla’s.',
 				'C2ME’s own benchmark uses a 3,072-block radius, which takes vanilla hours on one thread. This one is smaller so all four servers can run across six thread counts over three passes.',
 			],
+			listSep: ', ',
 			andOthers: ' and ',
 		},
 		light: {
@@ -468,11 +473,11 @@ export const SERVER_EN: ServerDict = {
 		},
 		run: {
 			title: 'Running them',
-			lead: 'From the repo, with Calx. Each one builds the release server first. The client benchmark needs a desktop with Minecraft: Java Edition installed.',
+			lead: 'From the repo, with Calx. The client and worldgen benchmarks build the release server first. The client benchmark needs a desktop with Minecraft: Java Edition installed.',
 			comments: [
 				'# a real client, joining and flying',
+				'# Calcite and Pumpkin on vanilla worldgen (3 rotating passes)',
 				'# full rotating worldgen suite: Calcite, C2ME, Paper and vanilla, with and without packs',
-				"# Calcite alone on vanilla's own worldgen",
 				"# light, beside vanilla's engine",
 			],
 			proseAfter: " has how each one is set up, and the history of every number. The site reads the results files when it's built, so a newly recorded run shows up here with the next deploy.",
@@ -480,33 +485,33 @@ export const SERVER_EN: ServerDict = {
 	},
 	plugins: {
 		title: 'Plugins',
-		lead: 'Calcite loads native Calx plugins from .calcite bundles. The same API targets sandboxed WebAssembly plugins.',
-		notBuiltTitle: 'SDK preview',
-		notBuiltBody: 'The API can still change. The five design samples below use older syntax, unlike the SDK test.',
+		lead: 'Calcite loads native Calx plugins and sandboxed WebAssembly plugins. Both use the same API.',
+		notBuiltTitle: 'API 1.0 isn’t final',
+		notBuiltBody: 'It can still take additions before it’s released. Each guide page says which of its calls, events and providers don’t work yet.',
 		nativeTitle: 'Native Calx plugins',
 		nativePoints: [
-			'Each one compiles to a shared library against the host API, and they load in parallel as the server starts.',
+			'Each one compiles to a shared library against the host API. The server gets them ready in parallel as it starts, then loads them in order.',
 			'The compiler checks where code may run, so a handler can’t touch another region’s part of the world.',
-			'The compiler puts cheap budget checks in loops, so a plugin stuck in one is stopped without a sandbox. A panic stops only the plugin that panicked.',
-			'A new build can be swapped in between ticks, with a hook to carry the old one’s state over.',
+			'The compiler puts cheap budget checks in loops, so a call stuck in one is stopped without a sandbox. A panic ends only that plugin’s call.',
+			'A new build can be swapped in between ticks. Saved records stay, and a hook converts those an older version stored.',
 		],
 		wasmTitle: 'WASM plugins',
 		wasmPoints: [
-			'The same API, as imports, in Wasmtime. Each plugin is granted its capabilities one by one.',
+			'The same API, as imports, in Wasmtime. A plugin gets the capabilities it asks for unless the server owner denies them. With require-trusted-plugins on, the owner has to grant most of them.',
 			'The runtime keeps the budgets, so a plugin from someone you don’t know can’t hold up the tick.',
-			'Any language that builds to WASM can be used. SDKs are generated from the API, starting with Rust.',
+			'The SDK is for Calx. A module built from another language has to import the calcite_v1 functions itself.',
 			'A Calx plugin that stays within the API can be built either way from the same source.',
 		],
 		coversTitle: 'What the API covers',
-		coversLead: 'The API was sketched against one rule: anything plugins commonly need should take a few lines, and work the same in both kinds of plugin.',
+		coversLead: 'Each part of the API has a guide page. Native and WASM plugins call the same functions.',
 		whereTitle: 'Where code runs',
-		whereLead: 'The API separates work in one region from server-wide tasks. Simulation still runs on one thread.',
+		whereLead: 'The API separates work in one region from server-wide tasks. Entities still tick on one thread.',
 		samplesTitle: 'The five samples',
-		samplesLead: 'These were written before Calx or the API existed, to find out what both would need. Phase 7 ports them to the real syntax and tests the plugin host with them, and Phase 9 turns them into tutorials.',
+		samplesLead: 'These were first drafted before Calx or the API existed, to find out what both would need. All five now build with the SDK, as native libraries or as WebAssembly, and Calcite tests both builds on a test server.',
 		samplesTabLabel: 'Sample plugins',
 		stressesLabel: 'Stresses:',
 		settledTitle: 'What the samples settled',
-		settledLead: 'Writing them settled how the API has to work. The points that became decisions are in the decision log.',
+		settledLead: 'Drafting them settled how the API has to work. The points that became decisions are in the decision log.',
 		hostApiLink: 'The host API, call by call',
 		samplesGithubLink: 'The samples on GitHub',
 	},

@@ -15,7 +15,7 @@ description: calcite_v1 实体组中的函数。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 40 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 40 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_snapshot(uint64_t ctx, uint64_t entity, uint8_t* out_ptr, size_t out_cap);
@@ -33,7 +33,7 @@ int32_t calcite_v1_entity_snapshot(uint64_t ctx, uint64_t entity, uint8_t* out_p
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 41 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 41 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_spawn(uint64_t ctx, uint64_t world, uint64_t kind, const uint8_t* at_ptr, size_t at_len, const uint8_t* nbt_ptr, size_t nbt_len, uint64_t* out);
@@ -54,7 +54,7 @@ int32_t calcite_v1_entity_spawn(uint64_t ctx, uint64_t world, uint64_t kind, con
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 42 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 42 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_remove(uint64_t ctx, uint64_t entity);
@@ -68,11 +68,11 @@ int32_t calcite_v1_entity_remove(uint64_t ctx, uint64_t entity);
 
 ## entity_teleport
 
-请求传送实体。若离开区域，在屏障处移交。普通区域调用将此操作加入队列。
+请求传送实体。若离开区域，在屏障处移交。普通区域调用将此操作加入队列。在 `player_teleport` 处理程序中返回 `denied`。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 43 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 43 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_teleport(uint64_t ctx, uint64_t entity, const uint8_t* to_ptr, size_t to_len);
@@ -87,11 +87,11 @@ int32_t calcite_v1_entity_teleport(uint64_t ctx, uint64_t entity, const uint8_t*
 
 ## entity_set_velocity
 
-设置实体速度。在 `mob_ai` 的 `act` 及目标的 `start`、`stop`、`tick` 中，仅对当前生物可用，与其他指令一起在它移动前执行。在 `sense`、`can_use` 和 `can_continue` 返回 `wrong_phase`，对其他实体返回 `denied`。普通区域调用将此操作加入队列。
+设置实体速度。在 `mob_ai` 的 `act` 及目标的 `start`、`stop`、`tick` 中，仅对当前生物可用，与其他指令一起在它移动前执行。在 `sense`、`can_use` 和 `can_continue` 返回 `wrong_phase`，在 `mob_ai` 调用中对当前生物以外的任何实体返回 `denied`。普通区域调用可作用于区域内的任何实体，并将此操作加入队列。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 44 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 44 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_set_velocity(uint64_t ctx, uint64_t entity, const uint8_t* velocity_ptr, size_t velocity_len);
@@ -106,11 +106,11 @@ int32_t calcite_v1_entity_set_velocity(uint64_t ctx, uint64_t entity, const uint
 
 ## entity_damage
 
-按原版伤害规则和所有战斗提供程序对实体造成伤害。在 `mob_ai` 的 `act` 中仅可作用于当前生物，返回时按 `/damage` 的方式结算。伤害不归功于玩家，所以攻击者若为玩家、有主人的驯养动物或马则返回 `bad_argument`。若生物最近 100 刻内受过玩家伤害，其死亡仍计为该玩家击杀，与原版 `/damage` 相同。在 `sense` 和 `goal` 返回 `wrong_phase`，对其他实体返回 `denied`。普通区域调用将此操作加入队列。
+按原版伤害规则和所有战斗提供程序对实体造成伤害。在 `mob_ai` 的 `act` 中仅可作用于当前生物，返回时按 `/damage` 的方式结算。伤害不归功于玩家，所以攻击者若为玩家、有主人的驯养动物或马则返回 `bad_argument`。若生物最近 100 刻内受过玩家伤害，其死亡仍计为该玩家击杀，与原版 `/damage` 相同。在 `sense` 和 `goal` 返回 `wrong_phase`，在 `mob_ai` 调用中对当前生物以外的任何实体返回 `denied`。普通区域调用可作用于区域内的任何实体，并将此操作加入队列。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 45 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 45 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_damage(uint64_t ctx, uint64_t entity, float amount, uint64_t source, uint64_t attacker);
@@ -127,11 +127,11 @@ int32_t calcite_v1_entity_damage(uint64_t ctx, uint64_t entity, float amount, ui
 
 ## entity_heal
 
-治疗活体实体，不超过其最大生命值。在 `mob_ai` 的 `act` 中仅对当前生物可用，调用返回时生效。在 `sense` 和 `goal` 返回 `wrong_phase`，对其他实体返回 `denied`。普通区域调用将此操作加入队列。
+治疗活体实体，不超过其最大生命值。在 `mob_ai` 的 `act` 中仅对当前生物可用，调用返回时生效。在 `sense` 和 `goal` 返回 `wrong_phase`，在 `mob_ai` 调用中对当前生物以外的任何实体返回 `denied`。普通区域调用可作用于区域内的任何实体，并将此操作加入队列。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 46 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 46 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_heal(uint64_t ctx, uint64_t entity, float amount);
@@ -146,11 +146,11 @@ int32_t calcite_v1_entity_heal(uint64_t ctx, uint64_t entity, float amount);
 
 ## entity_add_effect
 
-给活体实体施加状态效果。在 `mob_ai` 的 `act` 中仅可作用于当前生物，调用返回时按 `/effect give` 的规则生效。在 `sense` 与 `goal` 返回 `wrong_phase`，目标为其他实体时返回 `denied`。普通区域调用将此操作加入队列。
+给活体实体施加状态效果。在 `mob_ai` 的 `act` 中仅可作用于当前生物，调用返回时按 `/effect give` 的规则生效。在 `sense` 与 `goal` 返回 `wrong_phase`，在 `mob_ai` 调用中对当前生物以外的任何实体返回 `denied`。普通区域调用可作用于区域内的任何实体，并将此操作加入队列。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 47 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 47 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_add_effect(uint64_t ctx, uint64_t entity, uint64_t effect, int32_t duration, int32_t amplifier, uint32_t flags);
@@ -172,7 +172,7 @@ int32_t calcite_v1_entity_add_effect(uint64_t ctx, uint64_t entity, uint64_t eff
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 48 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 48 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_nbt_read(uint64_t ctx, uint64_t entity, uint8_t* out_ptr, size_t out_cap);
@@ -190,7 +190,7 @@ int32_t calcite_v1_entity_nbt_read(uint64_t ctx, uint64_t entity, uint8_t* out_p
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 49 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 49 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_nbt_merge(uint64_t ctx, uint64_t entity, const uint8_t* nbt_ptr, size_t nbt_len);
@@ -209,7 +209,7 @@ int32_t calcite_v1_entity_nbt_merge(uint64_t ctx, uint64_t entity, const uint8_t
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 50 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 50 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entities_in_box(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, uint8_t* out_ptr, size_t out_cap);
@@ -228,7 +228,7 @@ int32_t calcite_v1_entities_in_box(uint64_t ctx, uint64_t world, const uint8_t* 
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 147 | 1.0 | region | `providers` | `providers` | 不绑定协议版本 |
+| 147 | 1.0 | region, live | `providers` | `providers` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_mob_navigate(uint64_t ctx, uint64_t entity, const uint8_t* to_ptr, size_t to_len, double speed);
@@ -248,7 +248,7 @@ int32_t calcite_v1_mob_navigate(uint64_t ctx, uint64_t entity, const uint8_t* to
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 148 | 1.0 | region | `providers` | `providers` | 不绑定协议版本 |
+| 148 | 1.0 | region, live | `providers` | `providers` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_mob_stop(uint64_t ctx, uint64_t entity);
@@ -266,7 +266,7 @@ int32_t calcite_v1_mob_stop(uint64_t ctx, uint64_t entity);
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 149 | 1.0 | region | `providers` | `providers` | 不绑定协议版本 |
+| 149 | 1.0 | region, live | `providers` | `providers` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_mob_look_at(uint64_t ctx, uint64_t entity, const uint8_t* at_ptr, size_t at_len);
@@ -285,7 +285,7 @@ int32_t calcite_v1_mob_look_at(uint64_t ctx, uint64_t entity, const uint8_t* at_
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 150 | 1.0 | region | `providers` | `providers` | 不绑定协议版本 |
+| 150 | 1.0 | region, live | `providers` | `providers` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_mob_set_target(uint64_t ctx, uint64_t entity, uint64_t target);
@@ -304,7 +304,7 @@ int32_t calcite_v1_mob_set_target(uint64_t ctx, uint64_t entity, uint64_t target
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 151 | 1.0 | region | `providers` | `providers` | 不绑定协议版本 |
+| 151 | 1.0 | region, live | `providers` | `providers` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_mob_attack(uint64_t ctx, uint64_t entity, uint64_t target);
@@ -319,11 +319,11 @@ int32_t calcite_v1_mob_attack(uint64_t ctx, uint64_t entity, uint64_t target);
 
 ## entity_remove_effect
 
-移除活体实体的状态效果。在 `mob_ai` 的 `act` 中仅对当前生物可用，调用返回时生效。在 `sense` 和 `goal` 返回 `wrong_phase`，对其他实体返回 `denied`。普通区域调用将此操作加入队列。
+移除活体实体的状态效果。在 `mob_ai` 的 `act` 中仅对当前生物可用，调用返回时生效。在 `sense` 和 `goal` 返回 `wrong_phase`，在 `mob_ai` 调用中对当前生物以外的任何实体返回 `denied`。普通区域调用可作用于区域内的任何实体，并将此操作加入队列。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 152 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 152 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_entity_remove_effect(uint64_t ctx, uint64_t entity, uint64_t effect);
@@ -335,3 +335,39 @@ int32_t calcite_v1_entity_remove_effect(uint64_t ctx, uint64_t entity, uint64_t 
 | `effect` | [`handle:registry_entry`](README.md#handles) | 状态效果。 |
 
 成功时返回 0。
+
+## entity_world
+
+实体所在的世界。也可用于玩家的实体。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 280 | 1.20 | region, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_entity_world(uint64_t ctx, uint64_t entity, uint64_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `entity` | [`handle:entity`](README.md#handles) | 本区域内的实体。 |
+
+结果： [`handle:world`](README.md#handles). 世界。
+
+## entity_by_uuid
+
+按 UUID 查找任意世界中已加载的实体。在线玩家的 UUID 会得到该玩家的实体。没有已加载的实体时返回 `not_found`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 281 | 1.20 | server | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_entity_by_uuid(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, uint64_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | UUID。 |
+
+结果： [`handle:entity`](README.md#handles). 实体。

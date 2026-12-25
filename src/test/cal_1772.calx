@@ -20,7 +20,7 @@ import registry.registry.{Registry}
 import resources.identifier.{Identifier}
 import server.counters.{BLOCK, EntityIds, IdBlock}
 import server.i18n.{Locale}
-import server.log.{Entry}
+import server.log.{Entry, Level as LogLevel}
 import server.network.{unix_second}
 import std.crypto.{RsaKey}
 import std.env.{args, os, variable}
@@ -211,6 +211,26 @@ fn test_all_mobs_and_stand_parity() {
     let lf = LivingFacts.new(f)
     let facts = MobFacts.vanilla(4, [1], [2])
     let types = make_registry(7, "entity_type")
+
+    let creeper_kind = u32.wrap(types.id(full(String("minecraft:creeper"))) ?? panic("no creeper"))
+    var creeper_tag = JavaHashMap<String, Tag>()
+    creeper_tag.insert(String("id"), Tag.Str(String("minecraft:creeper")))
+    creeper_tag.insert(String("Fuse"), Tag.Short(17i16))
+    var creeper_lines = List<Entry>()
+    let creeper = Mob.loaded(lf, facts, creeper_kind, 11, 123456789i64, creeper_tag, mut creeper_lines) ?? panic("creeper with Fuse did not load")
+    check(creeper_lines.is_empty() and creeper.max_swell == 17, "creeper did not read its tagged Fuse")
+    // A yaw that isn't finite is discarded and logged, `setYRot`'s, keeping the one its
+    // constructor drew, and it loads (CAL-2610).
+    creeper_tag.insert(String("Rotation"), Tag.List([Tag.Float(f32.NAN), Tag.Float(0.0f32)]))
+    let (turned, turn) = Mob.loaded_turned(lf, facts, creeper_kind, 11, 123456789i64, creeper_tag, mut creeper_lines) else panic("creeper with a NaN yaw did not load")
+    check(turn != 0.0f32 and turned.living.body.y_rot == turn, "creeper with a NaN yaw did not keep its constructor's")
+    check(creeper_lines.len() == 1 and creeper_lines[0].message == "Invalid entity rotation: NaN, discarding.", "creeper with a NaN yaw did not log vanilla's error")
+    let error = match creeper_lines[0].level {
+        LogLevel.Error => true,
+        LogLevel.Warn => false,
+        LogLevel.Info => false,
+    }
+    check(error, "creeper with a NaN yaw logged its error at another level")
 
     // Verify ArmorStand plain summon, empty-tag `loaded({})`, and ID-only `loaded({"id": ...})`
     // all match full `load_onto` (using a non-empty probe key so `loaded` cannot short-circuit).
@@ -470,7 +490,6 @@ fn test_plugin_console_projection_immediate(v: Vanilla, rsa: RsaKey) {
     let dir1 = temp_dir()!
     if not build_plugin(dir1.copy(), "projtest1", projection_fixture_code(), "\"commands\"") {
         remove_dir_all(dir1)!
-        println("ok plugin_console_projection_immediate (skipped: no calx on release worker; covered by play.registered_commands)")
         return
     }
     let dir2 = temp_dir()!

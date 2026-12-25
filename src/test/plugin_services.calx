@@ -6,29 +6,31 @@
 /// `HostV1`, called directly and through `dispatch` from a plugin's memory.
 module test.plugin_services
 
+import chat.language.{Language}
 import command.coordinates.{Origin}
 import command.dispatcher.{Context, Tree, argument_type, entity_type_names, entity_types, finish, parse}
 import java.uuid.{Uuid}
 import nbt.snbt.{parse_compound}
+import nbt.tag.{Tag as NbtTag}
 import plugin.abi_v1.{
-    AbiHandle, CAPS_GRANTED, CAP_NET_HTTP, CAP_PERSISTENCE, DATA_OWNER_CHUNK, DATA_OWNER_GLOBAL, DATA_OWNER_PLAYER, DATA_OWNER_WORLD,
+    AbiHandle, CAPS_GRANTED, CAP_NET_HTTP, CAP_PERSISTENCE, DATA_OWNER_CHUNK, DATA_OWNER_ENTITY, DATA_OWNER_GLOBAL, DATA_OWNER_PLAYER, DATA_OWNER_WORLD,
     FEATURES_ALL, FN_ASYNC_HTTP, FN_CONFIG_READ, FN_DATA_READ, FN_DATA_WRITE, FN_PERMISSION_REGISTER, FN_RANDOM_U64, HANDLE_CHUNK, HANDLE_COMMAND,
     HANDLE_ENTITY, HANDLE_PLAYER, HANDLE_WORLD, HostV1, LIFETIME_SAVED, LIFETIME_SESSION, MESSAGE_TARGET_PLAYER, Memory,
-    PERMISSION_DEFAULT_EVERYONE, PERMISSION_DEFAULT_NOBODY, PERMISSION_DEFAULT_OP_LEVEL_2, PERMISSION_DEFAULT_OP_LEVEL_3,
+    PERMISSION_DEFAULT_EVERYONE, PERMISSION_DEFAULT_NOBODY, PERMISSION_DEFAULT_NOT_OP, PERMISSION_DEFAULT_OP_LEVEL_2, PERMISSION_DEFAULT_OP_LEVEL_3, PERMISSION_DEFAULT_OP_LEVEL_4,
     REGISTRY_COMMAND_ARGUMENT_TYPE, SCOPE_GLOBAL, SCOPE_REGION, STATUS_BAD_ARGUMENT, STATUS_BAD_HANDLE, STATUS_BAD_LAYOUT, STATUS_CONFLICT,
-    STATUS_BUDGET_EXCEEDED, STATUS_DENIED, STATUS_MISSING_CAPABILITY, STATUS_NOT_FOUND, STATUS_OK, STATUS_STALE_HANDLE, STATUS_UNSUPPORTED, STATUS_WRONG_PHASE, TASK_OWNER_GLOBAL,
+    STATUS_BUDGET_EXCEEDED, STATUS_DENIED, STATUS_IO_ERROR, STATUS_MISSING_CAPABILITY, STATUS_NOT_FOUND, STATUS_OK, STATUS_STALE_HANDLE, STATUS_UNSUPPORTED, STATUS_WRONG_PHASE, TASK_OWNER_CHUNK, TASK_OWNER_ENTITY, TASK_OWNER_GLOBAL,
     TASK_OWNER_PLAYER, dispatch,
 }
-import plugin.commands.{CommandRegistry, CommandSpec, PlayerFinder, Resync, Source, read_suggestions}
+import plugin.commands.{CommandRegistry, CommandSpec, PlayerFinder, Resync, Source, VanillaParsers, read_suggestions}
 import plugin.host.{Bindings, EFFECT_BYTES, HostBox, MobCall, MobView, collect_effects}
 import plugin.net_hooks.{MAX_PAYLOAD}
 import plugin.config.{PluginConfig}
 import plugin.permissions.{Answer, PermissionProvider, Permissions, RegionCache, default_allows, valid_node}
 import plugin.registries.{PluginRegistries}
-import plugin.service_host.{ServiceHost, Snapshot, World}
+import plugin.service_host.{Departures, OwnWorld, ServerFacts, ServiceHost, Snapshot, World, field_fits}
 import plugin.storage.{Owner}
 import plugin.services.{Finder, Follows, KEEP_OFFLINE, LOAD_CHUNK, MAX_RETAINED, Message, Place, Post, Randoms, Scheduler, Target, mix}
-import plugin.text.{combine, component_bytes, mask_ranges, mask_words, markup, masked, plain}
+import plugin.text.{combine, component_bytes, mask_ranges, mask_words, markup, masked}
 import protocol.chat.{FilterMask}
 import protocol.play.{ClientboundCommands, NodeKind}
 import protocol.wire.{Reader, Writer}
@@ -36,9 +38,10 @@ import registry.registries.{Registries}
 import registry.registry.{Registry}
 import resources.identifier.{Identifier}
 import server.commands.{packet as vanilla_packet}
+import server.link.{PlayerFileTape}
 import server.saving.{Saving}
 import std.bytes
-import std.fs.{make_dir_all, read_text, remove_dir_all, temp_dir, write_text}
+import std.fs.{is_file, make_dir_all, read_text, remove_dir_all, remove_file, temp_dir, write as write_bytes, write_text}
 import std.nbt.{Tag, decode_any, encode_any}
 import std.net.{Net}
 import std.path
@@ -107,10 +110,25 @@ fn permissions() {
     check(p.version() == v, String("registering the same again changes nothing"))
     same(p.register(String("tpa"), String("homes.use"), PERMISSION_DEFAULT_EVERYONE), STATUS_CONFLICT, "another plugin's node")
     same(p.register(String("homes"), String("Homes.Use"), PERMISSION_DEFAULT_EVERYONE), STATUS_BAD_ARGUMENT, "a node in capitals")
-    same(p.register(String("homes"), String("homes.x"), 6), STATUS_BAD_ARGUMENT, "a default there isn't")
+    same(p.register(String("homes"), String("homes.x"), 7), STATUS_BAD_ARGUMENT, "a default there isn't")
     check(valid_node(String("a.b-c_d.e2")) and not valid_node(String("a..b")) and not valid_node(String(".a")) and not valid_node(String("a b")), String("nodes"))
     check(default_allows(PERMISSION_DEFAULT_EVERYONE, 0) and not default_allows(PERMISSION_DEFAULT_OP_LEVEL_2, 1) and default_allows(PERMISSION_DEFAULT_OP_LEVEL_2, 4) and not default_allows(PERMISSION_DEFAULT_NOBODY, 4), String("defaults by op level"))
     check(p.default_of(String("unknown.node")) == 4, String("a node no plugin registered is level 4's"))
+
+    // Once the plugin that decided is gone, what's for everyone but operators is as closed as the
+    // rest, though its number is above level 4's, and so is the default a caller gives for a node of
+    // its own making (CAL-2799, CAL-2839).
+    var lost = Permissions.new()
+    same(lost.register(String("perks"), String("perks.newcomer"), PERMISSION_DEFAULT_NOT_OP), STATUS_OK, "a node for those who aren't operators")
+    check(lost.any_open() and lost.default_of(String("perks.newcomer")) == PERMISSION_DEFAULT_NOT_OP and lost.default_or(String("made.later"), PERMISSION_DEFAULT_EVERYONE) == PERMISSION_DEFAULT_EVERYONE, "open while plugins' own defaults count")
+    lost.lose_provider(true)
+    check(lost.default_of(String("perks.newcomer")) == PERMISSION_DEFAULT_OP_LEVEL_4, "not_op once the provider is lost")
+    for given in [PERMISSION_DEFAULT_EVERYONE, PERMISSION_DEFAULT_OP_LEVEL_2, PERMISSION_DEFAULT_NOT_OP] {
+        check(lost.default_or(String("made.later"), given) == PERMISSION_DEFAULT_OP_LEVEL_4, "a caller's default of {given} once the provider is lost")
+    }
+    check(lost.default_or(String("made.later"), PERMISSION_DEFAULT_NOBODY) == PERMISSION_DEFAULT_NOBODY, "and no one's stays no one's")
+    lost.lose_provider(false)
+    check(lost.default_or(String("made.later"), PERMISSION_DEFAULT_NOT_OP) == PERMISSION_DEFAULT_NOT_OP, "until another decides")
 
     // By defaults alone.
     var cache = RegionCache.new()
@@ -251,7 +269,7 @@ fn config(dir: String) {
 fn text() {
     let c = markup(String("<green>Home <white>\{name\}</white> set.</green> <bold>b</bold> <#ff8800>o"))
     check(c.to_json() == ##"{"text":"","extra":[{"text":"Home ","color":"green"},{"text":"{name}","color":"white"},{"text":" set.","color":"green"}," ",{"text":"b","bold":true}," ",{"text":"o","color":"#FF8800"}]}"##, "markup: {c.to_json()}")
-    check(plain(c) == "Home \{name\} set. b o", String("its plain text"))
+    check(c.get_string(Language.empty()) == "Home \{name\} set. b o", String("its plain text"))
     check(markup(String("plain")).to_json() == #""plain""#, String("plain text alone"))
     check(markup(String("a \\<red> <nope> <red>r<reset>x")).to_json() == #"{"text":"","extra":["a <red> <nope> ",{"text":"r","color":"red"},"x"]}"#, "escapes and unknown tags: {markup(String("a \\<red> <nope> <red>r<reset>x")).to_json()}")
     check(markup(String("<b><i>x</b>y")).to_json() == #"{"text":"","extra":[{"text":"x","bold":true,"italic":true},"y"]}"#, String("a closing tag closes what it opened inside"))
@@ -271,6 +289,14 @@ fn text() {
     check(masked(String("ΟΔΟΣ ΣΑΣ"), sigma_both) == some(String("ΟΔΟΣ ###")), String("a capital-sigma word hidden after another"))
     let astral = mask_words(String("a😀bad"), [String("BAD")])
     check(masked(String("a😀bad"), astral) == some(String("a😀###")), String("a word after a surrogate pair is hidden"))
+    // Other characters Java's equalsIgnoreCase matches, though their lower cases differ.
+    for (shown_text, shown_word) in [("ſ", "s"), ("µ", "μ"), ("ı", "i"), ("ϐ", "β"), ("İ", "ı"), ("ı", "İ"), ("İ", "i"), ("i", "İ"), ("ε", "ϵ"), ("θ", "ϑ"), ("π", "ϖ"), ("ρ", "ϱ"), ("κ", "ϰ"), ("φ", "ϕ"), ("ι", "ι"), ("в", "ᲀ"), ("с", "ᲃ"), ("ъ", "ᲆ"), ("ṡ", "ẛ")] {
+        let masked_text = "a{shown_text}b"
+        check(masked(masked_text.copy(), mask_words(masked_text.copy(), [String(shown_word)])) == some(String("a#b")), "{shown_text} matches {shown_word} without regard to case")
+    }
+    let deseret = String("a𐐀b")
+    check(masked(deseret.copy(), mask_words(deseret, [String("𐐨")])) == some(String("a##b")), String("astral case pairs match without regard to case"))
+    check(mask_words(String("ß"), [String("ss")]) == FilterMask.PassThrough, String("ß does not match ss"))
     let both = combine(m, mask_ranges(String("hello world"), [(6, 11)]))
     check(masked(String("hello world"), both) == some(String("##llo #####")), String("masks put together"))
     check(combine(FilterMask.PassThrough, FilterMask.FullyFiltered) == FilterMask.FullyFiltered, String("all hidden wins"))
@@ -348,6 +374,34 @@ fn arg_spec_field(key: str, value: Tag) -> List<u8> {
     m.insert(String("path"), Tag.List([Tag.String(String("home"))]))
     m.insert(String("args"), Tag.List([Tag.Compound(arg)]))
     return nbt(Tag.Compound(m))
+}
+
+fn arg_props_spec(parser: str, props: LinkedMap<String, Tag>) -> List<u8> {
+    var arg = LinkedMap<String, Tag>()
+    arg.insert(String("name"), Tag.String(String("n")))
+    arg.insert(String("parser"), Tag.String(String(parser)))
+    arg.insert(String("props"), Tag.Compound(props.copy()))
+    var m = LinkedMap<String, Tag>()
+    m.insert(String("path"), Tag.List([Tag.String(String("home"))]))
+    m.insert(String("args"), Tag.List([Tag.Compound(arg)]))
+    return nbt(Tag.Compound(m))
+}
+
+fn bounds_spec(parser: str, min: Tag?, max: Tag?) -> List<u8> {
+    var props = LinkedMap<String, Tag>()
+    if let v = min {
+        props.insert(String("min"), v.copy())
+    }
+    if let v = max {
+        props.insert(String("max"), v.copy())
+    }
+    return arg_props_spec(parser, props)
+}
+
+fn flag_spec(key: str, value: Tag) -> List<u8> {
+    var props = LinkedMap<String, Tag>()
+    props.insert(String(key), value.copy())
+    return arg_props_spec("entity", props)
 }
 
 /// Finds Steve by name, as the host finds an `entity` argument's player.
@@ -708,11 +762,74 @@ fn resource_arguments() {
     same(found, 2, "both lookup roots keep the full registry")
 }
 
+// The spec of a command that takes `name` from vanilla.
+fn taking(name: str, permission: str) -> List<u8> {
+    var at: usize = 0
+    let Tag.Compound(m) = decode_any(spec([name], [("args", "greedy_string", true)], 0, permission, "global"), mut at)! else panic("not a compound")
+    var out = m.copy()
+    out.insert(String("replace"), Tag.Byte(1))
+    return nbt(Tag.Compound(out))
+}
+
+// Commands with vanilla's names, as Bukkit plugins have them (CAL-2839).
+fn replaced_commands() {
+    var reg = CommandRegistry.new()
+    same(reg.register(String("tpa"), 1, taking("return", "")).0, STATUS_MISSING_CAPABILITY, "without whole_world")
+    same(reg.register_with(String("tpa"), 1, taking("return", ""), VanillaParsers {}, true).0, STATUS_OK, "/return")
+    same(reg.register_with(String("tpa"), 2, taking("msg", ""), VanillaParsers {}, true).0, STATUS_OK, "/msg")
+    same(reg.register_with(String("tpa"), 3, taking("give", "tpa.give"), VanillaParsers {}, true).0, STATUS_OK, "/give, for some")
+    same(reg.register_with(String("zeta"), 4, taking("msg", ""), VanillaParsers {}, true).0, STATUS_OK, "/msg again")
+    let merged = reg.merge(Tree.vanilla())
+    let player = Source.Player(pl(1), Set<String>())
+
+    // Functions and the like have vanilla's as it was.
+    var hidden = merged.tree.copy()
+    merged.hide(mut hidden)
+    check(hidden.nodes[0].children == Tree.vanilla().nodes[0].children, "functions keep vanilla's commands")
+    check(merged.call(parsed(hidden, String("return 5"), 4), String("return 5"), Source.Console, Names {}) == none, "and vanilla's /return")
+
+    // A player and the console have the plugin's, and vanilla's by its full name.
+    for (console, sender) in [(false, player), (true, Source.Console)] {
+        var theirs = merged.tree.copy()
+        merged.project(mut theirs, Set<String>(), console)
+        let ran = merged.call(parsed(theirs, String("return 5"), 4), String("return 5"), sender, Names {}) ?? panic("/return isn't the plugin's")
+        check(ran.plugin == "tpa" and ran.handle == 1, "/return is the plugin's")
+        let msg = merged.call(parsed(theirs, String("msg Steve hi"), 4), String("msg Steve hi"), sender, Names {}) ?? panic("/msg isn't the plugin's")
+        check(msg.plugin == "tpa" and msg.handle == 2, "/msg is the first plugin's")
+        for line in ["minecraft:return 5", "minecraft:msg @s hi", "w @s hi", "tell @s hi"] {
+            check(merged.call(parsed(theirs, String(line), 4), String(line), sender, Names {}) == none, "/{line} is vanilla's")
+        }
+    }
+
+    // What the client's told: a shortcut still leads somewhere, and a name taken from vanilla is
+    // hidden from those who may not use it.
+    for (level, full) in [(4, true), (0, false)] {
+        let p = merged.packet_for(level, Set<String>())
+        var names = List<String>()
+        var shortcut = false
+        for c in p.nodes[0].children {
+            if let NodeKind.Literal(name) = p.nodes[usize.wrap(c)].kind {
+                names.push(name.copy())
+                if name == "w" { shortcut = p.nodes[usize.wrap(c)].redirect != none }
+            }
+        }
+        check(names.contains("return") and names.contains("msg") and names.contains("minecraft:msg") and shortcut, "level {level} has {names}")
+        check(names.contains("minecraft:return") == full and names.contains("minecraft:give") == full and not names.contains("give"), "level {level} has {names}")
+        check(names.filter(|n| n == "return" or n == "msg").len() == 2, "each name once")
+    }
+}
+
 fn commands() {
     // Specs that don't read.
     for (bad, why) in [
         (spec([], [], -1, "", "region"), "no words"),
         (spec(["Home"], [], -1, "", "region"), "a capital"),
+        (spec(["/"], [], -1, "", "region"), "a slash alone"),
+        (spec(["//set"], [], -1, "", "region"), "two slashes"),
+        (spec(["set/all"], [], -1, "", "region"), "a slash inside a word"),
+        (spec(["set/"], [], -1, "", "region"), "a slash after a word"),
+        (spec(["edit", "/set"], [], -1, "", "region"), "a slash before a later word"),
+        (spec(["home"], [("/n", "word", false)], -1, "", "region"), "a slash before an argument's name"),
         (spec(["home"], [("n", "nonsense", false)], -1, "", "region"), "a parser there isn't"),
         (spec(["home"], [("n", "word", false), ("n", "word", false)], -1, "", "region"), "two arguments with one name"),
         (spec(["home"], [], -1, "", "elsewhere"), "a scope there isn't"),
@@ -722,10 +839,28 @@ fn commands() {
         (spec_field("permission", Tag.Int(1)), "permission that isn't a string"),
         (arg_spec_field("props", Tag.Int(1)), "props that isn't a compound"),
         (arg_spec_field("suggest", Tag.Int(1)), "suggest that isn't a string"),
+        (bounds_spec("integer", some(Tag.String(String("5"))), some(Tag.Int(10))), "a bound that isn't a number"),
+        (flag_spec("single", Tag.String(String("yes"))), "an entity flag that isn't a bool"),
+        (flag_spec("players", Tag.Int(1)), "an entity players flag that isn't a bool"),
+        (bounds_spec("integer", some(Tag.Double(1.5)), none), "a fractional integer bound"),
+        (bounds_spec("integer", some(Tag.Long(3000000000)), none), "an integer bound past its range"),
+        (bounds_spec("long", some(Tag.Double(1e19)), none), "a long bound that isn't a whole number"),
+        (bounds_spec("long", some(Tag.Long(9007199254740993)), some(Tag.Long(9007199254740992))), "a reversed long bound"),
+        (bounds_spec("double", some(Tag.Double(f64.from_bits(0x7ff8000000000000))), none), "a NaN bound"),
+        (bounds_spec("double", some(Tag.Double(f64.from_bits(0x7ff0000000000000))), none), "an infinite bound"),
+        (bounds_spec("float", some(Tag.Double(1e40)), none), "a float bound past its range"),
     ] {
         if let ok(_) = CommandSpec.read(bad) {
             panic("a spec with {why} reads")
         }
+    }
+    match CommandSpec.read(bounds_spec("long", some(Tag.Long(9007199254740993)), some(Tag.Long(9007199254740995)))) {
+        ok(exact) => check(exact.args[0].properties == [3, 0, 32, 0, 0, 0, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 3], "exact long bounds: {exact.args[0].properties}"),
+        err(e) => panic("exact long bounds don't read: {e}"),
+    }
+    match CommandSpec.read(bounds_spec("integer", some(Tag.Long(5)), some(Tag.Long(10)))) {
+        ok(whole) => check(whole.args[0].properties == [3, 0, 0, 0, 5, 0, 0, 0, 10], "in-range long bounds for an integer: {whole.args[0].properties}"),
+        err(e) => panic("in-range long bounds for an integer don't read: {e}"),
     }
     var reg = CommandRegistry.new()
     same(reg.register(String("homes"), 101, spec(["home"], [("name", "word", true), ("times", "integer", false)], 0, "homes.use", "region")).0, STATUS_OK, "register /home")
@@ -741,17 +876,24 @@ fn commands() {
     same(reg.register(String("homes"), 110, spec(["mark"], [("pos", "block_pos", false), ("at", "vec3", false), ("column", "column_pos", false), ("turn", "rotation", false)], 2, "", "region")).0, STATUS_OK, "position and rotation arguments")
     same(reg.register(String("homes"), 107, [1, 2]).0, STATUS_BAD_LAYOUT, "a spec that isn't NBT")
     same(reg.register(String("homes"), 113, spec(["note"], [("body", "greedy_string", true)], -1, "homes.use", "global")).0, STATUS_OK, "restricted text command")
+    same(reg.register(String("homes"), 114, spec(["/set"], [("block", "word", true)], -1, "homes.use", "global")).0, STATUS_OK, "a name with a slash")
+    same(reg.register(String("homes"), 115, spec(["set"], [("block", "word", false)], -1, "", "global")).0, STATUS_OK, "the same name without it")
+    same(reg.register(String("homes"), 116, spec(["/set"], [], -1, "", "global")).0, STATUS_CONFLICT, "a name with a slash twice")
     let v = reg.version()
     let merged = reg.merge(Tree.vanilla())
     // A player with every node sees each command; the first plugin by ID has the bare /home.
     var all = Set<String>()
     all.insert(String("homes.use"))
     let names = root_names(merged.packet_for(0, all))
-    for want in ["home", "alpha:home", "homes:home", "homes", "homes:homes", "homes:give", "visit", "homes:visit"] {
+    for want in ["home", "alpha:home", "homes:home", "homes", "homes:homes", "homes:give", "visit", "homes:visit", "/set", "homes:/set", "set"] {
         check(names.contains(String(want)), "the tree has {want}: {names}")
     }
     check(not names.contains(String("give")) and root_names(merged.packet_for(4, all)).contains(String("give")), String("vanilla's /give, by op level, as vanilla sends it"))
     let none_allowed = root_names(merged.packet_for(0, Set<String>()))
+    check(not none_allowed.contains(String("/set")) and none_allowed.contains(String("set")), String("a name with a slash is filtered by its node"))
+    for (line, named) in [("/set stone", true), ("/set", true), ("set stone", true), ("homes:/set x", true), ("give @s stone", true), ("/give @s stone", false), ("//set stone", false), ("/", false), ("", false)] {
+        check(merged.names(String(line)) == named, "`{line}` starts with a command's name: {not named}")
+    }
     for granted in [false, true] {
         let pkt = merged.packet_for(0, if granted { all.copy() } else { Set<String>() })
         var checked = 0
@@ -800,7 +942,7 @@ fn commands() {
     check(call.plugin == "homes" and call.handle == 101 and not call.global, String("the call's plugin and command"))
     var at: usize = 0
     let sent = decode_any(call.input, mut at)!
-    check(sent.to_snbt() == #"{args:{name:"base",times:3},command:"home",player:72057598332895233L,raw:{name:"base",times:"3"},sender:"player"}"#, "the input: {sent.to_snbt()}")
+    check(sent.to_snbt() == #"{args:{name:"base",times:3},command:"home",path:["home"],player:72057598332895233L,raw:{name:"base",times:"3"},sender:"player"}"#, "the input: {sent.to_snbt()}")
     if let ok(_) = finish(parse(merged.tree, String("homes:home base 11"), 0, entity_types())) {
         panic("an integer past its max parses")
     }
@@ -814,6 +956,24 @@ fn commands() {
     let list_ctx = parsed(merged.tree, String("homes list"), 4)
     let list_call = merged.call(list_ctx, String("homes list"), Source.Console, Names {}) ?? panic("homes list")
     check(list_call.plugin == "homes" and list_call.handle == 103, String("bare /homes list runs homes"))
+    // Each says its whole path, in a call and in a request for suggestions.
+    for (line, handle, words) in [
+        ("homes list", 103u64, #"command:"homes",path:["homes","list"],"#), ("homes:homes delete", 111, #"command:"homes",path:["homes","delete"],"#),
+        ("homes", 112, #"command:"homes",path:["homes"],"#), ("/set stone", 114, #"command:"/set",path:["/set"],"#),
+        ("homes:/set stone", 114, #"command:"/set",path:["/set"],"#), ("set stone", 115, #"command:"set",path:["set"],"#),
+    ] {
+        let direct = parsed(merged.tree, String(line), 0)
+        let made = merged.call(direct, String(line), player, Names {}) ?? panic("{line} isn't a plugin's")
+        var from: usize = 0
+        let told = decode_any(made.input, mut from)!.to_snbt()
+        check(made.handle == handle and told.contains(words), "{line} ran {made.handle} with {told}")
+        if handle == 114 {
+            let asked = merged.suggest_call(direct.command!, String("st"), player) ?? panic("{line} has no suggestions")
+            var start: usize = 0
+            let request = decode_any(asked.input, mut start)!.to_snbt()
+            check(asked.handle == 114 and request.contains(words) and request.contains(#"suggest:{arg:"block",partial:"st"}"#), "suggestions for {line}: {request}")
+        }
+    }
     let set_ctx = parsed(merged.tree, String("homes set"), 4)
     let set_call = merged.call(set_ctx, String("homes set"), Source.Console, Names {}) ?? panic("homes set")
     check(set_call.plugin == "homes" and set_call.handle == 108, String("second subcommand /homes set also reachable bare"))
@@ -859,7 +1019,12 @@ fn commands() {
     let ask = merged.suggest_call(name_arg, String("ba"), player) ?? panic("no suggestion call")
     var at3: usize = 0
     check(decode_any(ask.input, mut at3)!.to_snbt().contains(#"suggest:{arg:"name",partial:"ba"}"#), String("the suggestion request"))
-    check(read_suggestions(nbt(Tag.List([Tag.String(String("base")), Tag.Int(1), Tag.String(String("bay"))]))) == ["base", "bay"], String("its answer"))
+    check(read_suggestions(nbt(Tag.List([Tag.String(String("base")), Tag.Int(1), Tag.String(String("bay"))]))) == (0, ["base", "bay"]), String("its answer"))
+    // One that completes a later word of the argument says how much of it comes before (CAL-2839).
+    var later = LinkedMap<String, Tag>()
+    later.insert(String("from"), Tag.Int(4))
+    later.insert(String("options"), Tag.List([Tag.String(String("home"))]))
+    check(read_suggestions(nbt(Tag.Compound(later))) == (4, ["home"]), String("its answer for the second word"))
     // The packet's limit is 32767 UTF-16 units, not UTF-8 bytes; a surrogate pair counts two, and
     // what's too long still takes its place among the first 256 (CAL-1714).
     let a = "a"
@@ -867,21 +1032,22 @@ fn commands() {
     var long = List<Tag>()
     for s in fit { long.push(Tag.String(s.copy())) }
     for s in [a.repeat(32768), "é{a.repeat(32767)}", "{a.repeat(32766)}😀"] { long.push(Tag.String(s.copy())) }
-    check(read_suggestions(nbt(Tag.List(long))) == fit, String("suggestions up to 32767 UTF-16 units"))
+    check(read_suggestions(nbt(Tag.List(long))).1 == fit, String("suggestions up to 32767 UTF-16 units"))
     var crowded = List<Tag>()
     crowded.push(Tag.String(a.repeat(32768)))
     for i in 0..256 { crowded.push(Tag.String("s{i}")) }
-    let first = read_suggestions(nbt(Tag.List(crowded)))
+    let (_, first) = read_suggestions(nbt(Tag.List(crowded)))
     check(first.len() == 255 and first[0] == "s0" and first[254] == "s254", String("an overlong suggestion counts toward 256"))
     // Resync: once, then again only when something changed.
     var r = Resync.new()
+    check(r.last(9) == none, "nobody was sent any")
     check(r.due(pl(1), v, 0, 0) and not r.due(pl(1), v, 0, 0), String("sent once"))
     check(r.due(pl(1), v, 1, 0) and r.due(pl(1), v, 1, 4) and r.due(pl(1), v + 1, 1, 4), String("sent again when the commands, permissions or op level change"))
     r.forget(pl(1))
     check(r.due(pl(1), v + 1, 1, 4), String("a player who rejoins is sent it"))
     reg.unregister(String("alpha"))
     reg.unregister(String("zeta"))
-    check(reg.version() > v and reg.len() == 9, String("unloading drops a plugin's commands"))
+    check(reg.version() > v and reg.len() == 11, String("unloading drops a plugin's commands"))
 }
 
 // --- random, clock, tasks, mail ------------------------------------------------------------------
@@ -911,6 +1077,27 @@ impl Finder for Joined {
             Target.Chunk(_, _, _) => Place.Region(3),
             Target.Entity(_) => Place.Gone,
         }
+    }
+}
+
+/// What's in `here` is in region 7, and nothing else is anywhere.
+struct Here {
+    here: List<Target>
+}
+
+impl Finder for Here {
+    fn place_of(self, target: Target) -> Place {
+        if self.here.contains(target) { return Place.Region(7) }
+        return if let Target.Chunk(_, _, _) = target { Place.Unloaded } else { Place.Gone }
+    }
+}
+
+/// For a barrier that has nothing to look for.
+struct Unasked {}
+
+impl Finder for Unasked {
+    fn place_of(self, target: Target) -> Place {
+        panic("asked for {target}")
     }
 }
 
@@ -968,8 +1155,9 @@ fn deterministic() {
     check(order == [0u32, 10, 50, 51], "ascending sender, then send order: {order}")
     check(delivered[2].to == Place.Region(7) and delivered[0].to == Place.Global, String("each to where its target is"))
     check(post.dropped == 3 and post.waiting() == 2, "dropped what can't wait, kept what asked to: {post.dropped} dropped")
-    check(post.chunks_to_load() == [(String("minecraft:overworld"), 3, 4)], String("the chunk a message waits on, to load"))
+    check(post.chunks_to_load() == [(String("minecraft:overworld"), 3, 4)] and post.waits_for_chunks(), String("the chunk a message waits on, to load"))
     let later = post.deliver(Joined {})
+    check(not post.waits_for_chunks() and post.chunks_to_load().is_empty(), String("none once it's delivered"))
     for i in 0..MAX_RETAINED {
         post.send(none, message(Target.Player(uid(ALEX)), u32.wrap(i), KEEP_OFFLINE))
     }
@@ -993,6 +1181,61 @@ fn deterministic() {
     _ = post.deliver(Places {})
     check(post.waiting() == 1, String("delivered payloads free the byte budget"))
     check(later.len() == 2 and later[0].message.channel == 11 and later[0].to == Place.Region(2) and later[1].message.channel == 30, String("kept messages delivered once their targets are there"))
+}
+
+// Mail whose target went between the barrier and the packet phase that would have delivered it is
+// kept or dropped as the barrier would have (CAL-2712).
+fn missed_mail() {
+    let chunk = Target.Chunk(String("minecraft:overworld"), 3, 4)
+    var post = Post.new()
+    var channel = 0u32
+    for flags in [0u32, KEEP_OFFLINE, LOAD_CHUNK, KEEP_OFFLINE | LOAD_CHUNK] {
+        for to in [Target.Player(uid(STEVE)), chunk.copy(), Target.Entity(uid(ALEX))] {
+            post.send(some(1), message(to.copy(), channel, flags))
+            channel += 1
+        }
+    }
+    post.send(none, message(chunk.copy(), 20, 0))
+    check(post.global_targets() == [chunk.copy()], String("the global phase's mail, before it's routed"))
+    let all = Here { here: [Target.Player(uid(STEVE)), chunk.copy(), Target.Entity(uid(ALEX))] }
+    let routed = post.deliver(all)
+    check(routed.len() == 13 and post.waiting() == 0 and post.dropped == 0, "all routed: {routed.len()}")
+    for d in routed { post.missed(d.copy()) }
+    var kept = List<u32>()
+    for d in post.deliver(all) { kept.push(d.message.channel) }
+    check(kept == [3u32, 7, 9, 10] and post.dropped == 9, "a player's with KEEP_OFFLINE and a chunk's with LOAD_CHUNK: {kept}, {post.dropped} dropped")
+}
+
+// A plugin's own event may hold a `Place`, which has to read as one (CAL-2131).
+fn place_fields() {
+    let place = "\{world: \"minecraft:overworld\", pos: [1.5d, 64.0d, -2.5d], rotation: [90.0f, 0.0f]\}"
+    let fits = [
+        place,
+        "\{world: \"minecraft:overworld\", pos: [1.5d, 64.0d, -2.5d]\}",
+    ]
+    let not_one = [
+        "\{\}",
+        "\{pos: [1.5d, 64.0d, -2.5d]\}",
+        "\{world: \"minecraft:overworld\"\}",
+        "\{world: 1, pos: [1.5d, 64.0d, -2.5d]\}",
+        "\{world: \"minecraft:overworld\", pos: [1.5d, 64.0d]\}",
+        "\{world: \"minecraft:overworld\", pos: [1, 64, -2]\}",
+        "\{world: \"minecraft:overworld\", pos: 1\}",
+        "\{world: \"minecraft:overworld\", pos: [1.5d, 64.0d, -2.5d], rotation: [90.0f]\}",
+        "\{world: \"minecraft:overworld\", pos: [1.5d, 64.0d, -2.5d], rotation: [90.0d, 0.0d]\}",
+        "\{world: \"minecraft:overworld\", pos: [1.5d, 64.0d, -2.5d], rotation: 1\}",
+    ]
+    for s in fits {
+        let tag = parse_compound(String(s))!
+        check(field_fits(String("Place"), tag, opaque: true), "a Place: {s}")
+        // Only a plugin's own events have SDK types.
+        check(not field_fits(String("Place"), tag), "not a field of a built-in event: {s}")
+    }
+    for s in not_one { check(not field_fits(String("Place"), parse_compound(String(s))!, opaque: true), "not a Place: {s}") }
+    check(not field_fits(String("Place"), NbtTag.Int(1), opaque: true) and not field_fits(String("Place"), NbtTag.Str(String("minecraft:overworld")), opaque: true), String("a Place is a compound"))
+    let two = NbtTag.List([parse_compound(String(place))!, parse_compound(String(place))!])
+    let mixed = NbtTag.List([parse_compound(String(place))!, parse_compound(String("\{\}"))!])
+    check(field_fits(String("List<Place>"), two, opaque: true) and not field_fits(String("List<Place>"), mixed, opaque: true), String("each of a list of them"))
 }
 
 fn sent_by(plugin: str, channel: u32) -> Message {
@@ -1554,7 +1797,206 @@ fn cancel_on_expiry(dir: String) {
     h.stop()
 }
 
+// A host with the handles of the chunk and the entity `TestWorld` has.
+struct Kept {
+    host: ServiceHost
+    chunk: u64
+    entity: u64
+}
+
+impl Kept {
+    fn new(dir: String) -> Kept {
+        return Kept.running(dir, ["homes", "tpa"])
+    }
+
+    fn running(dir: String, plugins: List<str>) -> Kept {
+        var h = ServiceHost.new(dir.copy(), "{dir}/plugins", 7, false, TestWorld {})
+        for id in plugins { check(h.add_plugin(String(id), "{dir}/plugins/{id}", CAPS_GRANTED) == none, "{id} added") }
+        h.start_tick(1, 1, 0)
+        return Kept { host: h, chunk: AbiHandle.make(HANDLE_CHUNK, 9, 1).raw, entity: AbiHandle.make(HANDLE_ENTITY, 5, 1).raw }
+    }
+
+    // Writes a saved and a session record and schedules a task on the chunk and the entity.
+    fn attach(mut self) {
+        let ctx = self.host.begin(String("homes"), SCOPE_REGION, some(7), false, [])
+        for (owner, key) in [(DATA_OWNER_CHUNK, self.chunk), (DATA_OWNER_ENTITY, self.entity)] {
+            for lifetime in [LIFETIME_SAVED, LIFETIME_SESSION] {
+                same(self.host.data_write(ctx, owner, key, lifetime, String("mark"), record("n", 1)), STATUS_OK, "a record of an owner that's here")
+            }
+        }
+        var task = AbiHandle { raw: 0 }
+        same(self.host.task_schedule(ctx, TASK_OWNER_CHUNK, self.chunk, 5000, 0, 1, [], mut task), STATUS_OK, "a chunk's task")
+        same(self.host.task_schedule(ctx, TASK_OWNER_ENTITY, self.entity, 5000, 0, 2, [], mut task), STATUS_OK, "an entity's task")
+        _ = self.host.end(ctx)
+    }
+
+    // What's left on each: the chunk's saved and session records, then the entity's, and the tasks.
+    fn left(mut self) -> String {
+        var out = String()
+        let ctx = self.host.begin(String("homes"), SCOPE_GLOBAL, none, false, [])
+        var nbt_out = List<u8>()
+        for (owner, key) in [(DATA_OWNER_CHUNK, self.chunk), (DATA_OWNER_ENTITY, self.entity)] {
+            for lifetime in [LIFETIME_SAVED, LIFETIME_SESSION] {
+                out.push_str(if self.host.data_read(ctx, owner, key, lifetime, String("mark"), mut nbt_out) > 0 { "1" } else { "0" })
+            }
+        }
+        _ = self.host.end(ctx)
+        return "{out} {self.host.scheduler.count(String("homes"))}"
+    }
+
+    fn save(mut self, dir: String) {
+        let net = Net.new()!
+        var saving = Saving.start(PlayerFiles { folder: "{dir}/world/players/data" }, "{dir}/world", net.waker()!)
+        self.host.flush(mut saving)
+        saving.wait()
+        for lines in saving.take_done() { check(lines.is_empty(), "saved: {lines}") }
+    }
+}
+
+fn over() -> (String, i32, i32) {
+    return (String("minecraft:overworld"), 3, 4)
+}
+
+// What a plugin keeps on a chunk or an entity goes as that does (CAL-2713, CAL-2714).
+fn owners_go(dir: String) {
+    let chunk = Target.Chunk(String("minecraft:overworld"), 3, 4)
+    let entity = Target.Entity(uid(ALEX))
+    let both = Here { here: [chunk.copy(), entity.copy()] }
+    let chunk_only = Here { here: [chunk.copy()] }
+    let nothing = Here { here: [] }
+
+    // Nothing is looked for where no plugin keeps anything on one.
+    var k = Kept.new("{dir}/none")
+    let ctx = k.host.begin(String("homes"), SCOPE_REGION, some(7), false, [])
+    same(k.host.data_write(ctx, DATA_OWNER_PLAYER, pl(1), LIFETIME_SAVED, String("mark"), record("n", 1)), STATUS_OK, "a player's record")
+    same(k.host.data_write(ctx, DATA_OWNER_WORLD, AbiHandle.make(HANDLE_WORLD, 0, 1).raw, LIFETIME_SESSION, String("mark"), record("n", 1)), STATUS_OK, "a world's record")
+    _ = k.host.end(ctx)
+    check(not k.host.keeps_owners(), String("no owner to watch"))
+    _ = k.host.barrier_after(Unasked {}, Departures { destroyed: [uid(ALEX)], entities: [uid(STEVE)], chunks: [over()] })
+    k.host.stop()
+
+    // Unloaded: the saved records stay.
+    k = Kept.new("{dir}/unloaded")
+    k.attach()
+    check(k.host.keeps_owners(), String("owners to watch"))
+    _ = k.host.barrier(both)
+    check(k.left() == "1111 2", "kept while it's here: {k.left()}")
+    // Out and in again by the barrier, as an entity that changed dimension is.
+    _ = k.host.barrier_after(both, Departures { entities: [uid(ALEX)], chunks: [over()] })
+    check(k.left() == "1111 2", "kept through a dimension change: {k.left()}")
+    // Another entity's and another chunk's going is nothing to these.
+    _ = k.host.barrier_after(both, Departures { destroyed: [uid(STEVE)], chunks: [(String("minecraft:the_nether"), 3, 4)] })
+    check(k.left() == "1111 2", "kept as others go: {k.left()}")
+    _ = k.host.barrier_after(nothing, Departures { entities: [uid(ALEX)], chunks: [over()] })
+    check(k.left() == "1010 0", "the saved records alone: {k.left()}")
+    k.save("{dir}/unloaded")
+    k.host.stop()
+
+    // Dead: so do they, on the disk too, whether or not this run ever read them.
+    let file = "{dir}/unloaded/plugins-data/homes/entities/{ALEX}.dat"
+    check(is_file(file), "the entity's file: {file}")
+    k = Kept.new("{dir}/unloaded")
+    check(k.host.keeps_owners(), String("a saved entity to watch"))
+    _ = k.host.barrier_after(nothing, Departures { destroyed: [uid(ALEX)] })
+    check(not k.host.keeps_owners(), String("none left"))
+    k.save("{dir}/unloaded")
+    check(not is_file(file), String("the dead entity's file is gone"))
+    check(k.left() == "1000 0", "the chunk's saved record is still there: {k.left()}")
+    k.host.stop()
+
+    // Dead while the plugin that wrote them isn't loaded, only another (CAL-2746).
+    k = Kept.new("{dir}/without")
+    k.attach()
+    _ = k.host.barrier(both)
+    k.save("{dir}/without")
+    k.host.stop()
+    let kept = "{dir}/without/plugins-data/homes/entities/{ALEX}.dat"
+    k = Kept.running("{dir}/without", ["tpa"])
+    check(k.host.keeps_owners(), String("an entity to watch for a plugin that isn't loaded"))
+    _ = k.host.barrier_after(nothing, Departures { entities: [uid(ALEX)], destroyed: [uid(STEVE)] })
+    k.save("{dir}/without")
+    check(is_file(kept), String("the unloaded entity's file"))
+    _ = k.host.barrier_after(nothing, Departures { destroyed: [uid(ALEX)] })
+    check(not k.host.keeps_owners(), String("none left without the plugin"))
+    k.save("{dir}/without")
+    check(not is_file(kept), String("the dead entity's file is gone without its plugin"))
+    k.host.stop()
+
+    // Dead in the run that wrote them, with a write in the same tick, and never on the disk.
+    k = Kept.new("{dir}/dead")
+    k.attach()
+    _ = k.host.barrier_after(chunk_only, Departures { destroyed: [uid(ALEX)] })
+    check(k.left() == "1100 1", "the chunk's alone: {k.left()}")
+    k.save("{dir}/dead")
+    check(not is_file("{dir}/dead/plugins-data/homes/entities/{ALEX}.dat"), String("no file for the dead entity"))
+    k.host.stop()
+
+    // A file that doesn't read is logged once, reads as empty, and isn't written over or removed.
+    make_dir_all("{dir}/bad/plugins-data/homes/entities")!
+    let bad = "{dir}/bad/plugins-data/homes/entities/{ALEX}.dat"
+    write_text(bad, "not NBT")!
+    k = Kept.new("{dir}/bad")
+    check(k.left() == "0000 0" and k.left() == "0000 0", "a file that doesn't read: {k.left()}")
+    check(k.host.logs.len() == 1 and k.host.logs[0].0 == "homes" and k.host.logs[0].2.contains(ALEX), "logged once: {k.host.logs}")
+    let write = k.host.begin(String("homes"), SCOPE_REGION, some(7), false, [])
+    same(k.host.data_write(write, DATA_OWNER_ENTITY, k.entity, LIFETIME_SAVED, String("mark"), record("n", 1)), STATUS_IO_ERROR, "a write to it")
+    same(k.host.data_remove(write, DATA_OWNER_ENTITY, k.entity, LIFETIME_SAVED, String("mark")), STATUS_IO_ERROR, "a removal from it")
+    _ = k.host.end(write)
+    _ = k.host.barrier_after(nothing, Departures { destroyed: [uid(ALEX)] })
+    k.save("{dir}/bad")
+    check(read_text(bad)! == some(String("not NBT")), String("the file is as it was"))
+    k.host.stop()
+
+    // Not here yet: 600 ticks to come, as a hot restart's are. What a call saved on an entity that
+    // never comes, as the world refused it, goes too (CAL-2746).
+    k = Kept.new("{dir}/late")
+    k.attach()
+    _ = k.host.barrier(nothing)
+    k.host.start_tick(600, 600, 0)
+    _ = k.host.barrier(nothing)
+    check(k.left() == "1111 2", "still waited for: {k.left()}")
+    // The chunk comes, so its wait is over for good.
+    _ = k.host.barrier(chunk_only)
+    k.host.start_tick(601, 601, 0)
+    _ = k.host.barrier(chunk_only)
+    check(k.left() == "1100 1", "the entity never came: {k.left()}")
+    k.save("{dir}/late")
+    check(not is_file("{dir}/late/plugins-data/homes/entities/{ALEX}.dat"), String("no file for the entity that never came"))
+    k.host.start_tick(5000, 5000, 0)
+    _ = k.host.barrier(nothing)
+    check(k.left() == "1100 1", "a chunk goes only as it unloads: {k.left()}")
+
+    // A world that closes takes its chunks, and the entities no longer anywhere.
+    k.attach()
+    _ = k.host.barrier(both)
+    check(k.left() == "1111 3", "back: {k.left()}")
+    k.host.left(Owner.World(String("minecraft:the_nether")))
+    _ = k.host.barrier(both)
+    check(k.left() == "1111 3", "another world's closing: {k.left()}")
+    k.host.left(Owner.World(String("minecraft:overworld")))
+    _ = k.host.barrier(nothing)
+    check(k.left() == "1010 0", "its own: {k.left()}")
+    k.save("{dir}/late")
+    k.host.stop()
+
+    // An entity with saved records from before that doesn't come keeps those, whatever this run
+    // writes, and so does one whose world closes as it's spawned.
+    for closes in [false, true] {
+        let from = if closes { "{dir}/closes" } else { "{dir}/late" }
+        k = Kept.new(from)
+        k.attach()
+        if closes { k.host.left(Owner.World(String("minecraft:overworld"))) }
+        _ = k.host.barrier(nothing)
+        k.host.start_tick(601, 601, 0)
+        _ = k.host.barrier(nothing)
+        let left = k.left()
+        check(left == "1010 0", "{if closes { "its world closed" } else { "it had records" }}: {left}")
+        k.host.stop()
+    }
+}
+
 fn service_host(dir: String) {
+    owners_go("{dir}/owners")
     cancel_on_expiry(dir)
     saved_order(dir, 7, 2)
     saved_order(dir, 2, 7)
@@ -1893,8 +2335,53 @@ fn message_argument_names() {
     check(wrong.is_empty(), "message argument names:\n{wrong.join("\n")}")
 }
 
+// Each world's own UUID (CAL-2839): the one Bukkit left in `uid.dat`, or the one made for it. What the
+// file says is recorded as a plugin first asks, and a replay takes it from there and never the disk.
+fn world_ids(dir: String) {
+    let file = path.join(dir, "uid.dat")
+    let left = Uuid.parse("3f2b8c1d-7a45-4e09-b6d2-90c1e5a7f348")!
+    var saved = List<u8>()
+    for half in [left.most, left.least] {
+        for i in 0..8 { saved.push(u8.wrap(u64.wrap(half) >> u64.wrap(56 - i * 8))) }
+    }
+    write_bytes(file, saved)!
+    let made = Uuid.name_based("made".to_bytes())
+    let worlds: List<OwnWorld> = [
+        OwnWorld { handle: 5, name: "minecraft:overworld", made: made, file: file.copy() },
+        OwnWorld { handle: 6, name: "minecraft:the_nether", made: made, file: path.join(dir, "none") },
+        OwnWorld { handle: 7, name: "minecraft:the_end", made: made, file: "" },
+    ]
+    let facts = Shared(ServerFacts { worlds: worlds })
+    var h = ServiceHost.new(dir.copy(), "{dir}/plugins", 7, false, Snapshot {})
+    check(h.own_world_uuid(5) == none, String("before the server said what worlds it has"))
+    h.facts = some(facts.copy())
+    h.player_files = PlayerFileTape { recording: true }
+    check(h.own_world_uuid(5) == some(left) and h.own_world_uuid(6) == some(made) and h.own_world_uuid(7) == some(made) and h.own_world_uuid(8) == none, "from the file, or made")
+    remove_file(file)!
+    check(h.own_world_uuid(5) == some(left), "asked again: it's the same while the server runs")
+    let kept = h.player_files.kept.copy()
+    check(kept.len() == 3, "each world's is recorded once: {kept.len()}")
+    h.stop()
+
+    // The file has gone, and the replay's plugin gets what the recording's did.
+    var again = ServiceHost.new(dir.copy(), "{dir}/plugins", 7, true, Snapshot {})
+    again.facts = some(facts.copy())
+    again.player_files = PlayerFileTape { replay: some(kept.copy()) }
+    check(again.own_world_uuid(5) == some(left) and again.own_world_uuid(6) == some(made) and again.own_world_uuid(7) == some(made), "a replay's UUIDs are the recording's")
+    check(again.player_files.mismatch == none and again.player_files.next == 3, "it asked for what was recorded")
+    again.stop()
+    // One that asks in another order isn't doing what was recorded.
+    var other = ServiceHost.new(dir.copy(), "{dir}/plugins", 7, true, Snapshot {})
+    other.facts = some(facts)
+    other.player_files = PlayerFileTape { replay: some(kept) }
+    _ = other.own_world_uuid(6)
+    check((other.player_files.mismatch.copy() ?? "").contains("minecraft:the_nether/uid.dat out of order"), "a replay that asks in another order says so")
+    other.stop()
+}
+
 pub fn main() {
     let dir = temp_dir()!
+    world_ids(dir)
     aborted(dir)
     permissions()
     config(dir.copy())
@@ -1904,9 +2391,12 @@ pub fn main() {
     mob_services()
     resource_arguments()
     commands()
+    replaced_commands()
     sibling_kinds()
     message_argument_names()
     deterministic()
+    missed_mail()
+    place_fields()
     restored_alone()
     service_host(dir.copy())
     through_dispatch(dir.copy())

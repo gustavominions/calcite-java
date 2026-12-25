@@ -15,7 +15,7 @@ Lê o estado de bloco em uma posição como está o mundo durante a chamada. Em 
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 58 | 1.0 | region | nenhuma | `core` | independente da versão do protocolo |
+| 58 | 1.0 | region, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t* out);
@@ -30,11 +30,11 @@ Resultado: `u32`. O ID de estado de bloco em tempo de execução.
 
 ## block_set
 
-Define o estado de bloco em uma posição como o `setBlock` do jogo base com `flags`, no fim da etapa que fez a chamada e apenas se ela tiver sucesso. Se retornar erro, falhar ou ficar sem tempo, nada é alterado. Os blocos são escritos na ordem das chamadas da etapa; nem a chamada nem os manipuladores posteriores da etapa leem as alterações. Retorna `out_of_region` para outro mundo ou posição fora da região, `bad_argument` para posição acima ou abaixo do mundo, estado inválido ou flag desconhecida, `not_found` se o chunk não estiver todo carregado, `budget_exceeded` acima de 32.768 blocos em uma chamada, incluindo seus serviços, e `wrong_phase` em chamadas `mob_ai`, `combat`, `block_rules` ou de um provedor de permissões.
+Define o estado de bloco em uma posição como o `setBlock` do jogo base com `flags`, no fim da etapa que fez a chamada e apenas se ela tiver sucesso. Se retornar erro, falhar ou ficar sem tempo, nada é alterado. Os blocos são escritos na ordem das chamadas da etapa; nem a chamada nem os manipuladores posteriores da etapa leem as alterações. Retorna `out_of_region` para outro mundo ou posição fora da região, `bad_argument` para posição acima ou abaixo do mundo, estado inválido ou flag desconhecida, `not_found` se o chunk não estiver todo carregado, `budget_exceeded` acima de 32.768 blocos em uma chamada, incluindo seus serviços, e `wrong_phase` em chamadas `mob_ai`, `combat`, `block_rules` ou de um provedor de permissões. Onde a caixa de outro plugin recusa a mudança (`world_guards_set`), o bloco fica como está.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 59 | 1.0 | region | `world_write` | `core` | independente da versão do protocolo |
+| 59 | 1.0 | region, server, live | `world_write` | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_block_set(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t state, uint32_t flags);
@@ -55,7 +55,7 @@ Lê todos os estados de bloco de uma caixa em uma chamada, cada um como em `bloc
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 60 | 1.0 | region | nenhuma | `core` | independente da versão do protocolo |
+| 60 | 1.0 | region, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_blocks_read(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, uint8_t* out_ptr, size_t out_cap);
@@ -74,7 +74,7 @@ Define todos os estados de bloco de uma caixa em uma chamada, como `block_set`, 
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 61 | 1.0 | region | `world_write` | `core` | independente da versão do protocolo |
+| 61 | 1.0 | region, server, live | `world_write` | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_blocks_write(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, const uint8_t* states_ptr, size_t states_len, uint32_t flags);
@@ -95,7 +95,7 @@ O NBT da entidade de bloco, como exibido por `/data get block`.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 62 | 1.0 | region | nenhuma | `core` | independente da versão do protocolo |
+| 62 | 1.0 | region, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_block_entity_nbt_read(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint8_t* out_ptr, size_t out_cap);
@@ -110,11 +110,11 @@ Resultado: `bytes`. O composto NBT.
 
 ## block_entity_nbt_merge
 
-Mescla NBT em uma entidade de bloco, como `/data merge block`, e sincroniza com os clientes.
+Mescla NBT em uma entidade de bloco, como `/data merge block`, e sincroniza com os clientes. Sem `console`, retorna `denied` para blocos de comando, atris, placas, placas suspensas, geradores de criaturas e geradores do desafio, cujos dados o vanilla só deixa operadores definirem. Retorna `budget_exceeded` acima de 1 MiB.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 63 | 1.0 | region | `world_write` | `core` | independente da versão do protocolo |
+| 63 | 1.0 | region, server, live | `world_write` | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_block_entity_nbt_merge(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* nbt_ptr, size_t nbt_len);
@@ -134,7 +134,7 @@ Os estados de bloco e biomas de uma seção inteira do chunk.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 64 | 1.0 | region | nenhuma | `core` | independente da versão do protocolo |
+| 64 | 1.0 | region, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_chunk_section_read(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t section_y, int32_t chunk_z, uint8_t* out_ptr, size_t out_cap);
@@ -155,7 +155,7 @@ Substitui os estados de bloco e biomas de uma seção inteira do chunk, recalcul
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 65 | 1.0 | region | `world_write` | `core` | independente da versão do protocolo |
+| 65 | 1.0 | region, server, live | `world_write` | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_chunk_section_write(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t section_y, int32_t chunk_z, const uint8_t* section_ptr, size_t section_len, uint32_t flags);
@@ -178,7 +178,7 @@ Obtém um chunk por suas coordenadas, para dados e tarefas do chunk.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 66 | 1.0 | region | nenhuma | `core` | independente da versão do protocolo |
+| 66 | 1.0 | region, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_chunk_at(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t chunk_z, uint64_t* out);
@@ -198,7 +198,7 @@ O NBT do chunk em formato de arquivo Anvil sem compressão, em um buffer tempor�
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 67 | 1.0 | region | nenhuma | `core` | independente da versão do protocolo |
+| 67 | 1.0 | region, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_chunk_nbt_read(uint64_t ctx, uint64_t chunk, uint64_t* out);
@@ -216,7 +216,7 @@ Define a tabela de saque ainda não sorteada e a semente de um bloco contêiner 
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 165 | 1.0 | region | `world_write` | `core` | independente da versão do protocolo |
+| 165 | 1.0 | region, server, live | `world_write` | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_container_set_loot_table(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* table_ptr, size_t table_len, int64_t seed);
@@ -228,5 +228,128 @@ int32_t calcite_v1_container_set_loot_table(uint64_t ctx, uint64_t world, const 
 | `pos` | [`layout:BlockPos`](types.md#blockpos) | A posição do bloco contêiner que aceita saque. |
 | `table` | `str` | O ID de recurso da tabela de saque. Se o namespace for omitido, usa `minecraft`. |
 | `seed` | `i64` | A semente, ou zero para usar a fonte aleatória normal. |
+
+Retorna 0 se a operação for bem-sucedida.
+
+## try_break_as_player
+
+Coloca um bloco na fila para um tick posterior. Primeiro, inscreva-se em `player_mined` e `player_break_result`. A última quebra direta bem-sucedida no modo sobrevivência autoriza solicitações por até 200 ticks. Antes de minerar, o servidor verifica novamente o jogador conectado, o mundo, a região, o alcance, o bloco e a ferramenta. Uma solicitação rejeitada nunca minera o bloco. Com `mine_from_origin`, alvos fora do alcance normal também são aceitos a até 16 blocos da extração original em três dimensões, ou até a distância que o operador definir para o plugin. As quebras seguintes não alteram o centro nem renovam o prazo.
+
+| ID | Desde | Escopos | Capacidade | Recurso | API |
+| --- | --- | --- | --- | --- | --- |
+| 205 | 1.2 | region, server, live | `mine_as_player` | `core` | independente da versão do protocolo |
+
+```c
+int32_t calcite_v1_try_break_as_player(uint64_t ctx, uint64_t player, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t expected, int64_t origin, int64_t* out);
+```
+
+| Parâmetro | Tipo | Descrição |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | O jogador que minerou o bloco original. |
+| `world` | [`handle:world`](README.md#handles) | O mundo desse jogador. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | O alvo nesta região. |
+| `expected` | `u32` | O estado exato do bloco esperado no destino em tempo de execução. |
+| `origin` | `i64` | A operação original de um evento `player_mined` direto. |
+
+Resultado: `i64`. Um número de solicitação local ao plugin. Só `player_break_result` confirma se o bloco foi minerado.
+
+## terrain_block_get
+
+Lê um bloco em um chunk completo de um mundo publicado, inclusive fora da região da chamada. Retorna `pending` se o chunk não estiver completo. Não carrega terreno. X e Z devem estar dentro dos limites do mundo, e Y dentro da altura de construção.
+
+| ID | Desde | Escopos | Capacidade | Recurso | API |
+| --- | --- | --- | --- | --- | --- |
+| 224 | 1.5 | region, global, server, live | nenhuma | `core` | independente da versão do protocolo |
+
+```c
+int32_t calcite_v1_terrain_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t* out);
+```
+
+| Parâmetro | Tipo | Descrição |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | O mundo de destino. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | A posição do bloco. |
+
+Resultado: `u32`. O ID de execução do estado do bloco.
+
+## blocks_transform
+
+Espelha uma caixa de estados de bloco e depois a gira. As posições e os estados seguem a colocação de estruturas do vanilla. Os blocos de um plugin giram como dizem suas definições, ou ficam como estão. Nenhum bloco é lido nem gravado. O buffer não contém dados de entidades de bloco nem entidades. Retorna `wrong_phase` sem o registro ativo da região e `bad_argument` para uma caixa, um tamanho de buffer, um ID de estado, um espelhamento ou uma rotação inválidos.
+
+| ID | Desde | Escopos | Capacidade | Recurso | API |
+| --- | --- | --- | --- | --- | --- |
+| 239 | 1.6 | region, server, live | nenhuma | `core` | independente da versão do protocolo |
+
+```c
+int32_t calcite_v1_blocks_transform(uint64_t ctx, const uint8_t* box_ptr, size_t box_len, const uint8_t* states_ptr, size_t states_len, uint32_t mirror, uint32_t rotation, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parâmetro | Tipo | Descrição |
+| --- | --- | --- |
+| `box` | [`layout:BlockBox`](types.md#blockbox) | Só as dimensões importam, incluindo as duas extremidades. O limite é de 4.096 blocos. |
+| `states` | `bytes` | Os bytes de `blocks_read`, um `u32` little-endian por bloco na ordem Y, Z, X. |
+| `mirror` | [`enum:BlockMirror`](types.md#blockmirror) | O espelhamento aplicado primeiro. |
+| `rotation` | [`enum:BlockRotation`](types.md#blockrotation) | A rotação após o espelhamento. |
+
+Resultado: `bytes`. O mesmo formato para `blocks_write`, a partir do novo canto com as menores coordenadas. Um quarto de volta troca os comprimentos em X e Z. Y não muda.
+
+## break_blocks_as_player
+
+Após minerar um bloco diretamente no modo sobrevivência, enfileire de 1 a 1024 blocos distintos em ordem. Inscreva-se em `player_mined`. O servidor valida toda a lista antes de aceitá-la e verifica cada bloco novamente ao processá-lo. Se um bloco pai falhar, todos os descendentes ficam bloqueados. Consulte `break_batch_result` em vez de esperar por `player_break_result`.
+
+| ID | Desde | Escopos | Capacidade | Recurso | API |
+| --- | --- | --- | --- | --- | --- |
+| 244 | 1.6 | region, server, live | `mine_as_player` | `core` | independente da versão do protocolo |
+
+```c
+int32_t calcite_v1_break_blocks_as_player(uint64_t ctx, uint64_t player, uint64_t world, int64_t origin, const uint8_t* targets_ptr, size_t targets_len, int32_t reserve, int64_t* out);
+```
+
+| Parâmetro | Tipo | Descrição |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | O jogador que minerou o bloco original. |
+| `world` | [`handle:world`](README.md#handles) | O mundo desse jogador. |
+| `origin` | `i64` | A operação original de um evento `player_mined` direto. |
+| `targets` | `bytes` | Registros consecutivos de 20 bytes em ordem little-endian com `x:i32`, `y:i32`, `z:i32`, `expected:u32` (estado exato em tempo de execução) e `parent:u32`. Use zero para um bloco independente ou o índice, a partir de um, de um bloco anterior que compartilhe uma face, aresta ou vértice. |
+| `reserve` | `i32` | Durabilidade mínima restante da ferramenta. Zero aplica o desgaste normal. Valores negativos são inválidos. |
+
+Resultado: `i64`. Um identificador para esta instância do plugin. A entrada na fila não confirma a mineração.
+
+## break_batch_result
+
+A partir do próximo tick, leia até 64 resultados já definidos em ordem. Avance pela quantidade recebida até atingir o total `count`. Os identificadores valem por 200 ticks após a conclusão. Identificadores desconhecidos, expirados, de outra instância ou anteriores à recarga retornam `not_found`.
+
+| ID | Desde | Escopos | Capacidade | Recurso | API |
+| --- | --- | --- | --- | --- | --- |
+| 245 | 1.6 | region, global, server, live | `mine_as_player` | `core` | independente da versão do protocolo |
+
+```c
+int32_t calcite_v1_break_batch_result(uint64_t ctx, int64_t ticket, int32_t offset, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parâmetro | Tipo | Descrição |
+| --- | --- | --- |
+| `ticket` | `i64` | O identificador retornado por `break_blocks_as_player`. |
+| `offset` | `i32` | Índice inicial a partir de zero. Valores negativos ou acima de `count` retornam `bad_argument`. No fim dos resultados disponíveis ou além dele, a página fica vazia. |
+
+Resultado: `bytes`. Um composto NBT sem nome com `origin:Long`, `count:Int`, `offset:Int` e `results:List<Compound>`. Cada entrada contém `pos:IntArray`, `op:Long` e `reason:String`. Além dos motivos de `player_break_result`, há `blocked` quando o pai falha e `tool_reserve` para preservar a durabilidade mínima.
+
+## block_decay_leaves
+
+Enfileira um tick natural para folhas não persistentes a distância 7. Usa as verificações, o limite e a ordem de block_set. O sucesso só confirma a inclusão na fila. Ignora estados alterados, outros blocos, folhas com suporte ou persistentes e posições protegidas. Valem as regras e os itens soltos de costume.
+
+| ID | Desde | Escopos | Capacidade | Recurso | API |
+| --- | --- | --- | --- | --- | --- |
+| 277 | 1.19 | region, server, live | `world_write` | `core` | independente da versão do protocolo |
+
+```c
+int32_t calcite_v1_block_decay_leaves(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t state);
+```
+
+| Parâmetro | Tipo | Descrição |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | O mundo. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | A posição, nesta região. |
+| `state` | `u32` | O ID de estado de bloco em tempo de execução. |
 
 Retorna 0 se a operação for bem-sucedida.

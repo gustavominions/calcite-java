@@ -6,6 +6,9 @@
 *.mca binary
 *.bin binary
 
+# cmd.exe can miss a label in a batch file with LF line endings.
+*.cmd text eol=crlf
+
 # No language bar on GitHub until it recognizes Calx; until then it shows the Python tools instead.
 * linguist-detectable=false
 
@@ -17,6 +20,7 @@ src/plugin/native_v1.calx linguist-generated=true
 plugins/sdk/abi.calx linguist-generated=true
 plugins/sdk/calcite.calx linguist-generated=true
 plugins/sdk/calx.toml linguist-generated=true
+plugins/sdk/event_scopes.calx linguist-generated=true
 plugins/sdk/include/calcite_v1.h linguist-generated=true
 plugins/sdk/native/calcite_v1_native.c linguist-generated=true
 docs/plugins/api/*.md linguist-generated=true

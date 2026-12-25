@@ -15,7 +15,7 @@ tools/gen_plugin_abi.calx が plugins/api/v1/calcite_v1.toml から生成した�
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 68 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 68 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_inventory_size(uint64_t ctx, uint64_t inventory);
@@ -33,7 +33,7 @@ int32_t calcite_v1_inventory_size(uint64_t ctx, uint64_t inventory);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 69 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 69 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_inventory_get(uint64_t ctx, uint64_t inventory, uint32_t slot, uint8_t* out_ptr, size_t out_cap);
@@ -48,11 +48,11 @@ int32_t calcite_v1_inventory_get(uint64_t ctx, uint64_t inventory, uint32_t slot
 
 ## inventory_set
 
-スロットにアイテムスタックを入れます。
+スロットにアイテムスタックを入れます。`inventory_click` のものなど、読み取り専用のスナップショットには `denied`、同じ呼び出し内で `player_grant_items` を使った後のプレイヤーのインベントリには `conflict` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 70 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 70 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_inventory_set(uint64_t ctx, uint64_t inventory, uint32_t slot, const uint8_t* item_ptr, size_t item_len);
@@ -68,11 +68,11 @@ int32_t calcite_v1_inventory_set(uint64_t ctx, uint64_t inventory, uint32_t slot
 
 ## inventory_open_virtual
 
-ブロックに結び付かないチェスト、金床、ホッパーの画面を開くようキューに登録します。クリックはアイテムを移動せず、`inventory_click` を発行します。
+ブロックに結び付かないチェスト、金床、ホッパーの画面を開くようキューに登録します。クリックはアイテムを移動せず、`inventory_click` を発行します。ほかの種類のメニューには `unsupported`、`container_open` または `container_close` ハンドラー内では `denied` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 71 | 1.0 | region | `virtual` | `virtual` | プロトコルバージョンに非依存 |
+| 71 | 1.0 | region, server, live | `virtual` | `virtual` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_inventory_open_virtual(uint64_t ctx, uint64_t player, uint64_t menu, const uint8_t* title_ptr, size_t title_len, uint64_t* out);
@@ -92,7 +92,7 @@ int32_t calcite_v1_inventory_open_virtual(uint64_t ctx, uint64_t player, uint64_
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 72 | 1.0 | region, global, worldgen, net, storage | なし | `core` | プロトコルバージョンに非依存 |
+| 72 | 1.0 | region, global, worldgen, net, storage, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_item_make(uint64_t ctx, uint64_t item, int32_t count, const uint8_t* components_ptr, size_t components_len, uint8_t* out_ptr, size_t out_cap);
@@ -112,7 +112,7 @@ int32_t calcite_v1_item_make(uint64_t ctx, uint64_t item, int32_t count, const u
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 73 | 1.0 | region, global, worldgen, net, storage | なし | `core` | プロトコルバージョンに非依存 |
+| 73 | 1.0 | region, global, worldgen, net, storage, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_item_component(uint64_t ctx, const uint8_t* stack_ptr, size_t stack_len, uint64_t component, uint8_t* out_ptr, size_t out_cap);
@@ -124,3 +124,156 @@ int32_t calcite_v1_item_component(uint64_t ctx, const uint8_t* stack_ptr, size_t
 | `component` | [`handle:registry_entry`](README.md#handles) | データコンポーネントの型。 |
 
 結果: `bytes`. NBT 形式のコンポーネント値。スタックにそのコンポーネントがなければ空です。
+
+## inventory_track_virtual
+
+仮想メニューを開く呼び出しの中で、開く前に一度だけ追跡を開始します。`virtual_menu` の通知は所有者だけに届きます。ビューを編集したり閉じたりする前に `opened` を待ってください。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 221 | 1.4 | region, server, live | `virtual` | `virtual` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_inventory_track_virtual(uint64_t ctx, uint64_t inventory, int64_t key, int64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | `inventory_open_virtual` が返したインベントリ。 |
+| `key` | `i64` | プラグインが指定する 0 以上の番号。 |
+
+結果: `i64`. このプレイヤーの正のビュー番号。サーバーを再起動すると無効になります。
+
+## inventory_edit_virtual
+
+自分のプラグインが開いたメニューの表示用スロットのコピーを編集します。呼び出しが成功し、同じビューがまだ開いていれば、変更がまとめて反映されます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 222 | 1.4 | region, server, live | `virtual` | `virtual` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_inventory_edit_virtual(uint64_t ctx, uint64_t player, int64_t view, uint64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンでメニューを表示中のプレイヤー。 |
+| `view` | `i64` | `inventory_track_virtual` が返したビュー番号。 |
+
+結果: [`handle:inventory`](README.md#handles). この呼び出しの間だけ有効な編集可能なコピーです。`inventory_set` による書き込みには `world_write` が必要です。
+
+## inventory_close_virtual
+
+自分のプラグインが開いたメニューの終了を予約します。呼び出しが成功し、同じビューがまだ開いている場合にのみ閉じます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 223 | 1.4 | region, server, live | `virtual` | `virtual` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_inventory_close_virtual(uint64_t ctx, uint64_t player, int64_t view);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンでメニューを表示中のプレイヤー。 |
+| `view` | `i64` | `inventory_track_virtual` が返したビュー番号。 |
+
+成功時は 0 を返します。
+
+## inventory_set_virtual_title
+
+追跡中の仮想チェストの編集に新しいタイトルを設定します。画面を閉じずにタイトルとスロットを同時に反映します。書き込みに失敗すると編集全体が破棄されます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 231 | 1.6 | region, server, live | `virtual` | `virtual` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_inventory_set_virtual_title(uint64_t ctx, uint64_t inventory, const uint8_t* title_ptr, size_t title_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | この呼び出しで `inventory_edit_virtual` が返した編集用のインベントリ。 |
+| `title` | `bytes` | NBT テキストコンポーネントで表したタイトル。 |
+
+成功時は 0 を返します。
+
+## player_grant_sequence
+
+リージョンコマンドの送信者について、このプラグインが最後に確定した付与番号を読みます。予約だけでは確定しないため、後続のコマンドで確認します。番号は現在のセッションとサーバープロセス内でのみ有効です。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 237 | 1.6 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_grant_sequence(uint64_t ctx, uint64_t player, int64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このコマンドを送信したプレイヤー。 |
+
+結果: `i64`. 最初の付与前はゼロ、その後は最後に確定した番号。
+
+## player_grant_items
+
+送信者のホットバーとインベントリの計36スロットに、全量を一括で追加する予約を行います。空き不足はクリエイティブでも denied、重複、欠番、スロット変更との競合は conflict です。ドロップや装備の変更はありません。コマンドが成功し、他の変更の適用後もセッション、位置、選択スロット、所持品が同じ場合のみ確定します。失敗の応答で破棄されます。後で player_grant_sequence を確認します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 238 | 1.6 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_grant_items(uint64_t ctx, uint64_t player, int64_t sequence, const uint8_t* items_ptr, size_t items_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このコマンドを送信したプレイヤー。 |
+| `sequence` | `i64` | 1から始まる次の番号。同じセッションで再試行するときは同じ番号を使用します。 |
+| `items` | `bytes` | 有効なアイテムスタック1〜36個の無名NBTリスト。上限は262144バイトで、各スタックは個別の上限以内にします。 |
+
+成功時は 0 を返します。
+
+## player_item_lore
+
+このプラグインによるアイテム説明文をプレイヤーの所持品と開いているコンテナに置き換えます。custom_data 内の calcite:lore の値、または未設定時は登録済みアイテム ID で照合し、呼び出し元プラグイン自身の名前空間のキーのみ受け付けます。保存内容は変えず、クリエイティブでは元の説明を表示します。再読み込みや切断で解除されます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 246 | 1.7 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_item_lore(uint64_t ctx, uint64_t player, const uint8_t* rows_ptr, size_t rows_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `rows` | `bytes` | NBT 複合タグ。最大 32 ID、各 16 行、1 行は UTF-8 で 256 バイト、全体は 8192 バイトまで。空のリストで非表示、ゼロバイトで全解除。 |
+
+成功時は 0 を返します。
+
+## inventory_set_virtual_interactive
+
+メニューを開く呼び出しの中で、追跡中の仮想メニューのアイテムをプレイヤーが動かせるようにします。`put` と `take` にはスロットごとに 1 ビットがあり、最下位がスロット 0 です。スロットごとに、入れられる、取り出せる、その両方、またはボタンとしてロックされたままのいずれかになり、チェストが受け付けるどのクリックにも当てはまります。ビットが 1 つもなければ、この呼び出しをしないときと同じボタンのメニューです。クリックの前には引き続き `inventory_click` が届き、キャンセルできます。アイテムが動いた後、`virtual_menu` が `click` を送り、何も動かさなかったクリックでも送ります。閉じたときは、スロットにあったものとともに `closed` を送ります。それらのアイテムはプラグインのものなので、クリックのたびに保存してください。メニューを閉じて戻るのはカーソルが持っているものだけです。追跡していないメニューは `conflict`、金床は `unsupported`、最後のスロットより先のビットは `bad_argument`、ほかのプラグインのメニューやすでに開いているメニューは `denied` になります。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 425 | 1.25 | region, server, live | `virtual` | `virtual` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_inventory_set_virtual_interactive(uint64_t ctx, uint64_t inventory, uint64_t put, uint64_t take);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | `inventory_open_virtual` が返したインベントリ。 |
+| `put` | `u64` | プレイヤーがアイテムを入れられるスロット。 |
+| `take` | `u64` | プレイヤーがアイテムを取り出せるスロット。 |
+
+成功時は 0 を返します。

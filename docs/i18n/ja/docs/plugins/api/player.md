@@ -15,7 +15,7 @@ tools/gen_plugin_abi.calx が plugins/api/v1/calcite_v1.toml から生成した�
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 25 | 1.0 | region, global, net | なし | `core` | プロトコルバージョンに非依存 |
+| 25 | 1.0 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_by_uuid(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, uint64_t* out);
@@ -33,7 +33,7 @@ int32_t calcite_v1_player_by_uuid(uint64_t ctx, const uint8_t* uuid_ptr, size_t 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 26 | 1.0 | region, global, net | なし | `core` | プロトコルバージョンに非依存 |
+| 26 | 1.0 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_by_name(uint64_t ctx, const uint8_t* name_ptr, size_t name_len, uint64_t* out);
@@ -51,7 +51,7 @@ int32_t calcite_v1_player_by_name(uint64_t ctx, const uint8_t* name_ptr, size_t 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 27 | 1.0 | region, global, net | なし | `core` | プロトコルバージョンに非依存 |
+| 27 | 1.0 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_name(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
@@ -69,7 +69,7 @@ int32_t calcite_v1_player_name(uint64_t ctx, uint64_t player, uint8_t* out_ptr, 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 28 | 1.0 | region, global, net | なし | `core` | プロトコルバージョンに非依存 |
+| 28 | 1.0 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_uuid(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
@@ -87,7 +87,7 @@ int32_t calcite_v1_player_uuid(uint64_t ctx, uint64_t player, uint8_t* out_ptr, 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 29 | 1.0 | region, global, net | なし | `core` | プロトコルバージョンに非依存 |
+| 29 | 1.0 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_online(uint64_t ctx, uint64_t player);
@@ -105,7 +105,7 @@ int32_t calcite_v1_player_online(uint64_t ctx, uint64_t player);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 30 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 30 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_send(uint64_t ctx, uint64_t player, const uint8_t* text_ptr, size_t text_len, uint32_t overlay);
@@ -125,7 +125,7 @@ int32_t calcite_v1_player_send(uint64_t ctx, uint64_t player, const uint8_t* tex
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 31 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 31 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_location(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
@@ -143,7 +143,7 @@ int32_t calcite_v1_player_location(uint64_t ctx, uint64_t player, uint8_t* out_p
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 32 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 32 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_teleport(uint64_t ctx, uint64_t player, const uint8_t* to_ptr, size_t to_len);
@@ -162,7 +162,7 @@ int32_t calcite_v1_player_teleport(uint64_t ctx, uint64_t player, const uint8_t*
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 33 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 33 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_game_mode(uint64_t ctx, uint64_t player, uint32_t* out);
@@ -180,7 +180,7 @@ int32_t calcite_v1_player_game_mode(uint64_t ctx, uint64_t player, uint32_t* out
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 34 | 1.0 | region | `player_admin` | `core` | プロトコルバージョンに非依存 |
+| 34 | 1.0 | region, server, live | `player_admin` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_set_game_mode(uint64_t ctx, uint64_t player, uint32_t mode);
@@ -195,11 +195,11 @@ int32_t calcite_v1_player_set_game_mode(uint64_t ctx, uint64_t player, uint32_t 
 
 ## player_kick
 
-理由を付けてプレイヤーを切断します。
+理由を付けてプレイヤーを切断します。まだホストになく、`unsupported` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 35 | 1.0 | region, net | `player_admin` | `core` | プロトコルバージョンに非依存 |
+| 35 | 1.0 | region, net, server, live | `player_admin` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_kick(uint64_t ctx, uint64_t player, const uint8_t* reason_ptr, size_t reason_len);
@@ -218,7 +218,7 @@ int32_t calcite_v1_player_kick(uint64_t ctx, uint64_t player, const uint8_t* rea
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 36 | 1.0 | region, net | なし | `core` | プロトコルバージョンに非依存 |
+| 36 | 1.0 | region, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_locale(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
@@ -236,7 +236,7 @@ int32_t calcite_v1_player_locale(uint64_t ctx, uint64_t player, uint8_t* out_ptr
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 37 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 37 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_inventory(uint64_t ctx, uint64_t player, uint64_t* out);
@@ -254,7 +254,7 @@ int32_t calcite_v1_player_inventory(uint64_t ctx, uint64_t player, uint64_t* out
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 38 | 1.0 | region, net | なし | `core` | プロトコルバージョンに非依存 |
+| 38 | 1.0 | region, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_connection(uint64_t ctx, uint64_t player, uint64_t* out);
@@ -272,7 +272,7 @@ int32_t calcite_v1_player_connection(uint64_t ctx, uint64_t player, uint64_t* ou
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 39 | 1.0 | region | `player_admin` | `core` | プロトコルバージョンに非依存 |
+| 39 | 1.0 | region, server, live | `player_admin` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_transfer(uint64_t ctx, uint64_t player, const uint8_t* server_ptr, size_t server_len, uint32_t port);
@@ -292,7 +292,7 @@ int32_t calcite_v1_player_transfer(uint64_t ctx, uint64_t player, const uint8_t*
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 137 | 1.0 | global, region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 137 | 1.0 | global, region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_team_create(uint64_t ctx, const uint8_t* team_ptr, size_t team_len);
@@ -310,7 +310,7 @@ int32_t calcite_v1_team_create(uint64_t ctx, const uint8_t* team_ptr, size_t tea
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 138 | 1.0 | global, region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 138 | 1.0 | global, region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_team_remove(uint64_t ctx, const uint8_t* team_ptr, size_t team_len);
@@ -328,7 +328,7 @@ int32_t calcite_v1_team_remove(uint64_t ctx, const uint8_t* team_ptr, size_t tea
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 139 | 1.0 | global, region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 139 | 1.0 | global, region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_team_format(uint64_t ctx, const uint8_t* team_ptr, size_t team_len, int32_t color, const uint8_t* prefix_ptr, size_t prefix_len, const uint8_t* suffix_ptr, size_t suffix_len);
@@ -349,7 +349,7 @@ int32_t calcite_v1_team_format(uint64_t ctx, const uint8_t* team_ptr, size_t tea
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 140 | 1.0 | global, region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 140 | 1.0 | global, region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_set_team(uint64_t ctx, uint64_t player, const uint8_t* team_ptr, size_t team_len);
@@ -368,7 +368,7 @@ int32_t calcite_v1_player_set_team(uint64_t ctx, uint64_t player, const uint8_t*
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 141 | 1.0 | global, region | `virtual` | `core` | プロトコルバージョンに非依存 |
+| 141 | 1.0 | global, region, server, live | `virtual` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_set_prefix(uint64_t ctx, uint64_t player, const uint8_t* prefix_ptr, size_t prefix_len);
@@ -387,7 +387,7 @@ int32_t calcite_v1_player_set_prefix(uint64_t ctx, uint64_t player, const uint8_
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 142 | 1.0 | global, region | `session_op` | `core` | プロトコルバージョンに非依存 |
+| 142 | 1.0 | global, region, server, live | `session_op` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_set_op_level(uint64_t ctx, uint64_t player, int32_t level);
@@ -406,7 +406,7 @@ int32_t calcite_v1_player_set_op_level(uint64_t ctx, uint64_t player, int32_t le
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 143 | 1.0 | global, region | `session_op` | `core` | プロトコルバージョンに非依存 |
+| 143 | 1.0 | global, region, server, live | `session_op` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_clear_op_level(uint64_t ctx, uint64_t player);
@@ -420,11 +420,11 @@ int32_t calcite_v1_player_clear_op_level(uint64_t ctx, uint64_t player);
 
 ## player_entity
 
-このリージョンのプレイヤーのエンティティを `entity_snapshot` 用に返します。リスポーン、ワールドの移動、切断でハンドルは無効になります。他のエンティティ呼び出しは `unsupported` を返すことがあります。
+このリージョンのプレイヤーのエンティティを `entity_snapshot` 用に返します。リスポーン、ワールドの移動、切断でハンドルは無効になります。他のエンティティ呼び出しにも使えますが、`entity_remove` と `entity_nbt_merge` はプレイヤーに対して `denied` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 144 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 144 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_entity(uint64_t ctx, uint64_t player, uint64_t* out);
@@ -442,7 +442,7 @@ int32_t calcite_v1_player_entity(uint64_t ctx, uint64_t player, uint64_t* out);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 145 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 145 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_abilities(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
@@ -460,7 +460,7 @@ int32_t calcite_v1_player_abilities(uint64_t ctx, uint64_t player, uint8_t* out_
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 146 | 1.0 | region | `player_admin` | `core` | プロトコルバージョンに非依存 |
+| 146 | 1.0 | region, server, live | `player_admin` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_set_abilities(uint64_t ctx, uint64_t player, const uint8_t* abilities_ptr, size_t abilities_len);
@@ -479,7 +479,7 @@ int32_t calcite_v1_player_set_abilities(uint64_t ctx, uint64_t player, const uin
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 164 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 164 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_heal(uint64_t ctx, uint64_t player, float amount);
@@ -498,7 +498,7 @@ int32_t calcite_v1_player_heal(uint64_t ctx, uint64_t player, float amount);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 166 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 166 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_play_sound(uint64_t ctx, uint64_t player, uint64_t sound, const uint8_t* at_ptr, size_t at_len, float volume, float pitch);
@@ -516,11 +516,11 @@ int32_t calcite_v1_player_play_sound(uint64_t ctx, uint64_t player, uint64_t sou
 
 ## player_particles
 
-呼び出し元のリージョンにいるこのプレイヤーだけにパーティクルを送信します。サーバー側では距離を確認しません。オプションが必要なパーティクルの種類では `unsupported` を返します。
+呼び出し元のリージョンにいるこのプレイヤーだけにパーティクルを送信します。サーバー側では距離を確認しません。オプションのあるパーティクルの種類では `unsupported` を返します。その場合は `particle_show` を使います。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 167 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 167 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_particles(uint64_t ctx, uint64_t player, uint64_t particle, const uint8_t* at_ptr, size_t at_len, const uint8_t* spread_ptr, size_t spread_len, int32_t count, float speed);
@@ -543,7 +543,7 @@ int32_t calcite_v1_player_particles(uint64_t ctx, uint64_t player, uint64_t part
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 172 | 1.0 | global, region | なし | `core` | プロトコルバージョンに非依存 |
+| 172 | 1.0 | global, region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_prefix(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
@@ -561,7 +561,7 @@ int32_t calcite_v1_player_prefix(uint64_t ctx, uint64_t player, uint8_t* out_ptr
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 173 | 1.0 | global, region | `virtual` | `core` | プロトコルバージョンに非依存 |
+| 173 | 1.0 | global, region, server, live | `virtual` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_set_prefix_layer(uint64_t ctx, uint64_t player, const uint8_t* prefix_ptr, size_t prefix_len);
@@ -598,7 +598,7 @@ int32_t calcite_v1_connection_player(uint64_t ctx, uint64_t connection, uint64_t
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 175 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 175 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_merchant(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
@@ -616,7 +616,7 @@ int32_t calcite_v1_player_merchant(uint64_t ctx, uint64_t player, uint8_t* out_p
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 176 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 176 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_merchant_reset(uint64_t ctx, uint64_t player);
@@ -634,7 +634,7 @@ int32_t calcite_v1_player_merchant_reset(uint64_t ctx, uint64_t player);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 177 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 177 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_give_experience(uint64_t ctx, uint64_t player, int32_t points);
@@ -653,7 +653,7 @@ int32_t calcite_v1_player_give_experience(uint64_t ctx, uint64_t player, int32_t
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 185 | 1.1 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 185 | 1.1 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_send_title(uint64_t ctx, uint64_t player, const uint8_t* title_ptr, size_t title_len, const uint8_t* subtitle_ptr, size_t subtitle_len, int32_t fade_in, int32_t stay, int32_t fade_out);
@@ -676,7 +676,7 @@ int32_t calcite_v1_player_send_title(uint64_t ctx, uint64_t player, const uint8_
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 186 | 1.1 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 186 | 1.1 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_clear_title(uint64_t ctx, uint64_t player, uint32_t reset);
@@ -695,7 +695,7 @@ int32_t calcite_v1_player_clear_title(uint64_t ctx, uint64_t player, uint32_t re
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 187 | 1.1 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 187 | 1.1 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_food(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
@@ -713,7 +713,7 @@ int32_t calcite_v1_player_food(uint64_t ctx, uint64_t player, uint8_t* out_ptr, 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 188 | 1.1 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 188 | 1.1 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_set_food(uint64_t ctx, uint64_t player, int32_t food, float saturation);
@@ -733,7 +733,7 @@ int32_t calcite_v1_player_set_food(uint64_t ctx, uint64_t player, int32_t food, 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 189 | 1.1 | region | `virtual` | `core` | プロトコルバージョンに非依存 |
+| 189 | 1.1 | region, server, live | `virtual` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_open_book(uint64_t ctx, uint64_t player, const uint8_t* book_ptr, size_t book_len);
@@ -752,7 +752,7 @@ int32_t calcite_v1_player_open_book(uint64_t ctx, uint64_t player, const uint8_t
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 198 | 1.1 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 198 | 1.1 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_selected_slot(uint64_t ctx, uint64_t player, uint32_t* out);
@@ -766,11 +766,11 @@ int32_t calcite_v1_player_selected_slot(uint64_t ctx, uint64_t player, uint32_t*
 
 ## player_ban_create
 
-グローバルコマンドまたはスケジュールされたコールバックが成功すると、プレイヤーを BAN します。有効な BAN や同じプレイヤーへの保留中の変更があれば `conflict` を返します。
+グローバルコマンドまたはスケジュールされたコールバックが成功すると、プレイヤーを BAN し、オンラインなら切断します。有効な BAN や同じプレイヤーへの保留中の変更があれば `conflict` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 202 | 1.1 | global | `moderation` | `core` | プロトコルバージョンに非依存 |
+| 202 | 1.1 | global, server, live | `moderation` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_ban_create(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, const uint8_t* name_ptr, size_t name_len, int64_t expires, const uint8_t* reason_ptr, size_t reason_len);
@@ -791,7 +791,7 @@ int32_t calcite_v1_player_ban_create(uint64_t ctx, const uint8_t* uuid_ptr, size
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 203 | 1.1 | global | `moderation` | `core` | プロトコルバージョンに非依存 |
+| 203 | 1.1 | global, server, live | `moderation` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_ban_read(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, uint8_t* out_ptr, size_t out_cap);
@@ -809,7 +809,7 @@ int32_t calcite_v1_player_ban_read(uint64_t ctx, const uint8_t* uuid_ptr, size_t
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 204 | 1.1 | global | `moderation` | `core` | プロトコルバージョンに非依存 |
+| 204 | 1.1 | global, server, live | `moderation` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_player_ban_pardon(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, const uint8_t* entry_ptr, size_t entry_len);
@@ -819,5 +819,418 @@ int32_t calcite_v1_player_ban_pardon(uint64_t ctx, const uint8_t* uuid_ptr, size
 | --- | --- | --- |
 | `uuid` | [`layout:Uuid`](types.md#uuid) | プレイヤーの UUID。 |
 | `entry` | `str` | `player_ban_read` が返す `entry` 文字列。 |
+
+成功時は 0 を返します。
+
+## player_skin
+
+直近のスナップショットからオンラインプレイヤーの表示用テクスチャプロパティを読み取ります。保留中の変更は含みません。`kit.player_head` はこの見た目の頭を 1 個返します。プロパティがない場合は通常の頭を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 234 | 1.6 | global, region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_skin(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | オンラインプレイヤー。 |
+
+結果: `bytes`. 文字列 value と任意の文字列 signature を含む無名の NBT コンパウンド。既定の外見なら空のコンパウンド。
+
+## player_set_skin
+
+このプラグイン用の一時的なテクスチャレイヤーを登録します。新規レイヤーが優先され、更新時は順序を維持します。他のクライアントがテクスチャや署名を拒否することがあります。アカウントは変更せず、ローカルでのリスポーンも強制しません。 本人のクライアントには、スペクテイターモード以外での通常のリスポーン時またはディメンション移動時に変更が送られます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 235 | 1.6 | global, region, server, live | `virtual` | `virtual` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_set_skin(uint64_t ctx, uint64_t player, const uint8_t* skin_ptr, size_t skin_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | オンラインプレイヤー。 |
+| `skin` | `bytes` | Base64 の value と任意の Base64 の signature を含む無名の NBT コンパウンド。Minecraft のテクスチャ URL を含む通常のテクスチャプロパティを使います。 |
+
+成功時は 0 を返します。
+
+## player_reset_skin
+
+このプラグインのテクスチャレイヤーだけを削除します。切断、アンロード、正常な再読み込みでもレイヤーは失効します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 236 | 1.6 | global, region, server, live | `virtual` | `virtual` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_reset_skin(uint64_t ctx, uint64_t player);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | オンラインプレイヤー。 |
+
+成功時は 0 を返します。
+
+## player_experience
+
+このコールバックの開始時に確定していたプレイヤーの経験値を読み取ります。保留中の変更は含みません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 241 | 1.6 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_experience(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+
+結果: [`layout:ExperienceStatus`](types.md#experiencestatus). レベル、進捗率、保存された合計値。
+
+## player_advancement_done
+
+プレイヤーが進捗を達成したかを調べます。ID の形式が正しくない場合は `bad_argument`、進捗が存在しない場合は `not_found` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 242 | 1.6 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_advancement_done(uint64_t ctx, uint64_t player, const uint8_t* id_ptr, size_t id_len, uint32_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `id` | `str` | 進捗の ID。名前空間の既定値は `minecraft` です。 |
+
+結果: `bool`. 達成済みの場合は真、存在するが未達成の場合は偽。
+
+## player_teleport_cost
+
+テレポートをキューに入れ、移動が成功したときだけレベルを消費します。消費量がゼロなら `player_teleport` を使います。正の値の場合、移動先のワールドが変更されたり、移動先のチャンクが未読み込みだったり、移動時にレベルが不足したりすると、レベルを消費せずに中止します。指定されたワールド内での座標変更は可能です。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 243 | 1.6 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_teleport_cost(uint64_t ctx, uint64_t player, const uint8_t* to_ptr, size_t to_len, int32_t levels);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `to` | [`layout:Location`](types.md#location) | 移動先。 |
+| `levels` | `i32` | 消費するレベル数。負の値は `bad_argument` を返します。 |
+
+成功時は 0 を返します。
+
+## player_equipment_effects
+
+現在の player_equipment_changed に対するこのプラグインの常時ボーナスを置き換えます。同じ種類の通常の効果が優先され、装備同士では最も大きい増幅値が使われます。ボーナスは保存されず、装備変更、死亡、切断、権限喪失、プラグインの再読み込みで失効します。古くなった保留中の変更は破棄されます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 247 | 1.7 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_equipment_effects(uint64_t ctx, uint64_t player, int64_t revision, const uint8_t* rows_ptr, size_t rows_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | この装備イベントのプレイヤー。 |
+| `revision` | `i64` | 現在のイベントの正のリビジョン番号。 |
+| `rows` | `bytes` | 最大 8 個の minecraft 効果 ID を 0～255 の Int 増幅値に対応付ける NBT 複合タグ。空の複合タグで解除します。対応する効果（speed, haste, strength, jump_boost, resistance, fire_resistance, water_breathing, night_vision, slow_falling, dolphins_grace）。 |
+
+成功時は 0 を返します。
+
+## player_mining_views
+
+このリージョンで接続中のプレイヤー 1 人について、最近の採掘の観測記録を最大 32 件読み取ります。送信キューの記録から受信、視認、意図は確認できません。未対応の観測や欠落は不明として扱います。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 253 | 1.9 | region, server, live | `mining_observer` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_mining_views(uint64_t ctx, uint64_t player, int64_t after, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンで接続中のプレイヤー。 |
+| `after` | `i64` | この連番の次から読み取ります。最初は 0 を指定します。負の値は無効です。 |
+
+結果: `bytes`. セッション、ワールド、カーソル、欠落フラグ、順序付きの記録を含む無名の NBT コンパウンドです。各フィールドはイベントガイドに記載されています。
+
+## mining_visibility_settings
+
+ワールドのシードやおとりの鍵を公開せず、鉱石の表示設定を取得します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 254 | 1.9 | global, region, server, live | `mining_observer` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_mining_visibility_settings(uint64_t ctx, uint8_t* out_ptr, size_t out_cap);
+```
+
+結果: `bytes`. 設定を含む無名の NBT コンパウンドです。
+
+## mining_visibility_stats
+
+プレイヤーの識別情報や座標を含まない鉱石表示の集計値を取得します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 255 | 1.9 | global, region, server, live | `mining_observer` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_mining_visibility_stats(uint64_t ctx, uint8_t* out_ptr, size_t out_cap);
+```
+
+結果: `bytes`. 集計値を含む無名の NBT コンパウンドです。
+
+## player_visibility_profile
+
+この地域のプレイヤーの視界設定と適用可能な制限を読み取ります。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 256 | 1.9 | region, server, live | `visibility_control` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_visibility_profile(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | 現在のプレイヤーセッション。 |
+
+結果: `bytes`. ワールド、リビジョン、設定、残りティック数、光線、おとり、厳格モードの可否を含む無名の NBT 複合タグ。
+
+## player_set_visibility_profile
+
+`player_visibility_profile` が返したリビジョンを使って、一時的なより厳しい設定をキューに入れます。更新や解除ができるのは、それを所有するプラグインだけです。管理者のワールド設定が下限のままです。次のフレームで読み直して確認してください。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 257 | 1.9 | region, server, live | `visibility_control` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_set_visibility_profile(uint64_t ctx, uint64_t player, int64_t revision, uint32_t profile, int32_t ticks);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | 現在のプレイヤーセッション。 |
+| `revision` | `i64` | 現在のワールドのリビジョン。不一致は conflict を返します。 |
+| `profile` | [`enum:VisibilityProfile`](types.md#visibilityprofile) | `ordinary` は自分のリースを解除します。このサーバーにない値は `bad_argument`、`hide-ores-raycast` なしの `strict_rays` は `unsupported` を返します。 |
+| `ticks` | `i32` | リースの長さ。1 から 1200 サーバーティック、解除時は 0。 |
+
+成功時は 0 を返します。
+
+## player_set_time
+
+呼び出しが成功すると、1人のプレイヤーに、今いるワールドの既定の時計でそのプレイヤーだけの時刻を見せます。サーバーやほかのプレイヤーには何も変わりません。もう一度設定するか、プレイヤーが退出するか、サーバーが再起動するか、プラグインが停止または再読み込みされるまで続きます。2つのプラグインが設定した場合は、後のものが有効です。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 265 | 1.11 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_set_time(uint64_t ctx, uint64_t player, int32_t mode, int32_t ticks);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `mode` | `i32` | 0 はワールドの時刻、1 は `ticks` で固定、2 はワールドの時刻より `ticks` 進めます。 |
+| `ticks` | `i32` | 時計のティック。1日は 24,000 です。0 未満はモード 2 でのみ使えます。モード 0 では無視されます。 |
+
+成功時は 0 を返します。
+
+## player_set_weather
+
+呼び出しが成功すると、天気のあるワールドで、1人のプレイヤーにそのプレイヤーだけの天気を見せます。サーバーやほかのプレイヤーには何も変わらず、雷は落ちるところに落ちます。`player_set_time` と同じだけ続きます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 266 | 1.11 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_set_weather(uint64_t ctx, uint64_t player, int32_t weather);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `weather` | `i32` | 0 は晴れ、1 は雨、2 は雷雨、-1 はワールドの天気です。 |
+
+成功時は 0 を返します。
+
+## player_teleport_cost_points
+
+料金を経験値ポイントで支払う `player_teleport_cost` です。ポイントの価値はどのレベルでも同じです。使えるのは現在のレベルまでのポイントと経験値バーの分で、保存済みの合計値ではありません。移動が成功したときだけ消費します。ゼロなら `player_teleport` を使います。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 270 | 1.15 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_teleport_cost_points(uint64_t ctx, uint64_t player, const uint8_t* to_ptr, size_t to_len, int32_t points);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `to` | [`layout:Location`](types.md#location) | 移動先。 |
+| `points` | `i32` | 消費するポイント数。負の値は `bad_argument` を返します。 |
+
+成功時は 0 を返します。
+
+## player_give_levels
+
+呼び出しに成功すると、このリージョンの生存中のプレイヤーにレベルを与えます。`/xp add <プレイヤー> <レベル> levels` と同じです。経験値バーの割合は変わりません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 271 | 1.15 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_give_levels(uint64_t ctx, uint64_t player, int32_t levels);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `levels` | `i32` | 加えるレベル数。負の値ならレベルを減らします。現在より多く減らすと、レベル 0 でバーが空になります。 |
+
+成功時は 0 を返します。
+
+## player_set_experience
+
+呼び出しに成功すると、生存中のプレイヤーのレベル、経験値バー、保存済みの合計値を置き換え、クライアントに送ります。以前に `player_experience` で読んだ値を渡すと、そのまま元に戻ります。レベルアップの音は鳴りません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 272 | 1.15 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_set_experience(uint64_t ctx, uint64_t player, const uint8_t* experience_ptr, size_t experience_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `experience` | [`layout:ExperienceStatus`](types.md#experiencestatus) | レベルは 0 から 238609311、進行度は 0 以上 1 未満、合計は 0 以上。 |
+
+成功時は 0 を返します。
+
+## player_show_experience
+
+経験値を変えずに、カウントダウンなど別のレベルとバーをプレイヤーに表示します。経験値の変化やリスポーンなどで実際の経験値が次に送られるまで残ります。元に戻すには `player_experience` で読んだ値を表示します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 273 | 1.15 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_show_experience(uint64_t ctx, uint64_t player, int32_t level, float progress);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `level` | `i32` | 表示するレベル。0 以上。0 なら数字は表示されません。 |
+| `progress` | `f32` | 表示するバーの割合。0 から 1。 |
+
+成功時は 0 を返します。
+
+## player_has_played
+
+プレイヤーが以前このサーバーに来たことがあるかどうかを、オンラインかどうかにかかわらず返します。保存データがあるか、参加時にあった場合に真です。オフラインのプレイヤーの UUID は `player_by_name` と `player_uuid` で取得できます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 282 | 1.20 | server | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_has_played(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | プレイヤーの UUID。 |
+
+該当する場合は 1、そうでなければ 0 を返します。
+
+## player_op_level
+
+オンラインかどうかにかかわらず、プレイヤーのオペレーターレベル。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 296 | 1.20 | region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_op_level(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | プレイヤーの UUID。 |
+
+件数を返します。 1 から 4。オペレーターでなければ 0。
+
+## player_sound
+
+1 人のプレイヤーに音を鳴らします。名前は `/playsound` と同じ書き方なので、リソースパックにしかない音も使えます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 297 | 1.20 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_sound(uint64_t ctx, uint64_t player, const uint8_t* sound_ptr, size_t sound_len, uint32_t category, const uint8_t* at_ptr, size_t at_len, float volume, float pitch);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | プレイヤー。 |
+| `sound` | `str` | `minecraft:entity.enderman.teleport` などの音の ID。 |
+| `category` | [`enum:SoundCategory`](types.md#soundcategory) | 鳴らすときのスライダー。 |
+| `at` | [`layout:Vec3`](types.md#vec3) | プレイヤーのワールド内の位置。 |
+| `volume` | `f32` | 音量。通常は 1。 |
+| `pitch` | `f32` | 音の高さ。通常は 1。 |
+
+成功時は 0 を返します。
+
+## player_move_by
+
+プレイヤーを、いるワールドの中で指定した距離だけ動かします。`/tp @s ~100 ~ ~` と同じです。クライアントはその時点の自分の位置に距離を足し、歩く動きも視点もそのまま続けます。`player_teleport` ではどちらも止まります。それ以外は `player_teleport` と同じです。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 424 | 1.24 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_player_move_by(uint64_t ctx, uint64_t player, const uint8_t* by_ptr, size_t by_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | このリージョンのプレイヤー。 |
+| `by` | [`layout:Vec3`](types.md#vec3) | 各軸に沿った距離。 |
 
 成功時は 0 を返します。

@@ -1,11 +1,11 @@
 ---
 title: Worlds and blocks
-description: Finding worlds, reading and setting blocks and block entities, whole chunk sections, sounds and particles.
+description: Finding and creating worlds, changing their borders and rules, reading and setting blocks, whole chunk sections, sounds and particles.
 ---
 
 # Worlds and blocks
 
-A plugin names a world with a `World` handle, one per loaded dimension. Block calls take a world and a `BlockPos` in the calling region, and blocks are runtime block-state IDs, as in [World generation](worldgen.md).
+A plugin names a world with a `World` handle, one per loaded dimension. Block calls take a world and a `BlockPos` in the calling region, and blocks are runtime block-state IDs, as in [World generation](worldgen.md). For machines whose changes depend on each other within a tick, a native plugin can have a [live instance](live-instance.md), which changes blocks in any world at once.
 
 ```calx
 import calcite.{AbiError, RegionCtx}
@@ -39,27 +39,171 @@ The host looks worlds up, reads blocks and heightmaps in region calls, and sets 
 | `world_by_name(name)` | The loaded world for a dimension ID, such as `minecraft:the_nether`. | `not_found`. `wrong_phase` where the host has no world list. |
 | `world_name(world)` | The world's dimension ID. It works in worldgen calls too. | `stale_handle` for a world that isn't loaded. |
 | `world_top_y(world, x, z, heightmap)` | The Y above the highest block in a column by one of vanilla's heightmaps, `HEIGHTMAP_WORLD_SURFACE` and so on, from the same blocks `block_get` reads. | `bad_argument` for `HEIGHTMAP_WORLD_SURFACE_WG` and `HEIGHTMAP_OCEAN_FLOOR_WG`, which only a generating chunk keeps. `out_of_region` for another world or a column outside the calling region. `not_found` where the column's chunk isn't fully loaded. `stale_handle` for a world that isn't loaded. `wrong_phase` in a permission provider's call. |
-| `world_play_sound(world, sound, at, volume, pitch)` | Plays a sound event to the players in range. Volume and pitch are 1 for normal. | |
-| `world_particles(world, particle, at, spread, count, speed)` | Shows particles to the players in range, as `/particle` does. | |
-| `world_create(name, settings)` | Queues an Anvil world in the plugin's namespace. Poll the returned handle with `world_name`: `pending`, the ready world's name, or `io_error`. `settings` is an NBT compound: string `dimension_type`, string `generator` (noise settings ID), long `seed`, and optional string `storage` (`anvil`). Global instance only. | `conflict` for a name already loaded or pending. |
-| `world_open_state(world)` | Returns `pending`, `ready` or `failed`. The world is published at the first tick boundary after a successful open; it is not visible by name before then. The handle can stay pending past the next tick while the open is still being prepared. | `stale_handle` |
-| `world_unload(world, save)` | Queues unload of a world the plugin created. Pass `true` for `save`. Poll the same call after `pending`. Success requires a durable flush. | `conflict` while the world is busy or occupied. No player is moved; teleport them out and retry. |
 
-Both calls need the `dynamic_worlds` feature and capability. An untrusted plugin needs a grant in `plugins/capabilities.toml`; a trusted plugin gets the capability on request. Input logs record open and unload results. Replay uses those results without opening or flushing the world's stores. With `rescue-journal=true` (the default), both calls return `unsupported` because recovery does not cover dynamic-world stores. Read the reason with `last_error`; the server also logs it on the plugin's first refused call.
+## Creating worlds
 
-`storage_claim(target, format)` registers a named storage offer at load time with a nonzero format version. `anvil` and `memory` are reserved. Negotiated provider selection is still disabled; a claim does not open a store.
+A plugin can create worlds while the server runs, clone them from a template, and save, reset or delete them. These calls run in the global instance and need the `dynamic_worlds` capability, which is granted when the manifest asks for it unless the operator denies it. With `require-trusted-plugins=true` it needs a `grant`, or the plugin in `trusted-plugins` ([capabilities](capabilities-and-budgets.md#capabilities)).
 
-In a pinned provider callback, `storage_file_read`, `storage_file_replace`, `storage_file_rename`, `storage_file_remove`, and `storage_file_sync` use the opaque handle from the open request. They are available only on the storage worker with that instance's live handle. Names are relative to the store directory and follow the plugin file sandbox rules.
+Each call only queues the work, which happens off the tick. Keep the `World` handle and ask again on a later tick.
+
+| Call | Does | Fails with |
+| --- | --- | --- |
+| `world_create(name, settings)` | Creates a world in the plugin's namespace, or opens the one already saved under that name. Returns a handle that starts pending. | `denied` for another plugin's namespace. `bad_argument` for a name over 255 bytes or one that can't be a folder, or settings with a key missing or of the wrong type. `conflict` for a world that's loaded or on its way. `unsupported` for a `source` with another `storage`. `wrong_phase` during load, in a service call or in an event handler run during a [live call](live-instance.md). |
+| `world_open_state(world)` | `WORLD_OPEN_STATE_PENDING`, `WORLD_OPEN_STATE_READY` or `WORLD_OPEN_STATE_FAILED`, as of the last tick boundary. A failure's reason is in the server log. A world that isn't ready can't be found by name. | `stale_handle` for a handle that isn't one of these or a world that's gone. |
+| `world_unload(world, save)` | Saves and unloads a world the plugin created. `save` must be true. It fails with `pending` until it's done: call it again on later ticks. | `conflict` while a player is in the world or it's still loading or saving chunks. Nobody is moved, so teleport them out and call it again. `bad_argument` when `save` is false. `denied` for another plugin's world. `io_error` when it couldn't be saved. |
+| `world_snapshot(world)` | Saves and unloads the world, then keeps a copy of it, in place of the last one. | As `world_unload`, and see below. |
+| `world_rollback(world)` | Unloads the world and puts the snapshot back. | The same. |
+| `world_delete(world)` | Unloads the world and deletes it and its snapshot. The template stays. | The same. |
+
+`settings` is an NBT compound:
+
+| Key | Holds |
+| --- | --- |
+| `dimension_type` | A dimension type's ID, such as `minecraft:overworld`. |
+| `generator` | A noise settings ID, such as `minecraft:overworld`. |
+| `seed` | A long. |
+| `like` | From API 1.11, in place of the three above. The name of a loaded world. The new one is generated as it was, without telling the plugin the seed. |
+| `storage` | Optional. `anvil`, the default, or the name of a plugin's [storage claim](STORAGE.md). |
+| `source` | Optional, with `anvil` only. The name of a template to copy when the world doesn't exist yet. |
+
+A world that's saved already opens only with the `dimension_type`, `generator`, `seed` and `storage` it was made with. Players and terrain in a created world work as in any other, and it's gone from the list after a restart until the plugin creates it again, with its saved chunks.
+
+`/duel` opens a copy of the template `duel`, and once it's ready the plugin gives it a small border:
+
+```calx
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_INFO, LOG_LEVEL_WARN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World}
+import calcite.attrs.{Access, Owner, command, every, permission, plugin, session}
+import calcite.kit.{Text, to_bytes}
+import std.nbt.{Tag}
+
+@plugin(id: "arenas", name: "Arenas", version: "0.1.0")
+pub struct Arenas {
+    open_arena: OpenArena
+    opening: Opening
+    duel: Duel
+    watch: Watch
+}
+
+@permission("arenas.open", default: Access.Op, level: 2)
+pub struct OpenArena {}
+
+// The world on its way, or 0.
+@session(per: Owner.Global)
+pub struct Opening {
+    pub world: u64 = 0
+}
+
+@command("duel", requires: "arenas.open")
+pub fn duel(ctx: GlobalCtx) -> Text ! Text {
+    var settings = LinkedMap<String, Tag>()
+    settings.insert(String("dimension_type"), Tag.String(String("minecraft:overworld")))
+    settings.insert(String("generator"), Tag.String(String("minecraft:overworld")))
+    settings.insert(String("seed"), Tag.Long(0))
+    settings.insert(String("source"), Tag.String(String("duel")))
+    let world = try ctx.world_create(String("arenas:duel"), to_bytes(Tag.Compound(settings)))
+    try (Opening { world: world.raw }).put(ctx)
+    return Text.plain("Opening the arena.")
+}
+
+@every(ticks: 10)
+pub fn watch(ctx: GlobalCtx) ! AbiError {
+    let opening = try Opening.of(ctx)
+    if opening.world == 0 { return }
+    let world = World { raw: opening.world }
+    let state = try ctx.world_open_state(world)
+    if state == WORLD_OPEN_STATE_READY {
+        try ctx.world_set_border_size(world, 60.0, 0)
+        try ctx.log(LOG_LEVEL_INFO, String("The arena is ready."))
+        try Opening.clear(ctx)
+    } else if state == WORLD_OPEN_STATE_FAILED {
+        try ctx.log(LOG_LEVEL_WARN, String("The arena didn't open."))
+        try Opening.clear(ctx)
+    }
+}
+```
+
+It requests `commands`, `dynamic_worlds`, `persistence` and `world_write`.
+
+### Templates
 
 To clone a template, set `world-templates` in `calcite.properties` to a directory (absolute or relative to the server universe). Put an offline Anvil world in a named subfolder and pass that name as the optional NBT string `source` to `world_create`. Names use lowercase ASCII letters, digits, `_` and `-`. Calcite stages `region`, `entities`, `poi` and `data` off-tick, then publishes the world at a tick barrier. Existing destinations are reopened, not overwritten. The template's `level.dat` and player files are not copied; the creation settings still determine the dimension and generator.
 
-`world_snapshot(world)` saves and unloads an empty world, then replaces its single snapshot. `world_rollback(world)` unloads the world and restores the snapshot. `world_delete(world)` unloads it and deletes the instance and snapshot, not the template. These operations require a dynamic Anvil world and `rescue-journal=false`. Only worlds the host created fresh or cloned from a template are eligible. Poll the same call after `pending`. A pre-existing folder without the host's ownership marker returns `conflict`. An occupied or busy world also returns `conflict`; nobody is moved. Once the world has closed, reopen by name with `world_create` to get a new handle. Replay uses the recorded results without performing the file operations.
+### Snapshots, rollback and deletion
 
-## Real world borders {#real-world-borders}
+`world_snapshot`, `world_rollback` and `world_delete` fail with `unsupported` for a world in a plugin's storage. The world has to be one the server made, fresh or from a template: a folder that was there before fails with `conflict`. So does an occupied or busy world, or one with another of these operations or an unload waiting.
 
-Call `world_border(world)` from a global context to read the real border's center, current and target diameters, and remaining transition ticks. With `world_write`, call `world_set_border_center(world, x, z)` and `world_set_border_size(world, diameter, ticks)`. For a 30-second shrink to 40 blocks, pass `40.0, 600`; pass zero ticks to resize immediately. Neither call needs `console`. The setters validate and queue the change; it takes effect at the tick barrier after a successful plugin call, and is dropped if the call faults. Only that world changes. Unlike the virtual border, the real border applies to gameplay.
+Each fails with `pending` until it's done, so call the same one again on later ticks. Afterwards the handle is dead. Open the world again by name with `world_create` for a new one.
 
-With `world_write`, a global plugin can also change the selected world's PvP (`world_set_pvp`), mob-spawning rule (`world_set_spawning`), difficulty (`world_set_difficulty`), default clock (`world_set_time`), and weather (`world_set_weather`). These changes also apply at the tick barrier after a successful call.
+With `io_error` nothing is lost. A world that couldn't be saved is still open. One whose files couldn't be changed is as it was, but closed, so open it by name to go on with it. The log says why. While the server can't write something it saved before, as on a full disk, these calls give `io_error`, until it can. They also do while a [storage plugin](STORAGE.md) refuses a save, until it takes it.
+
+They're safe with `rescue-journal=true`, the default. Before a world is deleted or rolled back, the journal lets go of what it holds of it, so a crash later can't bring the world back or put newer chunks into it. A crash before the world's files change leaves it as it was when it closed. If the server couldn't remove an older file of the journal, `world_delete` and `world_rollback` fail with `conflict` and leave the world open. The next full save tries to remove it again.
+
+For that the server writes the journal anew without the world, away from the tick. It took up to a quarter of a second for a 32 MiB journal on the machine it was measured on, about a second for 256 MiB, past which its files are merged by default, and two to three seconds for 500 MiB, about the most it holds. With the CPU and the disk busy it can take several times as long. Until it's done, the tick waits if you unload another world or make one of these calls for it. To clear several worlds, wait for one to be done before you start the next.
+
+A plugin's own [saved records](data-and-config.md) aren't deleted or rolled back with the world. Those for the world and its chunks are kept under its name, so a new world with the same name has them. Clear what you don't want before you delete the world, or once the new one is open.
+
+### Storage
+
+With `rescue-journal=true`, the server journals dynamic Anvil worlds, and recovers their files after a crash before a plugin can open them again. A world in a plugin's storage needs the journal and doesn't open without it. Input logs record what each open, unload and file operation gave, and a replay uses those results without touching the files.
+
+A plugin that stores worlds itself calls `storage_claim(target, format)` as it loads, with a name and a format version above 0. `anvil` and `memory` are taken. A `world_create` whose `storage` is that name uses it. While the server runs one of the plugin's storage calls, `storage_current_handle` gives the open store, and `storage_file_read`, `storage_file_read_at`, `storage_file_write_at`, `storage_file_replace`, `storage_file_rename`, `storage_file_remove`, `storage_file_size` and `storage_file_sync` work on files in its folder and nowhere else. [World storage providers](STORAGE.md) has the contract.
+
+## Real world borders
+
+These run in the global instance on any loaded world, and change that world only. The changes need `world_write`. They're checked at once, applied at the tick barrier after the call succeeds, and dropped if it fails.
+
+| Call | Does | Fails with |
+| --- | --- | --- |
+| `world_border(world)` | A `WorldBorderState`: the center, the diameter now, the `target` it's moving to and the `remaining_ticks`. Changes queued earlier in the call are in it. | `stale_handle` for a world that isn't loaded. |
+| `world_set_border_center(world, x, z)` | Moves the center. | `bad_argument` past 29,999,984 either way. |
+| `world_set_border_size(world, diameter, ticks)` | Resizes the border over `ticks`, or at once for 0. `40.0, 600` shrinks it to 40 blocks in 30 seconds. | `bad_argument` for a diameter outside 1 to 59,999,968 or negative ticks. |
+
+Unlike the [virtual border](virtual-objects.md#camera-and-border), the real one stops and hurts players.
+
+## Rules, time and weather
+
+These read any loaded world, from a region or the global instance, and need no capability. They came with API 1.23.
+
+| Call | Does | Fails with |
+| --- | --- | --- |
+| `world_state(world)` | A `WorldState`: the clock's `time`, the `day` it's in, the `day_length`, the `moon_phase`, the `difficulty` and `WORLD_FLAG_` bits for rain, thunder, PvP, mob spawning and more. | `stale_handle` for a world that isn't loaded, `pending` for one that's still opening and `io_error` for one that couldn't be opened. `bad_handle` for a handle that isn't a world's. `wrong_phase` while the plugin loads. |
+| `world_game_rule(world, rule)` | The rule's value as `/gamerule` shows it: `true`, `false` or a number. `pvp` and `spawn_mobs` are the world's own where a plugin set them. | The same, and `not_found` for a rule the server doesn't have. |
+
+Both already show what the same call changed with the calls below, except the moon, which follows a new time once it's applied. `WORLD_FLAG_TIME_RUNNING` stays set during `/tick freeze`. `calcite.worlds` answers the usual questions from them:
+
+```calx
+import calcite.{AbiError, GlobalCtx, World}
+import calcite.worlds.{is_night, rule_on}
+
+fn dark_and_dangerous(ctx: GlobalCtx, world: World) -> bool ! AbiError {
+    let state = try ctx.world_state(world)
+    return is_night(state) and state.difficulty != 0 and try rule_on(ctx, world, "spawn_mobs")
+}
+```
+
+[`"world_state_change"` and `"game_rule_change"`](events.md#world) tell a plugin when one of these changes.
+
+The calls that change them run in the global instance on any loaded world, need `world_write`, and are applied at the tick barrier after the call succeeds:
+
+| Call | Does | Fails with |
+| --- | --- | --- |
+| `world_set_pvp(world, enabled)` | Whether players can hurt each other there. | `stale_handle`. |
+| `world_set_spawning(world, enabled)` | Whether mobs spawn there. | `stale_handle`. |
+| `world_set_difficulty(world, difficulty)` | 0 peaceful, 1 easy, 2 normal or 3 hard. | `bad_argument` for another number. |
+| `world_set_time(world, ticks)` | Sets the world's default clock. | `bad_argument` for negative ticks. `unsupported` for a world without a clock. |
+| `world_set_weather(world, weather, ticks)` | 0 clear, 1 rain or 2 thunder, for that long. Fires `"weather_change"`. | `bad_argument` for another number or a duration below 1. `unsupported` for a world without weather. |
+
+## Looking at a place before a teleport
+
+`block_get` sees only the calling region. These see any loaded world, from a region or the global instance, so a plugin can find a safe spot before it teleports someone:
+
+| Call | Does | Fails with |
+| --- | --- | --- |
+| `terrain_request(world, x, z)` | Asks the server to load the chunk with block `x`, `z`, once the call succeeds. Nobody moves. Asking for the same chunk again costs nothing. Needs `world_write`. | `budget_exceeded` once plugins hold `plugin-terrain-tickets` chunks between them (16 by default). `wrong_phase` during load or in a service call. |
+| `terrain_top_y(world, x, z, heightmap)` | The Y above the highest block in the column. | `pending` until the chunk is fully loaded. `bad_argument` for the two heightmaps only a generating chunk has. |
+| `terrain_block_get(world, pos)` | The block state there. | `pending` until the chunk is fully loaded. `bad_argument` above or below the world. |
+
+Ask on one tick and read on a later one. Never wait inside a call. The server lets a chunk go `plugin-terrain-ready-ticks` ticks after it's loaded (100 by default). Both settings are in `calcite.properties`. X and Z go from -30,000,000 up to but not including 30,000,000.
 
 ## Blocks
 
@@ -69,10 +213,11 @@ Writes take [`BlockUpdate`](api/types.md#blockupdate) flags, as vanilla's `setBl
 | --- | --- | --- |
 | `block_get(world, pos)` | The block state at a position, from the world as it is while the call runs. In `mob_ai`'s `sense` that's as it was before any entity moved this tick, in `act` as it is when the mob's turn begins, with what earlier turns changed, and in a `combat` call as it is at the hit. Above and below the world it's `minecraft:void_air`. | `out_of_region` for another world or a position outside the calling region. `not_found` where its chunk isn't fully loaded. `stale_handle` for a world that isn't loaded. `wrong_phase` in a permission provider's call. |
 | `block_set(world, pos, state, flags)` | Sets the block state at a position, as vanilla's `setBlock` does with `flags`, once the call has succeeded. See [When blocks are set](#when-blocks-are-set). | `bad_argument` for a position above or below the world, a state that isn't one or an unknown flag. `out_of_region` for another world or a position outside the calling region. `not_found` where its chunk isn't fully loaded. `budget_exceeded` past 32,768 blocks in one call, its services' included. `stale_handle` for a world that isn't loaded. `wrong_phase` in a `mob_ai`, `combat` or `block_rules` call or a permission provider's call. |
+| `block_decay_leaves(world, pos, state)` | Queues a natural tick for nonpersistent leaves at distance 7. The state must still match when the write runs. Normal guards, tick rules and drops apply. Asked for while the chunks get their random ticks, it runs after them. | The same as `block_set`. |
 | `blocks_read(world, box)` | Every state in a `BlockBox`, both corners included, as little-endian `u32`s in Y, then Z, then X order, so X changes fastest. At most 4,096 blocks, such as a 16 by 16 by 16 cube. Each block as `block_get` reads it. | `bad_argument` for more than 4,096 blocks or a side the wrong way round. `out_of_region` for another world or a box reaching a chunk outside the calling region. `not_found`, with nothing read, where a chunk in the box isn't fully loaded. `stale_handle` for a world that isn't loaded. `wrong_phase` in a permission provider's call. |
 | `blocks_write(world, box, states, flags)` | Sets every state in a box, in the same order, each as `block_set` sets it. At most 4,096 blocks. | `bad_argument` for more than 4,096 blocks, a side the wrong way round or states that aren't 4 bytes a block. Any refusal `block_set` would give one of the blocks refuses the whole box, and nothing is set. |
 | `block_entity_nbt_read(world, pos)` | A block entity's NBT, as `/data get block` shows it. | `out_of_region`, `not_found`. |
-| `block_entity_nbt_merge(world, pos, nbt)` | Merges NBT into a block entity, as `/data merge block` does, and sends it to clients. | `out_of_region`, `not_found`. |
+| `block_entity_nbt_merge(world, pos, nbt)` | Merges NBT into a block entity, as `/data merge block` does, and sends it to clients. | `out_of_region`. `not_found` where there's no block entity. `bad_layout` for bytes that aren't one NBT tag, `bad_argument` for one that isn't a compound. `denied` without `console` for the blocks vanilla lets only operators set data on: command blocks, lecterns, signs, hanging signs, spawners and trial spawners. `budget_exceeded` over 1 MiB. |
 | `container_set_loot_table(world, pos, table, seed)` | Sets the unrolled loot table and seed of a loaded block container in this region, as `/data merge block` does. Needs `world_write`. Queue it after `block_set` to equip a newly placed container in the same call. Zero uses the normal random source. | `bad_argument` for an invalid table ID or a block that does not keep a loot table. |
 
 ## When blocks are set
@@ -81,7 +226,152 @@ A call's writes aren't set while it runs. The host checks each one as the call m
 
 The blocks are set as the step that made the call ends. A step is a command, a packet and the events it sets off, a suggestion's answer, a player leaving, or one block or entity's tick. A player's join is a step of its own as they enter play. A tick runs its players' callbacks in three steps, in this order: finished I/O, the messages delivered as the tick starts, any join not called back yet and `tick_start`; the global tick with its global messages and tasks; then the other messages and tasks due that tick. A later step sees the blocks an earlier one set, but a task doesn't see the blocks set by another task due in the same step. Blocks are set in the order the calls made them, after anything the step queued before them. What setting them sets off comes next, round by round: neighbour updates, block callbacks, and the writes those make. A chain more than 512 rounds deep stops there, and the server logs how many blocks it skipped. Setting a block and the callback it sets off take a round each, so a callback that sets a block that calls it again repeats about 256 times.
 
+The `tick_end` handlers form a separate step after the worlds and connections have ticked. Their queued writes apply together after the global handler finishes.
+
 So neither the call nor the handlers after it in the same step read its writes: `block_get` right after `block_set` gives the old state. The host can't show a write before it's set, because what `setBlock` leaves can differ from the state asked for. Sand set in the air falls, a torch with nothing under it pops, and a block's `onPlace` can change it. Setting blocks only after the call succeeds also means a call that fails partway leaves the world as it was.
+
+## Restoring changes
+
+API 1.5 adds `world_restore(world, plan)`, which undoes a group of related changes, such as a broken chest, the items it spilled and what players picked up of them. It changes them only if the blocks, items and slots still hold what the plan expects. Otherwise it reports a conflict and changes nothing.
+
+The call needs `world_write` and `action_audit`, which needs an operator's [grant](events.md#events-that-need-another-capability) with `require-trusted-plugins=true`, and a `"world_restore_result"` handler, the only place the outcome arrives. Make it from a region call, such as a command or a task. The handlers of the [action record events](events.md#blocks-items-and-inventories) can't make it, so store their records with `data_write` and build the plan from them later.
+
+The plan is an NBT compound:
+
+| Key | Holds |
+| --- | --- |
+| `key` | An optional Long, given back in the result. |
+| `flags` | Optional `BlockUpdate` flags for the blocks, an Int. They must include `BLOCK_UPDATE_SUPPRESS_DROPS` and `BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`, so a container the plan replaces spills nothing. The default adds `BLOCK_UPDATE_NEIGHBORS \| BLOCK_UPDATE_CLIENTS`. |
+| `blocks` | The blocks to set. Each has `pos` (three integers), `expect` (the state that must be there, as a break record's `after` writes it), `state` (the state to set, as its `before` writes it), an optional `expect_entity` (the block entity that must be there, none for none) and an optional `entity` (the new block entity's data, in place of what it had, so a container holds only the `Items` it gives; a vault keeps its `server_data` where this has none). Without `entity`, the block entity is as setting the block leaves it. |
+| `items` | Dropped items to take back. Each has `uuid` (the item entity's UUID string, as `spills` and pickup records give it), `expect` (the stack it must hold, count included) and an optional `take` (how many, 1 to the stack's count; the default is all of them). |
+| `slots` | Player slots to set. Each has `player` (a UUID string), `slot` (a menu slot from 9 to 45, numbered as pickup records number them), an optional `expect` (the stack that must be there; leave it out for an empty slot) and an optional `set` (the stack to put there; leave it out to empty it). |
+
+A plan names at most 4,096 entries, and none twice. The host checks the plan as the call is made:
+
+- `bad_argument` for an empty or malformed plan, a state that doesn't parse, a stack that isn't one, a `take` out of range, a slot whose `set` is its `expect`, or `flags` without `BLOCK_UPDATE_SUPPRESS_DROPS` and `BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`. Also for an `entity` whose `Items` aren't each a stack with a `Slot` of its own and a count of 1 or more, or that would fill itself: one with a `LootTable` or an `ejecting_loot_table`, or a `container` or `container_loot` component, with or without `minecraft:`.
+- `conflict` for a plan that would leave more of some item than it finds. For each kind of item (its ID and components), what the plan's `entity` tags hold above their `expect_entity`, plus what its `set` stacks hold above their `expect`, may not pass what its `items` take. An `entity` holds the stacks in its `Items`, `Book`, `RecordItem` and `item`, and a vault's in its `server_data.items_to_eject`; a block without one counts for nothing, and so does an `expect_entity`'s `server_data` where the `entity` has none, as the vault keeps it. The blocks themselves don't count, nor what they're made of, such as a decorated pot's `sherds`, nor items inside other items, such as a shulker box's contents. So take back a broken container's own drop as well as its contents. The check keeps an undo from copying items; it doesn't limit what `world_write` can make otherwise.
+- `out_of_region` for a block outside the calling region, and `wrong_phase` and `stale_handle` where `block_set` would give them. Items can be anywhere in the world, and slots can belong to any online player. A plugin without a `"world_restore_result"` subscription, or a call that can't make one, also gets `wrong_phase`.
+- `budget_exceeded` for a plan of more than 4,096 entries or 1 MiB, or with 256 restores waiting already.
+
+The plan runs as the next tick starts, at most 16 a tick in the order they were made, and at most 256 wait across all plugins, counting those due this tick and results not yet delivered. Then the server compares every entry with the world:
+
+- A block conflicts if its chunk isn't fully loaded (`unloaded`), if its state or block entity isn't what the plan expects (`changed`), if it has an `entity` and its `state` has no block entity to take it (`no_block_entity`), or if another plugin's box refuses it (`guarded`).
+- An item conflicts if no dropped item with its UUID is in that world (`missing`), if its stack isn't `expect` (`changed`), or if another plugin's box refuses it (`guarded`). An item that merged into another, went into a hopper or despawned is missing.
+- A slot conflicts if its player isn't online (`offline`), or if the slot doesn't hold `expect` (`changed`).
+
+If anything conflicts, the server changes nothing. Otherwise it takes the items, sets the slots, then sets the blocks in order, each with its `entity`. Only once all are set, and where the flags have `BLOCK_UPDATE_NEIGHBORS`, are their neighbours told, in the same order, so one block's going can't break another the plan sets, such as a piston's base after its head. Shape updates still run as each block is set, so where a plan removes a block and what stands on it, list what stands on it first. In both cases each of the plugin's `"world_restore_result"` handlers gets a `record` once, a tick later for a handler the plugin's budget had no time left for, with:
+
+| Key | Holds |
+| --- | --- |
+| `schema` | Int 1. |
+| `key` | The plan's `key`, if it had one. |
+| `tick`, `time` | The server tick and the Unix time in milliseconds. |
+| `world` | The dimension ID. Left out if the world was unloaded. |
+| `outcome` | `"applied"` or `"conflict"`. |
+| `conflicts` | One compound per conflict: `kind` (`"block"`, `"item"`, `"slot"` or `"world"`), `index` (its place in the plan's list), `reason` (`"unloaded"`, `"changed"`, `"missing"`, `"offline"`, `"no_block_entity"` or `"guarded"`) and, for `changed`, `found`: the state as text, or the block entity, stack or slot found, an empty compound for none. Empty when applied. |
+| `op` | When applied, the session-local action number, from the same counter as the records' `op`. |
+| `failed` | When applied, one compound per entry that didn't take, with `kind`, `index` and `reason` `"failed"`: an item whose count couldn't be set, or a block that wasn't its `state` once all were set, such as TNT lit as it's placed, or whose `entity` didn't load or lost a stack it gave, such as one in a slot the container doesn't have. Left out when every entry took. |
+| `trimmed` | Byte 1 when the record would pass the 1 MiB event limit, so each conflict's `found` is left out. |
+
+```calx
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_INFO}
+import calcite.attrs.{on, plugin}
+import calcite.kit.{Event}
+import std.nbt.{Tag}
+
+@plugin(id: "undo", name: "Undo", version: "0.1.0")
+pub struct Undo {
+    restored: Restored
+}
+
+@on("world_restore_result")
+pub fn restored(ctx: GlobalCtx, e: Event) ! AbiError {
+    let Tag.Compound(record) = e.fields.find("record") else return
+    let Tag.String(outcome) = record.find("outcome") else return
+    let request: i64? = e.get("request")
+    try ctx.log(LOG_LEVEL_INFO, "Restore {request ?? 0}: {outcome}")
+}
+```
+
+## Protect, log and edit a world
+
+API 1.11 gives region protection, change logging and large edits their own calls. `calcite.world_tools` wraps them in types. Ask for `action_audit` to read changes and `world_write` for the rest. The raw calls are `world_changes_watch`, `world_changes_read`, `world_guards_set`, `world_edit`, `world_edit_read`, `world_edit_end`, `world_copy`.
+
+`set_guards` replaces the boxes this plugin guards in a world. The server applies them itself, without calling the plugin, to explosions, fire, fluids, pistons, mobs, growth and the other causes in [`world_guards_set`](api/world.md#world_guards_set). Use `deny_from_outside` to stop water or a piston at the border while leaving those inside alone. Overlapping boxes use the highest priority that mentions the cause. The boxes survive a reload and a fault that disables the plugin, so set them again only when they change. They're saved with the world, so they hold from the first tick after a restart, and those of a plugin that isn't there wait for it. Should the file they're in, `data/calcite/guards.dat` in the dimension's folder, be damaged, they protect nothing until the plugin sets them again. The server's log names the world then, and the file is kept as `guards.dat_old`.
+
+The same boxes keep players from breaking, building, opening containers, using doors, hurting animals and the rest of the acts there, `ACT_BREAK` to `ACT_WARP`, and `all_player_acts` names the usual ones. `members` picks which of the lists given to `set_guards` is let do them, `exempt` lists players no box refuses, `message`, at most 65,535 bytes, is shown to whoever is refused, and `corners` cuts a box down to a polygon.
+
+Boxes can also refuse going in (`ACT_ENTER`) and out (`ACT_LEAVE`), dropping and picking up items, ender pearls and chorus fruit, and with `all_commanded` what commands and other plugins change. A plugin's own boxes never stop it, and a command or an edit made for a member is let through. That includes the entities they add, change or remove, as `/summon` and `/kill` do. `ACT_ARRIVE` refuses arriving by a command's teleport, joining or respawning, and someone who would join or respawn there goes to the world's spawn. `ACT_HEAL` and `ACT_HUNGER` stop natural healing and hunger, for members too. Give a box `mobs`, and what it says of spawning is about those entity types only. Give it a `tag`, and `"player_boxes_changed"` tells this plugin as a player goes in or out, however they went. To decide a single act yourself, cancel `"block_break"`, `"block_place"`, `"player_interact_block"`, `"player_interact_entity"` or [`"player_attack_entity"`](events.md).
+
+`watch_changes` keeps every later change of a block in the world, and of container slots and block entity data unless `data` is false. Each change names its cause and, where the server knows them, the player or entity, the plugin and the block it came from. A command's names the player who ran it. World generation isn't recorded. With `items`, it also keeps each dropped item's way: dropped, taken, joined to another or lost, with its UUID from `ItemIds.of`. What a player throws has that player as its cause, and so does what drops from a block they mine or a mob they kill in melee. Only a thrown item has a `thrower` in its `ItemIds`, the player or mob who threw it. Where the cause is a player who isn't the `thrower`, a mob threw it because of them, as an allay or a copper golem may. One that goes through a portal is lost in one world and made in the other, both with `CAUSE_PORTAL`, and keeps its thrower. One a command or a plugin takes there has that as its cause. With `entities`, it keeps item frames, paintings, armor stands, boats, minecarts and end crystals put up and lost, with the data that puts one back.
+
+Read pages with `read_changes` and store each before you read on from its `next`, which lets the server forget the earlier ones. If `missed` isn't 0, the plugin read too slowly and that many changes are gone. `MISSED_UNKNOWN` is no count, but stands for a number from an earlier log.
+
+Each world has a log of its own, with its own numbers, and it isn't saved. A new one begins when the server starts, a hot restart included, when the world is loaded again, and when a plugin starts watching a world none was watching. A `next` from an earlier log gives a page from the oldest change kept, with `missed` set to `MISSED_UNKNOWN`, even if the plugin had read everything. A plugin reload doesn't begin a new log. `on_unload` can't read the log, and `"server_stopping"` only can for a plugin with `whole_world`, so if nothing may be lost, read to the end in `"tick_end"` and store with each page whether its `waiting` was 0. After a restart, that tells whether the plugin was behind. What changed after its last read, as players left and the server stopped, isn't kept for any plugin.
+
+`Edit` collects blocks for `queue`, which spreads them over ticks and loads the chunks it needs. Set each block once, as parts of a large edit run side by side. `read_edit` gives the progress and, at the end, the rows that undo it. `queue_rows` applies those, leaving blocks that have changed since. An edit doesn't survive a server stop. Another plugin's boxes can stop an edit's blocks, which count as conflicts. `set_line` and `fill` take as little room as one block for each row going east, `set_biome` sets biomes, and `add_entity` and `remove_entity` add and take out entities, all of which the undo brings back.
+
+`copy_area` copies a box of any size up to 268,435,456 blocks, near or far, with its block entity data and, if asked, its biomes and entities. Read its rows with `read_edit` once it's done, then `paste` each page moved as far as you like, or go through `rows_in` to turn or filter them first. While an edit or a copy goes on in a world, paintings and item frames there don't fall if their wall is missing, so they can be pasted before it. A plugin's copies, edits and undo rows hold at most 64 MiB in a world, and one that finds no more room stops there with `EDIT_STOPPED`. Asking a box takes far less than a microsecond however many there are, watching adds a little to each block change, and nothing is recorded in a world no plugin watches.
+
+To put an area back as it was first generated, open a scratch world with `world_like`, which sets `like` in the settings above, and use `copy_area` on it for the same box. Paste the rows into the real world without moving them, then remove the scratch world with `world_delete`. This needs the `dynamic_worlds` capability.
+
+```calx
+import calcite.{AbiError, BlockPos, LOG_LEVEL_INFO, RegionCtx}
+import calcite.attrs.{command, plugin}
+import calcite.kit.{Text}
+import calcite.world_tools.{ACT_PVP, Edit, Guard, all_explosions, all_fire, all_fluids, all_player_acts, mask_of, read_changes, set_guards, watch_changes}
+
+@plugin(id: "keeper")
+pub struct Keeper {
+    keep: Keep
+    floor: Floor
+    recent: Recent
+}
+
+@command("keep")
+pub fn keep(ctx: RegionCtx) ! Text {
+    match protect(ctx) { ok => {}, err(e) => fail Text.plain("failed {e.code}") }
+}
+
+fn protect(ctx: RegionCtx) ! AbiError {
+    let world = try ctx.world_by_name(String("minecraft:overworld"))
+    try watch_changes(ctx, world)
+    try set_guards(ctx, world, [Guard {
+        min: BlockPos { x: -64, y: -64, z: -64 },
+        max: BlockPos { x: 63, y: 319, z: 63 },
+        deny: all_player_acts() | all_explosions() | all_fire() | mask_of([ACT_PVP]),
+        deny_from_outside: all_fluids(),
+        message: "This is spawn",
+    }])
+}
+
+@command("floor")
+pub fn floor(ctx: RegionCtx) ! Text {
+    match lay(ctx) { ok => {}, err(e) => fail Text.plain("failed {e.code}") }
+}
+
+fn lay(ctx: RegionCtx) ! AbiError {
+    let world = try ctx.world_by_name(String("minecraft:overworld"))
+    let stone = try ctx.block_state_resolve(String("minecraft:stone"))
+    var edit = Edit.new()
+    edit.fill(BlockPos { x: 0, y: 80, z: 0 }, BlockPos { x: 63, y: 80, z: 63 }, stone)
+    _ = try edit.queue(ctx, world, rate: 2048)
+}
+
+@command("recent")
+pub fn recent(ctx: RegionCtx) ! Text {
+    match list(ctx) { ok => {}, err(e) => fail Text.plain("failed {e.code}") }
+}
+
+fn list(ctx: RegionCtx) ! AbiError {
+    let world = try ctx.world_by_name(String("minecraft:overworld"))
+    let page = try read_changes(ctx, world, most: 256)
+    for change in page.changes {
+        let cause = page.causes[change.cause].copy()
+        try ctx.log(LOG_LEVEL_INFO, "{change.pos.x} {change.pos.y} {change.pos.z}: cause {cause.kind}")
+    }
+}
+```
 
 ## Chunks
 
@@ -89,11 +379,83 @@ So neither the call nor the handlers after it in the same step read its writes: 
 | --- | --- | --- |
 | `chunk_section_read(world, chunk_x, section_y, chunk_z)` | A whole section's states and biomes, as a `ChunkSection`. | `out_of_region`, `not_found`. |
 | `chunk_section_write(world, chunk_x, section_y, chunk_z, section, flags)` | Replaces a whole section, relights it and sends it to clients. Needs `world_write`. | `out_of_region`, `not_found`. |
-| `chunk_at(world, chunk_x, chunk_z)` | The chunk at chunk coordinates, for its NBT. | `out_of_region`, `not_found`. |
-| `chunk_nbt_read(chunk)` | The chunk's NBT as Anvil saves it, in a scratch buffer for `scratch_read`. | `out_of_region`, `not_found`. |
+| `chunk_at(world, chunk_x, chunk_z)` | The chunk at chunk coordinates, for its NBT, its [records](data-and-config.md#owners-and-lifetimes) and its tasks. | `out_of_region`, `not_found`. `budget_exceeded` when the server is out of chunk handles. |
+| `chunk_nbt_read(chunk)` | The chunk's NBT as Anvil saves it, in a scratch buffer for `scratch_read`. | `out_of_region`, `not_found`. `stale_handle` for a chunk handle that's no longer good. `budget_exceeded` with too many scratch buffers. |
 
-`player_play_sound` and `player_particles` send only to the chosen player, without a server-side distance check. Both particle calls accept only types without options.
+Block entity and chunk data calls require an ordinary region call and a full chunk in that region. Writes take effect only after a successful call; reads see committed data. A handle returned by `chunk_at` can be kept across calls; a handle supplied by a chunk event is valid only during its callback. Each read checks that the chunk is still fully loaded in the caller's region. Read the uncompressed Anvil NBT with `scratch_read` and release it with `scratch_free`.
 
-Block entity and chunk data calls require an ordinary region call and a full chunk in that region. Writes take effect only after a successful call; reads see committed data. A chunk handle can be kept across calls; each read checks that the chunk is still fully loaded in the caller’s region. Read the uncompressed Anvil NBT with `scratch_read` and release it with `scratch_free`.
+## Mirror and rotate a selection
+
+`blocks_transform(box, states, mirror, rotation)` takes the bytes `blocks_read` gave for a box, mirrors them, then turns them, and gives back bytes for `blocks_write`. Stairs, doors and the like turn with the box, as vanilla's structures do. It changes no blocks. Block entities and entities aren't in the bytes, so a chest comes out empty.
+
+- `mirror` is `BLOCK_MIRROR_NONE`, `BLOCK_MIRROR_LEFT_RIGHT` or `BLOCK_MIRROR_FRONT_BACK`, and `rotation` is `BLOCK_ROTATION_NONE`, `BLOCK_ROTATION_CLOCKWISE_90`, `BLOCK_ROTATION_CLOCKWISE_180` or `BLOCK_ROTATION_COUNTERCLOCKWISE_90`.
+- Only the size of `box` counts, at most 4,096 blocks. A quarter turn swaps its X and Z sizes, so the box you write must have them swapped too.
+- It fails with `bad_argument` for a box, a number of bytes, a state, a mirror or a rotation that isn't right, and with `wrong_phase` outside a region.
+
+`/turned` copies the 5 by 5 by 5 blocks around the player to a spot 8 blocks east, turned a quarter:
+
+```calx
+import calcite.{BLOCK_MIRROR_NONE, BLOCK_ROTATION_CLOCKWISE_90, BLOCK_UPDATE_CLIENTS, BLOCK_UPDATE_NEIGHBORS, BlockBox, RegionCtx, World}
+import calcite.attrs.{Access, command, permission, plugin}
+import calcite.kit.{Source, Text}
+
+@plugin(id: "turner", name: "Turner", version: "0.1.0")
+pub struct Turner {
+    use_turned: UseTurned
+    turned: Turned
+}
+
+@permission("turner.use", default: Access.Op, level: 2)
+pub struct UseTurned {}
+
+@command("turned", requires: "turner.use")
+pub fn turned(ctx: RegionCtx, src: Source) -> Text ! Text {
+    let player = src.player() else fail Text.plain("Only players can use this.")
+    let at = try ctx.player_location(player)
+    let world = World { raw: at.world }
+    let (x, y, z) = (i32.saturate(at.x.floor()), i32.saturate(at.y.floor()), i32.saturate(at.z.floor()))
+    let from = BlockBox { min_x: x - 2, min_y: y, min_z: z - 2, max_x: x + 2, max_y: y + 4, max_z: z + 2 }
+    let to = BlockBox { min_x: x + 6, min_y: y, min_z: z - 2, max_x: x + 10, max_y: y + 4, max_z: z + 2 }
+    let states = try ctx.blocks_transform(from, try ctx.blocks_read(world, from), BLOCK_MIRROR_NONE, BLOCK_ROTATION_CLOCKWISE_90)
+    try ctx.blocks_write(world, to, states, BLOCK_UPDATE_NEIGHBORS | BLOCK_UPDATE_CLIENTS)
+    return Text.plain("Copied.")
+}
+```
+
+## Sounds and particles
+
+| Call | Does | Fails with |
+| --- | --- | --- |
+| `world_play_sound(world, sound, at, volume, pitch)` | Plays a sound event to the players in vanilla's range of it. Volume and pitch are 1 for normal. | `bad_argument` for a volume or pitch that's negative or not finite, or a position outside the world. `bad_handle` for something that isn't a sound event. `out_of_region`. |
+| `world_particles(world, particle, at, spread, count, speed)` | Shows particles to the players within 32 blocks. | `bad_argument` for a negative count or speed, or a position outside the world. `bad_handle` for something that isn't a particle type. `out_of_region`. `unsupported` for a particle that needs options. |
+| `particle_show(world, particle, at, spread, count, speed, flags, player)` | Shows a particle with its options to the players within 32 blocks, or to one `player`. With `PARTICLE_FLAG_FORCE` in `flags`, it shows up to 512 blocks away and to players who have particles turned down, as `/particle` with `force` does. Without it, a client shows none that are over 32 blocks away. | `bad_argument` for a type or options that vanilla doesn't read, an item that can't be sent, a particle over 1 MiB, an unknown flag, a negative count or speed, a position outside the world, or a `world` that isn't the `player`'s. `bad_layout` for broken NBT. `out_of_region`, also for a `player` in another region or world. `stale_handle` for a `player` who left or died. `unsupported` for a particle type that a plugin registered. |
+
+`player_play_sound(player, sound, at, volume, pitch)` and `player_particles(player, particle, at, spread, count, speed)` send to one player, however far away the point is, and fail the same way. The position is in the player's world.
+
+The particles that take options are `block`, `block_marker`, `falling_dust`, `dust_pillar`, `block_crumble`, `dust`, `dust_color_transition`, `effect`, `instant_effect`, `entity_effect`, `tinted_leaves`, `flash`, `item`, `vibration`, `trail`, `shriek`, `sculk_charge`, `dragon_breath`, `current_down`, `bubble_column_up` and the four `geyser` ones. Only `particle_show` can show them. `particle` is an NBT compound of the `type` and its options, named as in `/particle`, and `calcite.kit.Particle` makes it:
+
+| Method | Particle |
+| --- | --- |
+| `Particle.dust(color, scale: 1.0)` | Dust of the color `0xRRGGBB`, at a scale from 0.01 to 4. |
+| `Particle.dust_transition(from, to, scale: 1.0)` | Dust that fades from one color to another. |
+| `Particle.block(state, name: "minecraft:block")` | Bits of a block, its state written as `block_state_name` gives it. `name` picks another of the particles made of a block. |
+| `Particle.item(stack)` | Bits of an item, as `item_make` gives it. |
+| `Particle.of(name)` | Any type. `set(option, value)` gives it an option. |
+
+This shows orange dust around the player, to everyone near:
+
+```calx
+@command("glow")
+pub fn glow(ctx: RegionCtx, src: Source) ! Text {
+    let player = src.player() else fail Text.plain("Only players can use this.")
+    let here = try ctx.player_location(player)
+    let at = Vec3 { x: here.x, y: here.y + 1.0, z: here.z }
+    let spread = Vec3 { x: 0.3, y: 0.5, z: 0.3 }
+    let dust = Particle.dust(0xff8000)
+    try ctx.particle_show(World { raw: here.world }, dust.bytes(), at, spread, 20, 0.0, 0, none)
+}
+```
+
+`particle_show` is from API 1.18. An older server still loads the plugin, native or WASM, but the call returns `unsupported` there and shows nothing. `unsupported` is also what a plugin's own particle type gives, so check first that `ctx.abi_version()` is at least `0x10012`, which is 1.18.
 
 Reference: [world](api/world.md), [block](api/block.md).

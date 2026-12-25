@@ -29,15 +29,16 @@ import java.fraction.{Fraction, ZERO}
 import nbt.tag.{Tag}
 import protocol.wire.{DecodeError, Reader}
 import registry.components.{CONTAINER_STACK_DEPTH, ENTITY_ITEM_DEPTH, ItemCodecs, PLAYER_STACK_DEPTH, SHULKER_STACK_DEPTH}
+import registry.craft_answers.{CraftAsk}
 import world.strict_stack.{template_created}
 import world.anvil.{Anvil, remove_component}
 import world.enchanting_table.{enchantable}
 import world.smithing.{smithing_find, smithing_made}
 import world.grindstone.{grind_experience, grind_result, grindable, set_component}
 import world.bundle_weight.{Weight, content_weight, item_weight, most_to_add, stacked_weight}
-import world.crafting.{Input, crafting_index, find as find_crafting, made_by, matches_recipe, remaining as left_in_grid}
+import world.crafting.{Input, crafting_index, find as find_crafting, look, made_by, matches_recipe, remaining as left_in_grid, wanted as wanted_craft}
 import world.equal.{same_patch, same_value}
-import world.inventory.{Inventory, MENU_SLOTS, kept_pick, pick_marked, pick_unmarked}
+import world.inventory.{Inventory, MENU_SLOTS, OFFHAND, armor as armor_slot, kept_pick, pick_marked, pick_unmarked}
 import world.recipes.{Placing, RecipeBook, Recipes}
 import world.stacked.{Stacked}
 
@@ -100,12 +101,10 @@ pub const CARTOGRAPHY_MENU: i32 = 18
 /// A lectern's, `LecternMenu`: its book, and none of the player's; its page its one data slot.
 pub const LECTERN_MENU: i32 = 19
 
-/// Whether a menu of the kind `kind` holds its container's slots itself, as no block entity does:
-/// a crafting table's (CAL-147), a merchant's (CAL-160), a beacon's (D521), and a horse's, kept
-/// as what it wears is after each click (CAL-179), and a stonecutter's, a grindstone's, an
-/// enchanting table's, an anvil's, a smithing table's, a loom's and a cartography table's (CAL-338).
+/// Whether the menu holds its own slots, such as a crafting grid or merchant payments.
+/// Mount equipment and storage belong to the entity and are shared by all viewers.
 pub fn holds_own(kind: i32) -> bool {
-    return kind == CRAFTING_MENU or kind == MERCHANT_MENU or kind == BEACON_MENU or kind == HORSE_MENU or kind == STONECUTTER_MENU or kind == GRINDSTONE_MENU or kind == ENCHANTMENT_MENU or kind == ANVIL_MENU or kind == SMITHING_MENU or kind == LOOM_MENU or kind == CARTOGRAPHY_MENU
+    return kind == CRAFTING_MENU or kind == MERCHANT_MENU or kind == BEACON_MENU or kind == STONECUTTER_MENU or kind == GRINDSTONE_MENU or kind == ENCHANTMENT_MENU or kind == ANVIL_MENU or kind == SMITHING_MENU or kind == LOOM_MENU or kind == CARTOGRAPHY_MENU
 }
 
 /// The `[first, last)` slice of a menu's own container slots that `AbstractContainerMenu.removed`
@@ -156,7 +155,13 @@ fn recipe_held(r: Recipes, at: usize) -> UsedRecipe {
 /// `addStandardInventorySlots` adds them, the inventory menu's 9 to 44.
 pub struct Slots {
     pub inv: Inventory
+    /// What a plugin's item answered this click with, what the slot and then the cursor hold,
+    /// in place of what the click does (CAL-2676).
+    pub stacked: (Tag?, Tag?)? = none
     pub container: List<Tag?> = List<Tag?>()
+    /// A plugin's virtual menu's: a bit for each of the container's slots a player may put items
+    /// into, and one for each they may take them out of. None where the menu's kind alone says.
+    pub open: (u64, u64)? = none
     pub kind: i32 = INVENTORY_MENU
     /// An ender chest uses the chest menu but saves in the player file.
     pub ender: bool = false
@@ -229,15 +234,126 @@ pub struct Slots {
 }
 
 impl Slots {
+    /// Recompute a copied grid when the recipe table changes. Commit it only
+    /// when this returns the effects to send. Vanilla previews normally survive
+    /// reload (CAL-1317), but a pack can take over a plugin key or release it.
+    /// Taking an orphaned output with the new remainder rules would also
+    /// return the grid's own stacks (CAL-1304).
+    pub fn refresh_declared(mut self, was: Recipes, items: ItemCodecs) -> List<Effect>? {
+        let now = self.recipes.copy() else return none
+        let before = get(self, 0)
+        let prior = self.used.copy()
+        let input = grid_input(self)
+        if before == none and input.count() == 0 { return none }
+        var involved = false
+        if before != none {
+            if let old = prior {
+                involved = was.declared.contains(old.id) or now.value.declared.contains(old.id)
+            }
+            // A command can recompute the inventory result without updating
+            // the menu's remembered recipe. Check the old input in that case.
+            if not involved {
+                var ignored = List<String>()
+                if let i = find_crafting(was, input, items, mut ignored) {
+                    let key = was.all[was.crafting[i].at].id.to_string()
+                    involved = was.declared.contains(key) or now.value.declared.contains(key)
+                }
+            }
+        }
+        self.used = none
+        var fx = List<Effect>()
+        // The table can display a recipe-book selection even if another
+        // recipe matches the same inputs. Recheck it by ID after a reload.
+        var hint: usize? = none
+        if self.kind == CRAFTING_MENU and before != none {
+            if let old = prior {
+                if was.declared.contains(old.id) and now.value.declared.contains(old.id) {
+                    hint = now.value.find(old.id.copy())
+                }
+            }
+        }
+        craft_with(mut self, hint, items, mut fx)
+        if before == get(self, 0) and prior == self.used { return none }
+        if let refreshed = self.used {
+            involved = involved or now.value.declared.contains(refreshed.id) or was.declared.contains(refreshed.id)
+        }
+        if not involved { return none }
+        return some(fx)
+    }
+
+    /// What a plugin has to be asked before what this crafting grid makes is known, or none
+    /// (CAL-2676).
+    pub fn craft_wanted(self, items: ItemCodecs) -> CraftAsk? {
+        let recipes = self.recipes else return none
+        return wanted_craft(recipes.value, grid_input(self), items)
+    }
+
+    /// `slotChangedCraftingGrid` again, now that the plugins were asked.
+    pub fn craft_again(mut self, items: ItemCodecs) -> List<Effect> {
+        var fx = List<Effect>()
+        craft(mut self, items, mut fx)
+        return fx
+    }
+
+    /// Refresh only a menu whose old or new result belongs to a plugin.
+    /// A stonecutter selection is an index into a filtered list. Never
+    /// transfer that selection to a different recipe after a reload.
+    pub fn refresh_station(mut self, was: Recipes, items: ItemCodecs) -> List<Effect>? {
+        let now = self.recipes.copy() else return none
+        let prior = self.used.copy()
+        let slot = if self.kind == STONECUTTER_MENU { 1usize } else { 3usize }
+        let before = get(self, slot)
+        var fx = List<Effect>()
+        if self.kind == STONECUTTER_MENU {
+            if self.selected < 0 { return none }
+            let index = self.selected
+            cut_result(mut self, index, items, mut fx)
+        } else if self.kind == SMITHING_MENU {
+            smith_result(mut self, items, mut fx)
+        } else {
+            return none
+        }
+        if before == get(self, slot) and prior == self.used { return none }
+        var involved = false
+        if let held = prior {
+            involved = was.declared.contains(held.id) or now.value.declared.contains(held.id)
+        }
+        if let next = self.used {
+            involved = involved or was.declared.contains(next.id) or now.value.declared.contains(next.id)
+        }
+        // An earlier pack recipe can become a trailing plugin recipe (or
+        // vice versa). Even when the selected recipes both belong to packs,
+        // the index now denotes a different item.
+        if not involved and self.kind == STONECUTTER_MENU and prior != self.used {
+            let input = get(self, 0)
+            involved = registered_cuts(was, now.value, input, self.selected) != registered_cuts(now.value, was, input, self.selected)
+        }
+        if not involved { return none }
+        if self.kind == STONECUTTER_MENU {
+            self.selected = -1
+            self.used = none
+            put(mut self, slot, none)
+            fx.clear()
+        }
+        return some(fx)
+    }
+
     fn save_depth(self, n: usize) -> i32 {
         if self.kind == SHULKER_MENU and n < self.container.len() {
             return SHULKER_STACK_DEPTH
         }
         // Mount and vehicle slots also sit inside a saved entity and its list.
-        if n < self.container.len() and not self.ender and self.kind != LECTERN_MENU and (self.kind == HORSE_MENU or not holds_own(self.kind)) {
+        if n < self.container.len() and not self.ender and self.kind != LECTERN_MENU and not holds_own(self.kind) {
             return CONTAINER_STACK_DEPTH + self.passenger_depth
         }
         return PLAYER_STACK_DEPTH
+    }
+
+    // Whether a plugin's menu keeps players from putting items into its slot `n`, or from taking
+    // them out of it.
+    fn shut(self, n: usize, taking: bool) -> bool {
+        let (puts, takes) = self.open else return false
+        return n < self.container.len() and ((if taking { takes } else { puts }) >> u64(n)) & 1 == 0
     }
 
     fn fits_slot(self, n: usize, stack: Tag, items: ItemCodecs) -> bool {
@@ -279,6 +395,9 @@ pub struct HashedStack {
     pub hashes: List<i32> = List<i32>()
     /// Each component type the patch takes away.
     pub removed: List<i32> = List<i32>()
+    /// Whether it says nothing of its components, so it's compared by its item and count alone:
+    /// one said to have none by a client a plugin translates, `connection_clicks_by_item`.
+    pub by_item: bool = false
 }
 
 impl HashedStack {
@@ -327,6 +446,8 @@ impl HashedStack {
     /// same types taken away and each component set hashing the same, with `items`' codecs. A
     /// custom item a vanilla client is shown as its base is compared as it was shown (CAL-2079),
     /// so a client that holds a stale view of it is sent the slot again.
+    /// One that says nothing of its components, `by_item`, matches any stack of its item and
+    /// count.
     pub fn matches(self, stack: Tag?, items: ItemCodecs) -> bool {
         if let t = stack {
             if let shown = items.shown_stack(t) {
@@ -358,6 +479,9 @@ impl HashedStack {
         }
         if self.count != count or want != item {
             return false
+        }
+        if self.by_item {
+            return true
         }
         var removed: usize = 0
         var added: usize = 0
@@ -430,6 +554,9 @@ pub enum Effect {
     /// the stack it takes, `copyAndClear`; the slot's stack being the lectern's book itself, the
     /// lectern's left with none, though its block still says it has one (CAL-1341).
     BookEmptied
+    /// What the crafting grid of the menu of the kind given makes is a plugin's to say, which
+    /// wasn't asked of it yet, so the network asks and crafts it again (CAL-2676).
+    Unknown(i32)
     /// The container's `setChanged`, as a slot of it is set, taken from or clicked (CAL-144).
     Changed
     /// What a merchant's payments buy made again, `notifyTradeUpdated`, and whether they buy
@@ -449,9 +576,8 @@ pub enum Effect {
     /// stack there to the one given, for its cooking to start again where it's another (CAL-336).
     Input(Tag?, Tag?)
     /// A furnace's result taken, `awardUsedRecipesAndPopExperience`: the recipes it's used
-    /// given to the player, with their experience, and forgotten (CAL-336); with the result
-    /// slot's `removeCount` as it was, which a take that throws leaves so (CAL-1141).
-    Cooked(i32)
+    /// given to the player, with their experience, and forgotten (CAL-336).
+    Cooked
     /// A brewing stand's bottle taken, `PotionSlot.onTake`, the stack as it was taken, for
     /// `BREWED_POTION` where it has `potion_contents` (CAL-337).
     Brewed(Tag?)
@@ -527,6 +653,9 @@ pub struct Menu {
     /// The recipe that last made its crafting grid's result, `ResultContainer.recipeUsed`, which
     /// a click's `Slots` are lent (CAL-164), kept by its ID, as a `/reload` leaves it (CAL-1317).
     pub used: UsedRecipe? = none
+    /// A pack just changed the result of a plugin recipe. A take from
+    /// the previous screen state must not consume the replacement.
+    pub preview_changed: bool = false
     /// The bundle's selected item, `BundleContents.selectedItem` (CAL-446), in what the cursor
     /// carries: vanilla keeps one on its stack and neither saves nor sends it, so Calcite keeps it
     /// beside the stack, forgotten as vanilla forgets it or once the cursor holds another stack.
@@ -536,6 +665,7 @@ pub struct Menu {
     /// as it starts, so it goes where its stack goes, and takes the cursor's and the player's off
     /// as it ends, `mark_picks` (CAL-748).
     carried_pick: (i32, Tag)? = none
+    all_empty_clean: bool = false
 }
 
 impl Menu {
@@ -553,6 +683,7 @@ impl Menu {
     /// `sendAllDataToRemote`, as far as the client goes: it's sent every slot of `s` and what
     /// the cursor carries, which the server takes as the client's.
     pub fn sent_all(mut self, s: Slots) {
+        self.all_empty_clean = false
         self.remote = List<Remote>()
         for n in 0..self.size {
             self.remote.push(Remote.Sent(get(s, n)))
@@ -561,8 +692,22 @@ impl Menu {
         self.synced = true
     }
 
+    /// A stale virtual click can repeat a full refresh at the last revision
+    /// only if that revision already described these slots and this cursor.
+    pub fn same_display(self, s: Slots) -> bool {
+        if not self.synced or self.suppressed or self.remote.len() != self.size { return false }
+        let Remote.Sent(cursor) = self.remote_carried else return false
+        if not same_stack(cursor, self.carried) { return false }
+        for n in 0..self.size {
+            let Remote.Sent(stack) = self.remote[n] else return false
+            if not same_stack(stack, get(s, n)) { return false }
+        }
+        return true
+    }
+
     /// `setRemoteSlot`: the client has `stack` in slot `n`, as the server sent it or put it.
     pub fn set_remote(mut self, n: usize, stack: Tag?) {
+        self.all_empty_clean = false
         self.fill_remote()
         if n < self.size {
             self.remote[n] = Remote.Sent(stack.copy())
@@ -571,6 +716,7 @@ impl Menu {
 
     /// `setRemoteSlotUnsafe`: the client says slot `n` has the stack `h` hashes, where `n` is one.
     pub fn receive(mut self, n: i32, h: HashedStack) {
+        self.all_empty_clean = false
         self.fill_remote()
         if n >= 0 and usize.wrap(n) < self.size {
             self.remote[usize.wrap(n)] = Remote.Hashed(h.copy())
@@ -583,6 +729,7 @@ impl Menu {
     /// listeners last saw in each, `lastSlots`, so what changed while it was open isn't heard
     /// again (CAL-1354), and what the server knows of the client's, where it's been sent them.
     pub fn transfer_from(mut self, other: Menu, first: usize) {
+        self.all_empty_clean = false
         self.fill_remote()
         if other.size < first + 36 {
             return
@@ -627,6 +774,26 @@ impl Menu {
         return self.quickcraft_slots.len()
     }
 
+    /// Whether the click is one `tryItemClickBehaviourOverride` asks the stacks about, by its
+    /// `button` and kind, `input`, so that a plugin's items are asked before it (CAL-2676).
+    pub fn asks_stacks(self, slot: i32, button: i32, input: i32) -> bool {
+        return slot >= 0 and input == PICKUP and (button == 0 or button == 1) and self.quickcraft_status == 0
+    }
+
+    // What a plugin's item answered the click on the slot `n` with, `there` in it and `held` on the
+    // cursor, where the slot allows it, else nothing changed.
+    fn put_stacked(mut self, s: mut Slots, n: usize, there: Tag?, held: Tag?, items: ItemCodecs, who: Clicker, fx: mut List<Effect>) {
+        let was = get(s, n)
+        if there != was {
+            if was != none and not may_change(s, n, items, who) { return }
+            if let stack = there {
+                if not may_place(s, n, stack, items) or count_of(there) > max_for(s, n, stack, items) { return }
+            }
+            set_by_player(mut s, n, there, was, items, mut fx)
+        }
+        self.carried = held.copy()
+    }
+
     /// `broadcastChanges`, as far as the client goes: each slot of `s` the client hasn't got,
     /// then what the cursor carries, by slot, -1 for the cursor, with the stack, which the
     /// server sends and from then takes as the client's. Nothing while remote updates are held.
@@ -635,6 +802,7 @@ impl Menu {
         if self.suppressed or not self.synced {
             return out
         }
+        self.all_empty_clean = false
         self.fill_remote()
         for n in 0..self.size {
             let current = get(s, n)
@@ -663,7 +831,22 @@ impl Menu {
     /// A new listener, as a new menu's, `lastSlots` nothing in each slot, as a player made again by
     /// a respawn gets with their new inventory menu (CAL-164).
     pub fn new_listener(mut self) {
+        self.all_empty_clean = false
         self.last = List<Tag?>()
+    }
+
+    pub fn all_unchanged_empty(self) -> bool {
+        if not self.all_empty_clean or self.suppressed or not self.synced or self.carried != none {
+            return false
+        }
+        return match self.remote_carried {
+            some(Remote.Sent(s)) => s == none,
+            _ => false,
+        }
+    }
+
+    pub fn mark_all_unchanged_empty(mut self) {
+        self.all_empty_clean = true
     }
 
     /// Fast zero-copy check whether slot `n` is known empty to both listeners and remote client,
@@ -690,11 +873,76 @@ impl Menu {
         while self.last.len() < self.size {
             self.last.push(none)
         }
-        if n >= self.size or same_stack(self.last[n].copy(), current.copy()) {
+        if n >= self.size or same_stack(self.last[n], current) {
             return false
         }
+        self.all_empty_clean = false
         self.last[n] = current.copy()
         return true
+    }
+
+    /// What slot `n` held when it was last seen, `lastSlots`.
+    pub fn last_seen(self, n: usize) -> Tag? {
+        return if n < self.last.len() { self.last[n].copy() } else { none }
+    }
+
+    /// Whether slot `n`, which still holds `current`, has nothing to tell: its listeners last saw
+    /// it and the client has it, so neither `listen` nor `sync_slot` would do anything. It reads
+    /// the stacks where they are, as a menu left open asks it of every slot every tick.
+    pub fn still(self, n: usize, current: Tag?) -> bool {
+        if n >= self.size or n >= self.last.len() or not same_stack(self.last[n], current) {
+            return false
+        }
+        if self.suppressed or not self.synced {
+            return true
+        }
+        if n >= self.remote.len() {
+            return false
+        }
+        return match self.remote[n] {
+            Remote.Sent(s) => same_stack(s, current),
+            _ => false,
+        }
+    }
+
+    /// `still` of a stack as a block entity saves it, its `Slot` beside what makes the stack.
+    pub fn still_saved(self, n: usize, saved: Tag) -> bool {
+        if n >= self.size or n >= self.last.len() or not same_saved(self.last[n], saved) {
+            return false
+        }
+        if self.suppressed or not self.synced {
+            return true
+        }
+        if n >= self.remote.len() {
+            return false
+        }
+        return match self.remote[n] {
+            Remote.Sent(s) => same_saved(s, saved),
+            _ => false,
+        }
+    }
+
+    /// `still` of slot `n`, which is the inventory menu's slot `at` of `inv`.
+    pub fn still_mine(self, n: usize, inv: Inventory, at: usize) -> bool {
+        if inv.menu_slot_is_empty(at) {
+            return self.still(n, none)
+        }
+        if at == 0 {
+            return self.still(n, inv.result)
+        }
+        if at <= 4 {
+            return self.still(n, inv.crafting[at - 1])
+        }
+        if at <= 8 {
+            return self.still(n, inv.equipment[armor_slot(at)])
+        }
+        if at <= 35 {
+            return self.still(n, inv.items[at])
+        }
+        if at <= 44 {
+            return self.still(n, inv.items[at - 36])
+        }
+        return at == 45 and self.still(n, inv.equipment[OFFHAND])
     }
 
     /// `synchronizeSlotToRemote` of slot `n`, which holds `current`: whether the client hasn't
@@ -707,10 +955,12 @@ impl Menu {
         self.fill_remote()
         let state = knows(self.remote[n], current, items)
         if state == NO {
+            self.all_empty_clean = false
             self.remote[n] = Remote.Sent(current.copy())
             return true
         }
         if state == LEARNED {
+            self.all_empty_clean = false
             self.remote[n] = Remote.Sent(current.copy())
         }
         return false
@@ -749,8 +999,23 @@ impl Menu {
         return done
     }
 
+    /// One take from a crafting grid. Stop at the same place as the merchant
+    /// loop so the caller can approve or replace each output before committing
+    /// the click. Chain by the grid's item, not a plugin's replacement.
+    pub fn craft_step(mut self, s: mut Slots, items: ItemCodecs, who: Clicker, button: i32, input: i32, replacement: Tag?, fx: mut List<Effect>) -> (bool, bool) {
+        assert(s.kind == INVENTORY_MENU or s.kind == CRAFTING_MENU)
+        let shown = get(s, 0)
+        if let stack = replacement { put(mut s, 0, some(stack.copy())) }
+        self.mark_picks(mut s)
+        let done = self.click_marked(mut s, items, who, 0, button, input, mut fx, true)
+        self.collect_picks(mut s, mut fx)
+        let moved = s.quick_clicked.take() != none
+        let thrown = s.throw_clicked.take() != none
+        return (done, (moved or thrown) and same_item(shown, get(s, 0)))
+    }
+
     // `click`'s, each bundle's selected item marked on its stack (CAL-748).
-    fn click_marked(mut self, s: mut Slots, items: ItemCodecs, who: Clicker, slot: i32, button: i32, input: i32, fx: mut List<Effect>) -> bool {
+    fn click_marked(mut self, s: mut Slots, items: ItemCodecs, who: Clicker, slot: i32, button: i32, input: i32, fx: mut List<Effect>, single_craft: bool = false) -> bool {
         if input == QUICK_CRAFT {
             let expected = self.quickcraft_status
             self.quickcraft_status = button & 3
@@ -838,7 +1103,7 @@ impl Menu {
                     return true
                 }
                 var clicked = quick_move(mut s, n, items, who, mut fx)
-                if s.single_trade and s.kind == MERCHANT_MENU and n == 2 {
+                if single_craft or (s.single_trade and s.kind == MERCHANT_MENU and n == 2) {
                     s.quick_clicked = clicked
                     return true
                 }
@@ -849,6 +1114,11 @@ impl Menu {
             }
             // `tryItemClickBehaviourOverride` (CAL-446): a bundle may take the click, then only the
             // slot's `setChanged` is left. A bundle weight's overflow throws (CAL-711).
+            if let (there, held) = s.stacked.take() {
+                self.put_stacked(mut s, n, there, held, items, who, mut fx)
+                changed(mut s, n, items, mut fx)
+                return true
+            }
             let took = match self.bundle_click(mut s, items, who, n, primary, mut fx) {
                 ok(t) => t,
                 err(_) => return false,
@@ -890,6 +1160,13 @@ impl Menu {
                             }
                         }
                     },
+                }
+            } else if let c = carried {
+                // A plugin's slot that items only go into, which no vanilla menu has, takes more of
+                // what it holds.
+                if s.open != none {
+                    let amount = if primary { count_of(carried) } else { 1 }
+                    self.carried = safe_insert(mut s, n, c, amount, items, mut fx)
                 }
             }
             // `slot.setChanged`, whatever the click did.
@@ -972,6 +1249,8 @@ impl Menu {
         }
         if input == CLONE and who.infinite and self.carried == none and slot >= 0 {
             let n = usize.wrap(slot)
+            // A plugin's slot that gives nothing gives no copy either.
+            if s.shut(n, true) { return true }
             if let here = get(s, n) {
                 // `safeClone`, which a result makes as it's crafted (CAL-338).
                 let cloned = with_count(here, items.max_stack_size(here))
@@ -986,13 +1265,13 @@ impl Menu {
                 return true
             }
             let n = usize.wrap(slot)
-            let amount = if button == 0 { 1 } else { count_of(get(s, n)) }
+            let amount = if button == 0 { 1 } else if single_craft and s.throw_amount > 0 { s.throw_amount } else { count_of(get(s, n)) }
             var thrown = safe_take(mut s, n, amount, items, who, mut fx)
             if let t = thrown.copy() {
                 fx.push(Effect.Thrown(t))
             }
             if button == 1 {
-                if s.single_trade and s.kind == MERCHANT_MENU and n == 2 {
+                if single_craft or (s.single_trade and s.kind == MERCHANT_MENU and n == 2) {
                     s.throw_clicked = thrown
                     s.throw_amount = amount
                     return true
@@ -1235,6 +1514,8 @@ impl Menu {
                         bundle_slots_changed(mut s, items, mut fx)
                         return true
                     }
+                    // One that nothing goes into leaves the bundle as it is, in the order it's in.
+                    if not primary and clicked == none and s.shut(n, false) { return false }
                     if not primary and clicked == none {
                         // Its selected item, which goes with it, else its first, and then none
                         // selected, `removeOne` (CAL-748); one `asMutable` made empty put nowhere,
@@ -1266,6 +1547,9 @@ impl Menu {
         if not is_bundle_item(item_of(clicked.copy())) {
             return false
         }
+        // In a plugin's slot that keeps items in or out, a bundle is moved as any other item is, or
+        // left as it is.
+        if s.shut(n, true) or s.shut(n, false) { return false }
         // `toggleSelectedItem(self, -1)`, which tells no one. On `SECONDARY` with a non-empty
         // cursor, vanilla resolves `initialContents.asMutable()` before `toggleSelectedItem`
         // (CAL-1441).
@@ -1349,19 +1633,23 @@ const LEARNED: i32 = 2
 /// `setByPlayer` on the inventory menu's slot `n`, as a creative player's slot is set: `stack`
 /// put there, its grid matched against `recipes`, as `limited` lets it, with what that does in
 /// `fx`.
-pub fn put_by_player(inv: mut Inventory, recipes: Shared<Recipes>?, limited: own RecipeBook?, n: usize, stack: Tag?, items: ItemCodecs, fx: mut List<Effect>) {
+/// Returns the recipe selected when a grid slot changed.
+pub fn put_by_player(inv: mut Inventory, recipes: Shared<Recipes>?, limited: own RecipeBook?, n: usize, stack: Tag?, items: ItemCodecs, fx: mut List<Effect>) -> UsedRecipe? {
     var s = Slots { inv: inv.copy(), recipes: recipes.copy(), limited: limited }
     let was = get(s, n)
     set_by_player(mut s, n, stack, was, items, mut fx)
     inv = s.inv
+    return s.used
 }
 
 /// `InventoryMenu.slotsChanged` of the inventory `inv` (CAL-255): what its crafting grid makes
 /// made again, as `limited` lets it, its result, and sent, `Effect.Grid`.
-pub fn inventory_slots_changed(inv: mut Inventory, recipes: Shared<Recipes>?, limited: own RecipeBook?, items: ItemCodecs, fx: mut List<Effect>) {
+/// Returns the recipe selected for the new preview.
+pub fn inventory_slots_changed(inv: mut Inventory, recipes: Shared<Recipes>?, limited: own RecipeBook?, items: ItemCodecs, fx: mut List<Effect>) -> UsedRecipe? {
     var s = Slots { inv: inv.copy(), recipes: recipes.copy(), limited: limited }
     craft(mut s, items, mut fx)
     inv = s.inv
+    return s.used
 }
 
 /// One remaining iteration of `AbstractContainerMenu.doClick`'s `QUICK_MOVE` loop after
@@ -1761,6 +2049,20 @@ pub fn click_button(s: mut Slots, button: i32, items: ItemCodecs, fx: mut List<E
         cut_result(mut s, button, items, mut fx)
     }
     return true
+}
+
+// Positions of plugin-related entries up to the selected recipe.
+fn registered_cuts(r: Recipes, other: Recipes, input: Tag?, end: i32) -> List<(i32, String)> {
+    var out = List<(i32, String)>()
+    var n = 0
+    for cut in r.cutting {
+        if not cut.input.test(input.copy()) { continue }
+        let key = r.all[cut.at].id.to_string()
+        if r.declared.contains(key) or other.declared.contains(key) { out.push((n, key)) }
+        if n == end { break }
+        n += 1
+    }
+    return out
 }
 
 // The places among the stonecutting recipes of those that take a stonecutter's input,
@@ -2584,7 +2886,8 @@ fn move_to(s: mut Slots, stack: mut Tag?, start: usize, end: usize, backwards: b
         while stack != none and within(dest, first, last, backwards) {
             let d = usize.wrap(dest)
             let target = get(s, d)
-            if target != none and same_components(stack, target) {
+            // Vanilla doesn't ask `mayPlace` here, but no slot of its own holds what it refuses.
+            if target != none and not s.shut(d, false) and same_components(stack, target) {
                 let t = target.copy() ?? Tag.End
                 let total = count_of(target) + count_of(stack)
                 let max = max_for(s, d, t, items)
@@ -2667,6 +2970,13 @@ fn safe_take(s: mut Slots, n: usize, amount: i32, items: ItemCodecs, who: Clicke
     let taken = try_remove(mut s, n, amount, i32.MAX, items, who, mut fx) else return none
     on_take(mut s, n, items, who, some(taken.copy()), mut fx)
     return some(taken)
+}
+
+/// Whether picking up this stack would take at least one item off the ground.
+/// Damaged items need a free slot. Infinite materials also take what does not fit.
+pub fn can_pick_up(inv: Inventory, stack: Tag, items: ItemCodecs, who: Clicker) -> bool {
+    if who.infinite or free_slot(inv) >= 0 { return true }
+    return not damaged(stack, items) and room_for(inv, stack, items, who) >= 0
 }
 
 /// `Inventory.add(stack)`, as a player picking an item up adds it: how many of it are left, and
@@ -2858,7 +3168,9 @@ fn craft_with(s: mut Slots, hint: usize?, items: ItemCodecs, fx: mut List<Effect
             }
         }
         if found == none {
-            found = find_crafting(r.value, input, items, mut warned)
+            let seen = look(r.value, input, items, mut warned)
+            found = seen.at
+            if seen.unknown != none { fx.push(Effect.Unknown(s.kind)) }
         }
         if let i = found {
             let at = r.value.crafting[i].at
@@ -2918,7 +3230,7 @@ fn take_achievements(s: mut Slots, carried: Tag?, fx: mut List<Effect>) {
     // `awardUsedRecipesAndPopExperience`.
     if s.kind == FURNACE_MENU {
         fx.push(Effect.Made(item_of(carried), count))
-        fx.push(Effect.Cooked(count))
+        fx.push(Effect.Cooked)
         return
     }
     if count > 0 {
@@ -3485,7 +3797,7 @@ fn unpicked_effect(e: Effect) -> Effect {
 // armor only where it's equippable there; anything else anywhere else.
 fn may_place(s: Slots, n: usize, stack: Tag, items: ItemCodecs) -> bool {
     if s.kind != INVENTORY_MENU {
-        if not s.fits_slot(n, stack, items) {
+        if s.shut(n, false) or not s.fits_slot(n, stack, items) {
             return false
         }
         // A lectern's book's slot is a plain `Slot`, which takes anything, though `bookAccess`
@@ -3582,9 +3894,19 @@ fn fits_in_containers(stack: Tag) -> bool {
     return item != "minecraft:shulker_box" and not (item.starts_with("minecraft:") and item.ends_with("_shulker_box"))
 }
 
+/// Whether the player `who` can take what's in the slot `n` and put it back, the slot's
+/// `allowModification`; an empty one too.
+pub fn may_change(s: Slots, n: usize, items: ItemCodecs, who: Clicker) -> bool {
+    let here = get(s, n) else return not s.shut(n, true) and not s.shut(n, false)
+    return may_pickup(s, n, items, who) and may_place(s, n, here, items)
+}
+
 // `ArmorSlot.mayPickup`: the inventory menu's armor, not with the curse of binding,
 // `prevent_armor_change`, out of creative mode.
 fn may_pickup(s: Slots, n: usize, items: ItemCodecs, who: Clicker) -> bool {
+    if s.shut(n, true) {
+        return false
+    }
     // A crafter's result, `NonInteractiveResultSlot`, which can't be taken (CAL-338).
     if s.kind == CRAFTER_MENU and n == 45 {
         return false
@@ -3733,7 +4055,12 @@ fn damaged(stack: Tag, items: ItemCodecs) -> bool {
 /// A stack's count, 0 for nothing, 1 where `ItemStack.CODEC` wrote none.
 pub fn count_of(stack: Tag?) -> i32 {
     let s = stack else return 0
-    let Tag.Compound(m) = s else return 0
+    return held_count(s)
+}
+
+// `count_of` a stack that's there.
+fn held_count(stack: Tag) -> i32 {
+    let Tag.Compound(m) = stack else return 0
     if not m.contains("count") {
         return 1
     }
@@ -3846,6 +4173,12 @@ pub fn same_stack(a: Tag?, b: Tag?) -> bool {
         return true
     }
     return count_of(a) == count_of(b) and same_components(a, b)
+}
+
+// `same_stack` of `kept` and a stack that's there, `saved`, which may have its `Slot` with it.
+fn same_saved(kept: Tag?, saved: Tag) -> bool {
+    let k = kept else return false
+    return held_count(k) == held_count(saved) and same_held_components(k, saved)
 }
 
 // The item of `stack`, air where it has none, as `ItemStack.EMPTY`'s, the empty stack a piglin

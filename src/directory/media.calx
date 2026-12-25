@@ -3,10 +3,13 @@
 ///
 /// Nothing an uploader sends is served as it came. The size its headers give is checked first,
 /// before any pixel is decoded, so a small file that claims a huge image is refused for what it
-/// claims. The image is then decoded, shrunk to the size the directory shows it at, never
-/// enlarged, and encoded again by the directory: an icon as a PNG, a gallery image as a PNG when
-/// it came as one and as a JPEG otherwise. Metadata, color profiles, extra chunks and anything
-/// after the image don't survive that, and the bytes served are the directory's own.
+/// claims. The image is then decoded, shrunk to the size the directory shows it at, and encoded
+/// again by the directory: an icon as a PNG, a gallery image as a PNG when it came as one and as
+/// a JPEG otherwise. Pixel art sent as a PNG (`pixel_art`) is the exception: it's brought to its
+/// own pixels, scaled up by the largest whole number that fits that size with each pixel kept a
+/// square of one color, and kept as a PNG. `Intake.pixels` says how wide it is in those pixels, so
+/// the store can show it with hard edges (CAL-2699). Metadata, color profiles, extra chunks and
+/// anything after the image don't survive that, and the bytes served are the directory's own.
 ///
 /// Only PNG and baseline, extended or progressive JPEG are taken, which `std.image` decodes. An
 /// ICO, a lossless, hierarchical or arithmetic-coded JPEG, and anything else is refused.
@@ -21,8 +24,7 @@ import plugin.escape.{hidden}
 import server.i18n.{Locale, directory_media_alt, directory_media_aspect, directory_media_container, directory_media_frame, directory_media_length, directory_media_output, directory_media_pixels, directory_media_sides, directory_media_square, directory_media_tracks, directory_media_type, directory_media_unreadable, directory_media_video, directory_too_large}
 import std.bytes.{hex}
 import std.hash.{sha256}
-import std.image.{Image, Kind}
-import std.zlib.{crc32_range}
+import std.image.{Color, Filter, Image, Kind}
 
 /// What a listing's media file is for.
 pub enum MediaKind {
@@ -63,13 +65,13 @@ pub struct MediaLimits {
     /// The largest file taken for an icon, its smallest and largest side, and the side it's
     /// shrunk to when it's bigger.
     pub icon_bytes: u64 = 2097152
-    pub icon_min: usize = 128
+    pub icon_min: usize = 16
     pub icon_max: usize = 2048
     pub icon_size: usize = 512
     /// The largest file taken for a gallery image, its smallest and largest side, and the most
     /// pixels it may have.
     pub gallery_bytes: u64 = 8388608
-    pub gallery_min: usize = 320
+    pub gallery_min: usize = 16
     pub gallery_max: usize = 3840
     pub gallery_pixels: u64 = 8294400
     /// The box a gallery image is shrunk to fit, its long side first.
@@ -179,6 +181,8 @@ pub struct Intake {
     pub input_sha256: String
     pub width: usize
     pub height: usize
+    /// How wide it is in pixels of its own when it's pixel art, or none.
+    pub pixels: usize?
 }
 
 /// `alt` as alt text for an image of `kind`, or why it isn't taken: at most `limits.alt_max`
@@ -209,18 +213,24 @@ pub fn take_image(kind: MediaKind, bytes: List<u8>, limits: MediaLimits) -> Inta
     if u64(bytes.len()) > max {
         fail MediaRefusal.TooLarge(max)
     }
-    let (input, w, h, image_end) = match image_header(bytes) {
+    let (input, w, h) = match header_size(bytes) {
         ok(some(found)) => found,
         ok(none) => fail MediaRefusal.NotImage,
         err(why) => fail MediaRefusal.Unreadable(why),
     }
     try fits(kind, w, h, limits)
-    let decoded = match Image.decode(bytes[..image_end].copy()) {
+    let image_end = if input == MediaType.Jpeg {
+        match jpeg_end(bytes) {
+            ok(end) => end,
+            err(why) => fail MediaRefusal.Unreadable(why),
+        }
+    } else {
+        bytes.len()
+    }
+    // Nothing larger than what `fits` took is decoded.
+    let decoded = match Image.decode(bytes[..image_end].copy(), u64(w) * u64(h)) {
         ok(image) => image,
         err(why) => fail MediaRefusal.Unreadable(why),
-    }
-    if decoded.width() != w or decoded.height() != h {
-        fail MediaRefusal.Unreadable("the image is {decoded.width()} by {decoded.height()} pixels, and its header says {w} by {h}")
     }
     var image = match decoded.kind() {
         Kind.Gray => decoded.to(Kind.Rgb),
@@ -228,19 +238,30 @@ pub fn take_image(kind: MediaKind, bytes: List<u8>, limits: MediaLimits) -> Inta
         _ => decoded,
     }
     var ty = MediaType.Png
-    match kind {
-        MediaKind.Icon => {
-            if w > limits.icon_size {
-                image = image.resize(limits.icon_size, limits.icon_size)
-            }
-        },
-        MediaKind.Gallery => {
-            image = if h > w { image.thumbnail(limits.gallery_short, limits.gallery_long) } else { image.thumbnail(limits.gallery_long, limits.gallery_short) }
-            if input == MediaType.Jpeg {
-                ty = MediaType.Jpeg
-            }
-        },
-        MediaKind.Trailer => {},
+    // How wide the art is when the image is made from it. What's encoded doesn't always tell: art
+    // over `PIXEL_ART_SIDE` that fits the box once has no blocks left.
+    var art_width: usize? = none
+    let (box_w, box_h) = match kind {
+        MediaKind.Icon => (limits.icon_size, limits.icon_size),
+        MediaKind.Gallery => if h > w { (limits.gallery_short, limits.gallery_long) } else { (limits.gallery_long, limits.gallery_short) },
+        MediaKind.Trailer => fail MediaRefusal.NotImage,
+    }
+    if let art = (if input == MediaType.Png { pixel_art(image) } else { none }) {
+        // Pixel art stays sharp: brought to its own pixels, then scaled up by the largest whole
+        // number that fits the box, each pixel a square of one color. It stays a PNG.
+        image = art
+        let times = (box_w / image.width()).min(box_h / image.height())
+        if times >= 1 {
+            art_width = some(image.width())
+            image = image.resize(image.width() * times, image.height() * times, Filter.Nearest)
+        } else {
+            image = image.thumbnail(box_w, box_h)
+        }
+    } else {
+        image = image.thumbnail(box_w, box_h)
+        if kind == MediaKind.Gallery and input == MediaType.Jpeg {
+            ty = MediaType.Jpeg
+        }
     }
     let out = match ty {
         MediaType.Png => image.encode_png(),
@@ -256,6 +277,7 @@ pub fn take_image(kind: MediaKind, bytes: List<u8>, limits: MediaLimits) -> Inta
         input_sha256: hex(sha256(bytes)),
         width: image.width(),
         height: image.height(),
+        pixels: if art_width != none { art_width } else if ty == MediaType.Png { own_width(image) } else { none },
         bytes: out,
     }
 }
@@ -282,14 +304,285 @@ pub fn take_trailer(bytes: List<u8>, limits: MediaLimits) -> Intake ! MediaRefus
         input_sha256: hex(sha256(bytes)),
         width: video.width,
         height: video.height,
+        pixels: none,
         bytes: video.bytes,
     }
 }
 
-/// The file in `bytes`, uploaded as `kind`: an image as `take_image` takes it, a trailer as
-/// `take_trailer` does.
-pub fn take_media(kind: MediaKind, bytes: List<u8>, limits: MediaLimits) -> Intake ! MediaRefusal {
-    return if kind == MediaKind.Trailer { try take_trailer(bytes, limits) } else { try take_image(kind, bytes, limits) }
+/// The longest side and the most colors a small image has that's taken as pixel art.
+pub const PIXEL_ART_SIDE: usize = 256
+pub const PIXEL_ART_COLORS: usize = 256
+
+/// How many pixels wide `image` is at its own size when it's pixel art, or none. That's the width
+/// of its `pixel_art`, or, for pixel art that shares the picture with smooth text or shapes
+/// (`mostly_blocks`), its width as it is. The store shows such an image with hard edges once one
+/// of these pixels covers a whole pixel of the screen, and never through an image optimizer.
+pub fn own_width(image: Image) -> usize? {
+    let found = edges(image)
+    if let art = art_in(image, found) {
+        return some(art.width())
+    }
+    return if mostly_blocks(found) { some(image.width()) } else { none }
+}
+
+/// `image` at its own pixels when all of it is pixel art, or none. That's one made of square
+/// blocks of one color, as art scaled up by a whole number is, or of blocks a pixel wider here
+/// and there, as art scaled up by any other number is when nothing smoothed it (`uneven`), with a
+/// pixel a block; or one at most `PIXEL_ART_SIDE` on its longer side with at most
+/// `PIXEL_ART_COLORS` colors, as it is. Taking a block as a pixel loses nothing, since every pixel
+/// of a block is the same.
+pub fn pixel_art(image: Image) -> Image? {
+    return art_in(image, edges(image))
+}
+
+fn art_in(image: Image, found: Edges) -> Image? {
+    let w = image.width()
+    let h = image.height()
+    let k = block_side(found)
+    if k > 1 {
+        return some(image.resize(w / k, h / k, Filter.Nearest))
+    }
+    if let (across, down) = uneven(found) {
+        var art = Image.new(across.len(), down.len(), image.kind(), Color.rgba(0, 0, 0, 0))
+        for y in 0..down.len() {
+            for x in 0..across.len() {
+                art.set(x, y, image.get(across[x], down[y]))
+            }
+        }
+        return some(art)
+    }
+    if w.max(h) <= PIXEL_ART_SIDE and colors_within(image, PIXEL_ART_COLORS) {
+        return some(image.copy())
+    }
+    return none
+}
+
+// Where an image's colors change: `cols[x]` is how many of its rows have another color at x than
+// at x - 1, and `rows[y]` how many of its columns have another at y than at y - 1.
+struct Edges {
+    cols: List<u64>
+    rows: List<u64>
+}
+
+fn edges(image: Image) -> Edges {
+    let w = image.width()
+    let h = image.height()
+    var cols: List<u64> = [0; w]
+    var rows: List<u64> = [0; h]
+    for y in 0..h {
+        for x in 0..w {
+            let here = image.get(x, y)
+            if x > 0 and not same(here, image.get(x - 1, y)) {
+                cols[x] += 1
+            }
+            if y > 0 and not same(here, image.get(x, y - 1)) {
+                rows[y] += 1
+            }
+        }
+    }
+    return Edges { cols: cols, rows: rows }
+}
+
+// The side of the largest square blocks of one color an image is made of: 1 when it isn't made of
+// any. Every block is one color when each change of color along a row or a column falls on a
+// block's edge, so the side divides the image's sides and the place of every change.
+fn block_side(found: Edges) -> usize {
+    var k = gcd(found.cols.len(), found.rows.len())
+    for at in changes(found.cols) {
+        k = gcd(k, at)
+    }
+    for at in changes(found.rows) {
+        k = gcd(k, at)
+    }
+    return k
+}
+
+fn gcd(a: usize, b: usize) -> usize {
+    var x = a
+    var y = b
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    return x
+}
+
+// The columns and rows the pixels of an image start at, for art scaled up by a number that isn't
+// whole with nothing smoothed: 16 pixels across 500 come out 31 or 32 wide. Every change of color
+// must fall where such a scale has one pixel end and the next start, so what's found is the art to
+// the last pixel. No photo or smoothed image passes, since their neighbouring columns differ. It
+// takes the smallest size that fits, scaled up at least twice and alike both ways, and none when
+// so few edges fitting could be chance. Less than twice has pixels both one and two wide, which
+// art that isn't scaled at all may have too, in rings or tiles, and that would lose its detail.
+fn uneven(found: Edges) -> (List<usize>, List<usize>)? {
+    let w = found.cols.len()
+    let h = found.rows.len()
+    let across = changes(found.cols)
+    let down = changes(found.rows)
+    if across.len() * 2 > w or down.len() * 2 > h {
+        return none
+    }
+    var pw: usize = 1
+    while pw * 2 <= w {
+        let scale = f64.nearest(w) / f64.nearest(pw)
+        if not beyond_chance(scale, across.len() + down.len(), w.max(h)) {
+            return none
+        }
+        // Rounding the scaled sides moves the height that goes with `pw` by at most a pixel or two.
+        let near = pw * h / w
+        for ph in near.max(2) - 1..near + 3 {
+            if apart(ph * w, pw * h) * 2 > pw + ph or ph * 2 > h {
+                continue
+            }
+            for nearest in [true, false] {
+                let cols = starts(across, w, pw, nearest) else continue
+                let rows = starts(down, h, ph, nearest) else continue
+                return some((cols, rows))
+            }
+        }
+        pw += 1
+    }
+    return none
+}
+
+// The places along a side where a color changes.
+fn changes(side: List<u64>) -> List<usize> {
+    var out: List<usize> = []
+    for at in 0..side.len() {
+        if side[at] > 0 {
+            out.push(at)
+        }
+    }
+    return out
+}
+
+// Where each of `count` pixels scaled up to `side` starts, or none when a change of color in `at`
+// doesn't fall on a start of its own, or fewer than two in three starts from the first change to
+// the last have one: unscaled art that repeats can fit a scale it doesn't have, and mostly leaves
+// more of its starts unused.
+fn starts(at: List<usize>, side: usize, count: usize, nearest: bool) -> List<usize>? {
+    var first: usize = 0
+    var last: usize = 0
+    for x in at {
+        let k = starting_at(x, side, count, nearest) else return none
+        if k == last {
+            return none
+        }
+        if first == 0 {
+            first = k
+        }
+        last = k
+    }
+    if at.len() * 3 < (last - first + 1) * 2 {
+        return none
+    }
+    var out: List<usize> = []
+    for k in 0..count {
+        out.push(if nearest { (2 * k * side + count) / (2 * count) } else { (k * side + count - 1) / count })
+    }
+    for x in at {
+        if let k = starting_at(x, side, count, nearest) {
+            out[k] = x
+        }
+    }
+    return some(out)
+}
+
+// Which of `count` pixels scaled up to `side` starts at `x`, if one does. An exact scale has pixel
+// k start at k * side / count. Most programs take the whole place nearest to that, either one at a
+// tie, and some the next one.
+fn starting_at(x: usize, side: usize, count: usize, nearest: bool) -> usize? {
+    if nearest {
+        let k = (2 * x * count + side) / (2 * side)
+        return if apart(x * count, k * side) * 2 <= count { some(k) } else { none }
+    }
+    let k = x * count / side
+    return if x * count - k * side < count { some(k) } else { none }
+}
+
+fn apart(a: usize, b: usize) -> usize {
+    return a.max(b) - a.min(b)
+}
+
+// Whether `n` edges all fitting a scale of `scale` is more than chance: one lands on it one time
+// in `scale`, about as many scales as `side` are tried, and a thousand to one is left over.
+fn beyond_chance(scale: f64, n: usize, side: usize) -> bool {
+    let odds = 1000.0 * f64.nearest(side)
+    var against = 1.0
+    for _ in 0..n {
+        against *= scale
+        if against >= odds {
+            return true
+        }
+    }
+    return false
+}
+
+// The most neighbouring pixels in a hundred that differ in pixel art with smooth parts, the
+// largest blocks looked for in it, and how far from chance, 0, to all of them, 100, the share of
+// its color changes on one grid of blocks has to be.
+const BLOCKS_CHANGES: u64 = 10
+const BLOCKS_SIDE: usize = 8
+const BLOCKS_LIFT: u64 = 25
+
+// Whether an image is pixel art that shares the picture with smooth text or shapes: most of it is
+// flat, and most of its colors change on one grid of blocks both ways. The colors of photos, 3D
+// scenes and web pages change as often off any grid as on it, and measured under 9 of
+// `BLOCKS_LIFT`'s 100, a terminal's text up to 17, and such art 32 and up.
+fn mostly_blocks(found: Edges) -> bool {
+    let pixels = u64(found.cols.len()) * u64(found.rows.len())
+    let differ = sum(found.cols) + sum(found.rows)
+    return differ * 100 <= 2 * pixels * BLOCKS_CHANGES and on_blocks(found.cols) and on_blocks(found.rows)
+}
+
+fn sum(side: List<u64>) -> u64 {
+    var total: u64 = 0
+    for n in side {
+        total += n
+    }
+    return total
+}
+
+fn on_blocks(side: List<u64>) -> bool {
+    let total = sum(side)
+    for block in 2..BLOCKS_SIDE + 1 {
+        for from in 0..block {
+            var on: u64 = 0
+            var at = from
+            while at < side.len() {
+                on += side[at]
+                at += block
+            }
+            // Chance puts total / block of them on it.
+            let b = u64(block)
+            if on * b > total and (on * b - total) * 100 >= total * (b - 1) * BLOCKS_LIFT {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// Whether two pixels look the same: clear ones always do.
+fn same(a: Color, b: Color) -> bool {
+    return (a.a == 0 and b.a == 0) or a == b
+}
+
+// Whether `image` has at most `max` colors, clear ones counted as one.
+fn colors_within(image: Image, max: usize) -> bool {
+    var seen = Set<u32>()
+    for y in 0..image.height() {
+        for x in 0..image.width() {
+            let c = image.get(x, y)
+            let key = if c.a == 0 { 0u32 } else { (u32(c.r) << 24) | (u32(c.g) << 16) | (u32(c.b) << 8) | u32(c.a) }
+            seen.insert(key)
+            if seen.len() > max {
+                return false
+            }
+        }
+    }
+    return true
 }
 
 // Whether an image `w` by `h` may be a `kind`.
@@ -319,47 +612,28 @@ fn fits(kind: MediaKind, w: usize, h: usize, limits: MediaLimits) ! MediaRefusal
     }
 }
 
-/// The type and size `bytes`' headers give, read where `Image.decode` reads them, before any
-/// pixel is decoded: none for a file that isn't a PNG or JPEG, and why for one whose headers
-/// can't be read or that `std.image` doesn't decode. A PNG's size is in its first chunk, which
-/// must be an IHDR with a good CRC; a JPEG's is in its frame header, which must be
-/// baseline, extended or progressive, and come before its first scan. Scan marker bytes
-/// and Huffman table segments are capped before decoding.
-///
-/// It stands in for `Image.probe` and the pixel cap on `Image.decode` until a Calx release has
-/// them (CLX-699).
+/// The type and size `bytes`' headers give, as `Image.probe` reads them, before any pixel is
+/// decoded: none for a file that isn't a PNG or JPEG, and why for one whose headers can't be read.
 pub fn header_size(bytes: List<u8>) -> (MediaType, usize, usize)? ! String {
-    return match try image_header(bytes) {
-        some((ty, w, h, _)) => some((ty, w, h)),
-        none => none,
-    }
-}
-
-fn image_header(bytes: List<u8>) -> (MediaType, usize, usize, usize)? ! String {
-    let n = bytes.len()
-    if n >= 8 and bytes[0] == 137 and bytes[1] == 80 and bytes[2] == 78 and bytes[3] == 71 {
-        if bytes[4] != 13 or bytes[5] != 10 or bytes[6] != 26 or bytes[7] != 10 {
-            return none
-        }
-        if n < 33 {
-            fail String("the PNG file ends before its header does")
-        }
-        if be32(bytes, 8) != 13 or be32(bytes, 12) != 0x49484452 {
-            fail String("the PNG file doesn't start with its IHDR header")
-        }
-        if crc32_range(bytes, 12, 29) != be32(bytes, 29) {
-            fail String("the PNG file's IHDR header is corrupt: its CRC doesn't match")
-        }
-        let w = be32(bytes, 16)
-        let h = be32(bytes, 20)
-        if w == 0 or h == 0 or w > 0x7fffffffu32 or h > 0x7fffffffu32 {
-            fail "a PNG can't be {w} by {h}"
-        }
-        return some((MediaType.Png, usize(w), usize(h), n))
-    }
-    if n < 3 or bytes[0] != 0xFF or bytes[1] != 0xD8 or bytes[2] != 0xFF {
+    let ty = if opens_with(bytes, [137, 80, 78, 71, 13, 10, 26, 10]) {
+        MediaType.Png
+    } else if opens_with(bytes, [0xFF, 0xD8, 0xFF]) {
+        MediaType.Jpeg
+    } else {
         return none
     }
+    let found = try Image.probe(bytes)
+    return some((ty, found.width, found.height))
+}
+
+fn opens_with(bytes: List<u8>, with: List<u8>) -> bool {
+    return bytes.len() >= with.len() and bytes[..with.len()].copy() == with
+}
+
+// Where the image in a JPEG file ends, once its scan marker bytes and Huffman table segments are
+// counted, which `Image.decode` doesn't cap (CLX-700), and it's known to have one frame header.
+fn jpeg_end(bytes: List<u8>) -> usize ! String {
+    let n = bytes.len()
     // A scan visits every block of its components even when it holds no data, so a few bytes
     // each can add up to hours of decoding. The decoder can end a scan's data before a walk
     // would and read what follows as segments, so scans are counted by the bytes FF DA that
@@ -374,10 +648,9 @@ fn image_header(bytes: List<u8>) -> (MediaType, usize, usize, usize)? ! String {
         fail "the JPEG has more than {JPEG_SCANS_MAX} scan markers"
     }
     var huffman_segments: usize = 0
+    var framed = false
     var entropy = false
     var at: usize = 2
-    var width: usize = 0
-    var height: usize = 0
     while at < n {
         if bytes[at] != 0xFF {
             at += 1
@@ -391,11 +664,8 @@ fn image_header(bytes: List<u8>) -> (MediaType, usize, usize, usize)? ! String {
         }
         let m = bytes[at]
         at += 1
-        if (m == 0xD9 or m == 0xDA) and width == 0 {
-            fail String("the JPEG has no frame header before its image data")
-        }
         if m == 0xD9 {
-            return some((MediaType.Jpeg, width, height, at))
+            return at
         }
         if (entropy and m == 0) or (m >= 0xD0 and m <= 0xD7) {
             continue
@@ -416,27 +686,17 @@ fn image_header(bytes: List<u8>) -> (MediaType, usize, usize, usize)? ! String {
             if huffman_segments > JPEG_HUFFMAN_SEGMENTS_MAX {
                 fail "the JPEG has more than {JPEG_HUFFMAN_SEGMENTS_MAX} Huffman table markers"
             }
-        } else if m == 0xC0 or m == 0xC1 or m == 0xC2 {
-            if width != 0 {
-                fail String("the JPEG has two frame headers")
+        } else if m >= 0xC0 and m <= 0xCF and m != 0xC8 and m != 0xCC {
+            // The decoder can skip a second one with the segment before it, and another program
+            // that opens the file may not.
+            if framed {
+                fail String("the JPEG has two frames")
             }
-            if len < 8 {
-                fail String("the JPEG's frame header is too short")
-            }
-            height = be16(bytes, at + 3)
-            width = be16(bytes, at + 5)
-            if width == 0 or height == 0 {
-                fail "a JPEG can't be {width} by {height}"
-            }
-        } else if m >= 0xC3 and m <= 0xCF and m != 0xC8 and m != 0xCC {
-            fail String("the JPEG is lossless, hierarchical or arithmetic-coded, which isn't read")
+            framed = true
         }
         at += len
     }
-    if width == 0 {
-        fail String("the JPEG file ends before its frame header")
-    }
-    return some((MediaType.Jpeg, width, height, n))
+    return n
 }
 
 /// The most times the bytes FF DA, which start each scan, may appear anywhere in a JPEG taken
@@ -445,10 +705,6 @@ pub const JPEG_SCANS_MAX: usize = 100
 
 /// The most Huffman table segments a JPEG taken in may contain.
 pub const JPEG_HUFFMAN_SEGMENTS_MAX: usize = 100
-
-fn be32(b: List<u8>, at: usize) -> u32 {
-    return (u32(b[at]) << 24) | (u32(b[at + 1]) << 16) | (u32(b[at + 2]) << 8) | u32(b[at + 3])
-}
 
 fn be16(b: List<u8>, at: usize) -> usize {
     return (usize(b[at]) << 8) | usize(b[at + 1])

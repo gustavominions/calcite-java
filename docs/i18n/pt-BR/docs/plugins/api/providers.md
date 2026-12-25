@@ -22,6 +22,8 @@ Gera chunks de uma dimensão nas threads de chunks, por inteiro ou por etapa. Su
 | `stage` | 0 | Executa uma etapa `WorldgenStage` para um chunk. | ID da operação. Leia o chunk com `worldgen_stage` e suas seções com `worldgen_section_read`. | Para `structure_starts`, retorne com `invocation_output` uma lista NBT de compostos de início no formato de salvamento. Um início inválido invalida o resultado inteiro. As outras etapas não retornam nada: use as funções de geração de mundos para escrever seções, mapas de altura, entidades e entidades de bloco. |
 | `spawn_position` | 1 | Escolhe o ponto de nascimento do mundo. | ID da operação, seguido do identificador do mundo como `u64` little-endian. | Um `BlockPos`. |
 | `locate_structure` | 2 | Busca a estrutura mais próxima para `/locate`. | ID da operação, seguido de um composto NBT com `structure` e `from` como posição de bloco. | Um `BlockPos`, ou nada se não houver nenhuma no alcance. |
+| `init` | 3 | Ative com `provider_claim_ops`. Executa no primeiro uso da reivindicação por uma cópia do worker. A entrada da etapa inclui os bytes do cache após o ID da operação. | ID da operação, semente bruta (`i64`), Y mínimo e altura (`i32`), todos em little-endian, seguidos do ID do mundo em UTF-8. | Até 64 KiB de cache imutável por `invocation_output`. |
+| `shutdown` | 4 | Ative junto com `init`. Executa ao descartar uma cópia inicializada com sucesso, salvo se o provedor estiver desativado. | ID da operação seguido dos bytes do cache. | Nada. |
 
 ## chunk_storage
 
@@ -39,7 +41,7 @@ ABI antiga para chunks inteiros. Não pode abrir um mundo vinculado a um provedo
 
 ## mob_ai
 
-IA de um tipo de criatura em duas fases, para que regiões cheias possam executar a primeira em paralelo (CAL-1561). Substituir um tipo movido por objetivos, como `minecraft:zombie`, executa `sense` e `act` no lugar dos objetivos em cada tick; o jogo vanilla continua movendo a criatura, dirigindo seu veículo e executando sua percepção. Uma reivindicação `wrap` encapsula sua IA, e cada camada delega com `provider_call_next` ou `provider_call_vanilla`, conforme a seção de encapsulamento do guia de provedores. `*`, tipos que não são criaturas e tipos movidos por cérebro, como aldeões e piglins, retornam `unsupported`. `[mob_ai]` em `plugins/overrides.toml` escolhe entre plugins que reivindicam o mesmo tipo. `goal` executa, sem reivindicação, os objetivos que os plugins adicionam ao tipo com `goal_add`.
+IA de um tipo de criatura em duas fases, para que regiões cheias possam executar a primeira em paralelo (CAL-1561). Substituir um tipo movido por objetivos, como `minecraft:zombie`, executa `sense` e `act` no lugar dos objetivos em cada tick; o jogo vanilla continua movendo a criatura, dirigindo seu veículo e executando sua percepção. Uma reivindicação `wrap` encapsula sua IA, e cada camada delega com `provider_call_next` ou `provider_call_vanilla`, conforme a seção de encapsulamento do guia de provedores. Tipos que usam Brain, como aldeões e piglins, também podem ser reivindicados. `*`, tipos que não são criaturas e criaturas sem um agendador compatível retornam `unsupported`. `[mob_ai]` em `plugins/overrides.toml` escolhe entre plugins que reivindicam o mesmo tipo. `goal` executa, sem reivindicação, os objetivos que os plugins adicionam ao tipo com `goal_add`.
 
 | ID | Desde | Escopo | Recurso | Exclusivo |
 | --- | --- | --- | --- | --- |
@@ -78,7 +80,7 @@ Geração natural e especial: o que surge, onde e quando.
 | `special` | 1 | Executa um gerador especial. | ID da operação, seguido de um composto NBT com `world` (long), `spawner` (string com namespace) e `origin` opcional (lista double XYZ). | Byte `0` para o comportamento original ou uma lista NBT de até 16 compostos com `type` (string), `pos` (lista double XYZ) e `nbt` (composto). Uma lista vazia suprime a tentativa. |
 | `spawner_block` | 2 | Executa uma vez por ciclo do bloco gerador, não do carrinho. O servidor mantém os atrasos, os limites de proximidade e os efeitos. Pular equivale a tentativas malsucedidas. | ID da operação em little-endian, seguido de um composto NBT sem nome: `world` (long), `pos` (array int XYZ) e `spawn_data` (composto). | Byte `0` para vanilla, byte `1` para pular ou um composto SpawnData NBT sem nome de até 16384 bytes, apenas para este ciclo. |
 | `trial_spawner` | 3 | Executa uma vez por tentativa do gerador de desafio. O servidor mantém os efeitos, os atrasos e o rastreamento de UUID. Pular equivale a uma tentativa malsucedida. | Igual a `spawner_block`, com `ominous` (byte). | Byte `0` para vanilla, byte `1` para pular ou um composto SpawnData NBT sem nome de até 16384 bytes, apenas para esta tentativa. |
-| `caps` | 4 | Define os limites da categoria uma vez por tick do nível, antes de filtrar chunks. O limite regional só se aplica a níveis divididos. Selecione esta operação com `provider_claim_ops`. | ID da operação em little-endian, seguido de um composto NBT sem nome: `world` (long), `category` (string com namespace), `count`, `global`, `region` e `local` (int) e `regional` (byte). | Byte `0` para vanilla ou um composto NBT sem nome com limites int opcionais `global`, `region` e `local` de 0 a 1024. Limites omitidos mantêm o valor vanilla. |
+| `caps` | 4 | Define os limites da categoria uma vez por tick do nível, antes de filtrar chunks. O limite regional só se aplica enquanto os jogadores do nível estiverem longe o bastante uns dos outros para ficar em várias regiões. Selecione esta operação com `provider_claim_ops`. | ID da operação em little-endian, seguido de um composto NBT sem nome: `world` (long), `category` (string com namespace), `count`, `global`, `region` e `local` (int) e `regional` (byte). | Byte `0` para vanilla ou um composto NBT sem nome com limites int opcionais `global`, `region` e `local` de 0 a 1024. Limites omitidos mantêm o valor vanilla. |
 | `raid_wave` | 5 | Reivindique `minecraft:raid`. A chamada ocorre uma vez por onda, antes de sortear a composição. Delegar retorna o marcador do vanilla. Pular conta uma onda e mantém a espera normal. O servidor valida a lista inteira, incluindo os cavaleiros que adiciona, e conserva o estado da invasão e os capitães. | ID da operação little-endian e composto NBT sem nome: `world` (long), `raid`, `wave` (a partir de um), `difficulty` e `omen` (int), `bonus` (byte), `pos` (array int XYZ) e `limits` (array int na ordem vindicador, evocador, saqueador, bruxa e devastador, incluindo cavaleiros). | Byte `0` para vanilla, `1` para pular ou `2` seguido de registros de nove bytes: índice do tipo e deslocamentos X e Z f32 little-endian em [0, 1) no bloco. A altura não muda. |
 
 ## combat
@@ -92,10 +94,11 @@ Fórmulas de dano, armadura, encantamento, repulsão, varredura, escudo e invuln
 | Operação | ID | Descrição | Entrada | Saída |
 | --- | --- | --- | --- | --- |
 | `damage` | 0 | Calcula o dano após a armadura, a Resistência, os encantamentos e a resistência de bruxa, depois do desgaste da armadura. A absorção, a vida, o registro de combate e as estatísticas usam o resultado como no jogo vanilla. | O ID da operação como `u32` little-endian, o `EntitySnapshot` da vítima, o `DamageSource` e depois um `DamageIn`. | O dano restante para absorção e vida, como `f32` little-endian não negativo. O jogo vanilla reduz na ordem de `DamageIn`: armadura, Resistência, Proteção e resistência de bruxa. |
-| `attack_strength` | 1 | Substitui o dano base e as decisões de varredura e acerto crítico de um ataque corpo a corpo de jogador. Não altera a contribuição separada dos encantamentos. O cálculo da varredura usa o dano base substituído. | ID da operação como `u32` little-endian, seguido de um composto NBT sem nome com `attacker` (handle Long), `weapon` (composto do item, vazio se a mão estiver vazia) e `vanilla` (composto com a resposta original). | Composto NBT sem nome de até 128 bytes: `damage` (Float finito e não negativo), `sweep` e `critical` (Byte 0 ou 1). |
+| `attack_strength` | 1 | Substitui o dano base preparado do atacante antes que o alvo receba o golpe corpo a corpo. A contribuição separada dos encantamentos não muda. Em jogadores, também substitui as decisões de varredura e acerto crítico, e a varredura usa o dano base substituído. Em criaturas, esses dois campos chegam zerados e são ignorados na resposta. | ID da operação como `u32` little-endian, seguido de um composto NBT sem nome com `attacker` (handle Long), `weapon` (composto do item, vazio se a mão estiver vazia) e `vanilla` (composto com a resposta original). Ataques de jogador também incluem `sprint_knockback` (Byte, 0 ou 1), apenas na entrada. | Composto NBT sem nome de até 128 bytes: `damage` (Float finito e não negativo), `sweep` e `critical` (Byte 0 ou 1). |
 | `invulnerability` | 2 | Decide como o golpe é tratado durante a recarga de dano da vítima, antes de `damage`. Tanto `excess` como `full` definem `last_hurt` com o dano do golpe. A proteção de surgimento e outras formas de invulnerabilidade fora dessa recarga continuam como no jogo vanilla e são verificadas primeiro. | ID da operação como `u32` little-endian, `EntitySnapshot` da vítima, `DamageSource` e depois `CooldownIn`. | Um `CooldownOut`. No jogo vanilla, se o tipo de dano não ignora a recarga e restam mais de 10 ticks, retorna `ignore` se o dano não superar `last_hurt` ou `excess` se superar; nos demais casos, `full` com 20 ticks. Ficam fora do intervalo um resultado desconhecido, `full` com recarga fora de 0 a 1200 ticks ou `excess` se o dano não superar `last_hurt`. |
 | `knockback` | 3 | Calcula o empurrão de um golpe ou explosão sobre uma vítima viva onde o jogo vanilla a empurraria, mesmo que a resistência o reduza a zero. Se a explosão empurrar um jogador ou uma criatura controlada por ele, envia a mudança de velocidade produzida pela resposta para o cliente movê-los. Se um golpe empurrar o jogador, a resposta é enviada quando o dano informa seu movimento, como no jogo vanilla. A desaceleração do atacante após atacar e os suportes de armadura continuam a cargo do jogo vanilla. Um golpe não empurra um dragão do End pousado e, em um cubo de enxofre segurando um bloco, segue a direção em que se mirou; uma explosão empurra os dois e consulta o provedor, assim como uma flecha faz para o cubo. Nada empurra um rangente que não pode se mover. Explosões não empurram jogadores montados, espectadores ou voando no criativo. Empurrões que não são repulsão, como o golpe de maça que empurra quem está por perto, continuam a cargo do jogo vanilla. | ID da operação como `u32` little-endian, `EntitySnapshot` da vítima (velocidade e indicador de contato com o chão anteriores ao empurrão), `DamageSource` e depois `KnockbackIn`. | A nova velocidade da vítima como `Vec3`, com componentes finitos de valor absoluto de no máximo 10. No jogo vanilla, `p` é `strength` vezes (1 menos `resistance`). Para `hurt`, `attack`, `sweep` e `shield`, se `p` não passar de 0, a velocidade não muda; caso contrário, na horizontal vale metade da velocidade anterior menos a direção normalizada vezes `p`; no chão, a velocidade vertical é metade da anterior mais `p`, limitada a 0.4. Para `projectile`, com `p` no mínimo 0 e direção horizontal não nula, adiciona-se à velocidade a direção normalizada vezes `p` e 0.1 para cima. Para `explosion`, adiciona-se à velocidade a direção vezes `p`, se o resultado for finito. |
 | `shield` | 4 | Executada para o jogador que bloqueia antes do desgaste. A ordem dos demais efeitos não muda. | ID da operação como `u32` little-endian e composto NBT sem nome com `victim`, `damage`, `angle` (radianos), `reductions`, `blocked` e `disable_seconds`. | Dois `f32` little-endian finitos: dano bloqueado entre zero e o dano recebido, e segundos de desativação de 0 a 60 ou o valor original inalterado. |
+| `sweep` | 5 | Executa para cada alvo secundário elegível na ordem vanilla, na cadeia do atacante. Não adiciona nem reordena alvos. Suportes de armadura usam apenas a decisão de acertar. | Little-endian: ID da operação (`u32`), identificadores do atacante e do alvo (dois `u64`) e dano de varredura antes dos encantamentos e do escalonamento (`f32`). | Little-endian: `u32` (0 ignora o alvo, 1 acerta) e dano base finito e não negativo (`f32`). O vanilla mantém o alvo e o dano de entrada. |
 
 ## physics
 
@@ -111,7 +114,7 @@ Deslocamento de criaturas reivindicadas e controladas pelo servidor. Gravidade, 
 
 ## block_rules
 
-Comportamento de blocos do jogo vanilla e personalizados. O alvo é o ID de um único bloco, nunca `*`. É possível reivindicar um bloco personalizado antes de seu plugin registrá-lo. Se o alvo não for um bloco ao fim dos registros de todos os plugins, a reivindicação não tem efeito. Cada operação executa a cadeia onde rodaria o código vanilla: primeiro as camadas de encapsulamento por prioridade decrescente e, no empate, por ordem de carregamento; depois a substituição escolhida entre plugins por `[block_rules]` em `plugins/overrides.toml`; por último, o jogo vanilla. Valem as reivindicações dos plugins habilitados no início do tick ou, entre ticks, no início da tarefa. O servidor executa `neighbor_changed` e `random_tick`; mantém as reivindicações de `redstone_power` sem chamá-las. A resposta vanilla não executa nada dentro da chamada. O código do bloco roda após o retorno da cadeia, portanto delegar todas as operações não muda nada. Falha, tempo esgotado, erro ou resposta fora do intervalo usa a resposta vanilla.
+Comportamento de blocos do jogo vanilla e personalizados. O alvo é o ID de um único bloco, nunca `*`. É possível reivindicar um bloco personalizado antes de seu plugin registrá-lo. Se o alvo não for um bloco ao fim dos registros de todos os plugins, a reivindicação não tem efeito. Cada operação executa a cadeia onde rodaria o código vanilla: primeiro as camadas de encapsulamento por prioridade decrescente e, no empate, por ordem de carregamento; depois a substituição escolhida entre plugins por `[block_rules]` em `plugins/overrides.toml`; por último, o jogo vanilla. Valem as reivindicações dos plugins habilitados no início do tick ou, entre ticks, no início da tarefa. Este servidor executa as três operações. A resposta vanilla não executa nada dentro da chamada. O código do bloco roda após o retorno da cadeia, portanto delegar todas as operações não muda nada. Falha, tempo esgotado, erro ou resposta fora do intervalo usa a resposta vanilla.
 
 | ID | Desde | Escopo | Recurso | Exclusivo |
 | --- | --- | --- | --- | --- |
@@ -125,7 +128,7 @@ Comportamento de blocos do jogo vanilla e personalizados. O alvo é o ID de um �
 
 ## loot
 
-Sorteios de tabelas de saque.
+Sorteios da tabela de saque que a reivindicação nomeia.
 
 | ID | Desde | Escopo | Recurso | Exclusivo |
 | --- | --- | --- | --- | --- |
@@ -133,7 +136,7 @@ Sorteios de tabelas de saque.
 
 | Operação | ID | Descrição | Entrada | Saída |
 | --- | --- | --- | --- | --- |
-| `roll` | 0 | Sorteia uma tabela de saque. | ID da operação, seguido de um composto NBT com `table`, `seed` e o contexto do saque. | Uma lista NBT de pilhas de itens. |
+| `roll` | 0 | Chamada depois que a vanilla sorteia a tabela. Em caso de falha, usa as pilhas da vanilla. | O ID da operação seguido de um composto NBT sem campo de nome: `table` (texto), `seed` e `world` (longs), `luck` (float) e, quando o sorteio os tem, `origin`, `tool`, `state`, `damage_type` e as entidades do contexto do saque com seus nomes da vanilla. | Uma lista NBT sem campo de nome de pilhas de itens salvas. Uma lista vazia não solta nada. |
 
 ## recipes
 
@@ -161,7 +164,7 @@ Ofertas de aldeões e comerciantes ambulantes.
 
 ## auth
 
-Identidade personalizada apenas para logins diretos no modo offline, com as capacidades `providers` e `auth`. Somente um plugin pode reivindicar todo o provedor no modo de substituição. A autenticação da Mojang e o encaminhamento do Velocity não o chamam. O perfil passa pelas verificações normais de admissão.
+Um único plugin com `providers` e `auth` pode reivindicar este provedor no modo de substituição. Um alvo vazio ou `*` cobre apenas logins diretos offline. Para identidades locais, reivindique `local:identity`. O servidor deve operar no modo online sem encaminhamento do Velocity, confiar no plugin e indicar o ID dele em `local-identity-provider`. Os logins comuns do Java no modo online ainda usam a autenticação da Mojang. As verificações normais de admissão se aplicam.
 
 | ID | Desde | Escopo | Recurso | Exclusivo |
 | --- | --- | --- | --- | --- |
@@ -169,7 +172,7 @@ Identidade personalizada apenas para logins diretos no modo offline, com as capa
 
 | Operação | ID | Descrição | Entrada | Saída |
 | --- | --- | --- | --- | --- |
-| `login` | 0 | Um cliente entra diretamente no modo offline. | ID da operação `u32` little-endian, seguido de um composto NBT sem nome: `connection` e `token` (long), `name` e `address` (strings). | Decida com `auth_complete` nesta chamada ou retorne 1 e conclua depois em um callback global usando o token. Retornar sem fazer nenhuma das duas coisas recusa o login. |
+| `login` | 0 | Login direto offline ou solicitação de identidade local. A segunda opção exige um nome que comece com um ponto e uma conexão de `127.0.0.1` ou sua forma IPv4 mapeada em IPv6. | ID da operação `u32` little-endian, seguido de um composto NBT sem nome: `connection` e `token` (long), `name` e `address` (strings). Uma solicitação local acrescenta `bridge` (byte 1), `bridge_id` (UUID da saudação como string) e `peer_port` (porta TCP de origem, int). | Decida com `auth_complete` nesta chamada ou retorne 1 e conclua depois em um callback global usando o token. Retornar sem fazer nenhuma das duas coisas recusa o login. Para uma identidade local, confira o nome, o ID da solicitação e a porta uma única vez com uma sessão ativa. Retorne o mesmo nome e um UUID estável com os 64 bits superiores zerados e um ID de conta diferente de zero nos 64 bits inferiores. |
 
 ## permissions
 
@@ -208,3 +211,15 @@ Propagação agendada de água e lava. Reivindique `minecraft:water` ou `minecra
 | --- | --- | --- | --- | --- |
 | `scheduled_tick` | 0 | Após verificar o fluido atual, antes de alterações ou sorteios. | ID da operação `u32` little-endian, seguido de `FluidTickCall`. | Um `FluidTickAnswer`. O vanilla devolve a ação 0 sem executar o tick. |
 | `spread` | 1 | Antes de colocar o fluido. Ignorar o destino não repete a busca de declive. | ID da operação `u32` little-endian, seguido de `FluidSpreadCall`. | `u32` little-endian: 0 coloca como no vanilla, 1 ignora o destino. |
+
+## feature
+
+Um tipo de característica do plugin. O alvo da reivindicação é o ID do tipo, como `create:layered_ore`, nunca um dos do vanilla. Os arquivos `worldgen/feature` dos pacotes de dados podem então ter esse `type`, e `/place feature`, características posicionadas e biomas as colocam. Executa na thread que coloca a característica, várias ao mesmo tempo, e nunca na instância live do plugin.
+
+| ID | Desde | Escopo | Recurso | Exclusivo |
+| --- | --- | --- | --- | --- |
+| 15 | 1.22 | worldgen | `feature_types` | sim |
+
+| Operação | ID | Descrição | Entrada | Saída |
+| --- | --- | --- | --- | --- |
+| `place` | 0 | Coloca uma característica, `Feature.place`. Lê e escreve o mundo com `worldgen_height`, `worldgen_blocks_read` e `worldgen_blocks_write`, e sorteia com `worldgen_random_next`. Uma chamada que falha não coloca mais nada, e o que ela já tinha posto fica. | O ID da operação, depois o X, Y e Z da origem, o Y mais baixo do mundo e sua altura, todos números little-endian de 4 bytes, e depois o JSON da característica em UTF-8 como seu pacote o tem. | Um byte, 1 se colocou algo. Nada ou 0 se não. |

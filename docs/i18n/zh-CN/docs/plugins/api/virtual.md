@@ -11,11 +11,11 @@ description: calcite_v1 虚拟对象组中的函数。
 
 ## virtual_create
 
-创建仅通过数据包呈现的对象，暂不向任何玩家显示。
+创建仅通过数据包呈现的对象，暂不向任何玩家显示。服务器没有该世界时返回 `not_found`，在 `mob_ai` 调用中返回 `wrong_phase`，超过本插件的 4096 个对象或所有插件的对象共用的 128 MiB 时返回 `denied`。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 110 | 1.0 | region, global | `virtual` | `virtual` | 不绑定协议版本 |
+| 110 | 1.0 | region, global, server, live | `virtual` | `virtual` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_virtual_create(uint64_t ctx, uint32_t kind, const uint8_t* spec_ptr, size_t spec_len, uint64_t* out);
@@ -30,11 +30,11 @@ int32_t calcite_v1_virtual_create(uint64_t ctx, uint32_t kind, const uint8_t* sp
 
 ## virtual_update
 
-修改仅通过数据包呈现的对象，并向能看到它的玩家重新发送。
+修改仅通过数据包呈现的对象，并向能看到它的玩家重新发送。省略的字段保持不变，但对话框除外，其整个规格会被替换。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 111 | 1.0 | region, global | `virtual` | `virtual` | 不绑定协议版本 |
+| 111 | 1.0 | region, global, server, live | `virtual` | `virtual` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_virtual_update(uint64_t ctx, uint64_t object, const uint8_t* spec_ptr, size_t spec_len);
@@ -49,11 +49,11 @@ int32_t calcite_v1_virtual_update(uint64_t ctx, uint64_t object, const uint8_t* 
 
 ## virtual_show
 
-向某位玩家显示仅通过数据包呈现的对象。
+向某位玩家显示仅通过数据包呈现的对象。重复显示不起作用。超过一名玩家可见的上限，或另一名玩家正在查看该对话框时返回 `denied`。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 112 | 1.0 | region | `virtual` | `virtual` | 不绑定协议版本 |
+| 112 | 1.0 | region, server, live | `virtual` | `virtual` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_virtual_show(uint64_t ctx, uint64_t object, uint64_t player);
@@ -72,7 +72,7 @@ int32_t calcite_v1_virtual_show(uint64_t ctx, uint64_t object, uint64_t player);
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 113 | 1.0 | region | `virtual` | `virtual` | 不绑定协议版本 |
+| 113 | 1.0 | region, server, live | `virtual` | `virtual` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_virtual_hide(uint64_t ctx, uint64_t object, uint64_t player);
@@ -91,7 +91,7 @@ int32_t calcite_v1_virtual_hide(uint64_t ctx, uint64_t object, uint64_t player);
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 114 | 1.0 | region, global | `virtual` | `virtual` | 不绑定协议版本 |
+| 114 | 1.0 | region, global, server, live | `virtual` | `virtual` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_virtual_destroy(uint64_t ctx, uint64_t object);

@@ -15,7 +15,7 @@ tools/gen_plugin_abi.calx が plugins/api/v1/calcite_v1.toml から生成した�
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 51 | 1.0 | region, global | なし | `core` | プロトコルバージョンに非依存 |
+| 51 | 1.0 | region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_by_name(uint64_t ctx, const uint8_t* name_ptr, size_t name_len, uint64_t* out);
@@ -33,7 +33,7 @@ int32_t calcite_v1_world_by_name(uint64_t ctx, const uint8_t* name_ptr, size_t n
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 52 | 1.0 | region, global, worldgen | なし | `core` | プロトコルバージョンに非依存 |
+| 52 | 1.0 | region, global, worldgen, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_name(uint64_t ctx, uint64_t world, uint8_t* out_ptr, size_t out_cap);
@@ -51,7 +51,7 @@ int32_t calcite_v1_world_name(uint64_t ctx, uint64_t world, uint8_t* out_ptr, si
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 53 | 1.0 | global | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+| 53 | 1.0 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_create(uint64_t ctx, const uint8_t* name_ptr, size_t name_len, const uint8_t* settings_ptr, size_t settings_len, uint64_t* out);
@@ -60,7 +60,7 @@ int32_t calcite_v1_world_create(uint64_t ctx, const uint8_t* name_ptr, size_t na
 | 引数 | 型 | 説明 |
 | --- | --- | --- |
 | `name` | `str` | プラグインの名前空間内にある新しいディメンションの ID。 |
-| `settings` | `bytes` | NBT コンパウンド: 文字列の `dimension_type` と `generator`（バニラのノイズ設定 ID）、long 型の `seed`、任意の文字列 `storage`（既定値は `anvil`）、任意の文字列 `source`（保存先が存在しない場合に使う Anvil テンプレート名）。 |
+| `settings` | `bytes` | NBT コンパウンド: 文字列の `dimension_type` と `generator`（バニラのノイズ設定 ID）、long 型の `seed`、任意の文字列 `storage`（既定値の `anvil`、またはプラグインの `storage_claim` の名前）、任意の文字列 `source`（`anvil` を使い、保存先が存在しない場合にだけ使う Anvil テンプレート名）。API 1.11 以降は、`dimension_type`、`generator`、`seed` の代わりに、文字列 `like` で読み込み済みのワールドを指定できます。新しいワールドは、シード値をプラグインに知らせずに、そのワールドと同じように生成されます。 |
 
 結果: [`handle:world`](README.md#handles). 保留中のワールド。
 
@@ -70,7 +70,7 @@ int32_t calcite_v1_world_create(uint64_t ctx, const uint8_t* name_ptr, size_t na
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 54 | 1.0 | global | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+| 54 | 1.0 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_unload(uint64_t ctx, uint64_t world, uint32_t save);
@@ -89,7 +89,7 @@ int32_t calcite_v1_world_unload(uint64_t ctx, uint64_t world, uint32_t save);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 55 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 55 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_top_y(uint64_t ctx, uint64_t world, int32_t x, int32_t z, uint32_t heightmap, int32_t* out);
@@ -110,7 +110,7 @@ int32_t calcite_v1_world_top_y(uint64_t ctx, uint64_t world, int32_t x, int32_t 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 56 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 56 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_play_sound(uint64_t ctx, uint64_t world, uint64_t sound, const uint8_t* at_ptr, size_t at_len, float volume, float pitch);
@@ -128,11 +128,11 @@ int32_t calcite_v1_world_play_sound(uint64_t ctx, uint64_t world, uint64_t sound
 
 ## world_particles
 
-バニラで通常使われる 32 ブロックの範囲内にパーティクルを表示します。位置は呼び出し元のリージョン内でなければなりません。オプションが必要なパーティクルの種類では `unsupported` を返します。
+バニラで通常使われる 32 ブロックの範囲内にパーティクルを表示します。位置は呼び出し元のリージョン内でなければなりません。オプションのあるパーティクルの種類では `unsupported` を返します。その場合は `particle_show` を使います。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 57 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 57 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_particles(uint64_t ctx, uint64_t world, uint64_t particle, const uint8_t* at_ptr, size_t at_len, const uint8_t* spread_ptr, size_t spread_len, int32_t count, float speed);
@@ -155,7 +155,7 @@ int32_t calcite_v1_world_particles(uint64_t ctx, uint64_t world, uint64_t partic
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 170 | 1.0 | global | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+| 170 | 1.0 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_open_state(uint64_t ctx, uint64_t world, uint32_t* out);
@@ -173,7 +173,7 @@ int32_t calcite_v1_world_open_state(uint64_t ctx, uint64_t world, uint32_t* out)
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 190 | 1.1 | global | なし | `core` | プロトコルバージョンに非依存 |
+| 190 | 1.1 | global, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_border(uint64_t ctx, uint64_t world, uint8_t* out_ptr, size_t out_cap);
@@ -191,7 +191,7 @@ int32_t calcite_v1_world_border(uint64_t ctx, uint64_t world, uint8_t* out_ptr, 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 191 | 1.1 | global | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 191 | 1.1 | global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_set_border_size(uint64_t ctx, uint64_t world, double diameter, int32_t ticks);
@@ -211,7 +211,7 @@ int32_t calcite_v1_world_set_border_size(uint64_t ctx, uint64_t world, double di
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 192 | 1.1 | global | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 192 | 1.1 | global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_set_border_center(uint64_t ctx, uint64_t world, double x, double z);
@@ -231,7 +231,7 @@ int32_t calcite_v1_world_set_border_center(uint64_t ctx, uint64_t world, double 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 193 | 1.1 | global | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 193 | 1.1 | global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_set_pvp(uint64_t ctx, uint64_t world, uint32_t enabled);
@@ -250,7 +250,7 @@ int32_t calcite_v1_world_set_pvp(uint64_t ctx, uint64_t world, uint32_t enabled)
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 194 | 1.1 | global | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 194 | 1.1 | global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_set_spawning(uint64_t ctx, uint64_t world, uint32_t enabled);
@@ -269,7 +269,7 @@ int32_t calcite_v1_world_set_spawning(uint64_t ctx, uint64_t world, uint32_t ena
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 195 | 1.1 | global | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 195 | 1.1 | global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_set_difficulty(uint64_t ctx, uint64_t world, int32_t difficulty);
@@ -288,7 +288,7 @@ int32_t calcite_v1_world_set_difficulty(uint64_t ctx, uint64_t world, int32_t di
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 196 | 1.1 | global | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 196 | 1.1 | global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_set_time(uint64_t ctx, uint64_t world, int32_t ticks);
@@ -307,7 +307,7 @@ int32_t calcite_v1_world_set_time(uint64_t ctx, uint64_t world, int32_t ticks);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 197 | 1.1 | global | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 197 | 1.1 | global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_set_weather(uint64_t ctx, uint64_t world, int32_t weather, int32_t ticks);
@@ -327,7 +327,7 @@ int32_t calcite_v1_world_set_weather(uint64_t ctx, uint64_t world, int32_t weath
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 199 | 1.1 | global | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+| 199 | 1.1 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_snapshot(uint64_t ctx, uint64_t world);
@@ -341,11 +341,11 @@ int32_t calcite_v1_world_snapshot(uint64_t ctx, uint64_t world);
 
 ## world_rollback
 
-空の動的 Anvil ワールドをアンロードし、ティックスレッドの外でスナップショットを復元します。`pending` の後は同じ呼び出しで結果を確認し、完了後は名前で開き直します。
+空の動的 Anvil ワールドをアンロードし、ティックスレッドの外でスナップショットを復元します。`pending` の後は同じ呼び出しで結果を確認し、完了後は名前で開き直します。`io_error` の後も、ワールドのファイルは元のままです。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 200 | 1.1 | global | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+| 200 | 1.1 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_rollback(uint64_t ctx, uint64_t world);
@@ -359,11 +359,11 @@ int32_t calcite_v1_world_rollback(uint64_t ctx, uint64_t world);
 
 ## world_delete
 
-空の動的 Anvil ワールドをアンロードし、ティックスレッドの外でワールドとスナップショットを削除します。`pending` の後は同じ呼び出しで結果を確認します。テンプレートは変更されません。
+空の動的 Anvil ワールドをアンロードし、ティックスレッドの外でワールドとスナップショットを削除します。`pending` の後は同じ呼び出しで結果を確認します。テンプレートは変更されません。`io_error` の後も、ワールドのファイルは元のままです。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 201 | 1.1 | global | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+| 201 | 1.1 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_world_delete(uint64_t ctx, uint64_t world);
@@ -374,3 +374,348 @@ int32_t calcite_v1_world_delete(uint64_t ctx, uint64_t world);
 | `world` | [`handle:world`](README.md#handles) | プラグインの動的 Anvil ワールド。 |
 
 成功時は 0 を返します。
+
+## terrain_top_y
+
+公開済みのワールドで、完全に読み込まれたチャンクの高さマップの列を1つ読み取ります。呼び出し元リージョン外も対象です。未準備なら `pending` を返します。地形は読み込まず、生成用の高さマップは指定できません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 225 | 1.5 | region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_terrain_top_y(uint64_t ctx, uint64_t world, int32_t x, int32_t z, uint32_t heightmap, int32_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 移動先のワールド。 |
+| `x` | `i32` | ワールドの範囲内のブロック X 座標。 |
+| `z` | `i32` | ワールドの範囲内のブロック Z 座標。 |
+| `heightmap` | [`enum:Heightmap`](types.md#heightmap) | 現在の高さマップ。 |
+
+結果: `i32`. 条件に合う最上部のブロックの1つ上の Y 座標。
+
+## terrain_request
+
+呼び出しが成功したら、移動先チャンク1つに一時的な読み込みチケットを予約します。処理は後続のティックで行われ、プレイヤーは移動しません。準備状況は `terrain_top_y` または `terrain_block_get` で確認できます。サーバー全体で保留中と有効なチケットの合計が `plugin-terrain-tickets` の上限に達すると `budget_exceeded` を返します。既定の上限は 16 件です。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 226 | 1.5 | region, global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_terrain_request(uint64_t ctx, uint64_t world, int32_t x, int32_t z);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 移動先のワールド。 |
+| `x` | `i32` | ワールドの範囲内のブロック X 座標。 |
+| `z` | `i32` | ワールドの範囲内のブロック Z 座標。 |
+
+成功時は 0 を返します。
+
+## world_restore
+
+関連するブロック、ドロップアイテム、プレイヤーのスロットの条件付き復元をキューに入れます。`action_audit` と `world_restore_result` の購読も必要です。次のティックの開始時に、サーバーはプランが期待するすべてのブロック、アイテム、スロットをワールドと照合し、すべてを変更するか、何も変更しません。見つかった量より多くのアイテムを残すプランには `conflict`、形式が不正なプランやコンテナの中身がこぼれるフラグには `bad_argument`、呼び出し元のリージョン外のブロックには `out_of_region`、1 回の呼び出しで 4,096 件または 1 MiB を超える場合や、すでに 256 個の復元が待機している場合は `budget_exceeded` を返します。`block_set` が `wrong_phase` を返す場面では、同じく `wrong_phase` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 230 | 1.5 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_restore(uint64_t ctx, uint64_t world, const uint8_t* plan_ptr, size_t plan_len, int64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 呼び出し元リージョンのワールド。 |
+| `plan` | `bytes` | NBT コンパウンドで表したプラン。ワールドとブロックのガイドを参照してください。 |
+
+結果: `i64`. プラグイン内の要求番号。何かが変更されたかどうかは `world_restore_result` でのみ確認できます。
+
+## world_changes_watch
+
+このプラグインがワールドの変更のうち何を監視するかを設定します。どれかのプラグインが監視している間、サーバーは原因を問わず、ブロックの変更と、指定があればコンテナなどブロックエンティティの中身の変更、落ちているアイテムに起きたことを、起きた順にすべて保存します。次のティックから始まり、以前の設定を置き換え、リロードしても維持され、プラグインのアンロードか無効化で終わります。変更は `world_changes_read` で読みます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 258 | 1.11 | region, global, server, live | `action_audit` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_changes_watch(uint64_t ctx, uint64_t world, uint32_t kinds);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `kinds` | `u32` | 1 はブロック。コンテナのスロットとブロックエンティティのデータも見るなら 2 を、落ちているアイテムも見るなら 4 を、額縁、絵画、防具立て、ボート、トロッコ、エンドクリスタルも見るなら 8 を足します。0 は停止。 |
+
+成功時は 0 を返します。
+
+## world_changes_read
+
+監視中のワールドに保存された変更を古い順に1ページ読みます。ほかのプラグインの分は消費しません。ある番号から読むと、このプラグインはそれより前の変更を処理し終えたことになり、そのワールドを監視する全プラグインが処理し終えるとサーバーが破棄します。保存するのは最大 262,144 件または 32 MiB で、超えると古いものから捨て、ページでは取りこぼしとして数えます。新しい記録は、サーバーの起動時、ワールドが読み込み直されたとき、どのプラグインも監視していなかったワールドの監視が始まったときに始まります。以前の記録の番号を渡すと、保存中で最も古い変更からのページが返り、取りこぼしは 9,223,372,036,854,775,807 件になります。その間の変更は数えられていないためです。このプラグインがまだ監視していないワールドでは `not_found`、ワールドを読めない呼び出しでは `wrong_phase` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 259 | 1.11 | region, global, server, live | `action_audit` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_changes_read(uint64_t ctx, uint64_t world, int64_t from, int32_t most, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `from` | `i64` | 最初に読む変更の番号。前のページの値、または保存中で最も古いものなら 0（取りこぼしは 0 件になります）。 |
+| `most` | `i32` | 読む変更の最大数。1 から 16,384。1ページは最大 1 MiB で、それより大きい変更は単独で返ります。 |
+
+結果: `bytes`. リトルエンディアン。次に読む番号 `i64`、このページの最初の変更の番号 `i64`、取りこぼした数 `i64`、まだ待っている数 `i64`、変更と原因の数 `i32` が続きます。各変更は 56 バイトで、ゲーム時間 `i64`、x・y・z `i32`、変更前後のブロック状態 `u32`、スロット `i32`（なければ -1）、種類 `i32`（0 はブロック、1 はブロックエンティティのデータ、2 はスロット、3 はアイテムがワールドに落ちた、4 はプレイヤー・モブ・ホッパーが取った、5 は別のアイテムに合流した、6 は失われた、7 は額縁、絵画、防具立て、ボート、トロッコ、エンドクリスタルの設置、8 はその消失）、原因の番号 `i32`、変更前後のデータ長 `i32`、0 が 8 バイトです。各原因は、原因 `i32`、フラグ `i32`（1 は実行者あり、2 は場所あり）、実行者の UUID（`i64` 2つ）、発生元の x・y・z `i32`、エンティティの種類とプラグイン ID（それぞれ長さ `i32` と UTF-8）です。その後に各変更の前後のデータが順に NBT で続きます。アイテムの場合、変更前のデータは `i64` 2つずつの UUID が2つで、変更後のデータはスタックです。1つ目の UUID はそのアイテムのもの、2つ目は種類 3 では投げたプレイヤーまたはモブ、種類 5 では合流先のもので、なければ 0 です。原因は `world_guards_set` のもののほか、0 その他、1 プレイヤー、2 プラグイン、3 コマンド（実行したプレイヤーが行為者）、19 ホッパー、28 レッドストーン、29 ポータル、30 長く放置されて消えたアイテムです。種類 7 と 8 では、変更前がアイテムと同じ形のエンティティの UUID、変更後がエンティティのデータです。
+
+## world_guards_set
+
+このプラグインが保護するワールドの範囲を置き換えます。サーバーは、範囲が拒否するものを、プラグインを呼ばずに、ワールドを処理するすべてのスレッドで自ら拒否し、プラグインがエラーや予算超過で無効になっても続けます。範囲は次のティックから、置き換えるかプラグインをアンロードするまで有効です。リロードしても再起動しても残ります。ワールドとともに保存され、最初のティックの前から有効です。いないプラグインの範囲は、戻るまで待ちます。同じプラグインの範囲では、その原因に触れている最も優先度の高いものが決め、同順位なら拒否が勝ちます。別のプラグインが拒否するものを許可することはできません。指定できる原因は、2 ほかのプラグインによる変更、3 コマンドによる変更、4 TNT、5 クリーパー、6 火の玉、7 ウィザー、8 その他の爆発、9 火の延焼、10 火によるブロックの焼失、11 溶岩による着火、12 雷、13 水、14 溶岩、15 溶岩や水が石や氷になること、16 ピストン、17 落下ブロック、18 ディスペンサー、20 モブ、21 成長（骨粉も含む）、22 草・キノコ・スカルクの広がり、23 葉・サンゴ・草・ナイリウムの枯死、24 雪と氷の生成、25 雪と氷の融解、26 農地の乾燥、27 銅の風化です。ブロックの変更ではないものが4つあります。32 はどちらかが範囲内にいるときのプレイヤー同士の攻撃、33 は自然またはスポナーによるモブの出現、34 はプレイヤーが受けるあらゆるダメージ、35 は飛び道具・モブ・爆発による額縁、絵画、防具立て、乗り物、エンドクリスタルへのダメージです。残りはプレイヤーの行動で、範囲はメンバー以外の全員に拒否します。36 はブロック、額縁などの掛かったもの、防具立て、乗り物の破壊、37 はそれらの設置や変更、38 はドア、ボタン、レバー、ベッド、作業用ブロックの使用、39 はアイテムを入れるものを開くこと（書見台の本は読めます）、40 はモブと乗り物の使用、41 は動物への攻撃、42 はモンスターへの攻撃、43 は農地、カメの卵、氷を踏み荒らすこと、44 は感圧板、トリップワイヤー、大きなドリップリーフ、45 は範囲に入ること、46 は範囲から出ること（徒歩、騎乗、ポータル、ほかのプラグインによる移動）、47 はアイテムを落とすこと、48 は拾うこと、49 はそこからまたはそこへのエンダーパールとコーラスフルーツです。53 は、コマンドによるテレポート、参加、リスポーンで範囲に来ることです。そこに参加またはリスポーンするはずだったプレイヤーは、別の範囲が拒否していても、ワールドのスポーン地点へ移ります。プレイヤーがブロックを撃つことは、退出した後でもその人の行為とみなされ、乗っているものが 44 のブロックを通ることも同じです。ディスペンサーやモブが撃ったものと、落としたアイテムは誰の行為にもなりません。メンバーは 2 と 3 も拒否されず、範囲がそれを設定したプラグイン自身を止めることはありません。残りは、50 が落下によるプレイヤーのダメージ、51 がモブによるプレイヤーのダメージ、52 がモンスターだけの出現、54 が食料またはピースフルでの回復、55 が空腹になることで、54 と 55 はメンバーにも適用されます。2 と 3 には、プレイヤー以外のエンティティの追加、移動、ダメージ、削除と、そのデータやアイテムの変更も含まれます。範囲が拒否した爆発は、範囲内の額縁、絵画、防具立て、乗り物、落ちているアイテムも傷つけません。範囲の形式の誤り、長すぎて表示できないメッセージ、ほかの原因には `bad_argument` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 260 | 1.11 | region, global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_guards_set(uint64_t ctx, uint64_t world, const uint8_t* boxes_ptr, size_t boxes_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `boxes` | `bytes` | リトルエンディアンで、最大 65,536 個の範囲、8 MiB まで。何も保護しないなら空。最初に、範囲、グループ、角、メッセージの数 `u32`、どの範囲も拒否しないグループ `u32`、モブのリストの数 `u32`。次に範囲ごとに 80 バイトで、最小の x・y・z `i32`、最大の x・y・z `i32`（どちらも範囲に含む）、優先度 `i32`、メンバーのグループ `u32`、範囲を切り抜く多角形の最初の角の番号 `u32` と角の数 `u32`（3～1,024、範囲全体なら 0）、拒否されたプレイヤーに見せるメッセージ `u32`、`player_boxes_changed` が知らせるタグ `u32`（なければ 0）、続いて原因ごとに1ビット `1 << 原因` の `u64` マスクが3つで、拒否、許可、範囲外から来た場合だけ拒否（2、3、36 以上は指定不可）の順、さらに 33 と 52 の対象とするモブのリスト `u32`（すべてなら 0）と、0 が 4 バイトです。その後に、各グループ（数 `u32`、0 が 4 バイト、プレイヤーの UUID を `i64` 2つずつ）、各角（x・z `i32`）、各メッセージ（長さ `u32` と UTF-8、Modified UTF-8 で最大 65,535 バイト）、各モブのリスト（数 `u32` と、メッセージと同じ形式のエンティティタイプの ID）が続きます。グループ、メッセージ、リストは 1 から数え、0 はなしです。 |
+
+成功時は 0 を返します。
+
+## world_edit
+
+ワールドの任意の場所にある任意の数のブロック、バイオーム、エンティティの編集をキューに入れます。次のティックに始まり、渡した順に1ティック最大 `rate` 個を変更し、必要なチャンクは到達時に読み込み、プラグインがアンロードされても続きます。置き換えたブロックは、中身があっても何も落としません。想定と違うブロックと、ほかのプラグインの範囲が拒否するブロックはそのまま残し、競合として数えます。進み具合と取り消し用の行は `world_edit_read` で読みます。サーバーの変更記録には、原因としてプラグインと `actor` が残ります。サーバー停止時に実行中だった編集は後で完了しません。取り消し用の行を置く空きがなくなった編集は、そこで止まります。このプラグインの編集と取り消し用の行がそのワールドで 64 MiB に達していると `budget_exceeded`、行の形式の誤り、未知のブロック状態、ワールド外の高さには `bad_argument` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 261 | 1.11 | region, global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_edit(uint64_t ctx, uint64_t world, uint32_t flags, int32_t rate, int64_t actor_most, int64_t actor_least, const uint8_t* rows_ptr, size_t rows_len, int64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `flags` | `u32` | 各ブロックの `BLOCK_UPDATE_*` フラグ。`block_set` と同じです。ビット 31 を立てると取り消し用の行を残しません。 |
+| `rate` | `i32` | 1ティックに変更するブロックの最大数。1 から 65,536。1つのワールドの編集全体で 65,536 を分け合います。 |
+| `actor_most` | `i64` | 編集を行うプレイヤーの UUID の上位の半分、または 0。 |
+| `actor_least` | `i64` | 下位の半分、または 0。 |
+| `rows` | `bytes` | リトルエンディアンのブロック列。x・y・z `i32`、現在そこにあるはずの状態 `u32`（何でもよければ 0xFFFFFFFF）、設定する状態 `u32`、ブロックエンティティのデータ長 `i32`、そのデータの NBT コンパウンド。長さが負なら別の種類の行です。-1 はブロックの列で、東へ並ぶ数 `i32` が続きます。-2 はバイオームで、状態はそのレジストリ ID、上へ並ぶ 4×4×4 のセルの数 `i32` が続きます。-3 はエンティティの追加で、NBT の長さ `i32` とその NBT が続きます。-4 はエンティティと、それに乗っているプレイヤー以外のものすべての削除で、その UUID が `i64` 2つで続きます。 |
+
+結果: `i64`. 編集の番号。
+
+## world_edit_read
+
+このプラグインの編集がどこまで進んだかと、終了後は取り消し用の行を、最後に変更したブロックから順に返します。その行を `world_edit` に渡すと取り消せます。各行は編集後のブロックを想定するので、その後に変わったものは残ります。終わった編集は 12,000 ティック保存されます。ほかの編集と、キューに入れたティックでは `not_found` を返します。`world_copy` のコピーでは、コピーした内容を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 262 | 1.11 | region, global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_edit_read(uint64_t ctx, uint64_t world, int64_t edit, int64_t from, int32_t most, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `edit` | `i64` | 編集の番号。 |
+| `from` | `i64` | 読み飛ばす取り消し用の行の数。前のページの値、または 0。 |
+| `most` | `i32` | 読む取り消し用の行の最大数。0 から 65,536。1ページは最大 1 MiB で、それより大きい行は単独で返ります。 |
+
+結果: `bytes`. リトルエンディアン。状態 `i32`（0 は待機、1 は実行中、2 は完了、3 は停止）、0 が 4 バイト、続いて `i64` で、処理したブロック数、全ブロック数、変更数、競合数、失敗数、次に読み飛ばす行数、行の総数。その後に `world_edit` が受け取る形の取り消し用の行が続きます。
+
+## world_edit_end
+
+次のティックの開始時に、このプラグインの編集をその時点で止め、済んだ分を取り消す行は残します。終わった編集なら破棄します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 263 | 1.11 | region, global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_edit_end(uint64_t ctx, uint64_t world, int64_t edit);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `edit` | `i64` | 編集の番号。 |
+
+成功時は 0 を返します。
+
+## world_copy
+
+ワールドの任意の場所の範囲を、`world_edit` が受け取る行にコピーする処理をキューに入れます。次のティックに始まり、1ティックに最大 `rate` ブロックを読み、必要なチャンクを順に読み込みます。進み具合は `world_edit_read` で確認し、終了後は最初にコピーしたものから順に行を読めます。不要になったら `world_edit_end` で破棄します。処理中に読み終えた場所で変わったものは含まれません。別の場所に貼り付けるには、すべての行の位置に同じずれを足します。このプラグインの編集と合わせて 64 MiB を超えるコピーは、そこで止まります。268,435,456 ブロックを超えるか空きがなければ `budget_exceeded` を、角が逆の範囲やワールドの外の範囲には `bad_argument` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 264 | 1.11 | region, global, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_copy(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, uint32_t kinds, int32_t rate, int64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `box` | [`layout:BlockBox`](types.md#blockbox) | 範囲。両方の角を含みます。 |
+| `kinds` | `u32` | ブロックとブロックエンティティのデータに加えてコピーするもの。1 はバイオーム、2 はプレイヤー以外のエンティティ。 |
+| `rate` | `i32` | 1ティックに読む最大ブロック数。1～65,536。1つのワールドの編集とコピーは合わせて 65,536 を分け合います。 |
+
+結果: `i64`. コピーの番号。編集の番号と同じように使います。
+
+## particle_show
+
+バニラのすべての種類のパーティクルを、`/particle` で指定できるオプション付きで表示します。たとえば `minecraft:dust` の色や `minecraft:block` のブロックです。`player` を指定しない場合、位置は呼び出し元のリージョン内でなければなりません。バニラが読み取れない種類やオプション、送信できないアイテムでは `bad_argument`、プラグインが登録したパーティクルの種類では `unsupported` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 276 | 1.18 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_particle_show(uint64_t ctx, uint64_t world, const uint8_t* particle_ptr, size_t particle_len, const uint8_t* at_ptr, size_t at_len, const uint8_t* spread_ptr, size_t spread_len, int32_t count, float speed, uint32_t flags, uint64_t player);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `particle` | `bytes` | 名前のないバイナリ NBT の compound。`type` と、その種類のオプションを `/particle` と同じ形で入れます。 |
+| `at` | [`layout:Vec3`](types.md#vec3) | 中心位置。 |
+| `spread` | [`layout:Vec3`](types.md#vec3) | 各軸方向の広がり。 |
+| `count` | `i32` | パーティクルの数。0 の場合は、`spread` の方向へ `speed` の速さで動くパーティクルを 1 つ表示します。 |
+| `speed` | `f32` | パーティクルの速さ。 |
+| `flags` | [`enum:ParticleFlag`](types.md#particleflag) | `ParticleFlag` のビット、または 0。ほかのビットでは `bad_argument` を返します。 |
+| `player` | [`handle:player`](README.md#handles) | パーティクルを送る唯一のプレイヤー。このリージョンと `world` にいる必要があります。null の場合は 32 ブロック以内、`force` があれば 512 ブロック以内のすべてのプレイヤーに送ります。 ヌルハンドルを指定できます。 |
+
+成功時は 0 を返します。
+
+## chunk_loaded
+
+ロード済みワールドのチャンクがロードされていて、ブロックを読めるかどうかを返します。何もロードしません。チャンクは `terrain_request` で要求してください。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 279 | 1.20 | region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_chunk_loaded(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t chunk_z);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `chunk_x` | `i32` | チャンクの X。 |
+| `chunk_z` | `i32` | チャンクの Z。 |
+
+該当する場合は 1、そうでなければ 0 を返します。
+
+## chunk_load
+
+ブロックを読めるように、戻る前にチャンクを読み込みます。まだなければ生成します。Paper と同じくサーバーは読み込みを待ち、その時間はプラグインの予算に数えません。エンティティのティック中や、チャンクの読み込み中・アンロード中のイベントなど、サーバーが待てないときは 0 を返します。ティックがプラグインのファイルとチャンクをすでに 15 秒待ったときも同じで、`crash-hang-seconds` か `max-tick-time` が 25 秒に満たなければこれより短くなります。チャンクは後のティックで読み込まれていることがあります。チャンクは保持されず、数ティック後にアンロードされることがあります。待てるのは WebAssembly プラグインだけです。ネイティブプラグインは、ロードされていないチャンクには `unsupported` を受け取るので、`terrain_request` で要求してください。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 291 | 1.20 | server | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_chunk_load(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t chunk_z);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `chunk_x` | `i32` | チャンクの X。 |
+| `chunk_z` | `i32` | チャンクの Z。 |
+
+該当する場合は 1、そうでなければ 0 を返します。
+
+## world_uuid
+
+ワールド自身の UUID。再起動後も変わりません。Bukkit がワールドのフォルダーの `uid.dat` に残したもの、なければワールドのシードとディメンションから作ったものです。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 295 | 1.20 | region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_uuid(uint64_t ctx, uint64_t world, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+
+結果: [`layout:Uuid`](types.md#uuid). UUID。
+
+## world_sound
+
+聞こえる距離にいるすべてのプレイヤーに音を鳴らします。名前の書き方は `player_sound` と同じです。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 298 | 1.20 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_sound(uint64_t ctx, uint64_t world, const uint8_t* sound_ptr, size_t sound_len, uint32_t category, const uint8_t* at_ptr, size_t at_len, float volume, float pitch);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | このリージョンのワールド。 |
+| `sound` | `str` | 音の ID。 |
+| `category` | [`enum:SoundCategory`](types.md#soundcategory) | 鳴らすときのスライダー。 |
+| `at` | [`layout:Vec3`](types.md#vec3) | 位置。 |
+| `volume` | `f32` | 音量。通常は 1。1 より大きいと遠くまで届きます。 |
+| `pitch` | `f32` | 音の高さ。通常は 1。 |
+
+成功時は 0 を返します。
+
+## world_state
+
+ロード済みワールドの時刻、天候、難易度、設定を読み取ります。この呼び出しで `world_set_*` により設定した値も反映されます。この呼び出しで設定した時刻に月が追従するのは、適用された後です。すべてのワールドで共通のゲーム時間は `server_tick` で得られます。ロードされていないワールドは `stale_handle`、まだ開いている途中のワールドは `pending`、開けなかったワールドは `io_error`、ワールドのものではないハンドルは `bad_handle`、プラグインのロード中は `wrong_phase` になります。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 422 | 1.23 | region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_state(uint64_t ctx, uint64_t world, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ロード済みワールド。 |
+
+結果: [`layout:WorldState`](types.md#worldstate). ワールドの状態。
+
+## world_game_rule
+
+ロード済みワールドのゲームルールを読み取ります。ルールは全ワールドで共通ですが、`pvp` と `spawn_mobs` は `world_set_pvp` と `world_set_spawning` でこのワールドに設定した値を返します。サーバーにないルールや、実験的機能が無効なルールは `not_found`、ロードされていないワールドは `stale_handle`、まだ開いている途中のワールドは `pending`、開けなかったワールドは `io_error`、ワールドのものではないハンドルは `bad_handle`、プラグインのロード中は `wrong_phase` になります。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 423 | 1.23 | region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_world_game_rule(uint64_t ctx, uint64_t world, const uint8_t* rule_ptr, size_t rule_len, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ロード済みワールド。 |
+| `rule` | `str` | ルールの ID。例：`minecraft:keep_inventory`。`minecraft:` は省略できます。 |
+
+結果: `str`. `/gamerule` の表示と同じ `true`、`false`、または整数。

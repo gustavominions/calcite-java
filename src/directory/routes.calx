@@ -4,8 +4,8 @@
 /// The signed documents and blobs are public and cached: `GET /keys.json` and `GET /index.json`
 /// for a minute, `GET /blobs/<sha256>.calcite` for a year, since a blob never changes, but only
 /// by the client, since the service counts each blob it serves whole as a download. `HEAD` of a
-/// blob gives its length from the store's catalog without reading it, and isn't counted. Everything under
-/// `/api/v1/` is a JSON object, never a bare array, and is never cached. A refused request gets
+/// blob gives its length from the store's catalog, 404 when its file is gone, and isn't counted.
+/// Everything under `/api/v1/` is a JSON object, never a bare array, and is never cached. A refused request gets
 /// `{"error": CODE, "message": TEXT}`, with `TEXT` in the language its `Accept-Language` asks
 /// for, of the five Calcite speaks. Past the service's caps on calls to the sign-in provider
 /// and on requests with no account waiting for the store, a request is refused with `busy`
@@ -31,7 +31,8 @@
 ///   release is withdrawn and its bytes are kept.
 /// - `POST /api/v1/admin/takedown/<sha256>`: `{"reason"}`. The release is withdrawn as a revoke
 ///   withdraws it, or stays withdrawn when it was revoked, its bytes are removed, and the same
-///   bytes are never kept again (CAL-2284).
+///   bytes are never kept again (CAL-2284). While the storage of its public bytes is away, their
+///   removal is tried again until they're gone.
 /// - `PUT /api/v1/admin/featured`: `{"shelves": [SHELF, ...], "event": EVENT}`, `event` left out
 ///   or null for none, as `plugin.directory_featured` reads it, refused with `bad_shelves` (400)
 ///   and what's wrong. `GET /api/v1/featured` gives `{"shelves", "event"}` as set last.
@@ -81,7 +82,8 @@
 /// the video page `[directory]` names, `description` and `trailer` null when it has none, and
 /// `description` null in `GET /api/v1/listings` too. `downloads` counts the plugin ID's, of
 /// every release, and `trend` is how fast they're rising, as `trend_score` scores it. `IMAGE` is `{"url", "alt",
-/// "width", "height"}`, its address on the media host, and in `gallery` its `focus` too.
+/// "width", "height", "pixels"}`, its address on the media host, and in `gallery` its `focus` too.
+/// `pixels` is how wide it is in pixels of its own when it's pixel art, and null when it isn't.
 /// `DETAILS` is `REVIEW` with what an admin reviews it by: `{..., "size", "route", "ci", "entry",
 /// "notes", "publisher": ACCOUNT, "staged_at", "decided_by", "decided_at", "feedback", "official",
 /// "published_at", "revoked_at", "revoked_by", "revoked_reason", "taken_down", "release_notes",
@@ -93,7 +95,8 @@
 /// revoked it or took it down, `revoked_reason` their reason, `taken_down` whether it was taken
 /// down, `release_notes` and `tag` the release notes and Git tag its publisher sent with it, and
 /// the rest null until they apply. For admins, `publisher`, `decided_by` and `revoked_by` each add
-/// the `login` that account last signed in with, when the directory has one.
+/// whether that account is `verified`, and the `login` it last signed in with, when the directory
+/// has one.
 ///
 /// Images (CAL-1954) need the settings' `[media]`, and are refused with `media_off` (404)
 /// without it. Each is sent as its file's bytes, at most 2 MiB for an icon and 8 MiB for a
@@ -123,11 +126,12 @@
 /// - `POST /api/v1/admin/media/<sha256>`: `{"id", "decision": "approve" | "reject", "reason"}`,
 ///   the reason needed to reject.
 /// - `POST /api/v1/admin/media/<sha256>/takedown`: `{"reason"}`. The image leaves every
-///   listing, its files are removed, and it, and each file it was made from, can't be uploaded
-///   again.
+///   listing and the media host, its files are removed, and it, and each file it was made from,
+///   can't be uploaded again. While the storage of its public file is away, that file's removal is
+///   tried again until it's gone.
 ///
 /// `MEDIA` is `{"id", "sha256", "kind", "type": "png" | "jpg" | "webm", "width", "height", "size",
-/// "alt", "position", "focus", "state", "reason", "url"}`, `state` being `pending`, `approved`, `rejected` or
+/// "alt", "position", "focus", "pixels", "state", "reason", "url"}`, `state` being `pending`, `approved`, `rejected` or
 /// `taken_down`, `url` the image's public address once approved, its preview while pending, and
 /// null otherwise, and `uploader`, an `ACCOUNT`, added for admins. A reason is one line of at
 /// most `REASON_MAX` bytes.
@@ -135,19 +139,24 @@
 /// The creator pages keep the signed-in publisher's draft listings and profile in the directory
 /// (CAL-2248). They're theirs alone: nothing public shows them, and a listing still comes only
 /// from an uploaded bundle. A project write takes up to `PROJECT_BODY_MAX` bytes; a profile
-/// write takes up to `LONG_BODY_MAX`.
+/// write takes up to `BODY_MAX`.
 ///
-/// - `GET /api/v1/projects`: `{"projects": [PROJECT, ...]}`, at most 100, the newest first.
+/// - `GET /api/v1/projects`: `{"drafts": [PROJECT, ...]}`, at most 100, the newest first, each
+///   without its `description` and `translations`. They aren't named `projects`, as they were while
+///   they were whole: a page loaded before that takes a text that's missing for one that's empty,
+///   and would clear it.
+/// - `GET /api/v1/projects/<id>`: `{"project": PROJECT}`, or `not_found` (404).
 /// - `PUT /api/v1/projects/<id>`: the draft's fields, as the MCP tools' `create_project` takes
 ///   them with `kind`, or as `update_project` does with the `revision` it was read at, and
 ///   answers `{"project": PROJECT}`. It's refused with `bad_request` (400) when a field isn't one
-///   a listing takes, `project_exists` (409) when the ID has a draft or the publisher has 100,
-///   `revision_conflict` (409) when the draft changed since that revision, and `not_found` (404)
-///   when there's none to update. Any field but `kind` and `name` sent as null is cleared.
+///   a listing takes, and `field_refusal` says which and why, `project_exists` (409) when the ID
+///   has a draft or the publisher has 100, `revision_conflict` (409) when the draft changed since
+///   that revision, and `not_found` (404) when there's none to update. Any field but `kind` and
+///   `name` sent as null is cleared.
 /// - `DELETE /api/v1/projects/<id>`: `{"removed": true}`, or `not_found` (404). Its uploads stay.
 /// - `GET /api/v1/profile`, and `PUT` with the same: `{"profile": PROFILE}`, empty text before
 ///   one is set. A `PUT` is refused with `bad_request` (400) when a member isn't as `profile_in`
-///   takes it.
+///   takes it, and `field_refusal` says which and why.
 /// - `GET /api/v1/publishers/<provider>/<account>`, with no session: `{"publisher": ACCOUNT,
 ///   "login", "profile": PROFILE}`, the publisher's public page (CAL-1930), or `not_found` (404)
 ///   unless they own a plugin ID with a published release not revoked, so a profile is public
@@ -187,17 +196,20 @@ import plugin.directory_handover.{ForcedReason, Owner, forced_reason}
 import plugin.directory_review.{Decision, Review}
 import directory.webhooks.{EventKind}
 import plugin.directory_store.{ACTIVITY_DAYS, DayCounts, FOCUS_MAX, HandoverPage, Listed, MediaRow, ReviewDetails, Source, route_name, source_named}
-import plugin.directory_listing.{characters, link_problem, long_text, text_problem}
+import plugin.directory_listing.{FieldProblem, NOT_TEXT, characters, field_problem, link_problem, long_text, text_problem, unknown_field}
 import plugin.escape.{hidden}
 import plugin.manifest.{id_problem}
-import server.i18n.{Locale, directory_account_busy, directory_busy, directory_daily, directory_hourly, directory_service_busy, directory_storage, directory_too_large}
-import std.http.server.{Response}
+import server.i18n.{Locale, directory_account_busy, directory_bad_field, directory_bad_request, directory_busy, directory_daily, directory_hourly, directory_service_busy, directory_storage, directory_too_large}
+import std.http.{Header}
+import std.http.server.{Request, Response}
 import std.json
 import std.json.{Json}
 import std.url.{form_decode}
 
 /// How long, in seconds, a cache may keep keys.json and index.json.
 pub const DOCUMENT_MAX_AGE: i64 = 60
+/// How long a request the service is too busy for is asked to wait, in seconds.
+pub const BUSY_SECONDS: i64 = 10
 /// The most bytes the JSON body of a route other than an upload may have.
 pub const BODY_MAX: usize = 16384
 /// The most bytes a decision with feedback, or the featured shelves, may have.
@@ -227,7 +239,7 @@ pub enum Route {
     CountSave(String)
     // A publisher's page, by provider and account.
     Publisher(String, String)
-    /// `GET /api/v1/session`: who is signed in, and the form token.
+    /// `GET /api/v1/session`: who is signed in, their login or null, and the form token.
     Session
     CreatorKeys
     IssueCreatorKey
@@ -245,9 +257,10 @@ pub enum Route {
     Uploads
     /// `GET /api/v1/activity`, the signed-in publisher's (CAL-2310).
     Activity
-    /// `GET /api/v1/projects`, `PUT` and `DELETE /api/v1/projects/<id>`; `GET` and `PUT
+    /// `GET /api/v1/projects`; `GET`, `PUT` and `DELETE /api/v1/projects/<id>`; `GET` and `PUT
     /// /api/v1/profile` (CAL-2248).
     Projects
+    Project(String)
     SaveProject(String)
     RemoveProject(String)
     Profile
@@ -299,6 +312,16 @@ pub enum Route {
     PendingMedia
     DecideMedia(String)
     Takedown(String)
+    /// `GET /api/v1/admin/verified`, and `PUT` and `DELETE /api/v1/admin/verified/<provider>/<account>`:
+    /// the verified publishers, whose uploads skip review, and one verified or no longer.
+    Verified
+    Verify(String, String)
+    Unverify(String, String)
+    /// `GET` and `POST /api/v1/admin/mcp-keys`, `DELETE /api/v1/admin/mcp-keys/<id>`: the
+    /// signed-in admin's MCP keys.
+    AdminKeys
+    IssueAdminKey
+    RevokeAdminKey(String)
     /// A known address asked with another method: the methods it takes, for `Allow`.
     WrongMethod(str)
     /// Nothing is served there.
@@ -338,6 +361,10 @@ impl Route {
             Route.MediaFocus(_, _) => true,
             Route.DecideMedia(_) => true,
             Route.Takedown(_) => true,
+            Route.Verify(_, _) => true,
+            Route.Unverify(_, _) => true,
+            Route.IssueAdminKey => true,
+            Route.RevokeAdminKey(_) => true,
             _ => false,
         }
     }
@@ -379,6 +406,12 @@ impl Route {
             Route.PendingMedia => true,
             Route.DecideMedia(_) => true,
             Route.Takedown(_) => true,
+            Route.Verified => true,
+            Route.Verify(_, _) => true,
+            Route.Unverify(_, _) => true,
+            Route.AdminKeys => true,
+            Route.IssueAdminKey => true,
+            Route.RevokeAdminKey(_) => true,
             _ => false,
         }
     }
@@ -471,7 +504,14 @@ fn target(method: String, path: String, callback: String) -> (Route, str)? {
         return some((Route.CiUpload, "POST"))
     }
     if n == 2 and p0 == "projects" and id_problem(p1.copy()) == none {
-        return some((if method == "DELETE" { Route.RemoveProject(p1) } else { Route.SaveProject(p1) }, "PUT, DELETE"))
+        let found = if method == "PUT" {
+            Route.SaveProject(p1)
+        } else if method == "DELETE" {
+            Route.RemoveProject(p1)
+        } else {
+            Route.Project(p1)
+        }
+        return some((found, "GET, PUT, DELETE"))
     }
     if p0 == "ids" and n >= 3 and id_problem(p1.copy()) == none {
         if n == 4 and parts[2] == "media" and canonical_digest(parts[3].copy()) {
@@ -505,8 +545,20 @@ fn target(method: String, path: String, callback: String) -> (Route, str)? {
             "featured" => some((Route.SetFeatured, "PUT")),
             "webhooks" => some((if method == "POST" { Route.AddWebhook } else { Route.Webhooks }, "GET, POST")),
             "media" => some((Route.PendingMedia, "GET")),
+            "verified" => some((Route.Verified, "GET")),
+            "mcp-keys" => some((if method == "POST" { Route.IssueAdminKey } else { Route.AdminKeys }, "GET, POST")),
             _ => none,
         }
+    }
+    if n == 3 and p1 == "mcp-keys" and parts[2].len() == 43 {
+        return some((Route.RevokeAdminKey(parts[2].copy()), "DELETE"))
+    }
+    if n == 4 and p1 == "verified" {
+        let who = Owner { provider: parts[2].copy(), account: parts[3].copy() }
+        if who.problem() != none {
+            return none
+        }
+        return some((if method == "DELETE" { Route.Unverify(who.provider, who.account) } else { Route.Verify(who.provider, who.account) }, "PUT, DELETE"))
     }
     if p1 == "webhooks" and (n == 3 or n == 4) {
         let id = hook_id(parts[2].copy()) else return none
@@ -651,6 +703,25 @@ pub fn refusal(status: u16, code: str, message: own String) -> Response {
     return answer(status, Json.Object(body))
 }
 
+/// What's wrong with a body that isn't a JSON object of at most `max` bytes.
+pub fn body_problem(max: usize) -> FieldProblem {
+    return field_problem(String(), "it isn't a JSON object of at most {max} bytes")
+}
+
+/// A refused draft or profile: `{"error": "bad_request", "message", "field", "reason"}`. `field`
+/// is the one at fault by its name in the request, with a `.` before each part of one, as in
+/// `translations.nb.name`, and left out when it's the body as a whole. `reason` is in English.
+pub fn field_refusal(problem: FieldProblem, loc: Locale) -> Response {
+    var body = LinkedMap<String, Json>()
+    body.insert(String("error"), Json.Str(String("bad_request")))
+    body.insert(String("message"), Json.Str(if problem.at.is_empty() { directory_bad_request(loc) } else { directory_bad_field(loc, problem.at) }))
+    if not problem.at.is_empty() {
+        body.insert(String("field"), Json.Str(problem.at.copy()))
+    }
+    body.insert(String("reason"), Json.Str(problem.why.copy()))
+    return answer(400, Json.Object(body))
+}
+
 /// An upload the store refused: `{"error": "refused", "message", "reasons": [TEXT, ...]}`, the
 /// message being the reasons on one line. The store words them, with what came from the upload
 /// escaped.
@@ -680,10 +751,10 @@ pub fn over_limit(over: Over, loc: Locale) -> Response {
     return r.with_header(String("Retry-After"), "{wait}")
 }
 
-/// The answer past one of the service's caps on calls to the sign-in provider and on requests
-/// waiting for the store.
+/// The answer past one of the service's caps on calls to the sign-in provider, on requests
+/// waiting for the store and on long bodies.
 pub fn too_busy(loc: Locale) -> Response {
-    return refusal(503, "busy", directory_service_busy(loc)).with_header(String("Retry-After"), String("10"))
+    return refusal(503, "busy", directory_service_busy(loc, BUSY_SECONDS)).with_header(String("Retry-After"), "{BUSY_SECONDS}")
 }
 
 /// keys.json or index.json, as signed, for caches to keep `DOCUMENT_MAX_AGE` seconds.
@@ -691,16 +762,41 @@ pub fn document(bytes: own List<u8>) -> Response {
     return Response.new(200, String("application/json"), bytes).with_header(String("Cache-Control"), "public, max-age={DOCUMENT_MAX_AGE}").with_header(String("X-Content-Type-Options"), String("nosniff"))
 }
 
-/// A published blob, which never changes, for caches to keep a year.
-pub fn blob(bytes: own List<u8>, id: String, version: String) -> Response {
-    let response = Response.new(200, String("application/octet-stream"), bytes).with_header(String("Cache-Control"), String("private, max-age=31536000, immutable")).with_header(String("X-Content-Type-Options"), String("nosniff"))
+/// The headers of a published blob, which never changes, for its client to keep a year.
+pub fn blob_headers(id: String, version: String) -> List<Header> {
+    var headers = [
+        Header { name: "Content-Type", value: "application/octet-stream" },
+        Header { name: "Cache-Control", value: "private, max-age=31536000, immutable" },
+        Header { name: "X-Content-Type-Options", value: "nosniff" },
+    ].to_list()
     let filename = "{id}-{version}.calcite"
     for c in filename.to_bytes() {
         if not ((c >= b'a' and c <= b'z') or (c >= b'A' and c <= b'Z') or (c >= b'0' and c <= b'9') or c == b'.' or c == b'-' or c == b'_') {
-            return response
+            return headers
         }
     }
-    return response.with_header(String("Content-Disposition"), #"attachment; filename="#{filename}""#)
+    headers.push(Header { name: "Content-Disposition", value: #"attachment; filename="#{filename}""# })
+    return headers
+}
+
+/// A published blob from its bytes.
+pub fn blob(bytes: own List<u8>, id: String, version: String) -> Response {
+    return Response { status: 200, headers: blob_headers(id, version), body: bytes }
+}
+
+/// `req` without the headers that ask for a part of a file, or for it only if it changed. Each
+/// blob served counts as a download, so it's always served whole.
+pub fn asking_for_all(req: own Request) -> Request {
+    var all = req
+    var kept: List<Header> = []
+    for h in all.headers {
+        match h.name.to_lower_root() {
+            "range" | "if-range" | "if-none-match" | "if-modified-since" => {},
+            _ => kept.push(h.copy()),
+        }
+    }
+    all.headers = kept
+    return all
 }
 
 /// The answer to `HEAD` of a published blob of `size` bytes: its headers, without its bytes.
@@ -810,39 +906,45 @@ pub const PROFILE_BIO_MAX: usize = 300
 
 /// The profile a `PUT /api/v1/profile` body gives: each member text, a name and bio as a listing
 /// shows text, empty or an `https` link for the website and Discord invite, and empty or an X
-/// handle of 1 to 15 letters, digits and `_`. A member left out is empty.
-pub fn profile_in(doc: Json) -> Json? {
-    let Json.Object(given) = doc else return none
+/// handle of 1 to 15 letters, digits and `_`. A member left out is empty. It fails with the first
+/// member that isn't.
+pub fn profile_in(doc: Json) -> Json ! FieldProblem {
+    let Json.Object(given) = doc else fail body_problem(BODY_MAX)
     var out = LinkedMap<String, Json>()
     for key in ["name", "bio", "website", "discord", "x"] {
         out.insert(String(key), Json.Str(String()))
     }
     for (key, value) in given {
-        let text = value.as_str() else return none
-        let empty = text.is_empty()
-        let good = match key {
-            "name" => empty or (characters(text.copy()) <= PROFILE_NAME_MAX and text_problem(text.copy()) == none),
-            "bio" => empty or profile_bio(text.copy()),
-            "website" | "discord" => empty or (text.starts_with("https://") and link_problem(text.copy()) == none),
-            "x" => empty or handle(text.copy()),
-            _ => false,
+        if not out.contains(key.copy()) {
+            fail unknown_field(key)
         }
-        if not good {
-            return none
+        let text = value.as_str() else fail field_problem(key, String(NOT_TEXT))
+        if not text.is_empty() {
+            let problem = match key {
+                "name" => if characters(text.copy()) > PROFILE_NAME_MAX { some("it's over {PROFILE_NAME_MAX} characters") } else { text_problem(text.copy()) },
+                "bio" => profile_bio(text.copy()),
+                "website" | "discord" => link_problem(text.copy()),
+                _ => if handle(text.copy()) { none } else { some(String("it isn't an X handle without its @")) },
+            }
+            if let why = problem {
+                fail field_problem(key, why)
+            }
         }
         out.insert(key.copy(), Json.Str(text))
     }
-    return some(Json.Object(out))
+    return Json.Object(out)
 }
 
 /// A profile with nothing set, as `GET /api/v1/profile` gives it before one is.
 pub fn empty_profile() -> Json {
-    return profile_in(Json.Object(LinkedMap<String, Json>())) ?? Json.Null
+    let ok(profile) = profile_in(Json.Object(LinkedMap<String, Json>())) else return Json.Null
+    return profile
 }
 
-fn profile_bio(text: String) -> bool {
-    if let ok(_) = long_text(text, PROFILE_BIO_MAX) { return true }
-    return false
+// Why `text` can't be a bio, or none.
+fn profile_bio(text: String) -> String? {
+    if let err(why) = long_text(text, PROFILE_BIO_MAX) { return some(why) }
+    return none
 }
 
 // Whether `text` is an X handle: at most 15 letters, digits and `_`.
@@ -1072,15 +1174,17 @@ pub fn details_json(d: ReviewDetails) -> Json {
     return Json.Object(out)
 }
 
-/// `DETAILS` with `login` added to its `key` account, when there's one.
-pub fn named(details: own Json, key: own String, login: own String?) -> Json {
+/// `DETAILS` with `verified`, and `login` when there's one, added to its `key` account.
+pub fn named(details: own Json, key: own String, login: own String?, verified: bool) -> Json {
     let Json.Object(m) = details else return details
     var out = m.copy()
-    let l = login else return Json.Object(out)
     let found = m.find(key.copy()) else return Json.Object(out)
     let Json.Object(who) = found else return Json.Object(out)
     var by = who.copy()
-    by.insert(String("login"), Json.Str(l))
+    by.insert(String("verified"), Json.Bool(verified))
+    if let l = login {
+        by.insert(String("login"), Json.Str(l))
+    }
     out.insert(key, Json.Object(by))
     return Json.Object(out)
 }
@@ -1108,6 +1212,7 @@ pub fn listed_json(l: Listed, media_url: String?, described: bool) -> Json {
             shown.insert(String("alt"), Json.Str(r.alt.copy()))
             shown.insert(String("width"), Json.Int(r.width))
             shown.insert(String("height"), Json.Int(r.height))
+            shown.insert(String("pixels"), if let n = r.pixels { Json.Int(n) } else { Json.Null })
             if r.kind == MediaKind.Icon {
                 icon = Json.Object(shown)
             } else if r.kind == MediaKind.Trailer {
@@ -1173,6 +1278,7 @@ pub fn media_json(r: MediaRow, media_url: String, admin: bool) -> Json {
     m.insert(String("alt"), Json.Str(r.alt.copy()))
     m.insert(String("position"), Json.Int(r.position))
     m.insert(String("focus"), Json.Int(r.focus))
+    m.insert(String("pixels"), if let n = r.pixels { Json.Int(n) } else { Json.Null })
     m.insert(String("state"), Json.Str(r.state.copy()))
     m.insert(String("reason"), if let why = r.reason { Json.Str(why.copy()) } else { Json.Null })
     m.insert(String("url"), url)

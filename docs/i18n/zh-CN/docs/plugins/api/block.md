@@ -15,7 +15,7 @@ description: calcite_v1 方块组中的函数。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 58 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 58 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t* out);
@@ -30,11 +30,11 @@ int32_t calcite_v1_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_pt
 
 ## block_set
 
-像原版的 `setBlock` 一样，用 `flags` 设置指定位置的方块状态。写入在发起调用的步骤结束时生效，且调用必须成功；若返回错误、异常终止或超时，不会设置任何方块。同一步骤按调用顺序写入，因此调用本身及该步骤中后续处理程序都读不到改动。其他世界或调用区域外的位置返回 `out_of_region`；超出世界高度、无效状态或未知标志返回 `bad_argument`；区块未完全加载返回 `not_found`；一次调用（含其服务）超过 32,768 个方块返回 `budget_exceeded`；在 `mob_ai`、`combat`、`block_rules` 或权限提供程序调用中返回 `wrong_phase`。
+像原版的 `setBlock` 一样，用 `flags` 设置指定位置的方块状态。写入在发起调用的步骤结束时生效，且调用必须成功；若返回错误、异常终止或超时，不会设置任何方块。同一步骤按调用顺序写入，因此调用本身及该步骤中后续处理程序都读不到改动。其他世界或调用区域外的位置返回 `out_of_region`；超出世界高度、无效状态或未知标志返回 `bad_argument`；区块未完全加载返回 `not_found`；一次调用（含其服务）超过 32,768 个方块返回 `budget_exceeded`；在 `mob_ai`、`combat`、`block_rules` 或权限提供程序调用中返回 `wrong_phase`。如果其他插件的区域框（`world_guards_set`）拒绝该更改，方块保持原样。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 59 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 59 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_block_set(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t state, uint32_t flags);
@@ -55,7 +55,7 @@ int32_t calcite_v1_block_set(uint64_t ctx, uint64_t world, const uint8_t* pos_pt
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 60 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 60 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_blocks_read(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, uint8_t* out_ptr, size_t out_cap);
@@ -74,7 +74,7 @@ int32_t calcite_v1_blocks_read(uint64_t ctx, uint64_t world, const uint8_t* box_
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 61 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 61 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_blocks_write(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, const uint8_t* states_ptr, size_t states_len, uint32_t flags);
@@ -95,7 +95,7 @@ int32_t calcite_v1_blocks_write(uint64_t ctx, uint64_t world, const uint8_t* box
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 62 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 62 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_block_entity_nbt_read(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint8_t* out_ptr, size_t out_cap);
@@ -110,11 +110,11 @@ int32_t calcite_v1_block_entity_nbt_read(uint64_t ctx, uint64_t world, const uin
 
 ## block_entity_nbt_merge
 
-像 `/data merge block` 一样将 NBT 合并到方块实体，并同步到客户端。
+像 `/data merge block` 一样将 NBT 合并到方块实体，并同步到客户端。没有 `console` 时，对命令方块、讲台、告示牌、悬挂式告示牌、刷怪笼和试炼刷怪笼返回 `denied`，因为原版只允许管理员设置它们的数据。超过 1 MiB 时返回 `budget_exceeded`。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 63 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 63 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_block_entity_nbt_merge(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* nbt_ptr, size_t nbt_len);
@@ -134,7 +134,7 @@ int32_t calcite_v1_block_entity_nbt_merge(uint64_t ctx, uint64_t world, const ui
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 64 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 64 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_chunk_section_read(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t section_y, int32_t chunk_z, uint8_t* out_ptr, size_t out_cap);
@@ -155,7 +155,7 @@ int32_t calcite_v1_chunk_section_read(uint64_t ctx, uint64_t world, int32_t chun
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 65 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 65 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_chunk_section_write(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t section_y, int32_t chunk_z, const uint8_t* section_ptr, size_t section_len, uint32_t flags);
@@ -178,7 +178,7 @@ int32_t calcite_v1_chunk_section_write(uint64_t ctx, uint64_t world, int32_t chu
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 66 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 66 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_chunk_at(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t chunk_z, uint64_t* out);
@@ -198,7 +198,7 @@ int32_t calcite_v1_chunk_at(uint64_t ctx, uint64_t world, int32_t chunk_x, int32
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 67 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 67 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_chunk_nbt_read(uint64_t ctx, uint64_t chunk, uint64_t* out);
@@ -216,7 +216,7 @@ int32_t calcite_v1_chunk_nbt_read(uint64_t ctx, uint64_t chunk, uint64_t* out);
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 165 | 1.0 | region | `world_write` | `core` | 不绑定协议版本 |
+| 165 | 1.0 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_container_set_loot_table(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* table_ptr, size_t table_len, int64_t seed);
@@ -228,5 +228,128 @@ int32_t calcite_v1_container_set_loot_table(uint64_t ctx, uint64_t world, const 
 | `pos` | [`layout:BlockPos`](types.md#blockpos) | 可生成战利品的容器方块的位置。 |
 | `table` | `str` | 战利品表的资源 ID。省略命名空间时使用 `minecraft`。 |
 | `seed` | `i64` | 种子。设为零时使用常规随机源。 |
+
+成功时返回 0。
+
+## try_break_as_player
+
+将一个方块加入队列，留待之后的游戏刻处理。请先订阅 `player_mined` 和 `player_break_result`。玩家在生存模式下最近一次成功的直接挖掘可授权最多 200 个游戏刻内的请求。服务器会在挖掘前重新检查在线玩家、世界、区域、触及距离、方块和工具。被拒绝的请求不会挖掘方块。拥有 `mine_from_origin` 时，也可以选择正常触及范围外与最初采掘位置的三维距离不超过 16 格，或不超过管理员为该插件设置的距离的目标。后续采掘不会移动中心或延长期限。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 205 | 1.2 | region, server, live | `mine_as_player` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_try_break_as_player(uint64_t ctx, uint64_t player, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t expected, int64_t origin, int64_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | 挖掘原方块的玩家。 |
+| `world` | [`handle:world`](README.md#handles) | 该玩家所在的世界。 |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | 本区域中的目标位置。 |
+| `expected` | `u32` | 预期目标位置上的确切运行时方块状态。 |
+| `origin` | `i64` | 来自直接挖掘的 `player_mined` 事件的原始操作编号。 |
+
+结果： `i64`. 插件内的请求编号。只有 `player_break_result` 能确认方块是否已被挖掘。
+
+## terrain_block_get
+
+读取已发布世界中完整区块的一个方块，即使目标不在调用者的区域内。区块尚不完整时返回 `pending`。不会加载地形。X 和 Z 必须在世界边界内，Y 必须在建造高度范围内。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 224 | 1.5 | region, global, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_terrain_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 目标世界。 |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | 方块位置。 |
+
+结果： `u32`. 方块状态的运行时 ID。
+
+## blocks_transform
+
+先镜像一个方块状态区域，再旋转它。位置和状态遵循原版的结构放置规则。插件的方块按其定义旋转，否则保持不变。不读取或写入任何方块。缓冲区不含方块实体数据或实体。没有区域的有效注册表时返回 `wrong_phase`；区域、缓冲区长度、状态 ID、镜像或旋转无效时返回 `bad_argument`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 239 | 1.6 | region, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_blocks_transform(uint64_t ctx, const uint8_t* box_ptr, size_t box_len, const uint8_t* states_ptr, size_t states_len, uint32_t mirror, uint32_t rotation, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `box` | [`layout:BlockBox`](types.md#blockbox) | 只使用各边长度，包含两端，最多 4,096 个方块。 |
+| `states` | `bytes` | `blocks_read` 返回的字节，按 Y、Z、X 的顺序排列，每个方块用一个小端序 `u32` 表示。 |
+| `mirror` | [`enum:BlockMirror`](types.md#blockmirror) | 首先应用的镜像。 |
+| `rotation` | [`enum:BlockRotation`](types.md#blockrotation) | 镜像后应用的旋转。 |
+
+结果： `bytes`. 与 `blocks_write` 格式相同，从变换后各坐标最小的角开始。旋转 90° 时交换 X 和 Z 轴的长度。Y 轴长度不变。
+
+## break_blocks_as_player
+
+玩家在生存模式下直接挖掘成功后，按顺序将 1 至 1024 个不同的方块加入队列。请订阅 `player_mined`。服务器在入队前验证整个列表，执行时再逐个检查。父方块挖掘失败会阻止所有后代方块的挖掘。请查询 `break_batch_result`，无需等待 `player_break_result`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 244 | 1.6 | region, server, live | `mine_as_player` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_break_blocks_as_player(uint64_t ctx, uint64_t player, uint64_t world, int64_t origin, const uint8_t* targets_ptr, size_t targets_len, int32_t reserve, int64_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | 挖掘原方块的玩家。 |
+| `world` | [`handle:world`](README.md#handles) | 该玩家所在的世界。 |
+| `origin` | `i64` | 来自直接挖掘的 `player_mined` 事件的原始操作编号。 |
+| `targets` | `bytes` | 连续排列的 20 字节小端记录，依次包含 `x:i32`、`y:i32`、`z:i32`、`expected:u32`（精确的运行时状态）和 `parent:u32`。独立的目标填零，否则填写先前与目标共面、共边或共顶点的方块序号，从 1 开始。 |
+| `reserve` | `i32` | 工具须保留的最低耐久度。零表示正常损耗。负值无效。 |
+
+结果： `i64`. 当前插件实例的票据。入队成功不代表挖掘成功。
+
+## break_batch_result
+
+从下一刻起，按顺序读取最多 64 条已确定的结果。每次按实际返回的条数前进，直到达到总数 `count`。票据在全部处理完毕后保留 200 刻。未知、已过期、属于其他实例或重载前的票据会返回 `not_found`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 245 | 1.6 | region, global, server, live | `mine_as_player` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_break_batch_result(uint64_t ctx, int64_t ticket, int32_t offset, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `ticket` | `i64` | `break_blocks_as_player` 返回的票据。 |
+| `offset` | `i32` | 起始索引从零开始。负值或超过 `count` 的值返回 `bad_argument`。若有效索引大于或等于已确定的结果数，则返回空页。 |
+
+结果： `bytes`. 未命名的 NBT 复合标签，包含 `origin:Long`、`count:Int`、`offset:Int` 和 `results:List<Compound>`。每条结果包含 `pos:IntArray`、`op:Long` 和 `reason:String`。除 `player_break_result` 的原因外，还包括父方块挖掘失败时的 `blocked` 和保留最低耐久度时的 `tool_reserve`。
+
+## block_decay_leaves
+
+为距离为 7 的非持久树叶安排一次自然刻。检查、预算和顺序与 block_set 相同。成功仅表示请求入队。执行时跳过状态已变的位置、其他方块、有支撑或持久的树叶以及受保护的位置。遵循正常的刻和掉落规则。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 277 | 1.19 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_block_decay_leaves(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t state);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | 本区域内的位置。 |
+| `state` | `u32` | 运行时方块状态 ID。 |
 
 成功时返回 0。

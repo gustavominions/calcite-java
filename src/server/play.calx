@@ -4,6 +4,7 @@
 /// needs, how chat is shown, and players' names as vanilla shows them.
 module server.play
 
+import gpu.service.{CardSettings, CardSetup, Standing}
 import pack.data.{Data}
 import pack.repository.{Setup}
 import random.xoroshiro.{mix_stafford13}
@@ -55,6 +56,8 @@ import world.random_sequences.{RandomSequences}
 import world.random_ticks.{BlockRandom, RandomTicks}
 import world.command_storage.{CommandStorage}
 import world.maps.{Maps}
+import world.light.{LightStates}
+import world.guards.{GuardSet}
 import world.raids.{RaidSeeds, Raids}
 import world.scheduled.{ScheduledEvents}
 import world.scoreboard.{Scoreboard, Team, color_name}
@@ -75,6 +78,16 @@ import worldgen.secret.{Keyed, SEQUENCES, WorldSecret}
 import worldgen.structure_world.{DEBUG_GEN_DEPTH, DEBUG_GEN_MIN_Y, DEBUG_GEN_SEA_LEVEL, FLAT_GEN_DEPTH, FLAT_GEN_MIN_Y}
 import worldgen.providers.{FloatProvider, IntProvider}
 import worldgen.temperature.{Temperatures}
+
+/// `gen`, with the graphics card's part in it where `settings` says one's used (D2619).
+pub fn with_card(gen: own GenSetup?, settings: PlaySettings) -> GenSetup? {
+    var given = gen ?? { return none }
+    given.card = match settings.gpu_worldgen {
+        some(card) => some(CardSetup { settings: card.copy(), standing: Shared(Standing.new(card.verdict.copy())) }),
+        none => none,
+    }
+    return some(given)
+}
 
 /// What every player is told of the world as they join, from server.properties and the
 /// registries.
@@ -98,15 +111,28 @@ pub struct PlaySettings {
     /// `player-chunk-loads` from calcite.properties: the most chunks players' tickets load at
     /// once, 4 as vanilla's (D234, D1094).
     pub player_chunk_loads: i32 = 256
+    /// `tnt-max-tick-time` from calcite.properties: how many milliseconds into a tick primed TNT
+    /// still has its turns, 0 for no limit (D2611).
+    pub tnt_max_tick_time: i32 = 0
     /// `chunk-workers` from calcite.properties: the threads chunks are generated on, 0 for one
     /// fewer than the processors (D251).
     pub chunk_workers: i32 = 0
+    /// `leave-cpu-for-ticks` from calcite.properties: whether the generators wait for the tick thread
+    /// near a container's processor limit (D2656).
+    pub leave_cpu_for_ticks: bool = true
+    /// `gpu-worldgen` and `gpu-worldgen-device` from calcite.properties, or none where no graphics
+    /// card's used (D2619).
+    pub gpu_worldgen: CardSettings? = none
     /// `rig-gate` from calcite.properties: whether each tick waits for the players' clients to say
     /// they've read the time packets they were sent (CAL-539).
     pub rig_gate: bool = false
     /// `rig-unpaced` from calcite.properties: whether, with `rig-gate`, each tick's end is told the
     /// players and the next tick starts as soon as the gate opens (CAL-1229).
     pub rig_unpaced: bool = false
+    /// The most a tick waits as it starts for the entity chunks asked for before it, in nanoseconds
+    /// (CAL-760). A server that isn't the rig's sets it to `TICK_READS_WAIT_NANOS`; a test, which runs
+    /// its ticks back to back with no time between them for a read to end in, keeps this (CAL-1902).
+    pub entities_wait_ns: u64 = 2000000000
     /// The `hide-ores` settings from calcite.properties, which each dimension's level is made
     /// with (D2490).
     pub anti_xray: AntiXraySettings = AntiXraySettings()
@@ -200,7 +226,8 @@ pub struct Dimension {
     /// Its generator's ground as its noise settings' `material_rule` says: `stone` the block the
     /// rule ends on (stone, netherrack, end stone), and `deep_stone` the one a height gradient
     /// puts below, from `deep_below` down, one above where the gradient is sure of it, as
-    /// deepslate in the Overworld; none where they can't be read, and anti-xray's own then (D2490).
+    /// deepslate in the Overworld; a flat one's by its layers, `FlatSettings.stones` (D2609); none
+    /// where they can't be read, and anti-xray's own then (D2490).
     pub stone: String? = none
     pub deep_stone: String? = none
     pub deep_below: i32 = 0
@@ -258,6 +285,8 @@ pub struct Dimension {
     pub debug: bool = false
     /// Its raids, as its saved data has them, or fresh, `computeIfAbsent` (CAL-170).
     pub raids: Raids = Raids()
+    /// What plugins guarded in it when it was saved, until they're given it.
+    pub guards: List<(String, GuardSet)> = []
     /// The name of the block tag of what fire burns on forever there, its type's `infiniburn`,
     /// which fire's tick reads (D339).
     pub infiniburn: String = String()
@@ -443,6 +472,7 @@ pub struct WorldState {
     pub game_rules: GameRuleMap = GameRuleMap()
     pub stopwatches: Stopwatches = Stopwatches()
     pub raids: List<Raids> = List<Raids>()
+    pub guards: List<List<(String, GuardSet)>> = []
     /// The seeds of the raids it makes, from the first level's random's seed (CAL-167).
     pub raid_seeds: RaidSeeds = RaidSeeds()
 }
@@ -637,6 +667,7 @@ impl World {
         if let r = custom {
             if r.value.custom_count(REGISTRY_BLOCK) > 0 {
                 format.states = r.value.states_codec(format.states)
+                format.fluids = r.value.fluid_names(format.fluids)
                 table = r.value.states_table(table, format.states)
                 extra = some(r.copy())
             }
@@ -647,7 +678,10 @@ impl World {
             fail String("there's no decoration of the chat type minecraft:chat")
         }
         let compression = Compression.from_name(props.region_file_compression) ?? Compression.Deflate
-        var world = World.new(FlatWorld.new(blocks, table.copy()), settings, chat_types, chat)
+        // What light needs of the block states, made once for every dimension and for whoever reads,
+        // makes and lights their chunks (CAL-1820).
+        let light = LightStates.with_table(some(table.copy()))
+        var world = World.new(FlatWorld.new_lit(blocks, table, light), settings, chat_types, chat)
         world.custom_blocks = extra
         if let r = custom {
             if r.value.custom_count(REGISTRY_ENTITY_TYPE) > 0 {
@@ -677,19 +711,15 @@ impl World {
             // debug world's is `minecraft:debug`, which 2832's fix doesn't take for `noise`
             // (CAL-1075).
             let fixer_generator = match generator { StemGen.Flat(_) => String("minecraft:flat"), StemGen.Debug => String("minecraft:debug"), _ => String("minecraft:noise") }
-            let context = ChunkContext { format: format.copy(), table: table.copy(), min_section: min_y >> 4, sections: height >> 4, sky_light: sky_light, compression: compression, dimension: some(name.copy()), generator: some(fixer_generator), biome_seed: obfuscate_seed(seed) }
-            var ground = FlatWorld.empty(table.copy(), min_y, height >> 4, blocks.biome)
-            if name == "minecraft:overworld" {
-                if let f = flat.take() {
-                    ground = f.ground
-                }
-            }
+            let context = ChunkContext { format: format.copy(), table: table.copy(), min_section: min_y >> 4, sections: height >> 4, sky_light: sky_light, compression: compression, dimension: some(name.copy()), generator: some(fixer_generator), biome_seed: obfuscate_seed(seed), light: some(light.copy()) }
+            let first = if name == "minecraft:overworld" { flat.take() } else { none }
+            let ground = if let f = first { f.ground } else { FlatWorld.empty_lit(table, min_y, height >> 4, blocks.biome, light) }
             let weathered = sky_light and not t.ceiling and name != "minecraft:the_end"
             let environment = try environment_of(registries.value, type_id, weathered)
             var dim = Dimension { id: id, type_id: type_id, context: some(context), ground: ground, min_y: min_y, height: height, logical_height: t.logical_height, ceiling: t.ceiling, scale: t.scale, weathered: weathered, environment: environment, fixed_time: t.fixed_time, sky_light: sky_light, default_clock: t.default_clock, dragon_fight: t.dragon_fight }
             try spawning_of_type(registries.value, type_id, mut dim)
             match generator {
-                StemGen.Flat(written) => try flat_dimension(registries, table, blocks.biome, world.settings.difficulty, seed, name, written, mut dim),
+                StemGen.Flat(written) => try flat_dimension(registries, table, light, blocks.biome, world.settings.difficulty, seed, name, written, mut dim),
                 StemGen.Debug => try debug_dimension(registries, table, seed, name, mut dim),
                 StemGen.Noise(noise, source, inline) => {
                     var gen = try gen_setup(registries.value, table.copy(), noise.copy(), seed)
@@ -1011,6 +1041,15 @@ impl World {
         return false
     }
 
+    /// The names of the dimensions the world has, `levelKeys`.
+    pub fn dimension_names(self) -> List<Identifier> {
+        var out = List<Identifier>()
+        for d in self.dims {
+            if not d.inactive { out.push(d.id.copy()) }
+        }
+        return out
+    }
+
     /// The dimension `id` names, by its place in `dims`, if the world has it.
     pub fn dimension_of(self, id: Identifier) -> usize? {
         for i in 0..self.dims.len() {
@@ -1103,6 +1142,8 @@ impl DynamicDimensions {
         context.sections = t.height >> 4
         context.sky_light = t.sky
         context.biome_seed = obfuscate_seed(seed)
+        let light = base.light.copy() ?? LightStates.with_table(some(base.table.copy()))
+        context.light = some(light.copy())
         var gen = try gen_setup(registries.value, base.table.copy(), settings.copy(), seed)
         gen.source = some(source)
         gen.data = data.copy()
@@ -1117,7 +1158,7 @@ impl DynamicDimensions {
         let (min, depth) = noise_shape(data, settings, none, t.min_y, t.height)
         let weathered = t.sky and not t.ceiling
         let environment = try environment_of(registries.value, type_id, weathered)
-        let ground = FlatWorld.empty(base.table.copy(), t.min_y, t.height >> 4, (try flat_blocks(registries.value)).biome)
+        let ground = FlatWorld.empty_lit(base.table, t.min_y, t.height >> 4, (try flat_blocks(registries.value)).biome, light)
         var dim = Dimension { id: id.copy(), type_id: type_id, context: some(context), gen: some(gen), ground: ground,
             sea_level: noise_sea_level(data, settings, none), flat: false, gen_min_y: min, gen_depth: depth,
             min_y: t.min_y, height: t.height, logical_height: t.logical_height, ceiling: t.ceiling, scale: t.scale,
@@ -1145,6 +1186,31 @@ impl World {
             }
         }
         return false
+    }
+
+    /// A new dimension named `id` whose chunks are generated as those of the one `like` names are,
+    /// with nothing else of it. A flat one's are made as its generator makes them.
+    pub fn twin(self, id: Identifier, like: String) -> Dimension ! String {
+        let ok(named) = Identifier.parse(like.copy()) else fail "{like} isn't a world's name"
+        let d = self.dimension_of(named) else fail "the world {like} isn't loaded"
+        let registries = self.registries else fail String("world registries are unavailable")
+        let made = self.dims[d].gen.copy() ?? self.dims[d].place_gen.copy() else fail "the world {like} has no generator"
+        let read = self.dims[d].context.copy() else fail "the world {like} has no chunk format"
+        var gen = made
+        gen.dimension = id.to_string()
+        var context = read
+        context.dimension = some(id.to_string())
+        let light = context.light.copy() ?? LightStates.with_table(some(context.table.copy()))
+        context.light = some(light.copy())
+        let from = self.dims[d].copy()
+        let ground = FlatWorld.empty_lit(context.table, from.min_y, from.height >> 4, (try flat_blocks(registries.value)).biome, light)
+        return Dimension { id: id.copy(), type_id: from.type_id, context: some(context), gen: some(gen), ground: ground,
+            sea_level: from.sea_level, flat: from.flat, gen_min_y: from.gen_min_y, gen_depth: from.gen_depth, stone: from.stone.copy(),
+            deep_stone: from.deep_stone.copy(), deep_below: from.deep_below, min_y: from.min_y, height: from.height,
+            logical_height: from.logical_height, ceiling: from.ceiling, scale: from.scale, weathered: from.weathered,
+            environment: from.environment.copy(), fixed_time: from.fixed_time, sky_light: from.sky_light, default_clock: from.default_clock,
+            type_attributes: from.type_attributes.copy(), light_test: from.light_test.copy(), block_light_limit: from.block_light_limit,
+            ambient_light: from.ambient_light, debug: from.debug, infiniburn: from.infiniburn.copy() }
     }
 
     /// How `minecraft:chat` is shown.
@@ -1193,7 +1259,7 @@ impl World {
 // (CAL-500); or the debug world's, `DebugLevelSource` (CAL-499).
 enum StemGen {
     Noise(String, Json, Json?)
-    Flat(Json)
+    Flat(Tag)
     Debug
 }
 
@@ -1203,10 +1269,10 @@ enum StemGen {
 // Overworld's chunks are all the same, its ground of its layers, unless the world's settings
 // make them vary (`World.generate_flat`); the others', which keep no ground of their own, are
 // generated. Settings that don't read are the codec's error, which stops the server.
-fn flat_dimension(registries: Shared<Registries>, table: BlockStates, plains: u32, difficulty: Difficulty, seed: i64, name: String, written: Json, dim: mut Dimension) ! String {
+fn flat_dimension(registries: Shared<Registries>, table: BlockStates, light: LightStates, plains: u32, difficulty: Difficulty, seed: i64, name: String, written: Tag, dim: mut Dimension) ! String {
     let block = try block_registry(registries.value)
     let biome_registry = registries.value.find(String("worldgen/biome")) else fail String("there's no biome registry")
-    let read = FlatSettings.read(written, registries.value.builtin[block], registries.value.synced[biome_registry])
+    let read = FlatSettings.read_saved(written, registries.value)
     let settings = read.settings else fail "{name}'s flat generator doesn't read: {read.errors[0]}"
     if not read.errors.is_empty() {
         fail "{name}'s flat generator doesn't read: {read.errors[0]}"
@@ -1225,9 +1291,13 @@ fn flat_dimension(registries: Shared<Registries>, table: BlockStates, plains: u3
     dim.sea_level = FLAT_SEA_LEVEL
     dim.gen_min_y = FLAT_GEN_MIN_Y
     dim.gen_depth = FLAT_GEN_DEPTH
+    let (stone, deep, below) = settings.stones(registries.value.builtin[block], table, dim.min_y, dim.height)
+    dim.stone = stone
+    dim.deep_stone = deep
+    dim.deep_below = below
     dim.flat = true
     if name == "minecraft:overworld" {
-        dim.ground = FlatWorld.layered(flat_gen.adjusted(table), u32.wrap(biome), table.copy(), dim.min_y, dim.height >> 4)
+        dim.ground = FlatWorld.layered_lit(flat_gen.adjusted(table), u32.wrap(biome), table, dim.min_y, dim.height >> 4, light)
         if let chunk = dim.ground.blocks() {
             let at = spawn_in(CollisionStates.with_table(some(table.copy())), chunk, 0, 0) ?? BlockPos { x: 8, y: spawn_height(i32.wrap(flat_gen.layers.len()), dim.min_y, dim.height), z: 8 }
             dim.flat_spawn = some(at)
@@ -1338,7 +1408,7 @@ fn stem_of(stems: JavaHashMap<String, Tag>, name: String, known: List<String>) -
     }
     if kind == "minecraft:flat" {
         // Its settings as they're written, which the codec reads (CAL-500).
-        return (type_id, StemGen.Flat(field(generator, "settings").to_json()))
+        return (type_id, StemGen.Flat(field(generator, "settings")))
     }
     if kind == "minecraft:debug" {
         return (type_id, StemGen.Debug)
@@ -2095,6 +2165,17 @@ pub fn entity_tag_kinds(registries: Registries, tag: str) -> List<u32>? {
     return some(kinds)
 }
 
+/// The names of the entity types in the registries' entity type tag `tag`, as `minecraft:villager`
+/// (CAL-2684).
+pub fn entity_tag_names(registries: Registries, tag: str) -> List<String> {
+    var names = List<String>()
+    let at = registries.find_builtin(String("entity_type")) else return names
+    for id in registries.builtin[at].tag_values(String(tag)) {
+        names.push(registries.builtin[at].entries[usize.wrap(id)].to_string())
+    }
+    return names
+}
+
 /// The types of point of interest in the registries' point of interest type tag `tag`, as bits by
 /// their IDs, the type `k`'s `1 << k`, or none where there's no such tag (CAL-1338).
 pub fn poi_tag_bits(registries: Registries, tag: str) -> u32? {
@@ -2693,7 +2774,8 @@ fn block_registry(registries: Registries) -> usize ! String {
 fn tag_values(registry: Registry, name: String) -> List<i32> {
     for tag in registry.tags {
         if tag.name.namespace == "minecraft" and tag.name.path == name {
-            return tag.values.copy()
+            // Not plugins' entries, which come after the registry's own.
+            return tag.values.filter(|v| usize.wrap(v) < registry.entries.len())
         }
     }
     return []

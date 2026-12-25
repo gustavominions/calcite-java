@@ -38,10 +38,10 @@ import world.clocks.{Clocks}
 import world.environment.{Environment}
 import world.fireball.{Fireball, LARGE_FIREBALL}
 import world.flat.{FlatBlocks, FlatChunk, FlatWorld}
-import world.lent_world.{LentWorld}
+import world.lent_world.{LentBoard, LentWorld}
 import world.loot.{LentEnvironment, Loot, LootEntity, LootLoan, LootParams, condition_holds, enchanted_amount, modify_stack, roll_given}
 import world.pos.{ChunkPos}
-import world.scoreboard.{Scoreboard}
+import world.scoreboard.{Objective, Scoreboard}
 import world.thrown.{ThrownHit, ThrownItem}
 import worldgen.facts.{Facts}
 import worldgen.generator.{GenSetup}
@@ -60,10 +60,10 @@ fn check_msg(cond: bool, what: String) {
     }
 }
 
-fn holds(f: Facts, level: Level, loot: Loot, params: LootParams, text: str) -> bool {
+fn holds(f: Facts, level: Level, loot: Loot, params: LootParams, text: String) -> bool {
     var random = TapedRandom.new(0)
     var missing = List<String>()
-    let got = condition_holds(loot, f, level, mut random, parse(String(text))!, params, mut missing)
+    let got = condition_holds(loot, f, level, mut random, parse(text.copy())!, params, mut missing)
     for m in missing {
         panic("{text}: missing {m}")
     }
@@ -241,6 +241,17 @@ fn test_location_structures_unheld_and_replay(f: Facts, given: Registries) {
     println("ok location_structures_unheld_and_replay")
 }
 
+// A scoreboard lent to a level's rolls, with Steve on the team `red` and 5 of the objective `lp`.
+fn steves_board() -> Shared<LentBoard> {
+    var board = Scoreboard()
+    board.create(Objective { name: String("lp"), criteria: String("dummy"), display_name: Tag.Str(String("lp")) })
+    _ = board.touch(String("Steve"), String("lp"))
+    _ = board.set_value(String("Steve"), String("lp"), 5, none, false)
+    board.add_team(String("red"))
+    _ = board.join_team(String("Steve"), String("red"))
+    return board.lend(none, 0)
+}
+
 // 2. Enchantment contexts reading scores, storages, environment attributes, and teams via
 //    `Level.loot_loan` (`roll_world` / `roll_attribute`), plus `Scoreboard` team stamp bumps.
 fn test_enchantment_loan_contexts(f: Facts, loot: Loot) {
@@ -259,16 +270,12 @@ fn test_enchantment_loan_contexts(f: Facts, loot: Loot) {
     check(sb.stamp() > s3, "Scoreboard.remove_team must bump stamp")
 
     var level = Level.new(4, 4)
-    var steve_scores = JavaHashMap<String, i32>()
-    steve_scores.insert(String("lp"), 5)
     var enc_path = JavaHashMap<String, Tag>()
     enc_path.insert(String("v"), Tag.Int(9))
     enc_path.insert(String("f"), Tag.Float(2.5f32))
     var cal29_ns = JavaHashMap<String, Tag>()
     cal29_ns.insert(String("enc"), Tag.Compound(enc_path))
-    var lent_world = LentWorld { storages: [(String("cal29"), Shared(cal29_ns))], looked: [String("cal29"), String("empty_ns")] }
-    lent_world.scores.insert(String("Steve"), steve_scores)
-    lent_world.teams.insert(String("Steve"), String("red"))
+    let lent_world = LentWorld { board: steves_board(), storages: [(String("cal29"), Shared(cal29_ns))], looked: [String("cal29"), String("empty_ns")] }
 
     let lent_env = LentEnvironment { env: Shared(Environment.new()), biomes: Shared(List<Tag>()), clocks: Clocks.new(List<Identifier>()) }
     level.loot_loan = some(LootLoan { world: some(Shared(lent_world)), environment: some(Shared(lent_env)) })
@@ -324,13 +331,34 @@ fn test_damage_tags_from_registry(f: Facts, reg: Registries, loot: Loot) {
     let p_attack = LootParams { origin: some((0.0, 64.0, 0.0)), damage_source: true, damage_kind: player_attack, damage_tags: none }
     let p_fire = LootParams { origin: some((0.0, 64.0, 0.0)), damage_source: true, damage_kind: on_fire, damage_tags: none }
 
+    let attack = #"{type:"minecraft:damage_source_properties",predicate:{tags:[{id:"minecraft:player_attack",expected:true}]}}"#
+    expect(f, level, loot, p_attack, attack, true)
+    expect(f, level, loot, p_fire, attack, false)
+    let other = #"{type:"minecraft:damage_source_properties",predicate:{tags:[{id:["minecraft:arrow","minecraft:on_fire"],expected:false}]}}"#
+    expect(f, level, loot, p_attack, other, true)
+    expect(f, level, loot, p_fire, other, false)
+
     // `#minecraft:is_player_attack` and `#minecraft:no_knockback` have no bits in `world.damage`,
     // and `#minecraft:is_fire` does. All resolve directly from `damage_type` registry tags.
-    expect(f, level, loot, p_attack, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"minecraft:is_player_attack\",expected:true\}]\}\}", true)
-    expect(f, level, loot, p_fire, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"minecraft:is_player_attack\",expected:true\}]\}\}", false)
-    expect(f, level, loot, p_fire, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"minecraft:is_player_attack\",expected:false\}]\}\}", true)
-    expect(f, level, loot, p_fire, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"minecraft:is_fire\",expected:true\}]\}\}", true)
-    expect(f, level, loot, p_attack, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"minecraft:is_fire\",expected:true\}]\}\}", false)
+    expect(f, level, loot, p_attack, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"#minecraft:is_player_attack\",expected:true\}]\}\}", true)
+    expect(f, level, loot, p_fire, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"#minecraft:is_player_attack\",expected:true\}]\}\}", false)
+    expect(f, level, loot, p_fire, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"#minecraft:is_player_attack\",expected:false\}]\}\}", true)
+    expect(f, level, loot, p_fire, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"#minecraft:is_fire\",expected:true\}]\}\}", true)
+    expect(f, level, loot, p_attack, "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"#minecraft:is_fire\",expected:true\}]\}\}", false)
+
+    // Each tag holds just the types the registry has in it, resolved once as the loot data loads
+    // (CAL-2729).
+    var asked = 0
+    for tag in reg.synced[dt].tags {
+        for kind in 0..reg.synced[dt].entries.len() {
+            let id = i32.wrap(kind)
+            let p = LootParams { origin: some((0.0, 64.0, 0.0)), damage_source: true, damage_kind: id, damage_tags: none }
+            let text = "\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"#{tag.name.to_string()}\",expected:true\}]\}\}"
+            assert(holds(f, level, loot, p, text) == tag.values.contains(id), "{text} of the damage type {id}")
+            asked += 1
+        }
+    }
+    assert(asked > 1000, "only {asked} pairs of a tag and a type")
     println("ok damage_tags_from_registry")
 }
 
@@ -342,7 +370,7 @@ fn test_enchantment_requirements_end_to_end(f: Facts, given: Registries) {
     let dt_idx = reg.find(String("damage_type")) ?? panic("no damage_type registry")
     let player_attack = reg.synced[dt_idx].id_named(String("minecraft:player_attack")) ?? panic("no player_attack")
 
-    let custom_snbt = "\{description:\"Context Check\",supported_items:\"#minecraft:enchantable/sword\",weight:1,max_level:1,min_cost:\{base:1,per_level_above_first:1\},max_cost:\{base:50,per_level_above_first:1\},anvil_cost:1,slots:[\"mainhand\"],effects:\{\"minecraft:damage\":[\{effect:\{type:\"minecraft:add\",value:4.0f\},requirements:\{type:\"minecraft:all_of\",terms:[\{type:\"minecraft:entity_scores\",entity:\"attacker\",scores:\{lp:5\}\},\{type:\"minecraft:int_value_check\",value:\{type:\"minecraft:storage\",storage:\"cal29:enc\",path:\"v\"\},test:9\},\{type:\"minecraft:environment_attribute_check\",attribute:\"minecraft:gameplay/water_evaporates\",value:false\},\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"minecraft:is_player_attack\",expected:true\}]\}\},\{type:\"minecraft:entity_properties\",entity:\"attacker\",predicate:\{\"minecraft:team\":\"red\",\"minecraft:type_specific/player\":\{looking_at:\{\"minecraft:entity_type\":\"minecraft:zombie\"\}\}\}\}]\}\}]\}\}"
+    let custom_snbt = "\{description:\"Context Check\",supported_items:\"#minecraft:enchantable/sword\",weight:1,max_level:1,min_cost:\{base:1,per_level_above_first:1\},max_cost:\{base:50,per_level_above_first:1\},anvil_cost:1,slots:[\"mainhand\"],effects:\{\"minecraft:damage\":[\{effect:\{type:\"minecraft:add\",value:4.0f\},requirements:\{type:\"minecraft:all_of\",terms:[\{type:\"minecraft:entity_scores\",entity:\"attacker\",scores:\{lp:5\}\},\{type:\"minecraft:int_value_check\",value:\{type:\"minecraft:storage\",storage:\"cal29:enc\",path:\"v\"\},test:9\},\{type:\"minecraft:environment_attribute_check\",attribute:\"minecraft:gameplay/water_evaporates\",value:false\},\{type:\"minecraft:damage_source_properties\",predicate:\{tags:[\{id:\"minecraft:player_attack\",expected:true\}]\}\},\{type:\"minecraft:entity_properties\",entity:\"attacker\",predicate:\{\"minecraft:team\":\"red\",\"minecraft:type_specific/player\":\{looking_at:\{\"minecraft:entity_type\":\"minecraft:zombie\"\}\}\}\}]\}\}]\}\}"
     var enc_bytes = List<u8>()
     parse(String(custom_snbt))!.write_any(mut enc_bytes)!
     reg.synced[enc_idx].add(Identifier { namespace: String("cal29"), path: String("context_check") }, none)
@@ -359,15 +387,11 @@ fn test_enchantment_requirements_end_to_end(f: Facts, given: Registries) {
     check(loot.enchant_asks.looking, "enchant_asks must detect looking_at in enchantment requirements")
 
     var level = Level.new(4, 4)
-    var steve_scores = JavaHashMap<String, i32>()
-    steve_scores.insert(String("lp"), 5)
     var enc_path = JavaHashMap<String, Tag>()
     enc_path.insert(String("v"), Tag.Int(9))
     var cal29_ns = JavaHashMap<String, Tag>()
     cal29_ns.insert(String("enc"), Tag.Compound(enc_path))
-    var lent_world = LentWorld { storages: [(String("cal29"), Shared(cal29_ns))], looked: [String("cal29")] }
-    lent_world.scores.insert(String("Steve"), steve_scores)
-    lent_world.teams.insert(String("Steve"), String("red"))
+    let lent_world = LentWorld { board: steves_board(), storages: [(String("cal29"), Shared(cal29_ns))], looked: [String("cal29")] }
     let lent_env = LentEnvironment { env: Shared(Environment.new()), biomes: Shared(List<Tag>()), clocks: Clocks.new(List<Identifier>()) }
     level.loot_loan = some(LootLoan { world: some(Shared(lent_world)), environment: some(Shared(lent_env)) })
 

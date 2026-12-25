@@ -27,7 +27,7 @@ function isAssetOrSystem(pathname: string): boolean {
 	) {
 		return true;
 	}
-	return /\.(?:ico|png|jpg|jpeg|svg|webp|gif|woff2?|ttf|css|js|map|xml|txt|webmanifest|webm)$/i.test(pathname);
+	return /\.(?:ico|png|jpg|jpeg|svg|webp|gif|woff2?|ttf|css|js|map|xml|txt|sh|ps1|webmanifest|webm)$/i.test(pathname);
 }
 
 /** Redirect using request.url as base so Next.js relativizes Location without leaking internal hosts. */
@@ -44,7 +44,7 @@ export function proxy(request: NextRequest) {
 		return redirectPath(request, pathname.slice(3) || '/', search, 308);
 	}
 
-	// Non-default locale routes (/zh, /ja, /es, /pt) pass straight through.
+	// Non-default locale routes (/zh, /ja, /es, /pt, /nb) pass straight through.
 	for (const l of LOCALES) {
 		if (l !== DEFAULT_LOCALE && (pathname === `/${l}` || pathname.startsWith(`/${l}/`))) {
 			return NextResponse.next();

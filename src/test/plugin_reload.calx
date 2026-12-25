@@ -1,4 +1,4 @@
-/// Live plugin reloads (CAL-1734): `/calcite plugin reload` puts a plugin's new version in place
+/// Live plugin reloads (CAL-1734): `/plugin reload` puts a plugin's new version in place
 /// of the one running, native and on Wasmtime, with a player online. The new version keeps the
 /// data and sessions the host holds for the plugin, reads records stored by the old one through
 /// `@migrate`, hears `@on_reload` with the version it replaced, and holds the mob type the old one
@@ -12,7 +12,8 @@
 /// the old one's in place; a recording's replay runs those calls as recorded (CAL-2090).
 module test.plugin_reload
 
-import plugin.abi_v1.{EVENT_AUTOSAVE, EVENT_PLAYER_JOIN, EVENT_PLAYER_LOGIN, EVENT_TICK_START, PROTOCOL_STATE_PLAY, REGISTRY_BLOCK, STATUS_STALE_HANDLE}
+import plugin.host.{MineRequest}
+import plugin.abi_v1.{BlockPos, EVENT_AUTOSAVE, EVENT_PLAYER_JOIN, EVENT_PLAYER_LOGIN, EVENT_TICK_START, PROTOCOL_STATE_PLAY, REGISTRY_BLOCK, STATUS_STALE_HANDLE}
 import plugin.bundle.{native_ext}
 import plugin.loader.{Notice, PluginHost, Problem, ReloadAsked, ReloadRegistries, Settings}
 import plugin.notices.{why}
@@ -21,11 +22,13 @@ import plugin.reload.{FOLDER, MOST_NATIVE_RELOADS, copy_library, lock_run, prune
 import plugin.stats.{SLOT_RELOAD, SLOT_RPC}
 import plugin.wasm.{WasmConfig}
 import protocol.chat.{ServerboundChatCommand}
+import protocol.common.{ServerboundCustomPayload}
 import protocol.play.{ClientboundSystemChat}
 import protocol.state.{State}
-import protocol.wire.{Reader}
+import protocol.wire.{Reader, Writer}
 import registry.components.{ItemCodecs}
 import registry.registries.{Registries}
+import resources.identifier.{Identifier}
 import server.chunk_jobs.{ChunkJobs}
 import server.handoff.{Received, from_blob}
 import server.i18n.{Locale}
@@ -41,7 +44,7 @@ import std.env.{variable}
 import std.fs.{copy, copy_dir_all, exists, is_dir, list, make_dir_all, read, read_text, remove_dir_all, rename, temp_dir, write, write_text}
 import std.net.{Net}
 import std.path.{join}
-import std.process.{Command, current_exe, which}
+import std.process.{Command, current_exe}
 import std.thread.{sleep}
 import std.time.{Instant}
 import storage.players.{PlayerFiles}
@@ -49,6 +52,7 @@ import storage.region.{External, Stored}
 import storage.regions.{unpack_root}
 import storage.rescue.{JournalSetup, journal_files, read_journal, spatial_key}
 import test.support.hostile.{Rig, VanillaBoot, answer, load_vanilla_data, open_server, open_server_on, packet, stopped}
+import test.support.plugin_compiler.{has_wasm_ld}
 import test.support.plugin_fixture.{build_plugin, closed, plugin_host, recorded_server}
 import world.pos.{ChunkPos}
 import worldgen.generator.{RegistryGenTables}
@@ -121,12 +125,14 @@ fn synced_source(stage: str, version: str, block: str = "[]", channel: str = "1u
 // version hears and the second doesn't, or the other way round, and a greeting for each player
 // @GREET@ names. @RECORD@ is the count's record version; the new version's migration marks a
 // count the old one stored. Every version but the first logs each login, `LOGIN`. Each has a
-// management RPC method named and answering with its word, registered before `last` loads.
+// management RPC method named and answering with its word, and sets a registration slot to its own
+// @SLOT@, before `last` loads.
 const KEEPER: str = #"
 import calcite.{AbiError, FILE_OP_WRITE, GlobalCtx, LOG_LEVEL_INFO, @NET@PROTOCOL_STATE_PLAY, RegionCtx}
 import calcite.attrs.{Owner, command, io, migrate, on, on_reload, override, plugin, rpc_method, save, session}
 import calcite.kit.{Event, IoResult, Part, Text}
 import std.nbt.{Tag}
+import std.registration
 
 @plugin(id: "keeper", version: "@VERSION@")
 pub struct Keeper {
@@ -145,7 +151,24 @@ pub struct Keeper {
     said: Said
     obsolete: ObsoleteWrite
     kept: KeptWrite
+    slotted: Slotted
+    slot: Slot
     last: @LAST@
+}
+
+pub struct Slotted {}
+
+impl Part for Slotted {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        _ = ctx
+        if not registration.set(7, @SLOT@) { fail AbiError { code: -8 } }
+    }
+}
+
+@command("keeper-slot")
+pub fn slot(ctx: GlobalCtx) -> Text {
+    _ = ctx
+    return Text.plain("slot: {registration.get(7) ?? 0}!")
 }
 
 // Answers with the version's word.
@@ -428,7 +451,8 @@ fn source(word: str, version: str, stored: str, last: str) -> String {
     let net = if first { "" } else { "NetCtx, " }
     let part = if first { "" } else { "\n    login: Login" }
     let login = if first { "" } else { LOGIN }
-    return String(KEEPER).replace("@LOGIN@", login).replace("@NET@", net).replace("@LOGIN_PART@", part).replace("@WORD@", word).replace("@VERSION@", version).replace("@RECORD@", stored).replace("@EVENT@", event).replace("@GREET@", greet).replace("@LAST@", last)
+    let slot = if first { "77" } else if word == "v2" { "78" } else { "79" }
+    return String(KEEPER).replace("@LOGIN@", login).replace("@NET@", net).replace("@LOGIN_PART@", part).replace("@WORD@", word).replace("@VERSION@", version).replace("@RECORD@", stored).replace("@EVENT@", event).replace("@GREET@", greet).replace("@LAST@", last).replace("@SLOT@", slot)
 }
 
 fn manifest(version: str, api: str, synced: bool = false) -> String {
@@ -579,6 +603,12 @@ fn tally(rig: mut Rig, at: usize, want: str) -> i32 {
     return n
 }
 
+// The registration slot the version that runs set as it loaded.
+fn holds_slot(rig: mut Rig, want: i32) {
+    let got = answer(mut rig, "keeper-slot")
+    assert(got.contains("slot: {want}!"), "expected slot {want}, got {got}")
+}
+
 // Which of the two events the server builds for the plugins: one only while a plugin that runs
 // hears it. Logins, a net event, are heard with tick starts, by every version but the first.
 fn hears(rig: Rig, autosave: bool, tick_start: bool) {
@@ -600,12 +630,15 @@ fn settled(rig: mut Rig) -> List<Notice> {
     return reload_notices(mut rig)
 }
 
-// The host's notices of reloads, done or refused, since it was last asked.
+// The host's notices of reloads, done or refused, and of the faults a version had that the log
+// hadn't told of, since it was last asked.
 fn reload_notices(rig: mut Rig) -> List<Notice> {
     var out = List<Notice>()
     if let d = mut rig.server.driver.value {
         for notice in d.host.take_notices() {
             match notice {
+                Notice.MoreFaults(_, _) => out.push(notice.copy()),
+                Notice.BadMiningRadius(_) => out.push(notice.copy()),
                 Notice.Reloaded(_, _, _, _, _) => out.push(notice.copy()),
                 Notice.NotReloaded(_, _, _) => out.push(notice.copy()),
                 _ => {},
@@ -715,9 +748,24 @@ fn failed_registry_fence(boot: VanillaBoot, rig: mut Rig, folder: String) {
     _ = release
 }
 
-fn reload_loose(rig: mut Rig) -> List<Notice> {
+fn reload_loose(rig: mut Rig, retire: bool? = none) -> List<Notice> {
     if let d = mut rig.server.driver.value {
         let ReloadAsked.Readying(_) = d.host.ask_reload(some([String(ID)]), false) else panic("not readying the loose library")
+        if let should_retire = retire {
+            // Hold the packet phase back so it cannot consume the request for us.
+            let epoch = d.host.plugins[0].reload_epoch
+            let extra = MineRequest { player: 1, world: 1, pos: BlockPos {}, expected: 1, origin: 1, request: 0, batch: 1, count: 1 }
+            d.host.ready_mines.push((0usize, epoch, extra))
+            let asked = unsafe { Instant.now() }
+            while d.host.reloading() {
+                assert(unsafe { Instant.now() }.secs_since(asked) < 60.0, "loose reload timed out")
+                unsafe { sleep(5000000) }
+                _ = d.host.finish_reloads()
+            }
+            assert((d.host.plugins[0].reload_epoch != epoch) == should_retire)
+            assert(d.host.ready_mines.is_empty() == should_retire, "only a committed reload retires queued breaks")
+            d.host.ready_mines.clear()
+        }
     } else { panic("no plugin host") }
     return settled(mut rig)
 }
@@ -731,15 +779,34 @@ fn loose_reload(boot: VanillaBoot, dir: String, fixtures: String) {
     copy(join(fixtures, "native/loose/{library}"), join(plugins, library))!
     let config = join(config_dir, "config.toml")
     write_text(config.copy(), String("n = 1\n"))!
+    // Never disabled for its faults, so those it has past the first few are only counted.
+    let policy = join(join(home.copy(), "plugins"), "capabilities.toml")
+    write_text(policy.copy(), "[plugins.{ID}]\nfault-limit = 0\n")!
     var rig = server(boot, home, "native")
     let version = "{rig.server.driver.value!.host.plugins[0].manifest.version}"
     assert(version == "1.0.0", "the loose library's initial version: {version}")
     write_text(config.copy(), String("n = ["))!
-    let notices = reload_loose(mut rig)
+    let notices = reload_loose(mut rig, some(false))
     assert(notices.len() == 1, "{notices}")
     let Notice.NotReloaded(_, _, Problem.ReloadConfig(_)) = notices[0] else panic("expected a config refusal: {notices}")
     write_text(config, String("n = 1\n"))!
-    for _ in 0..MOST_NATIVE_RELOADS {
+    if let d = mut rig.server.driver.value { d.host.plugins[0].guard.faults += 3 }
+    let told = reload_loose(mut rig, some(true))
+    assert(told.len() == 2 and told[0] == Notice.MoreFaults(String(ID), 3), "the old version's faults went with it: {told}")
+    reloaded([told[1].copy()], "1.0.0", "1.0.0", "native")
+    assert(rig.server.driver.value!.host.plugins[0].guard.faults == 0, "the new version has the old one's faults")
+    // Each reload reads the operator's mining radius again. One out of range is told of and leaves
+    // the default, and the plugin reloads.
+    write_text(policy.copy(), "[plugins.{ID}]\nfault-limit = 0\nmining-origin-radius = 48\n")!
+    reloaded(reload_loose(mut rig), "1.0.0", "1.0.0", "native")
+    assert(rig.server.driver.value!.host.plugins[0].mining_radius == 48, "a reload's mining radius")
+    write_text(policy.copy(), "[plugins.{ID}]\nfault-limit = 0\nmining-origin-radius = 65\n")!
+    let warned = reload_loose(mut rig)
+    assert(warned.len() == 2 and warned[0] == Notice.BadMiningRadius(String(ID)), "a radius out of range: {warned}")
+    reloaded([warned[1].copy()], "1.0.0", "1.0.0", "native")
+    assert(rig.server.driver.value!.host.plugins[0].mining_radius == 16, "a radius out of range leaves the default")
+    write_text(policy, "[plugins.{ID}]\nfault-limit = 0\n")!
+    for _ in 3..MOST_NATIVE_RELOADS {
         reloaded(reload_loose(mut rig), "1.0.0", "1.0.0", "native")
     }
     not_reloaded(reload_loose(mut rig), Problem.ReloadLimit(MOST_NATIVE_RELOADS))
@@ -761,15 +828,15 @@ fn synced_reload(boot: VanillaBoot, dir: String, fixtures: String, runtime: str)
     runs_method(mut rig, "synced-old")
     let block = rig.server.driver.value!.host.bindings.custom.value.resolve(REGISTRY_BLOCK, String("keeper:test"))!
     put(join(stages.copy(), "synced-same"), plugins.copy(), runtime, mut moved)
-    reloaded(reload(mut rig, "calcite plugin reload keeper"), "3.0.0", "3.1.0", runtime)
+    reloaded(reload(mut rig, "plugin reload keeper"), "3.0.0", "3.1.0", runtime)
     runs_method(mut rig, "synced-same")
     put(join(stages.copy(), "synced-added"), plugins.copy(), runtime, mut moved)
-    let default_refused = reload(mut rig, "calcite plugin reload keeper")
+    let default_refused = reload(mut rig, "plugin reload keeper")
     assert(default_refused == [Notice.NotReloaded(String(ID), String("3.1.0"), Problem.ReloadRegistries)], "{default_refused}")
     rig.server.allow_registry_reload(true)
     for stage in ["synced-block", "synced-hook", "synced-removed"] {
         put(join(stages.copy(), stage), plugins.copy(), runtime, mut moved)
-        let refused = reload(mut rig, "calcite plugin reload keeper")
+        let refused = reload(mut rig, "plugin reload keeper")
         assert(refused == [Notice.NotReloaded(String(ID), String("3.1.0"), Problem.ReloadRegistries)], "{stage}: {refused}")
         runs_method(mut rig, "synced-same")
     }
@@ -784,7 +851,7 @@ fn synced_reload(boot: VanillaBoot, dir: String, fixtures: String, runtime: str)
     rig.tick()
     let release = rig.server.stall_chunk_io_for_test(0) else panic("the world has no running chunk IO")
     let before = rig.server.registry_state_count_for_test(0)
-    let refused = reload(mut rig, "calcite plugin reload keeper")
+    let refused = reload(mut rig, "plugin reload keeper")
     assert(refused == [Notice.NotReloaded(String(ID), String("3.1.0"), Problem.ReloadBusy)], "{refused}")
     assert(rig.server.registry_state_count_for_test(0) == before)
     assert(rig.server.driver.value!.host.bindings.custom.value.resolve(REGISTRY_BLOCK, String("keeper:added")) == none)
@@ -808,13 +875,15 @@ fn synced_reload(boot: VanillaBoot, dir: String, fixtures: String, runtime: str)
     _ = answer(mut rig, String("bossbar set keeper:reload players Alex"))
     assert(rig.clients[at].boss == [0] and rig.clients[stalled].boss.is_empty())
     rig.clients[at].boss.clear()
+    rig.send(at, brand())
+    rig.tick()
     rig.clients[stalled].listening = true
     rig.clients[stalled].heard.clear()
     let socket = rig.clients[at].conn.id()
     let id = rig.clients[at].id
     rig.clients[at].listening = true
     rig.clients[at].heard.clear()
-    reloaded(reload(mut rig, "calcite plugin reload keeper"), "3.1.0", "3.5.0", runtime)
+    reloaded(reload(mut rig, "plugin reload keeper"), "3.1.0", "3.5.0", runtime)
     assert(rig.server.registry_state_count_for_test(0) > before)
     let installed = rig.server.driver.value!.host.bindings.custom.copy()
     assert(installed.value.resolve(REGISTRY_BLOCK, String("keeper:test")) == some(block))
@@ -840,6 +909,9 @@ fn synced_reload(boot: VanillaBoot, dir: String, fixtures: String, runtime: str)
     assert(not rig.clients[at].heard.is_empty() and rig.clients[at].heard[0] == "login", "{rig.clients[at].heard}")
     assert(rig.clients[at].heard.contains(String("resource_pack_pop")), "{rig.clients[at].heard}")
     assert(rig.clients[at].boss == [0] and rig.clients[stalled].boss.is_empty())
+    // Said once more after the reload, it's no second brand (CAL-3047).
+    rig.send(at, brand())
+    rig.tick()
     assert(not rig.clients[at].closed and rig.clients[at].conn.id() == socket)
     assert(rig.clients[at].login_finishes == 1 and rig.clients[at].id == id and rig.server.players_online() == 2)
     let waiting = rig.begin_configuration(String("Charlie"))
@@ -883,6 +955,12 @@ fn synced_reload(boot: VanillaBoot, dir: String, fixtures: String, runtime: str)
     println("ok synced reload {runtime}")
 }
 
+fn brand() -> List<u8> {
+    var name = Writer.new()
+    name.string(String("vanilla"), 32767)
+    return packet(ServerboundCustomPayload { channel: Identifier { namespace: "minecraft", path: "brand" }, payload: name.into_bytes() }, State.Play)
+}
+
 fn journal_has_added_block(rescue: String) -> bool {
     let pos = ChunkPos { x: 0, z: 0 }
     let key = spatial_key(String("dimensions/minecraft/overworld/region"), pos)
@@ -918,16 +996,18 @@ fn live(boot: VanillaBoot, dir: String, fixtures: String, runtime: str) {
     assert(answer(mut rig, "keeper-unafk").contains("afk cleared"))
     assert(answer(mut rig, "keeper-prefix").contains("prefix: [Rank] !"))
     _ = answer(mut rig, "keeper-afk")
+    holds_slot(mut rig, 77)
     let first = claim(rig)
     hears(rig, true, false)
     runs_method(mut rig, "v1")
 
     // A version whose load fails after it changed the count and the session the host keeps,
     // started a file write and registered its RPC method: the old one runs on with its count,
-    // session, command, claim, events and method, and the write never happens.
+    // session, command, slot, claim, events and method, and the write never happens.
     put(join(stages.copy(), "broken"), plugins.copy(), runtime, mut moved)
-    not_reloaded(reload(mut rig, "calcite plugin reload keeper"), Problem.OnLoad(-7))
+    not_reloaded(reload(mut rig, "plugin reload keeper"), Problem.OnLoad(-7))
     assert(answer(mut rig, "keeper-prefix").contains("prefix: [AFK] [Rank] !"))
+    holds_slot(mut rig, 77)
     _ = tally(mut rig, alex, "v1 2 from - migrated 0 ticks 0")
     assert(claim(rig) == first, "the failed load moved the claim")
     hears(rig, true, false)
@@ -938,7 +1018,8 @@ fn live(boot: VanillaBoot, dir: String, fixtures: String, runtime: str) {
     // One that loads after it changed the same and registered a channel, which only a start
     // can: it doesn't take over, and the same is put back.
     put(join(stages.copy(), "grown"), plugins.copy(), runtime, mut moved)
-    not_reloaded(reload(mut rig, "calcite plugin reload keeper"), Problem.ReloadRegistries)
+    not_reloaded(reload(mut rig, "plugin reload keeper"), Problem.ReloadRegistries)
+    holds_slot(mut rig, 77)
     _ = tally(mut rig, alex, "v1 3 from - migrated 0 ticks 0")
     assert(claim(rig) == first, "the refused load moved the claim")
     hears(rig, true, false)
@@ -947,7 +1028,7 @@ fn live(boot: VanillaBoot, dir: String, fixtures: String, runtime: str) {
 
     // One asking for an API this server hasn't: refused before anything's touched.
     put(join(stages.copy(), "future"), plugins.copy(), runtime, mut moved)
-    not_reloaded(reload(mut rig, "calcite plugin reload keeper"), Problem.Api(9, 0))
+    not_reloaded(reload(mut rig, "plugin reload keeper"), Problem.Api(9, 0))
     _ = tally(mut rig, alex, "v1 4 from - migrated 0 ticks 0")
 
     // The second version takes over: the count goes on through `@migrate`, `@on_reload` heard
@@ -960,8 +1041,9 @@ fn live(boot: VanillaBoot, dir: String, fixtures: String, runtime: str) {
     let (_, queued) = rpc_says(mut rig, "v1", params: "[true]")
     assert(queued == #"{"jsonrpc":"2.0","id":1,"result":true}"#, "old write wasn't queued: {queued}")
     let before = rig.server.driver.value!.host.rows()[0].total().calls
-    reloaded(reload(mut rig, "calcite plugin reload all"), "1.0.0", "2.0.0", runtime)
+    reloaded(reload(mut rig, "plugin reload all"), "1.0.0", "2.0.0", runtime)
     assert(answer(mut rig, "keeper-prefix").contains("prefix: [Rank] !"))
+    holds_slot(mut rig, 78)
     assert(not rig.clients[alex].closed and "{rig.server.driver.value!.host.plugins[0].manifest.version}" == "2.0.0")
     // The new version's row goes on from the old one's, its `on_reload` a call of its own.
     let rows = rig.server.driver.value!.host.rows()
@@ -1019,7 +1101,7 @@ fn live(boot: VanillaBoot, dir: String, fixtures: String, runtime: str) {
         let ReloadAsked.Unknown(other) = d.host.ask_reload(some([String("nobody")]), false) else panic("an unknown ID was made ready")
         assert(other == "nobody" and not d.host.reloading())
     }
-    let unknown = answer(mut rig, "calcite plugin reload nobody")
+    let unknown = answer(mut rig, "plugin reload nobody")
     assert(unknown.contains("nobody"), unknown)
 
     // A version made ready while the server stops is refused, and the one running stays.
@@ -1116,7 +1198,7 @@ fn services(boot: VanillaBoot, dir: String, fixtures: String, bank_runtime: str,
     // A minor version: the shop's calls go on through the swap, on the same handle, and reach the
     // new version from the tick after it.
     put_plugin("bank", join(banks.copy(), "bank2"), plugins.copy(), bank_runtime, mut moved)
-    let (minor, minor_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (minor, minor_calls) = swapped(mut rig, "plugin reload bank")
     reloads_were(minor, [("bank", "1.0.0", "1.1.0", bank_runtime)])
     let minor_at = called(minor_calls, ["v1", "v2"], "the minor version")
     assert(same_or_none(minor_at[0], first) and minor_at[1] == first, "the minor version moved the handle")
@@ -1127,22 +1209,22 @@ fn services(boot: VanillaBoot, dir: String, fixtures: String, bank_runtime: str,
     let config = join(join(plugins.copy(), "bank"), "config.toml")
     assert(bank_words(config.copy()) == [String("v1"), String("v2")], "before the major version: {bank_words(config.copy())}")
     put_plugin("bank", join(banks.copy(), "bank3"), plugins.copy(), bank_runtime, mut moved)
-    let (broke, broke_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (broke, broke_calls) = swapped(mut rig, "plugin reload bank")
     assert(broke == [Notice.NotReloaded(String("bank"), String("1.1.0"), Problem.ReloadBreaks(String("shop"), String("bank.coins")))], "{broke}")
     assert(called(broke_calls, ["v2"], "the refused major version")[0] == first, "the refused version moved the handle")
     assert(bank_words(config.copy()) == [String("v1"), String("v2")], "the refused version's default was saved: {bank_words(config.copy())}")
 
     let breaks = Notice.NotReloaded(String("bank"), String("1.1.0"), Problem.ReloadBreaks(String("shop"), String("bank.coins")))
     put_plugin("shop", join(shops.copy(), "shop-failed"), plugins.copy(), shop_runtime, mut moved)
-    let (failed, failed_calls) = swapped(mut rig, "calcite plugin reload shop")
+    let (failed, failed_calls) = swapped(mut rig, "plugin reload shop")
     assert(failed == [Notice.NotReloaded(String("shop"), String("1.0.0"), Problem.OnLoad(-7))], "{failed}")
     assert(called(failed_calls, ["v2"], "the refused shop reload")[0] == first)
-    let (restored, restored_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (restored, restored_calls) = swapped(mut rig, "plugin reload bank")
     assert(restored == [breaks.copy()], "{restored}")
     assert(called(restored_calls, ["v2"], "the restored lookup")[0] == first)
 
     put_plugin("bank", join(banks.copy(), "bank-other"), plugins.copy(), bank_runtime, mut moved)
-    let (dropped, dropped_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (dropped, dropped_calls) = swapped(mut rig, "plugin reload bank")
     assert(dropped == [breaks.copy()], "{dropped}")
     assert(called(dropped_calls, ["v2"], "the omitted export")[0] == first)
     put_plugin("bank", join(banks.copy(), "bank3"), plugins.copy(), bank_runtime, mut moved)
@@ -1150,7 +1232,7 @@ fn services(boot: VanillaBoot, dir: String, fixtures: String, bank_runtime: str,
     // With `--cascade`, but a shop whose new version is refused whatever the bank runs, for a
     // capability more: the bank, which would break the shop running on, is refused first.
     put_plugin("shop", join(shops.copy(), "shop-greedy"), plugins.copy(), shop_runtime, mut moved)
-    let (greedy, greedy_calls) = swapped(mut rig, "calcite plugin reload bank --cascade")
+    let (greedy, greedy_calls) = swapped(mut rig, "plugin reload bank --cascade")
     assert(greedy == [breaks, Notice.NotReloaded(String("shop"), String("1.0.0"), Problem.ReloadCapabilities)], "{greedy}")
     assert(called(greedy_calls, ["v2"], "the refused cascade")[0] == first, "the refused cascade moved the handle")
     assert(bank_words(config.copy()) == [String("v1"), String("v2")], "the refused cascade's default was saved: {bank_words(config.copy())}")
@@ -1158,7 +1240,7 @@ fn services(boot: VanillaBoot, dir: String, fixtures: String, bank_runtime: str,
     // With `--cascade`, the shop's new version, which needs the major version, is put in place
     // after the bank's, and calls it on the handle its lookup found.
     put_plugin("shop", join(shops.copy(), "shop2"), plugins.copy(), shop_runtime, mut moved)
-    let (cascaded, cascaded_calls) = swapped(mut rig, "calcite plugin reload bank --cascade")
+    let (cascaded, cascaded_calls) = swapped(mut rig, "plugin reload bank --cascade")
     reloads_were(cascaded, [("bank", "1.1.0", "2.0.0", bank_runtime), ("shop", "1.0.0", "1.1.0", shop_runtime)])
     let cascaded_at = called(cascaded_calls, ["v2", "v3"], "the cascade")
     let major = cascaded_at[1].copy()
@@ -1168,11 +1250,11 @@ fn services(boot: VanillaBoot, dir: String, fixtures: String, bank_runtime: str,
     // Back to the first version: the running shop needs the major version, so the bank alone is
     // refused, and with `--cascade` it's checked against the shop's version that comes after it.
     put_plugin("bank", join(banks.copy(), "bank1"), plugins.copy(), bank_runtime, mut moved)
-    let (needed, needed_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (needed, needed_calls) = swapped(mut rig, "plugin reload bank")
     assert(needed == [Notice.NotReloaded(String("bank"), String("2.0.0"), Problem.ReloadDependent(String("shop"), String("^2"), String("1.0.0")))], "{needed}")
     assert(called(needed_calls, ["v3"], "the refused downgrade")[0] == major, "the refused downgrade moved the handle")
     put_plugin("shop", join(shops.copy(), "shop1"), plugins.copy(), shop_runtime, mut moved)
-    let (back, back_calls) = swapped(mut rig, "calcite plugin reload bank --cascade")
+    let (back, back_calls) = swapped(mut rig, "plugin reload bank --cascade")
     reloads_were(back, [("bank", "2.0.0", "1.0.0", bank_runtime), ("shop", "1.1.0", "1.0.0", shop_runtime)])
     let back_at = called(back_calls, ["v3", "v1"], "the downgrade")
     assert(same_or_none(back_at[0], major) and back_at[1] != major, "the downgrade kept the handle")
@@ -1180,34 +1262,34 @@ fn services(boot: VanillaBoot, dir: String, fixtures: String, bank_runtime: str,
     // A shop whose new version takes any bank from the first version on, reloaded alone: its old
     // lookup goes with its old version, so the bank's major version then keeps the handle.
     put_plugin("shop", join(shops.copy(), "shop3"), plugins.copy(), shop_runtime, mut moved)
-    let (loose, loose_calls) = swapped(mut rig, "calcite plugin reload shop")
+    let (loose, loose_calls) = swapped(mut rig, "plugin reload shop")
     reloads_were(loose, [("shop", "1.0.0", "1.2.0", shop_runtime)])
     let downgraded = back_at[1].copy()
     assert(called(loose_calls, ["v1"], "the shop's reload")[0] == downgraded, "the shop's new lookup found another handle")
     put_plugin("bank", join(banks.copy(), "bank3"), plugins.copy(), bank_runtime, mut moved)
-    let (kept, kept_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (kept, kept_calls) = swapped(mut rig, "plugin reload bank")
     reloads_were(kept, [("bank", "1.0.0", "2.0.0", bank_runtime)])
     let kept_at = called(kept_calls, ["v1", "v3"], "the major version the shop takes")
     assert(same_or_none(kept_at[0], downgraded) and kept_at[1] == downgraded, "the major version the shop takes moved the handle")
 
     put_plugin("shop", join(shops.copy(), "shop-sixteen"), plugins.copy(), shop_runtime, mut moved)
-    let (sixteen, sixteen_calls) = swapped(mut rig, "calcite plugin reload shop")
+    let (sixteen, sixteen_calls) = swapped(mut rig, "plugin reload shop")
     reloads_were(sixteen, [("shop", "1.2.0", "1.4.0", shop_runtime)])
     assert(called(sixteen_calls, ["v3"], "sixteen requirements")[0] == downgraded)
     put_plugin("bank", join(banks.copy(), "bank1"), plugins.copy(), bank_runtime, mut moved)
-    let (allowed, allowed_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (allowed, allowed_calls) = swapped(mut rig, "plugin reload bank")
     reloads_were(allowed, [("bank", "2.0.0", "1.0.0", bank_runtime)])
     assert(called(allowed_calls, ["v3", "v1"], "the version all sixteen take")[1] == downgraded)
 
     put_plugin("shop", join(shops, "shop-seventeen"), plugins.copy(), shop_runtime, mut moved)
-    let (seventeen, seventeen_calls) = swapped(mut rig, "calcite plugin reload shop")
+    let (seventeen, seventeen_calls) = swapped(mut rig, "plugin reload shop")
     reloads_were(seventeen, [("shop", "1.4.0", "1.5.0", shop_runtime)])
     assert(called(seventeen_calls, ["v1"], "seventeen requirements")[0] == downgraded)
-    let (same, same_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (same, same_calls) = swapped(mut rig, "plugin reload bank")
     reloads_were(same, [("bank", "1.0.0", "1.0.0", bank_runtime)])
     assert(called(same_calls, ["v1"], "the exact version")[0] == downgraded)
     put_plugin("bank", join(banks, "bank2"), plugins.copy(), bank_runtime, mut moved)
-    let (overflow, overflow_calls) = swapped(mut rig, "calcite plugin reload bank")
+    let (overflow, overflow_calls) = swapped(mut rig, "plugin reload bank")
     assert(overflow == [Notice.NotReloaded(String("bank"), String("1.0.0"), Problem.ReloadBreaks(String("shop"), String("bank.coins")))], "{overflow}")
     assert(called(overflow_calls, ["v1"], "after the refused seventeenth requirement")[0] == downgraded)
 
@@ -1262,13 +1344,13 @@ fn two_service_callers(boot: VanillaBoot, dir: String, fixtures: String, bank_ru
     assert(called(calls_from(calls, "kiosk"), ["v1"], "initial kiosk call", caller: "kiosk")[0] == old)
 
     put_plugin("bank", join(banks, "bank3"), plugins.copy(), bank_runtime, mut moved)
-    let (refused, before) = swapped(mut rig, "calcite plugin reload bank")
+    let (refused, before) = swapped(mut rig, "plugin reload bank")
     assert(refused == [Notice.NotReloaded(String("bank"), String("1.0.0"), Problem.ReloadBreaks(String("kiosk"), String("bank.coins")))], "{refused}")
     assert(called(calls_from(before.copy(), "shop"), ["v1"], "shop after the refusal")[0] == old)
     assert(called(calls_from(before, "kiosk"), ["v1"], "kiosk after the refusal", caller: "kiosk")[0] == old)
 
     put_plugin("shop", join(shops, "shop-failed"), plugins, shop_runtime, mut moved)
-    let (cascade, after) = swapped(mut rig, "calcite plugin reload bank --cascade")
+    let (cascade, after) = swapped(mut rig, "plugin reload bank --cascade")
     assert(cascade.len() == 3, "{cascade}")
     assert(cascade[2] == Notice.NotReloaded(String("shop"), String("1.0.0"), Problem.OnLoad(-7)), "{cascade}")
     reloads_were([cascade[0].copy(), cascade[1].copy()], [("bank", "1.0.0", "2.0.0", bank_runtime), ("kiosk", "1.0.0", "1.0.0", shop_runtime)])
@@ -1452,7 +1534,7 @@ fn record(dir: String) {
     assert(rig.server.driver.value!.host.bindings.clocks != 0, "the recording keeps no clock tape")
     var heard = left(mut rig, "Steve")
     runs_method(mut rig, "v1")
-    let reply = answer(mut rig, "calcite plugin reload keeper")
+    let reply = answer(mut rig, "plugin reload keeper")
     assert(reply.contains("recorded or replayed"), reply)
     assert(not rig.server.driver.value!.host.reloading())
     runs_method(mut rig, "v1")
@@ -1540,10 +1622,9 @@ pub fn main() {
         }
         copy_dir_all(root, fixtures.copy())!
     } else {
-        let wasm = which("wasm-ld") != none
+        let wasm = has_wasm_ld()
         if not wasm {
             assert(variable("CALCITE_BUILD_RELOAD_FIXTURES") == none and variable("CI") == none, "building the reload fixtures needs wasm-ld")
-            println("no wasm-ld, skipped plugin_reload on Wasmtime")
         }
         for runtime in RUNTIMES {
             if runtime == "native" or wasm { build_stages(join(dir.copy(), "build"), fixtures.copy(), runtime) }

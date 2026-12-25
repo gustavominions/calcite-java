@@ -41,19 +41,24 @@ const ID: str = "builder"
 const CAPABILITIES: str = "\"commands\", \"events\", \"world_write\", \"persistence\""
 
 const BUILDER: str = #"
-import calcite.{AbiError, BlockBox, BlockPos, Chunk, DATA_OWNER_GLOBAL, HEIGHTMAP_WORLD_SURFACE, LIFETIME_SESSION, Player, RegionCtx, TASK_OWNER_CHUNK, World}
+import calcite.{AbiError, BlockBox, BlockPos, Chunk, DATA_OWNER_GLOBAL, HEIGHTMAP_WORLD_SURFACE, HEIGHTMAP_WORLD_SURFACE_WG, LIFETIME_SESSION, Player, RegionCtx, TASK_OWNER_CHUNK, World}
+import calcite.{BLOCK_MIRROR_FRONT_BACK, BLOCK_MIRROR_LEFT_RIGHT, BLOCK_MIRROR_NONE, BLOCK_ROTATION_CLOCKWISE_90, BLOCK_ROTATION_COUNTERCLOCKWISE_90, BLOCK_ROTATION_NONE}
 import calcite.attrs.{command, on, plugin, task}
 import calcite.kit.{Event, Phrase, Source, TaskOn, Text, schedule}
 import std.bytes.{put_u32_le, u32_le}
 import std.nbt.{Tag, decode_any, decode_named, encode_any, parse_snbt}
 
-@plugin(id: "builder", name: "Builder", version: "1.0.0")
+@plugin(id: "builder", name: "Builder", version: "1.0.0", api: "1.19")
 pub struct Builder {
     put: Put
     look: Look
+    decay: Decay
+    put_decay: PutDecay
     put_look: PutLook
     top: Top
+    terrain: Terrain
     scan: Scan
+    clipboard: Clipboard
     tiles: Tiles
     bad_box: BadBox
     budget: Budget
@@ -215,6 +220,24 @@ pub fn look(ctx: RegionCtx, x: i32, y: i32, z: i32) -> Text {
     return Text.plain(match look_at(ctx, x, y, z) { ok(s) => s, err(e) => "status {e.code}." })
 }
 
+@command("bdecay")
+pub fn decay(ctx: RegionCtx, state: i32) -> Text {
+    let ok(world) = overworld(ctx) else return Text.plain("no world")
+    let pos = BlockPos { x: 12, y: -60, z: 2 }
+    if let err(e) = ctx.block_decay_leaves(world, pos, u32.wrap(state)) { return Text.plain("status {e.code}.") }
+    return Text.plain("queued.")
+}
+
+// Sets a block, then asks the leaves that were there to decay in the same call.
+@command("bputdecay")
+pub fn put_decay(ctx: RegionCtx, state: i32, leaves: i32) -> Text {
+    let ok(world) = overworld(ctx) else return Text.plain("no world")
+    let pos = BlockPos { x: 12, y: -60, z: 2 }
+    if let err(e) = ctx.block_set(world, pos, u32.wrap(state), 3u32) { return Text.plain("status {e.code}.") }
+    if let err(e) = ctx.block_decay_leaves(world, pos, u32.wrap(leaves)) { return Text.plain("status {e.code}.") }
+    return Text.plain("queued.")
+}
+
 // Sets a block, then reads it in the same call.
 fn put_look_at(ctx: RegionCtx, x: i32, y: i32, z: i32, state: i32) -> String ! AbiError {
     let world = try overworld(ctx)
@@ -240,6 +263,51 @@ pub fn top(ctx: RegionCtx, x: i32, z: i32) -> Text {
     return Text.plain(match top_at(ctx, x, z) { ok(s) => s, err(e) => "status {e.code}." })
 }
 
+fn remote(ctx: RegionCtx, mode: i32, x: i32, y: i32, z: i32) -> String ! AbiError {
+    let world = if mode == 4 { try ctx.world_by_name(String("minecraft:the_nether")) } else { try overworld(ctx) }
+    let pos = BlockPos { x: x, y: y, z: z }
+    if mode == 1 {
+        try ctx.terrain_request(world, x, z)
+        let status = match ctx.terrain_top_y(world, x, z, HEIGHTMAP_WORLD_SURFACE) { ok(_) => 0, err(e) => e.code }
+        return "queued {status}."
+    }
+    if mode == 2 {
+        let height = try ctx.terrain_top_y(world, x, z, HEIGHTMAP_WORLD_SURFACE_WG)
+        return "unexpected {height}."
+    }
+    if mode == 3 {
+        for dz in 0..4 {
+            for dx in 0..4 {
+                try ctx.terrain_request(world, x + 16 * dx, z + 16 * dz)
+            }
+        }
+        try ctx.terrain_request(world, x, z)
+        let refusal = match ctx.terrain_request(world, x + 64, z) { ok => 0, err(e) => e.code }
+        return "budget {refusal}."
+    }
+    if mode == 4 {
+        let block = match ctx.block_get(world, pos) { ok(_) => 0, err(e) => e.code }
+        let height = match ctx.world_top_y(world, x, z, HEIGHTMAP_WORLD_SURFACE) { ok(_) => 0, err(e) => e.code }
+        return "local {block} {height}."
+    }
+    if mode == 5 {
+        for i in 0..y {
+            try ctx.terrain_request(world, x + 16 * i, z)
+        }
+        if y > 0 { try ctx.terrain_request(world, x, z) }
+        let refusal = match ctx.terrain_request(world, x + 16 * y, z) { ok => 0, err(e) => e.code }
+        return "batch {y} {refusal}."
+    }
+    let block = try ctx.terrain_block_get(world, pos)
+    let height = try ctx.terrain_top_y(world, x, z, HEIGHTMAP_WORLD_SURFACE)
+    return "remote {block} {height}."
+}
+
+@command("bterrain")
+pub fn terrain(ctx: RegionCtx, mode: i32, x: i32, y: i32, z: i32) -> Text {
+    return Text.plain(match remote(ctx, mode, x, y, z) { ok(s) => s, err(e) => "status {e.code}." })
+}
+
 fn scan_at(ctx: RegionCtx, box: BlockBox, state: i32) -> String ! AbiError {
     let world = try overworld(ctx)
     let all = try ctx.blocks_read(world, box)
@@ -257,6 +325,65 @@ fn scan_at(ctx: RegionCtx, box: BlockBox, state: i32) -> String ! AbiError {
 pub fn scan(ctx: RegionCtx, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, state: i32) -> Text {
     let box = BlockBox { min_x: x0, min_y: y0, min_z: z0, max_x: x1, max_y: y1, max_z: z1 }
     return Text.plain(match scan_at(ctx, box, state) { ok(s) => s, err(e) => "status {e.code}." })
+}
+
+// Reflect north/south, then turn clockwise. In a rectangular selection the
+// two operations transpose X and Z. The same pair transposes them back.
+fn clipboard_at(ctx: RegionCtx, mode: i32) -> String ! AbiError {
+    let world = try overworld(ctx)
+    let source = BlockBox { min_x: 18, min_y: -58, min_z: 20, max_x: 19, max_y: -57, max_z: 22 }
+    let target = BlockBox { min_x: 24, min_y: -58, min_z: 20, max_x: 26, max_y: -57, max_z: 21 }
+    if mode == 2 {
+        // Reinterpret a whole section as a row, then a column. Neither
+        // box is a world location. Their inclusive lengths are both 4,096.
+        let cube = BlockBox { min_x: 0, min_y: -64, min_z: 0, max_x: 15, max_y: -49, max_z: 15 }
+        let row = BlockBox { min_x: 2147479552, min_y: 2, min_z: -8, max_x: 2147483647, max_y: 2, max_z: -8 }
+        let column = BlockBox { min_x: 1, min_y: 2, min_z: -2147483647 - 1, max_x: 1, max_y: 2, max_z: -2147479553 }
+        let whole = try ctx.blocks_read(world, cube)
+        let along = try ctx.blocks_transform(row, whole.copy(), BLOCK_MIRROR_NONE, BLOCK_ROTATION_CLOCKWISE_90)
+        let back = try ctx.blocks_transform(column, along, BLOCK_MIRROR_NONE, BLOCK_ROTATION_COUNTERCLOCKWISE_90)
+        if whole.len() != 16384 or back != whole { return String("line mismatch.") }
+        var one = List<u8>()
+        let east = try ctx.block_state_resolve(String("minecraft:orange_glazed_terracotta[facing=east]"))
+        let west = try ctx.block_state_resolve(String("minecraft:orange_glazed_terracotta[facing=west]"))
+        put_u32_le(mut one, east)
+        let single = BlockBox { min_x: 1, min_y: 2, min_z: 3, max_x: 1, max_y: 2, max_z: 3 }
+        let flipped = try ctx.blocks_transform(single, one, BLOCK_MIRROR_FRONT_BACK, BLOCK_ROTATION_NONE)
+        if flipped.len() != 4 or u32_le(flipped, 0) != west { return String("single mismatch.") }
+        return String("line and single verified.")
+    }
+    let data = try ctx.blocks_read(world, source)
+    if mode == 3 {
+        let huge = BlockBox { min_x: -2147483647 - 1, min_y: 0, min_z: 0, max_x: 2147483647, max_y: 0, max_z: 0 }
+        let reverse = BlockBox { min_x: 1, min_y: 0, min_z: 0, max_x: 0, max_y: 0, max_z: 0 }
+        var corrupt_state = data.copy()
+        corrupt_state[47] = 255u8
+        let invalid = transform_code(ctx, source, corrupt_state, 0u32, 0u32)
+        let missing = transform_code(ctx, source, [0u8; 47], 0u32, 0u32)
+        let wide = transform_code(ctx, huge, [], 0u32, 0u32)
+        let flipped = transform_code(ctx, reverse, [], 0u32, 0u32)
+        let reflection = transform_code(ctx, source, data.copy(), 3u32, 0u32)
+        let turn = transform_code(ctx, source, data, 0u32, 4u32)
+        return "refused {invalid} {missing} {wide} {flipped} {reflection} {turn}."
+    }
+    let changed = try ctx.blocks_transform(source, data.copy(), BLOCK_MIRROR_LEFT_RIGHT, BLOCK_ROTATION_CLOCKWISE_90)
+    let undone = try ctx.blocks_transform(target, changed.copy(), BLOCK_MIRROR_LEFT_RIGHT, BLOCK_ROTATION_CLOCKWISE_90)
+    if undone != data { return String("rectangle mismatch.") }
+    if mode == 0 { return String("rectangle verified.") }
+    let old = try ctx.blocks_read(world, target)
+    try ctx.blocks_write(world, target, changed, 3u32)
+    let still = try ctx.blocks_read(world, target)
+    if still != old { return String("write visible early.") }
+    return String("rectangle queued.")
+}
+
+fn transform_code(ctx: RegionCtx, box: BlockBox, data: List<u8>, mirror: u32, rotation: u32) -> i32 {
+    return match ctx.blocks_transform(box, data, mirror, rotation) { ok(_) => 0, err(e) => e.code }
+}
+
+@command("bclipboard")
+pub fn clipboard(ctx: RegionCtx, mode: i32) -> Text {
+    return Text.plain(match clipboard_at(ctx, mode) { ok(s) => s, err(e) => "status {e.code}." })
 }
 
 // Four states in a 2 by 1 by 2 box, in Y, then Z, then X order.
@@ -534,6 +661,7 @@ fn statuses() {
     let state = h.attach(b.copy())
     var ctx = h.begin(SCOPE_REGION, false, [])
     check(host.block_set(ctx, overworld, floor, 1u32, 3u32) == STATUS_UNSUPPORTED, String("a write with no world lent"))
+    check(host.blocks_transform(ctx, cube, states_of(4096, 1u32), 0u32, 0u32, mut out) == STATUS_WRONG_PHASE and out.is_empty(), String("no registry to transform with"))
     check(host.block_get(ctx, overworld, floor, mut got) == STATUS_UNSUPPORTED, String("a read with no world lent"))
     h.end()
 
@@ -555,6 +683,8 @@ fn statuses() {
     check(host.block_set(ctx, nether, floor, 1u32, 3u32) == STATUS_OUT_OF_REGION, String("the nether"))
     check(host.block_set(ctx, overworld, AbiBlockPos { x: 480, y: -61, z: 0 }, 1u32, 3u32) == STATUS_OUT_OF_REGION, String("region 2"))
     check(host.block_set(ctx, overworld, AbiBlockPos { x: 48, y: -61, z: 0 }, 1u32, 3u32) == STATUS_NOT_FOUND, String("a chunk that isn't full"))
+    check(host.block_decay_leaves(ctx, nether, floor, 1u32) == STATUS_OUT_OF_REGION, String("leaves in the nether"))
+    check(host.block_decay_leaves(ctx, overworld, AbiBlockPos { x: 480, y: -61, z: 0 }, 1u32) == STATUS_OUT_OF_REGION, String("leaves in region 2"))
     check(host.blocks_write(ctx, overworld, cube, states_of(4096, 1u32), 3u32) == STATUS_OK, String("a box of 4,096 blocks"))
     let deeper = BlockBox { min_x: 0, min_y: -64, min_z: 0, max_x: 15, max_y: -48, max_z: 15 }
     check(host.blocks_write(ctx, overworld, deeper, states_of(4352, 1u32), 3u32) == STATUS_BAD_ARGUMENT, String("16 by 17 by 16 blocks"))
@@ -623,6 +753,7 @@ fn statuses() {
         _ = h.attach(m)
         ctx = h.begin(SCOPE_REGION, false, [])
         check(host.block_set(ctx, overworld, floor, 1u32, 3u32) == STATUS_WRONG_PHASE, "a write in mob_ai, acting {acting}")
+        check(host.block_decay_leaves(ctx, overworld, floor, 1u32) == STATUS_WRONG_PHASE, "leaves in mob_ai, acting {acting}")
         check(host.blocks_write(ctx, overworld, cube, states_of(4096, 1u32), 3u32) == STATUS_WRONG_PHASE, "a box in mob_ai, acting {acting}")
         h.end()
     }
@@ -638,6 +769,7 @@ fn statuses() {
         check(host.blocks_write(ctx, overworld, cube, states_of(4096, 1u32), 3u32) == STATUS_WRONG_PHASE, "a box in a permission vote, lent {lent}")
         check(host.block_get(ctx, overworld, floor, mut got) == STATUS_WRONG_PHASE, "a read in a permission vote, lent {lent}")
         check(host.blocks_read(ctx, overworld, cube, mut out) == STATUS_WRONG_PHASE, "a box read in a permission vote, lent {lent}")
+        check(host.blocks_transform(ctx, cube, states_of(4096, 1u32), 0u32, 0u32, mut out) == STATUS_WRONG_PHASE, "a transform in a permission vote, lent {lent}")
         check(host.world_top_y(ctx, overworld, 1, 2, 1, mut top) == STATUS_WRONG_PHASE, "the top in a permission vote, lent {lent}")
         h.end()
     }
@@ -694,11 +826,7 @@ fn prepared(rig: mut Rig) -> usize {
     return steve
 }
 
-// What player `at` is told after running `line`.
-fn said(rig: mut Rig, at: usize, line: String) -> String {
-    rig.clients[at].command_packets = some([])
-    rig.send(at, packet(ServerboundChatCommand { command: line.copy() }, State.Play))
-    rig.tick()
+fn read_reply(rig: mut Rig, at: usize, line: String) -> String {
     var reply: String? = none
     for _ in 0..400 {
         if let packets = mut rig.clients[at].command_packets {
@@ -713,10 +841,186 @@ fn said(rig: mut Rig, at: usize, line: String) -> String {
         rig.wait_step()
     }
     let got = reply else panic("no answer to {line}")
+    return got
+}
+
+// What player `at` is told after running `line`.
+fn said(rig: mut Rig, at: usize, line: String) -> String {
+    rig.clients[at].command_packets = some([])
+    rig.send(at, packet(ServerboundChatCommand { command: line.copy() }, State.Play))
+    rig.tick()
+    let got = read_reply(mut rig, at, line)
     // A command counts 20 towards the spam kick, which falls one a tick.
     rig.tick_n(20)
     rig.settle()
     return got
+}
+
+fn tick_raw(rig: mut Rig) {
+    rig.now += 50000000
+    rig.server.tick(rig.now)
+    rig.drain()
+}
+
+fn single_ticket_left(rig: Rig, context: str) -> u64 {
+    let tickets = rig.server.driver.value!.host.terrain_tickets.copy()
+    check(tickets.len() == 1, "{context}: expected 1 terrain ticket, got {tickets.len()}")
+    return tickets[0].left
+}
+
+fn terrain_ticket_limits(rig: mut Rig, steve: usize) {
+    _ = expect(mut rig, steve, "bterrain 3 14 -61 14", "budget -15.")
+    _ = expect(mut rig, steve, "bterrain 1 4096 -61 0", "status -15.")
+    if let driver = mut rig.server.driver.value { driver.host.settings.terrain_ticket_limit = 17 }
+    _ = expect(mut rig, steve, "bterrain 1 4096 -61 0", "queued -18.")
+    _ = expect(mut rig, steve, "bterrain 1 4112 -61 0", "status -15.")
+    // Full chunks keep their tickets by default. A shorter limit frees the slots for new requests.
+    check(rig.server.driver.value!.host.terrain_tickets.len() == 17, String("terrain tickets expired early"))
+    if let driver = mut rig.server.driver.value { driver.host.settings.terrain_ready_ticks = 2 }
+    rig.tick()
+    check(rig.server.driver.value!.host.terrain_tickets.len() == 17, String("ready tickets expired on the first tick"))
+    rig.tick()
+    check(rig.server.driver.value!.host.terrain_tickets.is_empty(), String("ready tickets were not released"))
+
+    // Lowering the limit below the active count blocks new distinct chunks until the active count
+    // drops below the new limit, while refreshes of already-active chunks stay OK.
+    if let driver = mut rig.server.driver.value {
+        driver.host.settings.terrain_ticket_limit = 3
+        driver.host.settings.terrain_ready_ticks = 100
+    }
+    _ = expect(mut rig, steve, "bterrain 1 14 -61 14", "queued 0.")
+    _ = expect(mut rig, steve, "bterrain 1 30 -61 14", "queued 0.")
+    _ = expect(mut rig, steve, "bterrain 1 46 -61 14", "queued 0.")
+    check(rig.server.driver.value!.host.terrain_tickets.len() == 3, String("expected three active terrain tickets"))
+    if let driver = mut rig.server.driver.value { driver.host.settings.terrain_ticket_limit = 2 }
+    _ = expect(mut rig, steve, "bterrain 1 46 -61 14", "queued 0.")
+    check(rig.server.driver.value!.host.terrain_tickets.len() == 3, String("duplicate refresh changed active ticket count"))
+    _ = expect(mut rig, steve, "bterrain 1 62 -61 14", "status -15.")
+    check(rig.server.driver.value!.host.terrain_tickets.len() == 2, String("oldest ticket did not expire to two"))
+    _ = expect(mut rig, steve, "bterrain 1 62 -61 14", "status -15.")
+    check(rig.server.driver.value!.host.terrain_tickets.len() == 1, String("second ticket did not expire to one"))
+    _ = expect(mut rig, steve, "bterrain 1 62 -61 14", "queued 0.")
+    check(rig.server.driver.value!.host.terrain_tickets.len() == 1, String("distinct chunk did not queue once active count dropped"))
+
+    // `terrain_ready_ticks = 1` releases a full chunk on the very next tick.
+    if let driver = mut rig.server.driver.value { driver.host.settings.terrain_ready_ticks = 1 }
+    rig.tick()
+    check(rig.server.driver.value!.host.terrain_tickets.is_empty(), String("ready_ticks = 1 did not release full chunk on the next tick"))
+
+    // While a requested chunk is not yet full, `terrain_ready_ticks = 1` does not shorten its
+    // 100-tick wait; once it becomes full with `left < ready_ticks`, its deadline is not extended.
+    check(not rig.server.chunk_full_for_test(0, 512, 0), String("chunk 512,0 was already full"))
+    if let driver = mut rig.server.driver.value {
+        driver.host.settings.terrain_ticket_limit = 16
+        driver.host.settings.terrain_ready_ticks = 1
+    }
+    rig.clients[steve].command_packets = some([])
+    rig.send(steve, packet(ServerboundChatCommand { command: String("bterrain 1 8192 -61 0") }, State.Play))
+    let stall = rig.server.stall_chunk_io_for_test(0) else panic("overworld chunk IO did not start")
+    tick_raw(mut rig)
+    let queued = read_reply(mut rig, steve, String("bterrain 1 8192 -61 0"))
+    check(queued.contains("queued -18."), "bterrain 1 8192 -61 0: {queued}, not queued -18.")
+    if rig.server.driver.value!.host.terrain_tickets.is_empty() {
+        tick_raw(mut rig)
+    }
+    check(not rig.server.chunk_full_for_test(0, 512, 0), String("stalled chunk became full immediately"))
+    check(single_ticket_left(rig, "after queueing") == 100u64, String("stalled terrain ticket did not start at 100 ticks"))
+    for _ in 0..75 {
+        tick_raw(mut rig)
+    }
+    check(not rig.server.chunk_full_for_test(0, 512, 0), String("stalled chunk became full before release"))
+    check(single_ticket_left(rig, "while not full") == 25u64, String("terrain_ready_ticks shortened pre-full wait"))
+    if let driver = mut rig.server.driver.value { driver.host.settings.terrain_ready_ticks = 50 }
+    var release = stall
+    release.send(true)
+    var left = 25u64
+    while not rig.server.chunk_full_for_test(0, 512, 0) and left > 5 {
+        rig.tick()
+        left -= 1
+        let got = single_ticket_left(rig, "while loading")
+        check(got == left, "ticket ttl changed unexpectedly while loading: {got} vs {left}")
+    }
+    check(rig.server.chunk_full_for_test(0, 512, 0) and left > 2 and left < 50, "released chunk did not become full with left < ready_ticks (left {left})")
+    // One full tick with `left < ready_ticks` must still count down without extending.
+    rig.tick()
+    left -= 1
+    let after_full = single_ticket_left(rig, "after becoming full")
+    check(after_full == left, "full chunk extended ticket past remaining ttl: {after_full} vs {left}")
+    while left > 1 {
+        rig.tick()
+        left -= 1
+    }
+    check(single_ticket_left(rig, "before deadline") == 1u64, String("ticket expired before the 100-tick deadline"))
+    rig.tick()
+    check(rig.server.driver.value!.host.terrain_tickets.is_empty(), String("ticket stayed active past the 100-tick deadline"))
+
+    // `terrain_ready_ticks > 100` keeps a full chunk loaded past tick 100 and expires at tick 120.
+    if let driver = mut rig.server.driver.value {
+        driver.host.settings.terrain_ticket_limit = 16
+        driver.host.settings.terrain_ready_ticks = 120
+    }
+    rig.clients[steve].command_packets = some([])
+    rig.send(steve, packet(ServerboundChatCommand { command: String("bterrain 1 14 -61 14") }, State.Play))
+    tick_raw(mut rig)
+    let long_reply = read_reply(mut rig, steve, String("bterrain 1 14 -61 14"))
+    check(long_reply.contains("queued 0."), "bterrain 1 14 -61 14: {long_reply}, not queued 0.")
+    if rig.server.driver.value!.host.terrain_tickets.is_empty() {
+        tick_raw(mut rig)
+    }
+    check(single_ticket_left(rig, "queued with ready_ticks = 120") == 100u64, String("ready_ticks = 120 ticket did not start at 100"))
+    tick_raw(mut rig)
+    check(single_ticket_left(rig, "full with ready_ticks = 120") == 119u64, String("ready_ticks = 120 did not extend full chunk to 120 ticks"))
+    for _ in 0..100 {
+        tick_raw(mut rig)
+    }
+    check(single_ticket_left(rig, "past tick 100") == 19u64, String("ready_ticks = 120 did not stay active past tick 100"))
+    for _ in 0..18 {
+        tick_raw(mut rig)
+    }
+    check(single_ticket_left(rig, "before tick 120") == 1u64, String("ready_ticks = 120 expired before tick 120"))
+    tick_raw(mut rig)
+    check(rig.server.driver.value!.host.terrain_tickets.is_empty(), String("ready_ticks = 120 stayed active past tick 120"))
+
+    // Lowering `terrain_ready_ticks` at runtime still caps an already-ready extended ticket.
+    rig.clients[steve].command_packets = some([])
+    rig.send(steve, packet(ServerboundChatCommand { command: String("bterrain 1 14 -61 14") }, State.Play))
+    tick_raw(mut rig)
+    _ = read_reply(mut rig, steve, String("bterrain 1 14 -61 14"))
+    if rig.server.driver.value!.host.terrain_tickets.is_empty() {
+        tick_raw(mut rig)
+    }
+    tick_raw(mut rig)
+    check(single_ticket_left(rig, "before runtime lowering") == 119u64, String("extended ticket did not reach 119 ticks"))
+    if let driver = mut rig.server.driver.value { driver.host.settings.terrain_ready_ticks = 2 }
+    tick_raw(mut rig)
+    check(single_ticket_left(rig, "after runtime lowering") == 1u64, String("runtime lowering did not cap extended ticket to 2 ticks"))
+    tick_raw(mut rig)
+    check(rig.server.driver.value!.host.terrain_tickets.is_empty(), String("lowered extended ticket was not released"))
+
+    // `terrain_ticket_limit` above the old 512 cap accepts a 600-chunk batch and rejects the 601st.
+    if let driver = mut rig.server.driver.value {
+        driver.host.settings.terrain_ticket_limit = 600
+        driver.host.settings.terrain_ready_ticks = 1
+    }
+    rig.clients[steve].command_packets = some([])
+    rig.send(steve, packet(ServerboundChatCommand { command: String("bterrain 5 16 600 16") }, State.Play))
+    tick_raw(mut rig)
+    let batch_reply = read_reply(mut rig, steve, String("bterrain 5 16 600 16"))
+    check(batch_reply.contains("batch 600 -15."), "bterrain 5 16 600 16: {batch_reply}, not batch 600 -15.")
+    if rig.server.driver.value!.host.terrain_tickets.is_empty() {
+        tick_raw(mut rig)
+    }
+    check(rig.server.driver.value!.host.terrain_tickets.len() == 600, String("expected 600 active terrain tickets above old 512 cap"))
+    for _ in 0..120 {
+        if rig.server.driver.value!.host.terrain_tickets.is_empty() { break }
+        rig.tick()
+    }
+    check(rig.server.driver.value!.host.terrain_tickets.is_empty(), String("600-ticket batch did not clear"))
+    rig.tick_n(20)
+    if let driver = mut rig.server.driver.value {
+        driver.host.settings.terrain_ticket_limit = 16
+        driver.host.settings.terrain_ready_ticks = 100
+    }
 }
 
 // `line`'s answer, which must hold `want`.
@@ -863,17 +1167,56 @@ fn loot_and_heal(rig: mut Rig, steve: usize, runtime: String) {
     println("{runtime}: seeded container loot matches data merge, item consumption heals and clamps")
 }
 
+fn clipboard_roundtrip(rig: mut Rig, steve: usize) {
+    // The second layer distinguishes a transposed row from a transposed
+    // stack of rows. Check the destination independently of the inverse.
+    let source: List<str> = [
+        "minecraft:oak_log[axis=x]", "minecraft:gold_block",
+        "minecraft:iron_block", "minecraft:diamond_block",
+        "minecraft:blue_glazed_terracotta[facing=north]", "minecraft:emerald_block",
+        "minecraft:orange_glazed_terracotta[facing=east]", "minecraft:air",
+        "minecraft:air", "minecraft:air",
+        "minecraft:air", "minecraft:air",
+    ]
+    let expected: List<str> = [
+        "minecraft:oak_log[axis=z]", "minecraft:iron_block", "minecraft:blue_glazed_terracotta[facing=west]",
+        "minecraft:gold_block", "minecraft:diamond_block", "minecraft:emerald_block",
+        "minecraft:orange_glazed_terracotta[facing=south]", "minecraft:air", "minecraft:air",
+        "minecraft:air", "minecraft:air", "minecraft:air",
+    ]
+    for i in 0..12 {
+        rig.console("setblock {18 + i % 2} {-58 + i / 6} {20 + (i / 2) % 3} {source[usize.wrap(i)]}")
+    }
+    rig.console("fill 24 -58 20 26 -57 21 minecraft:stone")
+    rig.tick()
+    _ = expect(mut rig, steve, "bclipboard 0", "rectangle verified.")
+    _ = expect(mut rig, steve, "bclipboard 2", "line and single verified.")
+    _ = expect(mut rig, steve, "bclipboard 3", "refused -1 -1 -1 -1 -1 -1.")
+    for i in 0..12 {
+        check(holds(mut rig, 24 + i % 3, -58 + i / 6, 20 + (i / 3) % 2, "minecraft:stone"), "pure transform changed target {i}")
+    }
+    _ = expect(mut rig, steve, "bclipboard 1", "rectangle queued.")
+    for i in 0..12 {
+        let block = source[usize.wrap(i)]
+        let moved = expected[usize.wrap(i)]
+        check(holds(mut rig, 18 + i % 2, -58 + i / 6, 20 + (i / 2) % 3, block), "clipboard changed source {i}: {block}")
+        check(holds(mut rig, 24 + i % 3, -58 + i / 6, 20 + (i / 3) % 2, moved), "clipboard target {i}: expected {moved}")
+    }
+}
+
 fn chunk_data_roundtrip(rig: mut Rig, steve: usize, stone: u32) {
     rig.clients[steve].listening = true
     rig.console(String("setblock 3 -60 3 minecraft:white_banner"))
     rig.tick()
     rig.clients[steve].block_entities.clear()
     rig.clients[steve].play_bytes = some([])
+    check(answer(mut rig, "execute if biome 2 2 2 minecraft:plains").contains("passed"), String("the flat world isn't plains"))
     let before = expect(mut rig, steve, "bchunk 0 0", "chunk data 0 ")
     _ = expect(mut rig, steve, "bchunk 1 {stone}", "chunk data applied.")
     let after = expect(mut rig, steve, "bchunk 0 0", "chunk data {stone} ")
     let old_biome = u32.parse(before.split("chunk data 0 ")[1].split(".")[0])!
     check(after.contains("chunk data {stone} {(old_biome + 1u32) % 2u32}."), "biomes: {before} to {after}")
+    check(answer(mut rig, "execute if biome 2 2 2 minecraft:plains").contains("failed"), String("commands still see the flat world's biome"))
     check(rig.clients[steve].block_entities.any(|p| p.pos == BlockPos { x: 3, y: -60, z: 3 } and p.tag.to_snbt().contains("merged banner")), String("the client did not receive the merged banner"))
     let names = packet_names(State.Play, Bound.Clientbound)
     check(rig.clients[steve].play_bytes!.any(|p| names[usize.wrap(p.0)] == "chunks_biomes"), String("the client did not receive the replaced biomes"))
@@ -903,6 +1246,12 @@ fn exercise(dir: String, runtime: String) {
     _ = expect(mut rig, steve, "btop 14 14", "top -60.")
     _ = expect(mut rig, steve, "bget 14 -61 14", "is {s.grass}.")
     _ = expect(mut rig, steve, "bscan 0 -61 0 15 -61 15 {s.grass}", "count 256 of 256.")
+    _ = expect(mut rig, steve, "bterrain 0 14 -61 14", "remote {s.grass} -60.")
+    _ = expect(mut rig, steve, "bterrain 0 30000000 -61 14", "status -1.")
+    _ = expect(mut rig, steve, "bterrain 0 14 400 14", "status -1.")
+    _ = expect(mut rig, steve, "bterrain 2 14 -61 14", "status -1.")
+    _ = expect(mut rig, steve, "bterrain 4 14 64 14", "local -11 -11.")
+    _ = expect(mut rig, steve, "bterrain 1 30000000 -61 14", "status -1.")
 
     // Refusals, which set nothing. The server is one region, so a far block is in it but not
     // loaded, while another world is outside it.
@@ -918,6 +1267,32 @@ fn exercise(dir: String, runtime: String) {
     _ = expect(mut rig, steve, "bbudget", "budget 0 0 0 0 0 0 0 0 -15 -15.")
     _ = expect(mut rig, steve, "bget 14 -60 14", "is 0.")
 
+    // A request must not tick a replacement, supported or player-placed leaves, or another block.
+    rig.console(String("gamerule random_tick_speed 0"))
+    rig.console(String("setblock 12 -60 2 minecraft:oak_leaves[distance=7,persistent=false]"))
+    let unsupported = rig.server.block_state_for_test(0, 12, -60, 2)
+    _ = expect(mut rig, steve, "bdecay {s.stone}", "queued.")
+    _ = expect(mut rig, steve, "bget 12 -60 2", "is {unsupported}.")
+    // Other leaves put there since, which would decay as well, stay.
+    rig.console(String("setblock 12 -60 2 minecraft:birch_leaves[distance=7,persistent=false]"))
+    let birch = rig.server.block_state_for_test(0, 12, -60, 2)
+    rig.console(String("setblock 12 -60 2 minecraft:oak_leaves[distance=7,persistent=false]"))
+    _ = expect(mut rig, steve, "bputdecay {birch} {unsupported}", "queued.")
+    _ = expect(mut rig, steve, "bget 12 -60 2", "is {birch}.")
+    rig.console(String("setblock 12 -60 2 minecraft:oak_leaves[distance=7,persistent=false]"))
+    _ = expect(mut rig, steve, "bdecay {unsupported}", "queued.")
+    _ = expect(mut rig, steve, "bget 12 -60 2", "is 0.")
+    for block in ["oak_leaves[distance=7,persistent=true]", "oak_leaves[distance=1,persistent=false]", "stone"] {
+        if block == "oak_leaves[distance=1,persistent=false]" { rig.console(String("setblock 12 -61 2 minecraft:oak_log")) }
+        rig.console("setblock 12 -60 2 minecraft:{block}")
+        let current = rig.server.block_state_for_test(0, 12, -60, 2)
+        _ = expect(mut rig, steve, "bdecay {current}", "queued.")
+        _ = expect(mut rig, steve, "bget 12 -60 2", "is {current}.")
+    }
+    rig.console(String("setblock 12 -60 2 air"))
+    rig.console(String("setblock 12 -61 2 grass_block"))
+    rig.console(String("gamerule random_tick_speed 3"))
+
     // The call doesn't read its own write back; the next one does.
     _ = expect(mut rig, steve, "bputget 14 -60 2 {s.stone}", "was 0.")
     _ = expect(mut rig, steve, "bget 14 -60 2", "is {s.stone}.")
@@ -926,6 +1301,9 @@ fn exercise(dir: String, runtime: String) {
     for (x, z, state) in [(14, 6, s.stone), (15, 6, s.dirt), (14, 7, s.planks), (15, 7, s.stone)] {
         _ = expect(mut rig, steve, "bget {x} -60 {z}", "is {state}.")
     }
+
+    clipboard_roundtrip(mut rig, steve)
+    println("{runtime}: clipboard orientations, 4,096 cells, refusals, source and deferred paste verified")
 
     // 2: the change is sent to clients, and with 0 it isn't.
     for (x, flags, sent) in [(2, 0, false), (6, 2, true)] {
@@ -1032,12 +1410,12 @@ fn exercise(dir: String, runtime: String) {
     check(suggested == s.stone, "the suggestion's block: {suggested}, stone {s.stone}")
 
     loot_and_heal(mut rig, steve, runtime)
+    terrain_ticket_limits(mut rig, steve)
     chunk_data_roundtrip(mut rig, steve, s.stone)
     discarded_chunk_data(mut rig, steve, s.stone)
     check(faults(mut rig) == [String("failed")], String("the faulted chunk callback was not reported"))
 
-    // Last, as a WebAssembly plugin can't run again after a fault until it's reloaded: three
-    // tasks in one step, of which only the first, which succeeds, sets its block.
+    // Three tasks in one step, of which only the first, which succeeds, sets its block.
     let before = faults(mut rig)
     check(before.is_empty(), "faults before the tasks: {before}")
     _ = expect(mut rig, steve, "bpair {s.stone}", "paired 0 0 0.")
@@ -1063,9 +1441,21 @@ fn recorded(dir: String) {
     server.install_plugins(host)
     let port = server.listen("127.0.0.1", 0)!
     var rig = Rig { net: net, server: server, port: port, clients: [], now: 0, loud: false }
+    check(rig.server.driver.value!.host.plugins[0].runtime == (if is_file(join(dir.copy(), "plugins/builder.{native_ext()}")) { "native" } else { "wasm" }), String("unexpected terrain fixture runtime"))
     rig.server.reseed_levels(0, 1685)
     let steve = prepared(mut rig)
+    clipboard_roundtrip(mut rig, steve)
     let s = states(mut rig)
+    let teleport = rig.clients[steve].teleport
+    _ = expect(mut rig, steve, "bterrain 0 4096 -61 0", "status -18.")
+    _ = expect(mut rig, steve, "bterrain 1 4096 -61 0", "queued -18.")
+    var ready = false
+    for _ in 0..3 {
+        let reply = said(mut rig, steve, "bterrain 0 4096 -61 0")
+        if reply.contains("remote {s.grass} -60.") { ready = true; break }
+        check(reply.contains("status -18."), "unexpected terrain result: {reply}")
+    }
+    check(ready and rig.clients[steve].teleport == teleport, String("destination did not load without teleporting"))
     rig.console(String("setblock 2 -60 6 minecraft:redstone_lamp"))
     rig.console(String("setblock 2 -60 22 minecraft:chest\{Items:[\{Slot:0b,id:\"minecraft:diamond\",count:3\}]\}"))
     for line in ["bput 3 -60 6 {s.power} 3", "bput 2 -55 26 {s.sand} 3", "bput 8 -55 26 {s.sand} 515", "btiles 14 -60 6 {s.stone} {s.dirt} {s.planks} {s.stone}", "bput 2 -60 22 0 3", "bputget 14 -60 2 {s.stone}"] {
@@ -1119,7 +1509,7 @@ pub fn main() {
         if let root = prebuilt {
             copy_dir_all(join(root, String(runtime)), plugins.copy())!
         } else {
-            check(build_plugin(dir.copy(), ID, String(BUILDER), CAPABILITIES, runtime == "wasm"), String("building builder needs calx"))
+            check(build_plugin(dir.copy(), ID, String(BUILDER), CAPABILITIES, runtime == "wasm", "1.19"), String("building builder needs calx"))
         }
         if let root = variable(publish) {
             make_dir_all(root.copy())!

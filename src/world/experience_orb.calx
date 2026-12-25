@@ -22,13 +22,14 @@ import nbt.tag.{Tag}
 import random.legacy.{LegacyRandom}
 import server.log.{Entry}
 import world.body.{Body, BodyFacts, EntitySound, PORTAL_DELAY, int_or, short_or}
-import world.collision.{Aabb, CollisionBlocks}
+import world.collision.{Aabb, CollisionBlocks, counted_ground}
 import world.damage.{BYPASSES_INVULNERABILITY, DamageTypes}
 import world.entity_data.{EntityData, floating_data}
-import world.inside.{Acted, BlockEffect, Collector, EXTINGUISH, FIRE_IGNITE, FREEZE, LAVA_IGNITE, Gateways, Movement, Rain, Touched, bubble_open_above, fluid_effects, inside_told, touch_block_with}
+import world.inside.{Acted, BlockEffect, Collector, EXTINGUISH, FIRE_IGNITE, FREEZE, LAVA_IGNITE, Gateways, Movement, Rain, Touched, bubble_open_above, fluid_effects, inside_told, risen, touch_block_with}
 import world.pos.{BlockPos}
 import world.movement.{Mover, MovementStates, moved}
 import world.portal.{free_center}
+import world.refs.{EntityRefs}
 import world.scoreboard.{Allegiance}
 import worldgen.facts.{Facts}
 
@@ -57,6 +58,12 @@ pub struct Follower {
     /// and last client movement input (`AbstractHorse.tickRidden` `gallopSoundCounter` reset, CAL-1522).
     pub input_forward: bool = false
     pub input_backward: bool = false
+    /// The other keys a rider's client says it holds, and whether the server moves what they
+    /// steer by them, as their client can't, `connection_server_steers`.
+    pub input_left: bool = false
+    pub input_right: bool = false
+    pub input_jump: bool = false
+    pub server_steers: bool = false
     /// `isInvulnerable`, which a spear's stab passes over, `isInvulnerableToPiercingWeapon`
     /// (CAL-1143).
     pub invulnerable: bool = false
@@ -70,6 +77,8 @@ pub struct Follower {
     /// of tempting items what's in its hands is in, `world.goals`' `TEMPT_` bits (CAL-158).
     pub discrete: bool = false
     pub tempts: u64 = 0
+    /// Whether a plugin has mobs not see them, `getVisibilityPercent` 0 (CAL-2676).
+    pub unseen: bool = false
     /// Its UUID, by which a living entity it hurt finds it, `EntityReference` (D442).
     pub uuid: (i64, i64)? = none
     /// What its alliances are made of, its team's name among them, `getTeam`, which mobs' combat
@@ -232,6 +241,17 @@ pub struct Mask {
 }
 
 impl Follower {
+    /// The entities it names, itself among them, for the split tick's census (CAL-2305).
+    pub fn refs_into(self, r: mut EntityRefs) {
+        r.id(self.id)
+        r.uuid(self.uuid)
+        r.uuids_of(self.grudges)
+        r.some_id(self.hurt_by)
+        r.uuid(self.hurt_by_uuid)
+        r.some_id(self.hurt_mob)
+        r.uuid(self.owner)
+    }
+
     /// `hasEffect` of the kind `id` (D514).
     pub fn has_effect(self, id: i32) -> bool {
         return self.effects.contains(id)
@@ -242,6 +262,7 @@ impl Follower {
     /// the visibility each thing it wears leaves it to that type, in its slots' order, a mob's too
     /// (CAL-1088); no less than 0 nor more than 10, `Mth.clamp`.
     pub fn visibility(self, kind: i32) -> f64 {
+        if self.unseen { return 0.0 }
         var v = if self.discrete { 0.8 } else { 1.0 }
         if self.invisible {
             let cover = self.armor_cover.max(0.1f32)
@@ -271,9 +292,9 @@ pub struct ExperienceOrb {
     pub count: i32 = 1
     pub age: i32 = 0
     pub health: i32 = 5
-    /// The player it follows, `followingPlayer`, as it last found them (CAL-172): vanilla keeps
-    /// the object, so a player who left, or whose old body their respawn left, is followed where
-    /// they were, and one in another level where they are there.
+    /// The player it follows, `followingPlayer`, as it last found them, and which of the server's
+    /// player objects they are (CAL-172): one whose body was removed is let go, and one in another
+    /// level is followed where they are there.
     pub followed: Follower? = none
     /// Whether it's due to look for orbs to take in this tick.
     pub merge_due: bool = false
@@ -541,7 +562,7 @@ impl ExperienceOrb {
         }
         let fall_speed = self.body.vy
         let (vx, vy, vz) = (self.body.vx, self.body.vy, self.body.vz)
-        self.body.move_by(f, m, t, blocks, vx, vy, vz)
+        self.body.move_by_no_fall(f, m, t, blocks, vx, vy, vz)
         for (a, heard) in self.body.moved_acts(f, t, blocks, true, mut sounds) {
             self.act(a.copy(), heard)
         }
@@ -550,7 +571,7 @@ impl ExperienceOrb {
         var friction = 0.98f32
         if self.body.on_ground {
             let (bx, by, bz) = self.body.on_pos(f, t, blocks, 0.999999f32)
-            friction = friction * m.friction(f.block(blocks.collision_state(bx, by, bz) ?? 0))
+            friction = friction * m.friction_of(f, counted_ground(f, blocks, bx, by, bz))
         }
         let scale = f64(friction)
         self.body.vx = self.body.vx * scale
@@ -675,6 +696,7 @@ impl ExperienceOrb {
         if not self.body.removed {
             self.tell_met(told.rest(), sounds.len())
         }
+        self.body.ask_inside(f, mut c)
         for e in c.finish() {
             if self.body.removed {
                 break
@@ -719,6 +741,9 @@ impl ExperienceOrb {
                 },
             }
         }
+        for (a, heard) in self.body.land(f, t, blocks, risen(moves), none, mut sounds) {
+            self.act(a.copy(), heard)
+        }
         let rained = self.body.in_rain(blocks)
         let freezing = self.body.extras.contains("TicksFrozen")
         self.body.after_inside(false, was, freezing, rained, mut sounds)
@@ -761,24 +786,27 @@ impl ExperienceOrb {
     }
 
     // `followNearbyPlayer`: the player it follows, as they are now among `players` or `away`, or
-    // as it last found them where their object's gone, kept while they're no spectator and within
-    // 8 blocks, else the nearest of `players` within 8 who isn't a spectator, if they aren't
-    // dead, `getNearestPlayer`; then pulled toward the middle of their eyes' height, the harder
-    // the nearer.
+    // none where their body's removed (neither), kept while they're no spectator and within 8
+    // blocks, else the nearest of `players` within 8 who isn't a spectator, if they aren't dead,
+    // `getNearestPlayer`; then pulled toward the middle of their eyes' height, the harder the
+    // nearer.
     fn follow(mut self, players: List<Follower>, away: List<Follower>) {
         if let kept = self.followed.take() {
-            var now = kept
+            var now: Follower? = none
             for p in players {
-                if p.id == now.id and p.object == now.object {
-                    now = p.copy()
+                if p.id == kept.id and p.object == kept.object {
+                    now = some(p.copy())
                 }
             }
             for p in away {
-                if p.id == now.id and p.object == now.object {
-                    now = p.copy()
+                if p.id == kept.id and p.object == kept.object {
+                    now = some(p.copy())
                 }
             }
-            self.followed = some(now)
+            self.followed = none
+            if let found = now {
+                self.followed = some(found)
+            }
         }
         let keep = match self.followed {
             some(p) => not p.spectator and self.distance_to(p) <= 64.0,
@@ -874,7 +902,7 @@ pub fn orb_values(amount: i32) -> List<i32> {
 // `noCollision(box)` with no entity, as an orb asks it: whether a block's shape meets `b`, as an
 // empty collision context sees them, always above and never falling.
 fn blocked<B: CollisionBlocks>(f: Facts, m: MovementStates, blocks: B, b: Aabb) -> bool {
-    return not m.colliders(f, blocks, b, Mover.empty()).is_empty()
+    return m.has_collider(f, blocks, b, Mover.empty())
 }
 
 // `Vec3.normalize`: none where it's shorter than 1.0E-5F.

@@ -142,6 +142,10 @@ Tanto con `@export_fn` como con `@export_service`, llama a un manejador que decl
 
 Cualquier plugin cargado puede buscar un servicio y llamarlo. El host fija `caller`, así que un plugin no puede llamar haciéndose pasar por otro, y un servicio que actúa en nombre de quien lo llama, o que se fía de lo que le dicen, comprueba `caller` primero y rechaza a los plugins que no conoce.
 
+Si un servicio necesita entradas que no se graban, usa `@export_service("live:bank", version: "1.2.0")` o pasa `live:bank` a `service_export`. Solo la exportación lleva `live:`. Usa `bank` en `@service_fn` y `service_lookup`. Exportar `bank` y `live:bank` en el mismo plugin devuelve `conflict`. Buscar `live:bank` devuelve `bad_argument`. El servidor deniega estas exportaciones cuando `record-inputs` está activado o durante la reproducción.
+
+Un plugin puede exportar hasta 256 servicios. El nombre público ocupa de 1 a 128 bytes, sin contar `live:`. Usa minúsculas `a-z`, `0-9`, `_` y `-` en segmentos no vacíos separados por puntos. La versión exportada admite hasta 128 bytes y el requisito de versión de la búsqueda hasta 256 bytes.
+
 Este banco guarda un total de monedas y exporta un servicio de depósito, solo para la tienda, que suma al total y responde con el nuevo total como texto:
 
 ```calx
@@ -207,7 +211,7 @@ Deshacer una llamada alcanza lo que pidió al host, no al plugin del servicio en
 
 Enumera los nombres exportados en `service_undo = ["bank"]` en `plugin.toml` para recibir `CALL_KIND_SERVICE_UNDO` una vez por llamada deshecha. Al terminar la llamada más externa, el host envía la notificación en el mismo ámbito y con el handle y la entrada originales. La notificación no puede llamar a otros servicios.
 
-Un servicio que falla o da un fallo grave deshace su propio trabajo y lo que llamó, y quien lo llamó recibe el estado y sigue. Un fallo grave cuenta para el servicio que lo tuvo, nunca para quien lo llamó, y suficientes de ellos desactivan el plugin del servicio como desactivarían cualquier plugin. Un servicio WebAssembly que provoca un trap queda roto: cada llamada posterior recibe `service_failed` y cuenta otro fallo grave, hasta que suficientes de ellos desactivan su plugin y las llamadas reciben `stale_handle`.
+Un servicio que falla o da un fallo grave deshace su propio trabajo y lo que llamó, y quien lo llamó recibe el estado y sigue. Un fallo grave cuenta para el servicio que lo tuvo, nunca para quien lo llamó, y suficientes de ellos desactivan el plugin del servicio como desactivarían cualquier plugin. Un servicio WebAssembly que provoca un trap recibe una [instancia nueva](capabilities-and-budgets.md#faults) para su siguiente llamada, salvo que su plugin pida `hold_tick`. Una vez desactivado su plugin, las llamadas reciben `stale_handle`.
 
 Un cambio que un servicio hace a un jugador, como un prefijo, es del plugin del servicio, no de quien lo llama: ese plugin puede deshacerlo, y desaparece cuando ese plugin se desactiva.
 
@@ -215,7 +219,11 @@ Un plugin no puede llamar a sus propios servicios, ni a un plugin que ya se est�
 
 Una [recarga en vivo](reloading.md#services) del plugin del servicio mantiene el handle cuando su nueva versión vuelve a exportar el servicio en una versión que cumple cada requisito con el que quienes lo llaman lo buscaron, así que quienes lo llaman siguen llamando a la nueva versión. Si no, el handle queda obsoleto.
 
-En `plugin.toml`, enumera los nombres exportados en `query_services = ["lookup"]` para permitir llamadas desde `sense` y `act` de `mob_ai`. Los demás servicios devuelven `denied`. Las consultas pueden leer y responder; las mutaciones del host, los sorteos aleatorios, las llamadas anidadas y las órdenes al mob devuelven `wrong_phase`. WASM usa una instancia desechable con los registros de la carga, no la memoria activa. El código nativo de confianza no debe cambiar el estado persistente fuera de la ABI. La reproducción devuelve el estado y los bytes registrados, incluidos rechazos por presupuesto y retrasos, sin ejecutar el servicio.
+Si un plugin mantiene un recurso durante toda la vida del proceso, pon `reloadable = false` en el nivel superior de `plugin.toml`. El valor predeterminado es `true`. Si cualquiera de las dos versiones indica `false`, hay que reiniciar para sustituir el plugin. El [proveedor de identidad local](providers.md#authentication) activo siempre requiere un reinicio.
+
+En `plugin.toml`, enumera los nombres exportados en `query_services = ["lookup"]` para permitir llamadas desde `sense` y `act` de `mob_ai`. Las consultas pueden leer y responder; las mutaciones del host, los sorteos aleatorios, las llamadas anidadas y las órdenes al mob devuelven `wrong_phase`. WASM usa una instancia desechable con los registros de la carga, no la memoria activa. El código nativo de confianza no debe cambiar el estado persistente fuera de la ABI. La reproducción devuelve el estado y los bytes registrados, incluidos rechazos por presupuesto y retrasos, sin ejecutar el servicio.
+
+Un servicio exportado en `act_services = ["write"]` también se puede llamar desde `act` de `mob_ai`, pero no desde `sense`. Puede usar la API de consulta, escribir o eliminar los registros de su propio plugin y encolar órdenes para la criatura que actúa. No puede modificar el mundo directamente, llamar a otros servicios, obtener números aleatorios ni realizar E/S externa. Los registros y las órdenes solo se confirman si `act` termina con éxito. Un fallo o el agotamiento del presupuesto los revierte. La reproducción devuelve el estado y los bytes grabados y prepara los efectos grabados sin ejecutar el servicio. Las variables globales y la memoria del invitado no forman parte de la transacción.
 
 ## Tiempo {#time}
 
@@ -233,7 +241,7 @@ Una grabación guarda lo que decidió el reloj sobre cada llamada, y una repetic
 
 ## Métodos RPC de gestión {#management-rpc-methods}
 
-Un plugin también puede añadir métodos a la API JSON-RPC del servidor de gestión, que sus clientes llaman con el secreto de gestión. Cada uno se llama `plugin:<id>/<name>`, con el ID del plugin, así que no puede quitarle el nombre a otro plugin ni a vanilla. Registrar uno requiere la característica y la capacidad `management_rpc`. La capacidad nunca se concede al solicitarla: la concede el operador al confiar en el plugin en `trusted-plugins`, o en `plugins/capabilities.toml`:
+Un plugin también puede añadir métodos a la API JSON-RPC del servidor de gestión, que sus clientes llaman con el secreto de gestión. Cada uno se llama `plugin:<id>/<name>`, con el ID del plugin, así que no puede quitarle el nombre a otro plugin ni a vanilla. Registrar uno requiere la característica y la capacidad `management_rpc`. Con `require-trusted-plugins=true`, la capacidad no se concede al solicitarla: la concede el operador al confiar en el plugin en `trusted-plugins`, o en `plugins/capabilities.toml`:
 
 ```toml
 [plugins.clock]
@@ -273,7 +281,7 @@ Un panic, una parada por presupuesto, una llamada omitida o un resultado que no 
 
 | Llamada | Hace | Falla con |
 | --- | --- | --- |
-| `service_export(name, version)` | Exporta un servicio y devuelve su handle. Instancia global, mientras se carga el plugin. | `bad_argument` para un nombre o una versión no válidos, `conflict` cuando el plugin ya exporta ese nombre. |
+| `service_export(name, version)` | Exporta un servicio y devuelve su handle. Instancia global, mientras se carga el plugin. | `bad_argument` para un nombre o una versión no válidos, `conflict` cuando el plugin ya exporta ese nombre. `denied` al exportar un servicio en vivo durante la grabación o reproducción. `budget_exceeded` al alcanzar el límite de servicios o handles. |
 | `service_lookup(plugin, name, version)` | Busca un servicio de otro plugin cuya versión cumpla un requisito, como `^1.2`, y devuelve su handle. En una región, en la instancia global y en el hilo de red. | `not_found` cuando el plugin no está cargado o no exporta ese servicio, `bad_argument` para un ID, un nombre o un requisito mal formados. |
 | `service_call(service, function, input)` | Llama a una función de un servicio, por su índice, en el ámbito de quien llama, y devuelve su resultado. El servicio define qué contienen `input` y el resultado. En una región, en la instancia global y en el hilo de red. | Los estados de abajo. |
 | `rpc_register(name, description)` | Registra un método RPC de gestión, `plugin:<id>/<name>`, y devuelve su handle. Instancia global, mientras se carga el plugin. | `bad_argument` para un nombre que no sea de 1 a 64 caracteres de `a-z`, `0-9`, `_`, `-`, `.` y `/`, o que empiece o termine con `/`, o para una descripción de más de 256 bytes; `conflict` cuando el plugin ya registró ese nombre; `missing_capability` sin `management_rpc`. |

@@ -8,7 +8,7 @@
 /// exception `Unimplemented`, which the rig reports as such.
 module worldgen.features
 
-import json.tree.{Json, Member, as_string, parse}
+import json.tree.{Json, Member, as_string, parse, write_object}
 import math.mth.{SinTable}
 import pack.data.{Data}
 import random.legacy.{LegacyRandom}
@@ -21,16 +21,17 @@ import world.block_flags.{AIR}
 import world.chunk.{MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES, OCEAN_FLOOR, OCEAN_FLOOR_WG, WORLD_SURFACE}
 import worldgen.caves.{Cluster, Crevasse, Geode, LargeSpeleothem, Speleothem, place_cluster, place_crevasse, place_geode, place_large_speleothem, place_speleothem, read_cluster, read_crevasse, read_geode, read_large_speleothem, read_speleothem}
 import worldgen.codec.{bool_of, double_of, field, float_range, float_range_field, int_field, int_of, int_range_field, map_of, no_key, optional_bool_field, type_of}
+import worldgen.custom_features.{FeatureHook}
 import worldgen.density.{data_json}
 import worldgen.end.{EndGateway, EndSpikes, place_chorus_plant, place_end_gateway, place_end_island, place_end_platform, place_end_podium, place_end_spikes, place_void_start_platform, read_end_gateway, read_end_podium, read_end_spikes}
-import worldgen.facts.{BlockSet, DOWN, EAST, EMPTY_FLUID, FULL, Facts, NORTH, SOUTH, UP, WATER_FLUID, WEST, clockwise, direction_name, direction_named, horizontal, opposite, step_x, step_y, step_z}
+import worldgen.facts.{BlockSet, DOWN, EAST, EMPTY_FLUID, FULL, Facts, NORTH, SOUTH, UP, WATER_FLUID, WEST, air_flag, clockwise, direction_name, direction_named, fluid_source_flag, horizontal, opposite, replaceable_flag, solid_flag, step_x, step_y, step_z}
 import worldgen.interval.{Thrown}
 import worldgen.multiface.{multiface_state, shuffle, spread_from_face}
 import worldgen.nether.{Delta, HugeFungus, NeighborSpread, ReplaceBlobs, SteppedColumns, place_delta, place_huge_fungus, place_neighbor_spread, place_replace_blobs, place_stepped_columns, read_delta, read_huge_fungus, read_neighbor_spread, read_replace_blobs, read_stepped_columns}
 import worldgen.noise.{Noise}
 import worldgen.overworld.{Spike, place_bamboo, place_iceberg, place_spike, read_bamboo, read_iceberg, read_spike}
-import worldgen.predicates.{Pred, Readers, Rule, list_of, read_block, read_blocks, read_direction, read_pred, read_rule, read_state, test_region, test_rule}
-import worldgen.providers.{HeightProvider, IntProvider, int_provider_field, next_below, read_height}
+import worldgen.predicates.{FlatPred, Pred, Readers, Rule, compile_pred, compile_pred_into, empty_flat_pred, env_scan_flat_region, finalize_flat_pred, list_of, read_block, read_blocks, read_direction, read_pred, read_rule, read_state, test_flat_region, test_region, test_rule}
+import worldgen.providers.{Anchor, HeightProvider, IntProvider, int_provider_field, next_below, read_height}
 import worldgen.region.{Region}
 import worldgen.state_providers.{Providers, get_state, optional_state, pick}
 import worldgen.survive.{Env, attaches_state, can_survive, direction_property}
@@ -39,24 +40,23 @@ import worldgen.sculk.{SculkPatch, place_sculk_patch, read_sculk_patch}
 import worldgen.shapes.{mossy_has_faces, mossy_updated, set_live_block}
 import worldgen.temperature.{Temperatures}
 import worldgen.template.{Fossil, TemplateFeature, Templates, place_fossil, place_template_feature, read_fossil, read_template_feature}
+import worldgen.terrain.{StateReader}
 import worldgen.trees.{Decorator, Grow, Pos, Tree, TreeTags, axis_name, axis_of, by_y, decorate as decorate_tree, finish as finish_tree, grow as grow_tree, read_decorators, read_tree, set_decoration, shuffle_positions, tree_tags}
+
+import worldgen.features_fast.{ore_vein_bounds, ore_vein_gen_xoro, ore_vein_place, place_step}
 
 /// `GenerationStep.Decoration.values().length`: the steps a chunk is decorated in at least.
 const DECORATION_STEPS: i32 = 11
-
-fn floor(v: f64) -> i32 {
-    return i32.saturate(v.floor())
-}
 /// `(float) Math.PI`.
 const PI_F32: f32 = 3.1415927f32
 
 /// A placement modifier.
 pub enum Modifier {
     Biome
-    Filter(Pred)
+    Filter { pred: Pred, flat: Shared<FlatPred>? }
     CountOnEveryLayer(IntProvider)
     Count(IntProvider)
-    EnvironmentScan { direction: i32, target: Pred, allowed: Pred, max_steps: i32 }
+    EnvironmentScan { direction: i32, target: Pred, target_flat: Shared<FlatPred>?, allowed: Pred, allowed_flat: Shared<FlatPred>?, max_steps: i32 }
     /// The positions, as `x, y, z` in a row each.
     Fixed(List<i32>)
     HeightRange(HeightProvider)
@@ -79,10 +79,70 @@ pub struct Replacement {
     pub state: u32
 }
 
+/// Precomputed replacement metadata for `Feature.Ore` so `ore_vein` avoids per-vein scans.
+pub struct OreInfo {
+    pub all_pure: bool
+    pub any_air_target: bool
+    pub narrow_targets: bool
+    pub nt: usize
+    pub t_kind: [u8; 16]
+    pub t_id: [u32; 16]
+    pub t_state: [u16; 16]
+    pub t_is_air: [u8; 16]
+}
+
+fn build_ore_info(f: Facts, targets: List<Replacement>) -> OreInfo {
+    var all_pure = true
+    var any_air_target = false
+    var narrow_targets = true
+    let plain_air = f.ids.air_state
+    let cave_air = f.ids.cave_air_state
+    let void_air = f.ids.void_air_state
+    var t_kind: [u8; 16] = [0u8; 16]
+    var t_id: [u32; 16] = [0u32; 16]
+    var t_state: [u16; 16] = [0u16; 16]
+    var t_is_air: [u8; 16] = [0u8; 16]
+    let nt = targets.len()
+    for ti in 0usize..nt {
+        let st = targets[ti].state
+        if st > u32(u16.MAX) {
+            narrow_targets = false
+        }
+        if not is_pure_ore_rule(targets[ti].rule) {
+            all_pure = false
+        } else if test_pure_ore_rule(f, targets[ti].rule, plain_air) or test_pure_ore_rule(f, targets[ti].rule, cave_air) or test_pure_ore_rule(f, targets[ti].rule, void_air) {
+            any_air_target = true
+        }
+        if ti < 16usize {
+            if st <= u32(u16.MAX) {
+                t_state[ti] = u16.wrap(st)
+            }
+            t_is_air[ti] = if f.is_air(st) { 1u8 } else { 0u8 }
+            match targets[ti].rule {
+                Rule.AlwaysTrue => { t_kind[ti] = 0u8 },
+                Rule.Block(b) => { t_kind[ti] = 1u8; t_id[ti] = b },
+                Rule.State(s) => { t_kind[ti] = 2u8; t_id[ti] = s },
+                Rule.Tag(_) => { t_kind[ti] = 3u8 },
+                _ => {},
+            }
+        }
+    }
+    return OreInfo {
+        all_pure: all_pure,
+        any_air_target: any_air_target,
+        narrow_targets: narrow_targets,
+        nt: nt,
+        t_kind: t_kind,
+        t_id: t_id,
+        t_state: t_state,
+        t_is_air: t_is_air,
+    }
+}
+
 /// A feature. Others it places are indexes into the catalog's placed features.
 pub enum Feature {
     NoOp
-    Ore { targets: List<Replacement>, size: i32, discard: f32 }
+    Ore { targets: List<Replacement>, info: OreInfo, size: i32, discard: f32 }
     ScatteredOre { targets: List<Replacement>, size: i32, discard: f32 }
     SimpleBlock { provider: usize, schedule_tick: bool }
     RandomSelector { features: List<usize>, chances: List<f32>, fallback: usize }
@@ -146,6 +206,8 @@ pub enum Feature {
     FillLayer { height: i32, state: u32 }
     /// `replace_single_block`: the replacements, the first whose rule the block meets taken.
     ReplaceBlock(List<Replacement>)
+    /// A feature of a type a plugin adds, its type and its JSON as the pack has it (CAL-2676).
+    Custom { kind: String, json: String }
     /// A feature of a type that isn't placed yet, by the type's ID.
     Unsupported(String)
 }
@@ -195,14 +257,282 @@ pub const TOP_LAYER_STEP: usize = 10
 /// and `LAKE_LAVA_SURFACE`, in their order.
 pub const LAKE_FEATURES: [str; 2] = ["minecraft:lake_lava_underground", "minecraft:lake_lava_surface"]
 
+/// Precompiled flat placement chain for native C execution in `place_placed`.
+pub struct FlatPlacement {
+    pub ops: List<u8>
+    pub a: List<i32>
+    pub b: List<i32>
+    pub c: List<i32>
+    pub d: List<i32>
+    pub f: List<f32>
+    pub d0: List<f64>
+    pub d1: List<f64>
+    pub ip_op: List<u8>
+    pub ip_a: List<i32>
+    pub ip_b: List<i32>
+    pub ip_c: List<i32>
+    pub pred: FlatPred
+    pub c_desc: List<usize> = List<usize>()
+}
+
+fn encode_place_anchor(a: Anchor) -> (i32, i32) {
+    return match a {
+        Anchor.Absolute(v) => (0, v),
+        Anchor.AboveBottom(v) => (1, v),
+        Anchor.BelowTop(v) => (2, v),
+        Anchor.Sea(v) => (3, v),
+    }
+}
+
+fn compile_place_ip(ip: IntProvider, fp: mut FlatPlacement) -> i32 {
+    match ip {
+        IntProvider.Constant(v) => {
+            let idx = i32.wrap(fp.ip_op.len())
+            fp.ip_op.push(0u8); fp.ip_a.push(v); fp.ip_b.push(0); fp.ip_c.push(0)
+            return idx
+        },
+        IntProvider.Uniform { min, max } => {
+            if max < min { return -1 }
+            let idx = i32.wrap(fp.ip_op.len())
+            fp.ip_op.push(1u8); fp.ip_a.push(min); fp.ip_b.push(max); fp.ip_c.push(0)
+            return idx
+        },
+        IntProvider.Biased { min, max } => {
+            if max < min { return -1 }
+            let idx = i32.wrap(fp.ip_op.len())
+            fp.ip_op.push(2u8); fp.ip_a.push(min); fp.ip_b.push(max); fp.ip_c.push(0)
+            return idx
+        },
+        IntProvider.VeryBiased { min, max } => {
+            if max < min { return -1 }
+            let idx = i32.wrap(fp.ip_op.len())
+            fp.ip_op.push(3u8); fp.ip_a.push(min); fp.ip_b.push(max); fp.ip_c.push(0)
+            return idx
+        },
+        IntProvider.Trapezoid { min, max, plateau } => {
+            if max < min or plateau < 0 or plateau > max - min { return -1 }
+            let idx = i32.wrap(fp.ip_op.len())
+            fp.ip_op.push(4u8); fp.ip_a.push(min); fp.ip_b.push(max); fp.ip_c.push(plateau)
+            return idx
+        },
+        IntProvider.Clamped { source, min, max } => {
+            let src_idx = compile_place_ip(source.value, mut fp)
+            if src_idx < 0 { return -1 }
+            let idx = i32.wrap(fp.ip_op.len())
+            fp.ip_op.push(5u8); fp.ip_a.push(src_idx); fp.ip_b.push(min); fp.ip_c.push(max)
+            return idx
+        },
+        _ => return -1,
+    }
+}
+
+fn compile_flat_placement(placement: List<Modifier>) -> Shared<FlatPlacement>? {
+    if placement.is_empty() {
+        return none
+    }
+    var fp = FlatPlacement {
+        ops: List<u8>(), a: List<i32>(), b: List<i32>(), c: List<i32>(), d: List<i32>(), f: List<f32>(),
+        d0: List<f64>(), d1: List<f64>(),
+        ip_op: List<u8>(), ip_a: List<i32>(), ip_b: List<i32>(), ip_c: List<i32>(),
+        pred: empty_flat_pred(),
+    }
+    var any_c = false
+    for m in placement {
+        var op: u8 = 0u8
+        var va = 0
+        var vb = 0
+        var vc = 0
+        var vd = 0
+        var vf = 0.0f32
+        var vd0 = 0.0
+        var vd1 = 0.0
+        match m {
+            Modifier.InSquare => { op = 1u8 },
+            Modifier.Biome => { op = 2u8 },
+            Modifier.Filter { pred, .. } => {
+                let pr = compile_pred_into(pred, mut fp.pred)
+                if pr >= 0 {
+                    op = 3u8
+                    va = pr
+                }
+            },
+            Modifier.Rarity(chance) => {
+                op = 4u8
+                vf = 1.0f32 / f32.nearest(chance)
+            },
+            Modifier.RandomChance(chance) => {
+                op = 5u8
+                vf = chance
+            },
+            Modifier.Heightmap(kind) => {
+                if kind >= 0 and kind < 6 {
+                    op = 6u8
+                    va = kind
+                }
+            },
+            Modifier.HeightRange(h) => {
+                match h {
+                    HeightProvider.Constant(anc) => {
+                        let (lk, lv) = encode_place_anchor(anc)
+                        op = 7u8
+                        va = lk << 4
+                        vb = lv
+                    },
+                    HeightProvider.Uniform { min, max } => {
+                        let (lk, lv) = encode_place_anchor(min)
+                        let (uk, uv) = encode_place_anchor(max)
+                        op = 7u8
+                        va = 1 | (lk << 4) | (uk << 6)
+                        vb = lv
+                        vc = uv
+                    },
+                    HeightProvider.Biased { min, max, inner } => {
+                        if inner >= 1 {
+                            let (lk, lv) = encode_place_anchor(min)
+                            let (uk, uv) = encode_place_anchor(max)
+                            op = 7u8
+                            va = 2 | (lk << 4) | (uk << 6)
+                            vb = lv
+                            vc = uv
+                            vd = inner
+                        }
+                    },
+                    HeightProvider.VeryBiased { min, max, inner } => {
+                        if inner >= 1 {
+                            let (lk, lv) = encode_place_anchor(min)
+                            let (uk, uv) = encode_place_anchor(max)
+                            op = 7u8
+                            va = 3 | (lk << 4) | (uk << 6)
+                            vb = lv
+                            vc = uv
+                            vd = inner
+                        }
+                    },
+                    HeightProvider.Trapezoid { min, max, plateau } => {
+                        if plateau >= 0 {
+                            let (lk, lv) = encode_place_anchor(min)
+                            let (uk, uv) = encode_place_anchor(max)
+                            op = 7u8
+                            va = 4 | (lk << 4) | (uk << 6)
+                            vb = lv
+                            vc = uv
+                            vd = plateau
+                        }
+                    },
+                    _ => {},
+                }
+            },
+            Modifier.Offset { x: ox, y: oy, z: oz } => {
+                var is_const = false
+                var cx = 0
+                var cy = 0
+                var cz = 0
+                match ox {
+                    IntProvider.Constant(vx) => match oy {
+                        IntProvider.Constant(vy) => match oz {
+                            IntProvider.Constant(vz) => {
+                                is_const = true
+                                cx = vx; cy = vy; cz = vz
+                            },
+                            _ => {},
+                        },
+                        _ => {},
+                    },
+                    _ => {},
+                }
+                if is_const {
+                    op = 8u8; va = cx; vb = cy; vc = cz
+                } else {
+                    let ix = compile_place_ip(ox, mut fp)
+                    let iy = compile_place_ip(oy, mut fp)
+                    let iz = compile_place_ip(oz, mut fp)
+                    if ix >= 0 and iy >= 0 and iz >= 0 {
+                        op = 9u8; va = ix; vb = iy; vc = iz
+                    }
+                }
+            },
+            Modifier.SurfaceRelativeThreshold { heightmap, min, max } => {
+                if heightmap >= 0 and heightmap < 6 {
+                    op = 10u8; va = heightmap; vb = min; vc = max
+                }
+            },
+            Modifier.SurfaceWaterDepth(max) => {
+                op = 11u8; va = max
+            },
+            Modifier.Count(count) => {
+                let ic = compile_place_ip(count, mut fp)
+                if ic >= 0 {
+                    op = 12u8; va = ic
+                }
+            },
+            Modifier.NoiseBasedCount { ratio, factor, offset } => {
+                op = 14u8; va = ratio; vd0 = factor; vd1 = offset
+            },
+            Modifier.NoiseThresholdCount { level, below, above } => {
+                op = 15u8; va = below; vb = above; vd0 = level
+            },
+            Modifier.EnvironmentScan { direction, target, allowed, max_steps, .. } => {
+                let ar = compile_pred_into(allowed, mut fp.pred)
+                let tr = compile_pred_into(target, mut fp.pred)
+                if ar >= 0 and tr >= 0 {
+                    op = 13u8; va = direction; vb = max_steps; vc = ar; vd = tr
+                }
+            },
+            _ => {},
+        }
+        if op != 0u8 { any_c = true }
+        fp.ops.push(op); fp.a.push(va); fp.b.push(vb); fp.c.push(vc); fp.d.push(vd); fp.f.push(vf)
+        fp.d0.push(vd0); fp.d1.push(vd1)
+    }
+    if not any_c {
+        return none
+    }
+    if fp.ip_op.is_empty() {
+        fp.ip_op.push(0u8); fp.ip_a.push(0); fp.ip_b.push(0); fp.ip_c.push(0)
+    }
+    finalize_flat_pred(mut fp.pred)
+    var cd: List<usize> = [0usize; 24usize]
+    unsafe {
+        cd[0usize] = (fp.ops.as_ptr()).addr()
+        cd[1usize] = (fp.a.as_ptr()).addr()
+        cd[2usize] = (fp.b.as_ptr()).addr()
+        cd[3usize] = (fp.c.as_ptr()).addr()
+        cd[4usize] = (fp.d.as_ptr()).addr()
+        cd[5usize] = (fp.f.as_ptr()).addr()
+        cd[6usize] = fp.ops.len()
+        cd[7usize] = (fp.ip_op.as_ptr()).addr()
+        cd[8usize] = (fp.ip_a.as_ptr()).addr()
+        cd[9usize] = (fp.ip_b.as_ptr()).addr()
+        cd[10usize] = (fp.ip_c.as_ptr()).addr()
+        cd[11usize] = (fp.pred.ops.as_ptr()).addr()
+        cd[12usize] = (fp.pred.dxs.as_ptr()).addr()
+        cd[13usize] = (fp.pred.dys.as_ptr()).addr()
+        cd[14usize] = (fp.pred.dzs.as_ptr()).addr()
+        cd[15usize] = (fp.pred.as_v.as_ptr()).addr()
+        cd[16usize] = (fp.pred.bs_v.as_ptr()).addr()
+        cd[17usize] = (fp.pred.cs_v.as_ptr()).addr()
+        cd[18usize] = (fp.pred.ds_v.as_ptr()).addr()
+        cd[19usize] = (fp.pred.kids.as_ptr()).addr()
+        cd[20usize] = (fp.pred.set_ptrs.as_ptr()).addr()
+        cd[21usize] = (fp.pred.set_lens.as_ptr()).addr()
+        cd[22usize] = (fp.d0.as_ptr()).addr()
+        cd[23usize] = (fp.d1.as_ptr()).addr()
+    }
+    fp.c_desc = cd
+    return some(Shared(fp))
+}
+
 /// A placed feature: its feature, by index, and its placement.
 pub struct Placed {
     pub feature: usize
     pub placement: List<Modifier>
+    pub flat: Shared<FlatPlacement>? = none
     /// Its ID, where it was read by one, as the registry's key names it (CAL-706).
     pub id: String? = none
     /// Preformatted `ResourceKey[...]` string for `Region.generating_shared`.
     pub generating_key: Shared<String>? = none
+    /// UTF-8 bytes of `generating_key` for zero-refcount reads during decoration.
+    pub generating_key_bytes: List<u8> = List<u8>()
 }
 
 /// What a feature given whole to `place feature` is read with as the argument's parsed,
@@ -232,6 +562,8 @@ pub struct Catalog {
     pub providers: Providers
     /// The structure templates the features place.
     pub templates: Templates
+    /// What runs the feature types plugins add, where one does.
+    pub custom: Shared<FeatureHook>? = none
     placed_ids: Map<String, usize>
     feature_ids: Map<String, usize>
 }
@@ -258,7 +590,14 @@ impl Catalog {
             let json = try data_json(zip, id.copy(), "placed_feature")
             let i = try self.read_placed_direct(zip, facts, rd, json)
             self.placed[i].id = some(id.copy())
-            self.placed[i].generating_key = some(Shared("ResourceKey[minecraft:worldgen/placed_feature / {id}]"))
+            let gk = "ResourceKey[minecraft:worldgen/placed_feature / {id}]"
+            var gkb = List<u8>()
+            gkb.reserve(gk.len())
+            for bi in 0usize..gk.len() {
+                gkb.push(gk.byte_at(bi))
+            }
+            self.placed[i].generating_key = some(Shared(gk))
+            self.placed[i].generating_key_bytes = gkb
             self.placed_ids.insert(id, i)
             return i
         }
@@ -275,7 +614,8 @@ impl Catalog {
         for item in try list_of(p) {
             placement.push(try read_modifier(facts, rd, item))
         }
-        self.placed.push(Placed { feature: feature, placement: placement })
+        let flat = compile_flat_placement(placement)
+        self.placed.push(Placed { feature: feature, placement: placement, flat: flat })
         return self.placed.len() - 1
     }
 
@@ -684,7 +1024,8 @@ impl Catalog {
             let size = try int_range_field(m, "size", 0, 64)
             let discard = try float_range_field(m, "discard_chance_on_air_exposure", 0.0f32, 1.0f32)
             if kind == "minecraft:ore" {
-                return Feature.Ore { targets: targets, size: size, discard: discard }
+                let info = build_ore_info(facts, targets)
+                return Feature.Ore { targets: targets, info: info, size: size, discard: discard }
             }
             return Feature.ScatteredOre { targets: targets, size: size, discard: discard }
         }
@@ -776,12 +1117,19 @@ impl Catalog {
         if is_feature_type(kind) {
             return Feature.Unsupported(kind.copy())
         }
+        if let hook = self.custom {
+            if hook.value.has(kind) {
+                var text = List<u8>()
+                write_object(mut text, m)
+                return Feature.Custom { kind: kind.copy(), json: String.from_utf8(text)! }
+            }
+        }
         fail "Unknown registry key in ResourceKey[minecraft:root / minecraft:worldgen/feature_type]: {kind}"
     }
 }
 
 // Whether `kind` is one of 26.3's feature types.
-fn is_feature_type(kind: String) -> bool {
+pub fn is_feature_type(kind: String) -> bool {
     let names: List<String> = [
         "bamboo", "block_blob", "block_column", "block_pile", "blue_ice", "bonus_chest", "chorus_plant", "coral_claw",
         "coral_tree", "crevasse", "delta_feature", "disk", "end_gateway", "end_island", "end_platform", "end_podium", "end_spike",
@@ -879,7 +1227,9 @@ fn read_modifier(facts: Facts, rd: Readers, value: Json) -> Modifier ! String {
     }
     if kind == "minecraft:block_predicate_filter" {
         let v = field(m, "predicate") else fail no_key("predicate", m)
-        return Modifier.Filter(try read_pred(facts, rd, v))
+        let pred = try read_pred(facts, rd, v)
+        let flat = compile_pred(pred)
+        return Modifier.Filter { pred: pred, flat: flat }
     }
     if kind == "minecraft:count" {
         return Modifier.Count(try int_provider_field(m, "count", 0, 4096))
@@ -898,7 +1248,9 @@ fn read_modifier(facts: Facts, rd: Readers, value: Json) -> Modifier ! String {
             allowed = try read_pred(facts, rd, a)
         }
         let max_steps = try int_range_field(m, "max_steps", 1, 32)
-        return Modifier.EnvironmentScan { direction: direction, target: target, allowed: allowed, max_steps: max_steps }
+        let tf = compile_pred(target)
+        let af = compile_pred(allowed)
+        return Modifier.EnvironmentScan { direction: direction, target: target, target_flat: tf, allowed: allowed, allowed_flat: af, max_steps: max_steps }
     }
     if kind == "minecraft:fixed_placement" {
         let v = field(m, "positions") else fail no_key("positions", m)
@@ -911,6 +1263,9 @@ fn read_modifier(facts: Facts, rd: Readers, value: Json) -> Modifier ! String {
             for c in coords {
                 positions.push(try int_of(c))
             }
+        }
+        if positions.is_empty() {
+            fail "List must have contents"
         }
         return Modifier.Fixed(positions)
     }
@@ -1016,6 +1371,8 @@ pub struct Decoration {
     in_biome_words: usize = 0
     /// Precomputed global feature indices per biome and step (mirrors `by_biome` mapped through `index`).
     step_gis: List<List<List<i32>>> = List<List<List<i32>>>()
+    /// Flat 512-bit masks per step and biome for steps with `0 < n_step <= 512`.
+    step_bits: List<List<u64>> = List<List<u64>>()
     /// Why the features couldn't be sorted, if they couldn't: the message of the exception
     /// `buildFeaturesPerStep` throws, the biomes it narrowed the cycle to named (CAL-1102).
     cycle: String?
@@ -1250,6 +1607,28 @@ impl Decoration {
             gis.push(b_steps)
         }
         self.step_gis = gis
+        let n_steps = self.steps.len()
+        var sbits = List<List<u64>>()
+        sbits.reserve(n_steps)
+        for s in 0..n_steps {
+            let n_step = self.steps[s].len()
+            if n_step > 0usize and n_step <= 512usize {
+                var table: List<u64> = [0u64; self.by_biome.len() * 8usize]
+                for b in 0..self.by_biome.len() {
+                    if s < self.step_gis[b].len() {
+                        let base = b * 8usize
+                        for gi in self.step_gis[b][s] {
+                            let gu = usize.wrap(gi)
+                            table[base + (gu >> 6)] = table[base + (gu >> 6)] | (1u64 << u64(gu & 63))
+                        }
+                    }
+                }
+                sbits.push(table)
+            } else {
+                sbits.push(List<u64>())
+            }
+        }
+        self.step_bits = sbits
     }
 
     /// Fast O(1) biome membership check for `Modifier.Biome`.
@@ -1260,6 +1639,18 @@ impl Decoration {
             return (self.in_biome_bits[bu * self.in_biome_words + w] & (1u64 << u64(p & 63))) != 0u64
         }
         return self.in_biome[bu].contains(p)
+    }
+
+    pub unsafe fn in_biome_bits_ptr(self) -> *const u64 {
+        unsafe { return self.in_biome_bits.as_ptr() }
+    }
+
+    pub fn in_biome_words_val(self) -> usize {
+        return self.in_biome_words
+    }
+
+    pub fn in_biome_count(self) -> usize {
+        return self.in_biome.len()
     }
 
     // `FeatureSorter.buildFeaturesPerStep` of the biomes `sources`: each feature of each step a
@@ -1402,15 +1793,55 @@ pub struct Gen {
     pub decoration: Shared<Decoration>
     /// `Biome.BIOME_INFO_NOISE`.
     pub info_noise: Noise
+    /// Permutation table matching `info_noise` with discarded offsets for native placement counts.
+    info_perms: Shared<List<u8>>
     pub sin: SinTable
     /// The biomes' temperatures.
     pub temps: Temperatures
+    pub c_place_env: Shared<List<usize>>
 }
 
 impl Gen {
     pub fn new(env: own Env, catalog: own Catalog, decoration: own Decoration, temps: own Temperatures) -> Gen {
         var info = LegacyRandom.new(2345)
-        return Gen { env: env, catalog: Shared(catalog), decoration: Shared(decoration), info_noise: Noise.simplex(mut info, true), sin: SinTable.new(), temps: temps }
+        var info_perm_rng = LegacyRandom.new(2345)
+        // Skip the 3 offset next_double() draws to match Lattice.new(mut info, 0.0).
+        _ = info_perm_rng.next_double()
+        _ = info_perm_rng.next_double()
+        _ = info_perm_rng.next_double()
+        var info_perms: List<u8> = [0u8; 256usize]
+        for i in 0usize..256usize {
+            info_perms[i] = u8.wrap(i)
+        }
+        for i in 0usize..256usize {
+            let offset = usize.wrap(info_perm_rng.next_int_below(256 - i32.wrap(i)))
+            let tmp = info_perms[i]
+            info_perms[i] = info_perms[offset + i]
+            info_perms[offset + i] = tmp
+        }
+        let info_perms_sh = Shared(info_perms)
+        let dec_sh = Shared(decoration)
+        var ed: List<usize> = [0usize; 17usize]
+        unsafe {
+            ed[0usize] = usize.wrap(i64(env.ctx.min_y))
+            ed[1usize] = usize.wrap(i64(env.ctx.depth))
+            ed[2usize] = usize.wrap(i64(env.ctx.sea))
+            ed[3usize] = usize(env.facts.ids.air_state)
+            ed[4usize] = usize(env.facts.ids.void_air_state)
+            ed[5usize] = (env.facts.blocks_of_ptr()).addr()
+            ed[6usize] = env.facts.blocks_of_len()
+            ed[7usize] = (env.facts.facts_ptr()).addr()
+            ed[8usize] = (env.facts.table.entries_ptr()).addr()
+            ed[9usize] = (env.facts.fluids_ptr()).addr()
+            ed[10usize] = usize(solid_flag())
+            ed[11usize] = usize(replaceable_flag())
+            ed[12usize] = usize(fluid_source_flag())
+            ed[13usize] = if dec_sh.value.in_biome_words_val() > 0usize { (dec_sh.value.in_biome_bits_ptr()).addr() } else { 0usize }
+            ed[14usize] = dec_sh.value.in_biome_words_val()
+            ed[15usize] = dec_sh.value.in_biome_count()
+            ed[16usize] = (info_perms_sh.value.as_ptr()).addr()
+        }
+        return Gen { env: env, catalog: Shared(catalog), decoration: dec_sh, info_noise: Noise.simplex(mut info, true), info_perms: info_perms_sh, sin: SinTable.new(), temps: temps, c_place_env: Shared(ed) }
     }
 }
 
@@ -1428,6 +1859,8 @@ pub fn decorate(g: Gen, r: mut Region, seed: i64) ! Thrown {
     }
     r.generating = none
     r.generating_shared = none
+    r.generating_key_ptr = 0usize
+    r.generating_key_len = 0usize
 }
 
 /// What `applyBiomeDecoration` sets up before its steps: its random, seeded per structure and
@@ -1438,6 +1871,9 @@ pub struct Decorating {
     pub random: WorldgenRandom<XoroshiroRandom>
     pub seed: i64
     present_biomes: List<i32>
+    zoom_biomes: [i32; 16] = [0; 16]
+    zoom_biomes_len: usize = 0usize
+    zoom_biomes_ok: bool = false
     pub steps: i32
     /// With `seed-protection`, the region's keyed draws and its center chunk, which each feature
     /// and structure step is seeded from in place of the decoration seed (D2491).
@@ -1461,30 +1897,54 @@ impl Decorating {
             decoration_seed = random.set_decoration_seed(seed, r.cx << 4, r.cz << 4)
         }
         let nb = d_sh.value.by_biome.len()
-        var has_biome: List<bool> = [false; nb]
-        var extra = Set<i32>()
-        var has_extra = false
-        var last_b = -1
+        var has_biome: [u64; 4] = [0u64; 4]
+        var extra: Set<i32>? = none
+        var zoom_biomes: [i32; 16] = [0; 16]
+        var zoom_biomes_len: usize = 0usize
+        var zoom_biomes_ok = r.zoom.chunks.len() == 9usize and r.chunks.len() == 9usize and not r.chunks[4].custom_upscaled_biomes
+        var have_last = false
+        var last_b = 0
         for c in 0..r.zoom.chunks.len() {
+            if r.zoom.chunks[c].value.is_empty() {
+                zoom_biomes_ok = false
+            }
             for b in r.zoom.chunks[c].value {
-                if b == last_b {
+                if have_last and b == last_b {
                     continue
                 }
+                have_last = true
                 last_b = b
-                if b >= 0 and usize.wrap(b) < nb {
-                    has_biome[usize.wrap(b)] = true
+                if b >= 0 and b < 256 and usize.wrap(b) < nb {
+                    let bu = usize.wrap(b)
+                    let w = bu >> 6
+                    let bit = 1u64 << u64(bu & 63)
+                    if (has_biome[w] & bit) == 0u64 {
+                        has_biome[w] = has_biome[w] | bit
+                        if zoom_biomes_len < 16usize {
+                            zoom_biomes[zoom_biomes_len] = b
+                            zoom_biomes_len += 1usize
+                        } else {
+                            zoom_biomes_ok = false
+                        }
+                    }
                 } else {
-                    extra.insert(b)
-                    has_extra = true
+                    zoom_biomes_ok = false
+                    var ex = extra.take() ?? Set<i32>()
+                    ex.insert(b)
+                    extra = some(ex)
                 }
             }
         }
         var present_biomes = List<i32>()
         for b in d_sh.value.possible {
-            let hit = if b >= 0 and usize.wrap(b) < nb {
-                has_biome[usize.wrap(b)]
+            let hit = if b >= 0 and b < 256 and usize.wrap(b) < nb {
+                let bu = usize.wrap(b)
+                (has_biome[bu >> 6] & (1u64 << u64(bu & 63))) != 0u64
             } else {
-                has_extra and extra.contains(b)
+                match extra {
+                    some(ex) => ex.contains(b),
+                    none => false,
+                }
             }
             if hit {
                 present_biomes.push(b)
@@ -1492,7 +1952,7 @@ impl Decorating {
         }
         let feature_steps = i32.wrap(d_sh.value.steps.len())
         let steps = if feature_steps > DECORATION_STEPS { feature_steps } else { DECORATION_STEPS }
-        return Decorating { random: random, seed: decoration_seed, present_biomes: present_biomes, steps: steps, keyed: r.keyed, chunk_x: r.cx, chunk_z: r.cz }
+        return Decorating { random: random, seed: decoration_seed, present_biomes: present_biomes, zoom_biomes: zoom_biomes, zoom_biomes_len: zoom_biomes_len, zoom_biomes_ok: zoom_biomes_ok, steps: steps, keyed: r.keyed, chunk_x: r.cx, chunk_z: r.cz }
     }
 
     /// Seeds the random for the feature at `index` of the step, `setFeatureSeed`, or with
@@ -1532,22 +1992,40 @@ impl Decorating {
         let oy = r.min_y
         if n_step <= 512usize {
             var bits: [u64; 8] = [0u64; 8]
-            var any = false
-            for b in self.present_biomes {
-                let bu = usize.wrap(b)
-                if s < d_sh.value.step_gis[bu].len() {
-                    for gi in d_sh.value.step_gis[bu][s] {
-                        let gu = usize.wrap(gi)
-                        bits[gu >> 6] = bits[gu >> 6] | (1u64 << u64(gu & 63))
-                        any = true
+            if s < d_sh.value.step_bits.len() and not d_sh.value.step_bits[s].is_empty() {
+                let row_len = d_sh.value.step_bits[s].len()
+                for b in self.present_biomes {
+                    let base = usize.wrap(b) * 8usize
+                    if base + 7usize < row_len {
+                        bits[0] = bits[0] | d_sh.value.step_bits[s][base]
+                        bits[1] = bits[1] | d_sh.value.step_bits[s][base + 1usize]
+                        bits[2] = bits[2] | d_sh.value.step_bits[s][base + 2usize]
+                        bits[3] = bits[3] | d_sh.value.step_bits[s][base + 3usize]
+                        bits[4] = bits[4] | d_sh.value.step_bits[s][base + 4usize]
+                        bits[5] = bits[5] | d_sh.value.step_bits[s][base + 5usize]
+                        bits[6] = bits[6] | d_sh.value.step_bits[s][base + 6usize]
+                        bits[7] = bits[7] | d_sh.value.step_bits[s][base + 7usize]
+                    }
+                }
+            } else {
+                for b in self.present_biomes {
+                    let bu = usize.wrap(b)
+                    if s < d_sh.value.step_gis[bu].len() {
+                        for gi in d_sh.value.step_gis[bu][s] {
+                            let gu = usize.wrap(gi)
+                            bits[gu >> 6] = bits[gu >> 6] | (1u64 << u64(gu & 63))
+                        }
                     }
                 }
             }
-            if not any {
+            if (bits[0] | bits[1] | bits[2] | bits[3] | bits[4] | bits[5] | bits[6] | bits[7]) == 0u64 {
                 return
             }
             r.generating = none
+            r.generating_shared = none
             let n_words = (n_step + 63usize) >> 6
+            let single_zoom_skip = self.zoom_biomes_ok and self.zoom_biomes_len == 1usize
+            let multi_zoom_ok = self.zoom_biomes_ok and self.zoom_biomes_len > 1usize
             for w in 0..n_words {
                 var word = bits[w]
                 while word != 0u64 {
@@ -1555,11 +2033,34 @@ impl Decorating {
                     word = word & (word - 1u64)
                     let gi = (w << 6) | tz
                     let placed = d_sh.value.steps[s][gi]
-                    r.generating_shared = g.catalog.value.placed[placed].generating_key.copy()
-                    self.random.set_feature_seed(self.seed, i32.wrap(gi), step)
-                    _ = try place_placed(g, mut r, mut self.random, placed, ox, oy, oz, true)
+                    r.generating_key_ptr = unsafe { (g.catalog.value.placed[placed].generating_key_bytes.as_ptr()).addr() }
+                    r.generating_key_len = g.catalog.value.placed[placed].generating_key_bytes.len()
+                    var can_skip = single_zoom_skip
+                    if multi_zoom_ok {
+                        can_skip = true
+                        for zi in 0usize..self.zoom_biomes_len {
+                            if not d_sh.value.has_in_biome(self.zoom_biomes[zi], placed) {
+                                can_skip = false
+                                break
+                            }
+                        }
+                    }
+                    r.c_biome_skip = can_skip
+                    self.seed_feature(i32.wrap(gi), step)
+                    match place_placed(g, mut r, mut self.random, placed, ox, oy, oz, true) {
+                        ok(_) => {},
+                        err(e) => {
+                            r.c_biome_skip = false
+                            r.generating_key_ptr = 0usize
+                            r.generating_key_len = 0usize
+                            fail e
+                        },
+                    }
                 }
             }
+            r.c_biome_skip = false
+            r.generating_key_ptr = 0usize
+            r.generating_key_len = 0usize
             r.generating_shared = none
             return
         }
@@ -1578,6 +2079,9 @@ impl Decorating {
             return
         }
         r.generating = none
+        r.generating_shared = none
+        let single_zoom_skip = self.zoom_biomes_ok and self.zoom_biomes_len == 1usize
+        let multi_zoom_ok = self.zoom_biomes_ok and self.zoom_biomes_len > 1usize
         for gi in 0..n_step {
             if not seen[gi] {
                 continue
@@ -1585,10 +2089,33 @@ impl Decorating {
             let placed = d_sh.value.steps[s][gi]
             // `setCurrentlyGenerating`, its registry key, which a write past the region's chunks
             // names (CAL-706).
-            r.generating_shared = g.catalog.value.placed[placed].generating_key.copy()
+            r.generating_key_ptr = unsafe { (g.catalog.value.placed[placed].generating_key_bytes.as_ptr()).addr() }
+            r.generating_key_len = g.catalog.value.placed[placed].generating_key_bytes.len()
+            var can_skip = single_zoom_skip
+            if multi_zoom_ok {
+                can_skip = true
+                for zi in 0usize..self.zoom_biomes_len {
+                    if not d_sh.value.has_in_biome(self.zoom_biomes[zi], placed) {
+                        can_skip = false
+                        break
+                    }
+                }
+            }
+            r.c_biome_skip = can_skip
             self.seed_feature(i32.wrap(gi), step)
-            _ = try place_placed(g, mut r, mut self.random, placed, ox, oy, oz, true)
+            match place_placed(g, mut r, mut self.random, placed, ox, oy, oz, true) {
+                ok(_) => {},
+                err(e) => {
+                    r.c_biome_skip = false
+                    r.generating_key_ptr = 0usize
+                    r.generating_key_len = 0usize
+                    fail e
+                },
+            }
         }
+        r.c_biome_skip = false
+        r.generating_key_ptr = 0usize
+        r.generating_key_len = 0usize
         r.generating_shared = none
     }
 }
@@ -1693,6 +2220,223 @@ pub fn place_placed<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, p: usiz
     var pz = z
     var mi: usize = 0
     var have_cur = true
+    if r.c_fast9 and r.chunk_reach == 1 and rand.is_worldgen_xoro() {
+        if let fp_sh = g.catalog.value.placed[p].flat {
+            if let (init_lo, init_hi) = rand.xoro_state() {
+                let stk_base = r.c_place_stk_top
+                let stk_cap = i32.wrap(r.c_place_stk.len() >> 2) - stk_base
+                if stk_cap >= 16 {
+                    let top_i = if top { 1 } else { 0 }
+                    let biome_skip_i = if top and r.c_biome_skip { 1 } else { 0 }
+                    var slen: [i32; 1] = [0]
+                    var xoro_io: [u64; 2] = [init_lo, init_hi]
+                    var wg_mask: [u32; 1] = [0u32]
+                    var ost: [i32; 6] = [x, y, z, 0, 0, 1]
+                    var fell_back = false
+                    loop {
+                        if not r.c_fast9 {
+                            for si in 0..slen[0] {
+                                let b = usize.wrap(stk_base + si) * 4usize
+                                r.place_pos.push((r.c_place_stk[b], r.c_place_stk[b + 1usize], r.c_place_stk[b + 2usize]))
+                                r.place_idx.push(usize.wrap(r.c_place_stk[b + 3usize]))
+                            }
+                            r.c_place_stk_top = stk_base
+                            if ost[5] != 0 {
+                                r.place_pos.push((ost[0], ost[1], ost[2]))
+                                r.place_idx.push(usize.wrap(ost[3]))
+                            }
+                            have_cur = false
+                            fell_back = true
+                            break
+                        }
+                        let st = unsafe {
+                            place_step(
+                                r.c_reg_desc.as_ptr(),
+                                g.c_place_env.value.as_ptr(),
+                                fp_sh.value.c_desc.as_ptr(),
+                                p, top_i, biome_skip_i,
+                                xoro_io.as_mut_ptr(),
+                                r.c_place_stk.as_mut_ptr().add(usize.wrap(stk_base) * 4usize),
+                                slen.as_mut_ptr(), stk_cap,
+                                wg_mask.as_mut_ptr(),
+                                ost.as_mut_ptr()
+                            )
+                        }
+                        rand.set_xoro_state(xoro_io[0], xoro_io[1])
+                        let wm = wg_mask[0]
+                        if wm != 0u32 {
+                            var fbits = wm & 511u32
+                            while fbits != 0u32 {
+                                let ci = usize.wrap(fbits.trailing_zeros())
+                                r.chunks[ci].floor_wg_read = true
+                                fbits &= fbits - 1u32
+                            }
+                            var sbits = (wm >> 9u32) & 511u32
+                            while sbits != 0u32 {
+                                let ci = usize.wrap(sbits.trailing_zeros())
+                                r.chunks[ci].surface_wg_read = true
+                                sbits &= sbits - 1u32
+                            }
+                        }
+                        if st == 0 {
+                            r.c_place_stk_top = stk_base
+                            return placed_any
+                        }
+                        if st == 1 {
+                            r.c_place_stk_top = stk_base + slen[0]
+                            match place_feature(g, mut r, mut rand, feature, ost[0], ost[1], ost[2]) {
+                                ok(placed) => {
+                                    r.c_place_stk_top = stk_base
+                                    if placed {
+                                        placed_any = true
+                                    }
+                                },
+                                err(e) => {
+                                    r.c_place_stk_top = stk_base
+                                    fail e
+                                },
+                            }
+                            if let (nlo, nhi) = rand.xoro_state() {
+                                xoro_io[0] = nlo
+                                xoro_io[1] = nhi
+                            }
+                            continue
+                        }
+                        if st == 3 {
+                            for si in 0..slen[0] {
+                                let b = usize.wrap(stk_base + si) * 4usize
+                                r.place_pos.push((r.c_place_stk[b], r.c_place_stk[b + 1usize], r.c_place_stk[b + 2usize]))
+                                r.place_idx.push(usize.wrap(r.c_place_stk[b + 3usize]))
+                            }
+                            r.c_place_stk_top = stk_base
+                            let cnt = ost[4]
+                            let cur_mi = usize.wrap(ost[3])
+                            if cur_mi + 1 < n {
+                                for _ in 1..cnt {
+                                    r.place_pos.push((ost[0], ost[1], ost[2]))
+                                    r.place_idx.push(cur_mi + 1)
+                                }
+                                px = ost[0]; py = ost[1]; pz = ost[2]; mi = cur_mi + 1; have_cur = true
+                            } else {
+                                for _ in 0..cnt {
+                                    if try place_feature(g, mut r, mut rand, feature, ost[0], ost[1], ost[2]) {
+                                        placed_any = true
+                                    }
+                                }
+                                have_cur = false
+                            }
+                            fell_back = true
+                            break
+                        }
+                        // st == 2: run one modifier in Calx, then resume C.
+                        let cur_mi = usize.wrap(ost[3])
+                        var out_mod = r.place_mod.take() ?? List<(i32, i32, i32)>()
+                        let mod_base = out_mod.len()
+                        r.c_place_stk_top = stk_base + slen[0]
+                        match modify(g, mut r, mut rand, g.catalog.value.placed[p].placement[cur_mi], p, top, ost[0], ost[1], ost[2], mut out_mod) {
+                            ok => { r.c_place_stk_top = stk_base },
+                            err(e) => { r.c_place_stk_top = stk_base; fail e },
+                        }
+                        let mod_end = out_mod.len()
+                        if mod_end == mod_base {
+                            r.place_mod = some(out_mod)
+                            ost[5] = 0
+                        } else if mod_end == mod_base + 1 {
+                            let (nx, ny, nz) = out_mod[mod_base]
+                            out_mod.truncate(mod_base)
+                            r.place_mod = some(out_mod)
+                            if cur_mi + 1 < n {
+                                ost[0] = nx; ost[1] = ny; ost[2] = nz; ost[3] = i32.wrap(cur_mi + 1); ost[5] = 1
+                            } else {
+                                r.c_place_stk_top = stk_base + slen[0]
+                                match place_feature(g, mut r, mut rand, feature, nx, ny, nz) {
+                                    ok(placed) => {
+                                        r.c_place_stk_top = stk_base
+                                        if placed {
+                                            placed_any = true
+                                        }
+                                    },
+                                    err(e) => {
+                                        r.c_place_stk_top = stk_base
+                                        fail e
+                                    },
+                                }
+                                ost[5] = 0
+                            }
+                        } else if cur_mi + 1 < n {
+                            let extra = i32.wrap(mod_end - mod_base - 1)
+                            if slen[0] + extra <= stk_cap {
+                                let nmi = i32.wrap(cur_mi + 1)
+                                var i = mod_end
+                                while i > mod_base + 1 {
+                                    i -= 1
+                                    let (mx, my, mz) = out_mod[i]
+                                    let b = usize.wrap(stk_base + slen[0]) * 4usize
+                                    r.c_place_stk[b] = mx; r.c_place_stk[b + 1usize] = my; r.c_place_stk[b + 2usize] = mz; r.c_place_stk[b + 3usize] = nmi
+                                    slen[0] += 1
+                                }
+                                let (nx, ny, nz) = out_mod[mod_base]
+                                out_mod.truncate(mod_base)
+                                r.place_mod = some(out_mod)
+                                ost[0] = nx; ost[1] = ny; ost[2] = nz; ost[3] = nmi; ost[5] = 1
+                            } else {
+                                for si in 0..slen[0] {
+                                    let b = usize.wrap(stk_base + si) * 4usize
+                                    r.place_pos.push((r.c_place_stk[b], r.c_place_stk[b + 1usize], r.c_place_stk[b + 2usize]))
+                                    r.place_idx.push(usize.wrap(r.c_place_stk[b + 3usize]))
+                                }
+                                r.c_place_stk_top = stk_base
+                                var i = mod_end
+                                while i > mod_base + 1 {
+                                    i -= 1
+                                    r.place_pos.push(out_mod[i])
+                                    r.place_idx.push(cur_mi + 1)
+                                }
+                                let (nx, ny, nz) = out_mod[mod_base]
+                                out_mod.truncate(mod_base)
+                                r.place_mod = some(out_mod)
+                                px = nx; py = ny; pz = nz; mi = cur_mi + 1; have_cur = true
+                                fell_back = true
+                                break
+                            }
+                        } else {
+                            r.place_mod = some(out_mod)
+                            r.c_place_stk_top = stk_base + slen[0]
+                            for i in mod_base..mod_end {
+                                let (mx, my, mz) = match r.place_mod {
+                                    some(m) => m[i],
+                                    none => (0, 0, 0),
+                                }
+                                match place_feature(g, mut r, mut rand, feature, mx, my, mz) {
+                                    ok(placed) => {
+                                        if placed {
+                                            placed_any = true
+                                        }
+                                    },
+                                    err(e) => {
+                                        r.c_place_stk_top = stk_base
+                                        fail e
+                                    },
+                                }
+                            }
+                            r.c_place_stk_top = stk_base
+                            var back = r.place_mod.take() ?? List<(i32, i32, i32)>()
+                            back.truncate(mod_base)
+                            r.place_mod = some(back)
+                            ost[5] = 0
+                        }
+                        if let (nlo, nhi) = rand.xoro_state() {
+                            xoro_io[0] = nlo
+                            xoro_io[1] = nhi
+                        }
+                    }
+                    if not fell_back {
+                        return placed_any
+                    }
+                }
+            }
+        }
+    }
     loop {
         if not have_cur {
             if r.place_pos.len() <= pos_base {
@@ -1718,15 +2462,31 @@ pub fn place_placed<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, p: usiz
                 if not top {
                     fail Thrown { exception: "IllegalStateException", message: "Tried to biome check an unregistered feature, or a feature that should not restrict the biome" }
                 }
-                let b = try r.biome(px, py, pz)
-                if g.decoration.value.has_in_biome(b, p) {
+                if r.c_biome_skip and (px >> 4) == r.cx and (pz >> 4) == r.cz {
                     advance = true
                 } else {
-                    drop_cur = true
+                    let b = try r.biome(px, py, pz)
+                    if g.decoration.value.has_in_biome(b, p) {
+                        advance = true
+                    } else {
+                        drop_cur = true
+                    }
                 }
             },
-            Modifier.Filter(pred) => {
-                if try test_region(g.env, r, pred, px, py, pz) {
+            Modifier.Filter { pred, flat } => {
+                var pass = false
+                var used_flat = false
+                if let fp = flat {
+                    let res = test_flat_region(g.env, r, fp.value, px, py, pz)
+                    if res >= 0 {
+                        pass = res > 0
+                        used_flat = true
+                    }
+                }
+                if not used_flat {
+                    pass = try test_region(g.env, r, pred, px, py, pz)
+                }
+                if pass {
                     advance = true
                 } else {
                     drop_cur = true
@@ -1878,13 +2638,29 @@ fn modify<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, m: Modifier, p: u
             if not top {
                 fail Thrown { exception: "IllegalStateException", message: "Tried to biome check an unregistered feature, or a feature that should not restrict the biome" }
             }
-            let b = try r.biome(x, y, z)
-            if g.decoration.value.has_in_biome(b, p) {
+            if r.c_biome_skip and (x >> 4) == r.cx and (z >> 4) == r.cz {
                 out.push((x, y, z))
+            } else {
+                let b = try r.biome(x, y, z)
+                if g.decoration.value.has_in_biome(b, p) {
+                    out.push((x, y, z))
+                }
             }
         },
-        Modifier.Filter(pred) => {
-            if try test_region(g.env, r, pred, x, y, z) {
+        Modifier.Filter { pred, flat } => {
+            var pass = false
+            var used_flat = false
+            if let fp = flat {
+                let res = test_flat_region(g.env, r, fp.value, x, y, z)
+                if res >= 0 {
+                    pass = res > 0
+                    used_flat = true
+                }
+            }
+            if not used_flat {
+                pass = try test_region(g.env, r, pred, x, y, z)
+            }
+            if pass {
                 out.push((x, y, z))
             }
         },
@@ -1920,9 +2696,9 @@ fn modify<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, m: Modifier, p: u
                 out.push((x, y, z))
             }
         },
-        Modifier.EnvironmentScan { direction, target, allowed, max_steps } => {
-            let t_kind = simple_pred_kind(target)
-            let a_kind = simple_pred_kind(allowed)
+        Modifier.EnvironmentScan { direction, target, target_flat, allowed, allowed_flat, max_steps } => {
+            let (t_kind, t_dy) = simple_pred_info(target)
+            let (a_kind, a_dy) = simple_pred_info(allowed)
             if t_kind != 0u8 and a_kind != 0u8 {
                 let cx_off = (x >> 4) - r.cx
                 let cz_off = (z >> 4) - r.cz
@@ -1938,45 +2714,46 @@ fn modify<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, m: Modifier, p: u
                     let mask = r.chunks[c].non_air_mask
                     let states_len = r.chunks[c].filled.state_len()
                     let air_ok = eval_simple_pred(f, allowed, a_kind, air) and not eval_simple_pred(f, target, t_kind, air)
+                    let same_y = a_dy == t_dy
+                    let lo_dy = a_dy.min(t_dy).min(0)
+                    let hi_dy = a_dy.max(t_dy).max(0)
                     unsafe {
                         let ptr = r.chunks[c].filled.state_reader()
                         var py = y
-                        let st0 = if u32.wrap(py - min_y) >= u32.wrap(height) {
-                            void_air
-                        } else {
-                            let s0 = usize.wrap((py - min_y) >> 4)
-                            let empty0 = if s0 < 64usize { (mask & (1u64 << u64(s0))) == 0u64 } else { r.chunks[c].non_air[s0] == 0 }
-                            if empty0 { air } else {
-                                let idx0 = usize.wrap((py - min_y) << 8) | xz_off
-                                if idx0 < states_len { ptr.at(idx0) } else { air }
-                            }
-                        }
-                        if not eval_simple_pred(f, allowed, a_kind, st0) {
+                        let st_a0 = col_state_fast(ptr, states_len, mask, r.chunks[c].non_air, min_y, height, xz_off, air, void_air, py + a_dy)
+                        if not eval_simple_pred(f, allowed, a_kind, st_a0) {
                             return
                         }
-                        var cur_st = st0
+                        var cur_st = if same_y { st_a0 } else { col_state_fast(ptr, states_len, mask, r.chunks[c].non_air, min_y, height, xz_off, air, void_air, py + t_dy) }
                         var step = 0
                         while step < max_steps {
                             if eval_simple_pred(f, target, t_kind, cur_st) {
                                 out.push((x, py, z))
                                 return
                             }
-                            if air_ok and u32.wrap(py - min_y) < u32.wrap(height) and (direction == 1 or direction == -1) {
-                                let sec = usize.wrap((py - min_y) >> 4)
-                                let empty_sec = if sec < 64usize { (mask & (1u64 << u64(sec))) == 0u64 } else { r.chunks[c].non_air[sec] == 0 }
-                                if empty_sec {
-                                    let rem = max_steps - step
-                                    let skip = if direction == -1 {
-                                        (py - (min_y + (i32.wrap(sec) << 4))).min(rem)
-                                    } else {
-                                        (min_y + (i32.wrap(sec) << 4) + 15 - py).min(rem)
-                                    }
-                                    if skip > 0 {
-                                        py += direction * skip
-                                        step += skip
-                                        cur_st = air
-                                        if step >= max_steps {
-                                            break
+                            if air_ok and (direction == 1 or direction == -1) {
+                                let ry_lo = py + lo_dy - min_y
+                                let ry_hi = py + hi_dy - min_y
+                                if u32.wrap(ry_lo) < u32.wrap(height) and u32.wrap(ry_hi) < u32.wrap(height) {
+                                    let sec_lo = usize.wrap(ry_lo >> 4)
+                                    let sec_hi = usize.wrap(ry_hi >> 4)
+                                    if sec_lo == sec_hi {
+                                        let empty_sec = if sec_lo < 64usize { (mask & (1u64 << u64(sec_lo))) == 0u64 } else { r.chunks[c].non_air[sec_lo] == 0 }
+                                        if empty_sec {
+                                            let rem = max_steps - step
+                                            let skip = if direction == -1 {
+                                                (ry_lo - (i32.wrap(sec_lo) << 4)).min(rem)
+                                            } else {
+                                                ((i32.wrap(sec_lo) << 4) + 15 - ry_hi).min(rem)
+                                            }
+                                            if skip > 0 {
+                                                py += direction * skip
+                                                step += skip
+                                                cur_st = air
+                                                if step >= max_steps {
+                                                    break
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1986,20 +2763,32 @@ fn modify<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, m: Modifier, p: u
                             if u32.wrap(py - min_y) >= u32.wrap(height) {
                                 return
                             }
-                            let s1 = usize.wrap((py - min_y) >> 4)
-                            let empty1 = if s1 < 64usize { (mask & (1u64 << u64(s1))) == 0u64 } else { r.chunks[c].non_air[s1] == 0 }
-                            cur_st = if empty1 { air } else {
-                                let idx1 = usize.wrap((py - min_y) << 8) | xz_off
-                                if idx1 < states_len { ptr.at(idx1) } else { air }
-                            }
-                            if not eval_simple_pred(f, allowed, a_kind, cur_st) {
+                            let st_a1 = col_state_fast(ptr, states_len, mask, r.chunks[c].non_air, min_y, height, xz_off, air, void_air, py + a_dy)
+                            if not eval_simple_pred(f, allowed, a_kind, st_a1) {
+                                cur_st = if same_y { st_a1 } else { col_state_fast(ptr, states_len, mask, r.chunks[c].non_air, min_y, height, xz_off, air, void_air, py + t_dy) }
                                 break
                             }
+                            cur_st = if same_y { st_a1 } else { col_state_fast(ptr, states_len, mask, r.chunks[c].non_air, min_y, height, xz_off, air, void_air, py + t_dy) }
                         }
                         if eval_simple_pred(f, target, t_kind, cur_st) {
                             out.push((x, py, z))
                         }
                         return
+                    }
+                }
+            }
+            if r.c_fast9 and r.chunk_reach == 1 {
+                if let af = allowed_flat {
+                    if let tf = target_flat {
+                        var out_y: [i32; 1] = [0]
+                        let res = env_scan_flat_region(g.env, r, af.value, tf.value, x, y, z, direction, max_steps, mut out_y)
+                        if res > 0 {
+                            out.push((x, out_y[0], z))
+                            return
+                        }
+                        if res == 0 {
+                            return
+                        }
                     }
                 }
             }
@@ -2123,14 +2912,28 @@ fn modify<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, m: Modifier, p: u
     }
 }
 
-fn simple_pred_kind(p: Pred) -> u8 {
+fn simple_pred_info(p: Pred) -> (u8, i32) {
     return match p {
-        Pred.True => 1u8,
-        Pred.Blocks { dx, dy, dz, .. } => if dx == 0 and dy == 0 and dz == 0 { 2u8 } else { 0u8 },
-        Pred.Replaceable { dx, dy, dz } => if dx == 0 and dy == 0 and dz == 0 { 3u8 } else { 0u8 },
-        Pred.Solid { dx, dy, dz } => if dx == 0 and dy == 0 and dz == 0 { 4u8 } else { 0u8 },
-        _ => 0u8,
+        Pred.True => (1u8, 0),
+        Pred.Blocks { dx, dy, dz, .. } => if dx == 0 and dz == 0 { (2u8, dy) } else { (0u8, 0) },
+        Pred.Replaceable { dx, dy, dz } => if dx == 0 and dz == 0 { (3u8, dy) } else { (0u8, 0) },
+        Pred.Solid { dx, dy, dz } => if dx == 0 and dz == 0 { (4u8, dy) } else { (0u8, 0) },
+        _ => (0u8, 0),
     }
+}
+
+unsafe fn col_state_fast(ptr: StateReader, states_len: usize, mask: u64, non_air: List<i32>, min_y: i32, height: i32, xz_off: usize, air: u32, void_air: u32, py: i32) -> u32 {
+    let ry = py - min_y
+    if u32.wrap(ry) >= u32.wrap(height) {
+        return void_air
+    }
+    let sec = usize.wrap(ry >> 4)
+    let empty = if sec < 64usize { (mask & (1u64 << u64(sec))) == 0u64 } else { non_air[sec] == 0 }
+    if empty {
+        return air
+    }
+    let idx = usize.wrap(ry << 8) | xz_off
+    return if idx < states_len { unsafe { ptr.at(idx) } } else { air }
 }
 
 fn eval_simple_pred(f: Facts, p: Pred, kind: u8, st: u32) -> bool {
@@ -2165,10 +2968,12 @@ fn on_ground(f: Facts, r: Region, x: i32, start: i32, z: i32, layer: i32) -> i32
         let air = f.ids.air_state
         let void_air = f.ids.void_air_state
         let bedrock = f.ids.bedrock
-        let mask = r.chunks[c].non_air_mask
-        let states_len = r.chunks[c].filled.state_len()
+        let use_fast = r.c_fast9 and reach == 1
+        let mask = if use_fast { r.c_non_air_masks[c] } else { r.chunks[c].non_air_mask }
+        let states_len = if use_fast { r.c_states_lens[c] } else { r.chunks[c].filled.state_len() }
         unsafe {
-            let ptr = r.chunks[c].filled.state_reader()
+            let fast_ptr = if use_fast { r.c_states_ptrs[c].to_ptr<u16>() } else { 0usize.to_ptr<u16>() }
+            let reader = r.chunks[c].filled.state_reader()
             var current_layer = 0
             var current = if u32.wrap(start - min_y) >= u32.wrap(height) {
                 void_air
@@ -2179,7 +2984,11 @@ fn on_ground(f: Facts, r: Region, x: i32, start: i32, z: i32, layer: i32) -> i32
                     air
                 } else {
                     let idx0 = usize.wrap((start - min_y) << 8) | xz_off
-                    if idx0 < states_len { ptr.at(idx0) } else { air }
+                    if idx0 < states_len {
+                        if use_fast { u32(fast_ptr.read_at(idx0)) } else { reader.at(idx0) }
+                    } else {
+                        air
+                    }
                 }
             }
             var cur_empty = current == air or layer_empty(f, current)
@@ -2206,7 +3015,7 @@ fn on_ground(f: Facts, r: Region, x: i32, start: i32, z: i32, layer: i32) -> i32
                 var idx = usize.wrap(ry << 8) | xz_off
                 if idx < states_len {
                     while y >= sec_bot {
-                        let below = ptr.at(idx)
+                        let below = if use_fast { u32(fast_ptr.read_at(idx)) } else { reader.at(idx) }
                         if below != current {
                             let below_empty = below == air or layer_empty(f, below)
                             if not below_empty and cur_empty and not f.is(below, bedrock) {
@@ -2253,9 +3062,14 @@ fn layer_empty(f: Facts, state: u32) -> bool {
 
 /// `Feature.place` of the feature `fi` at `x`, `y`, `z`.
 pub fn place_feature<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, fi: usize, x: i32, y: i32, z: i32) -> bool ! Thrown {
-    match g.catalog.value.features[fi] {
+    return try place_feature_ref(g, mut r, mut rand, g.catalog.value.features[fi], x, y, z)
+}
+
+// Match through an immutable read parameter so large `Copy` fields like `OreInfo` bind as views.
+fn place_feature_ref<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, feat: Feature, x: i32, y: i32, z: i32) -> bool ! Thrown {
+    match feat {
         Feature.NoOp => return true,
-        Feature.Ore { targets, size, discard } => return try place_ore(g, mut r, mut rand, targets, size, discard, x, y, z),
+        Feature.Ore { targets, info, size, discard } => return try place_ore(g, mut r, mut rand, targets, info, size, discard, x, y, z),
         Feature.ScatteredOre { targets, size, discard } => return try place_scattered_ore(g, mut r, mut rand, targets, size, discard, x, y, z),
         Feature.SimpleBlock { provider, schedule_tick } => return try place_simple_block(g, mut r, mut rand, provider, schedule_tick, x, y, z),
         Feature.RandomSelector { features, chances, fallback } => {
@@ -2345,6 +3159,10 @@ pub fn place_feature<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, fi: us
         Feature.Fossil(fossil) => return try place_fossil(g.env, mut r, g.catalog.value.templates, mut rand, fossil, x, y, z),
         Feature.FillLayer { height, state } => return try place_fill_layer(g.env.facts, mut r, height, state, x, z),
         Feature.ReplaceBlock(targets) => return try place_replace_block(g.env.facts, mut r, mut rand, targets, x, y, z),
+        Feature.Custom { kind, json } => {
+            let hook = g.catalog.value.custom else return false
+            return hook.value.place(g.env.facts, mut r, mut rand, kind, json, x, y, z)
+        },
         Feature.Unsupported(kind) => fail unimplemented("the feature type `{kind}`"),
     }
 }
@@ -2399,17 +3217,11 @@ fn test_pure_ore_rule(f: Facts, rule: Rule, state: u32) -> bool {
 
 // `OreFeature.place`: a vein along a line through the origin at a random angle, of spheres that
 // shrink toward its ends, merged into per-column Y intervals and set straight into the sections.
-fn place_ore<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<Replacement>, size: i32, discard: f32, ox: i32, oy: i32, oz: i32) -> bool ! Thrown {
+fn place_ore<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<Replacement>, info: OreInfo, size: i32, discard: f32, ox: i32, oy: i32, oz: i32) -> bool ! Thrown {
     let Env { facts: f, .. } = g.env
     let dir = rand.next_float() * PI_F32
     let spread = f32.nearest(size) / 8.0f32
     let max_radius = ceil_f32((f32.nearest(size) / 16.0f32 * 2.0f32 + 1.0f32) / 2.0f32)
-    let sd = sin(f64(dir))
-    let cd = cos(f64(dir))
-    let x0 = f64(ox) + sd * f64(spread)
-    let x1 = f64(ox) - sd * f64(spread)
-    let z0 = f64(oz) + cd * f64(spread)
-    let z1 = f64(oz) - cd * f64(spread)
     let y0 = f64(oy + rand.next_int_below(3) - 2)
     let y1 = f64(oy + rand.next_int_below(3) - 2)
     let x_start = ox - ceil_f32(spread) - max_radius
@@ -2442,7 +3254,13 @@ fn place_ore<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<
                         let xl = x2 & 15
                         for z2 in zp..zp_chunk_end + 1 {
                             if y_start <= r.chunks[cu].filled.ocean_floor[usize.wrap(xl + ((z2 & 15) << 4))] {
-                                return try ore_vein(g, mut r, mut rand, targets, size, discard, x0, x1, z0, z1, y0, y1, x_start, z_start, size_xz)
+                                let sd = sin(f64(dir))
+                                let cd = cos(f64(dir))
+                                let x0 = f64(ox) + sd * f64(spread)
+                                let x1 = f64(ox) - sd * f64(spread)
+                                let z0 = f64(oz) + cd * f64(spread)
+                                let z1 = f64(oz) - cd * f64(spread)
+                                return try ore_vein(g, mut r, mut rand, targets, info, size, discard, x0, x1, z0, z1, y0, y1, x_start, z_start, size_xz)
                             }
                         }
                     }
@@ -2456,45 +3274,21 @@ fn place_ore<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<
     for xp in x_start..x_end + 1 {
         for zp in z_start..z_end + 1 {
             if y_start <= try r.get_height(f, OCEAN_FLOOR_WG, xp, zp) {
-                return try ore_vein(g, mut r, mut rand, targets, size, discard, x0, x1, z0, z1, y0, y1, x_start, z_start, size_xz)
+                let sd = sin(f64(dir))
+                let cd = cos(f64(dir))
+                let x0 = f64(ox) + sd * f64(spread)
+                let x1 = f64(ox) - sd * f64(spread)
+                let z0 = f64(oz) + cd * f64(spread)
+                let z1 = f64(oz) - cd * f64(spread)
+                return try ore_vein(g, mut r, mut rand, targets, info, size, discard, x0, x1, z0, z1, y0, y1, x_start, z_start, size_xz)
             }
         }
     }
     return false
 }
 
-fn prune_ore_spheres(data: mut List<f64>, size: i32, step_dist: f64, max_radius: f64) {
-    unsafe {
-        let dp = data.as_mut_ptr()
-        for i1 in 0..size - 1 {
-            let a = usize.wrap(i1 * 4)
-            let ra = dp.add(a + 3).read()
-            if not (ra <= 0.0) {
-                for i2 in i1 + 1..size {
-                    let b = usize.wrap(i2 * 4)
-                    let rb = dp.add(b + 3).read()
-                    if not (rb <= 0.0) {
-                        let dist = f64(i2 - i1) * step_dist
-                        let dr = ra - rb
-                        if dr * dr > dist * dist {
-                            if not (dr > 0.0) {
-                                dp.add(a + 3).write(-1.0)
-                                break
-                            }
-                            dp.add(b + 3).write(-1.0)
-                        }
-                        if dist > max_radius {
-                            break
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // `OreFeature.doPlace` (26.4 merged per-column Y intervals in (gridX, gridZ, y) order).
-fn ore_vein<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<Replacement>, size: i32, discard: f32, x0: f64, x1: f64, z0: f64, z1: f64, y0: f64, y1: f64, x_start: i32, z_start: i32, size_xz: i32) -> bool ! Thrown {
+fn ore_vein<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<Replacement>, info: OreInfo, size: i32, discard: f32, x0: f64, x1: f64, z0: f64, z1: f64, y0: f64, y1: f64, x_start: i32, z_start: i32, size_xz: i32) -> bool ! Thrown {
     let Env { facts: f, .. } = g.env
     var placed = 0
     var data = r.ore_data.take() ?? List<f64>()
@@ -2508,32 +3302,89 @@ fn ore_vein<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<R
         }
     }
     var max_radius = 0.0
-    for i in 0..size {
-        let step = f32.nearest(i) / f32.nearest(size)
-        let xx = x0 + f64(step) * (x1 - x0)
-        let yy = y0 + f64(step) * (y1 - y0)
-        let zz = z0 + f64(step) * (z1 - z0)
-        let ss = rand.next_double() * f64(size) / 16.0
-        let radius = (f64(g.sin.sin(f64(PI_F32 * step)) + 1.0f32) * ss + 1.0) / 2.0
-        let at = usize.wrap(i * 4)
-        data[at] = xx
-        data[at + 1] = yy
-        data[at + 2] = zz
-        data[at + 3] = radius
-        if radius > max_radius {
-            max_radius = radius
+    if let (xlo, xhi) = rand.xoro_state() {
+        var xoro_gen: [u64; 2] = [xlo, xhi]
+        var max_rad_out: [f64; 1] = [0.0]
+        unsafe {
+            ore_vein_gen_xoro(
+                data.as_mut_ptr(), size,
+                x0, x1, y0, y1, z0, z1,
+                g.sin.table_ptr(), xoro_gen.as_mut_ptr(), rand.is_worldgen_xoro(), max_rad_out.as_mut_ptr()
+            )
+        }
+        rand.set_xoro_state(xoro_gen[0], xoro_gen[1])
+        max_radius = max_rad_out[0]
+    } else {
+        for i in 0..size {
+            let step = f32.nearest(i) / f32.nearest(size)
+            let xx = x0 + f64(step) * (x1 - x0)
+            let yy = y0 + f64(step) * (y1 - y0)
+            let zz = z0 + f64(step) * (z1 - z0)
+            let ss = rand.next_double() * f64(size) / 16.0
+            let radius = (f64(g.sin.sin(f64(PI_F32 * step)) + 1.0f32) * ss + 1.0) / 2.0
+            let at = usize.wrap(i * 4)
+            data[at] = xx
+            data[at + 1] = yy
+            data[at + 2] = zz
+            data[at + 3] = radius
+            if radius > max_radius {
+                max_radius = radius
+            }
+        }
+    }
+    let all_pure = info.all_pure
+    let any_air_target = info.any_air_target
+    var lowest_y = r.min_y
+    var highest_y = r.min_y + r.height - 1
+    if not any_air_target and r.c_fast9 and r.chunk_reach == 1 and r.height <= 1024 and size > 0 {
+        let vy_lo = i32.saturate(((if y0 < y1 { y0 } else { y1 }) - max_radius).floor()).max(lowest_y)
+        let vy_hi = (i32.saturate(((if y0 > y1 { y0 } else { y1 }) + max_radius).floor()) + 1).min(highest_y)
+        if vy_lo > vy_hi {
+            r.ore_data = some(data)
+            r.ore_min_y = some(col_min)
+            r.ore_max_y = some(col_max)
+            return false
+        }
+        let cx0 = ((x_start >> 4) - r.cx + 1).max(0)
+        let cx1 = (((x_start + size_xz - 1) >> 4) - r.cx + 1).min(2)
+        let cz0 = ((z_start >> 4) - r.cz + 1).max(0)
+        let cz1 = (((z_start + size_xz - 1) >> 4) - r.cz + 1).min(2)
+        if cx0 <= cx1 and cz0 <= cz1 {
+            var non_air_u: u64 = 0u64
+            for cz in cz0..cz1 + 1 {
+                for cx in cx0..cx1 + 1 {
+                    non_air_u |= r.c_non_air_masks[usize.wrap(cz * 3 + cx)]
+                }
+            }
+            let s_lo = u64.wrap((vy_lo - r.min_y) >> 4)
+            let s_hi = u64.wrap((vy_hi - r.min_y) >> 4)
+            let span = s_hi - s_lo + 1u64
+            let smask = if span >= 64u64 { ~0u64 } else { ((1u64 << span) - 1u64) << s_lo }
+            let hit = non_air_u & smask
+            if hit == 0u64 {
+                r.ore_data = some(data)
+                r.ore_min_y = some(col_min)
+                r.ore_max_y = some(col_max)
+                return false
+            }
+            // Clamp lowest_y / highest_y to actual non-air sections.
+            var lo_sec = s_lo
+            while lo_sec <= s_hi and (hit & (1u64 << lo_sec)) == 0u64 {
+                lo_sec += 1u64
+            }
+            var hi_sec = s_hi
+            while hi_sec > lo_sec and (hit & (1u64 << hi_sec)) == 0u64 {
+                hi_sec -= 1u64
+            }
+            lowest_y = lowest_y.max(r.min_y + i32.wrap(lo_sec) * 16)
+            highest_y = highest_y.min(r.min_y + i32.wrap(hi_sec) * 16 + 15)
         }
     }
     let dx01 = x1 - x0
     let dy01 = y1 - y0
     let dz01 = z1 - z0
     let step_dist = (dx01 * dx01 + dy01 * dy01 + dz01 * dz01).sqrt() / f64(size)
-    prune_ore_spheres(mut data, size, step_dist, max_radius)
 
-    let lowest_y = r.min_y
-    let highest_y = r.min_y + r.height - 1
-    let grid_max_x = x_start + size_xz - 1
-    let grid_max_z = z_start + size_xz - 1
     let grid_n = usize.wrap(size_xz * size_xz)
     if col_min.len() < grid_n {
         col_min.reserve(grid_n - col_min.len())
@@ -2547,113 +3398,104 @@ fn ore_vein<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<R
             col_max.push(i32.MIN)
         }
     }
-    var touched_min_x = size_xz
-    var touched_max_x = -1
-    var touched_min_z = size_xz
-    var touched_max_z = -1
+    var touched = [size_xz, -1, size_xz, -1]
     unsafe {
-        let dp = data.as_ptr()
-        let minp = col_min.as_mut_ptr()
-        let maxp = col_max.as_mut_ptr()
-        for i in 0..size {
-            let at = usize.wrap(i * 4)
-            let rad = dp.add(at + 3).read()
-            if rad < 0.0 {
-                continue
-            }
-            let r_sq = rad * rad
-            let xx = dp.add(at).read()
-            let yy = dp.add(at + 1).read()
-            let yy_m = yy - 0.5
-            let zz = dp.add(at + 2).read()
-            let x_min = floor(xx - rad).max(x_start)
-            let z_min = floor(zz - rad).max(z_start)
-            let x_max = floor(xx + rad).max(x_min).min(grid_max_x)
-            let z_max = floor(zz + rad).max(z_min).min(grid_max_z)
-            if x_min - x_start < touched_min_x { touched_min_x = x_min - x_start }
-            if x_max - x_start > touched_max_x { touched_max_x = x_max - x_start }
-            if z_min - z_start < touched_min_z { touched_min_z = z_min - z_start }
-            if z_max - z_start > touched_max_z { touched_max_z = z_max - z_start }
-            var x = x_min
-            while x <= x_max {
-                let dx = f64(x) + 0.5 - xx
-                let rem_x = r_sq - dx * dx
-                if rem_x > 0.0 {
-                    let row_off = (x - x_start) * size_xz - z_start
-                    var z = z_min
-                    while z <= z_max {
-                        let dz = f64(z) + 0.5 - zz
-                        let rem = rem_x - dz * dz
-                        if rem > 0.0 {
-                            let idx = usize.wrap(row_off + z)
-                            let cur_min = minp.add(idx).read()
-                            let cur_max = maxp.add(idx).read()
-                            var skip = false
-                            if cur_min != i32.MAX {
-                                let rem_guard = rem * 1.000001
-                                let lo_ok = if cur_min <= lowest_y {
-                                    true
-                                } else {
-                                    let d_lo = yy_m - f64(cur_min - 1)
-                                    d_lo > 0.0 and d_lo * d_lo > rem_guard
-                                }
-                                if lo_ok {
-                                    let hi_ok = if cur_max >= highest_y {
-                                        true
-                                    } else {
-                                        let d_hi = f64(cur_max + 1) - yy_m
-                                        d_hi > 0.0 and d_hi * d_hi > rem_guard
-                                    }
-                                    if hi_ok {
-                                        skip = true
-                                    }
-                                }
-                            }
-                            if not skip {
-                                let half_span = rem.sqrt()
-                                let y_lo = (i32.saturate((yy_m - half_span).floor()) + 1).max(lowest_y)
-                                let y_hi = (i32.saturate((yy_m + half_span).ceil()) - 1).min(highest_y)
-                                if y_lo <= y_hi {
-                                    if y_lo < cur_min {
-                                        minp.add(idx).write(y_lo)
-                                    }
-                                    if y_hi > cur_max {
-                                        maxp.add(idx).write(y_hi)
-                                    }
-                                }
-                            }
-                        }
-                        z += 1
-                    }
-                }
-                x += 1
-            }
-        }
+        ore_vein_bounds(
+            data.as_mut_ptr(), size, step_dist, max_radius,
+            x_start, z_start, size_xz,
+            lowest_y, highest_y,
+            col_min.as_mut_ptr(), col_max.as_mut_ptr(),
+            touched.as_mut_ptr()
+        )
     }
-
-    var all_pure = true
-    var any_air_target = false
-    let plain_air = f.ids.air_state
-    let cave_air = f.ids.cave_air_state
-    let void_air = f.ids.void_air_state
-    for t in targets {
-        if not is_pure_ore_rule(t.rule) {
-            all_pure = false
-            break
-        }
-        if test_pure_ore_rule(f, t.rule, plain_air) or test_pure_ore_rule(f, t.rule, cave_air) or test_pure_ore_rule(f, t.rule, void_air) {
-            any_air_target = true
-        }
-    }
+    let touched_min_x = touched[0]
+    let touched_max_x = touched[1]
+    let touched_min_z = touched[2]
+    let touched_max_z = touched[3]
     var last_state = u32.MAX
     var last_hit = -1
     var last_state_air = false
     var last_target_state = 0u32
     var last_target_air = false
-    let narrow_targets = not targets.any(|t| t.state > u32(u16.MAX))
+    let narrow_targets = info.narrow_targets
     let no_journal = r.journal == none
     let min_y = r.min_y
     let no_discard = discard <= 0.0f32
+
+    let xoro_opt = if not no_discard and discard < 1.0f32 { rand.xoro_state() } else { none }
+    let discard_c_ok = no_discard or discard >= 1.0f32 or xoro_opt != none
+
+    if all_pure and narrow_targets and no_journal and discard_c_ok and r.c_fast9 and r.chunk_reach == 1 and not r.below_zero_only and info.nt > 0usize and info.nt <= 16usize and touched_min_x <= touched_max_x and touched_min_z <= touched_max_z {
+        let tx0 = (((x_start + touched_min_x) >> 4) - r.cx + 1).max(0)
+        let tx1 = (((x_start + touched_max_x) >> 4) - r.cx + 1).min(2)
+        let tz0 = (((z_start + touched_min_z) >> 4) - r.cz + 1).max(0)
+        let tz1 = (((z_start + touched_max_z) >> 4) - r.cz + 1).min(2)
+        var any_imp = false
+        var tz = tz0
+        while tz <= tz1 and not any_imp {
+            var tx = tx0
+            while tx <= tx1 {
+                if r.c_imposters[usize.wrap(tz * 3 + tx)] != 0u8 {
+                    any_imp = true
+                    break
+                }
+                tx += 1
+            }
+            tz += 1
+        }
+        if not any_imp {
+            var t_wptr: [usize; 16] = [0usize; 16]
+            var t_wlen: [usize; 16] = [0usize; 16]
+            let nt = info.nt
+            for ti in 0usize..nt {
+                if info.t_kind[ti] == 3u8 {
+                    match targets[ti].rule {
+                        Rule.Tag(set) => {
+                            t_wptr[ti] = unsafe { (set.words_ptr()).addr() }
+                            t_wlen[ti] = set.words_len()
+                        },
+                        _ => {},
+                    }
+                }
+            }
+            var xoro_io: [u64; 2] = [0u64; 2]
+            if let (xlo, xhi) = xoro_opt {
+                xoro_io[0] = xlo
+                xoro_io[1] = xhi
+            }
+            var dirty_io: [u16; 1] = [r.dirty_chunks]
+            placed = unsafe {
+                ore_vein_place(
+                    col_min.as_mut_ptr(), col_max.as_mut_ptr(),
+                    x_start, z_start, size_xz,
+                    touched_min_x, touched_max_x, touched_min_z, touched_max_z,
+                    r.cx, r.cz, min_y, r.height,
+                    r.c_states_ptrs.as_ptr(), r.c_states_lens.as_ptr(),
+                    r.c_non_air_masks.as_mut_ptr(), r.c_non_air_ptrs.as_ptr(),
+                    f.blocks_of_ptr(), f.blocks_of_len(),
+                    f.flag_bits_ptr(), air_flag(),
+                    i32.wrap(nt),
+                    info.t_kind.as_ptr(), info.t_id.as_ptr(), t_wptr.as_ptr(), t_wlen.as_ptr(),
+                    info.t_state.as_ptr(), info.t_is_air.as_ptr(),
+                    discard, xoro_io.as_mut_ptr(), if any_air_target { 1 } else { 0 },
+                    dirty_io.as_mut_ptr()
+                )
+            }
+            if xoro_opt != none {
+                rand.set_xoro_state(xoro_io[0], xoro_io[1])
+            }
+            r.dirty_chunks = dirty_io[0]
+            if placed > 0 {
+                for ci in 0usize..9usize {
+                    r.chunks[ci].non_air_mask = r.c_non_air_masks[ci]
+                }
+            }
+            r.ore_data = some(data)
+            r.ore_min_y = some(col_min)
+            r.ore_max_y = some(col_max)
+            return placed > 0
+        }
+    }
 
     var grid_x = touched_min_x
     while grid_x <= touched_max_x {
@@ -2699,7 +3541,7 @@ fn ore_vein<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<R
                                 let state = if s_idx < cur_len {
                                     u32(sp.add(s_idx).read())
                                 } else {
-                                    plain_air
+                                    f.ids.air_state
                                 }
                                 if state != last_state {
                                     last_state = state
@@ -2720,13 +3562,17 @@ fn ore_vein<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<R
                                         if last_state_air and not last_target_air {
                                             r.chunks[cu].non_air[sec] += 1
                                             if sec < 64usize {
-                                                r.chunks[cu].non_air_mask = r.chunks[cu].non_air_mask | (1u64 << u64(sec))
+                                                let nm = r.chunks[cu].non_air_mask | (1u64 << u64(sec))
+                                                r.chunks[cu].non_air_mask = nm
+                                                if r.c_fast9 and cu < 9usize { r.c_non_air_masks[cu] = nm }
                                             }
                                         } else if not last_state_air and last_target_air {
                                             let rem = r.chunks[cu].non_air[sec] - 1
                                             r.chunks[cu].non_air[sec] = rem
                                             if rem == 0 and sec < 64usize {
-                                                r.chunks[cu].non_air_mask = r.chunks[cu].non_air_mask & ~(1u64 << u64(sec))
+                                                let nm = r.chunks[cu].non_air_mask & ~(1u64 << u64(sec))
+                                                r.chunks[cu].non_air_mask = nm
+                                                if r.c_fast9 and cu < 9usize { r.c_non_air_masks[cu] = nm }
                                             }
                                         }
                                     } else {
@@ -2768,7 +3614,7 @@ fn ore_vein<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<R
                             let s_idx = y_off | xz_off
                             let wide_len = r.chunks[cu].filled.wide_states.len()
                             let cur_len = if wide_len != 0 { wide_len } else { r.chunks[cu].filled.states.len() }
-                            let state = if s_idx >= cur_len { plain_air } else if wide_len != 0 {
+                            let state = if s_idx >= cur_len { f.ids.air_state } else if wide_len != 0 {
                                 unsafe { r.chunks[cu].filled.wide_states.as_ptr().add(s_idx).read() }
                             } else {
                                 unsafe { u32(r.chunks[cu].filled.states.as_ptr().add(s_idx).read()) }
@@ -2797,13 +3643,17 @@ fn ore_vein<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, targets: List<R
                                             if last_state_air and not last_target_air {
                                                 r.chunks[cu].non_air[sec] += 1
                                                 if sec < 64usize {
-                                                    r.chunks[cu].non_air_mask = r.chunks[cu].non_air_mask | (1u64 << u64(sec))
+                                                    let nm = r.chunks[cu].non_air_mask | (1u64 << u64(sec))
+                                                    r.chunks[cu].non_air_mask = nm
+                                                    if r.c_fast9 and cu < 9usize { r.c_non_air_masks[cu] = nm }
                                                 }
                                             } else if not last_state_air and last_target_air {
                                                 let rem = r.chunks[cu].non_air[sec] - 1
                                                 r.chunks[cu].non_air[sec] = rem
                                                 if rem == 0 and sec < 64usize {
-                                                    r.chunks[cu].non_air_mask = r.chunks[cu].non_air_mask & ~(1u64 << u64(sec))
+                                                    let nm = r.chunks[cu].non_air_mask & ~(1u64 << u64(sec))
+                                                    r.chunks[cu].non_air_mask = nm
+                                                    if r.c_fast9 and cu < 9usize { r.c_non_air_masks[cu] = nm }
                                                 }
                                             }
                                         } else {
@@ -2901,20 +3751,17 @@ fn place_simple_block<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, provi
 /// water is there.
 pub fn place_double_plant<T: RandomSource>(e: Env, r: mut Region, rand: mut T, state: u32, x: i32, y: i32, z: i32, flags: i32) ! Thrown {
     let Env { facts: f, .. } = e
-    let lower = try f.with_name(state, "half", "lower")
+    let lower = try f.double_plant_lower(state)
     let lower_here = try r.state(f, x, y, z)
     _ = try set_live_block(e, mut r, mut rand, x, y, z, copy_waterlogged(f, lower, lower_here), flags)
-    let upper = try f.with_name(state, "half", "upper")
+    let upper = try f.double_plant_upper(state)
     let upper_here = try r.state(f, x, y + 1, z)
     _ = try set_live_block(e, mut r, mut rand, x, y + 1, z, copy_waterlogged(f, upper, upper_here), flags)
 }
 
 // `DoublePlantBlock.copyWaterloggedFrom`.
 fn copy_waterlogged(f: Facts, state: u32, here: u32) -> u32 {
-    if not f.has(state, "waterlogged") {
-        return state
-    }
-    return f.try_bool(state, "waterlogged", f.is_water(here))
+    return f.with_waterlogged(state, f.is_water(here)) ?? state
 }
 
 /// `Feature.safeSetBlock`: the block set with flags 2 if what's there may be replaced.
@@ -2930,23 +3777,29 @@ pub fn safe_set(f: Facts, r: mut Region, x: i32, y: i32, z: i32, state: u32, can
 // floor, with up to two chests against a wall and a spawner in the middle.
 fn place_monster_room<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, ox: i32, oy: i32, oz: i32) -> bool ! Thrown {
     let Env { facts: f, .. } = g.env
-    let cannot = f.tag("minecraft:features_cannot_replace")
+    let cannot = f.features_cannot_replace_set()
     let xr = rand.next_int_below(2) + 2
     let min_x = -xr - 1
     let max_x = xr + 1
     let zr = rand.next_int_below(2) + 2
     let min_z = -zr - 1
     let max_z = zr + 1
+    for dx in min_x..max_x + 1 {
+        for dz in min_z..max_z + 1 {
+            if not f.is_solid(try r.state(f, ox + dx, oy - 1, oz + dz)) {
+                return false
+            }
+            if not f.is_solid(try r.state(f, ox + dx, oy + 4, oz + dz)) {
+                return false
+            }
+        }
+    }
     var holes = 0
     for dx in min_x..max_x + 1 {
-        for dy in -1..5 {
-            for dz in min_z..max_z + 1 {
-                let solid = f.is_solid(try r.state(f, ox + dx, oy + dy, oz + dz))
-                if (dy == -1 or dy == 4) and not solid {
-                    return false
-                }
-                let edge = dx == min_x or dx == max_x or dz == min_z or dz == max_z
-                if edge and dy == 0 and f.is_air(try r.state(f, ox + dx, oy, oz + dz)) and f.is_air(try r.state(f, ox + dx, oy + 1, oz + dz)) {
+        let x_edge = dx == min_x or dx == max_x
+        for dz in min_z..max_z + 1 {
+            if x_edge or dz == min_z or dz == max_z {
+                if f.is_air(try r.state(f, ox + dx, oy, oz + dz)) and f.is_air(try r.state(f, ox + dx, oy + 1, oz + dz)) {
                     holes += 1
                 }
             }
@@ -3237,17 +4090,27 @@ fn lake_index(xx: i32, yy: i32, zz: i32) -> usize {
     return usize.wrap((xx * 16 + zz) * 8 + yy)
 }
 
+fn lake_get(grid: [u64; 32], xx: i32, yy: i32, zz: i32) -> bool {
+    let idx = lake_index(xx, yy, zz)
+    return (grid[idx >> 6usize] & (1u64 << u64(idx & 63usize))) != 0u64
+}
+
+fn lake_set(grid: mut [u64; 32], xx: i32, yy: i32, zz: i32) {
+    let idx = lake_index(xx, yy, zz)
+    grid[idx >> 6usize] = grid[idx >> 6usize] | (1u64 << u64(idx & 63usize))
+}
+
 // Whether a block of a lake's grid is outside the lake and beside it.
-fn lake_edge(grid: List<bool>, xx: i32, yy: i32, zz: i32) -> bool {
-    if grid[lake_index(xx, yy, zz)] {
+fn lake_edge(grid: [u64; 32], xx: i32, yy: i32, zz: i32) -> bool {
+    if lake_get(grid, xx, yy, zz) {
         return false
     }
-    return (xx < 15 and grid[lake_index(xx + 1, yy, zz)]) or
-        (xx > 0 and grid[lake_index(xx - 1, yy, zz)]) or
-        (zz < 15 and grid[lake_index(xx, yy, zz + 1)]) or
-        (zz > 0 and grid[lake_index(xx, yy, zz - 1)]) or
-        (yy < 7 and grid[lake_index(xx, yy + 1, zz)]) or
-        (yy > 0 and grid[lake_index(xx, yy - 1, zz)])
+    return (xx < 15 and lake_get(grid, xx + 1, yy, zz)) or
+        (xx > 0 and lake_get(grid, xx - 1, yy, zz)) or
+        (zz < 15 and lake_get(grid, xx, yy, zz + 1)) or
+        (zz > 0 and lake_get(grid, xx, yy, zz - 1)) or
+        (yy < 7 and lake_get(grid, xx, yy + 1, zz)) or
+        (yy > 0 and lake_get(grid, xx, yy - 1, zz))
 }
 
 // `LakeFeature.place`: four to seven ellipsoids in a 16×8×16 grid, given up if its edge has fluid
@@ -3261,23 +4124,40 @@ fn place_lake<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, fluid_p: usiz
     let ox = x - 8
     let oy = y - 4
     let oz = z - 8
-    var grid: List<bool> = [false; 2048]
+    var grid: [u64; 32] = [0u64; 32]
     let spots = rand.next_int_below(4) + 4
     for _ in 0..spots {
         let xr = rand.next_double() * 6.0 + 3.0
         let yr = rand.next_double() * 4.0 + 2.0
         let zr = rand.next_double() * 6.0 + 3.0
-        let xp = rand.next_double() * (16.0 - xr - 2.0) + 1.0 + xr / 2.0
-        let yp = rand.next_double() * (8.0 - yr - 4.0) + 2.0 + yr / 2.0
-        let zp = rand.next_double() * (16.0 - zr - 2.0) + 1.0 + zr / 2.0
-        for xx in 1..15 {
-            for zz in 1..15 {
-                for yy in 1..7 {
-                    let xd = (f64(xx) - xp) / (xr / 2.0)
-                    let yd = (f64(yy) - yp) / (yr / 2.0)
-                    let zd = (f64(zz) - zp) / (zr / 2.0)
-                    if xd * xd + yd * yd + zd * zd < 1.0 {
-                        grid[lake_index(xx, yy, zz)] = true
+        let hxr = xr / 2.0
+        let hyr = yr / 2.0
+        let hzr = zr / 2.0
+        let xp = rand.next_double() * (16.0 - xr - 2.0) + 1.0 + hxr
+        let yp = rand.next_double() * (8.0 - yr - 4.0) + 2.0 + hyr
+        let zp = rand.next_double() * (16.0 - zr - 2.0) + 1.0 + hzr
+        let xx_lo = (i32.saturate((xp - hxr).floor()) - 1).max(1)
+        let xx_hi = (i32.saturate((xp + hxr).ceil()) + 1).min(14)
+        let zz_lo = (i32.saturate((zp - hzr).floor()) - 1).max(1)
+        let zz_hi = (i32.saturate((zp + hzr).ceil()) + 1).min(14)
+        let yy_lo = (i32.saturate((yp - hyr).floor()) - 1).max(1)
+        let yy_hi = (i32.saturate((yp + hyr).ceil()) + 1).min(6)
+        for xx in xx_lo..xx_hi + 1 {
+            let xd = (f64(xx) - xp) / hxr
+            let xd2 = xd * xd
+            if xd2 >= 1.0 {
+                continue
+            }
+            for zz in zz_lo..zz_hi + 1 {
+                let zd = (f64(zz) - zp) / hzr
+                let xzd2 = xd2 + zd * zd
+                if xzd2 >= 1.0 {
+                    continue
+                }
+                for yy in yy_lo..yy_hi + 1 {
+                    let yd = (f64(yy) - yp) / hyr
+                    if xzd2 + yd * yd < 1.0 {
+                        lake_set(mut grid, xx, yy, zz)
                     }
                 }
             }
@@ -3305,7 +4185,7 @@ fn place_lake<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, fluid_p: usiz
     for xx in 0..16 {
         for zz in 0..16 {
             for yy in 0..8 {
-                if grid[lake_index(xx, yy, zz)] {
+                if lake_get(grid, xx, yy, zz) {
                     let px = ox + xx
                     let py = oy + yy
                     let pz = oz + zz
@@ -3406,10 +4286,22 @@ fn air_or_water(f: Facts, state: u32) -> bool {
     return f.is_air(state) or f.is(state, f.ids.water)
 }
 
+fn shuffle_dirs6<T: RandomSource>(xs: mut [i32; 6], n: usize, rand: mut T) {
+    var i = n
+    while i > 1usize {
+        let j = usize.wrap(rand.next_int_below(i32.wrap(i)))
+        let tmp = xs[i - 1usize]
+        xs[i - 1usize] = xs[j]
+        xs[j] = tmp
+        i -= 1usize
+    }
+}
+
 // `MultifaceGrowthFeature.placeGrowthIfPossible`: the face toward the first of `dirs` whose
 // neighbour it can be placed on, if the block can be placed there, then perhaps spread.
-fn multiface_grow<T: RandomSource>(f: Facts, r: mut Region, rand: mut T, block: u32, chance: f32, on: BlockSet, old: u32, x: i32, y: i32, z: i32, dirs: List<i32>) -> bool ! Thrown {
-    for d in dirs {
+fn multiface_grow<T: RandomSource>(f: Facts, r: mut Region, rand: mut T, block: u32, chance: f32, on: BlockSet, old: u32, x: i32, y: i32, z: i32, dirs: [i32; 6], n_dirs: usize) -> bool ! Thrown {
+    for i in 0usize..n_dirs {
+        let d = dirs[i]
         let n = try r.state(f, x + step_x(d), y + step_y(d), z + step_z(d))
         if f.in_set(n, on) {
             let s = try multiface_state(f, r, block, old, x, y, z, d) else return false
@@ -3425,23 +4317,26 @@ fn multiface_grow<T: RandomSource>(f: Facts, r: mut Region, rand: mut T, block: 
 }
 
 // `MultifaceGrowthFeature.validDirections`: up, down, then the horizontal ones in their order.
-fn multiface_directions(ceiling: bool, on_floor: bool, wall: bool, except: i32) -> List<i32> {
-    var out = List<i32>()
+fn multiface_directions(ceiling: bool, on_floor: bool, wall: bool, except: i32, out: mut [i32; 6]) -> usize {
+    var n: usize = 0usize
     if ceiling and except != UP {
-        out.push(UP)
+        out[n] = UP
+        n += 1usize
     }
     if on_floor and except != DOWN {
-        out.push(DOWN)
+        out[n] = DOWN
+        n += 1usize
     }
     if wall {
         for i in 0..4 {
             let d = horizontal(i)
             if d != except {
-                out.push(d)
+                out[n] = d
+                n += 1usize
             }
         }
     }
-    return out
+    return n
 }
 
 // `MultifaceGrowthFeature.place`: the block grown at the origin if it's air or water, or else at
@@ -3451,14 +4346,17 @@ fn place_multiface<T: RandomSource>(f: Facts, r: mut Region, rand: mut T, block:
     if not air_or_water(f, here) {
         return false
     }
-    var dirs = multiface_directions(ceiling, on_floor, wall, -1)
-    shuffle(mut dirs, mut rand)
-    if try multiface_grow(f, mut r, mut rand, block, chance, on, here, x, y, z, dirs) {
+    var dirs: [i32; 6] = [0; 6]
+    let n_dirs = multiface_directions(ceiling, on_floor, wall, -1, mut dirs)
+    shuffle_dirs6(mut dirs, n_dirs, mut rand)
+    if try multiface_grow(f, mut r, mut rand, block, chance, on, here, x, y, z, dirs, n_dirs) {
         return true
     }
-    for sd in dirs {
-        var placement = multiface_directions(ceiling, on_floor, wall, opposite(sd))
-        shuffle(mut placement, mut rand)
+    var placement: [i32; 6] = [0; 6]
+    for i in 0usize..n_dirs {
+        let sd = dirs[i]
+        let n_place = multiface_directions(ceiling, on_floor, wall, opposite(sd), mut placement)
+        shuffle_dirs6(mut placement, n_place, mut rand)
         // Vanilla sets the position to the origin's neighbour each time round rather than moving
         // it, and a try that places nothing changes nothing, so its `searchRange` tries are the
         // same as one.
@@ -3468,7 +4366,7 @@ fn place_multiface<T: RandomSource>(f: Facts, r: mut Region, rand: mut T, block:
             let pz = z + step_z(sd)
             let state = try r.state(f, px, py, pz)
             if air_or_water(f, state) or f.is(state, block) {
-                if try multiface_grow(f, mut r, mut rand, block, chance, on, state, px, py, pz, placement) {
+                if try multiface_grow(f, mut r, mut rand, block, chance, on, state, px, py, pz, placement, n_place) {
                     return true
                 }
             }
@@ -3494,10 +4392,74 @@ pub fn should_snow(g: Gen, r: Region, biome: i32, x: i32, y: i32, z: i32) -> boo
     return try can_survive(g.env, r, f.default_state(f.ids.snow), x, y, z)
 }
 
+// Evaluates `not warm_enough_to_rain(biome, x, y, z, sea)` with lazy per-column noise caching
+// and the conservative 2D simplex bound (|temperature_noise.get2 * 8| < 22.0 < 25.0).
+fn cold_at(g: Gen, base_t: f32, frozen_mod: bool, x: i32, y: i32, z: i32, snow: i32, have_fw: mut bool, fw_val: mut bool, have_v: mut bool, v_val: mut f32) -> bool {
+    let dy_f = if y > snow { f32.nearest(y) - f32.nearest(snow) } else { 0.0f32 }
+    var t = base_t
+    if frozen_mod {
+        let min_t = if t < 0.2f32 { t } else { 0.2f32 }
+        let max_t = if t > 0.2f32 { t } else { 0.2f32 }
+        if y <= snow {
+            if min_t >= 0.15f32 { return false }
+            if max_t < 0.15f32 { return true }
+        } else {
+            if min_t - (25.0f32 + dy_f) * 0.05f32 / 40.0f32 >= 0.15f32 { return false }
+            if max_t - (-25.0f32 + dy_f) * 0.05f32 / 40.0f32 < 0.15f32 { return true }
+        }
+        if not have_fw {
+            fw_val = g.temps.is_frozen_warm_at(x, z)
+            have_fw = true
+        }
+        if fw_val {
+            t = 0.2f32
+        }
+    }
+    if y <= snow {
+        return t < 0.15f32
+    }
+    if t - (25.0f32 + dy_f) * 0.05f32 / 40.0f32 >= 0.15f32 {
+        return false
+    }
+    if t - (-25.0f32 + dy_f) * 0.05f32 / 40.0f32 < 0.15f32 {
+        return true
+    }
+    if not have_v {
+        v_val = g.temps.temp_noise_at(x, z)
+        have_v = true
+    }
+    return t - (v_val + f32.nearest(y) - f32.nearest(snow)) * 0.05f32 / 40.0f32 < 0.15f32
+}
+
+fn freeze_col_state(f: Facts, r: Region, c: usize, use_fast_states: bool, px: i32, py: i32, pz: i32) -> u32 ! Thrown {
+    if use_fast_states {
+        let ry = py - r.min_y
+        if u32.wrap(ry) < u32.wrap(r.height) {
+            let sec = usize.wrap(ry >> 4)
+            if sec < 64usize {
+                if (unsafe { r.c_non_air_masks.as_ptr().add(c).read() } & (1u64 << u64(sec))) == 0u64 {
+                    return f.ids.air_state
+                }
+                let idx = usize.wrap((ry << 8) | ((pz & 15) << 4) | (px & 15))
+                if idx < unsafe { r.c_states_lens.as_ptr().add(c).read() } {
+                    return unsafe { u32(r.c_states_ptrs.as_ptr().add(c).read().to_ptr<u16>().read_at(idx)) }
+                }
+                return f.ids.air_state
+            }
+        } else {
+            return f.ids.void_air_state
+        }
+    }
+    return try r.state(f, px, py, pz)
+}
+
 // `SnowAndFreezeFeature.place`: each column of the origin's chunk, its water under the top frozen
 // and snow laid on top, with the block under made snowy.
 fn place_freeze_top_layer(g: Gen, r: mut Region, x: i32, z: i32) -> bool ! Thrown {
     let Env { facts: f, .. } = g.env
+    let snow_line = r.sea_level + 17
+    let ice_state = f.default_state(f.ids.ice)
+    let snow_state = f.default_state(f.ids.snow)
     if (x & 15) == 0 and (z & 15) == 0 {
         if let c = r.chunk_at(x, z) {
             if not r.chunks[c].upscaled_biomes.is_empty() {
@@ -3505,22 +4467,57 @@ fn place_freeze_top_layer(g: Gen, r: mut Region, x: i32, z: i32) -> bool ! Throw
                 let min_y = r.min_y
                 let max_y = min_y + r.height - 1
                 let mb_u = usize.wrap(MOTION_BLOCKING)
+                let use_fast9 = r.c_fast9 and r.chunk_reach == 1
+                let use_fast_states = use_fast9 and r.c_imposters[c] == 0u8
+                let hm_addr = if use_fast9 { r.c_hm_ptrs[c * 6usize + mb_u] } else { 0usize }
+                let n_bio_sec = if use_fast9 { r.c_reg_desc[6usize] } else { 0usize }
+                let bio_base = c * n_bio_sec
                 for dx in 0..16 {
                     let px = x + dx
                     for dz in 0..16 {
                         let pz = z + dz
                         let col = usize.wrap(dx + (dz << 4))
-                        let y = r.chunks[c].finals[mb_u][col]
-                        let cy = if y < min_y { min_y } else { y.min(max_y) }
-                        let biome = i32.wrap(r.chunks[c].upscaled_biomes[usize.wrap((cy - min_y) >> 4)].get(dx, cy & 15, dz))
-                        if try should_freeze(g, r, biome, px, y - 1, pz) {
-                            _ = r.set_block(f, px, y - 1, pz, f.default_state(f.ids.ice), 2)
+                        let y = if hm_addr != 0usize {
+                            unsafe { hm_addr.to_ptr<i32>().read_at(col) }
+                        } else {
+                            r.chunks[c].finals[mb_u][col]
                         }
-                        if try should_snow(g, r, biome, px, y, pz) {
-                            _ = r.set_block(f, px, y, pz, f.default_state(f.ids.snow), 2)
-                            let below = try r.state(f, px, y - 1, pz)
-                            if f.has(below, "snowy") {
-                                _ = r.set_block(f, px, y - 1, pz, try f.with_bool(below, "snowy", true), 2)
+                        let cy = if y < min_y { min_y } else { y.min(max_y) }
+                        let sec = usize.wrap((cy - min_y) >> 4)
+                        var biome = -1
+                        if use_fast9 and n_bio_sec > 0usize {
+                            biome = unsafe { r.c_bio_single.as_ptr().add(bio_base + sec).read() }
+                        }
+                        if biome < 0 {
+                            biome = i32.wrap(r.chunks[c].upscaled_biomes[sec].get(dx, cy & 15, dz))
+                        }
+                        let base_t = g.temps.base_of(biome)
+                        let frozen_mod = g.temps.is_frozen(biome)
+                        let has_precip = g.temps.has_precipitation(biome)
+                        var have_fw = false
+                        var fw_val = false
+                        var have_v = false
+                        var v_val = 0.0f32
+                        var have_below = false
+                        var below_state = 0u32
+                        if not r.outside(y - 1) and cold_at(g, base_t, frozen_mod, px, y - 1, pz, snow_line, mut have_fw, mut fw_val, mut have_v, mut v_val) {
+                            below_state = try freeze_col_state(f, r, c, use_fast_states, px, y - 1, pz)
+                            have_below = true
+                            if f.is_source_of(below_state, WATER_FLUID) and f.is(below_state, f.ids.water) {
+                                _ = r.set_block(f, px, y - 1, pz, ice_state, 2)
+                                below_state = ice_state
+                            }
+                        }
+                        if has_precip and not r.outside(y) and cold_at(g, base_t, frozen_mod, px, y, pz, snow_line, mut have_fw, mut fw_val, mut have_v, mut v_val) {
+                            let here = try freeze_col_state(f, r, c, use_fast_states, px, y, pz)
+                            if (f.is_air(here) or f.is(here, f.ids.snow)) and try can_survive(g.env, r, snow_state, px, y, pz) {
+                                _ = r.set_block(f, px, y, pz, snow_state, 2)
+                                if not have_below {
+                                    below_state = try freeze_col_state(f, r, c, use_fast_states, px, y - 1, pz)
+                                }
+                                if let snowy = f.with_snowy_true(below_state) {
+                                    _ = r.set_block(f, px, y - 1, pz, snowy, 2)
+                                }
                             }
                         }
                     }
@@ -3535,14 +4532,33 @@ fn place_freeze_top_layer(g: Gen, r: mut Region, x: i32, z: i32) -> bool ! Throw
             let pz = z + dz
             let y = try r.get_height(f, MOTION_BLOCKING, px, pz)
             let biome = try r.biome(px, y, pz)
-            if try should_freeze(g, r, biome, px, y - 1, pz) {
-                _ = r.set_block(f, px, y - 1, pz, f.default_state(f.ids.ice), 2)
+            let base_t = g.temps.base_of(biome)
+            let frozen_mod = g.temps.is_frozen(biome)
+            let has_precip = g.temps.has_precipitation(biome)
+            var have_fw = false
+            var fw_val = false
+            var have_v = false
+            var v_val = 0.0f32
+            var have_below = false
+            var below_state = 0u32
+            if not r.outside(y - 1) and cold_at(g, base_t, frozen_mod, px, y - 1, pz, snow_line, mut have_fw, mut fw_val, mut have_v, mut v_val) {
+                below_state = try r.state(f, px, y - 1, pz)
+                have_below = true
+                if f.is_source_of(below_state, WATER_FLUID) and f.is(below_state, f.ids.water) {
+                    _ = r.set_block(f, px, y - 1, pz, ice_state, 2)
+                    below_state = ice_state
+                }
             }
-            if try should_snow(g, r, biome, px, y, pz) {
-                _ = r.set_block(f, px, y, pz, f.default_state(f.ids.snow), 2)
-                let below = try r.state(f, px, y - 1, pz)
-                if f.has(below, "snowy") {
-                    _ = r.set_block(f, px, y - 1, pz, try f.with_bool(below, "snowy", true), 2)
+            if has_precip and not r.outside(y) and cold_at(g, base_t, frozen_mod, px, y, pz, snow_line, mut have_fw, mut fw_val, mut have_v, mut v_val) {
+                let here = try r.state(f, px, y, pz)
+                if (f.is_air(here) or f.is(here, f.ids.snow)) and try can_survive(g.env, r, snow_state, px, y, pz) {
+                    _ = r.set_block(f, px, y, pz, snow_state, 2)
+                    if not have_below {
+                        below_state = try r.state(f, px, y - 1, pz)
+                    }
+                    if let snowy = f.with_snowy_true(below_state) {
+                        _ = r.set_block(f, px, y - 1, pz, snowy, 2)
+                    }
                 }
             }
         }
@@ -3581,13 +4597,13 @@ fn place_replace_block<T: RandomSource>(f: Facts, r: mut Region, rand: mut T, ta
 fn place_tree<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, t: Tree, x: i32, y: i32, z: i32) -> bool ! Thrown {
     var grown = Grow.new()
     let placed = try grow_tree(g.env, g.catalog.value.providers, g.sin, mut r, mut rand, t, mut grown, x, y, z)
-    if not placed or (grown.trunks.is_empty() and grown.foliage.is_empty()) {
+    if not placed or grown.is_empty() {
         return false
     }
     if not t.decorators.is_empty() {
         let logs = by_y(grown.trunks)
         let leaves = by_y(grown.foliage)
-        let roots = by_y(grown.roots)
+        let roots = if let rs = grown.roots { by_y(rs) } else { List<Pos>() }
         try run_decorators(g, mut r, mut rand, t.tags, mut grown, t.decorators, logs, leaves, roots)
     }
     return try finish_tree(g.env, mut r, mut rand, t, grown)
@@ -3686,6 +4702,9 @@ fn place_vegetation_patch<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, p
 // `VegetationPatchFeature.placeGroundPatch`: each column of the patch, but the corners and some
 // of the edges, followed to the surface and given the ground.
 fn patch_ground<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, p: Patch, x: i32, y: i32, z: i32, xr: i32, zr: i32) -> JavaHashSet<Pos> ! Thrown {
+    if not r.in_level() and g.catalog.value.providers.is_noise_provider(p.ground) {
+        return try patch_ground_batched(g, mut r, mut rand, p, x, y, z, xr, zr)
+    }
     let Env { facts: f, .. } = g.env
     let inwards = surface_direction(p.ceiling)
     let outwards = opposite(inwards)
@@ -3696,23 +4715,11 @@ fn patch_ground<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, p: Patch, x
     let air = f.ids.air_state
     let void_air = f.ids.void_air_state
     let reach1 = r.chunk_reach == 1
-    let row_nz = usize.wrap((2 * zr + 1).max(0))
-    let can_z_batch = row_nz <= 32usize and g.catalog.value.providers.is_noise_provider(p.ground)
-    var cand_zi: [usize; 32] = [0usize; 32]
-    var cand_pz: [i32; 32] = [0; 32]
-    var cand_by: [i32; 32] = [0; 32]
-    var cand_d: [i32; 32] = [0; 32]
-    var cand_bel: [u32; 32] = [0u32; 32]
-    var cand_st: [u32; 32] = [0u32; 32]
-    var cand_has: [u8; 32] = [0u8; 32]
-    var z_mask: [u8; 32] = [0u8; 32]
-    var z_out: [u32; 32] = [0u32; 32]
     var surface = JavaHashSet<Pos>()
     for dx in -xr..xr + 1 {
         let x_edge = dx == -xr or dx == xr
         let px = x + dx
         let c_dx = u32.wrap((px >> 4) - r.cx + 1)
-        var n_cand: usize = 0
         for dz in -zr..zr + 1 {
             let z_edge = dz == -zr or dz == zr
             let corner = x_edge and z_edge
@@ -3830,87 +4837,312 @@ fn patch_ground<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, p: Patch, x
                 let base = try p.depth.sample(mut rand)
                 let extra = if p.extra_bottom > 0.0f32 and rand.next_float() < p.extra_bottom { 1 } else { 0 }
                 let d_col = base + extra
-                if can_z_batch {
-                    cand_zi[n_cand] = usize.wrap(dz + zr)
-                    cand_pz[n_cand] = pz
-                    cand_by[n_cand] = by
-                    cand_d[n_cand] = d_col
-                    cand_bel[n_cand] = below_st
-                    cand_has[n_cand] = 0u8
-                    n_cand += 1
+                if try patch_place_ground(g, mut r, mut rand, p, px, by, pz, d_col, inwards) {
+                    surface.insert(Pos { x: px, y: by, z: pz })
+                }
+            }
+        }
+    }
+    return surface
+}
+
+fn patch_ground_batched<T: RandomSource>(g: Gen, r: mut Region, rand: mut T, p: Patch, x: i32, y: i32, z: i32, xr: i32, zr: i32) -> JavaHashSet<Pos> ! Thrown {
+    let Env { facts: f, .. } = g.env
+    let inwards = surface_direction(p.ceiling)
+    let outwards = opposite(inwards)
+    let in_dy = step_y(inwards)
+    let out_dy = step_y(outwards)
+    let min_y = r.min_y
+    let height = r.height
+    let air = f.ids.air_state
+    let void_air = f.ids.void_air_state
+    let reach1 = r.chunk_reach == 1
+    let can_patch_batch = true
+    var col_px: [i32; 128] = [0; 128]
+    var col_by: [i32; 128] = [0; 128]
+    var col_pz: [i32; 128] = [0; 128]
+    var col_d: [i32; 128] = [0; 128]
+    var col_off: [u8; 128] = [0u8; 128]
+    var col_need: [u8; 128] = [0u8; 128]
+    var col_out: [u8; 128] = [0u8; 128]
+    var ax: [i32; 128] = [0; 128]
+    var ay: [i32; 128] = [0; 128]
+    var az: [i32; 128] = [0; 128]
+    var ab: [u32; 128] = [0u32; 128]
+    var st_out: [u32; 128] = [0u32; 128]
+    var n_cols: usize = 0
+    var n_pts: usize = 0
+    var surface = JavaHashSet<Pos>()
+    for dx in -xr..xr + 1 {
+        let x_edge = dx == -xr or dx == xr
+        let px = x + dx
+        let c_dx = u32.wrap((px >> 4) - r.cx + 1)
+        for dz in -zr..zr + 1 {
+            let z_edge = dz == -zr or dz == zr
+            let corner = x_edge and z_edge
+            let edge_not_corner = (x_edge or z_edge) and not corner
+            if corner {
+                continue
+            }
+            if edge_not_corner and not (p.extra_edge != 0.0f32 and not (rand.next_float() > p.extra_edge)) {
+                continue
+            }
+            var py = y
+            let pz = z + dz
+            let c_dz = u32.wrap((pz >> 4) - r.cz + 1)
+            var cur_st = air
+            var below_st = air
+            if reach1 and c_dx < 3u32 and c_dz < 3u32 {
+                let c = usize(c_dz * 3u32 + c_dx)
+                let xz_off = usize.wrap(((pz & 15) << 4) | (px & 15))
+                let mask = r.chunks[c].non_air_mask
+                let wide_c = not r.chunks[c].filled.wide_states.is_empty()
+                let slen = r.chunks[c].filled.state_len()
+                unsafe {
+                    let nptr = r.chunks[c].filled.states.as_ptr()
+                    let wptr = r.chunks[c].filled.wide_states.as_ptr()
+                    let fbp = f.flag_bits_ptr()
+                    var offset = 0
+                    while offset < p.vertical {
+                        let ry = py - min_y
+                        if u32.wrap(ry) >= u32.wrap(height) {
+                            cur_st = void_air
+                        } else {
+                            let sec = usize.wrap(ry >> 4)
+                            let empty = if sec < 64usize { (mask & (1u64 << u64(sec))) == 0u64 } else { r.chunks[c].non_air[sec] == 0 }
+                            if empty {
+                                cur_st = air
+                                let rem = p.vertical - offset
+                                let skip = if in_dy == -1 {
+                                    (py - (min_y + (i32.wrap(sec) << 4)) + 1).min(rem)
+                                } else {
+                                    (min_y + (i32.wrap(sec) << 4) + 16 - py).min(rem)
+                                }
+                                py += in_dy * skip
+                                offset += skip
+                                continue
+                            }
+                            let idx = usize.wrap(ry << 8) | xz_off
+                            cur_st = if idx < slen { (if wide_c { wptr.add(idx).read() } else { u32(nptr.add(idx).read()) }) } else { air }
+                        }
+                        if (fbp.add(usize(cur_st)).read() & AIR) == 0u32 {
+                            break
+                        }
+                        py += in_dy
+                        offset += 1
+                    }
+                    offset = 0
+                    while offset < p.vertical {
+                        let ry = py - min_y
+                        if u32.wrap(ry) >= u32.wrap(height) {
+                            cur_st = void_air
+                        } else {
+                            let sec = usize.wrap(ry >> 4)
+                            let empty = if sec < 64usize { (mask & (1u64 << u64(sec))) == 0u64 } else { r.chunks[c].non_air[sec] == 0 }
+                            if empty {
+                                cur_st = air
+                            } else {
+                                let idx = usize.wrap(ry << 8) | xz_off
+                                cur_st = if idx < slen { (if wide_c { wptr.add(idx).read() } else { u32(nptr.add(idx).read()) }) } else { air }
+                            }
+                        }
+                        if (fbp.add(usize(cur_st)).read() & AIR) != 0u32 {
+                            break
+                        }
+                        py += out_dy
+                        offset += 1
+                    }
+                    let ry_top = py - min_y
+                    if u32.wrap(ry_top) >= u32.wrap(height) {
+                        cur_st = void_air
+                    } else {
+                        let sec = usize.wrap(ry_top >> 4)
+                        let empty = if sec < 64usize { (mask & (1u64 << u64(sec))) == 0u64 } else { r.chunks[c].non_air[sec] == 0 }
+                        cur_st = if empty { air } else {
+                            let idx = usize.wrap(ry_top << 8) | xz_off
+                            if idx < slen { (if wide_c { wptr.add(idx).read() } else { u32(nptr.add(idx).read()) }) } else { air }
+                        }
+                    }
+                    let by = py + in_dy
+                    let ry_b = by - min_y
+                    if u32.wrap(ry_b) >= u32.wrap(height) {
+                        below_st = void_air
+                    } else {
+                        let sec = usize.wrap(ry_b >> 4)
+                        let empty = if sec < 64usize { (mask & (1u64 << u64(sec))) == 0u64 } else { r.chunks[c].non_air[sec] == 0 }
+                        below_st = if empty { air } else {
+                            let idx = usize.wrap(ry_b << 8) | xz_off
+                            if idx < slen { (if wide_c { wptr.add(idx).read() } else { u32(nptr.add(idx).read()) }) } else { air }
+                        }
+                    }
+                }
+            } else {
+                var offset = 0
+                while f.is_air(try r.state(f, px, py, pz)) and offset < p.vertical {
+                    py += in_dy
+                    offset += 1
+                }
+                offset = 0
+                while not f.is_air(try r.state(f, px, py, pz)) and offset < p.vertical {
+                    py += out_dy
+                    offset += 1
+                }
+                let by = py + in_dy
+                below_st = try r.state(f, px, by, pz)
+                cur_st = try r.state(f, px, py, pz)
+            }
+            let by = py + in_dy
+            if f.is_air(cur_st) and f.sturdy(below_st, outwards, FULL) {
+                let base = try p.depth.sample(mut rand)
+                let extra = if p.extra_bottom > 0.0f32 and rand.next_float() < p.extra_bottom { 1 } else { 0 }
+                let d_col = base + extra
+                if can_patch_batch {
+                    if n_cols == 128usize or (d_col > 0 and n_pts + usize.wrap(d_col) > 128usize) {
+                        let batch_ok = n_pts == 0usize or g.catalog.value.providers.pts_noise_buf(p.ground, ax, ay, az, n_pts, mut st_out)
+                        for ci in 0..n_cols {
+                            let cpx = col_px[ci]
+                            let cby = col_by[ci]
+                            let cpz = col_pz[ci]
+                            let cout = col_out[ci]
+                            if not batch_ok or cout == 2u8 {
+                                if try patch_place_ground(g, mut r, mut rand, p, cpx, cby, cpz, col_d[ci], inwards) {
+                                    surface.insert(Pos { x: cpx, y: cby, z: cpz })
+                                }
+                                continue
+                            }
+                            let cbase = usize(col_off[ci])
+                            let cneed = usize(col_need[ci])
+                            var placed = cout != 0u8
+                            for k in 0..cneed {
+                                let below = ab[cbase + k]
+                                let s = st_out[cbase + k]
+                                if not f.is(s, f.block(below)) {
+                                    if not f.in_set(below, p.replaceable) {
+                                        placed = k != 0usize
+                                        break
+                                    }
+                                    _ = r.set_block(f, cpx, ay[cbase + k], cpz, s, 2)
+                                } else {
+                                    placed = true
+                                    break
+                                }
+                            }
+                            if placed {
+                                surface.insert(Pos { x: cpx, y: cby, z: cpz })
+                            }
+                        }
+                        n_cols = 0usize
+                        n_pts = 0usize
+                    }
+                    if d_col > 128 {
+                        if try patch_place_ground(g, mut r, mut rand, p, px, by, pz, d_col, inwards) {
+                            surface.insert(Pos { x: px, y: by, z: pz })
+                        }
+                        continue
+                    }
+                    let off0 = n_pts
+                    var need: usize = 0
+                    var outcome: u8 = 1u8
+                    if d_col > 0 {
+                        let in_r1 = reach1 and c_dx < 3u32 and c_dz < 3u32
+                        let c_idx = if in_r1 { usize(c_dz * 3u32 + c_dx) } else { 0usize }
+                        let xz_off = if in_r1 { usize.wrap(((pz & 15) << 4) | (px & 15)) } else { 0usize }
+                        var scan_y = by
+                        let du = usize.wrap(d_col)
+                        for si in 0..du {
+                            let b = if si == 0usize {
+                                below_st
+                            } else if in_r1 {
+                                let ry_s = scan_y - min_y
+                                if u32.wrap(ry_s) >= u32.wrap(height) {
+                                    void_air
+                                } else {
+                                    let sec = usize.wrap(ry_s >> 4)
+                                    let mask = r.chunks[c_idx].non_air_mask
+                                    let empty = if sec < 64usize { (mask & (1u64 << u64(sec))) == 0u64 } else { r.chunks[c_idx].non_air[sec] == 0 }
+                                    if empty { air } else {
+                                        let idx = usize.wrap(ry_s << 8) | xz_off
+                                        if idx < r.chunks[c_idx].filled.state_len() { r.chunks[c_idx].filled.state_at(idx) } else { air }
+                                    }
+                                }
+                            } else {
+                                try r.state(f, px, scan_y, pz)
+                            }
+                            let bb = f.block(b)
+                            let (pure_s, any_s, all_s) = g.catalog.value.providers.pure_ground_match(f, p.ground, bb)
+                            if not pure_s {
+                                outcome = 2u8
+                                n_pts = off0
+                                need = 0usize
+                                break
+                            }
+                            if all_s {
+                                outcome = 1u8
+                                break
+                            }
+                            let repl = f.in_set(b, p.replaceable)
+                            if not any_s and not repl {
+                                outcome = if si != 0usize { 1u8 } else { 0u8 }
+                                break
+                            }
+                            ax[n_pts] = px
+                            ay[n_pts] = scan_y
+                            az[n_pts] = pz
+                            ab[n_pts] = b
+                            n_pts += 1usize
+                            need += 1usize
+                            if not repl {
+                                break
+                            }
+                            scan_y += in_dy
+                        }
+                    }
+                    col_px[n_cols] = px
+                    col_by[n_cols] = by
+                    col_pz[n_cols] = pz
+                    col_d[n_cols] = d_col
+                    col_off[n_cols] = u8.wrap(off0)
+                    col_need[n_cols] = u8.wrap(need)
+                    col_out[n_cols] = outcome
+                    n_cols += 1usize
                 } else if try patch_place_ground(g, mut r, mut rand, p, px, by, pz, d_col, inwards) {
                     surface.insert(Pos { x: px, y: by, z: pz })
                 }
             }
         }
-        if can_z_batch and n_cand > 0 {
-            // Batch-evaluate depth==1 columns that share the same surface height `by` along Z.
-            var handled: [u8; 32] = [0u8; 32]
-            for ci in 0..n_cand {
-                if handled[ci] != 0u8 or cand_d[ci] != 1 {
-                    continue
-                }
-                let b0 = cand_bel[ci]
-                let bb0 = f.block(b0)
-                let (pure0, any0, all0) = g.catalog.value.providers.pure_ground_match(f, p.ground, bb0)
-                if pure0 and (all0 or (not any0 and not f.in_set(b0, p.replaceable))) {
-                    handled[ci] = 1u8
-                    continue
-                }
-                let y_ref = cand_by[ci]
-                var cnt: usize = 0
-                for k in 0..row_nz {
-                    z_mask[k] = 0u8
-                }
-                for cj in ci..n_cand {
-                    if handled[cj] == 0u8 and cand_d[cj] == 1 and cand_by[cj] == y_ref {
-                        let bj = cand_bel[cj]
-                        let bbj = f.block(bj)
-                        let (pj, aj, allj) = g.catalog.value.providers.pure_ground_match(f, p.ground, bbj)
-                        if pj and (allj or (not aj and not f.in_set(bj, p.replaceable))) {
-                            handled[cj] = 1u8
-                        } else {
-                            z_mask[cand_zi[cj]] = 1u8
-                            cnt += 1
-                        }
-                    }
-                }
-                if cnt >= 2usize {
-                    if g.catalog.value.providers.row_z_noise(p.ground, px, y_ref, z - zr, z_mask, row_nz, mut z_out) {
-                        for cj in ci..n_cand {
-                            let zi = cand_zi[cj]
-                            if handled[cj] == 0u8 and cand_d[cj] == 1 and cand_by[cj] == y_ref and z_mask[zi] != 0u8 {
-                                cand_st[cj] = z_out[zi]
-                                cand_has[cj] = 1u8
-                                handled[cj] = 1u8
-                            }
-                        }
-                    }
-                }
-                handled[ci] = 1u8
-            }
-            for ci in 0..n_cand {
-                let pz = cand_pz[ci]
-                let by = cand_by[ci]
-                let d_col = cand_d[ci]
-                if cand_has[ci] != 0u8 {
-                    let below = cand_bel[ci]
-                    let below_block = f.block(below)
-                    let s = cand_st[ci]
-                    var placed = true
-                    if not f.is(s, below_block) {
-                        if not f.in_set(below, p.replaceable) {
-                            placed = false
-                        } else {
-                            _ = r.set_block(f, px, by, pz, s, 2)
-                        }
-                    }
-                    if placed {
-                        surface.insert(Pos { x: px, y: by, z: pz })
-                    }
-                } else if try patch_place_ground(g, mut r, mut rand, p, px, by, pz, d_col, inwards) {
+    }
+    if can_patch_batch and n_cols > 0usize {
+        let batch_ok = n_pts == 0usize or g.catalog.value.providers.pts_noise_buf(p.ground, ax, ay, az, n_pts, mut st_out)
+        for ci in 0..n_cols {
+            let px = col_px[ci]
+            let by = col_by[ci]
+            let pz = col_pz[ci]
+            let outcome = col_out[ci]
+            if not batch_ok or outcome == 2u8 {
+                if try patch_place_ground(g, mut r, mut rand, p, px, by, pz, col_d[ci], inwards) {
                     surface.insert(Pos { x: px, y: by, z: pz })
                 }
+                continue
+            }
+            let base = usize(col_off[ci])
+            let need = usize(col_need[ci])
+            var placed = outcome != 0u8
+            for k in 0..need {
+                let below = ab[base + k]
+                let s = st_out[base + k]
+                if not f.is(s, f.block(below)) {
+                    if not f.in_set(below, p.replaceable) {
+                        placed = k != 0usize
+                        break
+                    }
+                    _ = r.set_block(f, px, ay[base + k], pz, s, 2)
+                } else {
+                    placed = true
+                    break
+                }
+            }
+            if placed {
+                surface.insert(Pos { x: px, y: by, z: pz })
             }
         }
     }

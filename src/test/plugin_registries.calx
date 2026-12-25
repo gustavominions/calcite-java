@@ -12,7 +12,7 @@ import nbt.snbt.{parse, parse_compound}
 import nbt.tag.{Tag}
 import plugin.abi_v1.{CAP_REGISTRIES, FEATURES_ALL, STATUS_BUDGET_EXCEEDED}
 import plugin.host.{Bindings, HostBox, collect_effects}
-import plugin.abi_v1.{AbiHandle, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_COMMAND_ARGUMENT_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENCHANTMENT, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MENU, REGISTRY_MOB_EFFECT, REGISTRY_PARTICLE_TYPE, REGISTRY_RECIPE_SERIALIZER, REGISTRY_RECIPE_TYPE, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT, STATUS_BAD_HANDLE, STATUS_CONFLICT, STATUS_OK, STATUS_WRONG_PHASE}
+import plugin.abi_v1.{AbiHandle, REGISTRY_BLOCK, REGISTRY_BLOCK_ENTITY_TYPE, REGISTRY_COMMAND_ARGUMENT_TYPE, REGISTRY_DATA_COMPONENT_TYPE, REGISTRY_ENCHANTMENT, REGISTRY_ENTITY_TYPE, REGISTRY_FLUID, REGISTRY_ITEM, REGISTRY_MAP_DECORATION_TYPE, REGISTRY_MENU, REGISTRY_MOB_EFFECT, REGISTRY_PARTICLE_TYPE, REGISTRY_RECIPE_SERIALIZER, REGISTRY_RECIPE_TYPE, REGISTRY_SOUND_EVENT, STATUS_BAD_ARGUMENT, STATUS_BAD_HANDLE, STATUS_CONFLICT, STATUS_OK, STATUS_WRONG_PHASE}
 import plugin.registries.{Def, PluginRegistries, REGISTRY_COUNT, RemapTable, entry_handle, entry_of}
 import plugin.value_codec.{Codec}
 import protocol.wire.{Reader, Writer}
@@ -73,6 +73,51 @@ fn def(snbt: String) -> List<u8> {
     return out
 }
 
+// An entity definition with a data-slot default that holds raw NUL bytes. The input is legal
+// NBT, but each NUL takes two bytes when written in Modified UTF-8, growing the string to 65,536.
+fn nul_default_definition() -> List<u8> {
+    var text = String()
+    for _ in 0..32765 {
+        text.push('x')
+    }
+    text.push('\u{0800}')
+    text.push('\u{0800}')
+    var slot = JavaHashMap<String, Tag>()
+    slot.insert(String("name"), Tag.Str(String("v")))
+    slot.insert(String("index"), Tag.Int(8))
+    slot.insert(String("serializer"), Tag.Int(4))
+    slot.insert(String("codec"), Tag.Str(String("string")))
+    slot.insert(String("default"), Tag.Str(text.copy()))
+    var slots = List<Tag>()
+    slots.push(Tag.Compound(slot))
+    var definition = JavaHashMap<String, Tag>()
+    definition.insert(String("data"), Tag.List(slots))
+    var bytes = List<u8>()
+    Tag.Compound(definition).write_any(mut bytes)!
+    var start: usize? = none
+    for i in 0..bytes.len() - 32765 + 1 {
+        if bytes[i] != 120u8 {
+            continue
+        }
+        var same = true
+        for k in 1usize..32765 {
+            if bytes[i + k] != 120u8 {
+                same = false
+                break
+            }
+        }
+        if same {
+            start = some(i)
+            break
+        }
+    }
+    let at = start ?? panic("placeholder run missing")
+    for i in 0usize..32765 {
+        bytes[at + i] = 0u8
+    }
+    return bytes
+}
+
 fn register(r: mut PluginRegistries, registry: u32, name: str, snbt: str) -> AbiHandle {
     let (status, h) = r.register(7, "testmod", registry, String(name), def(String(snbt)))
     check("{status}", "0", "registering {name}: {r.last_error}")
@@ -128,6 +173,37 @@ fn codecs() {
     for pos in ["[I;-33554432,2047,33554431]", "[I;33554431,-2048,-33554432]"] {
         check(wire_round_trip(Codec.BlockPos, pos), String(pos), "packed block position limits")
     }
+    // Saved strings are limited by their Modified UTF-8 byte count, not their UTF-16 unit count.
+    var wide = String()
+    for _ in 0..32767 {
+        wide.push('\u{0800}')
+    }
+    if let ok = Codec.Str.check(Tag.Str(wide.copy())) {
+        panic("a string over 65,535 Modified UTF-8 bytes was accepted")
+    }
+    var boundary = String()
+    for _ in 0..21845 {
+        boundary.push('\u{0800}')
+    }
+    if let err(e) = Codec.Str.check(Tag.Str(boundary.copy())) {
+        panic("a string of 65,535 Modified UTF-8 bytes was refused: {e}")
+    }
+    var expanded = String()
+    for _ in 0..32765 {
+        expanded.push('\u{0}')
+    }
+    expanded.push('\u{0800}')
+    expanded.push('\u{0800}')
+    if let ok = Codec.Str.check(Tag.Str(expanded.copy())) {
+        panic("a string that grows past 65,535 Modified UTF-8 bytes was accepted")
+    }
+    let one = Codec.parse(parse(String("\{type: \"record\", fields: [\{name: \"speed\", type: \"int\"\}]\}"))!)!
+    var keyed = JavaHashMap<String, Tag>()
+    keyed.insert(String("speed"), Tag.Int(1))
+    keyed.insert(wide.copy(), Tag.Int(1))
+    if let ok = one.check(Tag.Compound(keyed)) {
+        panic("a compound key over 65,535 Modified UTF-8 bytes was accepted")
+    }
     for shape in ["unit", "\{type:record,fields:[]\}"] {
         let list = Codec.parse(parse("\{type:list,of:{shape}\}")!)!
         check(wire_round_trip(list, "[\{\},\{\},\{\}]"), "[\{\},\{\},\{\}]", "zero-width list of {shape}")
@@ -153,7 +229,7 @@ fn definition_budget() {
     let ctx = h.begin_load()
     var host = h.wasm_host()
     // Java charges 13 bytes per byte tag, but Calx stores 64 inline.
-    // Two lists fit in 8 MiB; three need 9,216,000 bytes just for the tags.
+    // 21 lists fit in a load's 64 MiB; 22 need 67,584,000 bytes just for the tags.
     var fields = JavaHashMap<String, Tag>()
     var tags = List<Tag>()
     for _ in 0..48000 { tags.push(Tag.Byte(1)) }
@@ -161,19 +237,19 @@ fn definition_budget() {
     var compact = List<u8>()
     Tag.Compound(fields.copy()).write_any(mut compact)!
     var block = AbiHandle { raw: 0 }
-    for i in 0..2 {
+    for i in 0..21 {
         yes(host.registry_register(ctx, REGISTRY_BLOCK, "b{i}", compact, mut block) == STATUS_OK, "compact block {i}")
     }
     var next = AbiHandle { raw: 0 }
     yes(host.registry_register(ctx, REGISTRY_BLOCK, "next", compact, mut next) == STATUS_BUDGET_EXCEEDED, "unknown fields count across registrations")
     var first = 0u32
-    yes(host.block_states_register(ctx, block, def("\{properties:\{on:[0,1]\}\}"), mut first) == STATUS_OK and first == STATE_COUNT + 1, "the last accepted block is still pending")
+    yes(host.block_states_register(ctx, block, def("\{properties:\{on:[0,1]\}\}"), mut first) == STATUS_OK and first == STATE_COUNT + 20, "the last accepted block is still pending")
     yes(host.registry_register(ctx, REGISTRY_BLOCK, "next", def("\{\}"), mut next) == STATUS_OK and next.index() == block.index() + 1, "no name or ID consumed")
     let effects = collect_effects(state, true)
     h.end()
     let r = effects.load!.custom.copy()
-    yes(r.custom_count(REGISTRY_BLOCK) == 3 and r.state_total() == STATE_COUNT + 3, "only accepted entries and states remain")
-    for i in 0u32..2 {
+    yes(r.custom_count(REGISTRY_BLOCK) == 22 and r.state_total() == STATE_COUNT + 22, "only accepted entries and states remain")
+    for i in 0u32..21 {
         yes(r.resolve(REGISTRY_BLOCK, "demo:b{i}") == some(r.base(REGISTRY_BLOCK) + i), "preserved block {i}")
     }
 
@@ -207,23 +283,28 @@ fn state_budget() {
     let ctx = h.begin_load()
     var host = h.wasm_host()
     let values = "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]"
-    let props = "properties:\{a:{values},b:{values},c:{values},d:[0,1,2,3]\}"
+    let props = "properties:\{a:{values},b:{values},c:{values},d:[0,1,2,3,4,5,6,7]\}"
     let boxes = "[[0,0,0,1,1,1],[1,1,1,2,2,2],[2,2,2,3,3,3]]"
     let many = def("\{properties:\{a:{values},b:{values},c:{values},d:{values}\}\}")
     let half = def("\{{props}\}")
     var block = AbiHandle { raw: 0 }
     var first = 0u32
+    // At 256 bytes a state, three blocks of 65,536 leave a little under 16 MiB of a load's 64.
+    for i in 0..3 {
+        yes(host.registry_register(ctx, REGISTRY_BLOCK, "many{i}", many, mut block) == STATUS_OK, "a load has room for a large mod's states")
+    }
+    let before = STATE_COUNT + 3 * 65536
     yes(host.registry_register(ctx, REGISTRY_BLOCK, "base", def("\{\}"), mut block) == STATUS_OK, "pending block")
     var other = AbiHandle { raw: 0 }
     yes(host.registry_register(ctx, REGISTRY_BLOCK, "next", many, mut other) == STATUS_BUDGET_EXCEEDED, "compact definition expands to 65536 states")
     yes(host.registry_register(ctx, REGISTRY_BLOCK, "next", def("\{{props},collision:{boxes}\}"), mut other) == STATUS_BUDGET_EXCEEDED, "each state copies its base boxes")
     yes(host.block_states_register(ctx, block, def("\{{props},states:[\{outline:{boxes}\}]\}"), mut first) == STATUS_BUDGET_EXCEEDED, "matching overrides copy boxes too")
-    yes(host.block_states_register(ctx, block, half, mut first) == STATUS_OK and first == STATE_COUNT, "rejections left the pending block and numbering intact")
+    yes(host.block_states_register(ctx, block, half, mut first) == STATUS_OK and first == before, "rejections left the pending block and numbering intact")
     yes(host.registry_register(ctx, REGISTRY_BLOCK, "next", half, mut other) == STATUS_BUDGET_EXCEEDED, "both registrations spend the same invocation budget")
     yes(host.registry_register(ctx, REGISTRY_BLOCK, "next", def("\{\}"), mut other) == STATUS_OK, "the rejected name is still available")
     let effects = collect_effects(state, true)
     h.end()
-    yes(effects.load!.custom.state_total() == STATE_COUNT + 16384, "only the accepted states were numbered")
+    yes(effects.load!.custom.state_total() == before + 32768, "only the accepted states were numbered")
 }
 
 // Vanilla's names are refused in every registry: any in the namespace minecraft, which a plugin
@@ -347,6 +428,98 @@ fn shown_movement(regs: Registries) {
     yes(states == STATUS_BAD_ARGUMENT and r.last_error.contains("'s friction isn't"), "state override: {r.last_error}")
 }
 
+// Item defaults that name a plugin's own synchronized entry still install: the synced entries are
+// appended before the defaults are checked.
+fn synced_item_defaults() {
+    let enchantments = Registry.new(Identifier { namespace: "minecraft", path: "enchantment" }, true)
+    let regs = Registries { synced: [enchantments], builtin: builtin_registries() }
+    var one = PluginRegistries.of(regs, STATE_COUNT)
+    _ = register(mut one, REGISTRY_ENCHANTMENT, "glow", "\{description: \"Glow\", max_level: 3\}")
+    _ = register(mut one, REGISTRY_ITEM, "glowing", "\{base: \"minecraft:stone\", components: \{\"minecraft:enchantments\": \{\"testmod:glow\": 1\}\}\}")
+    let installed = match one.with_items(Shared(regs.copy())) {
+        ok(r) => r,
+        err(e) => panic("with_items with a synced entry: {e}"),
+    }
+    let at = installed.value.find("enchantment") else panic("no enchantment registry")
+    let glow = Identifier.parse(String("testmod:glow"))!
+    check("{installed.value.synced[at].network_id(glow.copy()) ?? -1}", "0", "with_items binds the synced entry")
+
+    var previous = PluginRegistries.of(regs, STATE_COUNT)
+    previous.freeze()
+    let base = previous.with_items(Shared(regs.copy()))!
+    var next = previous.copy()
+    next.check_reload(append: true)
+    _ = register(mut next, REGISTRY_ENCHANTMENT, "glint", "\{description: \"Glint\", max_level: 3\}")
+    _ = register(mut next, REGISTRY_ITEM, "gilded", "\{base: \"minecraft:stone\", components: \{\"minecraft:enchantments\": \{\"testmod:glint\": 1\}\}\}")
+    yes(next.reload_matches(7) and next.finish_reload(), "append the synced entry and item")
+    let appended = match next.append_items(base, previous) {
+        ok(r) => r,
+        err(e) => panic("reload append with a synced entry: {e}"),
+    }
+    let appended_at = appended.value.find("enchantment") else panic("no appended enchantment registry")
+    let glint = Identifier.parse(String("testmod:glint"))!
+    check("{appended.value.synced[appended_at].network_id(glint.copy()) ?? -1}", "0", "append_items adds the synced entry")
+    let items = builtin(appended.value, "item")
+    yes(items.id_named(String("testmod:gilded")) != none, "append_items adds the item")
+}
+
+// An item's default components are read as vanilla's component map reads them, so an unknown,
+// transient or mistyped component is refused when the item's registries are installed.
+fn item_default_components(regs: Registries) {
+    for (name, definition) in [
+        ("unknown", "\{base: \"minecraft:stone\", components: \{\"minecraft:no_such_component\": 1\}\}"),
+        ("rarity", "\{base: \"minecraft:stone\", components: \{\"minecraft:rarity\": 5\}\}"),
+        ("transient", "\{base: \"minecraft:stone\", components: \{\"minecraft:creative_slot_lock\": \{\}\}\}"),
+        ("no_base_unknown", "\{components: \{\"minecraft:no_such_component\": 1\}\}"),
+    ] {
+        var p = PluginRegistries.of(regs, STATE_COUNT)
+        _ = register(mut p, REGISTRY_ITEM, name, definition)
+        let got = match p.with_items(Shared(regs.copy())) {
+            ok(_) => String("installed"),
+            err(e) => e,
+        }
+        yes(got.contains("testmod:{name}") and got.contains("default components"), "{name}: {got}")
+    }
+    var good = PluginRegistries.of(regs, STATE_COUNT)
+    _ = register(mut good, REGISTRY_ITEM, "fine", "\{base: \"minecraft:stone\", components: \{\"minecraft:rarity\": \"rare\"\}\}")
+    let installed = match good.with_items(Shared(regs.copy())) {
+        ok(_) => String("installed"),
+        err(e) => e,
+    }
+    check(installed, "installed", "valid item default components install")
+    var custom = PluginRegistries.of(regs, STATE_COUNT)
+    _ = register(mut custom, REGISTRY_DATA_COMPONENT_TYPE, "paint", "\{codec: varint\}")
+    _ = register(mut custom, REGISTRY_ITEM, "painted", "\{base: \"minecraft:stone\", components: \{\"testmod:paint\": 7\}\}")
+    let custom_installed = match custom.with_items(Shared(regs.copy())) {
+        ok(_) => String("installed"),
+        err(e) => e,
+    }
+    check(custom_installed, "installed", "a valid plugin component in item defaults installs")
+}
+
+// Every item has the empty enchantments, the repair cost of 0 and the dispenser's default a vanilla
+// one has, and one with a maximum damage a damage of 0, but where its definition says otherwise. One
+// that stacks gets no damage, as the two can't be together.
+fn vanilla_item_components(regs: Registries) {
+    for (name, definition, want) in [
+        ("plain", "\{\}", "\{enchantments: \{\}, repair_cost: 0, dispense_behavior: \"minecraft:default\", max_stack_size: 64\}"),
+        ("shown", "\{base: \"minecraft:mace\", max_stack: 1, components: \{max_damage: 1250\}\}", "\{enchantments: \{\}, repair_cost: 0, dispense_behavior: \"minecraft:default\", max_damage: 1250, damage: 0, max_stack_size: 1\}"),
+        ("worn", "\{max_stack: 1, components: \{max_damage: 90, damage: 30, repair_cost: 7, dispense_behavior: \"minecraft:shears\", enchantments: \{\"minecraft:mending\": 1\}\}\}", "\{enchantments: \{\"minecraft:mending\": 1\}, repair_cost: 7, dispense_behavior: \"minecraft:shears\", max_damage: 90, damage: 30, max_stack_size: 1\}"),
+        ("stacked", "\{max_stack: 16, components: \{max_damage: 90\}\}", "\{enchantments: \{\}, repair_cost: 0, dispense_behavior: \"minecraft:default\", max_damage: 90, max_stack_size: 16\}"),
+    ] {
+        var p = PluginRegistries.of(regs, STATE_COUNT)
+        _ = register(mut p, REGISTRY_ITEM, name, definition)
+        var r = regs.copy()
+        p.install_items(mut r)!
+        let ext = r.item_extensions ?? panic("{name}: no extensions")
+        let Tag.Compound(wanted) = parse_compound(String(want))! else panic("not a compound")
+        var whole = JavaHashMap<String, Tag>()
+        for (key, value) in wanted { whole.insert("minecraft:{key}", value.copy()) }
+        let got = ext.value.defaults.find("testmod:{name}") else panic("{name} has no default components")
+        check(got.to_snbt(), Tag.Compound(whole).to_snbt(), "{name}'s default components")
+    }
+}
+
 pub fn main() {
     definition_budget()
     state_budget()
@@ -356,6 +529,9 @@ pub fn main() {
     vanilla_paths(regs)
     append_reload(regs)
     append_item_registries(regs)
+    item_default_components(regs)
+    vanilla_item_components(regs)
+    synced_item_defaults()
     codecs()
 
     var r = PluginRegistries.of(regs, STATE_COUNT)
@@ -467,6 +643,13 @@ pub fn main() {
         let e = r.entry(registry, id) else panic("{name} has no entry")
         check(e.name, "testmod:{name}", "{name}'s entry")
     }
+    let station = register(mut r, REGISTRY_MAP_DECORATION_TYPE, "station", "\{asset_id: \"testmod:depot\", track_count: 1b\}")
+    let (_, station_id) = entry_of(station) else panic("no station")
+    check("{station_id}", "{r.base(REGISTRY_MAP_DECORATION_TYPE)}", "a map decoration type is after vanilla's")
+    let station_entry = r.named(REGISTRY_MAP_DECORATION_TYPE, String("testmod:station")) else panic("no station")
+    let Def.Decoration(decoration) = station_entry.def else panic("not a map decoration type")
+    check("{decoration.asset_id.copy() ?? "none"} {decoration.show_on_item_frame} {decoration.track_count}", "testmod:depot false true", "the decoration type's definition")
+    check("{status_of(mut r, REGISTRY_MAP_DECORATION_TYPE, "bad", "\{track_count: \"yes\"\}")}", "{STATUS_BAD_ARGUMENT}", "a decoration type that doesn't read")
     let speed_entry = r.named(REGISTRY_DATA_COMPONENT_TYPE, String("testmod:speed")) else panic("no speed")
     let Def.Component(component) = speed_entry.def else panic("not a component")
     check("{component.synced} {component.persistent}", "false true", "the component's flags")
@@ -684,6 +867,7 @@ fn placed_states(regs: Registries) {
     _ = register(mut r, REGISTRY_BLOCK, "rail", "\{template: \"minecraft:rail\"\}")
     _ = register(mut r, REGISTRY_BLOCK, "observer", "\{template: \"minecraft:observer\"\}")
     _ = register(mut r, REGISTRY_BLOCK, "wall_torch", "\{template: \"minecraft:wall_torch\"\}")
+    _ = register(mut r, REGISTRY_BLOCK, "hollow", "\{template: \"minecraft:composter\", analog: 0b, loot_table: \"minecraft:empty\"\}")
     r.freeze()
     let base = BlockStates.new([1], [1], 2)
     let vanilla = Facts.new(builtin(regs, "block"), builtin(regs, "fluid"), base.copy())!
@@ -756,6 +940,11 @@ fn placed_states(regs: Registries) {
     yes(colors[usize(frost)] == colors[usize(frozen)] and colors[usize(open)] == colors[1], "template map colors")
     yes(loot_table_of(f, block) == some(String("minecraft:blocks/stone")), "ordinary template loot")
     yes(loot_table_of(f, sconce) == some(String("minecraft:blocks/torch")) and f.unbreakable(sconce), "template loot alias and unbreakable override")
+    yes(f.own_loot_table(block) == some(String("testmod:blocks/panel")) and f.own_loot_table(f.ids.stone) == none, "a loot table of its own ID, where a pack has it")
+    let hollow = f.block_named("testmod:hollow") else panic("no hollow")
+    yes(loot_table_of(f, hollow) == none and f.own_loot_table(hollow) == none, "no loot")
+    let bin = f.block_named("minecraft:composter") else panic("no composter")
+    yes(f.has_analog_output(bin) and not f.has_analog_output(hollow), "a comparator doesn't read it, though it does its template")
     let items = ItemCodecs.new(Shared(regs.copy()))
     var attributes = Attributes()
     let progress = destroy_progress(none, i32.wrap(f.template(block)), items, mut attributes, false, true, -1, -1, some(f.hardness(block)))
@@ -822,6 +1011,11 @@ fn extra_block_checks(regs: Registries) {
     _ = register(mut r, REGISTRY_BLOCK, "lamp", "\{template: \"minecraft:stone\", states: [\{light: 7\}]\}")
     // Boxes wholly outside [0, 1] touching only the face plane must not count as covering that face.
     _ = register(mut r, REGISTRY_BLOCK, "outside", "\{template: \"minecraft:stone\", collision: [[0, 16, 0, 16, 32, 16], [0, -16, 0, 16, 0, 16]]\}")
+    // `solid` goes before the collision: a carpet has one and isn't solid, a banner is solid without one.
+    _ = register(mut r, REGISTRY_BLOCK, "carpet", "\{template: \"minecraft:stone\", collision: [[0, 0, 0, 16, 1, 16]], solid: false\}")
+    _ = register(mut r, REGISTRY_BLOCK, "banner", "\{template: \"minecraft:stone\", collision: [], solid: true\}")
+    // Goes on below the block, so only its top is a full face. Its sides still hold what needs their middle.
+    _ = register(mut r, REGISTRY_BLOCK, "tunnel", "\{template: \"minecraft:stone\", collision: [[0, -5, 0, 16, 16, 16]]\}")
     r.freeze()
 
     let codec = StateCodec.new(builtin(regs, "block"))
@@ -839,6 +1033,12 @@ fn extra_block_checks(regs: Registries) {
     let facts = Facts.new(builtin(regs, "block"), builtin(regs, "fluid"), table.copy())!
     let ext_facts = r.world_facts(facts, ext, ext_table)
     yes(not ext_facts.sturdy(STATE_COUNT + 4, UP, 0) and not ext_facts.sturdy(STATE_COUNT + 4, DOWN, 0), "outside-only boxes do not cover faces")
+    // carpet: STATE_COUNT + 5, banner: STATE_COUNT + 6
+    yes(not ext_table.counts_in(MOTION_BLOCKING, STATE_COUNT + 5) and not ext_table.counts_in(OCEAN_FLOOR, STATE_COUNT + 5), "a carpet that isn't solid lets rain in")
+    yes(ext_table.counts_in(MOTION_BLOCKING, STATE_COUNT + 6) and ext_table.counts_in(OCEAN_FLOOR, STATE_COUNT + 6), "a solid banner stops rain")
+    // tunnel: STATE_COUNT + 7
+    yes(ext_facts.sturdy(STATE_COUNT + 7, UP, 0) and not ext_facts.sturdy(STATE_COUNT + 7, 2, 0) and ext_facts.sturdy(STATE_COUNT + 7, 2, 1), "a side that goes on below the block isn't full, and holds a torch's middle")
+    yes(not ext_facts.collision_full_block(STATE_COUNT + 7), "nor is the block")
 }
 
 // Values that count up by one from an integer are an integer property's, which holds an `i32`
@@ -941,6 +1141,8 @@ fn entity_templates() {
         let (status, _) = r.register_budgeted(7, "testmod", REGISTRY_ENTITY_TYPE, String(name), def(String(definition)), mut left, none, modded)
         check("{status}", "{want}", "{name}: {r.last_error}")
     }
+    let (overlong, _) = r.register_budgeted(7, "testmod", REGISTRY_ENTITY_TYPE, String("overlong"), nul_default_definition(), mut left, none, false)
+    check("{overlong}", "{STATUS_BAD_ARGUMENT}", "an overlong default: {r.last_error}")
     let (status, handle) = r.register_budgeted(7, "testmod", REGISTRY_ENTITY_TYPE, "zone", def("\{template: 'interaction', width: 0f, height: 0f, data: [\{name: 'extra', index: 11, serializer: 1, codec: 'varint', default: 9\}, \{name: 'response', index: 10, serializer: 8, codec: 'bool', default: 1b\}, \{name: 'width', index: 8, serializer: 3, codec: 'float', default: 2.0f\}]\}"), mut left, none, false)
     check("{status}", "{STATUS_OK}", "template with matching data and an extra slot")
     let (_, id) = entry_of(handle) else panic("no zone")

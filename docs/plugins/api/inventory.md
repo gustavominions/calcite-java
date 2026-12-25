@@ -15,7 +15,7 @@ How many slots an inventory has.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 68 | 1.0 | region | none | `core` | version-resilient |
+| 68 | 1.0 | region, server, live | none | `core` | version-resilient |
 
 ```c
 int32_t calcite_v1_inventory_size(uint64_t ctx, uint64_t inventory);
@@ -33,7 +33,7 @@ The item stack in a slot.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 69 | 1.0 | region | none | `core` | version-resilient |
+| 69 | 1.0 | region, server, live | none | `core` | version-resilient |
 
 ```c
 int32_t calcite_v1_inventory_get(uint64_t ctx, uint64_t inventory, uint32_t slot, uint8_t* out_ptr, size_t out_cap);
@@ -48,11 +48,11 @@ Result: `bytes`. The item stack as NBT, empty for an empty slot.
 
 ## inventory_set
 
-Puts an item stack in a slot.
+Puts an item stack in a slot. Returns `denied` for a read-only snapshot, such as `inventory_click`'s, and `conflict` for a player's inventory after `player_grant_items` in the same call.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 70 | 1.0 | region | `world_write` | `core` | version-resilient |
+| 70 | 1.0 | region, server, live | `world_write` | `core` | version-resilient |
 
 ```c
 int32_t calcite_v1_inventory_set(uint64_t ctx, uint64_t inventory, uint32_t slot, const uint8_t* item_ptr, size_t item_len);
@@ -68,11 +68,11 @@ Returns 0 on success.
 
 ## inventory_open_virtual
 
-Queues a chest, anvil, or hopper screen without a backing block. Clicks emit `inventory_click` without moving items.
+Queues a chest, anvil, or hopper screen without a backing block. Clicks emit `inventory_click` without moving items. Returns `unsupported` for another menu type, and `denied` in a `container_open` or `container_close` handler.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 71 | 1.0 | region | `virtual` | `virtual` | version-resilient |
+| 71 | 1.0 | region, server, live | `virtual` | `virtual` | version-resilient |
 
 ```c
 int32_t calcite_v1_inventory_open_virtual(uint64_t ctx, uint64_t player, uint64_t menu, const uint8_t* title_ptr, size_t title_len, uint64_t* out);
@@ -92,7 +92,7 @@ Builds an item stack, checking its data components against their codecs.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 72 | 1.0 | region, global, worldgen, net, storage | none | `core` | version-resilient |
+| 72 | 1.0 | region, global, worldgen, net, storage, server, live | none | `core` | version-resilient |
 
 ```c
 int32_t calcite_v1_item_make(uint64_t ctx, uint64_t item, int32_t count, const uint8_t* components_ptr, size_t components_len, uint8_t* out_ptr, size_t out_cap);
@@ -112,7 +112,7 @@ One data component of an item stack, with the item's default if the stack doesn'
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 73 | 1.0 | region, global, worldgen, net, storage | none | `core` | version-resilient |
+| 73 | 1.0 | region, global, worldgen, net, storage, server, live | none | `core` | version-resilient |
 
 ```c
 int32_t calcite_v1_item_component(uint64_t ctx, const uint8_t* stack_ptr, size_t stack_len, uint64_t component, uint8_t* out_ptr, size_t out_cap);
@@ -124,3 +124,156 @@ int32_t calcite_v1_item_component(uint64_t ctx, const uint8_t* stack_ptr, size_t
 | `component` | [`handle:registry_entry`](README.md#handles) | The data component type. |
 
 Result: `bytes`. The component's value as NBT, empty if the stack has none.
+
+## inventory_track_virtual
+
+Track a pending virtual menu once during the call that opens it. Only the owner receives `virtual_menu` notifications. Wait for `opened` before editing or closing the view.
+
+| ID | Since | Scopes | Capability | Feature | API |
+| --- | --- | --- | --- | --- | --- |
+| 221 | 1.4 | region, server, live | `virtual` | `virtual` | version-resilient |
+
+```c
+int32_t calcite_v1_inventory_track_virtual(uint64_t ctx, uint64_t inventory, int64_t key, int64_t* out);
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | The inventory returned by `inventory_open_virtual`. |
+| `key` | `i64` | A nonnegative number chosen by the plugin, including zero. |
+
+Result: `i64`. A positive view number for this player, valid only on this server run.
+
+## inventory_edit_virtual
+
+Edit a copy of the displayed slots in your open menu. Changes apply together when the call succeeds and the same view is still open.
+
+| ID | Since | Scopes | Capability | Feature | API |
+| --- | --- | --- | --- | --- | --- |
+| 222 | 1.4 | region, server, live | `virtual` | `virtual` | version-resilient |
+
+```c
+int32_t calcite_v1_inventory_edit_virtual(uint64_t ctx, uint64_t player, int64_t view, uint64_t* out);
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | The player viewing the menu in this region. |
+| `view` | `i64` | The view number returned by `inventory_track_virtual`. |
+
+Result: [`handle:inventory`](README.md#handles). A writable copy valid only during this call. Writing with `inventory_set` requires `world_write`.
+
+## inventory_close_virtual
+
+Queue a close for your open menu. It takes effect after a successful call only if the same view is still open.
+
+| ID | Since | Scopes | Capability | Feature | API |
+| --- | --- | --- | --- | --- | --- |
+| 223 | 1.4 | region, server, live | `virtual` | `virtual` | version-resilient |
+
+```c
+int32_t calcite_v1_inventory_close_virtual(uint64_t ctx, uint64_t player, int64_t view);
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | The player viewing the menu in this region. |
+| `view` | `i64` | The view number returned by `inventory_track_virtual`. |
+
+Returns 0 on success.
+
+## inventory_set_virtual_title
+
+Stage a new title on a tracked virtual chest edit. Title and slots apply together, without closing the view. A failed write discards the edit.
+
+| ID | Since | Scopes | Capability | Feature | API |
+| --- | --- | --- | --- | --- | --- |
+| 231 | 1.6 | region, server, live | `virtual` | `virtual` | version-resilient |
+
+```c
+int32_t calcite_v1_inventory_set_virtual_title(uint64_t ctx, uint64_t inventory, const uint8_t* title_ptr, size_t title_len);
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | The edit returned by `inventory_edit_virtual` in this call. |
+| `title` | `bytes` | The title, as an NBT text component. |
+
+Returns 0 on success.
+
+## player_grant_sequence
+
+Read this plugin's last committed grant number for the sender of a region command. Confirm a grant in a later command, never by assuming that staging succeeded. Numbers are local to the live session and server process.
+
+| ID | Since | Scopes | Capability | Feature | API |
+| --- | --- | --- | --- | --- | --- |
+| 237 | 1.6 | region, server, live | `world_write` | `core` | version-resilient |
+
+```c
+int32_t calcite_v1_player_grant_sequence(uint64_t ctx, uint64_t player, int64_t* out);
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | The sender of this player command. |
+
+Result: `i64`. Zero before the first grant, then the last number committed.
+
+## player_grant_items
+
+Stage one all-or-nothing addition to the sender's 36 hotbar and inventory slots. A full bag returns denied, including in creative mode. A repeated or skipped number or a conflicting slot edit returns conflict. No spill or equipment changes. Commit follows successful command completion and other queued changes only if the session, position, selection and bag still match. A failure reply discards the grant. Check player_grant_sequence later.
+
+| ID | Since | Scopes | Capability | Feature | API |
+| --- | --- | --- | --- | --- | --- |
+| 238 | 1.6 | region, server, live | `world_write` | `core` | version-resilient |
+
+```c
+int32_t calcite_v1_player_grant_items(uint64_t ctx, uint64_t player, int64_t sequence, const uint8_t* items_ptr, size_t items_len);
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | The sender of this player command. |
+| `sequence` | `i64` | The next number, starting at one. Reuse the same number for a retry within this session. |
+| `items` | `bytes` | One unnamed NBT list of 1 to 36 valid item stacks, up to 262144 bytes. Each stack must fit its own limit. |
+
+Returns 0 on success.
+
+## player_item_lore
+
+Replace this plugin's display lore for one viewer's inventory and open container. Matches the stack's calcite:lore key in custom_data, or its registered item ID when no key is present. Only the calling plugin's namespace is accepted. The saved stack stays unchanged. Creative mode shows the original. Changes last until replaced, plugin reload or disconnect.
+
+| ID | Since | Scopes | Capability | Feature | API |
+| --- | --- | --- | --- | --- | --- |
+| 246 | 1.7 | region, server, live | none | `core` | version-resilient |
+
+```c
+int32_t calcite_v1_player_item_lore(uint64_t ctx, uint64_t player, const uint8_t* rows_ptr, size_t rows_len);
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | The viewer in this region. |
+| `rows` | `bytes` | An NBT compound from up to 32 namespaced IDs to lists of up to 16 literal strings, 256 UTF-8 bytes per line and 8192 bytes total. An empty list hides the lore. Empty bytes clear all this plugin's overrides for this viewer. |
+
+Returns 0 on success.
+
+## inventory_set_virtual_interactive
+
+Lets players move items in a tracked virtual menu, during the call that opens it. `put` and `take` each have a bit for every slot, the lowest for slot 0: a slot can take items in, give them out, do both, or stay locked as a button, by whatever click a chest takes. With no bit set, it's a menu of buttons, as without this call. `inventory_click` still comes before a click and can cancel it. `virtual_menu` then sends `click` once the items have moved, also for a click that moved nothing, and `closed` with what the slots held. Those items are the plugin's, so it saves them at each click: closing the menu gives back only what the cursor carries. `conflict` for a menu that isn't tracked, `unsupported` for an anvil, `bad_argument` for a bit past the last slot, and `denied` for another plugin's menu or one that's already open.
+
+| ID | Since | Scopes | Capability | Feature | API |
+| --- | --- | --- | --- | --- | --- |
+| 425 | 1.25 | region, server, live | `virtual` | `virtual` | version-resilient |
+
+```c
+int32_t calcite_v1_inventory_set_virtual_interactive(uint64_t ctx, uint64_t inventory, uint64_t put, uint64_t take);
+```
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | The inventory returned by `inventory_open_virtual`. |
+| `put` | `u64` | The slots players may put items into. |
+| `take` | `u64` | The slots players may take items out of. |
+
+Returns 0 on success.

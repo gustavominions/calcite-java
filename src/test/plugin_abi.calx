@@ -8,28 +8,34 @@
 /// doesn't compile.
 module test.plugin_abi
 
+import plugin.abi_v1.{FN_BLOCK_SET, FN_COMMAND_REGISTER, FN_COMMAND_RUN_CONSOLE, FN_DATA_WRITE, FN_ENTITY_BY_UUID, FN_EVENT_CANCEL, FN_EVENT_CANCELLED, FN_EVENT_FLAGS, FN_SERVER_PLAYERS, FN_WORLD_BORDER}
 import plugin.abi_v1.{
     ABILITIES_SIZE, ABI_MAJOR, ABI_MINOR, ABI_NAME, ABI_VERSION, Abilities, AbiHandle, BLOCK_POS_SIZE, BlockBox,
     BlockPos, CAPS_GRANTED, CAP_EVENTS, CAP_MODDED_CLIENTS, CAP_PLAYER_ADMIN, CAP_PROVIDERS, CAP_RAW_PACKETS,
-    CHUNK_SECTION_SIZE, ChunkSection, CtxToken, ENTITY_SNAPSHOT_SIZE, EVENT_COUNT, EVENT_PLAYER_MOVE_BLOCK,
-    EntitySnapshot, FEATURES_ALL, FEATURE_CORE, FEATURE_DYNAMIC_WORLDS, FEATURE_RAW_PACKETS, FN_CHANNEL_REGISTER,
-    FN_CONFIG_TASK_FINISH, FN_CONFIG_TASK_REGISTER, FN_COUNT, FN_CUSTOM_PAYLOAD_SEND, FN_ENTITIES_IN_BOX,
-    FN_EVENT_SUBSCRIBE, FN_LOG, FN_PLAYER_ABILITIES, FN_PLAYER_ENTITY, FN_PLAYER_NAME, FN_PLAYER_SEND,
+    CAP_VIRTUAL, CHUNK_SECTION_SIZE, ChunkSection, CtxToken, ENTITY_SNAPSHOT_SIZE, EVENT_COUNT, EVENT_PLAYER_MOVE_BLOCK,
+    EVENT_TICK_START, EVENT_VIRTUAL_MENU, EntitySnapshot, FEATURES_ALL, FEATURE_CORE, FEATURE_DYNAMIC_WORLDS, FEATURE_RAW_PACKETS, FEATURE_VIRTUAL, FN_CHANNEL_REGISTER,
+    FN_BLOCKS_TRANSFORM, FN_BRAIN_BEHAVIOR_EDIT, FN_BRAIN_SENSOR_EDIT,
+    FN_CONFIG_TASK_FINISH, FN_CONFIG_TASK_REGISTER, FN_COUNT, FN_CUSTOM_PAYLOAD_CHANNEL, FN_CUSTOM_PAYLOAD_SEND, FN_ENTITIES_IN_BOX,
+    FN_EVENT_SUBSCRIBE, FN_INVENTORY_CLOSE_VIRTUAL, FN_INVENTORY_EDIT_VIRTUAL, FN_INVENTORY_SET_VIRTUAL_TITLE, FN_INVENTORY_TRACK_VIRTUAL,
+    FN_PLAYER_ADVANCEMENT_DONE, FN_PLAYER_EXPERIENCE, FN_PLAYER_TELEPORT_COST,
+    FN_LOG, FN_PLAYER_ABILITIES, FN_PLAYER_ENTITY, FN_PLAYER_NAME, FN_PLAYER_SEND,
     FN_PLAYER_SET_ABILITIES, FN_PLAYER_SET_GAME_MODE, FN_REGISTRY_REMAP, FN_SERVER_NOW_MILLIS, FN_SERVER_TICK,
-    FN_TAKE_RESULT, FN_WORLD_CREATE, FN_WORLD_NAME, HANDLE_ENTITY, HANDLE_PLAYER, HANDLE_WORLD, HostV1, Invocation,
-    LOG_LEVEL_INFO, Memory, PLAYER_INFO_SIZE, PlayerInfo, SCOPE_GLOBAL, SCOPE_NET, SCOPE_REGION, SCOPE_STORAGE, SCOPE_WORLDGEN,
+    FN_STORAGE_CURRENT_HANDLE, FN_STORAGE_FILE_READ_AT, FN_STORAGE_FILE_SIZE, FN_STORAGE_FILE_WRITE_AT, FN_TAKE_RESULT, FN_TERRAIN_BLOCK_GET,
+    FN_TERRAIN_REQUEST, FN_TERRAIN_TOP_Y, FN_WORLDGEN_RAW_SEED, FN_WORLD_CREATE, FN_WORLD_NAME, FN_WORLD_RESTORE, HANDLE_ENTITY, HANDLE_INVENTORY, HANDLE_PLAYER, HANDLE_WORLD, HostV1, Invocation,
+    LOG_LEVEL_INFO, Memory, PLAYER_INFO_SIZE, PlayerInfo, SCOPE_GLOBAL, SCOPE_LIVE, SCOPE_NET, SCOPE_REGION, SCOPE_SERVER, SCOPE_WORLDGEN,
     STATUS_BAD_ARGUMENT, STATUS_BAD_HANDLE, STATUS_BAD_LAYOUT, STATUS_BAD_UTF8, STATUS_MISSING_CAPABILITY,
     STATUS_NOT_FOUND, STATUS_OK, STATUS_STALE_CONTEXT, STATUS_UNSUPPORTED, STATUS_WRONG_PHASE, STATUS_WRONG_SCOPE,
-    check_call, dispatch, event_info, fn_by_name, fn_info, provider_info, scope_bit, status_name, valid_block_update,
+    check_call, dispatch, event_field, event_info, fn_by_name, fn_info, provider_info, scope_bit, status_name, valid_block_update,
     valid_event, valid_log_level,
 }
 import plugin.wasm_v1.{IMPORT_MODULE, WASM_F64, WASM_I32, WASM_I64, valkinds, wasm_exports, wasm_import}
 import std.bytes
-import std.env.{os, script, variable}
+import std.env.{os, script}
 import std.fs.{copy, current_dir, is_file, make_dir_all, read_text, remove_dir_all, temp_dir, write_text}
 import std.hash.{sha256}
 import std.path
-import std.process.{Command, Output, which}
+import std.process.{Command, Output}
+import test.support.plugin_compiler.{has_wasm_ld, test_calx}
 
 fn check(good: bool, what: String) {
     if not good {
@@ -136,6 +142,34 @@ impl HostV1 for MockHost {
         return i32.wrap(u64(text.len())) + if overlay { 1000 } else { 0 }
     }
 
+    fn inventory_track_virtual(mut self, ctx: CtxToken, inventory: AbiHandle, key: i64, out: mut i64) -> i32 {
+        if key < 0 or inventory.index() != 5 { return STATUS_BAD_ARGUMENT }
+        out = if key == 0 { 1i64 } else { key }
+        return STATUS_OK
+    }
+
+    fn inventory_edit_virtual(mut self, ctx: CtxToken, player: AbiHandle, view: i64, out: mut AbiHandle) -> i32 {
+        if view != 4294967297i64 or player.index() != 7 { return STATUS_BAD_ARGUMENT }
+        out = AbiHandle.make(HANDLE_INVENTORY, 6, 2)
+        return STATUS_OK
+    }
+
+    fn inventory_set_virtual_title(mut self, ctx: CtxToken, inventory: AbiHandle, title: List<u8>) -> i32 {
+        if inventory.index() != 6 or title != [1u8, 0u8] { return STATUS_BAD_ARGUMENT }
+        return STATUS_OK
+    }
+
+    fn inventory_close_virtual(mut self, ctx: CtxToken, player: AbiHandle, view: i64) -> i32 {
+        if view != 4294967297i64 or player.index() != 7 { return STATUS_BAD_ARGUMENT }
+        return STATUS_OK
+    }
+
+    fn blocks_transform(mut self, ctx: CtxToken, box: BlockBox, states: List<u8>, mirror: u32, rotation: u32, out: mut List<u8>) -> i32 {
+        if box.min_x != -4 or box.max_z != 8 or mirror != 2 or rotation != 1 { return STATUS_BAD_ARGUMENT }
+        out = states.copy()
+        return STATUS_OK
+    }
+
     fn entities_in_box(mut self, ctx: CtxToken, world: AbiHandle, box: BlockBox, out: mut List<EntitySnapshot>) -> i32 {
         self.calls += 1
         out.push(EntitySnapshot { entity: AbiHandle.make(HANDLE_ENTITY, 1, 1).raw, x: f64(box.min_x), health: 20.0f32 })
@@ -156,6 +190,7 @@ fn versions_and_tables() {
     check(ABI_NAME == "calcite_v1", "the ABI's name")
     check(ABI_VERSION == ((ABI_MAJOR << 16) | ABI_MINOR), "ABI_VERSION packs major << 16 | minor")
     check(IMPORT_MODULE == ABI_NAME, "WASM plugins import from the ABI's name")
+    check(FN_PLAYER_EXPERIENCE == 241 and FN_PLAYER_ADVANCEMENT_DONE == 242 and FN_PLAYER_TELEPORT_COST == 243, "player progress slots")
     check(fn_info(FN_COUNT) == none and fn_info(FN_COUNT - 1) != none, "FN_COUNT counts the functions")
     check(fn_by_name(String("permission_register_namespace")) == some(171), "the permission namespace keeps its ABI slot")
     check(fn_by_name(String("player_prefix")) == some(172), "player prefix ABI slot")
@@ -167,6 +202,14 @@ fn versions_and_tables() {
     check(fn_by_name(String("storage_file_rename")) == some(182), "storage file rename ABI slot")
     check(fn_by_name(String("storage_file_remove")) == some(183), "storage file remove ABI slot")
     check(fn_by_name(String("storage_file_sync")) == some(184), "storage file sync ABI slot")
+    check(FN_STORAGE_FILE_WRITE_AT == FN_STORAGE_FILE_READ_AT + 1 and FN_STORAGE_FILE_SIZE == FN_STORAGE_FILE_READ_AT + 2, "positional storage file ABI slots")
+    check(wasm_import(FN_STORAGE_FILE_READ_AT)!.params == "IIiiIiii", "positional read takes a 64-bit offset and 32-bit length")
+    check(wasm_import(FN_BLOCKS_TRANSFORM)!.params == "Iiiiiiiii", "a box and a state buffer, two transforms and the output buffer")
+    check(wasm_import(FN_STORAGE_FILE_WRITE_AT)!.params == "IIiiIii", "positional write takes a 64-bit offset")
+    check(wasm_import(FN_STORAGE_FILE_SIZE)!.params == "IIiii", "file size writes to an out pointer")
+    let current = fn_info(FN_STORAGE_CURRENT_HANDLE)!
+    check(current.scopes == fn_info(FN_STORAGE_FILE_SIZE)!.scopes and current.capability == fn_info(FN_STORAGE_FILE_SIZE)!.capability, "current store handle is storage only")
+    check(wasm_import(FN_STORAGE_CURRENT_HANDLE)!.params == "Ii", "current store handle takes no store")
     var names = Set<String>()
     for id in 0..FN_COUNT {
         let info = fn_info(id) ?? panic("function {id} is missing; ids are dense")
@@ -174,7 +217,12 @@ fn versions_and_tables() {
         check(fn_by_name(String(info.name)) == some(id), "{info.name} by name")
         check(not names.contains(String(info.name)), "{info.name} is defined twice")
         names.insert(String(info.name))
-        check(info.scopes != 0 and info.scopes < 2 * scope_bit(SCOPE_STORAGE), "{info.name} has scopes")
+        check(info.scopes != 0 and info.scopes < 2 * scope_bit(SCOPE_LIVE), "{info.name} has scopes")
+        // The server scope takes the place of a region's and the global one, but for loading and
+        // what only a mob's own turn orders (CAL-2839).
+        let either = info.scopes & (scope_bit(SCOPE_REGION) | scope_bit(SCOPE_GLOBAL)) != 0
+        let left_out = info.load_only or info.name.starts_with("mob_")
+        check((info.scopes & scope_bit(SCOPE_SERVER) != 0) == (either and not left_out) or ["entity_by_uuid", "player_has_played", "chunk_load"].any(|n| info.name == n), "{info.name} in the server scope")
         check(info.since_minor <= ABI_MINOR, "{info.name} isn't newer than the ABI")
         check(not info.load_only or info.scopes == scope_bit(SCOPE_GLOBAL), "{info.name} is load-only in the global scope alone")
         check(not info.protocol or info.feature == FEATURE_RAW_PACKETS, "protocol-pinned {info.name} is a raw_packets function")
@@ -193,7 +241,7 @@ fn versions_and_tables() {
     check((FEATURES_ALL & (1u64 << u64(FEATURE_CORE))) != 0, "core is a feature")
     check((CAPS_GRANTED >> u64(CAP_EVENTS)) & 1 == 1, "events are granted on request")
     check((CAPS_GRANTED >> u64(CAP_PROVIDERS)) & 1 == 0 and (CAPS_GRANTED >> u64(CAP_RAW_PACKETS)) & 1 == 0 and (CAPS_GRANTED >> u64(CAP_MODDED_CLIENTS)) & 1 == 0, "providers, raw packets and modded_clients need the operator")
-    for id in [FN_CHANNEL_REGISTER, FN_CUSTOM_PAYLOAD_SEND, FN_CONFIG_TASK_REGISTER, FN_CONFIG_TASK_FINISH, FN_REGISTRY_REMAP] {
+    for id in [FN_CHANNEL_REGISTER, FN_CUSTOM_PAYLOAD_CHANNEL, FN_CUSTOM_PAYLOAD_SEND, FN_CONFIG_TASK_REGISTER, FN_CONFIG_TASK_FINISH, FN_REGISTRY_REMAP] {
         let info = fn_info(id) ?? panic("modded_clients function {id} is missing")
         check(info.capability == i32.wrap(CAP_MODDED_CLIENTS), "{info.name} requires modded_clients")
     }
@@ -245,7 +293,27 @@ fn gating() {
     let glob_load = CtxToken.make(SCOPE_GLOBAL, true, 5, 1)
     let wgen = CtxToken.make(SCOPE_WORLDGEN, false, 5, 1)
     let all_reg = Invocation { token: reg, granted: CAPS_GRANTED, features: FEATURES_ALL }
+    let guard = Invocation { token: reg, granted: CAPS_GRANTED, features: FEATURES_ALL, audit: true, break_check: true }
+    let mining = Invocation { token: reg, granted: CAPS_GRANTED, features: FEATURES_ALL, break_check: true }
+    let receipt = Invocation { token: reg, granted: CAPS_GRANTED, features: FEATURES_ALL, audit: true }
+    for mode in [guard, mining, receipt] {
+        same(check_call(FN_EVENT_FLAGS, reg, mode), STATUS_OK, "every handler can ask what it may do")
+        same(check_call(FN_EVENT_CANCELLED, reg, mode), STATUS_OK, "and whether the event is cancelled")
+        // `event_cancel` itself refuses an event that's over, with `denied` (CAL-2845).
+        same(check_call(FN_EVENT_CANCEL, reg, mode), STATUS_OK, "and try to cancel it")
+    }
+    same(check_call(FN_DATA_WRITE, reg, guard), STATUS_WRONG_PHASE, "no guard writes")
+    same(check_call(FN_DATA_WRITE, reg, receipt), STATUS_OK, "a plugin may record a receipt")
+    for mode in [guard, receipt] {
+        same(check_call(FN_PLAYER_NAME, reg, mode), STATUS_OK, "the actor is available")
+        same(check_call(FN_SERVER_PLAYERS, reg, mode), STATUS_WRONG_PHASE, "no partial player list")
+        same(check_call(FN_PLAYER_SEND, reg, mode), STATUS_WRONG_PHASE, "no gameplay effects")
+    }
     let all_glob = Invocation { token: glob, granted: CAPS_GRANTED, features: FEATURES_ALL }
+    let inspecting = Invocation { token: reg, granted: 0, features: FEATURES_ALL, query: true }
+    same(check_call(FN_BLOCKS_TRANSFORM, reg, inspecting), STATUS_OK, "a state buffer needs no write permission")
+    same(check_call(FN_BLOCKS_TRANSFORM, region(6), inspecting), STATUS_STALE_CONTEXT, "a stale transform context")
+    same(check_call(FN_BLOCKS_TRANSFORM, glob, all_glob), STATUS_WRONG_SCOPE, "no global registry for state transforms")
     let all_load = Invocation { token: glob_load, granted: CAPS_GRANTED, features: FEATURES_ALL }
     let all_wgen = Invocation { token: wgen, granted: CAPS_GRANTED, features: FEATURES_ALL }
 
@@ -269,9 +337,19 @@ fn gating() {
     same(check_call(FN_CUSTOM_PAYLOAD_SEND, reg, all_reg), STATUS_MISSING_CAPABILITY, "custom_payload_send without modded_clients")
     let with_modded = Invocation { token: reg, granted: CAPS_GRANTED | (1u64 << u64(CAP_MODDED_CLIENTS)), features: FEATURES_ALL }
     same(check_call(FN_CUSTOM_PAYLOAD_SEND, reg, with_modded), STATUS_OK, "custom_payload_send with modded_clients")
+    let payload_ctx = CtxToken.make(SCOPE_NET, false, 17, 3)
+    let listening = Invocation { token: payload_ctx, granted: with_modded.granted, features: FEATURES_ALL }
+    let ungranted = Invocation { token: payload_ctx, granted: CAPS_GRANTED, features: FEATURES_ALL }
+    let basic = Invocation { token: payload_ctx, granted: with_modded.granted, features: 1u64 << u64(FEATURE_CORE) }
+    same(check_call(FN_CUSTOM_PAYLOAD_CHANNEL, payload_ctx, listening), STATUS_OK, "network channel lookup")
+    same(check_call(FN_CUSTOM_PAYLOAD_CHANNEL, payload_ctx, ungranted), STATUS_MISSING_CAPABILITY, "no modded_clients grant")
+    same(check_call(FN_CUSTOM_PAYLOAD_CHANNEL, payload_ctx, basic), STATUS_UNSUPPORTED, "no modded_clients feature")
+    same(check_call(FN_CUSTOM_PAYLOAD_CHANNEL, reg, with_modded), STATUS_WRONG_SCOPE, "no current channel in a region")
+    same(check_call(FN_CUSTOM_PAYLOAD_CHANNEL, CtxToken.make(SCOPE_NET, false, 18, 3), listening), STATUS_STALE_CONTEXT, "previous payload context")
+    check(wasm_import(FN_CUSTOM_PAYLOAD_CHANNEL)!.params == "Iii", "channel name uses only the current context and output buffer")
     // player_entity is a region call that needs no capability.
     let player_entity = fn_info(FN_PLAYER_ENTITY) ?? panic("player_entity is missing")
-    check(FN_PLAYER_ENTITY == 144 and player_entity.since_minor == 0 and player_entity.scopes == scope_bit(SCOPE_REGION) and player_entity.capability == -1, "player_entity is a 1.0 region call needing no capability")
+    check(FN_PLAYER_ENTITY == 144 and player_entity.since_minor == 0 and player_entity.scopes == scope_bit(SCOPE_REGION) | scope_bit(SCOPE_SERVER) | scope_bit(SCOPE_LIVE) and player_entity.capability == -1, "player_entity is a 1.0 region call needing no capability")
     check(FN_PLAYER_ABILITIES == 145 and FN_PLAYER_SET_ABILITIES == 146 and fn_info(FN_PLAYER_ABILITIES)!.since_minor == 0 and fn_info(FN_PLAYER_SET_ABILITIES)!.since_minor == 0, "ability calls retain their 1.0 slots")
     same(check_call(FN_PLAYER_ENTITY, reg, all_reg), STATUS_OK, "player_entity from a region")
     same(check_call(FN_PLAYER_ENTITY, glob, all_glob), STATUS_WRONG_SCOPE, "player_entity from the global phase")
@@ -280,11 +358,77 @@ fn gating() {
     same(check_call(FN_PLAYER_SET_ABILITIES, reg, no_admin), STATUS_MISSING_CAPABILITY, "player_set_abilities without player_admin")
     same(check_call(FN_PLAYER_SET_ABILITIES, reg, all_reg), STATUS_OK, "player_set_abilities with player_admin")
     same(check_call(FN_PLAYER_SET_ABILITIES, glob, all_glob), STATUS_WRONG_SCOPE, "player_set_abilities from the global phase")
+    // The server scope has a region's calls and the global ones, still by their capabilities, and
+    // none of those for loading (CAL-2839).
+    let anywhere = CtxToken.make(SCOPE_SERVER, false, 19, 3)
+    let reaching = Invocation { token: anywhere, granted: CAPS_GRANTED, features: FEATURES_ALL }
+    same(check_call(FN_PLAYER_ENTITY, anywhere, reaching), STATUS_OK, "player_entity from the server scope")
+    same(check_call(FN_WORLD_BORDER, anywhere, reaching), STATUS_OK, "world_border from the server scope")
+    same(check_call(FN_ENTITY_BY_UUID, anywhere, reaching), STATUS_OK, "entity_by_uuid from the server scope")
+    same(check_call(FN_ENTITY_BY_UUID, reg, all_reg), STATUS_WRONG_SCOPE, "entity_by_uuid from a region")
+    same(check_call(FN_COMMAND_REGISTER, anywhere, reaching), STATUS_WRONG_SCOPE, "command_register from the server scope")
+    same(check_call(FN_COMMAND_RUN_CONSOLE, anywhere, reaching), STATUS_MISSING_CAPABILITY, "command_run_console without console")
+    same(check_call(FN_BLOCK_SET, anywhere, Invocation { token: anywhere, granted: 0, features: FEATURES_ALL }), STATUS_MISSING_CAPABILITY, "block_set without world_write")
     let core_only = Invocation { token: glob, granted: 0xFFFFFFFFFFFFFFFF, features: 1u64 << u64(FEATURE_CORE) }
     same(check_call(FN_WORLD_CREATE, glob, core_only), STATUS_UNSUPPORTED, "world_create on a host without dynamic worlds")
     let worlds = Invocation { token: glob, granted: 0xFFFFFFFFFFFFFFFF, features: core_only.features | (1u64 << u64(FEATURE_DYNAMIC_WORLDS)) }
     same(check_call(FN_WORLD_CREATE, glob, worlds), STATUS_OK, "world_create on a host with dynamic worlds")
     same(check_call(FN_COUNT, reg, all_reg), STATUS_UNSUPPORTED, "a function from a newer minor version")
+}
+
+fn virtual_menu_abi() {
+    let ctx = region(5)
+    let global = CtxToken.make(SCOPE_GLOBAL, false, 5, 1)
+    let no_cap = Invocation { token: ctx, granted: CAPS_GRANTED & ~(1u64 << u64(CAP_VIRTUAL)), features: FEATURES_ALL }
+    let no_feature = Invocation { token: ctx, granted: CAPS_GRANTED, features: FEATURES_ALL & ~(1u64 << u64(FEATURE_VIRTUAL)) }
+    let other = Invocation { token: global, granted: CAPS_GRANTED, features: FEATURES_ALL }
+    check(fn_by_name("inventory_open_virtual") == some(71), "existing virtual open kept its slot")
+    check(FN_INVENTORY_TRACK_VIRTUAL == 221 and FN_INVENTORY_EDIT_VIRTUAL == 222 and FN_INVENTORY_CLOSE_VIRTUAL == 223, "tracked menu slots")
+    check(FN_TERRAIN_BLOCK_GET == 224 and FN_TERRAIN_TOP_Y == 225 and FN_TERRAIN_REQUEST == 226, "1.5 terrain slots")
+    check(FN_WORLDGEN_RAW_SEED == 227, "1.5 raw seed slot")
+    check(FN_BRAIN_SENSOR_EDIT == 228 and FN_BRAIN_BEHAVIOR_EDIT == 229, "1.5 Brain slots")
+    check(FN_WORLD_RESTORE == 230, "1.5 world restore slot")
+    check(FN_INVENTORY_SET_VIRTUAL_TITLE == 231, "title append slot")
+    for id in [FN_INVENTORY_TRACK_VIRTUAL, FN_INVENTORY_EDIT_VIRTUAL, FN_INVENTORY_CLOSE_VIRTUAL, FN_INVENTORY_SET_VIRTUAL_TITLE] {
+        let info = fn_info(id)!
+        let since = if id == FN_INVENTORY_SET_VIRTUAL_TITLE { 6u32 } else { 4u32 }
+        check(info.since_minor == since and info.scopes == scope_bit(SCOPE_REGION) | scope_bit(SCOPE_SERVER) | scope_bit(SCOPE_LIVE), "tracked menu version and scope")
+        same(check_call(id, ctx, no_cap), STATUS_MISSING_CAPABILITY, "virtual menu without virtual")
+        same(check_call(id, ctx, no_feature), STATUS_UNSUPPORTED, "missing virtual feature")
+        same(check_call(id, global, other), STATUS_WRONG_SCOPE, "virtual menu from global")
+        let params = if id == FN_INVENTORY_SET_VIRTUAL_TITLE { "IIii" } else if id == FN_INVENTORY_CLOSE_VIRTUAL { "III" } else { "IIIi" }
+        check(wasm_import(id)!.params == params, "Wasm view numbers use i64")
+    }
+    check(event_info(EVENT_TICK_START)!.scopes == scope_bit(SCOPE_GLOBAL), "tick_start fires in the global phase only")
+    let event = event_info(EVENT_VIRTUAL_MENU)!
+    check(event.id == 61 and event.since_minor == 4 and not event.cancellable and event.scopes == scope_bit(SCOPE_REGION), "owner menu notification")
+    for field in ["uuid", "phase", "view", "key", "size"] {
+        let info = event_field(event.id, String(field))!
+        check(not info.optional and not info.mutable, "required menu field {field}")
+    }
+    for field in ["player", "slot", "button", "action", "carried", "inventory"] {
+        let info = event_field(event.id, String(field))!
+        check(info.optional and not info.mutable, "optional menu field {field}")
+    }
+    var host: dyn HostV1 = MockHost { token: ctx, granted: CAPS_GRANTED, features: FEATURES_ALL, calls: 0, kept: none }
+    var mem: dyn Memory = ListMemory { bytes: [0u8; 16] }
+    let inventory = AbiHandle.make(HANDLE_INVENTORY, 5, 1).raw
+    let player = AbiHandle.make(HANDLE_PLAYER, 7, 1).raw
+    same(dispatch(mut host, mut mem, FN_INVENTORY_TRACK_VIRTUAL, ctx, [player, 0, 0]), STATUS_BAD_HANDLE, "track needs an inventory")
+    same(dispatch(mut host, mut mem, FN_INVENTORY_TRACK_VIRTUAL, ctx, [inventory, 0, 0]), STATUS_OK, "zero key")
+    check(u64_at(mem, 0) == 1, "opaque view")
+    same(dispatch(mut host, mut mem, FN_INVENTORY_TRACK_VIRTUAL, ctx, [inventory, 4294967297u64, 0]), STATUS_OK, "64-bit menu key")
+    let view = u64_at(mem, 0)
+    check(view == 4294967297u64, "full view number")
+    same(dispatch(mut host, mut mem, FN_INVENTORY_EDIT_VIRTUAL, ctx, [player, view, 9]), STATUS_BAD_ARGUMENT, "edit output out of bounds")
+    same(dispatch(mut host, mut mem, FN_INVENTORY_EDIT_VIRTUAL, ctx, [player, view, 8]), STATUS_OK, "edit by view")
+    check(u64_at(mem, 8) == AbiHandle.make(HANDLE_INVENTORY, 6, 2).raw, "edit returned its own handle")
+    let edit = u64_at(mem, 8)
+    same(dispatch(mut host, mut mem, FN_INVENTORY_SET_VIRTUAL_TITLE, ctx, [player, 0, 2]), STATUS_BAD_HANDLE, "title needs an inventory")
+    same(dispatch(mut host, mut mem, FN_INVENTORY_SET_VIRTUAL_TITLE, ctx, [edit, 15, 2]), STATUS_BAD_ARGUMENT, "title out of bounds")
+    same(dispatch(mut host, mut mem, FN_INVENTORY_SET_VIRTUAL_TITLE, ctx, [edit, 0, 2]), STATUS_OK, "title edit")
+    same(dispatch(mut host, mut mem, FN_INVENTORY_CLOSE_VIRTUAL, ctx, [inventory, view]), STATUS_BAD_HANDLE, "close needs a player")
+    same(dispatch(mut host, mut mem, FN_INVENTORY_CLOSE_VIRTUAL, ctx, [player, view]), STATUS_OK, "close by view")
 }
 
 fn dispatching() {
@@ -348,6 +492,16 @@ fn dispatching() {
     let got = EntitySnapshot.decode_all(mem.read(300, 192) ?? []) ?? panic("entities_in_box's snapshots decode")
     check(got.len() == 2 and got[0].x == -4.0 and got[0].health == 20.0f32 and got[1].y == 70.0, "entities_in_box's snapshots")
     same(dispatch(mut host, mut mem, FN_TAKE_RESULT, ctx, [300, 200]), STATUS_NOT_FOUND, "kept snapshots are cleared after take_result")
+    // A mock echo checks the wire layout, enum gates and short-buffer retry.
+    // The real registry and block orientations run in plugin_block_write.
+    same(dispatch(mut host, mut mem, FN_BLOCKS_TRANSFORM, ctx, [100, 23, 64, 4, 2, 1, 300, 4]), STATUS_BAD_LAYOUT, "short transform box")
+    same(dispatch(mut host, mut mem, FN_BLOCKS_TRANSFORM, ctx, [100, 24, 510, 4, 2, 1, 300, 4]), STATUS_BAD_ARGUMENT, "bad state buffer")
+    same(dispatch(mut host, mut mem, FN_BLOCKS_TRANSFORM, ctx, [100, 24, 64, 4, 3, 1, 300, 4]), STATUS_BAD_ARGUMENT, "bad block mirror")
+    same(dispatch(mut host, mut mem, FN_BLOCKS_TRANSFORM, ctx, [100, 24, 64, 4, 2, 4, 300, 4]), STATUS_BAD_ARGUMENT, "bad block rotation")
+    same(dispatch(mut host, mut mem, FN_BLOCKS_TRANSFORM, ctx, [100, 24, 64, 4, 2, 1, 300, 2]), 4, "a short buffer keeps the transformed bytes")
+    same(dispatch(mut host, mut mem, FN_TAKE_RESULT, ctx, [300, 4]), 4, "read transformed bytes")
+    check(mem.read(300, 4) == mem.read(64, 4), "transform bytes survive take_result")
+    same(dispatch(mut host, mut mem, FN_TAKE_RESULT, ctx, [300, 4]), STATUS_NOT_FOUND, "the result is kept once")
     same(dispatch(mut host, mut mem, FN_WORLD_NAME, ctx, [world, 0, 0]), STATUS_UNSUPPORTED, "a function the host doesn't implement")
 }
 
@@ -368,15 +522,6 @@ fn repo_root() -> String {
         }
         dir = up
     }
-}
-
-fn calx_path() -> String? {
-    if let given = variable("CALX") {
-        if not given.is_empty() {
-            return some(given)
-        }
-    }
-    return which("calx")
 }
 
 fn run(calx: String, args: List<String>, dir: String) -> Output {
@@ -404,7 +549,7 @@ fn schema_and_generator(calx: String, root: String, scratch: String) {
     let key = "function.player_send.doc"
     let hash = bytes.hex(sha256(old_doc.to_bytes()))
     write_text(path.join(fixture.copy(), "plugins/api/v1/reference-debt.txt"), "{key}\t{hash}\n")!
-    for locale in ["zh-CN", "ja", "es", "pt-BR"] {
+    for locale in ["zh-CN", "ja", "es", "pt-BR", "nb", "sv"] {
         let prose = read_text(path.join(root.copy(), "plugins/api/v1/reference/{locale}.toml"))! ?? panic("missing reference prose for {locale}")
         var remaining = String()
         for line in prose.lines() {
@@ -418,7 +563,7 @@ fn schema_and_generator(calx: String, root: String, scratch: String) {
     write_text(untranslated.copy(), schema.copy())!
     let missing = run(calx.copy(), [String("tools/gen_plugin_abi.calx"), String("--check"), String("--schema"), untranslated], fixture)
     check(not missing.status.success(), "missing prose cannot fall back to English, even with a matching reference debt entry")
-    for locale in ["zh-CN", "ja", "es", "pt-BR"] {
+    for locale in ["zh-CN", "ja", "es", "pt-BR", "nb", "sv"] {
         check(missing.error_text().contains("{locale}: missing reference prose: function.player_send.doc"), missing.error_text())
     }
     var bad = schema.copy()
@@ -493,7 +638,7 @@ params = [
         "D41: event player_move_block field cause has no doc comment",
         "layout BlockPos field z: offset 9 should be 8",
         "function auth_complete: id 135 should be 134",
-        "scope storage: bit 4 must be unique in 0..4",
+        "scope storage: bit 4 must be unique in 0..6",
         "enum LogLevel: named twice",
         "layout BlockPos: named twice",
         "layout ZeroLayout: size must be at least 1",
@@ -549,11 +694,9 @@ fn on_call(token: u64, kind: u32, target: u64, input_len: u32) -> i32 {
     let lib = if os() == "windows" { "out/sample.dll" } else if os() == "macos" { "out/libsample.dylib" } else { "out/libsample.so" }
     let native = run(calx.copy(), [String("build"), String("--plugin"), String("sample.calx"), String("-o"), String(lib)], plugin.copy())
     check(native.status.success() and is_file(path.join(plugin.copy(), lib)), "the sample plugin builds as a native --plugin:\n{native.text()}{native.error_text()}")
-    if which("wasm-ld") != none {
+    if has_wasm_ld() {
         let wasm = run(calx.copy(), [String("build"), String("--target"), String("wasm32"), String("sample.calx"), String("-o"), String("out/sample.wasm")], plugin.copy())
         check(wasm.status.success() and is_file(path.join(plugin.copy(), "out/sample.wasm")), "the sample plugin builds for wasm32:\n{wasm.text()}{wasm.error_text()}")
-    } else {
-        println("no wasm-ld, so the wasm32 build is left out")
     }
 
     write_text(path.join(plugin.copy(), "wrong_scope.calx"), String(#"
@@ -594,15 +737,14 @@ pub fn main() {
     versions_and_tables()
     handles_tokens_and_records()
     gating()
+    virtual_menu_abi()
     dispatching()
-    if let calx = calx_path() {
+    if let calx = test_calx() {
         let root = repo_root()
         let scratch = temp_dir()!
         schema_and_generator(calx.copy(), root.copy(), scratch.copy())
         sdk_builds(calx, root, scratch.copy())
         remove_dir_all(scratch)!
-    } else {
-        println("no calx, so the generator and SDK build checks are skipped")
     }
     println("ok")
 }

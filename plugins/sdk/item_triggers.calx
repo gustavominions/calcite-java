@@ -1,0 +1,225 @@
+/// Ordered, read-only conditions on a region event. Bind a rule to one event
+/// phase. For example, choose player_crafted for a reward and craft_item for a
+/// veto. Calling both a reward would pay twice. A match never cancels an event
+/// or claims a use. Use item_abilities to consume a gesture.
+module item_triggers
+
+import calcite.{AbiError, BlockPos, EVENT_BLOCK_BREAK_CHECK, EVENT_BLOCK_BREAK_COMMITTED, EVENT_BLOCK_PLACED, EVENT_BREW, EVENT_BREW_START, EVENT_CRAFT_ITEM, EVENT_ENTITY_DEATH, EVENT_ITEM_PICKUP_COMMITTED, EVENT_PLAYER_ACTION, EVENT_PLAYER_CRAFTED, EVENT_PLAYER_DEATH, EVENT_PLAYER_INTERACT_BLOCK, EVENT_PLAYER_INTERACT_ENTITY, EVENT_PLAYER_SWING, EVENT_PLAYER_USE_ITEM, EVENT_REDSTONE_CHANGE, RegionCtx, World}
+import kit.{Event}
+import std.nbt.{Tag}
+
+/// All filters must match. Missing fields, including an empty hand, fail
+/// closed. Put cheap checks before permission or world lookups.
+pub struct Trigger {
+    pub event: u32
+    pub filters: List<Filter> = []
+}
+
+pub enum Filter {
+    /// Exact stack ID and minimum count. Uses the event's item, crafting
+    /// result, brewing ingredient or killing weapon. A committed pickup
+    /// counts only items gained, even when the offered stack was larger.
+    Stack(String, i32)
+    /// Exact committed action key. Unknown action keys are never inferred.
+    Action(String)
+    /// Registry key of the item used for a placement or action. This is
+    /// an observation, not a stack that can be spent again.
+    ItemKey(String)
+    /// Match the weapon separately from the projectile.
+    Weapon(String)
+    /// Match the runtime entity ID in this world only.
+    Target(i32)
+    Recipe(String)
+    Hand(u32)
+    Face(u32)
+    /// Crouching during item use, a swing or a block or entity interaction.
+    /// Never reconstruct a delayed observation from the player's current pose.
+    Sneaking(bool)
+    /// Mending in this equipment slot restored at least this much durability.
+    Repaired(String, i32)
+    /// The named world of the event or its player.
+    Dimension(String)
+    /// Exact world and block coordinates. Never matches a vector or a
+    /// nearby block inferred from a player's current position.
+    At(String, i32, i32, i32)
+    /// Inclusive bounds on the block involved, from minimum to maximum.
+    Inside(String, BlockPos, BlockPos)
+    /// The event's runtime state, the recorded pre-break state for an
+    /// audit, or the live target state for a block interaction.
+    State(u32)
+    Secondary(bool)
+    /// Cross a power threshold in the given direction. True means rising.
+    Power(i32, bool)
+    /// Only checks the event's player field, never an inferred attacker.
+    Permission(String)
+}
+
+fn break_record(e: Event) -> bool {
+    return e.id == EVENT_BLOCK_BREAK_CHECK or e.id == EVENT_BLOCK_BREAK_COMMITTED
+}
+
+fn stack_match(tag: Tag, item: String, minimum: i32) -> bool {
+    let Tag.Compound(stack) = tag else return false
+    let Tag.String(id) = stack.find("id") else return false
+    if id != item { return false }
+    let count = stack.find("count") else return minimum == 1
+    let Tag.Int(n) = count else return false
+    return n >= minimum
+}
+
+fn stack_filter(e: Event, item: String, minimum: i32) -> bool {
+    if minimum < 1 { return false }
+    if e.id == EVENT_ITEM_PICKUP_COMMITTED {
+        let Tag.Compound(record) = e.fields.find("record") else return false
+        let Tag.Int(n) = record.find("gained") else return false
+        let stack = record.find("stack") else return false
+        return n >= minimum and stack_match(stack, item, minimum)
+    }
+    let key = if e.id == EVENT_PLAYER_CRAFTED or e.id == EVENT_CRAFT_ITEM {
+        String("result")
+    } else if e.id == EVENT_BREW or e.id == EVENT_BREW_START {
+        String("ingredient")
+    } else if e.id == EVENT_ENTITY_DEATH or e.id == EVENT_PLAYER_DEATH {
+        String("weapon")
+    } else { String("item") }
+    let stack = e.fields.find(key) else return false
+    return stack_match(stack, item, minimum)
+}
+
+fn dimension(ctx: RegionCtx, e: Event, name: String) -> bool ! AbiError {
+    if break_record(e) or e.id == EVENT_ITEM_PICKUP_COMMITTED {
+        let Tag.Compound(record) = e.fields.find("record") else return false
+        let Tag.String(id) = record.find("world") else return false
+        return id == name
+    }
+    if let raw = e.get<u64>("world") {
+        return (try ctx.world_name(World { raw: raw })) == name
+    }
+    let p = e.player("player") else return false
+    let at = try ctx.player_location(p)
+    return (try ctx.world_name(World { raw: at.world })) == name
+}
+
+fn position(e: Event) -> BlockPos? {
+    if break_record(e) {
+        let Tag.Compound(record) = e.fields.find("record") else return none
+        let Tag.IntArray(pos) = record.find("pos") else return none
+        if pos.len() != 3 { return none }
+        return some(BlockPos { x: pos[0], y: pos[1], z: pos[2] })
+    }
+    let Tag.IntArray(pos) = e.fields.find(if e.id == EVENT_PLAYER_ACTION { "block" } else { "pos" }) else return none
+    if pos.len() != 3 { return none }
+    return some(BlockPos { x: pos[0], y: pos[1], z: pos[2] })
+}
+
+fn test_filter(ctx: RegionCtx, e: Event, filter: Filter) -> bool ! AbiError {
+    match filter {
+        Filter.Stack(id, n) => return stack_filter(e, id, n),
+        Filter.Action(key) => {
+            if e.id != EVENT_PLAYER_ACTION { return false }
+            let Tag.String(action) = e.fields.find("action") else return false
+            return action == key
+        },
+        Filter.ItemKey(id) => {
+            if e.id != EVENT_PLAYER_ACTION and e.id != EVENT_BLOCK_PLACED { return false }
+            let Tag.String(item) = e.fields.find("item") else return false
+            return item == id
+        },
+        Filter.Weapon(id) => {
+            if e.id != EVENT_PLAYER_ACTION { return false }
+            let Tag.String(weapon) = e.fields.find("weapon") else return false
+            return weapon == id
+        },
+        Filter.Target(id) => return e.id == EVENT_PLAYER_ACTION and e.get<i32>("target") == some(id),
+        Filter.Recipe(id) => {
+            let Tag.String(recipe) = e.fields.find("recipe") else return false
+            return recipe == id
+        },
+        Filter.Hand(hand) => return e.get<u32>("hand") == some(hand),
+        Filter.Face(face) => return e.get<u32>("face") == some(face),
+        Filter.Sneaking(value) => {
+            if e.id == EVENT_PLAYER_SWING or e.id == EVENT_PLAYER_USE_ITEM {
+                return e.get<bool>("sneaking") == some(value)
+            }
+            if e.id != EVENT_PLAYER_INTERACT_BLOCK and e.id != EVENT_PLAYER_INTERACT_ENTITY { return false }
+            let p = e.player("player") else return false
+            let me = try ctx.entity_snapshot(try ctx.player_entity(p))
+            return ((me.flags & 2u32) != 0) == value
+        },
+        Filter.Repaired(slot, minimum) => {
+            if e.id != EVENT_PLAYER_ACTION or minimum < 1 { return false }
+            let Tag.String(action) = e.fields.find("action") else return false
+            if action != "mending" { return false }
+            let Tag.String(worn) = e.fields.find("slot") else return false
+            let amount = e.get<i32>("amount") else return false
+            return worn == slot and amount >= minimum
+        },
+        Filter.Inside(name, low, high) => {
+            let pos = position(e) else return false
+            if pos.x < low.x or pos.x > high.x or pos.y < low.y or pos.y > high.y or pos.z < low.z or pos.z > high.z { return false }
+            return try dimension(ctx, e, name)
+        },
+        Filter.Dimension(name) => return try dimension(ctx, e, name),
+        Filter.At(name, x, y, z) => {
+            let pos = position(e) else return false
+            if x != pos.x or y != pos.y or z != pos.z { return false }
+            return try dimension(ctx, e, name)
+        },
+        Filter.State(state) => {
+            if break_record(e) {
+                let Tag.Compound(record) = e.fields.find("record") else return false
+                let Tag.String(before) = record.find("before") else return false
+                return (try ctx.block_state_resolve(before.copy())) == state
+            }
+            if e.id == EVENT_PLAYER_INTERACT_BLOCK {
+                let pos = position(e) else return false
+                let p = e.player("player") else return false
+                let at = try ctx.player_location(p)
+                return (try ctx.block_get(World { raw: at.world }, pos)) == state
+            }
+            return e.get<u32>("state") == some(state)
+        },
+        Filter.Secondary(value) => {
+            if break_record(e) {
+                let Tag.Compound(record) = e.fields.find("record") else return false
+                let Tag.Byte(flag) = record.find("secondary") else return false
+                return flag == (if value { 1 } else { 0 })
+            }
+            return e.get<bool>("secondary") == some(value)
+        },
+        Filter.Power(level, rising) => {
+            if e.id != EVENT_REDSTONE_CHANGE or level < 1 or level > 15 { return false }
+            let old = e.get<i32>("old_power") else return false
+            let after = e.get<i32>("new_power") else return false
+            if rising { return old < level and after >= level }
+            return old >= level and after < level
+        },
+        Filter.Permission(node) => {
+            let p = e.player("player") else return false
+            return try ctx.permission_check(p, node.copy())
+        },
+    }
+}
+
+/// Call once with the current callback's snapshot. Returns the zero-based
+/// index of the first match. Separate calls and independent server events
+/// are independent. For gestures spanning multiple events use AbilityGate.
+pub fn first_trigger(ctx: RegionCtx, e: Event, rules: List<Trigger>) -> usize? ! AbiError {
+    if rules.is_empty() or (try ctx.event_cancelled()) { return none }
+    if e.id == EVENT_PLAYER_USE_ITEM {
+        let ok(live) = Event.read(e.id, try ctx.invocation_input()) else return none
+        if live.get<bool>("handled") ?? true { return none }
+    }
+    for (i, rule) in rules.enumerate() {
+        if rule.event != e.id { continue }
+        var matched = true
+        for condition in rule.filters {
+            if not (try test_filter(ctx, e, condition)) {
+                matched = false
+                break
+            }
+        }
+        if matched { return some(i) }
+    }
+    return none
+}

@@ -15,7 +15,7 @@ tools/gen_plugin_abi.calx が plugins/api/v1/calcite_v1.toml から生成した�
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 40 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 40 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_snapshot(uint64_t ctx, uint64_t entity, uint8_t* out_ptr, size_t out_cap);
@@ -33,7 +33,7 @@ int32_t calcite_v1_entity_snapshot(uint64_t ctx, uint64_t entity, uint8_t* out_p
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 41 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 41 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_spawn(uint64_t ctx, uint64_t world, uint64_t kind, const uint8_t* at_ptr, size_t at_len, const uint8_t* nbt_ptr, size_t nbt_len, uint64_t* out);
@@ -54,7 +54,7 @@ int32_t calcite_v1_entity_spawn(uint64_t ctx, uint64_t world, uint64_t kind, con
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 42 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 42 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_remove(uint64_t ctx, uint64_t entity);
@@ -68,11 +68,11 @@ int32_t calcite_v1_entity_remove(uint64_t ctx, uint64_t entity);
 
 ## entity_teleport
 
-エンティティのテレポートを要求します。リージョン外へ移動する場合はバリアで引き渡します。通常のリージョン呼び出しでは操作をキューに追加します。
+エンティティのテレポートを要求します。リージョン外へ移動する場合はバリアで引き渡します。通常のリージョン呼び出しでは操作をキューに追加します。`player_teleport` ハンドラー内では `denied` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 43 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 43 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_teleport(uint64_t ctx, uint64_t entity, const uint8_t* to_ptr, size_t to_len);
@@ -87,11 +87,11 @@ int32_t calcite_v1_entity_teleport(uint64_t ctx, uint64_t entity, const uint8_t*
 
 ## entity_set_velocity
 
-エンティティの速度を設定します。`mob_ai` の `act` と、ゴールの `start`、`stop`、`tick` で行動中の Mob に使え、移動前にほかの指示とともに適用されます。`sense`、`can_use`、`can_continue` では `wrong_phase`、別のエンティティには `denied`。通常のリージョン呼び出しでは操作をキューに追加します。
+エンティティの速度を設定します。`mob_ai` の `act` と、ゴールの `start`、`stop`、`tick` で行動中の Mob に使え、移動前にほかの指示とともに適用されます。`sense`、`can_use`、`can_continue` では `wrong_phase`、`mob_ai` の呼び出しでは行動中の Mob 以外のエンティティに `denied` を返します。通常のリージョン呼び出しではリージョン内のどのエンティティも対象にでき、操作をキューに追加します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 44 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 44 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_set_velocity(uint64_t ctx, uint64_t entity, const uint8_t* velocity_ptr, size_t velocity_len);
@@ -106,11 +106,11 @@ int32_t calcite_v1_entity_set_velocity(uint64_t ctx, uint64_t entity, const uint
 
 ## entity_damage
 
-バニラのダメージ規則と戦闘プロバイダーに従ってエンティティにダメージを与えます。`mob_ai` の `act` では行動中の Mob のみ対象となり、戻るときに `/damage` と同様に適用されます。プレイヤーにダメージを帰属させないので、攻撃者がプレイヤーや飼い主のいる飼いならした動物・馬なら `bad_argument` です。ただし直前の 100 ティック以内にプレイヤーに傷つけられた Mob の死亡は、バニラの `/damage` と同じくそのプレイヤーの討伐になります。`sense` と `goal` では `wrong_phase`、別のエンティティは `denied`。通常のリージョン呼び出しでは操作をキューに追加します。
+バニラのダメージ規則と戦闘プロバイダーに従ってエンティティにダメージを与えます。`mob_ai` の `act` では行動中の Mob のみ対象となり、戻るときに `/damage` と同様に適用されます。プレイヤーにダメージを帰属させないので、攻撃者がプレイヤーや飼い主のいる飼いならした動物・馬なら `bad_argument` です。ただし直前の 100 ティック以内にプレイヤーに傷つけられた Mob の死亡は、バニラの `/damage` と同じくそのプレイヤーの討伐になります。`sense` と `goal` では `wrong_phase`、`mob_ai` の呼び出しでは行動中の Mob 以外のエンティティに `denied` を返します。通常のリージョン呼び出しではリージョン内のどのエンティティも対象にでき、操作をキューに追加します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 45 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 45 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_damage(uint64_t ctx, uint64_t entity, float amount, uint64_t source, uint64_t attacker);
@@ -127,11 +127,11 @@ int32_t calcite_v1_entity_damage(uint64_t ctx, uint64_t entity, float amount, ui
 
 ## entity_heal
 
-生きているエンティティを最大体力まで回復します。`mob_ai` の `act` では行動中の Mob に使用でき、戻るときに適用します。`sense` と `goal` では `wrong_phase`、別のエンティティには `denied`。通常のリージョン呼び出しでは操作をキューに追加します。
+生きているエンティティを最大体力まで回復します。`mob_ai` の `act` では行動中の Mob に使用でき、戻るときに適用します。`sense` と `goal` では `wrong_phase`、`mob_ai` の呼び出しでは行動中の Mob 以外のエンティティに `denied` を返します。通常のリージョン呼び出しではリージョン内のどのエンティティも対象にでき、操作をキューに追加します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 46 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 46 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_heal(uint64_t ctx, uint64_t entity, float amount);
@@ -146,11 +146,11 @@ int32_t calcite_v1_entity_heal(uint64_t ctx, uint64_t entity, float amount);
 
 ## entity_add_effect
 
-生きているエンティティにステータス効果を付与します。`mob_ai` の `act` では行動中の Mob に対して使え、戻るときに `/effect give` と同じように適用されます。`sense` と `goal` では `wrong_phase`、別のエンティティには `denied`。通常のリージョン呼び出しでは操作をキューに追加します。
+生きているエンティティにステータス効果を付与します。`mob_ai` の `act` では行動中の Mob に対して使え、戻るときに `/effect give` と同じように適用されます。`sense` と `goal` では `wrong_phase`、`mob_ai` の呼び出しでは行動中の Mob 以外のエンティティに `denied` を返します。通常のリージョン呼び出しではリージョン内のどのエンティティも対象にでき、操作をキューに追加します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 47 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 47 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_add_effect(uint64_t ctx, uint64_t entity, uint64_t effect, int32_t duration, int32_t amplifier, uint32_t flags);
@@ -172,7 +172,7 @@ int32_t calcite_v1_entity_add_effect(uint64_t ctx, uint64_t entity, uint64_t eff
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 48 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 48 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_nbt_read(uint64_t ctx, uint64_t entity, uint8_t* out_ptr, size_t out_cap);
@@ -190,7 +190,7 @@ int32_t calcite_v1_entity_nbt_read(uint64_t ctx, uint64_t entity, uint8_t* out_p
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 49 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 49 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_nbt_merge(uint64_t ctx, uint64_t entity, const uint8_t* nbt_ptr, size_t nbt_len);
@@ -209,7 +209,7 @@ int32_t calcite_v1_entity_nbt_merge(uint64_t ctx, uint64_t entity, const uint8_t
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 50 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 50 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entities_in_box(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, uint8_t* out_ptr, size_t out_cap);
@@ -228,7 +228,7 @@ int32_t calcite_v1_entities_in_box(uint64_t ctx, uint64_t world, const uint8_t* 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 147 | 1.0 | region | `providers` | `providers` | プロトコルバージョンに非依存 |
+| 147 | 1.0 | region, live | `providers` | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_mob_navigate(uint64_t ctx, uint64_t entity, const uint8_t* to_ptr, size_t to_len, double speed);
@@ -248,7 +248,7 @@ int32_t calcite_v1_mob_navigate(uint64_t ctx, uint64_t entity, const uint8_t* to
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 148 | 1.0 | region | `providers` | `providers` | プロトコルバージョンに非依存 |
+| 148 | 1.0 | region, live | `providers` | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_mob_stop(uint64_t ctx, uint64_t entity);
@@ -266,7 +266,7 @@ int32_t calcite_v1_mob_stop(uint64_t ctx, uint64_t entity);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 149 | 1.0 | region | `providers` | `providers` | プロトコルバージョンに非依存 |
+| 149 | 1.0 | region, live | `providers` | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_mob_look_at(uint64_t ctx, uint64_t entity, const uint8_t* at_ptr, size_t at_len);
@@ -285,7 +285,7 @@ int32_t calcite_v1_mob_look_at(uint64_t ctx, uint64_t entity, const uint8_t* at_
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 150 | 1.0 | region | `providers` | `providers` | プロトコルバージョンに非依存 |
+| 150 | 1.0 | region, live | `providers` | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_mob_set_target(uint64_t ctx, uint64_t entity, uint64_t target);
@@ -304,7 +304,7 @@ int32_t calcite_v1_mob_set_target(uint64_t ctx, uint64_t entity, uint64_t target
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 151 | 1.0 | region | `providers` | `providers` | プロトコルバージョンに非依存 |
+| 151 | 1.0 | region, live | `providers` | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_mob_attack(uint64_t ctx, uint64_t entity, uint64_t target);
@@ -319,11 +319,11 @@ int32_t calcite_v1_mob_attack(uint64_t ctx, uint64_t entity, uint64_t target);
 
 ## entity_remove_effect
 
-生きているエンティティからステータス効果を取り除きます。`mob_ai` の `act` では行動中の Mob に使え、戻るときに適用されます。`sense` と `goal` では `wrong_phase`、別のエンティティには `denied`。通常のリージョン呼び出しでは操作をキューに追加します。
+生きているエンティティからステータス効果を取り除きます。`mob_ai` の `act` では行動中の Mob に使え、戻るときに適用されます。`sense` と `goal` では `wrong_phase`、`mob_ai` の呼び出しでは行動中の Mob 以外のエンティティに `denied` を返します。通常のリージョン呼び出しではリージョン内のどのエンティティも対象にでき、操作をキューに追加します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 152 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 152 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_entity_remove_effect(uint64_t ctx, uint64_t entity, uint64_t effect);
@@ -335,3 +335,39 @@ int32_t calcite_v1_entity_remove_effect(uint64_t ctx, uint64_t entity, uint64_t 
 | `effect` | [`handle:registry_entry`](README.md#handles) | ステータス効果。 |
 
 成功時は 0 を返します。
+
+## entity_world
+
+エンティティがいるワールドを返します。プレイヤーのエンティティにも使えます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 280 | 1.20 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_entity_world(uint64_t ctx, uint64_t entity, uint64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `entity` | [`handle:entity`](README.md#handles) | このリージョン内のエンティティ。 |
+
+結果: [`handle:world`](README.md#handles). ワールド。
+
+## entity_by_uuid
+
+すべてのワールドから、ロード済みのエンティティを UUID で検索します。オンラインプレイヤーの UUID では、そのプレイヤーのエンティティを返します。ロードされていなければ `not_found` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 281 | 1.20 | server | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_entity_by_uuid(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, uint64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | UUID。 |
+
+結果: [`handle:entity`](README.md#handles). エンティティ。

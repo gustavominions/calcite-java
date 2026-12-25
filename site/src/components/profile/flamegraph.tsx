@@ -6,6 +6,11 @@
 // block of paper. Click a frame to zoom into it, the scope at the top to step back out.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocale } from '@/components/locale-provider';
+import { t as tpl } from '@/lib/i18n/client-en';
+import { profileCharts } from '@/lib/i18n/profile-charts';
+import { stepLabel } from '@/lib/i18n/profile-steps';
+import { type Locale } from '@/lib/i18n/config';
 import { shortId, type ProfileTreeNode } from '@/lib/profile-types';
 import { cn } from '@/lib/cn';
 import { DataTable, FloatTip, Meter, Search, Seg, TipRow } from './parts';
@@ -65,13 +70,21 @@ function resolvePath(root: ProfileTreeNode, path: number[]) {
 	return { node: cur, crumbs };
 }
 
-function displayName(name: string) {
-	return name.startsWith('level:') ? shortId(name.slice('level:'.length)) : shortId(name);
+function nodeName(locale: Locale, name: string) {
+	return name.startsWith('level:') ? shortId(name.slice('level:'.length)) : stepLabel(locale, shortId(name));
+}
+
+function finds(locale: Locale, name: string, needle: string) {
+	return name.toLowerCase().includes(needle) || nodeName(locale, name).toLowerCase().includes(needle);
 }
 
 const HeatSwatch = ({ h }: { h: Heat }) => <i aria-hidden className={cn('inline-block size-2.5 flex-none', h === 0 ? HEAT[0] : cn('border border-ink', HEAT[h]))} />;
 
 export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: number }) {
+	const { locale } = useLocale();
+	const { label, number, percent } = profileCharts(locale);
+	const callsPerTick = (v: number) => number(v, v >= 10 ? 0 : 1);
+	const displayName = (name: string) => nodeName(locale, name);
 	const [zoomPath, setZoomPath] = useState<number[]>([]);
 	const [search, setSearch] = useState('');
 	const [mode, setMode] = useState<'both' | 'flame' | 'tree'>('both');
@@ -99,7 +112,7 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 		if (!needle) return null;
 		let sum = 0, n = 0;
 		const walk = (x: ProfileTreeNode) => {
-			if (x.name.toLowerCase().includes(needle)) {
+			if (finds(locale, x.name, needle)) {
 				sum += x.total_ns;
 				n++;
 				return;
@@ -108,7 +121,7 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 		};
 		walk(focused);
 		return { n, msTick: sum / 1e6 / tickDiv, pct: (sum / tickTotal) * 100 };
-	}, [focused, needle, tickDiv, tickTotal]);
+	}, [focused, locale, needle, tickDiv, tickTotal]);
 
 	const toggle = (key: string) =>
 		setExpanded((prev) => {
@@ -120,7 +133,7 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 
 	const treeRows: { key: string; cells: React.ReactNode[] }[] = [];
 	const addRows = (node: ProfileTreeNode, depth: number, key: string, parentNs: number): boolean => {
-		const hit = needle.length > 0 && node.name.toLowerCase().includes(needle);
+		const hit = needle.length > 0 && finds(locale, node.name, needle);
 		const hasKids = node.children.length > 0;
 		const open = expanded.has(key) || (needle.length > 0 && hasKids);
 		const at = treeRows.length;
@@ -144,7 +157,7 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 							type="button"
 							onClick={() => toggle(key)}
 							aria-expanded={open}
-							aria-label={`${open ? 'Collapse' : 'Expand'} ${displayName(node.name)}`}
+							aria-label={`${open ? label.collapse : label.expand} ${displayName(node.name)}`}
 							className={cn('size-3.5 flex-none rule bg-size-[10px_10px] bg-center bg-no-repeat hover:[border-style:solid]', open ? 'bg-(image:--minus)' : 'bg-(image:--plus)')}
 						/>
 					) : (
@@ -153,12 +166,12 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 					<HeatSwatch h={heatOf(node, maxSelf)} />
 					<span className={cn(depth === 0 && 'font-medium', hit && 'bg-ink px-1 text-paper')}>{displayName(node.name)}</span>
 				</span>,
-				<Meter key="s" value={share} label={`${share.toFixed(1)}%`} />,
-				`${(parentNs > 0 ? (node.total_ns / parentNs) * 100 : 100).toFixed(1)}%`,
-				<b key="m" className="font-medium text-ink">{(node.total_ns / 1e6 / tickDiv).toFixed(2)}</b>,
-				(node.self_ns / 1e6 / tickDiv).toFixed(2),
-				node.max_ns > 0 ? (node.max_ns / 1e6).toFixed(2) : '–',
-				calls >= 10 ? Math.round(calls).toLocaleString('en-US') : calls.toFixed(1),
+				<Meter key="s" value={share} label={percent(share)} />,
+				percent(parentNs > 0 ? (node.total_ns / parentNs) * 100 : 100),
+				<b key="m" className="font-medium text-ink">{number(node.total_ns / 1e6 / tickDiv, 2)}</b>,
+				number(node.self_ns / 1e6 / tickDiv, 2),
+				node.max_ns > 0 ? number(node.max_ns / 1e6, 2) : '–',
+				callsPerTick(calls),
 			],
 		});
 		return true;
@@ -168,7 +181,7 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 	return (
 		<div className="grid min-w-0 grid-cols-1 gap-5">
 			<div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-				<nav aria-label="Scope" className="flex min-w-0 flex-wrap items-center gap-1 font-mono text-[12px] leading-none">
+				<nav aria-label={label.scope} className="flex min-w-0 flex-wrap items-center gap-1 font-mono text-[12px] leading-none">
 					{crumbs.map((c, i) => {
 						const last = i === crumbs.length - 1;
 						return (
@@ -187,15 +200,15 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 					})}
 				</nav>
 				<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-					<Search value={search} onChange={setSearch} label="Find a frame" placeholder="find a frame" />
+					<Search value={search} onChange={setSearch} label={label.find} placeholder={label.placeholder} />
 					<Seg
-						label="View"
+						label={label.view}
 						value={mode}
 						onChange={setMode}
 						options={[
-							{ value: 'both', label: 'Both' },
-							{ value: 'flame', label: 'Flame' },
-							{ value: 'tree', label: 'Tree' },
+							{ value: 'both', label: label.both },
+							{ value: 'flame', label: label.flame },
+							{ value: 'tree', label: label.tree },
 						]}
 					/>
 				</div>
@@ -204,10 +217,10 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 			{matched && (
 				<p className="-mt-2 font-mono text-[12px] leading-none tabular-nums">
 					{matched.n === 0 ? (
-						'No frame matches.'
+						label.noMatch
 					) : (
 						<>
-							<b className="bg-ink px-1 font-normal text-paper">{matched.n}</b> {matched.n === 1 ? 'frame' : 'frames'} · {matched.msTick.toFixed(2)} ms a tick · {matched.pct.toFixed(1)}% of the tick
+							<b className="bg-ink px-1 font-normal text-paper">{number(matched.n)}</b> {matched.n === 1 ? label.frame : label.frames} · {number(matched.msTick, 2)} {label.msTick} · {tpl(label.ofTick, { pct: percent(matched.pct) })}
 						</>
 					)}
 				</p>
@@ -217,7 +230,7 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 				<figure className="m-0">
 					<div ref={flameRef} className="relative w-full overflow-hidden" style={{ height: (maxDepth + 1) * PITCH - (PITCH - ROW) }}>
 						{rects.map((r, i) => {
-							const hit = needle.length > 0 && r.node.name.toLowerCase().includes(needle);
+							const hit = needle.length > 0 && finds(locale, r.node.name, needle);
 							const h: Heat = needle ? (hit ? 5 : 0) : heatOf(r.node, maxSelf);
 							const px = r.w * (width || 1000);
 							const isScope = r.depth === 0;
@@ -225,7 +238,7 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 								<button
 									key={i}
 									type="button"
-									aria-label={`${displayName(r.node.name)}, ${(r.node.total_ns / 1e6 / tickDiv).toFixed(2)} ms a tick`}
+									aria-label={`${displayName(r.node.name)}, ${number(r.node.total_ns / 1e6 / tickDiv, 2)} ${label.msTick}`}
 									onClick={() => (isScope ? zoomPath.length > 0 && setZoomPath(crumbs[crumbs.length - 2].path) : setZoomPath(r.path))}
 									onPointerMove={(e) => {
 										const b = e.currentTarget.getBoundingClientRect();
@@ -248,7 +261,7 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 									{px >= 44 && (
 										<span className={cn('truncate', h > 0 && h < 5 ? 'mx-1 bg-paper px-1 py-0.5' : 'px-1.5')}>
 											{displayName(r.node.name)}
-											{px >= 150 && <span className="ml-2 tabular-nums">{(r.node.total_ns / 1e6 / tickDiv).toFixed(2)}</span>}
+											{px >= 150 && <span className="ml-2 tabular-nums">{number(r.node.total_ns / 1e6 / tickDiv, 2)}</span>}
 										</span>
 									)}
 								</button>
@@ -256,16 +269,16 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 						})}
 					</div>
 					<figcaption className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-[11px] leading-none">
-						<span className="label">Own time</span>
+						<span className="label">{label.ownTime}</span>
 						<span className="inline-flex items-center gap-1.5">
-							<HeatSwatch h={0} /> none
+							<HeatSwatch h={0} /> {label.none}
 						</span>
 						<span className="inline-flex items-center gap-1">
 							{([1, 2, 3, 4, 5] as const).map((h) => (
 								<HeatSwatch key={h} h={h} />
 							))}
 						</span>
-						<span className="tabular-nums">up to {(maxSelf / 1e6 / tickDiv).toFixed(2)} ms a tick</span>
+						<span className="tabular-nums">{label.upTo} {number(maxSelf / 1e6 / tickDiv, 2)} {label.msTick}</span>
 					</figcaption>
 				</figure>
 			)}
@@ -274,22 +287,22 @@ export function FlamegraphView({ tree, ticks }: { tree: ProfileTreeNode; ticks: 
 				<FloatTip x={hover.x} y={hover.y} yBelow={hover.yb}>
 					<b className="mb-1.5 block font-medium">{displayName(hover.rect.node.name)}</b>
 					<div className="mb-2 flex items-baseline gap-2 rule-b pb-2 whitespace-nowrap">
-						<b className="font-display text-[22px] leading-none font-extrabold tracking-[-0.03em] tabular-nums">{(hover.rect.node.total_ns / 1e6 / tickDiv).toFixed(2)}</b>
-						<span>ms a tick</span>
-						<span className="ml-auto tabular-nums">{((hover.rect.node.total_ns / tickTotal) * 100).toFixed(1)}% of tick</span>
+						<b className="font-display text-[22px] leading-none font-extrabold tracking-[-0.03em] tabular-nums">{number(hover.rect.node.total_ns / 1e6 / tickDiv, 2)}</b>
+						<span>{label.msTick}</span>
+						<span className="ml-auto tabular-nums">{tpl(label.ofTick, { pct: percent((hover.rect.node.total_ns / tickTotal) * 100) })}</span>
 					</div>
 					<div className="grid gap-1">
-						<TipRow k="Own time" v={`${(hover.rect.node.self_ns / 1e6 / tickDiv).toFixed(2)} ms`} />
-						{zoomPath.length > 0 && <TipRow k="Of this scope" v={`${((hover.rect.node.total_ns / scopeTotal) * 100).toFixed(1)}%`} />}
-						<TipRow k="Calls a tick" v={hover.rect.node.calls / tickDiv >= 10 ? Math.round(hover.rect.node.calls / tickDiv).toLocaleString('en-US') : (hover.rect.node.calls / tickDiv).toFixed(1)} />
-						{hover.rect.node.max_ns > 0 && <TipRow k="Slowest" v={`${(hover.rect.node.max_ns / 1e6).toFixed(2)} ms`} />}
+						<TipRow k={label.ownTime} v={`${number(hover.rect.node.self_ns / 1e6 / tickDiv, 2)} ms`} />
+						{zoomPath.length > 0 && <TipRow k={label.ofScope} v={percent((hover.rect.node.total_ns / scopeTotal) * 100)} />}
+						<TipRow k={label.callsTick} v={callsPerTick(hover.rect.node.calls / tickDiv)} />
+						{hover.rect.node.max_ns > 0 && <TipRow k={label.slowest} v={`${number(hover.rect.node.max_ns / 1e6, 2)} ms`} />}
 					</div>
 				</FloatTip>
 			)}
 
 			{mode !== 'flame' && (
 				<DataTable
-					cols={[{ label: 'Scope' }, { label: 'Share of tick', num: true }, { label: 'Of parent', num: true }, { label: 'ms / tick', num: true }, { label: 'Own ms', num: true }, { label: 'Slowest', num: true }, { label: 'Calls / tick', num: true }]}
+					cols={[{ label: label.scope }, { label: label.share, num: true }, { label: label.ofParent, num: true }, { label: label.msColumn, num: true }, { label: label.ownMs, num: true }, { label: label.slowest, num: true }, { label: label.calls, num: true }]}
 					rows={treeRows}
 				/>
 			)}

@@ -64,7 +64,7 @@ pub fn ping(ctx: GlobalCtx, src: Source, target: Player?) -> Text ! Text {
 
 函数不返回任何内容，或返回一个 `Text`，发送者会看到它作为回复。函数以 `Text` 失败时，发送者会看到红色的该文本。函数内部用 `try` 向上传递的宿主调用失败，会显示为“the server refused it”，并附上状态的名称。
 
-每条命令都可以用 `/<plugin>:<name>` 调用；除非原版已有该名称，或插件 ID 排序在前的插件已占用它，否则也可以用 `/<name>` 调用。
+每条命令都可以用 `/<plugin>:<name>` 调用；除非原版或 Calcite 已有该名称，或插件 ID 排序在前的插件已占用它，否则也可以用 `/<name>` 调用。
 
 ## 参数 {#arguments}
 
@@ -89,17 +89,67 @@ pub fn ping(ctx: GlobalCtx, src: Source, target: Player?) -> Text ! Text {
 
 | 辅助函数 | 作用 |
 | --- | --- |
-| `CommandInput.read(data)` | 读取一次命令调用的输入：`command`（注册时所用的名称）、`sender`（一个 `Source`）、按名称索引的 `args`，以及 `suggest`，即补全请求中的参数和部分文本。 |
+| `CommandInput.read(data)` | 读取一次命令调用的输入：`command`（注册时所用的名称）、`path`（其路径中的所有词）、`sender`（一个 `Source`）、按名称索引的 `args`，以及 `suggest`，即补全请求中的参数和部分文本。 |
 | `arg_text(cmd, name)` | 一个 `String` 参数，或插件参数的原始文本。 |
 | `arg_value<T>(cmd, name)` | 按 `T` 读取的参数，如 `i32`、`BlockPos` 或 `Greedy`。 |
 | `arg_player(cmd, name)` | 一个 `Player` 参数。 |
 | `arg_parsed<T>(cmd, name)` | 一个插件参数，由 `T.parse_arg` 读取。 |
 | `need(value, name)` | 该值；必需参数缺失时，失败并给出“missing argument”。 |
 | `reply(ctx, text, failure)` | 向发送者发送 `text`，`failure` 为 true 时显示为红色。 |
-| `suggest(ctx, options)` | 答复补全请求。只发送前 256 个选项。 |
+| `suggest(ctx, options)` | 答复补全请求。只发送前 256 个选项，它们会替换整个参数。要补全 `greedy` 参数中靠后的单词，请把输出设为包含 `options` 和 `from` 的复合标签，`from` 是该单词之前的 UTF-16 单元数。 |
 | `command_spec(path, args, optional_from, permission, scope)` | 构建 `command_register` 接受的规格。每个参数由 `arg_spec` 构建。 |
 
 `arg_` 系列辅助函数对未给出的参数返回 `none`，对无法按该类型读取的参数以 `Text` 失败。
+
+### 规格 {#the-spec}
+
+规格能让命令做到 `@command` 做不到的事，例如由多个词组成的路径，或带范围限制的数字。它是一个 NBT 复合标签：
+
+| 键 | 内容 |
+| --- | --- |
+| `path` | 命令的字面词列表，1 到 8 个。第一个词可以以 `/` 开头，这样会得到 `//set` 之类的命令。 |
+| `args` | 命令的参数列表，最多 16 个。 |
+| `optional_from` | 第一个可以省略的参数的索引；没有可省略的参数时，为参数的数量。 |
+| `permission` | 所需的节点，或空字符串。 |
+| `scope` | `"region"` 表示只有玩家能运行，在其所在区域中运行；`"global"` 表示在全局实例中运行，控制台和 RCON 也能运行；`"live"` 与之相同，但在插件的 [live 实例](live-instance.md#the-calls-it-gets)中运行。 |
+| `replace` | 布尔值，用于拥有 `whole_world` 的插件：即使原版已有 `/<name>` 也占用它，与 Bukkit 插件的命令一样。此时原版命令为 `/minecraft:<name>`，函数仍照旧使用它。Calcite 自己的名称不能占用。 |
+
+命令调用返回 `COMMAND_ANSWER_UNKNOWN` 时，表示对发送者来说没有这个命令，服务器会像对待未知命令那样回答。
+
+每个参数有 `name`、`parser` 和可选的 `props`；带有 `suggest: "ask_server"` 时，补全由插件给出。解析器是原版的：`angle`、`block_pos`、`block_state`、`bool`、`column_pos`、`component`、`dimension`、`double`、`entity`、`float`、`game_profile`、`gamemode`、`greedy_string`、`hex_color`、`integer`、`item_stack`、`long`、`message`、`nbt_compound_tag`、`nbt_tag`、`objective`、`quoted_string`、`resource`、`resource_location`、`rotation`、`swizzle`、`team`、`uuid`、`vec2`、`vec3` 和 `word`。
+
+`props` 取决于解析器：
+
+- `integer`、`long`、`float` 和 `double` 接受 `min` 和 `max`，类型与解析器相同。两者都必须是有限值，且 `min` 不能大于 `max`。客户端会在发送之前拒绝超出范围的数字。
+- `entity` 接受字节 `single`（只能匹配一个）和 `players`（仅限玩家）。
+- `resource` 接受 `registry`，即 ID 必须所在的注册表。
+
+下面的组件注册 `/kit give <player> <count>`，数量为 1 到 64：
+
+```calx
+import calcite.{AbiError, GlobalCtx}
+import calcite.kit.{Part, arg_spec, command_spec}
+import std.nbt.{Tag}
+
+pub struct KitCommand {}
+
+impl Part for KitCommand {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        var who = LinkedMap<String, Tag>()
+        who.insert(String("single"), Tag.Byte(1))
+        who.insert(String("players"), Tag.Byte(1))
+        var limits = LinkedMap<String, Tag>()
+        limits.insert(String("min"), Tag.Int(1))
+        limits.insert(String("max"), Tag.Int(64))
+        let args: List<Tag> = [arg_spec("player", String("entity"), who, false), arg_spec("count", String("integer"), limits, false)]
+        _ = try ctx.command_register(command_spec(["kit", "give"], args, 2, String("kits.give"), "region"))
+    }
+}
+```
+
+之后由它的 `part_call` 处理调用，与 Homes 示例相同。`CommandInput.read` 在 `path` 中给出路径的所有词，因此可以区分第一个词相同的命令。`command` 只是第一个词。旧版服务器只发送这个词，此时 `path` 也只有一个词。遇到这种情况，请将调用的 `target` 与 `command_register` 返回的句柄进行比较。
+
+用路径 `["/set"]` 或 `@command("/set")` 注册的命令，在聊天栏中是 `//set`，带上插件 ID 则是 `/<plugin>:/set`。控制台和 RCON 会去掉行首的一个 `/`，所以在那里也输入 `//set`。函数文件中的行不能以 `/` 开头，请写成 `<plugin>:/set`。`command_run_console` 会原样使用传入的行，所以在那里写 `/set`。旧版服务器会以 `bad_layout` 拒绝这样的名称。
 
 ## 权限节点 {#permission-nodes}
 
@@ -113,7 +163,7 @@ pub fn ping(ctx: GlobalCtx, src: Source, target: Player?) -> Text ! Text {
 | `default: Access.Op, level: n` | `op_level_1` 到 `op_level_4` | 等级 `n` 及以上的管理员。未给出 `level` 时为 1。 |
 | `default: Access.Nobody` | `nobody` | 任何人都没有，直到权限提供者授予。 |
 
-声明了权限提供者的插件可以为任何玩家授予或拒绝任何节点。提供者无意见时，使用默认值。见[提供者](providers.md)。没有任何插件注册的节点只有等级 4 的管理员拥有。
+声明了权限提供者的插件可以为任何玩家授予或拒绝任何节点。设为 `require-trusted-plugins=true` 时，权限提供者对 Minecraft 命令的授予只有在插件同时拥有 `session_op` 时才有效，拒绝则始终有效。提供者无意见时，使用默认值。见[提供者](providers.md)。没有任何插件注册的节点只有等级 4 的管理员拥有。要授予 Minecraft 命令的提供者应在其 `plugin.toml` 中申请 `session_op`。
 
 带有 `requires` 的命令不会出现在发送给缺少该节点的玩家的命令树中，这些玩家也无法运行它。当玩家可用的内容发生变化时（注册了节点、插件加载或卸载、权限提供者通过 `permission_invalidate` 通知，或玩家的管理员等级变化），服务器会向其发送新的命令树。控制台和 RCON 可以运行所有全局命令，不论其节点，但不能运行任何区域命令。
 
@@ -123,12 +173,13 @@ pub fn ping(ctx: GlobalCtx, src: Source, target: Player?) -> Text ! Text {
 
 | 调用 | 作用 | 失败情况 |
 | --- | --- | --- |
-| `command_register(spec)` | 根据 NBT 规格注册一条命令：其字面路径、参数及其解析器、第一个可选参数、权限节点和作用域。返回命令的句柄。`@command` 会调用它。仅限全局实例的加载阶段。需要 `commands`。 | 规格无法读取时返回 `bad_layout`，原因写入服务器日志：路径超过 8 个词、某个词不是 1 到 64 个小写字母、数字、`_`、`-` 或 `.`、参数超过 16 个、两个参数同名，或插件命令不能使用的解析器。插件已注册过该路径，或同一位置上有同名的字面量和参数时返回 `conflict`。插件 ID 含有 `.`（不能用作命令前缀）时返回 `bad_argument`。加载之后调用返回 `wrong_phase`。 |
+| `command_register(spec)` | 根据 NBT 规格注册一条命令：其字面路径、参数及其解析器、第一个可选参数、权限节点和作用域。返回命令的句柄。`@command` 会调用它。仅限全局实例的加载阶段。需要 `commands`。 | 规格无法读取时返回 `bad_layout`，原因写入服务器日志：路径超过 8 个词、某个词不是 1 到 64 个小写字母、数字、`_`、`-` 或 `.`（第一个词前面可以有一个 `/`）、参数超过 16 个、两个参数同名、`message` 参数的名称超过 16 个字符、限制与解析器不符，或使用了插件命令不能使用的解析器。插件已注册过该路径，或同一位置上有同名的字面量和参数时返回 `conflict`。插件 ID 含有 `.`（不能用作命令前缀）时返回 `bad_argument`。加载之后调用返回 `wrong_phase`。 |
 | `command_reply(text, failure)` | 回复当前命令的运行者，`failure` 为 true 时显示为红色。`text` 是 NBT 文本组件。回复在调用返回时按顺序发送，调用失败时丢弃。区域或全局实例。 | `text` 不是文本组件或超过 1 MiB 时返回 `bad_argument`。调用排队的更改超过 8 MiB 后返回 `budget_exceeded`。 |
-| `command_run_console(line)` | 将不带 `/` 的命令加入队列，在同步屏障处以控制台身份执行。失败的回调所排入的命令会被丢弃。全局实例。需要只能由管理员授予的 `console` 能力。 | 空行或包含换行符时返回 `bad_argument`；调用耗尽效果预算时返回 `budget_exceeded`。 |
+| `command_run_console(line)` | 将不带 `/` 的命令加入队列，在同步屏障处以控制台身份执行。失败的回调所排入的命令会被丢弃。全局实例。需要 `console`，它可以运行任何现有的命令，因此设为 `require-trusted-plugins=true` 时，管理员必须[授予它](capabilities-and-budgets.md#capabilities)或信任该插件。 | 空行或包含换行符时返回 `bad_argument`；调用耗尽效果预算时返回 `budget_exceeded`。 |
 | `permission_register(node, granted_to)` | 注册一个节点及其 `PermissionDefault`。再次注册会更改其默认值。`@permission` 会调用它。仅限全局实例的加载阶段。 | 节点无效或默认值大于 5 时返回 `bad_argument`。节点已由其他插件注册时返回 `conflict`。加载之后调用返回 `wrong_phase`。 |
+| `permission_register_namespace(prefix, granted_to)` | 为 `prefix` 下的每个节点设置默认值，包括之后才首次使用的节点，例如 `homes.warp` 下的 `homes.warp.spawn`。不包括前缀本身。在插件卸载之前一直有效。仅限全局实例的加载阶段。 | 前缀不是插件的 ID 且不在其下、超过 126 字节，或默认值大于 5 时返回 `bad_argument`。加载之后调用返回 `wrong_phase`。 |
 | `permission_check(player, node)` | 玩家是否拥有该节点：1 表示是，0 表示否。如果有插件声明了权限提供者，则询问该提供者，否则按默认值和玩家的管理员等级判断。区域、全局实例和 net。 | 句柄不是玩家的句柄时返回 `bad_handle`。服务器不认识该玩家时返回 `stale_handle`。在权限提供者自己的检查中调用时返回 `denied`。 |
 
-加载时调用 `permission_register_namespace("homes.warp", granted_to)`，可为之后创建的传送点权限节点（如 `homes.warp.spawn`）设置默认值。前缀可以是你的插件 ID，或其下由点分隔的节点，不会授予前缀本身。权限提供者的明确答复优先，其次是精确注册的节点，最后是匹配的最长命名空间。
+同时适用多个时，权限提供者的答复优先，其次是节点自己的注册，最后是最长的前缀。
 
 参考文档（英文）：[command](../../../../../docs/plugins/api/command.md)、[permission](../../../../../docs/plugins/api/permission.md)。

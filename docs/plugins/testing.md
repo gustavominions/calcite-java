@@ -7,9 +7,13 @@ description: Check a plugin's notices and logs, then test its behavior in both r
 
 Start with [Your first native Calx plugin](first-plugin.md). Use its temporary directory and `src/try_hello.calx` runner, not a live server's `plugins` directory.
 
+A world generator can also be [drawn and checked](../guide/maps.md#check-a-generator) without a test program.
+
 ## Check notices and logs
 
 Call `PluginHost.start` with the test plugin's settings. Take notices immediately after startup and after each call you test. Fail on `Notice.Refused` or `Notice.Faulted`. Assert that `Notice.Loaded` names the expected plugin and version, and that `Notice.Log` has the expected plugin ID and message. For `hello`, expect `0.1.0` and `Hello from Calx!`. Compare those fields, not the console's formatted line or a timestamp. Shut the host down at the end.
+
+A [live instance](live-instance.md#testing) needs a server with worlds, so test that through commands on a test server.
 
 ## Record and replay
 
@@ -18,7 +22,6 @@ For a replay test, start the host with `PluginHost.before_packs_with_inputs` and
 ## Run the same test in both runtimes
 
 From the Calcite checkout root, run the clock replay test. The runner builds the native and WASM fixtures separately and uses a child process per runtime, so Windows can release the native library before cleanup.
-
 
 Fetch the pinned vanilla server jar first.
 

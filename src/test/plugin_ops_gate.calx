@@ -8,6 +8,7 @@ import plugin.directory_sign.{Context, DocType, TrustedKey, sign}
 import plugin.loader.{PluginHost, Settings}
 import plugin.stats.{SLOT_TASK}
 import plugin.wasm.{WasmConfig}
+import protocol.ids.{PROTOCOL_VERSION}
 import server.build_info.{current_target}
 import server.commands.{UpdateAsk, UpgradeAsk}
 import server.dashboard.{Shown, bar_in}
@@ -38,10 +39,6 @@ import storage.players.{PlayerFiles}
 import storage.rescue.{JournalSetup, Recovery, journal_files, read_journal, recover_in}
 import test.disconnect_journal_save.{stop_server}
 import test.support.hostile.{Rig, load_vanilla_data, open_server_on}
-
-fn locales() -> List<Locale> {
-    return [Locale.En, Locale.Zh, Locale.Ja, Locale.Es, Locale.Pt]
-}
 
 fn says(got: String, fragment: String, what: String) {
     assert(not fragment.is_empty() and got.contains(fragment.copy()), "{what}: missing {fragment} in {got}")
@@ -112,11 +109,17 @@ fn status(rig: mut Rig) {
     running_plugins(mut rig, "1.0.0")
     let (count, ns) = rig.server.plugins_shown()
     assert(count == 2 and ns > 0, "dashboard got {count} plugins, {ns} ns/tick")
-    let ms = format_fixed(f64.nearest(ns) / 1000000.0, 2)
-    for loc in locales() {
+    let raw_ms = format_fixed(f64.nearest(ns) / 1000000.0, 2)
+    for loc in Locale.all() {
         rig.server.set_locale(loc, false)
+        let (ms, span) = match loc {
+            Locale.En => (raw_ms.copy(), "10s"),
+            Locale.Zh => (raw_ms.copy(), "10 秒"),
+            Locale.Ja => (raw_ms.copy(), "10秒"),
+            Locale.Es | Locale.Pt | Locale.Nb | Locale.Sv => (raw_ms.replace(".", ","), "10 s"),
+        }
         let tps = rcon(mut rig.server, "/tps")
-        let lead = prof_plugins_share(loc, String("10s"), ms.copy(), String("SHARE")).split("SHARE")[0].copy()
+        let lead = prof_plugins_share(loc, String(span), ms.copy(), String("SHARE")).split("SHARE")[0].copy()
         says(tps, "{prof_plugins_title(loc)}{lead}", "/tps {loc.code()}")
         let mspt = rcon(mut rig.server, "/mspt")
         let (share, top) = prof_mspt_plugin_labels(loc)
@@ -139,7 +142,10 @@ fn status(rig: mut Rig) {
 }
 
 fn quarantine(server: mut Network) {
-    for loc in locales() {
+    for (i, loc) in Locale.all().enumerate() {
+        if i != 0 {
+            server.load_quarantine(some(String("startup-crash.txt")))
+        }
         let holds = Quarantine.load(String(QUARANTINE_FILE))!
         assert(holds.held.len() == 1, "startup crash did not leave one hold")
         let held = holds.held[0].copy()
@@ -153,9 +159,6 @@ fn quarantine(server: mut Network) {
         says(released, cmd_quarantine_released(loc, desc), "quarantine release {loc.code()}")
         assert(rcon(mut server, "/quarantine list") == cmd_quarantine_empty(loc), "quarantine still holds notes in {loc.code()}")
         assert(Quarantine.load(String(QUARANTINE_FILE))!.held.is_empty(), "hold was not released on disk")
-        if loc != Locale.Pt {
-            server.load_quarantine(some(String("startup-crash.txt")))
-        }
     }
 }
 
@@ -188,7 +191,7 @@ fn try_update(dir: String, loc: Locale, msg: own UpdateMsg, upgrade: bool, bad_d
     var setup = UpdaterSetup {
         manifest_url: "{base}api/releases.json", release_base: "{base}releases/download",
         exe_path: "{dir}/server.bin", world_dir: "{dir}/world", backups_dir: "{dir}/backups-{loc.code()}",
-        auto_update: "off", auto_upgrade: false, initial_delay_ms: 600000, check_interval_ms: 600000,
+        auto_update: "off", initial_delay_ms: 600000, check_interval_ms: 600000,
         current_version: "26.4", current_commit: "0000000old", current_tag: "nightly-2026-12-10",
         target: if not releases.files.is_empty() { current_target() ?? String("linux-x64") } else if upgrade { String("linux-x64") } else { String() }, locale: loc, plugins_dir: "{dir}/plugins",
         plugin_state_dir: "{dir}/plugin-directory",
@@ -240,10 +243,16 @@ fn try_update(dir: String, loc: Locale, msg: own UpdateMsg, upgrade: bool, bad_d
                     if not until.is_empty() and text.starts_with(until.copy()) { done = true }
                     result.lines.push(text)
                 },
-                UpdateEvent.ReadyColdPluginUpdate { tag, commit: _, with_binary } => result.restart = "plugins {tag} {with_binary}",
+                UpdateEvent.ReadyColdPluginUpdate { tag, commit: _, with_binary, client: _ } => result.restart = "plugins {tag} {with_binary}",
                 UpdateEvent.ReadyColdUpgrade { target_version, tag, reason: _ } => result.restart = "upgrade {target_version} {tag}",
-                UpdateEvent.ReadyHotRestart { tag, commit: _, auto: _ } => result.restart = "hot {tag}",
+                UpdateEvent.ReadyHotRestart { tag, commit: _, auto: _, client: _ } => result.restart = "hot {tag}",
                 UpdateEvent.PluginLog(_, _, _) => panic("unexpected player plugin command log"),
+                UpdateEvent.PluginLines { lines, client, logged } => {
+                    assert(client == 0 and logged, "a player was told of an update no one in play asked for")
+                    for l in lines { result.lines.push(l.plain.copy()) }
+                },
+                UpdateEvent.PluginsUpdated { ids, client: _ } => result.restart = "updated {ids.join(",")}",
+                UpdateEvent.PluginNames(_) => {},
             }
         }
         if not result.restart.is_empty() {
@@ -276,7 +285,7 @@ fn updates(server: mut Network, dir: String) {
     let exe = "{dir}/server.bin"
     write_text(exe.copy(), "unchanged")!
     server.set_restart_into_from_rcon(true)
-    for loc in locales() {
+    for loc in Locale.all() {
         server.set_locale(loc, false)
         let bad_directory = updater_plugins_stopped(loc, String("gate"), plugin_directory_untrusted(loc, String("DETAIL"))).split("DETAIL")[0].copy()
         let bad = try_update(dir.copy(), loc, asked_update(mut server, loc), false, true, bad_directory, Releases {})
@@ -335,8 +344,8 @@ fn signed(doc: Document, seed: u8, signer: str, kind: DocType) -> Document {
 fn published_carry(bytes: List<u8>, version: str, order: i64) -> Release {
     let sha = hex(sha256(bytes))
     let size = i64.wrap(bytes.len())
-    let entry = #"{"schema_version":1,"free":true,"approval":{"decision":"manually_approved","id":"carry","version":"VERSION","sha256":"SHA","size":SIZE},"name":"Carry","submission":"manual","api_version":"1.0","targets":{"plugin.wasm":"WASM Sandboxed"},"capabilities":["events","commands","persistence","messaging","providers"],"compatibility":[{"mc_version":"26.4","protocol":778,"server":{"calcite_version":"0.1.0","dependencies":{}},"players":"no_client_install"}]}"#
-    let doc = parse(String(entry).replace("VERSION", version).replace("SHA", sha.copy()).replace("SIZE", "{size}"))!
+    let entry = #"{"schema_version":1,"free":true,"approval":{"decision":"manually_approved","id":"carry","version":"VERSION","sha256":"SHA","size":SIZE},"name":"Carry","submission":"manual","api_version":"1.0","targets":{"plugin.wasm":"WASM Sandboxed"},"capabilities":["events","commands","persistence","messaging","providers"],"compatibility":[{"mc_version":"26.4","protocol":PROTOCOL,"server":{"calcite_version":"0.1.0","dependencies":{}},"players":"no_client_install"}]}"#
+    let doc = parse(String(entry).replace("VERSION", version).replace("SHA", sha.copy()).replace("SIZE", "{size}").replace("PROTOCOL", "{PROTOCOL_VERSION}"))!
     return Release { order: order, id: "carry", version: String(version), sha256: sha, size: size, entry: signed(doc, 2, "online", DocType.Entry) }
 }
 
@@ -362,7 +371,7 @@ fn install_carry(server: mut Network, dir: String) {
     let bare = try_update(dir.copy(), loc, asked_update(mut server, loc, false), false, false, latest, releases)
     assert(bare.fetched == [String("/api/releases.json")] and read(installed.copy())! == old, "bare /update touched the plugin release")
     let updated = try_update(dir.copy(), loc, asked_update(mut server, loc), false, false, String(), releases)
-    assert(updated.restart == "plugins {CURRENT_TAG} false", "update did not request plugin-only cold activation: {updated.restart}")
+    assert(updated.restart == "updated carry", "a plugin-only update asked for a restart: {updated.restart}")
     assert(updated.fetched == [String("/keys.json"), String("/index.json"), blob, String("/api/releases.json")], "unexpected update downloads: {updated.fetched}")
     assert(read(installed)! == next, "/update --plugins did not stage the exact approved bundle")
     assert(read("{dir}/server.bin")! == "unchanged".to_bytes(), "plugin-only update replaced the binary")
@@ -438,7 +447,7 @@ fn rescue(rig: mut Rig, dir: String) -> List<u8> {
                 }
             }
             if native.0.is_empty() or wasm.is_empty() { continue }
-            for loc in locales() {
+            for loc in Locale.all() {
                 let fresh = "{dir}/recovered-{loc.code()}"
                 let replay = "{fresh}/rescue"
                 make_dir_all("{fresh}/world")!
@@ -446,13 +455,13 @@ fn rescue(rig: mut Rig, dir: String) -> List<u8> {
                 write("{fresh}/world/level.dat", baseline.copy())!
                 write("{replay}/journal-1.bin", bytes.copy())!
                 var logs = List<Entry>()
-                let Recovery.Done(applied) = recover_in(replay, "{fresh}/world", String("world"), String("2026-12-12_12-00-00"), none, loc, mut logs) else panic("rescue {loc.code()} did not replay: {logs}")
+                let Recovery.Done(applied) = recover_in(replay, "{fresh}/world", String("world"), String("2026-12-12_12-00-00"), none, loc, mut logs, none) else panic("rescue {loc.code()} did not replay: {logs}")
                 assert(applied.plugins >= 2 and read("{fresh}/{native.0}")! == native.1, "rescue {loc.code()} did not restore native plugin bytes")
                 assert(read("{fresh}/{CARRY_SAVE}")! == wasm, "rescue {loc.code()} did not restore WASM plugin bytes")
                 let expected = log_rescue_recovered(loc, none, applied.players, applied.levels, applied.saved, applied.progress, applied.chunks, applied.entities, applied.plugins, applied.tick, parsed.torn > 0, String("KEPT")).split("KEPT")[0].copy()
                 assert(logs.any(|line| line.message.starts_with(expected.copy())), "missing recovery message for {loc.code()}: {logs}")
             }
-            println("rescue journal replayed native and WASM plugin data in all five locales")
+            println("rescue journal replayed native and WASM plugin data in all locales")
             return wasm
         }
     }

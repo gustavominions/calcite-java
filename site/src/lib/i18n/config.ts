@@ -1,6 +1,6 @@
 // Supported locales and URL/Accept-Language helpers. Shared between proxy, server and client.
 
-export const LOCALES = ['en', 'zh', 'ja', 'es', 'pt'] as const;
+export const LOCALES = ['en', 'zh', 'ja', 'es', 'pt', 'nb', 'sv'] as const;
 export type Locale = (typeof LOCALES)[number];
 
 export const DEFAULT_LOCALE: Locale = 'en';
@@ -12,6 +12,8 @@ export const HTML_LANG: Record<Locale, string> = {
 	ja: 'ja',
 	es: 'es',
 	pt: 'pt-BR',
+	nb: 'nb-NO',
+	sv: 'sv-SE',
 };
 
 export const INTL_LOCALE: Record<Locale, string> = {
@@ -20,6 +22,8 @@ export const INTL_LOCALE: Record<Locale, string> = {
 	ja: 'ja-JP',
 	es: 'es-ES',
 	pt: 'pt-BR',
+	nb: 'nb-NO',
+	sv: 'sv-SE',
 };
 
 export const OG_LOCALE: Record<Locale, string> = {
@@ -28,6 +32,8 @@ export const OG_LOCALE: Record<Locale, string> = {
 	ja: 'ja_JP',
 	es: 'es_ES',
 	pt: 'pt_BR',
+	nb: 'nb_NO',
+	sv: 'sv_SE',
 };
 
 export const HREFLANG: Record<Locale, string> = {
@@ -36,6 +42,8 @@ export const HREFLANG: Record<Locale, string> = {
 	ja: 'ja',
 	es: 'es',
 	pt: 'pt-BR',
+	nb: 'nb-NO',
+	sv: 'sv-SE',
 };
 
 export const DOCS_DIR: Record<Exclude<Locale, 'en'>, string> = {
@@ -43,6 +51,8 @@ export const DOCS_DIR: Record<Exclude<Locale, 'en'>, string> = {
 	ja: 'ja',
 	es: 'es',
 	pt: 'pt-BR',
+	nb: 'nb',
+	sv: 'sv',
 };
 
 export const LOCALE_LABELS: Record<Locale, { native: string; short: string }> = {
@@ -51,10 +61,18 @@ export const LOCALE_LABELS: Record<Locale, { native: string; short: string }> = 
 	ja: { native: '日本語', short: '日本語' },
 	es: { native: 'Español', short: 'ES' },
 	pt: { native: 'Português', short: 'PT' },
+	nb: { native: 'Norsk', short: 'NO' },
+	sv: { native: 'Svenska', short: 'SV' },
 };
 
 export function isLocale(value: string | undefined | null): value is Locale {
-	return value === 'en' || value === 'zh' || value === 'ja' || value === 'es' || value === 'pt';
+	return value === 'en' || value === 'zh' || value === 'ja' || value === 'es' || value === 'pt' || value === 'nb' || value === 'sv';
+}
+
+
+// The card fonts cover Latin scripts. CJK cards use English while their metadata stays localized.
+export function openGraphLocale(locale: string): Locale {
+	return isLocale(locale) && locale !== 'zh' && locale !== 'ja' ? locale : DEFAULT_LOCALE;
 }
 
 /** Prefix a site path for `locale`. English stays unprefixed as the canonical URL. */
@@ -93,13 +111,14 @@ export function pickLocale(acceptLanguage: string | null | undefined): Locale {
 		.filter((x) => x.tag && x.q > 0)
 		.sort((a, b) => b.q - a.q || a.idx - b.idx);
 
-	for (const { tag } of parsed) {
-		const base = tag.split('-')[0];
-		if (base === 'zh') return 'zh';
-		if (base === 'ja') return 'ja';
-		if (base === 'es') return 'es';
-		if (base === 'pt') return 'pt';
-		if (base === 'en') return 'en';
+	return preferredLocale(parsed.map(({ tag }) => tag)) ?? DEFAULT_LOCALE;
+}
+
+/** Unlike routing, the picker must not suggest English for an unsupported browser language. */
+export function preferredLocale(tags: readonly string[]): Locale | undefined {
+	for (const tag of tags) {
+		const base = tag.toLowerCase().split(/[-_]/)[0];
+		if (base === 'no' || base === 'nn') return 'nb';
+		if (isLocale(base)) return base;
 	}
-	return DEFAULT_LOCALE;
 }

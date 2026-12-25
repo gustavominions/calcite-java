@@ -1,0 +1,461 @@
+---
+title: Verdener og blokker
+description: Finn og opprett verdener, endre grensene og reglene deres, les og endre blokker og hele chunkseksjoner, og bruk lyder og partikler.
+---
+
+# Verdener og blokker
+
+En plugin viser til en verden med et `World`-handle, ett per innlastet dimensjon. Blokkkall tar en verden og en `BlockPos` i regionen som gjør kallet. Blokker angis med ID-en blokktilstanden har under kjøring, som i [Verdensgenerering](worldgen.md). For maskiner der endringene avhenger av hverandre innenfor en tick, kan en native plugin ha en [live-instans](live-instance.md), som endrer blokker i alle verdener med en gang.
+
+```calx
+import calcite.{AbiError, RegionCtx}
+import calcite.attrs.{on, plugin}
+import calcite.kit.{Event, Text, tell}
+
+@plugin(id: "where", name: "Where", version: "0.1.0")
+pub struct Where {
+    join: Join
+}
+
+// Players who log in inside the Nether are told so.
+@on("player_join")
+pub fn join(ctx: RegionCtx, e: Event) ! AbiError {
+    let player = e.player("player") else return
+    let here = try ctx.player_location(player)
+    let nether = try ctx.world_by_name(String("minecraft:the_nether"))
+    if here.world == nether.raw {
+        let name = try ctx.world_name(nether)
+        try tell(ctx, player, Text.plain("You are in {name}"))
+    }
+}
+```
+
+I regionkall kan hosten slå opp verdener og lese blokker og høydekart. Den kan også endre blokker, unntatt i kall fra leverandører av [mob-KI](providers.md#mob-ai), [kamp](providers.md#combat) eller [blokkregler](providers.md#block-rules). Ved [tillatelseskontroll](providers.md#permission-checks) kan den ikke gjøre noe av dette. Kallene returnerer da `wrong_phase`.
+
+## Verdener {#worlds}
+
+| Kall | Returverdi | Mulige feil |
+| --- | --- | --- |
+| `world_by_name(name)` | Den innlastede verdenen for en dimensjons-ID, for eksempel `minecraft:the_nether`. | `not_found`. `wrong_phase` når hosten mangler en verdensliste. |
+| `world_name(world)` | Dimensjons-ID-en til verdenen. Fungerer også ved verdensgenerering. | `stale_handle` hvis verdenen ikke er lastet inn. |
+| `world_top_y(world, x, z, heightmap)` | Y-koordinaten over den høyeste blokken i en kolonne ifølge et av høydekartene i vanilla, som `HEIGHTMAP_WORLD_SURFACE`. Bruker de samme blokkene som `block_get` leser. | `bad_argument` for `HEIGHTMAP_WORLD_SURFACE_WG` og `HEIGHTMAP_OCEAN_FLOOR_WG`, som bare finnes mens chunken genereres. `out_of_region` for en annen verden eller en kolonne utenfor regionen som gjør kallet. `not_found` hvis chunken med kolonnen ikke er helt innlastet. `stale_handle` hvis verdenen ikke er lastet inn. `wrong_phase` i kall fra en tillatelsesleverandør. |
+
+## Opprette verdener {#creating-worlds}
+
+En plugin kan opprette verdener mens serveren kjører, klone dem fra en mal og lagre, tilbakestille eller slette dem. Kallene kjører i den globale instansen og krever rettigheten `dynamic_worlds`. Den gis når manifestet ber om den, med mindre operatøren har nektet den. Med `require-trusted-plugins=true` må pluginen ha en `grant` eller stå i `trusted-plugins` ([rettigheter](capabilities-and-budgets.md#capabilities)).
+
+Hvert kall setter bare arbeidet i kø, og selve arbeidet skjer utenfor ticken. Behold `World`-handlet og spør igjen i en senere tick.
+
+| Kall | Virkning | Mulige feil |
+| --- | --- | --- |
+| `world_create(name, settings)` | Oppretter en verden i pluginens navnerom, eller åpner den som allerede er lagret under det navnet. Returnerer et handle til en verden som først er under klargjøring. | `denied` for navnerommet til en annen plugin. `bad_argument` for et navn på over 255 byte eller et navn som ikke kan brukes på en mappe, og for innstillinger der en nøkkel mangler eller har feil type. `conflict` for en verden som er lastet inn eller på vei inn. `unsupported` for en `source` når `storage` er noe annet enn `anvil`. `wrong_phase` under innlasting, i et tjenestekall eller i en hendelsesbehandler som kjører under et [live-kall](live-instance.md). |
+| `world_open_state(world)` | `WORLD_OPEN_STATE_PENDING`, `WORLD_OPEN_STATE_READY` eller `WORLD_OPEN_STATE_FAILED`, slik det var ved forrige tick-grense. Hvis verdenen ikke kunne åpnes, står årsaken i serverloggen. Du kan ikke finne en verden etter navn før den er klar. | `stale_handle` for et handle som ikke kommer fra disse kallene, eller for en verden som er borte. |
+| `world_unload(world, save)` | Lagrer og laster ut en verden pluginen har opprettet. `save` må være true. Kallet gir `pending` til det er ferdig, så gjenta det i senere tick. | `conflict` mens en spiller er i verdenen, eller mens den fortsatt laster inn eller lagrer chunker. Ingen flyttes, så teleporter spillerne ut og kall på nytt. `bad_argument` når `save` er false. `denied` for verdenen til en annen plugin. `io_error` når verdenen ikke kunne lagres. |
+| `world_snapshot(world)` | Lagrer og laster ut verdenen og tar så en kopi som erstatter den forrige. | Som `world_unload`, og se nedenfor. |
+| `world_rollback(world)` | Laster ut verdenen og legger tilbake øyeblikksbildet. | Det samme. |
+| `world_delete(world)` | Laster ut verdenen og sletter både den og øyeblikksbildet. Malen beholdes. | Det samme. |
+
+`settings` er en NBT-sammensetning:
+
+| Nøkkel | Inneholder |
+| --- | --- |
+| `dimension_type` | ID-en til en dimensjonstype, for eksempel `minecraft:overworld`. |
+| `generator` | En ID for støyinnstillinger, for eksempel `minecraft:overworld`. |
+| `seed` | En Long. |
+| `like` | Fra API 1.11, i stedet for de tre over. Navnet på en lastet verden. Den nye genereres som den, uten at pluginen får vite seedet. |
+| `storage` | Valgfri. `anvil`, som er standard, eller navnet på en [lagring en plugin har registrert](../../../../../docs/plugins/STORAGE.md). |
+| `source` | Valgfri, bare med `anvil`. Navnet på en mal som kopieres når verdenen ikke finnes ennå. |
+
+En verden som allerede er lagret, kan bare åpnes med samme `dimension_type`, `generator`, `seed` og `storage` som den ble laget med. Spillere og terreng i en opprettet verden virker som i alle andre verdener. Etter en omstart er verdenen borte fra listen til pluginen oppretter den igjen. Da er de lagrede chunkene fortsatt der.
+
+`/duel` åpner en kopi av malen `duel`. Når kopien er klar, gir pluginen den en liten grense:
+
+```calx
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_INFO, LOG_LEVEL_WARN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_READY, World}
+import calcite.attrs.{Access, Owner, command, every, permission, plugin, session}
+import calcite.kit.{Text, to_bytes}
+import std.nbt.{Tag}
+
+@plugin(id: "arenas", name: "Arenas", version: "0.1.0")
+pub struct Arenas {
+    open_arena: OpenArena
+    opening: Opening
+    duel: Duel
+    watch: Watch
+}
+
+@permission("arenas.open", default: Access.Op, level: 2)
+pub struct OpenArena {}
+
+// The world on its way, or 0.
+@session(per: Owner.Global)
+pub struct Opening {
+    pub world: u64 = 0
+}
+
+@command("duel", requires: "arenas.open")
+pub fn duel(ctx: GlobalCtx) -> Text ! Text {
+    var settings = LinkedMap<String, Tag>()
+    settings.insert(String("dimension_type"), Tag.String(String("minecraft:overworld")))
+    settings.insert(String("generator"), Tag.String(String("minecraft:overworld")))
+    settings.insert(String("seed"), Tag.Long(0))
+    settings.insert(String("source"), Tag.String(String("duel")))
+    let world = try ctx.world_create(String("arenas:duel"), to_bytes(Tag.Compound(settings)))
+    try (Opening { world: world.raw }).put(ctx)
+    return Text.plain("Opening the arena.")
+}
+
+@every(ticks: 10)
+pub fn watch(ctx: GlobalCtx) ! AbiError {
+    let opening = try Opening.of(ctx)
+    if opening.world == 0 { return }
+    let world = World { raw: opening.world }
+    let state = try ctx.world_open_state(world)
+    if state == WORLD_OPEN_STATE_READY {
+        try ctx.world_set_border_size(world, 60.0, 0)
+        try ctx.log(LOG_LEVEL_INFO, String("The arena is ready."))
+        try Opening.clear(ctx)
+    } else if state == WORLD_OPEN_STATE_FAILED {
+        try ctx.log(LOG_LEVEL_WARN, String("The arena didn't open."))
+        try Opening.clear(ctx)
+    }
+}
+```
+
+Pluginen ber om `commands`, `dynamic_worlds`, `persistence` og `world_write`.
+
+### Maler {#templates}
+
+Hvis du vil klone en mal, setter du `world-templates` i `calcite.properties` til en mappe med absolutt sti eller en sti relativ til serveruniverset. Legg en frakoblet Anvil-verden i en navngitt undermappe og send navnet som den valgfrie NBT-strengen `source` til `world_create`. Navn kan inneholde små ASCII-bokstaver, sifre, `_` og `-`. Calcite klargjør `region`, `entities`, `poi` og `data` utenfor ticken og gjør deretter verdenen tilgjengelig ved en tick-barriere. Hvis målet finnes fra før, åpnes det igjen uten å bli overskrevet. Malens `level.dat` og spillerfiler kopieres ikke. Innstillingene ved opprettelse avgjør fortsatt dimensjon og generator.
+
+### Øyeblikksbilder, rollback og sletting {#snapshots-rollback-and-deletion}
+
+`world_snapshot`, `world_rollback` og `world_delete` gir `unsupported` for en verden i lagringen til en plugin. Serveren må ha laget verdenen selv, fra bunnen av eller fra en mal. En mappe som fantes fra før, gir `conflict`. Det gjør også en verden som er opptatt eller har spillere i seg, og en verden der en annen av disse operasjonene eller en utlasting venter.
+
+Hvert kall gir `pending` til det er ferdig, så gjenta det samme kallet i senere tick. Etterpå er handlet ugyldig. Åpne verdenen igjen etter navn med `world_create` for å få et nytt.
+
+Ved `io_error` går ingenting tapt. En verden som ikke kunne lagres, er fortsatt åpen. En verden der filene ikke kunne endres, er som før, men lukket, så åpne den etter navn for å bruke den videre. Årsaken står i serverloggen. Så lenge serveren ikke får skrevet noe den har lagret før, for eksempel når disken er full, gir disse kallene `io_error`, til den får det til. Det gjør de også så lenge en [lagringsplugin](../../../../../docs/plugins/STORAGE.md) avviser en lagring, til den godtar den.
+
+Kallene er trygge med `rescue-journal=true`, som er standard. Før en verden slettes eller rulles tilbake, fjernes alt journalen har om den. Dermed kan ikke et senere krasj hente verdenen tilbake eller legge nyere chunker inn i den. Hvis serveren krasjer før filene til verdenen er endret, er verdenen slik den var da den ble lukket. Hvis serveren ikke har klart å fjerne en eldre journalfil, gir `world_delete` og `world_rollback` `conflict`, og verdenen forblir åpen. Ved neste fullstendige lagring prøver serveren å fjerne filen igjen.
+
+For å få til dette skriver serveren journalen på nytt uten verdenen, utenfor ticken. På maskinen det ble målt på, tok det opptil et kvart sekund for en journal på 32 MiB, omtrent ett sekund for 256 MiB, som er størrelsen filene slås sammen ved som standard, og to til tre sekunder for 500 MiB, som er omtrent det meste den inneholder. Når CPU-en og disken er opptatt, kan det ta flere ganger så lang tid. Til det er ferdig, må ticken vente hvis en annen verden lastes ut eller et av disse kallene gjøres for den. Skal du rydde flere verdener, bør du vente til én er ferdig før du begynner på den neste.
+
+Pluginens egne [varige poster](data-and-config.md) blir verken slettet eller rullet tilbake sammen med verdenen. Postene for verdenen og chunkene i den beholdes under navnet på verdenen, så en ny verden med samme navn får dem. Fjern dem du ikke vil ha, før du sletter verdenen eller når den nye er åpen.
+
+### Lagring {#storage}
+
+Med `rescue-journal=true` journalfører serveren dynamiske Anvil-verdener. Etter et krasj gjenoppretter den filene deres før en plugin kan åpne dem igjen. En verden i lagringen til en plugin trenger journalen og åpnes ikke uten den. Inndataloggen registrerer resultatet av hver åpning, utlasting og filoperasjon. Ved avspilling brukes disse resultatene uten at filene røres.
+
+En plugin som lagrer verdener selv, kaller `storage_claim(target, format)` når den lastes inn, med et navn og en formatversjon over 0. Navnene `anvil` og `memory` er opptatt. En `world_create` med dette navnet i `storage` bruker lagringen. Mens serveren kjører et av pluginens lagringskall, gir `storage_current_handle` det åpne lageret. `storage_file_read`, `storage_file_read_at`, `storage_file_write_at`, `storage_file_replace`, `storage_file_rename`, `storage_file_remove`, `storage_file_size` og `storage_file_sync` virker på filer i mappen til lageret og ingen andre steder. [Leverandører av verdenslagring](../../../../../docs/plugins/STORAGE.md) beskriver kontrakten.
+
+## Faktiske world borders {#real-world-borders}
+
+Disse kallene kjører i den globale instansen på en hvilken som helst innlastet verden og endrer bare den. Endringene krever `world_write`. De kontrolleres med en gang, trer i kraft ved tick-barrieren etter at kallet har lyktes, og forkastes hvis det feiler.
+
+| Kall | Virkning | Mulige feil |
+| --- | --- | --- |
+| `world_border(world)` | En `WorldBorderState` med midtpunktet, diameteren akkurat nå, `target` som diameteren er på vei mot, og `remaining_ticks`. Endringer du har satt i kø tidligere i kallet, er med. | `stale_handle` for en verden som ikke er lastet inn. |
+| `world_set_border_center(world, x, z)` | Flytter midtpunktet. | `bad_argument` lenger ut enn 29 999 984 i en av retningene. |
+| `world_set_border_size(world, diameter, ticks)` | Endrer størrelsen i løpet av `ticks`, eller med en gang ved 0. `40.0, 600` krymper grensen til 40 blokker på 30 sekunder. | `bad_argument` for en diameter utenfor 1 til 59 999 968 eller et negativt antall tick. |
+
+I motsetning til [den virtuelle grensen](virtual-objects.md#camera-and-border) stopper og skader den faktiske grensen spillere.
+
+## Regler, tid og vær {#rules-time-and-weather}
+
+Disse leser en hvilken som helst innlastet verden, fra en region eller den globale instansen, og krever ingen kapabilitet. De kom med API 1.23.
+
+| Kall | Virkning | Mulige feil |
+| --- | --- | --- |
+| `world_state(world)` | En `WorldState`: klokkens `time`, dagen den er på (`day`), lengden på dagen (`day_length`), månefasen (`moon_phase`), vanskelighetsgraden (`difficulty`) og `WORLD_FLAG_`-biter for regn, torden, PvP, mobber som dukker opp og mer. | `stale_handle` for en verden som ikke er lastet inn, `pending` for en som fortsatt åpnes og `io_error` for en som ikke kunne åpnes. `bad_handle` for et handle som ikke tilhører en verden. `wrong_phase` mens pluginen lastes. |
+| `world_game_rule(world, rule)` | Regelens verdi slik `/gamerule` viser den: `true`, `false` eller et tall. `pvp` og `spawn_mobs` er verdenens egne der en plugin har satt dem. | Det samme, og `not_found` for en regel serveren ikke har. |
+
+Begge viser allerede det samme kall har endret med kallene nedenfor, bortsett fra månen, som følger en ny tid først når den er tatt i bruk. `WORLD_FLAG_TIME_RUNNING` forblir satt under `/tick freeze`. `calcite.worlds` svarer på de vanlige spørsmålene ut fra dem:
+
+```calx
+import calcite.{AbiError, GlobalCtx, World}
+import calcite.worlds.{is_night, rule_on}
+
+fn dark_and_dangerous(ctx: GlobalCtx, world: World) -> bool ! AbiError {
+    let state = try ctx.world_state(world)
+    return is_night(state) and state.difficulty != 0 and try rule_on(ctx, world, "spawn_mobs")
+}
+```
+
+[`"world_state_change"` og `"game_rule_change"`](events.md#world) sier fra til en plugin når noe av dette endres.
+
+Kallene som endrer dem, kjører i den globale instansen på en hvilken som helst innlastet verden. De krever `world_write` og trer i kraft ved tick-barrieren etter at kallet har lyktes:
+
+| Kall | Virkning | Mulige feil |
+| --- | --- | --- |
+| `world_set_pvp(world, enabled)` | Om spillere kan skade hverandre der. | `stale_handle`. |
+| `world_set_spawning(world, enabled)` | Om mobs spawner der. | `stale_handle`. |
+| `world_set_difficulty(world, difficulty)` | 0 for peaceful, 1 for easy, 2 for normal eller 3 for hard. | `bad_argument` for et annet tall. |
+| `world_set_time(world, ticks)` | Stiller standardklokken til verdenen. | `bad_argument` for et negativt antall tick. `unsupported` for en verden uten klokke. |
+| `world_set_weather(world, weather, ticks)` | 0 for klart vær, 1 for regn eller 2 for torden, så lenge som `ticks` angir. Utløser `"weather_change"`. | `bad_argument` for et annet tall eller en varighet under 1. `unsupported` for en verden uten vær. |
+
+## Sjekk et sted før du teleporterer noen {#looking-at-a-place-before-a-teleport}
+
+`block_get` ser bare regionen som gjør kallet. Kallene nedenfor ser alle innlastede verdener, både fra en region og fra den globale instansen. Dermed kan en plugin finne et trygt sted før den teleporterer noen:
+
+| Kall | Virkning | Mulige feil |
+| --- | --- | --- |
+| `terrain_request(world, x, z)` | Ber serveren laste inn chunken med blokken `x`, `z` når kallet har lyktes. Ingen flyttes. Det koster ingenting å be om samme chunk igjen. Krever `world_write`. | `budget_exceeded` når pluginene til sammen holder på `plugin-terrain-tickets` chunker (16 som standard). `wrong_phase` under innlasting eller i et tjenestekall. |
+| `terrain_top_y(world, x, z, heightmap)` | Y-koordinaten over den høyeste blokken i kolonnen. | `pending` til chunken er helt innlastet. `bad_argument` for de to høydekartene som bare finnes mens en chunk genereres. |
+| `terrain_block_get(world, pos)` | Blokktilstanden der. | `pending` til chunken er helt innlastet. `bad_argument` over eller under verdenen. |
+
+Be om chunken i én tick og les den i en senere. Vent aldri inne i et kall. Serveren slipper chunken `plugin-terrain-ready-ticks` tick etter at den er lastet inn (100 som standard). Begge innstillingene står i `calcite.properties`. X og Z kan være fra og med −30 000 000 og opp til, men ikke lik, 30 000 000.
+
+## Blokker {#blocks}
+
+Ved skriving angir du [`BlockUpdate`](../../../../../docs/plugins/api/types.md#blockupdate)-flagg som for `setBlock` i vanilla. Vanlig verdi er `BLOCK_UPDATE_NEIGHBORS | BLOCK_UPDATE_CLIENTS`. Skriving krever `world_write`.
+
+| Kall | Virkning | Mulige feil |
+| --- | --- | --- |
+| `block_get(world, pos)` | Blokktilstanden på en posisjon slik verdenen er når kallet kjører. For `mob_ai` i `sense` er det før noen entitet har flyttet seg i denne ticken. I `act` er det ved starten av mobens tur, inkludert endringer fra tidligere turer. I et `combat`-kall er det ved treffet. Over og under verdenen er tilstanden `minecraft:void_air`. | `out_of_region` for en annen verden eller en posisjon utenfor regionen som gjør kallet. `not_found` hvis chunken ikke er helt innlastet. `stale_handle` hvis verdenen ikke er lastet inn. `wrong_phase` i kall fra en tillatelsesleverandør. |
+| `block_set(world, pos, state, flags)` | Setter blokktilstanden på en posisjon når kallet har lyktes, som `setBlock` i vanilla med `flags`. Se [Når blokker endres](#when-blocks-are-set). | `bad_argument` for en posisjon over eller under verdenen, en ugyldig tilstand eller et ukjent flagg. `out_of_region` for en annen verden eller en posisjon utenfor regionen som gjør kallet. `not_found` hvis chunken ikke er helt innlastet. `budget_exceeded` ved mer enn 32 768 blokker i ett kall, medregnet tjenestekallene. `stale_handle` hvis verdenen ikke er lastet inn. `wrong_phase` i kall til `mob_ai`, `combat` eller `block_rules` eller fra en tillatelsesleverandør. |
+| `block_decay_leaves(world, pos, state)` | Ber om et naturlig tikk for løv med persistent=false og avstand 7. Samme sjekker, budsjett og rekkefølge som `block_set`. En vellykket forespørsel legges i kø. Endret tilstand, andre blokker, støttet eller permanent løv og beskyttede posisjoner hoppes over ved utføring. Vanlige tikkregler og gjenstandsslipp gjelder. Blir det bedt om mens chunkene får de tilfeldige tikkene sine, kjøres det etter dem. | Det samme som `block_set`. |
+| `blocks_read(world, box)` | Alle tilstandene i en `BlockBox`, inkludert begge hjørnene, som `u32`-verdier i little-endian-format. Rekkefølgen er Y, Z og så X, slik at X endres raskest. Høyst 4 096 blokker, for eksempel en kube på 16 × 16 × 16. Hver blokk leses som med `block_get`. | `bad_argument` ved mer enn 4 096 blokker eller en omvendt side. `out_of_region` for en annen verden eller en boks som når en chunk utenfor regionen som gjør kallet. `not_found` hvis en chunk i boksen ikke er helt innlastet. Da leses ingenting. `stale_handle` hvis verdenen ikke er lastet inn. `wrong_phase` i kall fra en tillatelsesleverandør. |
+| `blocks_write(world, box, states, flags)` | Setter alle tilstandene i en boks i samme rekkefølge, hver som ved `block_set`. Høyst 4 096 blokker. | `bad_argument` ved mer enn 4 096 blokker, en omvendt side eller tilstander med annen størrelse enn 4 byte per blokk. Hvis `block_set` ville avvist én blokk, avvises hele boksen uten at noe endres. |
+| `block_entity_nbt_read(world, pos)` | NBT-dataene til en blokkentitet, som vist av `/data get block`. | `out_of_region`, `not_found`. |
+| `block_entity_nbt_merge(world, pos, nbt)` | Fletter NBT-data inn i en blokkentitet som `/data merge block` og sender resultatet til klientene. | `out_of_region`. `not_found` når det ikke er noen blokkentitet der. `bad_layout` for byte som ikke er én NBT-tagg, og `bad_argument` for en tagg som ikke er en sammensetning. `denied` uten `console` for blokkene der vanilla bare lar operatører endre data: kommandoblokker, lesepulter, skilt, hengende skilt, spawnere og trial spawners. `budget_exceeded` ved mer enn 1 MiB. |
+| `container_set_loot_table(world, pos, table, seed)` | Setter loot-tabellen og seed for en innlastet blokkbeholder i regionen før det trekkes loot, som `/data merge block`. Krever `world_write`. Sett kallet i kø etter `block_set` for å fylle en nyplassert beholder i samme kall. Null bruker den vanlige kilden til tilfeldige tall. | `bad_argument` ved ugyldig tabell-ID eller en blokk som ikke lagrer en loot-tabell. |
+
+## Når blokker endres {#when-blocks-are-set}
+
+Blokker endres ikke mens kallet kjører. Hosten kontrollerer hver skriveoperasjon fortløpende og lagrer den sammen med kallet. Bare vellykkede kall endrer blokker. Et kall som returnerer en feil, krasjer eller går tom for tid, endrer ingen blokker. Et tidligere vellykket kall i samme trinn endrer fortsatt sine blokker.
+
+Blokkene endres når trinnet som gjorde kallet, avsluttes. Et trinn kan være en kommando, en pakke med hendelsene den utløser, et svar på en forespørsel om forslag, en spiller som forlater serveren eller én tick for en blokk eller entitet. Når en spiller kommer inn i spillet, er det et eget trinn. Hver tick kjører spillernes callbacks i tre trinn. Først kommer ferdig I/O, meldinger levert ved starten av ticken, innlogginger som ennå ikke er behandlet og `tick_start`. Så kommer den globale ticken med globale meldinger og oppgaver. Til slutt kommer de øvrige meldingene og oppgavene for ticken. Senere trinn ser blokker fra tidligere trinn, men en oppgave ser ikke endringer fra andre oppgaver i samme trinn. Blokker endres i den rekkefølgen kallene anga, etter det trinnet allerede hadde satt i kø. Følgene behandles så runde for runde med nabooppdateringer, blokkcallbacks og nye skriveoperasjoner fra disse. Kjeden stoppes etter 512 runder, og serveren logger antallet blokker den hoppet over. En blokkendring og callbacken den utløser, tar én runde hver. En callback som endrer en blokk som utløser samme callback igjen, gjentas derfor rundt 256 ganger.
+
+Håndtererne for `tick_end` utgjør et eget trinn etter at verdener og tilkoblinger er behandlet. Skrivinger i kø utføres samlet når den globale håndtereren er ferdig.
+
+Verken kallet selv eller senere håndterere i samme trinn kan dermed lese endringene. `block_get` rett etter `block_set` gir den gamle tilstanden. Hosten kan ikke vise endringen på forhånd fordi resultatet av `setBlock` kan avvike fra den forespurte tilstanden. Sand i løse luften faller, en fakkel uten støtte løsner, og blokkens `onPlace` kan endre den. Siden blokkene først endres når kallet lykkes, forblir verdenen uendret hvis kallet feiler underveis.
+
+## Gjenopprette endringer {#restoring-changes}
+
+API 1.5 legger til `world_restore(world, plan)`, som angrer en gruppe endringer som hører sammen, for eksempel en ødelagt kiste, itemene den mistet og det spillerne plukket opp av dem. Kallet endrer dem bare hvis blokkene, itemene og plassene fortsatt har det planen forventer. Ellers rapporterer det en konflikt og endrer ingenting.
+
+Kallet krever `world_write`, `action_audit` og en `"world_restore_result"`-handler, det eneste stedet utfallet kommer. Med `require-trusted-plugins=true` må operatøren [gi `action_audit`](events.md#events-that-need-another-capability). Gjør kallet fra et regionkall, for eksempel en kommando eller en oppgave. Handlerne for [hendelsene med handlingsoppføringer](events.md#blocks-items-and-inventories) kan ikke gjøre det, så lagre oppføringene deres med `data_write` og bygg planen fra dem senere.
+
+Planen er en NBT-sammensetning:
+
+| Nøkkel | Inneholder |
+| --- | --- |
+| `key` | En valgfri Long, som gis tilbake i resultatet. |
+| `flags` | Valgfrie `BlockUpdate`-flagg for blokkene, en Int. De må ta med `BLOCK_UPDATE_SUPPRESS_DROPS` og `BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`, så en beholder planen erstatter, mister ingenting. Standard legger til `BLOCK_UPDATE_NEIGHBORS \| BLOCK_UPDATE_CLIENTS`. |
+| `blocks` | Blokkene som skal settes. Hver har `pos` (tre heltall), `expect` (tilstanden som må være der, slik `after` i en bruddoppføring skriver den), `state` (tilstanden som skal settes, slik `before` skriver den), en valgfri `expect_entity` (blokkentiteten som må være der; uten den, ingen) og en valgfri `entity` (dataene til den nye blokkentiteten, i stedet for det den hadde, så en beholder holder bare de `Items` den gir; en `minecraft:vault` beholder sin `server_data` når denne ikke har en). Uten `entity` er blokkentiteten slik det å sette blokken etterlater den. |
+| `items` | Items på bakken som skal tas tilbake. Hvert har `uuid` (itementitetens UUID som tekst, slik `spills` og opptaksoppføringer gir den), `expect` (stabelen det må ha, antall medregnet) og en valgfri `take` (hvor mange, fra 1 til stabelens antall; standard er alle). |
+| `slots` | Spillerplasser som skal settes. Hver har `player` (en UUID som tekst), `slot` (en menyplass fra 9 til 45, nummerert som opptaksoppføringer nummererer dem), en valgfri `expect` (stabelen som må være der; utelat den for en tom plass) og en valgfri `set` (stabelen som skal legges der; utelat den for å tømme plassen). |
+
+En plan har høyst 4 096 oppføringer, og ingen to ganger. Hosten sjekker planen når kallet gjøres:
+
+- `bad_argument` for en tom eller feilformet plan, en tilstand som ikke kan tolkes, en stabel som ikke er gyldig, en `take` utenfor området, en plass der `set` er lik `expect`, eller `flags` uten `BLOCK_UPDATE_SUPPRESS_DROPS` og `BLOCK_UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`. Også for en `entity` der ikke hver av `Items` er en stabel med sin egen `Slot` og et antall på 1 eller mer, eller som ville fylt seg selv: en med `LootTable` eller `ejecting_loot_table`, eller med en `container`- eller `container_loot`-komponent, med eller uten `minecraft:`.
+- `conflict` for en plan som ville etterlatt flere av et item enn den finner. For hver itemtype (ID og komponenter) kan det planens `entity`-tagger har utover `expect_entity`, pluss det `set`-stablene har utover `expect`, ikke overstige det `items` tar tilbake. En `entity` har stablene i `Items`, `Book`, `RecordItem` og `item`, og for en `minecraft:vault` også dem i `server_data.items_to_eject`; en blokk uten en teller ikke, og heller ikke `server_data` i en `expect_entity` når `entity` ikke har en, siden `minecraft:vault` beholder den. Selve blokkene teller ikke, heller ikke det de er laget av, som `sherds` i en dekorert krukke, eller items inne i andre items, som innholdet i en shulkerboks. Ta derfor tilbake itemet en ødelagt beholder selv mister, i tillegg til innholdet. Sjekken hindrer at en angring kopierer items; den begrenser ikke hva `world_write` ellers kan lage.
+- `out_of_region` for en blokk utenfor regionen som gjør kallet, og `wrong_phase` og `stale_handle` der `block_set` ville gitt dem. Items kan være hvor som helst i verdenen, og plasser kan tilhøre enhver pålogget spiller. En plugin uten abonnement på `"world_restore_result"`, eller et kall som ikke kan gjøre det, får også `wrong_phase`.
+- `budget_exceeded` for en plan med mer enn 4 096 oppføringer eller 1 MiB, eller når 256 gjenopprettinger allerede venter.
+
+Planen kjører når neste tick starter, høyst 16 per tick i rekkefølgen de ble laget, og høyst 256 venter for alle plugins til sammen, medregnet dem som kjører denne ticken og resultater som ikke er levert ennå. Da sammenligner serveren hver oppføring med verdenen:
+
+- En blokk er i konflikt hvis chunken ikke er helt innlastet (`unloaded`), hvis tilstanden eller blokkentiteten ikke er det planen forventer (`changed`), hvis den har en `entity` og `state` ikke har noen blokkentitet som kan ta den (`no_block_entity`), eller hvis en annen plugins boks avviser den (`guarded`).
+- Et item er i konflikt hvis det ikke ligger noe item med den UUID-en på bakken i den verdenen (`missing`), hvis stabelen ikke er `expect` (`changed`), eller hvis en annen plugins boks avviser det (`guarded`). Et item som er slått sammen med et annet, har gått inn i en trakt eller har forsvunnet, mangler.
+- En plass er i konflikt hvis spilleren ikke er pålogget (`offline`), eller hvis plassen ikke har `expect` (`changed`).
+
+Hvis noe er i konflikt, endrer serveren ingenting. Ellers tar den tilbake itemene, setter plassene og setter så blokkene i rekkefølge, hver med sin `entity`. Først når alle er satt, og bare når `flags` har `BLOCK_UPDATE_NEIGHBORS`, får naboene deres beskjed, i samme rekkefølge, så en blokk som forsvinner ikke kan ødelegge en annen planen setter, som foten til et stempel etter hodet. Formoppdateringer kjører fortsatt idet hver blokk settes, så en plan som fjerner en blokk og det som står på den, bør liste det som står på den først. I begge tilfeller får hver av pluginens `"world_restore_result"`-håndterere en `record` én gang, en tick senere for en håndterer pluginens budsjett ikke hadde tid igjen til, med:
+
+| Nøkkel | Inneholder |
+| --- | --- |
+| `schema` | Int 1. |
+| `key` | Planens `key`, hvis den hadde en. |
+| `tick`, `time` | Server-ticken og Unix-tiden i millisekunder. |
+| `world` | Dimensjons-ID-en. Utelatt hvis verdenen ble lastet ut. |
+| `outcome` | `"applied"` eller `"conflict"`. |
+| `conflicts` | Én sammensetning per konflikt: `kind` (`"block"`, `"item"`, `"slot"` eller `"world"`), `index` (plassen i planens liste), `reason` (`"unloaded"`, `"changed"`, `"missing"`, `"offline"`, `"no_block_entity"` eller `"guarded"`) og, for `changed`, `found`: tilstanden som tekst, eller blokkentiteten, stabelen eller plassen som ble funnet, en tom sammensetning for ingen. Tom når planen ble brukt. |
+| `op` | Når planen ble brukt: handlingsnummeret for økten, fra samme teller som `op` i oppføringene. |
+| `failed` | Når planen ble brukt: én sammensetning per oppføring som ikke tok, med `kind`, `index` og `reason` `"failed"`, altså et item der antallet ikke kunne settes, eller en blokk som ikke var sin `state` da alle var satt, som TNT som tennes idet den plasseres, eller der `entity` ikke ble lastet eller mistet en stabel den ga, som en i en plass beholderen ikke har. Utelatt når alle oppføringene tok. |
+| `trimmed` | Byte 1 når oppføringen ville gått over grensen på 1 MiB for hendelser, så `found` utelates for hver konflikt. |
+
+```calx
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_INFO}
+import calcite.attrs.{on, plugin}
+import calcite.kit.{Event}
+import std.nbt.{Tag}
+
+@plugin(id: "undo", name: "Undo", version: "0.1.0")
+pub struct Undo {
+    restored: Restored
+}
+
+@on("world_restore_result")
+pub fn restored(ctx: GlobalCtx, e: Event) ! AbiError {
+    let Tag.Compound(record) = e.fields.find("record") else return
+    let Tag.String(outcome) = record.find("outcome") else return
+    let request: i64? = e.get("request")
+    try ctx.log(LOG_LEVEL_INFO, "Restore {request ?? 0}: {outcome}")
+}
+```
+
+## Beskytte, loggføre og redigere en verden {#protect-log-and-edit-a-world}
+
+API 1.11 har egne kall for å beskytte områder, loggføre endringer og gjøre store redigeringer. `calcite.world_tools` gir dem typer. Be om `action_audit` for å lese endringer og `world_write` for resten. De rå kallene er `world_changes_watch`, `world_changes_read`, `world_guards_set`, `world_edit`, `world_edit_read`, `world_edit_end`, `world_copy`.
+
+`set_guards` erstatter boksene pluginen beskytter i en verden. Serveren bruker dem selv, uten å kalle pluginen, på eksplosjoner, ild, væsker, stempler, mobber, vekst og de andre årsakene i [`world_guards_set`](api/world.md#world_guards_set). Bruk `deny_from_outside` for å stoppe vann eller et stempel ved grensen uten å røre dem på innsiden. Der bokser overlapper, gjelder den med høyest prioritet som nevner årsaken. Boksene overlever en omlasting og en feil som slår av pluginen, så sett dem på nytt bare når de endres. De lagres med verdenen, så de gjelder fra første tick etter en omstart, og boksene til en plugin som ikke er der, venter på den. Blir filen de ligger i, `data/calcite/guards.dat` i dimensjonens mappe, ødelagt, beskytter de ingenting før pluginen setter dem på nytt. Da står verdenen i serverloggen, og filen blir tatt vare på som `guards.dat_old`.
+
+De samme boksene hindrer spillere i å ødelegge, bygge, åpne beholdere, bruke dører, skade dyr og resten av handlingene, `ACT_BREAK` til `ACT_WARP`; `all_player_acts` samler de vanlige. `members` velger hvilken av listene gitt til `set_guards` som får gjøre dem, `exempt` lister spillere ingen boks avviser, `message`, høyst 65 535 byte, vises til den som avvises, og `corners` skjærer boksen til et polygon.
+
+Bokser kan også avvise å gå inn (`ACT_ENTER`) og ut (`ACT_LEAVE`), å slippe og plukke opp gjenstander, enderperler og korusfrukt, og med `all_commanded` det kommandoer og andre plugins endrer. En plugins egne bokser stopper den aldri, og en kommando eller redigering gjort for et medlem slipper gjennom. Det omfatter entitetene de legger til, endrer eller fjerner, slik `/summon` og `/kill` gjør. `ACT_ARRIVE` avviser å komme dit med en kommandos teleportering, ved å bli med eller ved å gjenoppstå, og en som ville blitt med eller gjenoppstått der, havner ved verdenens startpunkt. `ACT_HEAL` og `ACT_HUNGER` stopper naturlig helbredelse og sult, også for medlemmer. Med `mobs` gjelder det en boks sier om at mobber dukker opp, bare de entitetstypene. Gi en boks et `tag`, så forteller `"player_boxes_changed"` pluginen når en spiller går inn eller ut, uansett hvordan. For å avgjøre en enkelt handling selv avbryter du `"block_break"`, `"block_place"`, `"player_interact_block"`, `"player_interact_entity"` eller [`"player_attack_entity"`](events.md).
+
+`watch_changes` lagrer hver senere endring av en blokk i verdenen, og av plasser i beholdere og blokkentitetsdata med mindre `data` er false. Hver endring oppgir årsaken og, når serveren vet det, spilleren eller entiteten, pluginen og blokken den kom fra. En kommandos endring oppgir spilleren som kjørte den. Verdensgenerering loggføres ikke. Med `items` lagrer den også hva som skjer med hver gjenstand på bakken: sluppet, tatt, slått sammen med en annen eller tapt, med UUID-en fra `ItemIds.of`. Det en spiller kaster, har spilleren som årsak, og det har også det som faller fra en blokk de hakker ut eller en mob de dreper i nærkamp. Bare en gjenstand som ble kastet, har en `thrower` i sin `ItemIds`: spilleren eller moben som kastet den. Er årsaken en annen spiller enn `thrower`, var det en mob som kastet den på grunn av spilleren, slik en allay eller en kobbergolem kan gjøre. En som går gjennom en portal, er tapt i den ene verdenen og laget i den andre, begge deler med `CAUSE_PORTAL`, og beholder sin `thrower`. Tas den dit av en kommando eller en plugin, er det årsaken. Med `entities` lagrer den rammer, malerier, rustningsstativer, båter, gruvevogner og End-krystaller som settes opp og går tapt, med dataene som setter dem tilbake.
+
+Les sider med `read_changes`, og lagre hver side før du leser videre fra dens `next`, som lar serveren glemme de tidligere. Er `missed` ikke 0, leste pluginen for sent, og så mange endringer er borte. `MISSED_UNKNOWN` er ikke et antall, men står for et nummer fra en tidligere logg.
+
+Hver verden har sin egen endringslogg med egne numre, og den lagres ikke på disk. En ny begynner når serveren starter, også ved en hot restart, når verdenen lastes inn igjen, og når en plugin begynner å overvåke en verden ingen overvåket. En `next` fra en tidligere logg gir en side fra den eldste endringen som er lagret, med `missed` satt til `MISSED_UNKNOWN`, selv om pluginen hadde lest alt. En omlasting av en plugin begynner ikke en ny logg. `on_unload` kan ikke lese loggen, og `"server_stopping"` kan det bare for en plugin med `whole_world`. Hvis ingenting må gå tapt, leser du derfor til slutten i `"tick_end"` og lagrer med hver side om `waiting` var 0. Etter en omstart viser det om pluginen lå etter. Det som endret seg etter den siste lesingen, mens spillerne forlot serveren og den stoppet, beholdes ikke for noen plugin.
+
+`Edit` samler blokker for `queue`, som fordeler dem over ticks og laster chunkene som trengs. Sett hver blokk én gang, for delene av en stor redigering går side om side. `read_edit` gir framdriften og til slutt radene som angrer den. `queue_rows` bruker dem og lar blokker som er endret siden, stå. En redigering overlever ikke at serveren stopper. En annen plugins bokser kan stoppe blokker i en redigering, og de telles som konflikter. `set_line` og `fill` tar like liten plass som én blokk for hver rad østover, `set_biome` setter biomer, og `add_entity` og `remove_entity` legger til og fjerner entiteter; alt dette kommer tilbake når du angrer.
+
+`copy_area` kopierer en boks på opptil 268 435 456 blokker, nær eller fjern, med blokkentitetsdataene og, om du ber om det, biomene og entitetene. Les radene med `read_edit` når den er ferdig, og lim inn hver side med `paste`, flyttet så langt du vil, eller gå via `rows_in` for å snu eller filtrere dem først. Mens en redigering eller kopiering pågår i en verden, faller ikke malerier og rammer der ned om veggen mangler, så de kan limes inn før den. En plugins kopier, redigeringer og angrerader tar høyst 64 MiB i en verden, og en som ikke finner mer plass, stopper der med `EDIT_STOPPED`. Å spørre boksene tar langt under et mikrosekund uansett hvor mange de er, overvåking legger litt til hver blokkendring, og ingenting loggføres i en verden ingen plugin overvåker.
+
+For å sette et område tilbake slik det ble generert, åpner du en midlertidig verden med `world_like`, som setter `like` i innstillingene over, og bruker `copy_area` på den med samme boks. Lim inn radene i den ekte verdenen uten å flytte dem, og fjern den midlertidige verdenen med `world_delete`. Dette krever rettigheten `dynamic_worlds`.
+
+```calx
+import calcite.{AbiError, BlockPos, LOG_LEVEL_INFO, RegionCtx}
+import calcite.attrs.{command, plugin}
+import calcite.kit.{Text}
+import calcite.world_tools.{ACT_PVP, Edit, Guard, all_explosions, all_fire, all_fluids, all_player_acts, mask_of, read_changes, set_guards, watch_changes}
+
+@plugin(id: "keeper")
+pub struct Keeper {
+    keep: Keep
+    floor: Floor
+    recent: Recent
+}
+
+@command("keep")
+pub fn keep(ctx: RegionCtx) ! Text {
+    match protect(ctx) { ok => {}, err(e) => fail Text.plain("failed {e.code}") }
+}
+
+fn protect(ctx: RegionCtx) ! AbiError {
+    let world = try ctx.world_by_name(String("minecraft:overworld"))
+    try watch_changes(ctx, world)
+    try set_guards(ctx, world, [Guard {
+        min: BlockPos { x: -64, y: -64, z: -64 },
+        max: BlockPos { x: 63, y: 319, z: 63 },
+        deny: all_player_acts() | all_explosions() | all_fire() | mask_of([ACT_PVP]),
+        deny_from_outside: all_fluids(),
+        message: "This is spawn",
+    }])
+}
+
+@command("floor")
+pub fn floor(ctx: RegionCtx) ! Text {
+    match lay(ctx) { ok => {}, err(e) => fail Text.plain("failed {e.code}") }
+}
+
+fn lay(ctx: RegionCtx) ! AbiError {
+    let world = try ctx.world_by_name(String("minecraft:overworld"))
+    let stone = try ctx.block_state_resolve(String("minecraft:stone"))
+    var edit = Edit.new()
+    edit.fill(BlockPos { x: 0, y: 80, z: 0 }, BlockPos { x: 63, y: 80, z: 63 }, stone)
+    _ = try edit.queue(ctx, world, rate: 2048)
+}
+
+@command("recent")
+pub fn recent(ctx: RegionCtx) ! Text {
+    match list(ctx) { ok => {}, err(e) => fail Text.plain("failed {e.code}") }
+}
+
+fn list(ctx: RegionCtx) ! AbiError {
+    let world = try ctx.world_by_name(String("minecraft:overworld"))
+    let page = try read_changes(ctx, world, most: 256)
+    for change in page.changes {
+        let cause = page.causes[change.cause].copy()
+        try ctx.log(LOG_LEVEL_INFO, "{change.pos.x} {change.pos.y} {change.pos.z}: cause {cause.kind}")
+    }
+}
+```
+
+## Chunker {#chunks}
+
+| Kall | Virkning | Mulige feil |
+| --- | --- | --- |
+| `chunk_section_read(world, chunk_x, section_y, chunk_z)` | Tilstander og biomer i en hel seksjon som en `ChunkSection`. | `out_of_region`, `not_found`. |
+| `chunk_section_write(world, chunk_x, section_y, chunk_z, section, flags)` | Erstatter en hel seksjon, beregner belysningen på nytt og sender den til klientene. Krever `world_write`. | `out_of_region`, `not_found`. |
+| `chunk_at(world, chunk_x, chunk_z)` | Chunken på de angitte chunkkoordinatene, for NBT-dataene, [postene](data-and-config.md#owners-and-lifetimes) og oppgavene til chunken. | `out_of_region`, `not_found`. `budget_exceeded` når serveren er tom for chunkhandles. |
+| `chunk_nbt_read(chunk)` | NBT-dataene til chunken slik Anvil lagrer dem, i en midlertidig buffer for `scratch_read`. | `out_of_region`, `not_found`. `stale_handle` for et chunkhandle som ikke lenger er gyldig. `budget_exceeded` ved for mange midlertidige buffere. |
+
+Kall for blokkentitetsdata og chunkdata krever et vanlig regionkall og en helt innlastet chunk i regionen. Skriving trer først i kraft etter et vellykket kall. Lesing viser bekreftede data. Du kan beholde et handle fra `chunk_at` mellom kall. Et handle fra en chunkhendelse er bare gyldig under callbacken. Hver lesing kontrollerer at chunken fortsatt er helt innlastet i regionen som gjør kallet. Les ukomprimerte Anvil-NBT-data med `scratch_read` og frigjør dem med `scratch_free`.
+
+## Speilvend og roter et utvalg {#mirror-and-rotate-a-selection}
+
+`blocks_transform(box, states, mirror, rotation)` tar bytene `blocks_read` ga for en boks, speilvender dem og roterer dem deretter. Du får tilbake byte du kan sende til `blocks_write`. Trapper, dører og lignende roteres med boksen, som i strukturer i vanilla. Kallet endrer ingen blokker. Blokkentiteter og entiteter er ikke med i bytene, så en kiste blir tom.
+
+- `mirror` er `BLOCK_MIRROR_NONE`, `BLOCK_MIRROR_LEFT_RIGHT` eller `BLOCK_MIRROR_FRONT_BACK`, og `rotation` er `BLOCK_ROTATION_NONE`, `BLOCK_ROTATION_CLOCKWISE_90`, `BLOCK_ROTATION_CLOCKWISE_180` eller `BLOCK_ROTATION_COUNTERCLOCKWISE_90`.
+- Bare størrelsen på `box` teller, og den kan være på høyst 4 096 blokker. En kvart omdreining bytter om størrelsen i X og Z, så de må også være byttet om i boksen du skriver til.
+- Kallet gir `bad_argument` hvis boksen, antallet byte, en tilstand, speilvendingen eller rotasjonen er ugyldig, og `wrong_phase` utenfor en region.
+
+`/turned` kopierer de 5 × 5 × 5 blokkene rundt spilleren til et sted 8 blokker lenger øst, rotert en kvart omdreining:
+
+```calx
+import calcite.{BLOCK_MIRROR_NONE, BLOCK_ROTATION_CLOCKWISE_90, BLOCK_UPDATE_CLIENTS, BLOCK_UPDATE_NEIGHBORS, BlockBox, RegionCtx, World}
+import calcite.attrs.{Access, command, permission, plugin}
+import calcite.kit.{Source, Text}
+
+@plugin(id: "turner", name: "Turner", version: "0.1.0")
+pub struct Turner {
+    use_turned: UseTurned
+    turned: Turned
+}
+
+@permission("turner.use", default: Access.Op, level: 2)
+pub struct UseTurned {}
+
+@command("turned", requires: "turner.use")
+pub fn turned(ctx: RegionCtx, src: Source) -> Text ! Text {
+    let player = src.player() else fail Text.plain("Only players can use this.")
+    let at = try ctx.player_location(player)
+    let world = World { raw: at.world }
+    let (x, y, z) = (i32.saturate(at.x.floor()), i32.saturate(at.y.floor()), i32.saturate(at.z.floor()))
+    let from = BlockBox { min_x: x - 2, min_y: y, min_z: z - 2, max_x: x + 2, max_y: y + 4, max_z: z + 2 }
+    let to = BlockBox { min_x: x + 6, min_y: y, min_z: z - 2, max_x: x + 10, max_y: y + 4, max_z: z + 2 }
+    let states = try ctx.blocks_transform(from, try ctx.blocks_read(world, from), BLOCK_MIRROR_NONE, BLOCK_ROTATION_CLOCKWISE_90)
+    try ctx.blocks_write(world, to, states, BLOCK_UPDATE_NEIGHBORS | BLOCK_UPDATE_CLIENTS)
+    return Text.plain("Copied.")
+}
+```
+
+## Lyder og partikler {#sounds-and-particles}
+
+| Kall | Virkning | Mulige feil |
+| --- | --- | --- |
+| `world_play_sound(world, sound, at, volume, pitch)` | Spiller av en lydhendelse for spillerne innenfor rekkevidden den har i vanilla. Normalt volum og normal tonehøyde er 1. | `bad_argument` for et volum eller en tonehøyde som er negativ eller ikke er et endelig tall, og for en posisjon utenfor verdenen. `bad_handle` for noe som ikke er en lydhendelse. `out_of_region`. |
+| `world_particles(world, particle, at, spread, count, speed)` | Viser partikler for spillerne innenfor 32 blokker. | `bad_argument` for et negativt antall, en negativ fart eller en posisjon utenfor verdenen. `bad_handle` for noe som ikke er en partikkeltype. `out_of_region`. `unsupported` for en partikkel som krever tilleggsvalg. |
+| `particle_show(world, particle, at, spread, count, speed, flags, player)` | Viser en partikkel med tilleggsvalg for spillerne innenfor 32 blokker, eller for én `player`. Med `PARTICLE_FLAG_FORCE` i `flags` vises den opptil 512 blokker unna, også for spillere som har skrudd ned partikler, slik `/particle` med `force` gjør. Uten den viser en klient ingen som er over 32 blokker unna. | `bad_argument` for en type eller tilleggsvalg vanilla ikke kan lese, en gjenstand som ikke kan sendes, en partikkel på over 1 MiB, et ukjent flagg, et negativt antall, en negativ fart, en posisjon utenfor verdenen eller en `world` som ikke er den `player` er i. `bad_layout` for ødelagt NBT. `out_of_region`, også for en `player` i en annen region eller verden. `stale_handle` for en `player` som har logget av eller er død. `unsupported` for en partikkeltype en plugin har registrert. |
+
+`player_play_sound(player, sound, at, volume, pitch)` og `player_particles(player, particle, at, spread, count, speed)` sender til én spiller, uansett hvor langt unna punktet er, og gir de samme feilene. Posisjonen er i spillerens verden.
+
+Partiklene som har tilleggsvalg, er `block`, `block_marker`, `falling_dust`, `dust_pillar`, `block_crumble`, `dust`, `dust_color_transition`, `effect`, `instant_effect`, `entity_effect`, `tinted_leaves`, `flash`, `item`, `vibration`, `trail`, `shriek`, `sculk_charge`, `dragon_breath`, `current_down`, `bubble_column_up` og de fire `geyser`-partiklene. Bare `particle_show` kan vise dem. `particle` er en NBT-compound med `type` og tilleggsvalgene, med de samme navnene som i `/particle`. `calcite.kit.Particle` lager den:
+
+| Metode | Partikkel |
+| --- | --- |
+| `Particle.dust(color, scale: 1.0)` | Støv med fargen `0xRRGGBB`, i en skala fra 0.01 til 4. |
+| `Particle.dust_transition(from, to, scale: 1.0)` | Støv som går fra én farge til en annen. |
+| `Particle.block(state, name: "minecraft:block")` | Biter av en blokk, med tilstanden skrevet slik `block_state_name` gir den. `name` velger en annen av partiklene som er laget av en blokk. |
+| `Particle.item(stack)` | Biter av et item, slik `item_make` gir det. |
+| `Particle.of(name)` | Alle typer. `set(option, value)` gir den et tilleggsvalg. |
+
+Dette viser oransje støv rundt spilleren, for alle i nærheten:
+
+```calx
+@command("glow")
+pub fn glow(ctx: RegionCtx, src: Source) ! Text {
+    let player = src.player() else fail Text.plain("Only players can use this.")
+    let here = try ctx.player_location(player)
+    let at = Vec3 { x: here.x, y: here.y + 1.0, z: here.z }
+    let spread = Vec3 { x: 0.3, y: 0.5, z: 0.3 }
+    let dust = Particle.dust(0xff8000)
+    try ctx.particle_show(World { raw: here.world }, dust.bytes(), at, spread, 20, 0.0, 0, none)
+}
+```
+
+`particle_show` kom med API 1.18. En eldre server laster likevel inn pluginen, enten den er native eller WASM, men der gir kallet `unsupported` og viser ingenting. En partikkeltype en plugin har registrert, gir også `unsupported`, så sjekk først at `ctx.abi_version()` er minst `0x10012`, som er 1.18.
+
+Se [verdener](../../../../../docs/plugins/api/world.md) og [blokker](../../../../../docs/plugins/api/block.md).

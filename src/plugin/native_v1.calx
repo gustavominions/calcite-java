@@ -14,9 +14,9 @@ import plugin.host.{route}
 /// The table's header: its version, size, function count, features and `host` pointer, in words.
 pub const TABLE_HEADER_WORDS: usize = 4
 /// The table's words, its header and then one function pointer a slot.
-pub const TABLE_WORDS: usize = 209
+pub const TABLE_WORDS: usize = 431
 /// The table's size in bytes, its `struct_size`.
-pub const TABLE_BYTES: u32 = 1672
+pub const TABLE_BYTES: u32 = 3448
 
 /// `abi_version`'s slot (ID 0).
 @export_c("calcite_host_v1_abi_version", host: true)
@@ -1248,6 +1248,1338 @@ fn host_player_ban_pardon(host: *u8, ctx: u64, uuid_ptr: *const u8, uuid_len: us
     return unsafe { route(u64(host.addr()), 204, ctx, [u64(uuid_ptr.addr()), u64(uuid_len), u64(entry_ptr.addr()), u64(entry_len)]) }
 }
 
+/// `try_break_as_player`'s slot (ID 205).
+@export_c("calcite_host_v1_try_break_as_player", host: true)
+fn host_try_break_as_player(host: *u8, ctx: u64, player: u64, world: u64, pos_ptr: *const u8, pos_len: usize, expected: u32, origin: i64, out: *i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 205, ctx, [player, world, u64(pos_ptr.addr()), u64(pos_len), u64(expected), u64.wrap(origin), u64(out.addr())]) }
+}
+
+/// `connection_translate`'s slot (ID 206).
+@export_c("calcite_host_v1_connection_translate", host: true)
+fn host_connection_translate(host: *u8, ctx: u64, connection: u64, client_protocol: i32, flags: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 206, ctx, [connection, u64(u32.wrap(client_protocol)), u64(flags)]) }
+}
+
+/// `frame_replace`'s slot (ID 207).
+@export_c("calcite_host_v1_frame_replace", host: true)
+fn host_frame_replace(host: *u8, ctx: u64, packet: u32, data_ptr: *const u8, data_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 207, ctx, [u64(packet), u64(data_ptr.addr()), u64(data_len)]) }
+}
+
+/// `frame_emit`'s slot (ID 208).
+@export_c("calcite_host_v1_frame_emit", host: true)
+fn host_frame_emit(host: *u8, ctx: u64, connection: u64, direction: u32, packet: u32, data_ptr: *const u8, data_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 208, ctx, [connection, u64(direction), u64(packet), u64(data_ptr.addr()), u64(data_len)]) }
+}
+
+/// `connection_state_read`'s slot (ID 209).
+@export_c("calcite_host_v1_connection_state_read", host: true)
+fn host_connection_state_read(host: *u8, ctx: u64, connection: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 209, ctx, [connection, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `connection_state_write`'s slot (ID 210).
+@export_c("calcite_host_v1_connection_state_write", host: true)
+fn host_connection_state_write(host: *u8, ctx: u64, connection: u64, data_ptr: *const u8, data_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 210, ctx, [connection, u64(data_ptr.addr()), u64(data_len)]) }
+}
+
+/// `connection_protocol_set`'s slot (ID 211).
+@export_c("calcite_host_v1_connection_protocol_set", host: true)
+fn host_connection_protocol_set(host: *u8, ctx: u64, connection: u64, protocol: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 211, ctx, [connection, u64(u32.wrap(protocol))]) }
+}
+
+/// `connection_info`'s slot (ID 212).
+@export_c("calcite_host_v1_connection_info", host: true)
+fn host_connection_info(host: *u8, ctx: u64, connection: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 212, ctx, [connection, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `connection_disconnect`'s slot (ID 213).
+@export_c("calcite_host_v1_connection_disconnect", host: true)
+fn host_connection_disconnect(host: *u8, ctx: u64, connection: u64, reason_ptr: *const u8, reason_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 213, ctx, [connection, u64(reason_ptr.addr()), u64(reason_len)]) }
+}
+
+/// `connection_set_encryption`'s slot (ID 214).
+@export_c("calcite_host_v1_connection_set_encryption", host: true)
+fn host_connection_set_encryption(host: *u8, ctx: u64, connection: u64, keys_ptr: *const u8, keys_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 214, ctx, [connection, u64(keys_ptr.addr()), u64(keys_len)]) }
+}
+
+/// `connection_set_compression`'s slot (ID 215).
+@export_c("calcite_host_v1_connection_set_compression", host: true)
+fn host_connection_set_compression(host: *u8, ctx: u64, connection: u64, threshold: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 215, ctx, [connection, u64(u32.wrap(threshold))]) }
+}
+
+/// `connection_login_complete`'s slot (ID 216).
+@export_c("calcite_host_v1_connection_login_complete", host: true)
+fn host_connection_login_complete(host: *u8, ctx: u64, connection: u64, profile_ptr: *const u8, profile_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 216, ctx, [connection, u64(profile_ptr.addr()), u64(profile_len)]) }
+}
+
+/// `registry_remap_fallback`'s slot (ID 217).
+@export_c("calcite_host_v1_registry_remap_fallback", host: true)
+fn host_registry_remap_fallback(host: *u8, ctx: u64, connection: u64, registry: u32, mapping_ptr: *const u8, mapping_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 217, ctx, [connection, u64(registry), u64(mapping_ptr.addr()), u64(mapping_len)]) }
+}
+
+/// `storage_file_read_at`'s slot (ID 218).
+@export_c("calcite_host_v1_storage_file_read_at", host: true)
+fn host_storage_file_read_at(host: *u8, ctx: u64, store: u64, name_ptr: *const u8, name_len: usize, offset: u64, len: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 218, ctx, [store, u64(name_ptr.addr()), u64(name_len), offset, u64(len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `storage_file_write_at`'s slot (ID 219).
+@export_c("calcite_host_v1_storage_file_write_at", host: true)
+fn host_storage_file_write_at(host: *u8, ctx: u64, store: u64, name_ptr: *const u8, name_len: usize, offset: u64, data_ptr: *const u8, data_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 219, ctx, [store, u64(name_ptr.addr()), u64(name_len), offset, u64(data_ptr.addr()), u64(data_len)]) }
+}
+
+/// `storage_file_size`'s slot (ID 220).
+@export_c("calcite_host_v1_storage_file_size", host: true)
+fn host_storage_file_size(host: *u8, ctx: u64, store: u64, name_ptr: *const u8, name_len: usize, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 220, ctx, [store, u64(name_ptr.addr()), u64(name_len), u64(out.addr())]) }
+}
+
+/// `inventory_track_virtual`'s slot (ID 221).
+@export_c("calcite_host_v1_inventory_track_virtual", host: true)
+fn host_inventory_track_virtual(host: *u8, ctx: u64, inventory: u64, key: i64, out: *i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 221, ctx, [inventory, u64.wrap(key), u64(out.addr())]) }
+}
+
+/// `inventory_edit_virtual`'s slot (ID 222).
+@export_c("calcite_host_v1_inventory_edit_virtual", host: true)
+fn host_inventory_edit_virtual(host: *u8, ctx: u64, player: u64, view: i64, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 222, ctx, [player, u64.wrap(view), u64(out.addr())]) }
+}
+
+/// `inventory_close_virtual`'s slot (ID 223).
+@export_c("calcite_host_v1_inventory_close_virtual", host: true)
+fn host_inventory_close_virtual(host: *u8, ctx: u64, player: u64, view: i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 223, ctx, [player, u64.wrap(view)]) }
+}
+
+/// `terrain_block_get`'s slot (ID 224).
+@export_c("calcite_host_v1_terrain_block_get", host: true)
+fn host_terrain_block_get(host: *u8, ctx: u64, world: u64, pos_ptr: *const u8, pos_len: usize, out: *u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 224, ctx, [world, u64(pos_ptr.addr()), u64(pos_len), u64(out.addr())]) }
+}
+
+/// `terrain_top_y`'s slot (ID 225).
+@export_c("calcite_host_v1_terrain_top_y", host: true)
+fn host_terrain_top_y(host: *u8, ctx: u64, world: u64, x: i32, z: i32, heightmap: u32, out: *i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 225, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(z)), u64(heightmap), u64(out.addr())]) }
+}
+
+/// `terrain_request`'s slot (ID 226).
+@export_c("calcite_host_v1_terrain_request", host: true)
+fn host_terrain_request(host: *u8, ctx: u64, world: u64, x: i32, z: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 226, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(z))]) }
+}
+
+/// `worldgen_raw_seed`'s slot (ID 227).
+@export_c("calcite_host_v1_worldgen_raw_seed", host: true)
+fn host_worldgen_raw_seed(host: *u8, ctx: u64, out: *i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 227, ctx, [u64(out.addr())]) }
+}
+
+/// `brain_sensor_edit`'s slot (ID 228).
+@export_c("calcite_host_v1_brain_sensor_edit", host: true)
+fn host_brain_sensor_edit(host: *u8, ctx: u64, target_ptr: *const u8, target_len: usize, sensor_ptr: *const u8, sensor_len: usize, order: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 228, ctx, [u64(target_ptr.addr()), u64(target_len), u64(sensor_ptr.addr()), u64(sensor_len), u64(u32.wrap(order))]) }
+}
+
+/// `brain_behavior_edit`'s slot (ID 229).
+@export_c("calcite_host_v1_brain_behavior_edit", host: true)
+fn host_brain_behavior_edit(host: *u8, ctx: u64, target_ptr: *const u8, target_len: usize, activity_ptr: *const u8, activity_len: usize, behavior_ptr: *const u8, behavior_len: usize, occurrence: u32, order: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 229, ctx, [u64(target_ptr.addr()), u64(target_len), u64(activity_ptr.addr()), u64(activity_len), u64(behavior_ptr.addr()), u64(behavior_len), u64(occurrence), u64(u32.wrap(order))]) }
+}
+
+/// `world_restore`'s slot (ID 230).
+@export_c("calcite_host_v1_world_restore", host: true)
+fn host_world_restore(host: *u8, ctx: u64, world: u64, plan_ptr: *const u8, plan_len: usize, out: *i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 230, ctx, [world, u64(plan_ptr.addr()), u64(plan_len), u64(out.addr())]) }
+}
+
+/// `inventory_set_virtual_title`'s slot (ID 231).
+@export_c("calcite_host_v1_inventory_set_virtual_title", host: true)
+fn host_inventory_set_virtual_title(host: *u8, ctx: u64, inventory: u64, title_ptr: *const u8, title_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 231, ctx, [inventory, u64(title_ptr.addr()), u64(title_len)]) }
+}
+
+/// `async_udp_listen`'s slot (ID 232).
+@export_c("calcite_host_v1_async_udp_listen", host: true)
+fn host_async_udp_listen(host: *u8, ctx: u64, address_ptr: *const u8, address_len: usize, callback: u32, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 232, ctx, [u64(address_ptr.addr()), u64(address_len), u64(callback), u64(out.addr())]) }
+}
+
+/// `recipe_register`'s slot (ID 233).
+@export_c("calcite_host_v1_recipe_register", host: true)
+fn host_recipe_register(host: *u8, ctx: u64, name_ptr: *const u8, name_len: usize, definition_ptr: *const u8, definition_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 233, ctx, [u64(name_ptr.addr()), u64(name_len), u64(definition_ptr.addr()), u64(definition_len)]) }
+}
+
+/// `player_skin`'s slot (ID 234).
+@export_c("calcite_host_v1_player_skin", host: true)
+fn host_player_skin(host: *u8, ctx: u64, player: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 234, ctx, [player, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_set_skin`'s slot (ID 235).
+@export_c("calcite_host_v1_player_set_skin", host: true)
+fn host_player_set_skin(host: *u8, ctx: u64, player: u64, skin_ptr: *const u8, skin_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 235, ctx, [player, u64(skin_ptr.addr()), u64(skin_len)]) }
+}
+
+/// `player_reset_skin`'s slot (ID 236).
+@export_c("calcite_host_v1_player_reset_skin", host: true)
+fn host_player_reset_skin(host: *u8, ctx: u64, player: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 236, ctx, [player]) }
+}
+
+/// `player_grant_sequence`'s slot (ID 237).
+@export_c("calcite_host_v1_player_grant_sequence", host: true)
+fn host_player_grant_sequence(host: *u8, ctx: u64, player: u64, out: *i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 237, ctx, [player, u64(out.addr())]) }
+}
+
+/// `player_grant_items`'s slot (ID 238).
+@export_c("calcite_host_v1_player_grant_items", host: true)
+fn host_player_grant_items(host: *u8, ctx: u64, player: u64, sequence: i64, items_ptr: *const u8, items_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 238, ctx, [player, u64.wrap(sequence), u64(items_ptr.addr()), u64(items_len)]) }
+}
+
+/// `blocks_transform`'s slot (ID 239).
+@export_c("calcite_host_v1_blocks_transform", host: true)
+fn host_blocks_transform(host: *u8, ctx: u64, box_ptr: *const u8, box_len: usize, states_ptr: *const u8, states_len: usize, mirror: u32, rotation: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 239, ctx, [u64(box_ptr.addr()), u64(box_len), u64(states_ptr.addr()), u64(states_len), u64(mirror), u64(rotation), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `custom_payload_channel`'s slot (ID 240).
+@export_c("calcite_host_v1_custom_payload_channel", host: true)
+fn host_custom_payload_channel(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 240, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_experience`'s slot (ID 241).
+@export_c("calcite_host_v1_player_experience", host: true)
+fn host_player_experience(host: *u8, ctx: u64, player: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 241, ctx, [player, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_advancement_done`'s slot (ID 242).
+@export_c("calcite_host_v1_player_advancement_done", host: true)
+fn host_player_advancement_done(host: *u8, ctx: u64, player: u64, id_ptr: *const u8, id_len: usize, out: *u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 242, ctx, [player, u64(id_ptr.addr()), u64(id_len), u64(out.addr())]) }
+}
+
+/// `player_teleport_cost`'s slot (ID 243).
+@export_c("calcite_host_v1_player_teleport_cost", host: true)
+fn host_player_teleport_cost(host: *u8, ctx: u64, player: u64, to_ptr: *const u8, to_len: usize, levels: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 243, ctx, [player, u64(to_ptr.addr()), u64(to_len), u64(u32.wrap(levels))]) }
+}
+
+/// `break_blocks_as_player`'s slot (ID 244).
+@export_c("calcite_host_v1_break_blocks_as_player", host: true)
+fn host_break_blocks_as_player(host: *u8, ctx: u64, player: u64, world: u64, origin: i64, targets_ptr: *const u8, targets_len: usize, reserve: i32, out: *i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 244, ctx, [player, world, u64.wrap(origin), u64(targets_ptr.addr()), u64(targets_len), u64(u32.wrap(reserve)), u64(out.addr())]) }
+}
+
+/// `break_batch_result`'s slot (ID 245).
+@export_c("calcite_host_v1_break_batch_result", host: true)
+fn host_break_batch_result(host: *u8, ctx: u64, ticket: i64, offset: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 245, ctx, [u64.wrap(ticket), u64(u32.wrap(offset)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_item_lore`'s slot (ID 246).
+@export_c("calcite_host_v1_player_item_lore", host: true)
+fn host_player_item_lore(host: *u8, ctx: u64, player: u64, rows_ptr: *const u8, rows_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 246, ctx, [player, u64(rows_ptr.addr()), u64(rows_len)]) }
+}
+
+/// `player_equipment_effects`'s slot (ID 247).
+@export_c("calcite_host_v1_player_equipment_effects", host: true)
+fn host_player_equipment_effects(host: *u8, ctx: u64, player: u64, revision: i64, rows_ptr: *const u8, rows_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 247, ctx, [player, u64.wrap(revision), u64(rows_ptr.addr()), u64(rows_len)]) }
+}
+
+/// `storage_current_handle`'s slot (ID 248).
+@export_c("calcite_host_v1_storage_current_handle", host: true)
+fn host_storage_current_handle(host: *u8, ctx: u64, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 248, ctx, [u64(out.addr())]) }
+}
+
+/// `resource_pack_publish`'s slot (ID 249).
+@export_c("calcite_host_v1_resource_pack_publish", host: true)
+fn host_resource_pack_publish(host: *u8, ctx: u64, name_ptr: *const u8, name_len: usize, source: u32, data_ptr: *const u8, data_len: usize, file_name_ptr: *const u8, file_name_len: usize, callback: u32, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 249, ctx, [u64(name_ptr.addr()), u64(name_len), u64(source), u64(data_ptr.addr()), u64(data_len), u64(file_name_ptr.addr()), u64(file_name_len), u64(callback), u64(out.addr())]) }
+}
+
+/// `resource_pack_withdraw`'s slot (ID 250).
+@export_c("calcite_host_v1_resource_pack_withdraw", host: true)
+fn host_resource_pack_withdraw(host: *u8, ctx: u64, name_ptr: *const u8, name_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 250, ctx, [u64(name_ptr.addr()), u64(name_len)]) }
+}
+
+/// `resource_pack_list`'s slot (ID 251).
+@export_c("calcite_host_v1_resource_pack_list", host: true)
+fn host_resource_pack_list(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 251, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `resource_pack_url`'s slot (ID 252).
+@export_c("calcite_host_v1_resource_pack_url", host: true)
+fn host_resource_pack_url(host: *u8, ctx: u64, connection: u64, name_ptr: *const u8, name_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 252, ctx, [connection, u64(name_ptr.addr()), u64(name_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_mining_views`'s slot (ID 253).
+@export_c("calcite_host_v1_player_mining_views", host: true)
+fn host_player_mining_views(host: *u8, ctx: u64, player: u64, after: i64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 253, ctx, [player, u64.wrap(after), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `mining_visibility_settings`'s slot (ID 254).
+@export_c("calcite_host_v1_mining_visibility_settings", host: true)
+fn host_mining_visibility_settings(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 254, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `mining_visibility_stats`'s slot (ID 255).
+@export_c("calcite_host_v1_mining_visibility_stats", host: true)
+fn host_mining_visibility_stats(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 255, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_visibility_profile`'s slot (ID 256).
+@export_c("calcite_host_v1_player_visibility_profile", host: true)
+fn host_player_visibility_profile(host: *u8, ctx: u64, player: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 256, ctx, [player, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_set_visibility_profile`'s slot (ID 257).
+@export_c("calcite_host_v1_player_set_visibility_profile", host: true)
+fn host_player_set_visibility_profile(host: *u8, ctx: u64, player: u64, revision: i64, profile: u32, ticks: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 257, ctx, [player, u64.wrap(revision), u64(profile), u64(u32.wrap(ticks))]) }
+}
+
+/// `world_changes_watch`'s slot (ID 258).
+@export_c("calcite_host_v1_world_changes_watch", host: true)
+fn host_world_changes_watch(host: *u8, ctx: u64, world: u64, kinds: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 258, ctx, [world, u64(kinds)]) }
+}
+
+/// `world_changes_read`'s slot (ID 259).
+@export_c("calcite_host_v1_world_changes_read", host: true)
+fn host_world_changes_read(host: *u8, ctx: u64, world: u64, from: i64, most: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 259, ctx, [world, u64.wrap(from), u64(u32.wrap(most)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `world_guards_set`'s slot (ID 260).
+@export_c("calcite_host_v1_world_guards_set", host: true)
+fn host_world_guards_set(host: *u8, ctx: u64, world: u64, boxes_ptr: *const u8, boxes_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 260, ctx, [world, u64(boxes_ptr.addr()), u64(boxes_len)]) }
+}
+
+/// `world_edit`'s slot (ID 261).
+@export_c("calcite_host_v1_world_edit", host: true)
+fn host_world_edit(host: *u8, ctx: u64, world: u64, flags: u32, rate: i32, actor_most: i64, actor_least: i64, rows_ptr: *const u8, rows_len: usize, out: *i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 261, ctx, [world, u64(flags), u64(u32.wrap(rate)), u64.wrap(actor_most), u64.wrap(actor_least), u64(rows_ptr.addr()), u64(rows_len), u64(out.addr())]) }
+}
+
+/// `world_edit_read`'s slot (ID 262).
+@export_c("calcite_host_v1_world_edit_read", host: true)
+fn host_world_edit_read(host: *u8, ctx: u64, world: u64, edit: i64, from: i64, most: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 262, ctx, [world, u64.wrap(edit), u64.wrap(from), u64(u32.wrap(most)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `world_edit_end`'s slot (ID 263).
+@export_c("calcite_host_v1_world_edit_end", host: true)
+fn host_world_edit_end(host: *u8, ctx: u64, world: u64, edit: i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 263, ctx, [world, u64.wrap(edit)]) }
+}
+
+/// `world_copy`'s slot (ID 264).
+@export_c("calcite_host_v1_world_copy", host: true)
+fn host_world_copy(host: *u8, ctx: u64, world: u64, box_ptr: *const u8, box_len: usize, kinds: u32, rate: i32, out: *i64) -> i32 {
+    return unsafe { route(u64(host.addr()), 264, ctx, [world, u64(box_ptr.addr()), u64(box_len), u64(kinds), u64(u32.wrap(rate)), u64(out.addr())]) }
+}
+
+/// `player_set_time`'s slot (ID 265).
+@export_c("calcite_host_v1_player_set_time", host: true)
+fn host_player_set_time(host: *u8, ctx: u64, player: u64, mode: i32, ticks: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 265, ctx, [player, u64(u32.wrap(mode)), u64(u32.wrap(ticks))]) }
+}
+
+/// `player_set_weather`'s slot (ID 266).
+@export_c("calcite_host_v1_player_set_weather", host: true)
+fn host_player_set_weather(host: *u8, ctx: u64, player: u64, weather: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 266, ctx, [player, u64(u32.wrap(weather))]) }
+}
+
+/// `connection_server_steers`'s slot (ID 267).
+@export_c("calcite_host_v1_connection_server_steers", host: true)
+fn host_connection_server_steers(host: *u8, ctx: u64, connection: u64, on: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 267, ctx, [connection, u64(on)]) }
+}
+
+/// `connection_clicks_by_item`'s slot (ID 268).
+@export_c("calcite_host_v1_connection_clicks_by_item", host: true)
+fn host_connection_clicks_by_item(host: *u8, ctx: u64, connection: u64, on: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 268, ctx, [connection, u64(on)]) }
+}
+
+/// `connection_use_once`'s slot (ID 269).
+@export_c("calcite_host_v1_connection_use_once", host: true)
+fn host_connection_use_once(host: *u8, ctx: u64, connection: u64, on: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 269, ctx, [connection, u64(on)]) }
+}
+
+/// `player_teleport_cost_points`'s slot (ID 270).
+@export_c("calcite_host_v1_player_teleport_cost_points", host: true)
+fn host_player_teleport_cost_points(host: *u8, ctx: u64, player: u64, to_ptr: *const u8, to_len: usize, points: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 270, ctx, [player, u64(to_ptr.addr()), u64(to_len), u64(u32.wrap(points))]) }
+}
+
+/// `player_give_levels`'s slot (ID 271).
+@export_c("calcite_host_v1_player_give_levels", host: true)
+fn host_player_give_levels(host: *u8, ctx: u64, player: u64, levels: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 271, ctx, [player, u64(u32.wrap(levels))]) }
+}
+
+/// `player_set_experience`'s slot (ID 272).
+@export_c("calcite_host_v1_player_set_experience", host: true)
+fn host_player_set_experience(host: *u8, ctx: u64, player: u64, experience_ptr: *const u8, experience_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 272, ctx, [player, u64(experience_ptr.addr()), u64(experience_len)]) }
+}
+
+/// `player_show_experience`'s slot (ID 273).
+@export_c("calcite_host_v1_player_show_experience", host: true)
+fn host_player_show_experience(host: *u8, ctx: u64, player: u64, level: i32, progress: f32) -> i32 {
+    return unsafe { route(u64(host.addr()), 273, ctx, [player, u64(u32.wrap(level)), u64(progress.to_bits())]) }
+}
+
+/// `connection_resend`'s slot (ID 274).
+@export_c("calcite_host_v1_connection_resend", host: true)
+fn host_connection_resend(host: *u8, ctx: u64, connection: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 274, ctx, [connection]) }
+}
+
+/// `event_flags`'s slot (ID 275).
+@export_c("calcite_host_v1_event_flags", host: true)
+fn host_event_flags(host: *u8, ctx: u64, out: *u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 275, ctx, [u64(out.addr())]) }
+}
+
+/// `particle_show`'s slot (ID 276).
+@export_c("calcite_host_v1_particle_show", host: true)
+fn host_particle_show(host: *u8, ctx: u64, world: u64, particle_ptr: *const u8, particle_len: usize, at_ptr: *const u8, at_len: usize, spread_ptr: *const u8, spread_len: usize, count: i32, speed: f32, flags: u32, player: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 276, ctx, [world, u64(particle_ptr.addr()), u64(particle_len), u64(at_ptr.addr()), u64(at_len), u64(spread_ptr.addr()), u64(spread_len), u64(u32.wrap(count)), u64(speed.to_bits()), u64(flags), player]) }
+}
+
+/// `block_decay_leaves`'s slot (ID 277).
+@export_c("calcite_host_v1_block_decay_leaves", host: true)
+fn host_block_decay_leaves(host: *u8, ctx: u64, world: u64, pos_ptr: *const u8, pos_len: usize, state: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 277, ctx, [world, u64(pos_ptr.addr()), u64(pos_len), u64(state)]) }
+}
+
+/// `server_worlds`'s slot (ID 278).
+@export_c("calcite_host_v1_server_worlds", host: true)
+fn host_server_worlds(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 278, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `chunk_loaded`'s slot (ID 279).
+@export_c("calcite_host_v1_chunk_loaded", host: true)
+fn host_chunk_loaded(host: *u8, ctx: u64, world: u64, chunk_x: i32, chunk_z: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 279, ctx, [world, u64(u32.wrap(chunk_x)), u64(u32.wrap(chunk_z))]) }
+}
+
+/// `entity_world`'s slot (ID 280).
+@export_c("calcite_host_v1_entity_world", host: true)
+fn host_entity_world(host: *u8, ctx: u64, entity: u64, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 280, ctx, [entity, u64(out.addr())]) }
+}
+
+/// `entity_by_uuid`'s slot (ID 281).
+@export_c("calcite_host_v1_entity_by_uuid", host: true)
+fn host_entity_by_uuid(host: *u8, ctx: u64, uuid_ptr: *const u8, uuid_len: usize, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 281, ctx, [u64(uuid_ptr.addr()), u64(uuid_len), u64(out.addr())]) }
+}
+
+/// `player_has_played`'s slot (ID 282).
+@export_c("calcite_host_v1_player_has_played", host: true)
+fn host_player_has_played(host: *u8, ctx: u64, uuid_ptr: *const u8, uuid_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 282, ctx, [u64(uuid_ptr.addr()), u64(uuid_len)]) }
+}
+
+/// `data_folder_read`'s slot (ID 283).
+@export_c("calcite_host_v1_data_folder_read", host: true)
+fn host_data_folder_read(host: *u8, ctx: u64, path_ptr: *const u8, path_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 283, ctx, [u64(path_ptr.addr()), u64(path_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `data_folder_write`'s slot (ID 284).
+@export_c("calcite_host_v1_data_folder_write", host: true)
+fn host_data_folder_write(host: *u8, ctx: u64, path_ptr: *const u8, path_len: usize, data_ptr: *const u8, data_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 284, ctx, [u64(path_ptr.addr()), u64(path_len), u64(data_ptr.addr()), u64(data_len)]) }
+}
+
+/// `data_folder_append`'s slot (ID 285).
+@export_c("calcite_host_v1_data_folder_append", host: true)
+fn host_data_folder_append(host: *u8, ctx: u64, path_ptr: *const u8, path_len: usize, data_ptr: *const u8, data_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 285, ctx, [u64(path_ptr.addr()), u64(path_len), u64(data_ptr.addr()), u64(data_len)]) }
+}
+
+/// `data_folder_stat`'s slot (ID 286).
+@export_c("calcite_host_v1_data_folder_stat", host: true)
+fn host_data_folder_stat(host: *u8, ctx: u64, path_ptr: *const u8, path_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 286, ctx, [u64(path_ptr.addr()), u64(path_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `data_folder_list`'s slot (ID 287).
+@export_c("calcite_host_v1_data_folder_list", host: true)
+fn host_data_folder_list(host: *u8, ctx: u64, path_ptr: *const u8, path_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 287, ctx, [u64(path_ptr.addr()), u64(path_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `data_folder_make`'s slot (ID 288).
+@export_c("calcite_host_v1_data_folder_make", host: true)
+fn host_data_folder_make(host: *u8, ctx: u64, path_ptr: *const u8, path_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 288, ctx, [u64(path_ptr.addr()), u64(path_len)]) }
+}
+
+/// `data_folder_remove`'s slot (ID 289).
+@export_c("calcite_host_v1_data_folder_remove", host: true)
+fn host_data_folder_remove(host: *u8, ctx: u64, path_ptr: *const u8, path_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 289, ctx, [u64(path_ptr.addr()), u64(path_len)]) }
+}
+
+/// `data_folder_rename`'s slot (ID 290).
+@export_c("calcite_host_v1_data_folder_rename", host: true)
+fn host_data_folder_rename(host: *u8, ctx: u64, from_ptr: *const u8, from_len: usize, to_ptr: *const u8, to_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 290, ctx, [u64(from_ptr.addr()), u64(from_len), u64(to_ptr.addr()), u64(to_len)]) }
+}
+
+/// `chunk_load`'s slot (ID 291).
+@export_c("calcite_host_v1_chunk_load", host: true)
+fn host_chunk_load(host: *u8, ctx: u64, world: u64, chunk_x: i32, chunk_z: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 291, ctx, [world, u64(u32.wrap(chunk_x)), u64(u32.wrap(chunk_z))]) }
+}
+
+/// `server_online_mode`'s slot (ID 292).
+@export_c("calcite_host_v1_server_online_mode", host: true)
+fn host_server_online_mode(host: *u8, ctx: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 292, ctx, []) }
+}
+
+/// `server_max_players`'s slot (ID 293).
+@export_c("calcite_host_v1_server_max_players", host: true)
+fn host_server_max_players(host: *u8, ctx: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 293, ctx, []) }
+}
+
+/// `server_level_name`'s slot (ID 294).
+@export_c("calcite_host_v1_server_level_name", host: true)
+fn host_server_level_name(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 294, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `world_uuid`'s slot (ID 295).
+@export_c("calcite_host_v1_world_uuid", host: true)
+fn host_world_uuid(host: *u8, ctx: u64, world: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 295, ctx, [world, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_op_level`'s slot (ID 296).
+@export_c("calcite_host_v1_player_op_level", host: true)
+fn host_player_op_level(host: *u8, ctx: u64, uuid_ptr: *const u8, uuid_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 296, ctx, [u64(uuid_ptr.addr()), u64(uuid_len)]) }
+}
+
+/// `player_sound`'s slot (ID 297).
+@export_c("calcite_host_v1_player_sound", host: true)
+fn host_player_sound(host: *u8, ctx: u64, player: u64, sound_ptr: *const u8, sound_len: usize, category: u32, at_ptr: *const u8, at_len: usize, volume: f32, pitch: f32) -> i32 {
+    return unsafe { route(u64(host.addr()), 297, ctx, [player, u64(sound_ptr.addr()), u64(sound_len), u64(category), u64(at_ptr.addr()), u64(at_len), u64(volume.to_bits()), u64(pitch.to_bits())]) }
+}
+
+/// `world_sound`'s slot (ID 298).
+@export_c("calcite_host_v1_world_sound", host: true)
+fn host_world_sound(host: *u8, ctx: u64, world: u64, sound_ptr: *const u8, sound_len: usize, category: u32, at_ptr: *const u8, at_len: usize, volume: f32, pitch: f32) -> i32 {
+    return unsafe { route(u64(host.addr()), 298, ctx, [world, u64(sound_ptr.addr()), u64(sound_len), u64(category), u64(at_ptr.addr()), u64(at_len), u64(volume.to_bits()), u64(pitch.to_bits())]) }
+}
+
+/// `permission_check_default`'s slot (ID 299).
+@export_c("calcite_host_v1_permission_check_default", host: true)
+fn host_permission_check_default(host: *u8, ctx: u64, player: u64, node_ptr: *const u8, node_len: usize, granted_to: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 299, ctx, [player, u64(node_ptr.addr()), u64(node_len), u64(granted_to)]) }
+}
+
+/// `plugin_limits`'s slot (ID 300).
+@export_c("calcite_host_v1_plugin_limits", host: true)
+fn host_plugin_limits(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 300, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_event`'s slot (ID 301).
+@export_c("calcite_host_v1_live_event", host: true)
+fn host_live_event(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 301, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_block_get`'s slot (ID 302).
+@export_c("calcite_host_v1_live_block_get", host: true)
+fn host_live_block_get(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, out: *u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 302, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(out.addr())]) }
+}
+
+/// `live_blocks_read`'s slot (ID 303).
+@export_c("calcite_host_v1_live_blocks_read", host: true)
+fn host_live_blocks_read(host: *u8, ctx: u64, world: u64, box_ptr: *const u8, box_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 303, ctx, [world, u64(box_ptr.addr()), u64(box_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_block_set`'s slot (ID 304).
+@export_c("calcite_host_v1_live_block_set", host: true)
+fn host_live_block_set(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, state: u32, flags: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 304, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(state), u64(flags)]) }
+}
+
+/// `live_block_break`'s slot (ID 305).
+@export_c("calcite_host_v1_live_block_break", host: true)
+fn host_live_block_break(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, drop: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 305, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(drop)]) }
+}
+
+/// `live_block_update`'s slot (ID 306).
+@export_c("calcite_host_v1_live_block_update", host: true)
+fn host_live_block_update(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, what: u32, side: u32, source: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 306, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(what), u64(side), u64(source)]) }
+}
+
+/// `live_signal`'s slot (ID 307).
+@export_c("calcite_host_v1_live_signal", host: true)
+fn host_live_signal(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, what: u32, side: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 307, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(what), u64(side)]) }
+}
+
+/// `live_signal_set`'s slot (ID 308).
+@export_c("calcite_host_v1_live_signal_set", host: true)
+fn host_live_signal_set(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, weak: u32, strong: u32, analog: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 308, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(weak), u64(strong), u64(u32.wrap(analog))]) }
+}
+
+/// `live_tick_schedule`'s slot (ID 309).
+@export_c("calcite_host_v1_live_tick_schedule", host: true)
+fn host_live_tick_schedule(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, delay: u32, priority: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 309, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(delay), u64(u32.wrap(priority))]) }
+}
+
+/// `live_block_entity_read`'s slot (ID 310).
+@export_c("calcite_host_v1_live_block_entity_read", host: true)
+fn host_live_block_entity_read(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 310, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_block_entity_write`'s slot (ID 311).
+@export_c("calcite_host_v1_live_block_entity_write", host: true)
+fn host_live_block_entity_write(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, saved_ptr: *const u8, saved_len: usize, client_ptr: *const u8, client_len: usize, send: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 311, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(saved_ptr.addr()), u64(saved_len), u64(client_ptr.addr()), u64(client_len), u64(send)]) }
+}
+
+/// `live_chunk_state`'s slot (ID 312).
+@export_c("calcite_host_v1_live_chunk_state", host: true)
+fn host_live_chunk_state(host: *u8, ctx: u64, world: u64, chunk_x: i32, chunk_z: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 312, ctx, [world, u64(u32.wrap(chunk_x)), u64(u32.wrap(chunk_z))]) }
+}
+
+/// `live_worlds`'s slot (ID 313).
+@export_c("calcite_host_v1_live_worlds", host: true)
+fn host_live_worlds(host: *u8, ctx: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 313, ctx, [u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_world`'s slot (ID 314).
+@export_c("calcite_host_v1_live_world", host: true)
+fn host_live_world(host: *u8, ctx: u64, world: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 314, ctx, [world, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_clip`'s slot (ID 315).
+@export_c("calcite_host_v1_live_clip", host: true)
+fn host_live_clip(host: *u8, ctx: u64, world: u64, from_ptr: *const u8, from_len: usize, to_ptr: *const u8, to_len: usize, blocks: u32, fluids: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 315, ctx, [world, u64(from_ptr.addr()), u64(from_len), u64(to_ptr.addr()), u64(to_len), u64(blocks), u64(fluids), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_collide`'s slot (ID 316).
+@export_c("calcite_host_v1_live_collide", host: true)
+fn host_live_collide(host: *u8, ctx: u64, world: u64, box_ptr: *const u8, box_len: usize, motion_ptr: *const u8, motion_len: usize, entity: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 316, ctx, [world, u64(box_ptr.addr()), u64(box_len), u64(motion_ptr.addr()), u64(motion_len), entity, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_level_event`'s slot (ID 317).
+@export_c("calcite_host_v1_live_level_event", host: true)
+fn host_live_level_event(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, event: i32, data: i32, except: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 317, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(u32.wrap(event)), u64(u32.wrap(data)), except]) }
+}
+
+/// `live_destroy_progress`'s slot (ID 318).
+@export_c("calcite_host_v1_live_destroy_progress", host: true)
+fn host_live_destroy_progress(host: *u8, ctx: u64, world: u64, breaker: i32, x: i32, y: i32, z: i32, progress: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 318, ctx, [world, u64(u32.wrap(breaker)), u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(u32.wrap(progress))]) }
+}
+
+/// `live_sound`'s slot (ID 319).
+@export_c("calcite_host_v1_live_sound", host: true)
+fn host_live_sound(host: *u8, ctx: u64, world: u64, sound: u64, source: u32, at_ptr: *const u8, at_len: usize, volume: f32, pitch: f32, except: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 319, ctx, [world, sound, u64(source), u64(at_ptr.addr()), u64(at_len), u64(volume.to_bits()), u64(pitch.to_bits()), except]) }
+}
+
+/// `live_particles`'s slot (ID 320).
+@export_c("calcite_host_v1_live_particles", host: true)
+fn host_live_particles(host: *u8, ctx: u64, world: u64, particle_ptr: *const u8, particle_len: usize, at_ptr: *const u8, at_len: usize, spread_ptr: *const u8, spread_len: usize, speed: f32, count: i32, far: u32, only: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 320, ctx, [world, u64(particle_ptr.addr()), u64(particle_len), u64(at_ptr.addr()), u64(at_len), u64(spread_ptr.addr()), u64(spread_len), u64(speed.to_bits()), u64(u32.wrap(count)), u64(far), only]) }
+}
+
+/// `live_game_event`'s slot (ID 321).
+@export_c("calcite_host_v1_live_game_event", host: true)
+fn host_live_game_event(host: *u8, ctx: u64, world: u64, event_ptr: *const u8, event_len: usize, at_ptr: *const u8, at_len: usize, entity: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 321, ctx, [world, u64(event_ptr.addr()), u64(event_len), u64(at_ptr.addr()), u64(at_len), entity]) }
+}
+
+/// `live_explode`'s slot (ID 322).
+@export_c("calcite_host_v1_live_explode", host: true)
+fn host_live_explode(host: *u8, ctx: u64, world: u64, at_ptr: *const u8, at_len: usize, power: f32, fire: u32, blocks: u32, source: u64, damage_ptr: *const u8, damage_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 322, ctx, [world, u64(at_ptr.addr()), u64(at_len), u64(power.to_bits()), u64(fire), u64(blocks), source, u64(damage_ptr.addr()), u64(damage_len)]) }
+}
+
+/// `live_drops`'s slot (ID 323).
+@export_c("calcite_host_v1_live_drops", host: true)
+fn host_live_drops(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, state: u32, tool_ptr: *const u8, tool_len: usize, entity: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 323, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(state), u64(tool_ptr.addr()), u64(tool_len), entity, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_loot`'s slot (ID 324).
+@export_c("calcite_host_v1_live_loot", host: true)
+fn host_live_loot(host: *u8, ctx: u64, world: u64, table_ptr: *const u8, table_len: usize, at_ptr: *const u8, at_len: usize, tool_ptr: *const u8, tool_len: usize, entity: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 324, ctx, [world, u64(table_ptr.addr()), u64(table_len), u64(at_ptr.addr()), u64(at_len), u64(tool_ptr.addr()), u64(tool_len), entity, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_light`'s slot (ID 325).
+@export_c("calcite_host_v1_live_light", host: true)
+fn host_live_light(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, kind: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 325, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(kind)]) }
+}
+
+/// `live_biome`'s slot (ID 326).
+@export_c("calcite_host_v1_live_biome", host: true)
+fn host_live_biome(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 326, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_survives`'s slot (ID 327).
+@export_c("calcite_host_v1_live_survives", host: true)
+fn host_live_survives(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, state: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 327, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(state)]) }
+}
+
+/// `live_entities`'s slot (ID 328).
+@export_c("calcite_host_v1_live_entities", host: true)
+fn host_live_entities(host: *u8, ctx: u64, world: u64, box_ptr: *const u8, box_len: usize, what: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 328, ctx, [world, u64(box_ptr.addr()), u64(box_len), u64(what), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity`'s slot (ID 329).
+@export_c("calcite_host_v1_live_entity", host: true)
+fn host_live_entity(host: *u8, ctx: u64, entity: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 329, ctx, [entity, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_by_uuid`'s slot (ID 330).
+@export_c("calcite_host_v1_live_entity_by_uuid", host: true)
+fn host_live_entity_by_uuid(host: *u8, ctx: u64, uuid_ptr: *const u8, uuid_len: usize, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 330, ctx, [u64(uuid_ptr.addr()), u64(uuid_len), u64(out.addr())]) }
+}
+
+/// `live_entity_spawn`'s slot (ID 331).
+@export_c("calcite_host_v1_live_entity_spawn", host: true)
+fn host_live_entity_spawn(host: *u8, ctx: u64, world: u64, kind: u64, at_ptr: *const u8, at_len: usize, nbt_ptr: *const u8, nbt_len: usize, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 331, ctx, [world, kind, u64(at_ptr.addr()), u64(at_len), u64(nbt_ptr.addr()), u64(nbt_len), u64(out.addr())]) }
+}
+
+/// `live_item_spawn`'s slot (ID 332).
+@export_c("calcite_host_v1_live_item_spawn", host: true)
+fn host_live_item_spawn(host: *u8, ctx: u64, world: u64, at_ptr: *const u8, at_len: usize, motion_ptr: *const u8, motion_len: usize, stack_ptr: *const u8, stack_len: usize, delay: i32, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 332, ctx, [world, u64(at_ptr.addr()), u64(at_len), u64(motion_ptr.addr()), u64(motion_len), u64(stack_ptr.addr()), u64(stack_len), u64(u32.wrap(delay)), u64(out.addr())]) }
+}
+
+/// `live_entity_remove`'s slot (ID 333).
+@export_c("calcite_host_v1_live_entity_remove", host: true)
+fn host_live_entity_remove(host: *u8, ctx: u64, entity: u64, how: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 333, ctx, [entity, u64(how)]) }
+}
+
+/// `live_entity_place`'s slot (ID 334).
+@export_c("calcite_host_v1_live_entity_place", host: true)
+fn host_live_entity_place(host: *u8, ctx: u64, entity: u64, at_ptr: *const u8, at_len: usize, how: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 334, ctx, [entity, u64(at_ptr.addr()), u64(at_len), u64(how)]) }
+}
+
+/// `live_entity_move`'s slot (ID 335).
+@export_c("calcite_host_v1_live_entity_move", host: true)
+fn host_live_entity_move(host: *u8, ctx: u64, entity: u64, mover: u32, motion_ptr: *const u8, motion_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 335, ctx, [entity, u64(mover), u64(motion_ptr.addr()), u64(motion_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_motion`'s slot (ID 336).
+@export_c("calcite_host_v1_live_entity_motion", host: true)
+fn host_live_entity_motion(host: *u8, ctx: u64, entity: u64, motion_ptr: *const u8, motion_len: usize, sync: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 336, ctx, [entity, u64(motion_ptr.addr()), u64(motion_len), u64(sync)]) }
+}
+
+/// `live_entity_set`'s slot (ID 337).
+@export_c("calcite_host_v1_live_entity_set", host: true)
+fn host_live_entity_set(host: *u8, ctx: u64, entity: u64, what: u32, value: f64) -> i32 {
+    return unsafe { route(u64(host.addr()), 337, ctx, [entity, u64(what), value.to_bits()]) }
+}
+
+/// `live_entity_read`'s slot (ID 338).
+@export_c("calcite_host_v1_live_entity_read", host: true)
+fn host_live_entity_read(host: *u8, ctx: u64, entity: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 338, ctx, [entity, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_write`'s slot (ID 339).
+@export_c("calcite_host_v1_live_entity_write", host: true)
+fn host_live_entity_write(host: *u8, ctx: u64, entity: u64, nbt_ptr: *const u8, nbt_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 339, ctx, [entity, u64(nbt_ptr.addr()), u64(nbt_len)]) }
+}
+
+/// `live_entity_kept`'s slot (ID 340).
+@export_c("calcite_host_v1_live_entity_kept", host: true)
+fn host_live_entity_kept(host: *u8, ctx: u64, entity: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 340, ctx, [entity, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_keep`'s slot (ID 341).
+@export_c("calcite_host_v1_live_entity_keep", host: true)
+fn host_live_entity_keep(host: *u8, ctx: u64, entity: u64, nbt_ptr: *const u8, nbt_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 341, ctx, [entity, u64(nbt_ptr.addr()), u64(nbt_len)]) }
+}
+
+/// `live_entity_client`'s slot (ID 342).
+@export_c("calcite_host_v1_live_entity_client", host: true)
+fn host_live_entity_client(host: *u8, ctx: u64, entity: u64, channel_ptr: *const u8, channel_len: usize, payload_ptr: *const u8, payload_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 342, ctx, [entity, u64(channel_ptr.addr()), u64(channel_len), u64(payload_ptr.addr()), u64(payload_len)]) }
+}
+
+/// `live_entity_slot`'s slot (ID 343).
+@export_c("calcite_host_v1_live_entity_slot", host: true)
+fn host_live_entity_slot(host: *u8, ctx: u64, entity: u64, slot: u32, value_ptr: *const u8, value_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 343, ctx, [entity, u64(slot), u64(value_ptr.addr()), u64(value_len)]) }
+}
+
+/// `live_entity_hurt`'s slot (ID 344).
+@export_c("calcite_host_v1_live_entity_hurt", host: true)
+fn host_live_entity_hurt(host: *u8, ctx: u64, entity: u64, damage_ptr: *const u8, damage_len: usize, amount: f32, source: u64, direct: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 344, ctx, [entity, u64(damage_ptr.addr()), u64(damage_len), u64(amount.to_bits()), source, direct]) }
+}
+
+/// `live_entity_ride`'s slot (ID 345).
+@export_c("calcite_host_v1_live_entity_ride", host: true)
+fn host_live_entity_ride(host: *u8, ctx: u64, entity: u64, vehicle: u64, force: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 345, ctx, [entity, vehicle, u64(force)]) }
+}
+
+/// `live_entity_riders`'s slot (ID 346).
+@export_c("calcite_host_v1_live_entity_riders", host: true)
+fn host_live_entity_riders(host: *u8, ctx: u64, entity: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 346, ctx, [entity, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_stack`'s slot (ID 347).
+@export_c("calcite_host_v1_live_entity_stack", host: true)
+fn host_live_entity_stack(host: *u8, ctx: u64, entity: u64, slot: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 347, ctx, [entity, u64(slot), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_stack_set`'s slot (ID 348).
+@export_c("calcite_host_v1_live_entity_stack_set", host: true)
+fn host_live_entity_stack_set(host: *u8, ctx: u64, entity: u64, slot: u32, stack_ptr: *const u8, stack_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 348, ctx, [entity, u64(slot), u64(stack_ptr.addr()), u64(stack_len)]) }
+}
+
+/// `live_watchers`'s slot (ID 349).
+@export_c("calcite_host_v1_live_watchers", host: true)
+fn host_live_watchers(host: *u8, ctx: u64, entity: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 349, ctx, [entity, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_chunk_watchers`'s slot (ID 350).
+@export_c("calcite_host_v1_live_chunk_watchers", host: true)
+fn host_live_chunk_watchers(host: *u8, ctx: u64, world: u64, chunk_x: i32, chunk_z: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 350, ctx, [world, u64(u32.wrap(chunk_x)), u64(u32.wrap(chunk_z)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_player`'s slot (ID 351).
+@export_c("calcite_host_v1_live_player", host: true)
+fn host_live_player(host: *u8, ctx: u64, player: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 351, ctx, [player, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_player_stack`'s slot (ID 352).
+@export_c("calcite_host_v1_live_player_stack", host: true)
+fn host_live_player_stack(host: *u8, ctx: u64, player: u64, slot: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 352, ctx, [player, u64(slot), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_player_stack_set`'s slot (ID 353).
+@export_c("calcite_host_v1_live_player_stack_set", host: true)
+fn host_live_player_stack_set(host: *u8, ctx: u64, player: u64, slot: u32, stack_ptr: *const u8, stack_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 353, ctx, [player, u64(slot), u64(stack_ptr.addr()), u64(stack_len)]) }
+}
+
+/// `live_player_give`'s slot (ID 354).
+@export_c("calcite_host_v1_live_player_give", host: true)
+fn host_live_player_give(host: *u8, ctx: u64, player: u64, stack_ptr: *const u8, stack_len: usize, drop: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 354, ctx, [player, u64(stack_ptr.addr()), u64(stack_len), u64(drop), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_player_cooldown`'s slot (ID 355).
+@export_c("calcite_host_v1_live_player_cooldown", host: true)
+fn host_live_player_cooldown(host: *u8, ctx: u64, player: u64, item: u32, ticks: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 355, ctx, [player, u64(item), u64(u32.wrap(ticks))]) }
+}
+
+/// `live_player_grant`'s slot (ID 356).
+@export_c("calcite_host_v1_live_player_grant", host: true)
+fn host_live_player_grant(host: *u8, ctx: u64, player: u64, advancement_ptr: *const u8, advancement_len: usize, criterion_ptr: *const u8, criterion_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 356, ctx, [player, u64(advancement_ptr.addr()), u64(advancement_len), u64(criterion_ptr.addr()), u64(criterion_len)]) }
+}
+
+/// `live_player_stat_add`'s slot (ID 357).
+@export_c("calcite_host_v1_live_player_stat_add", host: true)
+fn host_live_player_stat_add(host: *u8, ctx: u64, player: u64, kind_ptr: *const u8, kind_len: usize, name_ptr: *const u8, name_len: usize, amount: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 357, ctx, [player, u64(kind_ptr.addr()), u64(kind_len), u64(name_ptr.addr()), u64(name_len), u64(u32.wrap(amount))]) }
+}
+
+/// `live_player_using`'s slot (ID 358).
+@export_c("calcite_host_v1_live_player_using", host: true)
+fn host_live_player_using(host: *u8, ctx: u64, player: u64, hand: u32, on: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 358, ctx, [player, u64(hand), u64(on)]) }
+}
+
+/// `live_menu_open`'s slot (ID 359).
+@export_c("calcite_host_v1_live_menu_open", host: true)
+fn host_live_menu_open(host: *u8, ctx: u64, player: u64, menu: u64, title_ptr: *const u8, title_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 359, ctx, [player, menu, u64(title_ptr.addr()), u64(title_len)]) }
+}
+
+/// `live_menu_slots`'s slot (ID 360).
+@export_c("calcite_host_v1_live_menu_slots", host: true)
+fn host_live_menu_slots(host: *u8, ctx: u64, player: u64, stacks_ptr: *const u8, stacks_len: usize, carried_ptr: *const u8, carried_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 360, ctx, [player, u64(stacks_ptr.addr()), u64(stacks_len), u64(carried_ptr.addr()), u64(carried_len)]) }
+}
+
+/// `live_menu_slot`'s slot (ID 361).
+@export_c("calcite_host_v1_live_menu_slot", host: true)
+fn host_live_menu_slot(host: *u8, ctx: u64, player: u64, slot: i32, stack_ptr: *const u8, stack_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 361, ctx, [player, u64(u32.wrap(slot)), u64(stack_ptr.addr()), u64(stack_len)]) }
+}
+
+/// `live_menu_number`'s slot (ID 362).
+@export_c("calcite_host_v1_live_menu_number", host: true)
+fn host_live_menu_number(host: *u8, ctx: u64, player: u64, index: u32, value: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 362, ctx, [player, u64(index), u64(u32.wrap(value))]) }
+}
+
+/// `live_menu_close`'s slot (ID 363).
+@export_c("calcite_host_v1_live_menu_close", host: true)
+fn host_live_menu_close(host: *u8, ctx: u64, player: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 363, ctx, [player]) }
+}
+
+/// `live_container`'s slot (ID 364).
+@export_c("calcite_host_v1_live_container", host: true)
+fn host_live_container(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 364, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z))]) }
+}
+
+/// `live_container_read`'s slot (ID 365).
+@export_c("calcite_host_v1_live_container_read", host: true)
+fn host_live_container_read(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 365, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_container_set`'s slot (ID 366).
+@export_c("calcite_host_v1_live_container_set", host: true)
+fn host_live_container_set(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, slot: u32, stack_ptr: *const u8, stack_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 366, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(slot), u64(stack_ptr.addr()), u64(stack_len)]) }
+}
+
+/// `live_container_side`'s slot (ID 367).
+@export_c("calcite_host_v1_live_container_side", host: true)
+fn host_live_container_side(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, side: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 367, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(side), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_container_may`'s slot (ID 368).
+@export_c("calcite_host_v1_live_container_may", host: true)
+fn host_live_container_may(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, slot: u32, stack_ptr: *const u8, stack_len: usize, side: u32, take: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 368, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(slot), u64(stack_ptr.addr()), u64(stack_len), u64(side), u64(take)]) }
+}
+
+/// `live_tag`'s slot (ID 369).
+@export_c("calcite_host_v1_live_tag", host: true)
+fn host_live_tag(host: *u8, ctx: u64, registry_ptr: *const u8, registry_len: usize, tag_ptr: *const u8, tag_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 369, ctx, [u64(registry_ptr.addr()), u64(registry_len), u64(tag_ptr.addr()), u64(tag_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_resources`'s slot (ID 370).
+@export_c("calcite_host_v1_live_resources", host: true)
+fn host_live_resources(host: *u8, ctx: u64, folder_ptr: *const u8, folder_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 370, ctx, [u64(folder_ptr.addr()), u64(folder_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_resource`'s slot (ID 371).
+@export_c("calcite_host_v1_live_resource", host: true)
+fn host_live_resource(host: *u8, ctx: u64, id_ptr: *const u8, id_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 371, ctx, [u64(id_ptr.addr()), u64(id_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_item`'s slot (ID 372).
+@export_c("calcite_host_v1_live_item", host: true)
+fn host_live_item(host: *u8, ctx: u64, item: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 372, ctx, [u64(item), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_burn_time`'s slot (ID 373).
+@export_c("calcite_host_v1_live_burn_time", host: true)
+fn host_live_burn_time(host: *u8, ctx: u64, stack_ptr: *const u8, stack_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 373, ctx, [u64(stack_ptr.addr()), u64(stack_len)]) }
+}
+
+/// `live_act`'s slot (ID 374).
+@export_c("calcite_host_v1_live_act", host: true)
+fn host_live_act(host: *u8, ctx: u64, world: u64, act_ptr: *const u8, act_len: usize, stack_ptr: *const u8, stack_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 374, ctx, [world, u64(act_ptr.addr()), u64(act_len), u64(stack_ptr.addr()), u64(stack_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_stack_encode`'s slot (ID 375).
+@export_c("calcite_host_v1_live_stack_encode", host: true)
+fn host_live_stack_encode(host: *u8, ctx: u64, stack_ptr: *const u8, stack_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 375, ctx, [u64(stack_ptr.addr()), u64(stack_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_stack_decode`'s slot (ID 376).
+@export_c("calcite_host_v1_live_stack_decode", host: true)
+fn host_live_stack_decode(host: *u8, ctx: u64, data_ptr: *const u8, data_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 376, ctx, [u64(data_ptr.addr()), u64(data_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_stack_json`'s slot (ID 377).
+@export_c("calcite_host_v1_live_stack_json", host: true)
+fn host_live_stack_json(host: *u8, ctx: u64, json_ptr: *const u8, json_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 377, ctx, [u64(json_ptr.addr()), u64(json_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_may_build`'s slot (ID 378).
+@export_c("calcite_host_v1_live_may_build", host: true)
+fn host_live_may_build(host: *u8, ctx: u64, player: u64, x: i32, y: i32, z: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 378, ctx, [player, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z))]) }
+}
+
+/// `live_craft`'s slot (ID 379).
+@export_c("calcite_host_v1_live_craft", host: true)
+fn host_live_craft(host: *u8, ctx: u64, world: u64, width: u32, height: u32, grid_ptr: *const u8, grid_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 379, ctx, [world, u64(width), u64(height), u64(grid_ptr.addr()), u64(grid_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_player_stacks`'s slot (ID 380).
+@export_c("calcite_host_v1_live_player_stacks", host: true)
+fn host_live_player_stacks(host: *u8, ctx: u64, player: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 380, ctx, [player, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_block_shape`'s slot (ID 381).
+@export_c("calcite_host_v1_live_block_shape", host: true)
+fn host_live_block_shape(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, state: u32, side: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 381, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(state), u64(side)]) }
+}
+
+/// `live_block_entity_client`'s slot (ID 382).
+@export_c("calcite_host_v1_live_block_entity_client", host: true)
+fn host_live_block_entity_client(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 382, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_portal_exit`'s slot (ID 383).
+@export_c("calcite_host_v1_live_portal_exit", host: true)
+fn host_live_portal_exit(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, side: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 383, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(side), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_effect`'s slot (ID 384).
+@export_c("calcite_host_v1_live_entity_effect", host: true)
+fn host_live_entity_effect(host: *u8, ctx: u64, entity: u64, effect_ptr: *const u8, effect_len: usize, ticks: i32, amplifier: i32, flags: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 384, ctx, [entity, u64(effect_ptr.addr()), u64(effect_len), u64(u32.wrap(ticks)), u64(u32.wrap(amplifier)), u64(flags)]) }
+}
+
+/// `live_fluid_tick`'s slot (ID 385).
+@export_c("calcite_host_v1_live_fluid_tick", host: true)
+fn host_live_fluid_tick(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, delay: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 385, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(u32.wrap(delay))]) }
+}
+
+/// `live_scores`'s slot (ID 386).
+@export_c("calcite_host_v1_live_scores", host: true)
+fn host_live_scores(host: *u8, ctx: u64, objective_ptr: *const u8, objective_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 386, ctx, [u64(objective_ptr.addr()), u64(objective_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_objective_add`'s slot (ID 387).
+@export_c("calcite_host_v1_live_objective_add", host: true)
+fn host_live_objective_add(host: *u8, ctx: u64, name_ptr: *const u8, name_len: usize, criterion_ptr: *const u8, criterion_len: usize, title_ptr: *const u8, title_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 387, ctx, [u64(name_ptr.addr()), u64(name_len), u64(criterion_ptr.addr()), u64(criterion_len), u64(title_ptr.addr()), u64(title_len)]) }
+}
+
+/// `live_score_set`'s slot (ID 388).
+@export_c("calcite_host_v1_live_score_set", host: true)
+fn host_live_score_set(host: *u8, ctx: u64, objective_ptr: *const u8, objective_len: usize, holder_ptr: *const u8, holder_len: usize, value: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 388, ctx, [u64(objective_ptr.addr()), u64(objective_len), u64(holder_ptr.addr()), u64(holder_len), u64(u32.wrap(value))]) }
+}
+
+/// `live_player_stat_value`'s slot (ID 389).
+@export_c("calcite_host_v1_live_player_stat_value", host: true)
+fn host_live_player_stat_value(host: *u8, ctx: u64, player: u64, kind_ptr: *const u8, kind_len: usize, name_ptr: *const u8, name_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 389, ctx, [player, u64(kind_ptr.addr()), u64(kind_len), u64(name_ptr.addr()), u64(name_len)]) }
+}
+
+/// `live_text_resolve`'s slot (ID 390).
+@export_c("calcite_host_v1_live_text_resolve", host: true)
+fn host_live_text_resolve(host: *u8, ctx: u64, world: u64, text_ptr: *const u8, text_len: usize, x: i32, y: i32, z: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 390, ctx, [world, u64(text_ptr.addr()), u64(text_len), u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_level`'s slot (ID 391).
+@export_c("calcite_host_v1_live_entity_level", host: true)
+fn host_live_entity_level(host: *u8, ctx: u64, entity: u64, world: u64, at_ptr: *const u8, at_len: usize, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 391, ctx, [entity, world, u64(at_ptr.addr()), u64(at_len), u64(out.addr())]) }
+}
+
+/// `live_entity_box`'s slot (ID 392).
+@export_c("calcite_host_v1_live_entity_box", host: true)
+fn host_live_entity_box(host: *u8, ctx: u64, entity: u64, box_ptr: *const u8, box_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 392, ctx, [entity, u64(box_ptr.addr()), u64(box_len)]) }
+}
+
+/// `live_entity_seat`'s slot (ID 393).
+@export_c("calcite_host_v1_live_entity_seat", host: true)
+fn host_live_entity_seat(host: *u8, ctx: u64, vehicle: u64, rider: u64, offset_ptr: *const u8, offset_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 393, ctx, [vehicle, rider, u64(offset_ptr.addr()), u64(offset_len)]) }
+}
+
+/// `live_entity_held`'s slot (ID 394).
+@export_c("calcite_host_v1_live_entity_held", host: true)
+fn host_live_entity_held(host: *u8, ctx: u64, rider: u64, vehicle: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 394, ctx, [rider, vehicle, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_spawn_data`'s slot (ID 395).
+@export_c("calcite_host_v1_live_entity_spawn_data", host: true)
+fn host_live_entity_spawn_data(host: *u8, ctx: u64, entity: u64, channel_ptr: *const u8, channel_len: usize, payload_ptr: *const u8, payload_len: usize, when_seen: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 395, ctx, [entity, u64(channel_ptr.addr()), u64(channel_len), u64(payload_ptr.addr()), u64(payload_len), u64(when_seen)]) }
+}
+
+/// `live_entity_numbered`'s slot (ID 396).
+@export_c("calcite_host_v1_live_entity_numbered", host: true)
+fn host_live_entity_numbered(host: *u8, ctx: u64, world: u64, id: i32, out: *u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 396, ctx, [world, u64(u32.wrap(id)), u64(out.addr())]) }
+}
+
+/// `live_entity_extra`'s slot (ID 397).
+@export_c("calcite_host_v1_live_entity_extra", host: true)
+fn host_live_entity_extra(host: *u8, ctx: u64, entity: u64, place: u32, serializer: u32, value_ptr: *const u8, value_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 397, ctx, [entity, u64(place), u64(serializer), u64(value_ptr.addr()), u64(value_len)]) }
+}
+
+/// `live_entity_watch`'s slot (ID 398).
+@export_c("calcite_host_v1_live_entity_watch", host: true)
+fn host_live_entity_watch(host: *u8, ctx: u64, kind: u64, what: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 398, ctx, [kind, u64(what)]) }
+}
+
+/// `live_block_projectile`'s slot (ID 399).
+@export_c("calcite_host_v1_live_block_projectile", host: true)
+fn host_live_block_projectile(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, side: u32, at_ptr: *const u8, at_len: usize, projectile: u64, owner: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 399, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(side), u64(at_ptr.addr()), u64(at_len), projectile, owner]) }
+}
+
+/// `live_entity_attacked`'s slot (ID 400).
+@export_c("calcite_host_v1_live_entity_attacked", host: true)
+fn host_live_entity_attacked(host: *u8, ctx: u64, victim: u64, attacker: u64, direct: u64, damage_ptr: *const u8, damage_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 400, ctx, [victim, attacker, direct, u64(damage_ptr.addr()), u64(damage_len)]) }
+}
+
+/// `live_entity_event`'s slot (ID 401).
+@export_c("calcite_host_v1_live_entity_event", host: true)
+fn host_live_entity_event(host: *u8, ctx: u64, entity: u64, event: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 401, ctx, [entity, u64(event)]) }
+}
+
+/// `live_tree`'s slot (ID 402).
+@export_c("calcite_host_v1_live_tree", host: true)
+fn host_live_tree(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, state: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 402, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(state), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_through`'s slot (ID 403).
+@export_c("calcite_host_v1_live_entity_through", host: true)
+fn host_live_entity_through(host: *u8, ctx: u64, entity: u64, x: i32, y: i32, z: i32, on: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 403, ctx, [entity, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(on)]) }
+}
+
+/// `live_dispense`'s slot (ID 404).
+@export_c("calcite_host_v1_live_dispense", host: true)
+fn host_live_dispense(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, state: u32, stack_ptr: *const u8, stack_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 404, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(state), u64(stack_ptr.addr()), u64(stack_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_entity_block_effects`'s slot (ID 405).
+@export_c("calcite_host_v1_live_entity_block_effects", host: true)
+fn host_live_entity_block_effects(host: *u8, ctx: u64, entity: u64, alive: u32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 405, ctx, [entity, u64(alive), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_may_build_as`'s slot (ID 406).
+@export_c("calcite_host_v1_live_may_build_as", host: true)
+fn host_live_may_build_as(host: *u8, ctx: u64, world: u64, uuid_ptr: *const u8, uuid_len: usize, x: i32, y: i32, z: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 406, ctx, [world, u64(uuid_ptr.addr()), u64(uuid_len), u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z))]) }
+}
+
+/// `live_block_boxes`'s slot (ID 407).
+@export_c("calcite_host_v1_live_block_boxes", host: true)
+fn host_live_block_boxes(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, boxes_ptr: *const u8, boxes_len: usize, set: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 407, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(boxes_ptr.addr()), u64(boxes_len), u64(set)]) }
+}
+
+/// `live_may_use`'s slot (ID 408).
+@export_c("calcite_host_v1_live_may_use", host: true)
+fn host_live_may_use(host: *u8, ctx: u64, player: u64, x: i32, y: i32, z: i32, stack_ptr: *const u8, stack_len: usize, breaks: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 408, ctx, [player, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(stack_ptr.addr()), u64(stack_len), u64(breaks)]) }
+}
+
+/// `live_entity_swing`'s slot (ID 409).
+@export_c("calcite_host_v1_live_entity_swing", host: true)
+fn host_live_entity_swing(host: *u8, ctx: u64, entity: u64, hand: u32, to_self: u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 409, ctx, [entity, u64(hand), u64(to_self)]) }
+}
+
+/// `live_map`'s slot (ID 410).
+@export_c("calcite_host_v1_live_map", host: true)
+fn host_live_map(host: *u8, ctx: u64, map: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 410, ctx, [u64(u32.wrap(map)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_map_mark`'s slot (ID 411).
+@export_c("calcite_host_v1_live_map_mark", host: true)
+fn host_live_map_mark(host: *u8, ctx: u64, map: i32, key_ptr: *const u8, key_len: usize, kind: u64, x: f64, z: f64, label_ptr: *const u8, label_len: usize, data_ptr: *const u8, data_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 411, ctx, [u64(u32.wrap(map)), u64(key_ptr.addr()), u64(key_len), kind, x.to_bits(), z.to_bits(), u64(label_ptr.addr()), u64(label_len), u64(data_ptr.addr()), u64(data_len)]) }
+}
+
+/// `live_map_unmark`'s slot (ID 412).
+@export_c("calcite_host_v1_live_map_unmark", host: true)
+fn host_live_map_unmark(host: *u8, ctx: u64, map: i32, key_ptr: *const u8, key_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 412, ctx, [u64(u32.wrap(map)), u64(key_ptr.addr()), u64(key_len)]) }
+}
+
+/// `live_map_mark_data`'s slot (ID 413).
+@export_c("calcite_host_v1_live_map_mark_data", host: true)
+fn host_live_map_mark_data(host: *u8, ctx: u64, map: i32, key_ptr: *const u8, key_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 413, ctx, [u64(u32.wrap(map)), u64(key_ptr.addr()), u64(key_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `worldgen_random_next`'s slot (ID 414).
+@export_c("calcite_host_v1_worldgen_random_next", host: true)
+fn host_worldgen_random_next(host: *u8, ctx: u64, bits: u32, out: *i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 414, ctx, [u64(bits), u64(out.addr())]) }
+}
+
+/// `worldgen_height`'s slot (ID 415).
+@export_c("calcite_host_v1_worldgen_height", host: true)
+fn host_worldgen_height(host: *u8, ctx: u64, heightmap: u32, x: i32, z: i32, out: *i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 415, ctx, [u64(heightmap), u64(u32.wrap(x)), u64(u32.wrap(z)), u64(out.addr())]) }
+}
+
+/// `worldgen_blocks_read`'s slot (ID 416).
+@export_c("calcite_host_v1_worldgen_blocks_read", host: true)
+fn host_worldgen_blocks_read(host: *u8, ctx: u64, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 416, ctx, [u64(u32.wrap(x0)), u64(u32.wrap(y0)), u64(u32.wrap(z0)), u64(u32.wrap(x1)), u64(u32.wrap(y1)), u64(u32.wrap(z1)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `worldgen_blocks_write`'s slot (ID 417).
+@export_c("calcite_host_v1_worldgen_blocks_write", host: true)
+fn host_worldgen_blocks_write(host: *u8, ctx: u64, blocks_ptr: *const u8, blocks_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 417, ctx, [u64(blocks_ptr.addr()), u64(blocks_len)]) }
+}
+
+/// `live_data_fix`'s slot (ID 418).
+@export_c("calcite_host_v1_live_data_fix", host: true)
+fn host_live_data_fix(host: *u8, ctx: u64, kind_ptr: *const u8, kind_len: usize, nbt_ptr: *const u8, nbt_len: usize, version: i32, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 418, ctx, [u64(kind_ptr.addr()), u64(kind_len), u64(nbt_ptr.addr()), u64(nbt_len), u64(u32.wrap(version)), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `live_block_placed`'s slot (ID 419).
+@export_c("calcite_host_v1_live_block_placed", host: true)
+fn host_live_block_placed(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, stack_ptr: *const u8, stack_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 419, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(stack_ptr.addr()), u64(stack_len)]) }
+}
+
+/// `pack_registry_send`'s slot (ID 420).
+@export_c("calcite_host_v1_pack_registry_send", host: true)
+fn host_pack_registry_send(host: *u8, ctx: u64, connection: u64, registry_ptr: *const u8, registry_len: usize, folder_ptr: *const u8, folder_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 420, ctx, [connection, u64(registry_ptr.addr()), u64(registry_len), u64(folder_ptr.addr()), u64(folder_len)]) }
+}
+
+/// `live_guarded`'s slot (ID 421).
+@export_c("calcite_host_v1_live_guarded", host: true)
+fn host_live_guarded(host: *u8, ctx: u64, world: u64, x: i32, y: i32, z: i32, out: *u32) -> i32 {
+    return unsafe { route(u64(host.addr()), 421, ctx, [world, u64(u32.wrap(x)), u64(u32.wrap(y)), u64(u32.wrap(z)), u64(out.addr())]) }
+}
+
+/// `world_state`'s slot (ID 422).
+@export_c("calcite_host_v1_world_state", host: true)
+fn host_world_state(host: *u8, ctx: u64, world: u64, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 422, ctx, [world, u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `world_game_rule`'s slot (ID 423).
+@export_c("calcite_host_v1_world_game_rule", host: true)
+fn host_world_game_rule(host: *u8, ctx: u64, world: u64, rule_ptr: *const u8, rule_len: usize, out_ptr: *u8, out_cap: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 423, ctx, [world, u64(rule_ptr.addr()), u64(rule_len), u64(out_ptr.addr()), u64(out_cap)]) }
+}
+
+/// `player_move_by`'s slot (ID 424).
+@export_c("calcite_host_v1_player_move_by", host: true)
+fn host_player_move_by(host: *u8, ctx: u64, player: u64, by_ptr: *const u8, by_len: usize) -> i32 {
+    return unsafe { route(u64(host.addr()), 424, ctx, [player, u64(by_ptr.addr()), u64(by_len)]) }
+}
+
+/// `inventory_set_virtual_interactive`'s slot (ID 425).
+@export_c("calcite_host_v1_inventory_set_virtual_interactive", host: true)
+fn host_inventory_set_virtual_interactive(host: *u8, ctx: u64, inventory: u64, put: u64, take: u64) -> i32 {
+    return unsafe { route(u64(host.addr()), 425, ctx, [inventory, put, take]) }
+}
+
+/// `connection_resend_chunk`'s slot (ID 426).
+@export_c("calcite_host_v1_connection_resend_chunk", host: true)
+fn host_connection_resend_chunk(host: *u8, ctx: u64, connection: u64, chunk_x: i32, chunk_z: i32) -> i32 {
+    return unsafe { route(u64(host.addr()), 426, ctx, [connection, u64(u32.wrap(chunk_x)), u64(u32.wrap(chunk_z))]) }
+}
+
 /// The `CalciteHostV1` table for the plugin whose host state is at the address `host`, with the
 /// features `features`: the header, then each trampoline in ID order, `TABLE_WORDS` words in all,
 /// which the host keeps for as long as the plugin is loaded. The header packs two `u32`s a word,
@@ -1669,5 +3001,449 @@ pub fn table(host: u64, features: u64) -> List<u64> {
     t.push(unsafe { u64(cb_player_ban_read.addr()) })
     let cb_player_ban_pardon: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize) -> i32 = host_player_ban_pardon
     t.push(unsafe { u64(cb_player_ban_pardon.addr()) })
+    let cb_try_break_as_player: extern "C" fn(*u8, u64, u64, u64, *const u8, usize, u32, i64, *i64) -> i32 = host_try_break_as_player
+    t.push(unsafe { u64(cb_try_break_as_player.addr()) })
+    let cb_connection_translate: extern "C" fn(*u8, u64, u64, i32, u32) -> i32 = host_connection_translate
+    t.push(unsafe { u64(cb_connection_translate.addr()) })
+    let cb_frame_replace: extern "C" fn(*u8, u64, u32, *const u8, usize) -> i32 = host_frame_replace
+    t.push(unsafe { u64(cb_frame_replace.addr()) })
+    let cb_frame_emit: extern "C" fn(*u8, u64, u64, u32, u32, *const u8, usize) -> i32 = host_frame_emit
+    t.push(unsafe { u64(cb_frame_emit.addr()) })
+    let cb_connection_state_read: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_connection_state_read
+    t.push(unsafe { u64(cb_connection_state_read.addr()) })
+    let cb_connection_state_write: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_connection_state_write
+    t.push(unsafe { u64(cb_connection_state_write.addr()) })
+    let cb_connection_protocol_set: extern "C" fn(*u8, u64, u64, i32) -> i32 = host_connection_protocol_set
+    t.push(unsafe { u64(cb_connection_protocol_set.addr()) })
+    let cb_connection_info: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_connection_info
+    t.push(unsafe { u64(cb_connection_info.addr()) })
+    let cb_connection_disconnect: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_connection_disconnect
+    t.push(unsafe { u64(cb_connection_disconnect.addr()) })
+    let cb_connection_set_encryption: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_connection_set_encryption
+    t.push(unsafe { u64(cb_connection_set_encryption.addr()) })
+    let cb_connection_set_compression: extern "C" fn(*u8, u64, u64, i32) -> i32 = host_connection_set_compression
+    t.push(unsafe { u64(cb_connection_set_compression.addr()) })
+    let cb_connection_login_complete: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_connection_login_complete
+    t.push(unsafe { u64(cb_connection_login_complete.addr()) })
+    let cb_registry_remap_fallback: extern "C" fn(*u8, u64, u64, u32, *const u8, usize) -> i32 = host_registry_remap_fallback
+    t.push(unsafe { u64(cb_registry_remap_fallback.addr()) })
+    let cb_storage_file_read_at: extern "C" fn(*u8, u64, u64, *const u8, usize, u64, u32, *u8, usize) -> i32 = host_storage_file_read_at
+    t.push(unsafe { u64(cb_storage_file_read_at.addr()) })
+    let cb_storage_file_write_at: extern "C" fn(*u8, u64, u64, *const u8, usize, u64, *const u8, usize) -> i32 = host_storage_file_write_at
+    t.push(unsafe { u64(cb_storage_file_write_at.addr()) })
+    let cb_storage_file_size: extern "C" fn(*u8, u64, u64, *const u8, usize, *u64) -> i32 = host_storage_file_size
+    t.push(unsafe { u64(cb_storage_file_size.addr()) })
+    let cb_inventory_track_virtual: extern "C" fn(*u8, u64, u64, i64, *i64) -> i32 = host_inventory_track_virtual
+    t.push(unsafe { u64(cb_inventory_track_virtual.addr()) })
+    let cb_inventory_edit_virtual: extern "C" fn(*u8, u64, u64, i64, *u64) -> i32 = host_inventory_edit_virtual
+    t.push(unsafe { u64(cb_inventory_edit_virtual.addr()) })
+    let cb_inventory_close_virtual: extern "C" fn(*u8, u64, u64, i64) -> i32 = host_inventory_close_virtual
+    t.push(unsafe { u64(cb_inventory_close_virtual.addr()) })
+    let cb_terrain_block_get: extern "C" fn(*u8, u64, u64, *const u8, usize, *u32) -> i32 = host_terrain_block_get
+    t.push(unsafe { u64(cb_terrain_block_get.addr()) })
+    let cb_terrain_top_y: extern "C" fn(*u8, u64, u64, i32, i32, u32, *i32) -> i32 = host_terrain_top_y
+    t.push(unsafe { u64(cb_terrain_top_y.addr()) })
+    let cb_terrain_request: extern "C" fn(*u8, u64, u64, i32, i32) -> i32 = host_terrain_request
+    t.push(unsafe { u64(cb_terrain_request.addr()) })
+    let cb_worldgen_raw_seed: extern "C" fn(*u8, u64, *i64) -> i32 = host_worldgen_raw_seed
+    t.push(unsafe { u64(cb_worldgen_raw_seed.addr()) })
+    let cb_brain_sensor_edit: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize, i32) -> i32 = host_brain_sensor_edit
+    t.push(unsafe { u64(cb_brain_sensor_edit.addr()) })
+    let cb_brain_behavior_edit: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize, *const u8, usize, u32, i32) -> i32 = host_brain_behavior_edit
+    t.push(unsafe { u64(cb_brain_behavior_edit.addr()) })
+    let cb_world_restore: extern "C" fn(*u8, u64, u64, *const u8, usize, *i64) -> i32 = host_world_restore
+    t.push(unsafe { u64(cb_world_restore.addr()) })
+    let cb_inventory_set_virtual_title: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_inventory_set_virtual_title
+    t.push(unsafe { u64(cb_inventory_set_virtual_title.addr()) })
+    let cb_async_udp_listen: extern "C" fn(*u8, u64, *const u8, usize, u32, *u64) -> i32 = host_async_udp_listen
+    t.push(unsafe { u64(cb_async_udp_listen.addr()) })
+    let cb_recipe_register: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize) -> i32 = host_recipe_register
+    t.push(unsafe { u64(cb_recipe_register.addr()) })
+    let cb_player_skin: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_player_skin
+    t.push(unsafe { u64(cb_player_skin.addr()) })
+    let cb_player_set_skin: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_player_set_skin
+    t.push(unsafe { u64(cb_player_set_skin.addr()) })
+    let cb_player_reset_skin: extern "C" fn(*u8, u64, u64) -> i32 = host_player_reset_skin
+    t.push(unsafe { u64(cb_player_reset_skin.addr()) })
+    let cb_player_grant_sequence: extern "C" fn(*u8, u64, u64, *i64) -> i32 = host_player_grant_sequence
+    t.push(unsafe { u64(cb_player_grant_sequence.addr()) })
+    let cb_player_grant_items: extern "C" fn(*u8, u64, u64, i64, *const u8, usize) -> i32 = host_player_grant_items
+    t.push(unsafe { u64(cb_player_grant_items.addr()) })
+    let cb_blocks_transform: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize, u32, u32, *u8, usize) -> i32 = host_blocks_transform
+    t.push(unsafe { u64(cb_blocks_transform.addr()) })
+    let cb_custom_payload_channel: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_custom_payload_channel
+    t.push(unsafe { u64(cb_custom_payload_channel.addr()) })
+    let cb_player_experience: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_player_experience
+    t.push(unsafe { u64(cb_player_experience.addr()) })
+    let cb_player_advancement_done: extern "C" fn(*u8, u64, u64, *const u8, usize, *u32) -> i32 = host_player_advancement_done
+    t.push(unsafe { u64(cb_player_advancement_done.addr()) })
+    let cb_player_teleport_cost: extern "C" fn(*u8, u64, u64, *const u8, usize, i32) -> i32 = host_player_teleport_cost
+    t.push(unsafe { u64(cb_player_teleport_cost.addr()) })
+    let cb_break_blocks_as_player: extern "C" fn(*u8, u64, u64, u64, i64, *const u8, usize, i32, *i64) -> i32 = host_break_blocks_as_player
+    t.push(unsafe { u64(cb_break_blocks_as_player.addr()) })
+    let cb_break_batch_result: extern "C" fn(*u8, u64, i64, i32, *u8, usize) -> i32 = host_break_batch_result
+    t.push(unsafe { u64(cb_break_batch_result.addr()) })
+    let cb_player_item_lore: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_player_item_lore
+    t.push(unsafe { u64(cb_player_item_lore.addr()) })
+    let cb_player_equipment_effects: extern "C" fn(*u8, u64, u64, i64, *const u8, usize) -> i32 = host_player_equipment_effects
+    t.push(unsafe { u64(cb_player_equipment_effects.addr()) })
+    let cb_storage_current_handle: extern "C" fn(*u8, u64, *u64) -> i32 = host_storage_current_handle
+    t.push(unsafe { u64(cb_storage_current_handle.addr()) })
+    let cb_resource_pack_publish: extern "C" fn(*u8, u64, *const u8, usize, u32, *const u8, usize, *const u8, usize, u32, *u64) -> i32 = host_resource_pack_publish
+    t.push(unsafe { u64(cb_resource_pack_publish.addr()) })
+    let cb_resource_pack_withdraw: extern "C" fn(*u8, u64, *const u8, usize) -> i32 = host_resource_pack_withdraw
+    t.push(unsafe { u64(cb_resource_pack_withdraw.addr()) })
+    let cb_resource_pack_list: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_resource_pack_list
+    t.push(unsafe { u64(cb_resource_pack_list.addr()) })
+    let cb_resource_pack_url: extern "C" fn(*u8, u64, u64, *const u8, usize, *u8, usize) -> i32 = host_resource_pack_url
+    t.push(unsafe { u64(cb_resource_pack_url.addr()) })
+    let cb_player_mining_views: extern "C" fn(*u8, u64, u64, i64, *u8, usize) -> i32 = host_player_mining_views
+    t.push(unsafe { u64(cb_player_mining_views.addr()) })
+    let cb_mining_visibility_settings: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_mining_visibility_settings
+    t.push(unsafe { u64(cb_mining_visibility_settings.addr()) })
+    let cb_mining_visibility_stats: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_mining_visibility_stats
+    t.push(unsafe { u64(cb_mining_visibility_stats.addr()) })
+    let cb_player_visibility_profile: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_player_visibility_profile
+    t.push(unsafe { u64(cb_player_visibility_profile.addr()) })
+    let cb_player_set_visibility_profile: extern "C" fn(*u8, u64, u64, i64, u32, i32) -> i32 = host_player_set_visibility_profile
+    t.push(unsafe { u64(cb_player_set_visibility_profile.addr()) })
+    let cb_world_changes_watch: extern "C" fn(*u8, u64, u64, u32) -> i32 = host_world_changes_watch
+    t.push(unsafe { u64(cb_world_changes_watch.addr()) })
+    let cb_world_changes_read: extern "C" fn(*u8, u64, u64, i64, i32, *u8, usize) -> i32 = host_world_changes_read
+    t.push(unsafe { u64(cb_world_changes_read.addr()) })
+    let cb_world_guards_set: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_world_guards_set
+    t.push(unsafe { u64(cb_world_guards_set.addr()) })
+    let cb_world_edit: extern "C" fn(*u8, u64, u64, u32, i32, i64, i64, *const u8, usize, *i64) -> i32 = host_world_edit
+    t.push(unsafe { u64(cb_world_edit.addr()) })
+    let cb_world_edit_read: extern "C" fn(*u8, u64, u64, i64, i64, i32, *u8, usize) -> i32 = host_world_edit_read
+    t.push(unsafe { u64(cb_world_edit_read.addr()) })
+    let cb_world_edit_end: extern "C" fn(*u8, u64, u64, i64) -> i32 = host_world_edit_end
+    t.push(unsafe { u64(cb_world_edit_end.addr()) })
+    let cb_world_copy: extern "C" fn(*u8, u64, u64, *const u8, usize, u32, i32, *i64) -> i32 = host_world_copy
+    t.push(unsafe { u64(cb_world_copy.addr()) })
+    let cb_player_set_time: extern "C" fn(*u8, u64, u64, i32, i32) -> i32 = host_player_set_time
+    t.push(unsafe { u64(cb_player_set_time.addr()) })
+    let cb_player_set_weather: extern "C" fn(*u8, u64, u64, i32) -> i32 = host_player_set_weather
+    t.push(unsafe { u64(cb_player_set_weather.addr()) })
+    let cb_connection_server_steers: extern "C" fn(*u8, u64, u64, u32) -> i32 = host_connection_server_steers
+    t.push(unsafe { u64(cb_connection_server_steers.addr()) })
+    let cb_connection_clicks_by_item: extern "C" fn(*u8, u64, u64, u32) -> i32 = host_connection_clicks_by_item
+    t.push(unsafe { u64(cb_connection_clicks_by_item.addr()) })
+    let cb_connection_use_once: extern "C" fn(*u8, u64, u64, u32) -> i32 = host_connection_use_once
+    t.push(unsafe { u64(cb_connection_use_once.addr()) })
+    let cb_player_teleport_cost_points: extern "C" fn(*u8, u64, u64, *const u8, usize, i32) -> i32 = host_player_teleport_cost_points
+    t.push(unsafe { u64(cb_player_teleport_cost_points.addr()) })
+    let cb_player_give_levels: extern "C" fn(*u8, u64, u64, i32) -> i32 = host_player_give_levels
+    t.push(unsafe { u64(cb_player_give_levels.addr()) })
+    let cb_player_set_experience: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_player_set_experience
+    t.push(unsafe { u64(cb_player_set_experience.addr()) })
+    let cb_player_show_experience: extern "C" fn(*u8, u64, u64, i32, f32) -> i32 = host_player_show_experience
+    t.push(unsafe { u64(cb_player_show_experience.addr()) })
+    let cb_connection_resend: extern "C" fn(*u8, u64, u64) -> i32 = host_connection_resend
+    t.push(unsafe { u64(cb_connection_resend.addr()) })
+    let cb_event_flags: extern "C" fn(*u8, u64, *u32) -> i32 = host_event_flags
+    t.push(unsafe { u64(cb_event_flags.addr()) })
+    let cb_particle_show: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, *const u8, usize, i32, f32, u32, u64) -> i32 = host_particle_show
+    t.push(unsafe { u64(cb_particle_show.addr()) })
+    let cb_block_decay_leaves: extern "C" fn(*u8, u64, u64, *const u8, usize, u32) -> i32 = host_block_decay_leaves
+    t.push(unsafe { u64(cb_block_decay_leaves.addr()) })
+    let cb_server_worlds: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_server_worlds
+    t.push(unsafe { u64(cb_server_worlds.addr()) })
+    let cb_chunk_loaded: extern "C" fn(*u8, u64, u64, i32, i32) -> i32 = host_chunk_loaded
+    t.push(unsafe { u64(cb_chunk_loaded.addr()) })
+    let cb_entity_world: extern "C" fn(*u8, u64, u64, *u64) -> i32 = host_entity_world
+    t.push(unsafe { u64(cb_entity_world.addr()) })
+    let cb_entity_by_uuid: extern "C" fn(*u8, u64, *const u8, usize, *u64) -> i32 = host_entity_by_uuid
+    t.push(unsafe { u64(cb_entity_by_uuid.addr()) })
+    let cb_player_has_played: extern "C" fn(*u8, u64, *const u8, usize) -> i32 = host_player_has_played
+    t.push(unsafe { u64(cb_player_has_played.addr()) })
+    let cb_data_folder_read: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_data_folder_read
+    t.push(unsafe { u64(cb_data_folder_read.addr()) })
+    let cb_data_folder_write: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize) -> i32 = host_data_folder_write
+    t.push(unsafe { u64(cb_data_folder_write.addr()) })
+    let cb_data_folder_append: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize) -> i32 = host_data_folder_append
+    t.push(unsafe { u64(cb_data_folder_append.addr()) })
+    let cb_data_folder_stat: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_data_folder_stat
+    t.push(unsafe { u64(cb_data_folder_stat.addr()) })
+    let cb_data_folder_list: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_data_folder_list
+    t.push(unsafe { u64(cb_data_folder_list.addr()) })
+    let cb_data_folder_make: extern "C" fn(*u8, u64, *const u8, usize) -> i32 = host_data_folder_make
+    t.push(unsafe { u64(cb_data_folder_make.addr()) })
+    let cb_data_folder_remove: extern "C" fn(*u8, u64, *const u8, usize) -> i32 = host_data_folder_remove
+    t.push(unsafe { u64(cb_data_folder_remove.addr()) })
+    let cb_data_folder_rename: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize) -> i32 = host_data_folder_rename
+    t.push(unsafe { u64(cb_data_folder_rename.addr()) })
+    let cb_chunk_load: extern "C" fn(*u8, u64, u64, i32, i32) -> i32 = host_chunk_load
+    t.push(unsafe { u64(cb_chunk_load.addr()) })
+    let cb_server_online_mode: extern "C" fn(*u8, u64) -> i32 = host_server_online_mode
+    t.push(unsafe { u64(cb_server_online_mode.addr()) })
+    let cb_server_max_players: extern "C" fn(*u8, u64) -> i32 = host_server_max_players
+    t.push(unsafe { u64(cb_server_max_players.addr()) })
+    let cb_server_level_name: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_server_level_name
+    t.push(unsafe { u64(cb_server_level_name.addr()) })
+    let cb_world_uuid: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_world_uuid
+    t.push(unsafe { u64(cb_world_uuid.addr()) })
+    let cb_player_op_level: extern "C" fn(*u8, u64, *const u8, usize) -> i32 = host_player_op_level
+    t.push(unsafe { u64(cb_player_op_level.addr()) })
+    let cb_player_sound: extern "C" fn(*u8, u64, u64, *const u8, usize, u32, *const u8, usize, f32, f32) -> i32 = host_player_sound
+    t.push(unsafe { u64(cb_player_sound.addr()) })
+    let cb_world_sound: extern "C" fn(*u8, u64, u64, *const u8, usize, u32, *const u8, usize, f32, f32) -> i32 = host_world_sound
+    t.push(unsafe { u64(cb_world_sound.addr()) })
+    let cb_permission_check_default: extern "C" fn(*u8, u64, u64, *const u8, usize, u32) -> i32 = host_permission_check_default
+    t.push(unsafe { u64(cb_permission_check_default.addr()) })
+    let cb_plugin_limits: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_plugin_limits
+    t.push(unsafe { u64(cb_plugin_limits.addr()) })
+    let cb_live_event: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_live_event
+    t.push(unsafe { u64(cb_live_event.addr()) })
+    let cb_live_block_get: extern "C" fn(*u8, u64, u64, i32, i32, i32, *u32) -> i32 = host_live_block_get
+    t.push(unsafe { u64(cb_live_block_get.addr()) })
+    let cb_live_blocks_read: extern "C" fn(*u8, u64, u64, *const u8, usize, *u8, usize) -> i32 = host_live_blocks_read
+    t.push(unsafe { u64(cb_live_blocks_read.addr()) })
+    let cb_live_block_set: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, u32) -> i32 = host_live_block_set
+    t.push(unsafe { u64(cb_live_block_set.addr()) })
+    let cb_live_block_break: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32) -> i32 = host_live_block_break
+    t.push(unsafe { u64(cb_live_block_break.addr()) })
+    let cb_live_block_update: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, u32, u32) -> i32 = host_live_block_update
+    t.push(unsafe { u64(cb_live_block_update.addr()) })
+    let cb_live_signal: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, u32) -> i32 = host_live_signal
+    t.push(unsafe { u64(cb_live_signal.addr()) })
+    let cb_live_signal_set: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, u32, i32) -> i32 = host_live_signal_set
+    t.push(unsafe { u64(cb_live_signal_set.addr()) })
+    let cb_live_tick_schedule: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, i32) -> i32 = host_live_tick_schedule
+    t.push(unsafe { u64(cb_live_tick_schedule.addr()) })
+    let cb_live_block_entity_read: extern "C" fn(*u8, u64, u64, i32, i32, i32, *u8, usize) -> i32 = host_live_block_entity_read
+    t.push(unsafe { u64(cb_live_block_entity_read.addr()) })
+    let cb_live_block_entity_write: extern "C" fn(*u8, u64, u64, i32, i32, i32, *const u8, usize, *const u8, usize, u32) -> i32 = host_live_block_entity_write
+    t.push(unsafe { u64(cb_live_block_entity_write.addr()) })
+    let cb_live_chunk_state: extern "C" fn(*u8, u64, u64, i32, i32) -> i32 = host_live_chunk_state
+    t.push(unsafe { u64(cb_live_chunk_state.addr()) })
+    let cb_live_worlds: extern "C" fn(*u8, u64, *u8, usize) -> i32 = host_live_worlds
+    t.push(unsafe { u64(cb_live_worlds.addr()) })
+    let cb_live_world: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_live_world
+    t.push(unsafe { u64(cb_live_world.addr()) })
+    let cb_live_clip: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, u32, u32, *u8, usize) -> i32 = host_live_clip
+    t.push(unsafe { u64(cb_live_clip.addr()) })
+    let cb_live_collide: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, u64, *u8, usize) -> i32 = host_live_collide
+    t.push(unsafe { u64(cb_live_collide.addr()) })
+    let cb_live_level_event: extern "C" fn(*u8, u64, u64, i32, i32, i32, i32, i32, u64) -> i32 = host_live_level_event
+    t.push(unsafe { u64(cb_live_level_event.addr()) })
+    let cb_live_destroy_progress: extern "C" fn(*u8, u64, u64, i32, i32, i32, i32, i32) -> i32 = host_live_destroy_progress
+    t.push(unsafe { u64(cb_live_destroy_progress.addr()) })
+    let cb_live_sound: extern "C" fn(*u8, u64, u64, u64, u32, *const u8, usize, f32, f32, u64) -> i32 = host_live_sound
+    t.push(unsafe { u64(cb_live_sound.addr()) })
+    let cb_live_particles: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, *const u8, usize, f32, i32, u32, u64) -> i32 = host_live_particles
+    t.push(unsafe { u64(cb_live_particles.addr()) })
+    let cb_live_game_event: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, u64) -> i32 = host_live_game_event
+    t.push(unsafe { u64(cb_live_game_event.addr()) })
+    let cb_live_explode: extern "C" fn(*u8, u64, u64, *const u8, usize, f32, u32, u32, u64, *const u8, usize) -> i32 = host_live_explode
+    t.push(unsafe { u64(cb_live_explode.addr()) })
+    let cb_live_drops: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, *const u8, usize, u64, *u8, usize) -> i32 = host_live_drops
+    t.push(unsafe { u64(cb_live_drops.addr()) })
+    let cb_live_loot: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, *const u8, usize, u64, *u8, usize) -> i32 = host_live_loot
+    t.push(unsafe { u64(cb_live_loot.addr()) })
+    let cb_live_light: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32) -> i32 = host_live_light
+    t.push(unsafe { u64(cb_live_light.addr()) })
+    let cb_live_biome: extern "C" fn(*u8, u64, u64, i32, i32, i32, *u8, usize) -> i32 = host_live_biome
+    t.push(unsafe { u64(cb_live_biome.addr()) })
+    let cb_live_survives: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32) -> i32 = host_live_survives
+    t.push(unsafe { u64(cb_live_survives.addr()) })
+    let cb_live_entities: extern "C" fn(*u8, u64, u64, *const u8, usize, u32, *u8, usize) -> i32 = host_live_entities
+    t.push(unsafe { u64(cb_live_entities.addr()) })
+    let cb_live_entity: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_live_entity
+    t.push(unsafe { u64(cb_live_entity.addr()) })
+    let cb_live_entity_by_uuid: extern "C" fn(*u8, u64, *const u8, usize, *u64) -> i32 = host_live_entity_by_uuid
+    t.push(unsafe { u64(cb_live_entity_by_uuid.addr()) })
+    let cb_live_entity_spawn: extern "C" fn(*u8, u64, u64, u64, *const u8, usize, *const u8, usize, *u64) -> i32 = host_live_entity_spawn
+    t.push(unsafe { u64(cb_live_entity_spawn.addr()) })
+    let cb_live_item_spawn: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, *const u8, usize, i32, *u64) -> i32 = host_live_item_spawn
+    t.push(unsafe { u64(cb_live_item_spawn.addr()) })
+    let cb_live_entity_remove: extern "C" fn(*u8, u64, u64, u32) -> i32 = host_live_entity_remove
+    t.push(unsafe { u64(cb_live_entity_remove.addr()) })
+    let cb_live_entity_place: extern "C" fn(*u8, u64, u64, *const u8, usize, u32) -> i32 = host_live_entity_place
+    t.push(unsafe { u64(cb_live_entity_place.addr()) })
+    let cb_live_entity_move: extern "C" fn(*u8, u64, u64, u32, *const u8, usize, *u8, usize) -> i32 = host_live_entity_move
+    t.push(unsafe { u64(cb_live_entity_move.addr()) })
+    let cb_live_entity_motion: extern "C" fn(*u8, u64, u64, *const u8, usize, u32) -> i32 = host_live_entity_motion
+    t.push(unsafe { u64(cb_live_entity_motion.addr()) })
+    let cb_live_entity_set: extern "C" fn(*u8, u64, u64, u32, f64) -> i32 = host_live_entity_set
+    t.push(unsafe { u64(cb_live_entity_set.addr()) })
+    let cb_live_entity_read: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_live_entity_read
+    t.push(unsafe { u64(cb_live_entity_read.addr()) })
+    let cb_live_entity_write: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_live_entity_write
+    t.push(unsafe { u64(cb_live_entity_write.addr()) })
+    let cb_live_entity_kept: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_live_entity_kept
+    t.push(unsafe { u64(cb_live_entity_kept.addr()) })
+    let cb_live_entity_keep: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_live_entity_keep
+    t.push(unsafe { u64(cb_live_entity_keep.addr()) })
+    let cb_live_entity_client: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize) -> i32 = host_live_entity_client
+    t.push(unsafe { u64(cb_live_entity_client.addr()) })
+    let cb_live_entity_slot: extern "C" fn(*u8, u64, u64, u32, *const u8, usize) -> i32 = host_live_entity_slot
+    t.push(unsafe { u64(cb_live_entity_slot.addr()) })
+    let cb_live_entity_hurt: extern "C" fn(*u8, u64, u64, *const u8, usize, f32, u64, u64) -> i32 = host_live_entity_hurt
+    t.push(unsafe { u64(cb_live_entity_hurt.addr()) })
+    let cb_live_entity_ride: extern "C" fn(*u8, u64, u64, u64, u32) -> i32 = host_live_entity_ride
+    t.push(unsafe { u64(cb_live_entity_ride.addr()) })
+    let cb_live_entity_riders: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_live_entity_riders
+    t.push(unsafe { u64(cb_live_entity_riders.addr()) })
+    let cb_live_entity_stack: extern "C" fn(*u8, u64, u64, u32, *u8, usize) -> i32 = host_live_entity_stack
+    t.push(unsafe { u64(cb_live_entity_stack.addr()) })
+    let cb_live_entity_stack_set: extern "C" fn(*u8, u64, u64, u32, *const u8, usize) -> i32 = host_live_entity_stack_set
+    t.push(unsafe { u64(cb_live_entity_stack_set.addr()) })
+    let cb_live_watchers: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_live_watchers
+    t.push(unsafe { u64(cb_live_watchers.addr()) })
+    let cb_live_chunk_watchers: extern "C" fn(*u8, u64, u64, i32, i32, *u8, usize) -> i32 = host_live_chunk_watchers
+    t.push(unsafe { u64(cb_live_chunk_watchers.addr()) })
+    let cb_live_player: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_live_player
+    t.push(unsafe { u64(cb_live_player.addr()) })
+    let cb_live_player_stack: extern "C" fn(*u8, u64, u64, u32, *u8, usize) -> i32 = host_live_player_stack
+    t.push(unsafe { u64(cb_live_player_stack.addr()) })
+    let cb_live_player_stack_set: extern "C" fn(*u8, u64, u64, u32, *const u8, usize) -> i32 = host_live_player_stack_set
+    t.push(unsafe { u64(cb_live_player_stack_set.addr()) })
+    let cb_live_player_give: extern "C" fn(*u8, u64, u64, *const u8, usize, u32, *u8, usize) -> i32 = host_live_player_give
+    t.push(unsafe { u64(cb_live_player_give.addr()) })
+    let cb_live_player_cooldown: extern "C" fn(*u8, u64, u64, u32, i32) -> i32 = host_live_player_cooldown
+    t.push(unsafe { u64(cb_live_player_cooldown.addr()) })
+    let cb_live_player_grant: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize) -> i32 = host_live_player_grant
+    t.push(unsafe { u64(cb_live_player_grant.addr()) })
+    let cb_live_player_stat_add: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, i32) -> i32 = host_live_player_stat_add
+    t.push(unsafe { u64(cb_live_player_stat_add.addr()) })
+    let cb_live_player_using: extern "C" fn(*u8, u64, u64, u32, u32) -> i32 = host_live_player_using
+    t.push(unsafe { u64(cb_live_player_using.addr()) })
+    let cb_live_menu_open: extern "C" fn(*u8, u64, u64, u64, *const u8, usize) -> i32 = host_live_menu_open
+    t.push(unsafe { u64(cb_live_menu_open.addr()) })
+    let cb_live_menu_slots: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize) -> i32 = host_live_menu_slots
+    t.push(unsafe { u64(cb_live_menu_slots.addr()) })
+    let cb_live_menu_slot: extern "C" fn(*u8, u64, u64, i32, *const u8, usize) -> i32 = host_live_menu_slot
+    t.push(unsafe { u64(cb_live_menu_slot.addr()) })
+    let cb_live_menu_number: extern "C" fn(*u8, u64, u64, u32, i32) -> i32 = host_live_menu_number
+    t.push(unsafe { u64(cb_live_menu_number.addr()) })
+    let cb_live_menu_close: extern "C" fn(*u8, u64, u64) -> i32 = host_live_menu_close
+    t.push(unsafe { u64(cb_live_menu_close.addr()) })
+    let cb_live_container: extern "C" fn(*u8, u64, u64, i32, i32, i32) -> i32 = host_live_container
+    t.push(unsafe { u64(cb_live_container.addr()) })
+    let cb_live_container_read: extern "C" fn(*u8, u64, u64, i32, i32, i32, *u8, usize) -> i32 = host_live_container_read
+    t.push(unsafe { u64(cb_live_container_read.addr()) })
+    let cb_live_container_set: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, *const u8, usize) -> i32 = host_live_container_set
+    t.push(unsafe { u64(cb_live_container_set.addr()) })
+    let cb_live_container_side: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, *u8, usize) -> i32 = host_live_container_side
+    t.push(unsafe { u64(cb_live_container_side.addr()) })
+    let cb_live_container_may: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, *const u8, usize, u32, u32) -> i32 = host_live_container_may
+    t.push(unsafe { u64(cb_live_container_may.addr()) })
+    let cb_live_tag: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize, *u8, usize) -> i32 = host_live_tag
+    t.push(unsafe { u64(cb_live_tag.addr()) })
+    let cb_live_resources: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_live_resources
+    t.push(unsafe { u64(cb_live_resources.addr()) })
+    let cb_live_resource: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_live_resource
+    t.push(unsafe { u64(cb_live_resource.addr()) })
+    let cb_live_item: extern "C" fn(*u8, u64, u32, *u8, usize) -> i32 = host_live_item
+    t.push(unsafe { u64(cb_live_item.addr()) })
+    let cb_live_burn_time: extern "C" fn(*u8, u64, *const u8, usize) -> i32 = host_live_burn_time
+    t.push(unsafe { u64(cb_live_burn_time.addr()) })
+    let cb_live_act: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, *u8, usize) -> i32 = host_live_act
+    t.push(unsafe { u64(cb_live_act.addr()) })
+    let cb_live_stack_encode: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_live_stack_encode
+    t.push(unsafe { u64(cb_live_stack_encode.addr()) })
+    let cb_live_stack_decode: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_live_stack_decode
+    t.push(unsafe { u64(cb_live_stack_decode.addr()) })
+    let cb_live_stack_json: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_live_stack_json
+    t.push(unsafe { u64(cb_live_stack_json.addr()) })
+    let cb_live_may_build: extern "C" fn(*u8, u64, u64, i32, i32, i32) -> i32 = host_live_may_build
+    t.push(unsafe { u64(cb_live_may_build.addr()) })
+    let cb_live_craft: extern "C" fn(*u8, u64, u64, u32, u32, *const u8, usize, *u8, usize) -> i32 = host_live_craft
+    t.push(unsafe { u64(cb_live_craft.addr()) })
+    let cb_live_player_stacks: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_live_player_stacks
+    t.push(unsafe { u64(cb_live_player_stacks.addr()) })
+    let cb_live_block_shape: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, u32) -> i32 = host_live_block_shape
+    t.push(unsafe { u64(cb_live_block_shape.addr()) })
+    let cb_live_block_entity_client: extern "C" fn(*u8, u64, u64, i32, i32, i32, *u8, usize) -> i32 = host_live_block_entity_client
+    t.push(unsafe { u64(cb_live_block_entity_client.addr()) })
+    let cb_live_portal_exit: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, *u8, usize) -> i32 = host_live_portal_exit
+    t.push(unsafe { u64(cb_live_portal_exit.addr()) })
+    let cb_live_entity_effect: extern "C" fn(*u8, u64, u64, *const u8, usize, i32, i32, u32) -> i32 = host_live_entity_effect
+    t.push(unsafe { u64(cb_live_entity_effect.addr()) })
+    let cb_live_fluid_tick: extern "C" fn(*u8, u64, u64, i32, i32, i32, i32) -> i32 = host_live_fluid_tick
+    t.push(unsafe { u64(cb_live_fluid_tick.addr()) })
+    let cb_live_scores: extern "C" fn(*u8, u64, *const u8, usize, *u8, usize) -> i32 = host_live_scores
+    t.push(unsafe { u64(cb_live_scores.addr()) })
+    let cb_live_objective_add: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize, *const u8, usize) -> i32 = host_live_objective_add
+    t.push(unsafe { u64(cb_live_objective_add.addr()) })
+    let cb_live_score_set: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize, i32) -> i32 = host_live_score_set
+    t.push(unsafe { u64(cb_live_score_set.addr()) })
+    let cb_live_player_stat_value: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize) -> i32 = host_live_player_stat_value
+    t.push(unsafe { u64(cb_live_player_stat_value.addr()) })
+    let cb_live_text_resolve: extern "C" fn(*u8, u64, u64, *const u8, usize, i32, i32, i32, *u8, usize) -> i32 = host_live_text_resolve
+    t.push(unsafe { u64(cb_live_text_resolve.addr()) })
+    let cb_live_entity_level: extern "C" fn(*u8, u64, u64, u64, *const u8, usize, *u64) -> i32 = host_live_entity_level
+    t.push(unsafe { u64(cb_live_entity_level.addr()) })
+    let cb_live_entity_box: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_live_entity_box
+    t.push(unsafe { u64(cb_live_entity_box.addr()) })
+    let cb_live_entity_seat: extern "C" fn(*u8, u64, u64, u64, *const u8, usize) -> i32 = host_live_entity_seat
+    t.push(unsafe { u64(cb_live_entity_seat.addr()) })
+    let cb_live_entity_held: extern "C" fn(*u8, u64, u64, u64, *u8, usize) -> i32 = host_live_entity_held
+    t.push(unsafe { u64(cb_live_entity_held.addr()) })
+    let cb_live_entity_spawn_data: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize, u32) -> i32 = host_live_entity_spawn_data
+    t.push(unsafe { u64(cb_live_entity_spawn_data.addr()) })
+    let cb_live_entity_numbered: extern "C" fn(*u8, u64, u64, i32, *u64) -> i32 = host_live_entity_numbered
+    t.push(unsafe { u64(cb_live_entity_numbered.addr()) })
+    let cb_live_entity_extra: extern "C" fn(*u8, u64, u64, u32, u32, *const u8, usize) -> i32 = host_live_entity_extra
+    t.push(unsafe { u64(cb_live_entity_extra.addr()) })
+    let cb_live_entity_watch: extern "C" fn(*u8, u64, u64, u32) -> i32 = host_live_entity_watch
+    t.push(unsafe { u64(cb_live_entity_watch.addr()) })
+    let cb_live_block_projectile: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, *const u8, usize, u64, u64) -> i32 = host_live_block_projectile
+    t.push(unsafe { u64(cb_live_block_projectile.addr()) })
+    let cb_live_entity_attacked: extern "C" fn(*u8, u64, u64, u64, u64, *const u8, usize) -> i32 = host_live_entity_attacked
+    t.push(unsafe { u64(cb_live_entity_attacked.addr()) })
+    let cb_live_entity_event: extern "C" fn(*u8, u64, u64, u32) -> i32 = host_live_entity_event
+    t.push(unsafe { u64(cb_live_entity_event.addr()) })
+    let cb_live_tree: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, *u8, usize) -> i32 = host_live_tree
+    t.push(unsafe { u64(cb_live_tree.addr()) })
+    let cb_live_entity_through: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32) -> i32 = host_live_entity_through
+    t.push(unsafe { u64(cb_live_entity_through.addr()) })
+    let cb_live_dispense: extern "C" fn(*u8, u64, u64, i32, i32, i32, u32, *const u8, usize, *u8, usize) -> i32 = host_live_dispense
+    t.push(unsafe { u64(cb_live_dispense.addr()) })
+    let cb_live_entity_block_effects: extern "C" fn(*u8, u64, u64, u32, *u8, usize) -> i32 = host_live_entity_block_effects
+    t.push(unsafe { u64(cb_live_entity_block_effects.addr()) })
+    let cb_live_may_build_as: extern "C" fn(*u8, u64, u64, *const u8, usize, i32, i32, i32) -> i32 = host_live_may_build_as
+    t.push(unsafe { u64(cb_live_may_build_as.addr()) })
+    let cb_live_block_boxes: extern "C" fn(*u8, u64, u64, i32, i32, i32, *const u8, usize, u32) -> i32 = host_live_block_boxes
+    t.push(unsafe { u64(cb_live_block_boxes.addr()) })
+    let cb_live_may_use: extern "C" fn(*u8, u64, u64, i32, i32, i32, *const u8, usize, u32) -> i32 = host_live_may_use
+    t.push(unsafe { u64(cb_live_may_use.addr()) })
+    let cb_live_entity_swing: extern "C" fn(*u8, u64, u64, u32, u32) -> i32 = host_live_entity_swing
+    t.push(unsafe { u64(cb_live_entity_swing.addr()) })
+    let cb_live_map: extern "C" fn(*u8, u64, i32, *u8, usize) -> i32 = host_live_map
+    t.push(unsafe { u64(cb_live_map.addr()) })
+    let cb_live_map_mark: extern "C" fn(*u8, u64, i32, *const u8, usize, u64, f64, f64, *const u8, usize, *const u8, usize) -> i32 = host_live_map_mark
+    t.push(unsafe { u64(cb_live_map_mark.addr()) })
+    let cb_live_map_unmark: extern "C" fn(*u8, u64, i32, *const u8, usize) -> i32 = host_live_map_unmark
+    t.push(unsafe { u64(cb_live_map_unmark.addr()) })
+    let cb_live_map_mark_data: extern "C" fn(*u8, u64, i32, *const u8, usize, *u8, usize) -> i32 = host_live_map_mark_data
+    t.push(unsafe { u64(cb_live_map_mark_data.addr()) })
+    let cb_worldgen_random_next: extern "C" fn(*u8, u64, u32, *i32) -> i32 = host_worldgen_random_next
+    t.push(unsafe { u64(cb_worldgen_random_next.addr()) })
+    let cb_worldgen_height: extern "C" fn(*u8, u64, u32, i32, i32, *i32) -> i32 = host_worldgen_height
+    t.push(unsafe { u64(cb_worldgen_height.addr()) })
+    let cb_worldgen_blocks_read: extern "C" fn(*u8, u64, i32, i32, i32, i32, i32, i32, *u8, usize) -> i32 = host_worldgen_blocks_read
+    t.push(unsafe { u64(cb_worldgen_blocks_read.addr()) })
+    let cb_worldgen_blocks_write: extern "C" fn(*u8, u64, *const u8, usize) -> i32 = host_worldgen_blocks_write
+    t.push(unsafe { u64(cb_worldgen_blocks_write.addr()) })
+    let cb_live_data_fix: extern "C" fn(*u8, u64, *const u8, usize, *const u8, usize, i32, *u8, usize) -> i32 = host_live_data_fix
+    t.push(unsafe { u64(cb_live_data_fix.addr()) })
+    let cb_live_block_placed: extern "C" fn(*u8, u64, u64, i32, i32, i32, *const u8, usize) -> i32 = host_live_block_placed
+    t.push(unsafe { u64(cb_live_block_placed.addr()) })
+    let cb_pack_registry_send: extern "C" fn(*u8, u64, u64, *const u8, usize, *const u8, usize) -> i32 = host_pack_registry_send
+    t.push(unsafe { u64(cb_pack_registry_send.addr()) })
+    let cb_live_guarded: extern "C" fn(*u8, u64, u64, i32, i32, i32, *u32) -> i32 = host_live_guarded
+    t.push(unsafe { u64(cb_live_guarded.addr()) })
+    let cb_world_state: extern "C" fn(*u8, u64, u64, *u8, usize) -> i32 = host_world_state
+    t.push(unsafe { u64(cb_world_state.addr()) })
+    let cb_world_game_rule: extern "C" fn(*u8, u64, u64, *const u8, usize, *u8, usize) -> i32 = host_world_game_rule
+    t.push(unsafe { u64(cb_world_game_rule.addr()) })
+    let cb_player_move_by: extern "C" fn(*u8, u64, u64, *const u8, usize) -> i32 = host_player_move_by
+    t.push(unsafe { u64(cb_player_move_by.addr()) })
+    let cb_inventory_set_virtual_interactive: extern "C" fn(*u8, u64, u64, u64, u64) -> i32 = host_inventory_set_virtual_interactive
+    t.push(unsafe { u64(cb_inventory_set_virtual_interactive.addr()) })
+    let cb_connection_resend_chunk: extern "C" fn(*u8, u64, u64, i32, i32) -> i32 = host_connection_resend_chunk
+    t.push(unsafe { u64(cb_connection_resend_chunk.addr()) })
     return t
 }

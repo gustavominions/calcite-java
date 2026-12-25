@@ -11,18 +11,31 @@ A Calcite server's folder looks like a vanilla server's, and Calcite reads vanil
 
 Vanilla's file, read as vanilla reads it: UTF-8, or ISO-8859-1 if it isn't, with Java's rules for escapes, continued lines and comments. A setting that's missing or doesn't parse is its default.
 
-As the server starts, it writes the file back as vanilla does, so a new server gets one with every setting vanilla has, at its default, byte for byte what vanilla's jar writes but for line ends. Keys vanilla doesn't read are kept as they are.
+As the server starts, it writes the file back as vanilla does, so a new server gets one with every setting vanilla has, at vanilla's default. The one exception is `white-list`, which is `true` in vanilla's and `false` in Calcite's ([why](../../rig/differences/properties-whitelist-default.md)). Keys vanilla doesn't read are kept as they are.
 
-The settings Calcite reads so far:
+What each setting does:
 
 | Setting | What it does |
 | --- | --- |
 | `server-ip`, `server-port` | Where it listens. 25565 by default |
 | `online-mode` | Checks players' accounts with Mojang. On by default |
 | `motd`, `max-players`, `enable-status`, `hide-online-players` | What the server list shows |
+| `enable-legacy-status`, `status-contact-details` | Whether it answers the server list of clients from before 1.7, on by default, and contact details sent with the status |
 | `white-list` | Lets in only the players on `whitelist.json` and operators. Off by default |
+| `enforce-whitelist` | Also kicks players already on the server who aren't on the whitelist, when the whitelist is turned on or reloaded, or someone is taken off it. Off by default |
 | `level-name`, `level-seed`, `level-type`, `generate-structures` | The world's folder, and how a new one is made |
+| `generator-settings` | A new flat world's layers and biome, as JSON, with `level-type=minecraft:flat` |
+| `initial-enabled-packs`, `initial-disabled-packs` | The data packs a new world starts with and without, by ID, separated by commas |
+| `max-world-size` | How far from 0, 0 the world border can reach, in blocks. 29999984 by default, which is the most |
 | `gamemode`, `difficulty`, `hardcore` | A name, such as `creative`, or vanilla's number |
+| `force-gamemode` | Puts players in `gamemode` each time they join. Off by default |
+| `spawn-protection` | How far from the spawn only operators can build, in blocks, while there are any operators. 16 by default, 0 is off |
+| `allow-flight` | Doesn't kick players for flying in survival. Off by default |
+| `player-idle-timeout` | Kicks players who do nothing for this many minutes. 0, the default, never does |
+| `op-permission-level`, `function-permission-level` | The permission level of new operators, 4 by default, and of data packs' functions, 2 by default |
+| `broadcast-console-to-ops`, `broadcast-rcon-to-ops` | Tells operators what commands from the console and RCON did. On by default |
+| `pause-when-empty-seconds` | Pauses the world after this many seconds with nobody online. 60 by default, 0 or less never does. [Deep sleep](../hosting.md#deep-sleep) shuts the server down instead |
+| `max-chained-neighbor-updates` | How many block updates one change may set off. 1000000 by default, below 0 is no limit |
 | `view-distance`, `simulation-distance` | How far players see, and how far the world runs, in chunks |
 | `network-compression-threshold`, `rate-limit` | Packets bigger than this are compressed; a player who sends more packets a second than `rate-limit` is kicked |
 | `enforce-secure-profile`, `prevent-proxy-connections`, `accepts-transfers` | Signed chat, proxy checks and transfers, as in vanilla |
@@ -33,9 +46,17 @@ The settings Calcite reads so far:
 | `bug-report-link` | The link the game's pause menu offers for reporting a bug |
 | `region-file-compression`, `sync-chunk-writes` | How region files are written |
 | `entity-broadcast-range-percentage` | How far away players see entities, as a percentage of each kind's range |
-| `max-tick-time` | A tick that runs this many milliseconds late stops the server and writes a crash report to `crash-reports/`. `-1` turns it off |
+| `max-tick-time` | A tick that takes this many milliseconds too long stops the server and writes a crash report to `crash-reports/`. A server that's only behind goes on. 60000 by default, `-1` turns it off |
+| `enable-rcon`, `rcon.port`, `rcon.password` | Remote console. Off by default, and off while the password is empty. Port 25575 |
+| `enable-query`, `query.port` | Answers GameSpy 4 queries, on UDP. Off by default. Port 25565. `query-plugins` in `calcite.properties` says whether it lists plugins |
+| `management-server-enabled`, `management-server-host`, `management-server-port`, `management-server-secret`, `management-server-allowed-origins`, `status-heartbeat-interval` | The management server: its address, `localhost` by default, its port, where 0 picks a free one, the 40 letters and digits a client signs in with, made as the file's first written, the web origins let in, and the seconds between the status notices it sends, 0 for none. Off by default |
+| `management-server-tls-enabled`, `management-server-tls-keystore`, `management-server-tls-keystore-password` | TLS for the management server, on by default, with a PKCS #12 keystore. The password can be in the environment variable `MINECRAFT_MANAGEMENT_TLS_KEYSTORE_PASSWORD` instead. TLS 1.3 only ([why](../../rig/differences/management-server-tls.md)) |
+| `text-filtering-config`, `text-filtering-version` | A text filter service for chat, signs and books. Version 0, the default, works. Version 1, the Player Safety Service, can't sign in yet |
+| `allowed-connection-ids` | Lets in only connections whose address has one of these `_id` values, separated by commas. Empty lets in all |
+| `key-rotation-period-seconds` | How often the key that logins are encrypted with is replaced. 60 by default, 0 is for every login |
+| `use-native-transport`, `enable-jmx-monitoring` | Nothing in Calcite: they set up vanilla's JVM |
 
-The rest are written back as vanilla writes them, and come into use as what they set comes to Calcite.
+As a guard against floods, Calcite holds at most `max-players` + 256 game connections, 32 RCON connections and 32 management clients at once, and closes any more.
 
 ## calcite.properties
 
@@ -65,6 +86,10 @@ Players are told what vanilla tells them: that they're banned, why and until whe
 ## Tries to log in
 
 Vanilla lets an address try to log in as often as it likes. On a public server, `login-throttle=4000` in `calcite.properties` refuses a try from an address that tried less than 4 seconds before, and tells the player to wait a moment.
+
+An address can also have at most 32 connections open whose players haven't joined yet, status pings included. Any more are closed at once, and the log says so at most once a minute for each address. An IPv6 address counts together with the rest of its /48. Players who have joined don't count, so any number of them can play from one address. `pending-connections-per-address` sets the limit, and `0` means no limit, as in vanilla.
+
+`127.0.0.1` and the addresses of private networks, Tailscale's `100.64.0.0/10` included, have no limit, since a proxy or tunnel you run may give every player one of those. With `velocity-forwarding` on, no address has one. If a proxy or tunnel elsewhere gives all players one public address, raise the limit.
 
 ## Anti-xray
 
@@ -100,16 +125,27 @@ With `seed-protection=true` in `calcite.properties`, Calcite places ores (the la
 - `/seed` still shows the seed to operators.
 - It costs a few microseconds a chunk, and only as chunks are generated.
 
+## Big TNT explosions
+
+When thousands of TNT go off together, vanilla works out every explosion in the tick it's due in, and the server stands still until it's done. `tnt-max-tick-time=20` in `calcite.properties` keeps it running: once a tick has taken 20 milliseconds, TNT that hasn't had its turn waits for the next tick.
+
+- All of it still goes off, and an explosion still pushes TNT that waits. It takes longer until the last one has gone off, and players see waiting TNT hang in the air.
+- Each TNT waits for as many ticks as the others, and TNT always gets at least 5 milliseconds of a tick.
+- The rest of a tick comes after its TNT, so ticks take longer than the setting says. That's why 20 suits most servers, not 50.
+- While all TNT fits in the time it has, everything goes off in the tick it would in vanilla. Past that, a TNT cannon may miss. Leave the setting off where that matters more than lag.
+
+It's off by default, and does nothing while the server records its inputs.
+
 ## Language
 
-Calcite's own commands, in-game notices (restart and crash hotbar messages, rejoin and upgrade reasons, pregen updates), and Calcite-styled console UI and server logs are available in English (`en`), Simplified Chinese (`zh`), Japanese (`ja`), Spanish (`es`), and Brazilian Portuguese (`pt`).
+Calcite's own commands, in-game notices (restart and crash hotbar messages, rejoin and upgrade reasons, pregen updates), and Calcite-styled console UI and server logs are available in English (`en`), Simplified Chinese (`zh`), Japanese (`ja`), Spanish (`es`), Brazilian Portuguese (`pt`), Norwegian Bokmål (`nb`), and Swedish (`sv`).
 
 By default `language=auto` in `calcite.properties`:
 
 - Each player in game sees Calcite messages in their Minecraft client's language, falling back to English if Calcite doesn't have it yet.
 - Interactive terminals detect the system locale (`LC_ALL`, `LC_MESSAGES`, `LANG`); pipes, hosting panels, and `logs/latest.log` stay vanilla-compatible.
-- Setting `language=zh`, `ja`, `es`, `pt`, or `en` (or tags like `zh-CN` and `pt-BR`) sets the server language explicitly.
-- Operators and the console can switch language live with `/calcite language [auto|en|zh|ja|es|pt]`.
+- Setting `language=zh`, `ja`, `es`, `pt`, `nb`, `sv`, or `en` (or tags like `zh-CN`, `pt-BR`, `nb-NO` and `sv-SE`) sets the server language explicitly.
+- Operators and the console can switch language live with `/language [auto|en|zh|ja|es|pt|nb|sv]`.
 - Any custom restart or crash message edited in `calcite.properties` is kept verbatim instead of being localized.
 
 ## Heartbeat
@@ -128,12 +164,19 @@ The heartbeat runs on a background thread with short timeouts, fails silently wh
 
 Calcite separates same-version updates from cross-version Minecraft upgrades:
 
-- `update` downloads the latest build for your current Minecraft version, verifies its SHA-256 checksum directly against `https://github.com/ellipog/calcite/releases/download/<tag>/SHA256SUMS`, saves the current binary and the Wasmtime library beside it as `calcite.prev` and `libwasmtime.so.prev` (`wasmtime.dll.prev`, `libwasmtime.dylib.prev`), swaps the new ones in together, and hot-restarts without kicking players (on Linux and macOS; Windows renames the running `.exe` and restarts cleanly). A build without a Wasmtime library, such as the 26.3 builds, leaves the library beside the server as it is. Use `update check` for a dry run, `update <tag>` for a specific build, and `update rollback` to put the previous binary and library back. After an update that was cut short and undone, the binary and library running are already the ones from before it, so `update rollback` says there is no update to roll back and leaves them. Where the last plugin update left a rollback point, `update rollback` also puts `plugins/` and `plugins-data/` back at the restart (see [Plugins across upgrades and rollbacks](../hosting.md#plugins-across-upgrades-and-rollbacks)). `update --plugins` first checks the plugin directory `calcite.properties` picks (see [The plugin directory](#the-plugin-directory)) and stops the update if that check fails. Installing plugin updates isn't available yet, and the official directory's root keys aren't built in yet, so with it Calcite updates alone and says so.
-- `upgrade` (or `upgrade <version>`) upgrades to a newer Minecraft version (refusing downgrades). Before it backs up or downloads anything, it checks each plugin in `plugins/` against the target: the plugin API major version in `api_version`, a pinned `mc_version` and pinned `protocol` numbers. It lists each plugin that doesn't fit and why, and, on a line of its own, each plugin it can't check because the target's plugin API version or protocol isn't known, then stops. Releases from before `releases.json` gave the protocol have none, so against one of them a plugin that pins `protocol` always stops it. `upgrade <version> --force` goes ahead anyway; `--no-plugins` doesn't skip the check. By default it snapshots the world folder into `backups/pre-upgrade-<from>-<timestamp>/` and, where there are plugins, `plugins/` and `plugins-data/` into `backups/pre-upgrade-<from>-<timestamp>-plugins/` (`--no-backup` skips both), disconnects players with the new version notice, and launches the upgraded binary. Plugin updates aren't part of an upgrade yet. Use `upgrade check` to list newer Minecraft versions.
+- `update` downloads the latest build for your current Minecraft version, verifies its SHA-256 checksum directly against `https://github.com/ellipog/calcite/releases/download/<tag>/SHA256SUMS`, saves the current binary and the Wasmtime library beside it as `calcite.prev` and `libwasmtime.so.prev` (on Windows `wasmtime.dll.prev` and `calcite.pdb.prev`, on macOS `libwasmtime.dylib.prev`), swaps the new ones in together, and hot-restarts without kicking players (on Linux and macOS; Windows renames the running `.exe` and restarts cleanly). A build without a Wasmtime library, such as the 26.3 builds, leaves the library beside the server as it is. Use `update check` for a dry run, `update <tag>` for a specific build, and `update rollback` to put the previous binary and library back. After an update that was cut short and undone, the binary and library running are already the ones from before it, so `update rollback` says there is no update to roll back and leaves them. If the last change included plugins, `update rollback` also puts `plugins/` and `plugins-data/` back at the restart, and if it was only plugins, it leaves the binary as it is (see [Plugins across upgrades and rollbacks](../hosting.md#plugins-across-upgrades-and-rollbacks)). `update --plugins` updates the installed plugins too. It first checks the plugin directory `calcite.properties` picks (see [The plugin directory](#the-plugin-directory)) and stops the update if that check fails.
+- `upgrade` (or `upgrade <version>`) upgrades to a newer Minecraft version (refusing downgrades). Before it backs up or downloads anything, it checks each plugin in `plugins/` against the target: the plugin API major version in `api_version`, a pinned `mc_version` and pinned `protocol` numbers. It lists each plugin that doesn't fit and why, and, on a line of its own, each plugin it can't check because the target's plugin API version or protocol isn't known, then stops. Releases from before `releases.json` gave the protocol have none, so against one of them a plugin that pins `protocol` always stops it. `upgrade <version> --force` goes ahead anyway; `--no-plugins` doesn't skip the check. Where plugins run as WASM, it then downloads the release and checks that each still compiles with the release's Wasmtime library. If one doesn't, the upgrade stops, and `--force` doesn't skip that. By default it then snapshots the world folder into `backups/pre-upgrade-<from>-<timestamp>/` and, where there are plugins, `plugins/` and `plugins-data/` into `backups/pre-upgrade-<from>-<timestamp>-plugins/` (`--no-backup` skips both), disconnects players with the new version notice, and launches the upgraded binary. Plugin updates aren't part of an upgrade yet. Use `upgrade check` to list newer Minecraft versions.
 
 A Legacy x86-64-v2 build (see [Download a nightly](start.md#download-a-nightly)) updates and upgrades only to Legacy builds. When the release it would install has no Legacy archive, `update` and `upgrade` stop with a message before they back up or download anything, and never install the Standard x86-64-v3 build, which needs AVX2.
 
-Release discovery reads `https://calcitemc.com/api/releases.json` so servers on shared hosting IPs avoid GitHub's API rate limit, while all archives and checksums are downloaded directly from GitHub Releases. Set `auto-update=off|check|apply` (`check` by default), `auto-update-when=anytime|empty`, and `auto-upgrade=false` in `calcite.properties`.
+Release discovery reads `https://calcitemc.com/api/releases.json` so servers on shared hosting IPs avoid GitHub's API rate limit, while all archives and checksums are downloaded directly from GitHub Releases.
+
+Only `upgrade` moves to a newer Minecraft version. `update` can run by itself, with two settings in `calcite.properties`:
+
+- `auto-update` is `check` by default, which says in the console when a newer build is out. `apply` installs it, and `off` does neither. It looks 15 seconds after the start and every 6 hours after that. Where the environment variable `CI` or `GITHUB_ACTIONS` is set, it's off.
+- `auto-update-when` is `anytime` by default. With `empty`, `apply` waits until nobody is online.
+
+From RCON, `update` and `upgrade` need `restart-into-from-rcon=true`; `update check` and `upgrade check` don't.
 
 ## Plugins
 
@@ -143,7 +186,7 @@ The default `plugin-reload-registry-policy=refuse` requires `/restart` for chang
 
 For a plugin that exports services, a [live reload](../plugins/reloading.md#services) also checks whether the new version can keep the handles its callers are using.
 
-Plugins go in `plugins/`, beside `server.properties`:
+`/plugin install <id>` installs a plugin from the store: see [Installing plugins](installing-plugins.md). To add one yourself, put it in `plugins/`, beside `server.properties`:
 
 | What | Loads as |
 | --- | --- |
@@ -156,16 +199,16 @@ Install a WASM plugin **one way only**: put `plugins/hello.calcite` with just `p
 
 By default, a plugin not listed in `trusted-plugins` runs its `plugin.wasm` if present, or its matching native build otherwise. A listed plugin prefers the native build matching the server's OS and CPU (for example, `native/linux-x64.so`). With no native match, it uses `plugin.wasm` if present.
 
-Set `require-trusted-plugins=true` to refuse unlisted prebuilt native libraries. In this mode an unlisted bundle with a matching native build is refused, even if it contains `plugin.wasm`, unless `wasm-plugins` selects WASM.
+Set `require-trusted-plugins=true` for strict mode: refuse unlisted prebuilt native libraries, require explicit capability grants in `plugins/capabilities.toml` for elevated capabilities, and load bundled `data/` packs only from trusted native plugins. In this mode an unlisted bundle with a matching native build is refused, even if it contains `plugin.wasm`, unless `wasm-plugins` selects WASM.
 
 To run a plugin's `plugin.wasm` instead, add its ID to `wasm-plugins` (comma-separated). It then runs on WASM even where it has a native build or isn't in `trusted-plugins`, and a listed plugin with no `plugin.wasm` isn't loaded. `wasm-plugins=*` does the same for every plugin with a `plugin.wasm`. A plugin without one loads as it would without the setting, and the console warns once if it runs native. `*` and IDs can be combined: a listed ID with no `plugin.wasm` is still refused.
 
-A plugin forced to WASM keeps its capabilities: a trusted one still gets every capability it asks for except `session_op`, as natively, and each of them works on WASM. Its `data/` pack isn't loaded, because only trusted native plugins load one. It also runs differently:
+A plugin forced to WASM keeps its capabilities: under `require-trusted-plugins=true`, a trusted one still gets every capability it asks for except `session_op`, `action_audit`, `udp_listen`, `mine_from_origin`, `mining_observer`, `visibility_control`, `mine_as_player`, and `protect_mining`, as natively, and each of them works on WASM. Its `data/` pack isn't loaded, because only native plugins load a bundled `data/` pack. It also runs differently:
 
 - `usize` and `isize` are 32 bits, not 64.
 - `plugin-heap-mb` caps the memory of each of its instances rather than what one call holds, and that memory lasts between calls and never shrinks. Its calls share one instance, and a terrain plugin has up to 16 more for its worldgen stages.
 - A call over its time budget is stopped where it is, about 1 ms past it (16 ms on Windows). A native call is stopped only when its fuel runs out, where it was built with fuel, and one that returns late counts as a fault.
-- After a panic, a trap or a call stopped over its budget, every later call faults until the plugin is reloaded, though its worldgen stages get a fresh instance. A native plugin's next call runs as usual.
+- After a panic, a trap or a call stopped over its budget, the plugin's next call runs in a new instance, so whatever it kept in its own memory is gone. What the server keeps for it, such as its data and its tasks, stays. A plugin that asks for `hold_tick` gets no new instance: its later calls fault until it's reloaded or disabled.
 
 A replay runs the plugins in `plugins/` with the current `calcite.properties`, whatever the recording ran. Replaying a recording with a different `wasm-plugins` matches only where both builds behave the same.
 
@@ -173,11 +216,13 @@ Wasmtime is a shared library, separate from the plugin manifest. When the first 
 
 Bundles must have unique entry names and fit within 512 MiB both on disk and unpacked. Each unpacked entry is limited to 128 MiB, or 1 MiB for `plugin.toml`. A native plugin can log up to 128 lines and 64 KiB per call, counting line breaks within messages.
 
-They're read in parallel as the server starts and load in the order their dependencies need, and the console says how long each took. A plugin that panics or runs over `plugin-tick-budget-ms` is stopped without stopping the server and writes `crash-reports/plugin-<time>-<id>.txt`. After `plugin-fault-limit` such faults within `plugin-fault-window-seconds` it's disabled, and operators are told in chat.
+They're read in parallel as the server starts and load in the order their dependencies need, and the console says how long each took. A plugin's call that panics or runs over `plugin-tick-budget-ms` is stopped without stopping the server, and leaves a report in `crash-reports/plugin-<time>-<id>.txt`. After `plugin-fault-limit` such faults within `plugin-fault-window-seconds` it's disabled, and operators are told in chat. `plugin-fault-limit=0` never disables one, and `fault-limit` in `plugins/capabilities.toml` sets the limit for one plugin ([Faults](../plugins/capabilities-and-budgets.md#faults)). If the disabled plugin is the one that decides permissions, only operators of level 4 have plugins' permissions until the server restarts. Set `plugin-permission-fallback=true` to go by each permission's default instead, which can give players some they were denied.
 
-Budgets count the CPU time a plugin's calls take on their thread, so time the machine spends on other work, as when it's overloaded or swapping, doesn't count against the plugin. Past four times a budget in real time, and never less than 50 ms, a plugin is over it whatever its CPU time, which catches one that sleeps or waits on a lock or I/O.
+Budgets count the CPU time a plugin's calls take on their thread, so time the machine spends on other work, as when it's overloaded or swapping, doesn't count against the plugin. Past four times a budget in real time, and never less than 50 ms, a plugin is over it whatever its CPU time, which catches one that sleeps or waits on a lock or I/O. On Linux, that real time leaves out how long the machine held the thread back, as when every processor is busy or a container's CPU limit is used up. Windows and macOS don't say how long that was, so there it counts. A call the server stops to keep to its own tick deadline, before the plugin's budget is used up, has its effects dropped but isn't a fault. `plugin-worldgen-budget-ms` (500 by default) is the budget for each stage of a chunk a plugin generates.
 
-Capabilities a plugin can't get on request are granted in `plugins/capabilities.toml`, which can also give a plugin its own budgets (if the file exists but can't be read or parsed, no plugins load until it's fixed):
+`plugin-terrain-tickets` limits the total number of pending and active [terrain requests](../plugins/api/world.md#terrain_request) across all plugins. The default is 16 and the minimum is 1. Each ticket waits up to 100 ticks for its chunk to become full. Once the chunk is full, `plugin-terrain-ready-ticks` (default 100, minimum 1) controls how long the ticket stays active: values of 100 or less cap the remaining lifetime without extending it, while values above 100 keep the full chunk loaded for that many ticks. Short lifetimes suit background generation but can unload a chunk before a plugin reads it. Raising either setting allows more chunks to stay loaded or generate concurrently and can increase memory use and world size.
+
+By default (`require-trusted-plugins=false`), plugins get the known capabilities declared in `plugin.toml` unless listed under `deny`, and elevated capabilities are logged at startup. With `require-trusted-plugins=true`, elevated capabilities are granted in `plugins/capabilities.toml`, which can also revoke capabilities or give a plugin its own budgets (if the file exists but can't be read or parsed, no plugins load until it's fixed):
 
 ```toml
 [plugins.homes]
@@ -189,7 +234,7 @@ heap-mb = 512
 
 A plugin that exports services runs in other plugins' calls, and any plugin can call it. Each call to a service is stopped at its cap, the smaller of the service's tick budget and what its caller has left less 1 ms, and the caller is charged at most that. A service whose CPU time ends more than 2 ms past its cap is at fault, not its caller (18 ms for a WebAssembly service on Windows), and so is one that takes more than four times its cap in real time, and at least 50 ms. That real-time limit counts the service's own services' real time too, and is never more than what its caller has left of its own four times its budget, which the real time of the caller's earlier services counts toward, nor less than 2 ms past its cap, and a caller with none of it left has its service calls refused. The tick waits for the service to stop, though: a WebAssembly one is stopped within about 1 ms past its cap, or 16 ms on Windows, where the system's timer runs in 15.6 ms steps, and a native one when its fuel runs out, later the slower its code runs for its fuel. A service that faults by running further past its cap, such as a native one that sleeps, holds the tick longer each time, until its faults disable it: with the defaults, after 5 in a minute.
 
-Opening a prebuilt native library can run code before Calcite can inspect it. Native code runs in the server process without a sandbox, even if the plugin is not listed. Calcite warns when it loads an unlisted native library. Unlisted plugins get only the host capabilities granted on request or in `plugins/capabilities.toml`. Add an ID to `trusted-plugins` only if you trust its binary. Listed plugins get every requested capability except `session_op`, which requires an explicit grant in `plugins/capabilities.toml`.
+Opening a prebuilt native library can run code before Calcite can inspect it. Native code runs in the server process without a sandbox, even if the plugin is not listed. Calcite warns when it loads an unlisted native library and logs any elevated capabilities granted automatically when `require-trusted-plugins=false`. Add an ID to `trusted-plugins` only if you trust its binary. In strict mode (`require-trusted-plugins=true`), unlisted plugins get only the 9 capabilities granted on request or explicit entries in `plugins/capabilities.toml`, while listed plugins get every requested capability except `session_op`, `action_audit`, `udp_listen`, `mine_from_origin`, `mining_observer`, `visibility_control`, `mine_as_player`, and `protect_mining`, which require explicit grants in `plugins/capabilities.toml`.
 
 For development, add only IDs whose source you trust to `trusted-source-plugins` (comma-separated). This permits `--safe-only` builds without granting extra host capabilities or allowing prebuilt libraries. It is not a sandbox: even a helper module can write files or stop the server. Source using `unsafe`, `extern`, C (`[c]`) or extra dependencies requires `trusted-plugins` instead.
 
@@ -199,13 +244,30 @@ Neither `--dev` nor `compile-source-plugins` grants trust. Calcite checks trust 
 
 ### Plugin resource packs
 
-Set both `plugin-resource-pack-bind` (for example, `127.0.0.1:8660`) and `plugin-resource-pack-url` (for example, `https://packs.example.org/`) in `calcite.properties` to serve plugin assets. Both are empty by default. The bind address is local to the server; the URL must be reachable by players. If using a reverse proxy, forward the URL's path unchanged to the listener.
+Plugins can give players resource packs in two ways. Players download both from the game's own port, so there's nothing to set up.
 
-Calcite merges `assets/` from enabled plugins' bundles or source folders. If two plugins supply the same path, the last loaded wins and Calcite logs the conflict. Players receive the generated pack when they join, separately from the server's `resource-pack`. A successful plugin reload replaces only the generated pack if its contents change. Changes to `data/` still require a restart for plugin reload; vanilla `/reload` does not rebuild the generated pack.
+**The pack made from plugins' `assets/` folders** is offered to every player who joins, separately from the server's `resource-pack`. A player can decline it. Calcite merges `assets/` from enabled plugins' bundles or source folders. If two plugins supply the same path, the last loaded wins and Calcite logs the conflict. After a plugin reload or a hot restart, the players who are online get a new pack only if its contents changed. Vanilla `/reload` doesn't rebuild it. To go without the pack, set `plugin-resource-pack-assets` to `false`.
+
+**Packs a plugin publishes** while the server runs go to the players the plugin gives the address to. For plugin authors, see [Resource packs](../plugins/resource-packs.md).
+
+Calcite keeps a copy of each pack that the game's port serves, in `cache/plugins/packs/`, and deletes it when the pack is replaced or withdrawn, its plugin stops running or the server stops, so removing a plugin leaves none behind. These settings in `calcite.properties` are for these packs:
+
+| Setting | Default | What it sets |
+| --- | --- | --- |
+| `plugin-resource-pack-assets` | `true` | Whether players are offered the pack made from plugins' `assets/` folders |
+| `plugin-resource-pack-url` | empty | The start of every pack's address, for when players can't download from the address they join by. The game's port answers requests under it, or the address in `plugin-resource-pack-bind` if that's set |
+| `plugin-resource-pack-bind` | empty | An address and port of its own for the packs, such as `127.0.0.1:8660`, for a web server or reverse proxy that passes requests on to it. Set `plugin-resource-pack-url` too, to the address players reach. The proxy must leave the URL's path unchanged |
+| `plugin-resource-pack-downloads-per-address` | `16` | How many packs one IP address can download at once from the game's port. `0` means no limit |
+
+- **Velocity:** Players' clients connect to the proxy, which can't hand out packs. Until you set `plugin-resource-pack-url`, players aren't offered the pack made from `assets/` folders, and plugins get no address for theirs. Give it an address that reaches this server directly, such as `http://203.0.113.5:25566/`, or a web server that passes requests on to it.
+- **Tunnels and other TCP proxies:** These need no setup if they pass connections on unchanged. If they make all players seem to come from one IP address, raise `plugin-resource-pack-downloads-per-address` or set it to `0`. If they let only Minecraft traffic through, downloads fail, and you need `plugin-resource-pack-url`.
+- **Bandwidth:** Downloads share the server's connection with the game. All of them together get at most 80 MiB per second, and at most 256 run at once. This is the limit that protects the server. The one per address only keeps one client from taking every place.
+- **Restarts:** With `crash-keep-players` on, a download goes on through a hot restart. Without it the download is cut, and the player has to start it again.
+- **Access:** The game's port sends packs over plain HTTP, and anyone who has a pack's address can download it.
 
 ### The plugin directory
 
-`update --plugins` fetches a signed key list and index from a plugin directory. It updates installed `.calcite` bundles known to that index to newer approved releases, even if the server binary is current. It verifies the exact approved ID, version, and SHA-256 before installing. `--force` does not bypass approval. An installed release the directory has withdrawn since is reported, and left in place. Plugin changes require a cold restart, which disconnects players. Scheduled updates never install plugins.
+`update --plugins` fetches a signed key list and index from a plugin directory. It updates installed `.calcite` bundles known to that index to newer approved releases, even if the server binary is current. It verifies the exact approved ID, version, and SHA-256 before installing. `--force` does not bypass approval. An installed release the directory has withdrawn since is reported, and left in place. A plugin that's running is reloaded live where it can be, and otherwise its old version runs until the next restart. The server restarts by itself only when Calcite is updated too. Scheduled updates never install plugins. [`/plugin`](installing-plugins.md) installs only from the official directory.
 
 Three settings in `calcite.properties` pick the directory:
 

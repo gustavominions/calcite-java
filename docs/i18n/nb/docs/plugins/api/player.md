@@ -1,0 +1,1236 @@
+---
+title: Spillere
+description: Funksjonene i gruppen player i calcite_v1.
+---
+
+# Spillere
+
+Generert av tools/gen_plugin_abi.calx fra plugins/api/v1/calcite_v1.toml. Ikke rediger filen for hånd.
+
+Spillere via handles, med navn, posisjoner, meldinger, teleportering, spillmoduser og tilkoblinger.
+
+## player_by_uuid
+
+En spiller serveren kjenner, pålogget eller frakoblet, slått opp etter UUID.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 25 | 1.0 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_by_uuid(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | UUID-en. |
+
+Resultat: [`handle:player`](README.md#handles). Spilleren.
+
+## player_by_name
+
+En spiller serveren kjenner, slått opp etter navn uten å skille mellom store og små bokstaver.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 26 | 1.0 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_by_name(uint64_t ctx, const uint8_t* name_ptr, size_t name_len, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `name` | `str` | Navnet. |
+
+Resultat: [`handle:player`](README.md#handles). Spilleren.
+
+## player_name
+
+Spillerens navn.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 27 | 1.0 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_name(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren. |
+
+Resultat: `str`. Navnet.
+
+## player_uuid
+
+Spillerens UUID.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 28 | 1.0 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_uuid(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren. |
+
+Resultat: [`layout:Uuid`](types.md#uuid). UUID-en.
+
+## player_online
+
+Om spilleren var pålogget ved starten av denne ticken.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 29 | 1.0 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_online(uint64_t ctx, uint64_t player);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren. |
+
+Returnerer 1 for ja og 0 for nei.
+
+## player_send
+
+Sender spilleren en systemmelding eller en linje over hotbaren.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 30 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_send(uint64_t ctx, uint64_t player, const uint8_t* text_ptr, size_t text_len, uint32_t overlay);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `text` | `bytes` | Meldingen som en NBT-tekstkomponent. |
+| `overlay` | `bool` | Vis meldingen over hotbaren i stedet for i chatten. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_location
+
+Hvor spilleren er og hvilken vei spilleren ser.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 31 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_location(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: [`layout:Location`](types.md#location). Posisjonen og retningen.
+
+## player_teleport
+
+Ber om å teleportere spilleren. Innenfor regionen skjer det med en gang. Ellers overføres spilleren ved barrieren etter at chunkene på målstedet er lastet.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 32 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_teleport(uint64_t ctx, uint64_t player, const uint8_t* to_ptr, size_t to_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `to` | [`layout:Location`](types.md#location) | Målposisjon. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_game_mode
+
+Spillerens spillmodus.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 33 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_game_mode(uint64_t ctx, uint64_t player, uint32_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: [`enum:GameMode`](types.md#gamemode). Spillmodusen.
+
+## player_set_game_mode
+
+Endrer spillerens spillmodus slik `/gamemode` gjør.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 34 | 1.0 | region, server, live | `player_admin` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_game_mode(uint64_t ctx, uint64_t player, uint32_t mode);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `mode` | [`enum:GameMode`](types.md#gamemode) | Den nye spillmodusen. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_kick
+
+Kobler fra en spiller med en begrunnelse. Finnes ikke i hosten ennå, så kallet gir `unsupported`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 35 | 1.0 | region, net, server, live | `player_admin` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_kick(uint64_t ctx, uint64_t player, const uint8_t* reason_ptr, size_t reason_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren. |
+| `reason` | `bytes` | Begrunnelsen som en NBT-tekstkomponent. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_locale
+
+Språket spillerens klient er satt til.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 36 | 1.0 | region, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_locale(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren. |
+
+Resultat: `str`. Språkkoden, for eksempel `en_us`.
+
+## player_inventory
+
+Spillerens eget inventar har 41 plasser. Plass 0–8 er hotbaren, 9–35 er resten, 36–39 er føtter, bein, bryst og hode, og 40 er den andre hånden. Endringer trer i kraft når kallet returnerer.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 37 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_inventory(uint64_t ctx, uint64_t player, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: [`handle:inventory`](README.md#handles). Inventaret, gyldig under dette kallet.
+
+## player_connection
+
+Spillerens tilkobling for egendefinerte nyttelaster og råpakker.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 38 | 1.0 | region, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_connection(uint64_t ctx, uint64_t player, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren. |
+
+Resultat: [`handle:connection`](README.md#handles). Tilkoblingen.
+
+## player_transfer
+
+Sender spilleren til en annen server slik `/transfer` gjør. Overføringen legges i kø. Når håndtereren eller callbacken som utførte kallet, returnerer, utløses `player_transfer` som ved `/transfer`. Avbrytes hendelsen, droppes overføringen. Den som kalte funksjonen, ser utfallet i sin egen `player_transfer`-håndterer.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 39 | 1.0 | region, server, live | `player_admin` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_transfer(uint64_t ctx, uint64_t player, const uint8_t* server_ptr, size_t server_len, uint32_t port);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `server` | `str` | Serverens vertsnavn eller adresse. |
+| `port` | `u32` | Serverens port. |
+
+Returnerer 0 når kallet lykkes.
+
+## team_create
+
+Legger opprettelse av et varig lag på poengtavlen i kø hvis laget mangler.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 137 | 1.0 | global, region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_team_create(uint64_t ctx, const uint8_t* team_ptr, size_t team_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `team` | `str` | Lagnavn med 1–16 ASCII-tegn. Bruk bokstaver, tall, punktum, understrek eller bindestrek. |
+
+Returnerer 0 når kallet lykkes.
+
+## team_remove
+
+Legger fjerning av et eksisterende lag og alle medlemskapene i kø hvis laget finnes.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 138 | 1.0 | global, region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_team_remove(uint64_t ctx, const uint8_t* team_ptr, size_t team_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `team` | `str` | Lagnavn. |
+
+Returnerer 0 når kallet lykkes.
+
+## team_format
+
+Legger formatering av et faktisk lag i kø. Manglende lag ignoreres. Andre laginnstillinger beholdes.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 139 | 1.0 | global, region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_team_format(uint64_t ctx, const uint8_t* team_ptr, size_t team_len, int32_t color, const uint8_t* prefix_ptr, size_t prefix_len, const uint8_t* suffix_ptr, size_t suffix_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `team` | `str` | Lagnavn. |
+| `color` | `i32` | Vanilla-farge fra 0 til 15, eller -1 for å nullstille. |
+| `prefix` | `str` | Markering før navnet på hvert medlem, opptil 256 byte. |
+| `suffix` | `str` | Markering etter navnet på hvert medlem, opptil 256 byte. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_set_team
+
+Legger en endring av faktisk lagmedlemskap i kø. Dette erstatter eventuelt tidligere lag. Manglende lag ignoreres.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 140 | 1.0 | global, region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_team(uint64_t ctx, uint64_t player, const uint8_t* team_ptr, size_t team_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Pålogget spiller. |
+| `team` | `str` | Lagnavn, eller tomt for å forlate laget. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_set_prefix
+
+Legger et prefiks for denne økten i kø. Det vises ved avsenderen i chatten, i tab-listen og som egen tekst over hodet. Lag og signert innhold forblir uendret.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 141 | 1.0 | global, region, server, live | `virtual` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_prefix(uint64_t ctx, uint64_t player, const uint8_t* prefix_ptr, size_t prefix_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Pålogget spiller. |
+| `prefix` | `str` | Markering på opptil 256 byte, eller tomt for å fjerne prefikset ditt. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_set_op_level
+
+Legger et midlertidig op-nivå i kø. Det gjelder til det fjernes, spilleren kobler fra eller pluginen lastes ut. Skriver ikke til ops.json.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 142 | 1.0 | global, region, server, live | `session_op` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_op_level(uint64_t ctx, uint64_t player, int32_t level);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Pålogget spiller. |
+| `level` | `i32` | Gjeldende op-nivå fra 0 til 4. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_clear_op_level
+
+Legger fjerning av overstyringen din i kø, slik at det gjeldende permanente op-nivået tas i bruk igjen.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 143 | 1.0 | global, region, server, live | `session_op` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_clear_op_level(uint64_t ctx, uint64_t player);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Pålogget spiller. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_entity
+
+Returnerer entiteten til en lokal spiller for `entity_snapshot`. Handlet blir ugyldig når spilleren respawner, bytter verden eller kobler fra. De andre entitetskallene godtar det også, unntatt `entity_remove` og `entity_nbt_merge`, som gir `denied` for en spiller.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 144 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_entity(uint64_t ctx, uint64_t player, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: [`handle:entity`](README.md#handles). Spillerens entitet.
+
+## player_abilities
+
+Spillerens evner omfatter flytillatelse, om spilleren flyr, om spilleren er usårbar, samt flyhastighet og gangfart.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 145 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_abilities(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: [`layout:Abilities`](types.md#abilities). Evnene.
+
+## player_set_abilities
+
+Endrer spillerens evner og sender dem til klienten når kallet lykkes. Lesing gjenspeiler endringer i evner og spillmodus i rekkefølgen kallene ble gjort. Bytte av spillmodus oppdaterer flaggene og beholder begge hastighetene. Ved bytte til creative sjekker serveren om spilleren kan lande nær bakken når endringen trer i kraft.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 146 | 1.0 | region, server, live | `player_admin` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_abilities(uint64_t ctx, uint64_t player, const uint8_t* abilities_ptr, size_t abilities_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `abilities` | [`layout:Abilities`](types.md#abilities) | Bare bit 0–3 er gyldige. Spilleren må ha flytillatelse for å fly. Begge hastighetene må være endelige tall fra og med 0 til og med 1. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_heal
+
+Helbreder en levende spiller i regionen når kallet lykkes, opptil spillerens gjeldende maksimale helse. Den vanlige ticken for spilleren sender eventuelle endringer i helse til klienten.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 164 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_heal(uint64_t ctx, uint64_t player, float amount);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `amount` | `f32` | Antall helsepoeng som skal legges til. Må være et endelig, ikke-negativt tall. Gjenoppliver ikke en død spiller. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_play_sound
+
+Sender en lyd bare til denne spilleren i den kallende regionen. Serveren sjekker ikke avstanden.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 166 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_play_sound(uint64_t ctx, uint64_t player, uint64_t sound, const uint8_t* at_ptr, size_t at_len, float volume, float pitch);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren som mottar effekten. |
+| `sound` | [`handle:registry_entry`](README.md#handles) | Lydhendelsen. |
+| `at` | [`layout:Vec3`](types.md#vec3) | Posisjonen i spillerens verden. |
+| `volume` | `f32` | Volum. 1 er normalt. |
+| `pitch` | `f32` | Tonehøyde. 1 er normalt. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_particles
+
+Sender partikler bare til denne spilleren i den kallende regionen. Serveren sjekker ikke avstanden. Partikkeltyper med tilleggsvalg gir `unsupported`: vis dem med `particle_show`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 167 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_particles(uint64_t ctx, uint64_t player, uint64_t particle, const uint8_t* at_ptr, size_t at_len, const uint8_t* spread_ptr, size_t spread_len, int32_t count, float speed);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren som mottar effekten. |
+| `particle` | [`handle:registry_entry`](README.md#handles) | Partikkeltypen. |
+| `at` | [`layout:Vec3`](types.md#vec3) | Posisjonen i spillerens verden. |
+| `spread` | [`layout:Vec3`](types.md#vec3) | Spredningen langs hver akse. |
+| `count` | `i32` | Antall. |
+| `speed` | `f32` | Farten. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_prefix
+
+Leser gjeldende pluginprefiks fra øyeblikksbildet av spilleren, med midlertidige lag foran grunnprefikset. Tar ikke med formatering fra lag på poengtavlen eller endringer som står i kø.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 172 | 1.0 | global, region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_prefix(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Pålogget spiller. |
+
+Resultat: `bytes`. Prefikset som en NBT-tekstkomponent, eller en tom tekstkomponent hvis prefikset mangler.
+
+## player_set_prefix_layer
+
+Legger et midlertidig lag for den kallende pluginen i kø. Det siste laget som ble lagt til, kommer først. Oppdaterer du et lag, beholder det plassen sin. Lagene vises før grunnprefikset og fjernes når spilleren kobler fra, pluginen lastes ut eller pluginen lastes på nytt uten feil.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 173 | 1.0 | global, region, server, live | `virtual` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_prefix_layer(uint64_t ctx, uint64_t player, const uint8_t* prefix_ptr, size_t prefix_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Pålogget spiller. |
+| `prefix` | `str` | Markering på opptil 256 byte, eller tomt for å fjerne bare ditt lag. |
+
+Returnerer 0 når kallet lykkes.
+
+## connection_player
+
+Spilleren på den aktive tilkoblingen i spilltilstanden, for eksempel den som sendte en egendefinert nyttelast. Handlet har samme plass og generasjon som tilkoblingen.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 174 | 1.0 | net | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_connection_player(uint64_t ctx, uint64_t connection, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | Den aktive tilkoblingen. |
+
+Resultat: [`handle:player`](README.md#handles). Spilleren.
+
+## player_merchant
+
+Handelsmannen spilleren har handelsmenyen åpen hos. Gir `not_found` hvis ingen handelsmeny er åpen.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 175 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_merchant(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: [`layout:Merchant`](types.md#merchant). Handelsmannen.
+
+## player_merchant_reset
+
+Trekker nye tilbud for landsbyboeren spilleren har handelsmenyen åpen hos, slik vanilla trekker de første tilbudene basert på yrke og nivå. Viser dem til spilleren når kallet returnerer, hvis menyen fortsatt er åpen. Gir `not_found` hvis ingen meny er åpen, og `bad_argument` for en omreisende handelsmann.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 176 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_merchant_reset(uint64_t ctx, uint64_t player);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_give_experience
+
+Gir en levende spiller i denne regionen erfaringspoeng når kallet lykkes, slik `/xp add <player> <points> points` gjør. Nivået, erfaringslinjen og totalen oppdateres og sendes til klienten igjen.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 177 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_give_experience(uint64_t ctx, uint64_t player, int32_t points);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `points` | `i32` | Erfaringspoeng som skal legges til. Et negativt tall trekker fra poeng ned til 0. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_send_title
+
+Sender først tidsinnstillinger og deretter undertittel og tittel til én spiller når kallet lykkes.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 185 | 1.1 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_send_title(uint64_t ctx, uint64_t player, const uint8_t* title_ptr, size_t title_len, const uint8_t* subtitle_ptr, size_t subtitle_len, int32_t fade_in, int32_t stay, int32_t fade_out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `title` | `bytes` | Tittel som en NBT-tekstkomponent. Send en tom bytesekvens for å beholde tittelen. |
+| `subtitle` | `bytes` | Undertittel som en NBT-tekstkomponent. Send en tom bytesekvens for å beholde undertittelen. |
+| `fade_in` | `i32` | Antall tick for inntoning, minst 0. |
+| `stay` | `i32` | Antall tick teksten skal vises, minst 0. |
+| `fade_out` | `i32` | Antall tick for uttoning, minst 0. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_clear_title
+
+Fjerner tittelen og undertittelen for én spiller når kallet lykkes.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 186 | 1.1 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_clear_title(uint64_t ctx, uint64_t player, uint32_t reset);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `reset` | `bool` | Tilbakestill også tidsinnstillingene til klientens standardverdier. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_food
+
+Leser spillerens matnivå og metning, inkludert endringer som er lagt klare i dette kallet.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 187 | 1.1 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_food(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: [`layout:FoodStatus`](types.md#foodstatus). Matnivå og metning.
+
+## player_set_food
+
+Setter matnivå og metning når kallet lykkes, og synkroniserer klienten. Utmattelsen endres ikke.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 188 | 1.1 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_food(uint64_t ctx, uint64_t player, int32_t food, float saturation);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `food` | `i32` | Matnivå fra 0 til 20. |
+| `saturation` | `f32` | Metning fra 0 til og med matnivået. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_open_book
+
+Åpner en ferdigskrevet bok for én spiller når kallet lykkes, uten å endre inventaret. Klienten sender ingen hendelse når spilleren blar eller lukker boken.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 189 | 1.1 | region, server, live | `virtual` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_open_book(uint64_t ctx, uint64_t player, const uint8_t* book_ptr, size_t book_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `book` | `bytes` | En itemstabel med en ferdigskrevet bok som navnløs NBT-compound med written_book_content. Sidene sendes slik de er. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_selected_slot
+
+Plassen spilleren har valgt på hotbaren (0–8, som på hotbaren i `player_inventory`).
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 198 | 1.1 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_selected_slot(uint64_t ctx, uint64_t player, uint32_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: `u32`. Indeksen til den valgte plassen på hotbaren, fra 0 til 8.
+
+## player_ban_create
+
+Banner en spiller etter en vellykket global kommando eller planlagt callback. En pålogget spiller blir også koblet fra. En aktiv ban eller en annen ventende endring for samme spiller gir conflict.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 202 | 1.1 | global, server, live | `moderation` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_ban_create(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, const uint8_t* name_ptr, size_t name_len, int64_t expires, const uint8_t* reason_ptr, size_t reason_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | Spillerens UUID. |
+| `name` | `str` | Spillerens navn. |
+| `expires` | `i64` | Utløpstid i millisekunder siden Unix-epoken, eller null for en permanent ban. Tiden rundes opp til nærmeste hele sekund ved lagring. |
+| `reason` | `str` | Grunnen til at spilleren er bannet, eller en tom streng for å bruke standardgrunnen. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_ban_read
+
+Leser spillerens aktive ban under en global kommando eller planlagt callback. Ventende endringer tas ikke med. Gir not_found hvis spilleren ikke er bannet.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 203 | 1.1 | global, server, live | `moderation` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_ban_read(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | Spillerens UUID. |
+
+Resultat: `bytes`. En NBT-compound med strengene entry, name og source, created i millisekunder siden Unix-epoken og eventuelt expires i samme tidsformat og reason. Strengen entry er bare gyldig fram til serveren starter på nytt.
+
+## player_ban_pardon
+
+Opphever en ban etter en vellykket global kommando eller planlagt callback hvis samme oppføring fortsatt er aktiv. Gir not_found hvis spilleren ikke er bannet, og conflict ved en annen oppføring eller en annen ventende endring.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 204 | 1.1 | global, server, live | `moderation` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_ban_pardon(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len, const uint8_t* entry_ptr, size_t entry_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | Spillerens UUID. |
+| `entry` | `str` | Strengen entry fra player_ban_read. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_skin
+
+Leser den synlige teksturegenskapen til en tilkoblet spiller fra det siste øyeblikksbildet. Ventende endringer er utelatt. Bruk `kit.player_head` for å få ett hode med dette utseendet eller et vanlig hode hvis egenskapen mangler.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 234 | 1.6 | global, region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_skin(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Tilkoblet spiller. |
+
+Resultat: `bytes`. Et navnløst NBT-objekt med strengen value og eventuelt strengen signature, eller et tomt objekt for standardutseendet.
+
+## player_set_skin
+
+Legger et midlertidig teksturlag for denne pluginen i kø. Nye lag kommer først. Oppdateringer beholder plassen. Andre klienter kan avvise teksturen eller signaturen. Kontoen endres ikke, og spilleren tvinges ikke til å respawne lokalt. Spillerens egen klient mottar endringen når spilleren respawner eller bytter dimensjon på vanlig måte utenfor spectator.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 235 | 1.6 | global, region, server, live | `virtual` | `virtual` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_skin(uint64_t ctx, uint64_t player, const uint8_t* skin_ptr, size_t skin_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Tilkoblet spiller. |
+| `skin` | `bytes` | Navnløst NBT-objekt med value og eventuelt signature i Base64. Bruk en vanlig teksturegenskap med nettadresser til Minecraft-teksturer. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_reset_skin
+
+Fjerner bare teksturlaget til denne pluginen. Lag utløper også ved frakobling, avlasting og vellykket omlasting.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 236 | 1.6 | global, region, server, live | `virtual` | `virtual` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_reset_skin(uint64_t ctx, uint64_t player);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Tilkoblet spiller. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_experience
+
+Leser spillerens bekreftede erfaring ved starten av denne callbacken. Ventende endringer er utelatt.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 241 | 1.6 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_experience(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+
+Resultat: [`layout:ExperienceStatus`](types.md#experiencestatus). Nivå, fremdrift og lagret totalsum.
+
+## player_advancement_done
+
+Sjekker om spilleren har fullført en advancement. Returnerer `bad_argument` ved ugyldig ID og `not_found` ved ukjent advancement.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 242 | 1.6 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_advancement_done(uint64_t ctx, uint64_t player, const uint8_t* id_ptr, size_t id_len, uint32_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `id` | `str` | ID for advancementen. Standard navnerom er `minecraft`. |
+
+Resultat: `bool`. Sann hvis det er fullført, usann hvis det finnes, men er ufullført.
+
+## player_teleport_cost
+
+Legger en teleportering i kø og trekker nivåer bare når flyttingen lykkes. Null bruker `player_teleport`. Ved positiv pris avbrytes reisen uten trekk hvis målverdenen endres, en målchunk ikke er lastet inn, eller spilleren mangler nivåer ved flytting. Koordinater i den angitte verdenen kan endres.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 243 | 1.6 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_teleport_cost(uint64_t ctx, uint64_t player, const uint8_t* to_ptr, size_t to_len, int32_t levels);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `to` | [`layout:Location`](types.md#location) | Målposisjon. |
+| `levels` | `i32` | Antall nivåer å trekke. Negativ pris gir `bad_argument`. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_equipment_effects
+
+Erstatter de passive bonusene fra denne pluginen for gjeldende player_equipment_changed. Vanlige effekter av samme type har forrang. Blant utstyrsbonusene vinner høyeste forsterker. Bonusene lagres aldri og opphører ved utstyrsbytte, død, frakobling, tap av tilgang eller ny innlasting. Utdaterte endringer i køen forkastes.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 247 | 1.7 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_equipment_effects(uint64_t ctx, uint64_t player, int64_t revision, const uint8_t* rows_ptr, size_t rows_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne utstyrshendelsen. |
+| `revision` | `i64` | Den positive revisjonen fra gjeldende hendelse. |
+| `rows` | `bytes` | Sammensatt NBT-tagg med opptil åtte effekt-ID-er fra minecraft og forsterkere av typen Int fra 0 til 255. En tom tagg fjerner bonusene. Støttede effekter (speed, haste, strength, jump_boost, resistance, fire_resistance, water_breathing, night_vision, slow_falling, dolphins_grace). |
+
+Returnerer 0 når kallet lykkes.
+
+## player_mining_views
+
+Les opptil 32 nylige gruveobservasjoner for en tilkoblet spiller i denne regionen. En pakke i køen bekrefter verken mottak, hva spilleren så, eller hensikten. Manglende opplysninger forblir ukjente.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 253 | 1.9 | region, server, live | `mining_observer` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_mining_views(uint64_t ctx, uint64_t player, int64_t after, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren som er tilkoblet i denne regionen. |
+| `after` | `i64` | Les etter dette sekvensnummeret. Begynn på null. Negative verdier er ugyldige. |
+
+Resultat: `bytes`. En navnløs NBT-forbindelse med økt, verden, markør, tegn på hull og ordnede oppføringer. Hendelsesveiledningen beskriver feltene.
+
+## mining_visibility_settings
+
+Les gjeldende innstillinger for malmsynlighet uten å vise verdensfrø eller nøkler til lokkeblokker.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 254 | 1.9 | global, region, server, live | `mining_observer` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_mining_visibility_settings(uint64_t ctx, uint8_t* out_ptr, size_t out_cap);
+```
+
+Resultat: `bytes`. En navnløs NBT-forbindelse med innstillingene.
+
+## mining_visibility_stats
+
+Les samlede tellere for malmsynlighet uten spilleridentiteter eller posisjoner.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 255 | 1.9 | global, region, server, live | `mining_observer` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_mining_visibility_stats(uint64_t ctx, uint8_t* out_ptr, size_t out_cap);
+```
+
+Resultat: `bytes`. En navnløs NBT-forbindelse med tellerne.
+
+## player_visibility_profile
+
+Les synlighetsprofilen og tilgjengelige begrensninger i regionen.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 256 | 1.9 | region, server, live | `visibility_control` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_visibility_profile(uint64_t ctx, uint64_t player, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spillerens gjeldende økt. |
+
+Resultat: `bytes`. Navnløs NBT-struktur med verden, revisjon, profil, gjenstående ticker, stråler, lokkeblokker og støtte for streng modus.
+
+## player_set_visibility_profile
+
+Legg en midlertidig strengere profil i kø med revisjonen fra `player_visibility_profile`. Bare pluginen som eier profilen, kan fornye eller fjerne den. Operatørens verdensinnstillinger er fortsatt minstevernet. Les på nytt i neste ramme for å bekrefte.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 257 | 1.9 | region, server, live | `visibility_control` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_visibility_profile(uint64_t ctx, uint64_t player, int64_t revision, uint32_t profile, int32_t ticks);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spillerens gjeldende økt. |
+| `revision` | `i64` | Gjeldende revisjon i verdenen. Avvik gir conflict. |
+| `profile` | [`enum:VisibilityProfile`](types.md#visibilityprofile) | `ordinary` fjerner din egen profil. En verdi denne serveren ikke har, gir `bad_argument`, og `strict_rays` uten `hide-ores-raycast` gir `unsupported`. |
+| `ticks` | `i32` | Hvor lenge profilen varer, 1 til 1200 serverticker, eller 0 for fjerning. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_set_time
+
+Viser én spiller en egen tid på døgnet, på standardklokken i verdenen spilleren er i, når kallet lykkes. Ingenting endres for serveren eller andre. Det varer til tiden settes igjen, spilleren går, serveren starter på nytt eller pluginen stopper eller lastes på nytt. Setter to plugins den, gjelder den siste.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 265 | 1.11 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_time(uint64_t ctx, uint64_t player, int32_t mode, int32_t ticks);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `mode` | `i32` | 0 for verdenens tid, 1 for å holde den på `ticks`, eller 2 for `ticks` foran verdenens. |
+| `ticks` | `i32` | Klokketicks, 24 000 på et døgn, under null bare i modus 2. Ignoreres i modus 0. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_set_weather
+
+Viser én spiller et eget vær, i verdener som har vær, når kallet lykkes. Ingenting endres for serveren eller andre, og lynet slår fortsatt ned der det gjør. Det varer like lenge som `player_set_time`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 266 | 1.11 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_weather(uint64_t ctx, uint64_t player, int32_t weather);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `weather` | `i32` | 0 klart, 1 regn, 2 torden, eller -1 for verdenens. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_teleport_cost_points
+
+`player_teleport_cost` med prisen i erfaringspoeng, som er verdt det samme på alle nivåer. Spilleren kan bruke poengene opp til nivået sitt og dem i erfaringslinjen, ikke den lagrede totalen. Poengene trekkes bare når flyttingen lykkes. Null bruker `player_teleport`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 270 | 1.15 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_teleport_cost_points(uint64_t ctx, uint64_t player, const uint8_t* to_ptr, size_t to_len, int32_t points);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `to` | [`layout:Location`](types.md#location) | Målposisjon. |
+| `points` | `i32` | Antall poeng å trekke. Negativ pris gir `bad_argument`. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_give_levels
+
+Gir en levende spiller i denne regionen hele nivåer når kallet lykkes, slik `/xp add <player> <levels> levels` gjør. Erfaringslinjen er like full som før.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 271 | 1.15 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_give_levels(uint64_t ctx, uint64_t player, int32_t levels);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `levels` | `i32` | Nivåer som skal legges til. Et negativt tall fjerner nivåer. Fjernes flere enn spilleren har, blir det nivå 0 og en tom linje. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_set_experience
+
+Erstatter nivået, erfaringslinjen og den lagrede totalen til en levende spiller når kallet lykkes, og sender dem til klienten. Det `player_experience` leste tidligere, gjenopprettes nøyaktig. Spiller ingen nivålyd.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 272 | 1.15 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_set_experience(uint64_t ctx, uint64_t player, const uint8_t* experience_ptr, size_t experience_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `experience` | [`layout:ExperienceStatus`](types.md#experiencestatus) | Nivå fra 0 til 238609311, fremdrift fra 0 og under 1, og en total på minst 0. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_show_experience
+
+Viser en spiller et annet nivå og en annen erfaringslinje, for eksempel en nedtelling, uten å endre erfaringen. Det blir stående til den virkelige erfaringen sendes neste gang, som når den endres eller spilleren gjenoppstår. Vis det `player_experience` leser, for å sette den tilbake.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 273 | 1.15 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_show_experience(uint64_t ctx, uint64_t player, int32_t level, float progress);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `level` | `i32` | Nivået som vises, minst 0. Med 0 vises ikke noe tall. |
+| `progress` | `f32` | Hvor full linjen vises, fra 0 til 1. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_has_played
+
+Om en spiller har vært på denne serveren før, pålogget eller ikke: Spilleren har lagrede data, eller hadde det ved innlogging. `player_by_name` og `player_uuid` gir UUID-en til en spiller som ikke er pålogget.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 282 | 1.20 | server | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_has_played(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | UUID-en til spilleren. |
+
+Returnerer 1 for ja og 0 for nei.
+
+## player_op_level
+
+Operatørnivået til en spiller, pålogget eller ikke.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 296 | 1.20 | region, global, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_op_level(uint64_t ctx, const uint8_t* uuid_ptr, size_t uuid_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `uuid` | [`layout:Uuid`](types.md#uuid) | UUID-en til spilleren. |
+
+Returnerer antallet. 1 til 4, eller 0 for en spiller som ikke er operatør.
+
+## player_sound
+
+Spiller en lyd for én spiller, med samme navn som i `/playsound`, så en lyd som bare finnes i en ressurspakke virker også.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 297 | 1.20 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_sound(uint64_t ctx, uint64_t player, const uint8_t* sound_ptr, size_t sound_len, uint32_t category, const uint8_t* at_ptr, size_t at_len, float volume, float pitch);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren. |
+| `sound` | `str` | ID-en til lyden, for eksempel `minecraft:entity.enderman.teleport`. |
+| `category` | [`enum:SoundCategory`](types.md#soundcategory) | Glidebryteren den spilles under. |
+| `at` | [`layout:Vec3`](types.md#vec3) | Hvor i verdenen til spilleren. |
+| `volume` | `f32` | Volum, 1 for normalt. |
+| `pitch` | `f32` | Tonehøyde, 1 for normal. |
+
+Returnerer 0 når kallet lykkes.
+
+## player_move_by
+
+Flytter en spiller et stykke i verdenen de er i, slik `/tp @s ~100 ~ ~` gjør. Klienten legger det til der den er akkurat da, og fortsetter å gå og se seg rundt som før, noe `player_teleport` stopper. Ellers virker den som `player_teleport`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 424 | 1.24 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_player_move_by(uint64_t ctx, uint64_t player, const uint8_t* by_ptr, size_t by_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren i denne regionen. |
+| `by` | [`layout:Vec3`](types.md#vec3) | Hvor langt langs hver akse. |
+
+Returnerer 0 når kallet lykkes.

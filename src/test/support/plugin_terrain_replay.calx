@@ -3,14 +3,14 @@ module test.support.plugin_terrain_replay
 
 import json.tree.{Json}
 import nbt.snbt.{parse}
-import nbt.tag.{Tag}
+import nbt.tag.{Accounter, Tag}
 import pack.data.{Data, Place}
 import pack.vanilla.{vanilla_jar}
-import plugin.abi_v1.{AbiHandle, FEATURE_DYNAMIC_WORLDS, HANDLE_WORLD, STATUS_CONFLICT, STATUS_IO_ERROR, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_PENDING, WORLD_OPEN_STATE_READY}
-import plugin.abi_v1.{EVENT_TICK_START, LOG_LEVEL_WARN, SCOPE_GLOBAL}
+import plugin.abi_v1.{AbiHandle, HANDLE_WORLD, REGISTRY_DIMENSION_TYPE, STATUS_CONFLICT, STATUS_IO_ERROR, STATUS_OK, STATUS_PENDING, StageInfo, WORLDGEN_STAGE_TERRAIN, WORLD_OPEN_STATE_FAILED, WORLD_OPEN_STATE_PENDING, WORLD_OPEN_STATE_READY}
 import plugin.host.{LOG_BYTES, LOG_LINES}
-import plugin.isolation.{MAX_STAGE_REPORTS}
+import plugin.isolation.{FAULTS_LOGGED, MAX_STAGE_REPORTS}
 import plugin.loader.{Notice, PluginHost, Settings}
+import plugin.registries.{entry_handle}
 import plugin.service_host.{LiveInputs, Snapshot}
 import plugin.wasm.{WasmConfig, WasmLimits}
 import protocol.wire.{Writer}
@@ -18,26 +18,29 @@ import registry.registries.{Registries}
 import resources.identifier.{Identifier}
 import rig.registries.{load_vanilla}
 import server.chunk_jobs.{ChunkContext, ChunkJobs, Done, INIT_WANT, Loaded, Whole, prepare, starts_of}
-import server.i18n.{Locale, dynamic_worlds_need_journal_support}
+import server.crash_keeper.{Keep, Kept, saving_names}
 import server.level.{Level}
 import server.link.{AdoptionStep, Input, Link, LocateAnswer, LocateRequest, StreamOutcome}
 import server.log.{Entry, Level as LogLevel}
 import server.play.{block_states}
 import server.world_opens.{WorldOpens}
-import std.env.{variable}
-import std.fs.{copy_dir_all, is_dir, is_file, make_dir_all, read_text, remove_dir, remove_dir_all, rename, temp_dir, write_text}
+import std.env.{os, variable}
+import std.fs.{Kind, copy, copy_dir_all, is_dir, is_file, kind as file_kind, list, make_dir_all, make_link, read as read_file, read_text, remove_dir, remove_dir_all, rename, temp_dir, write_text}
 import std.net.{Event, Net}
 import std.palette.{PalettedContainer}
+import std.plugin.{Heap, memory}
 import std.pool.{set_workers, workers as pool_workers}
 import std.process.{Command, Stdio, current_exe}
 import std.thread.{sleep}
-import std.time.{Instant}
+import std.time.{Instant, Timestamp}
 import storage.chunk.{ChunkData, ChunkFormat, ChunkRest, SavedTick}
 import storage.players.{PlayerFiles}
 import storage.region.{Compression}
 import storage.regions.{ChunkRead, RegionStorage, StartsScan, encode_tag}
-import storage.world.{WorldFolder}
+import storage.rescue.{JournalSetup, Recovery, journal_files, read_journal, recover}
+import storage.world.{WorldFolder, read_compressed}
 import test.support.hostile.{Rig}
+import test.support.input_log.{count_of}
 import test.support.plugin_terrain_jobs.{Builds, CUSTOM_PROVIDER, child_builds, custom_plugins, custom_world, in_child, provider, run_child, terrain_server, terrain_server_halt, wasm_builds, wasm_fixture}
 import test.refs_saved_staged.{decorated_text, references_text}
 import world.biome_palette.{BiomeContainer}
@@ -53,6 +56,7 @@ import worldgen.pieces.{Start}
 import worldgen.sampler.{Context, sample}
 import worldgen.structures.{Rings}
 import worldgen.terrain_tape.{MAX_HELD, PendingTerrain, RecordedStarts, ReplayTerrain, TerrainTape, biome_snapshot, decode_terrain, encode_recorded_starts, encode_terrain}
+import worldgen.worker_cache
 
 // Marks the first blocks of the section at Y 304, the second with two more than the dimension
 // type's ID, and sets a biome cell there, logs at the chunks the waves ask for, and fails:
@@ -605,6 +609,25 @@ fn provider_sources() -> List<(str, String)> {
     return [("ridge", source.replace("MARK", "2")), ("valley", source.replace("world == 2", "world == 1").replace("MARK", "3"))]
 }
 
+// The first provider, but its calls panic where they'd fail, so each fault gets a crash report.
+fn panicking_source() -> String {
+    let source = provider_sources()[0].1.copy()
+    let panics = source.replace(#"return if world == 2 { 0 } else { -1 }"#, #"
+    if world != 2 { panic("no terrain") }
+    return 0
+"#)
+    assert(panics != source, "the provider doesn't fail as it did")
+    return panics
+}
+
+// How many crash reports are in `dir`.
+fn reports_in(dir: String) -> usize {
+    return match list(dir) {
+        ok(names) => names.len(),
+        err(_) => 0,
+    }
+}
+
 fn starts_source() -> String {
     let valid = #"{id:"minecraft:buried_treasure",ChunkX:0,ChunkZ:0,references:0,Children:[{id:"minecraft:btp",BB:[I;0,60,0,0,60,0],O:-1,GD:0}]}"#
     var good = List<u8>()
@@ -616,13 +639,15 @@ fn starts_source() -> String {
     let bad_bytes = bad.map(|b| "{b}").join(", ")
     return String(#"
 import calcite.abi
-import calcite.{STATUS_WRONG_PHASE}
+import calcite.{STATUS_WRONG_PHASE, STATUS_WRONG_SCOPE}
 import calcite.{BlockPos, Vec3}
 import std.bytes.{i32_le}
 
 @export_c("calcite_v1_on_load")
 fn load(ctx: u64) -> i32 {
     var claim = 0u64
+    var seed = 0i64
+    if abi.worldgen_raw_seed(ctx, mut seed) != STATUS_WRONG_SCOPE { return -1 }
     return abi.worldgen_claim(ctx, "*", 1, 0, 463, mut claim)
 }
 
@@ -631,10 +656,14 @@ fn call(ctx: u64, _kind: u32, target: u64, _len: u32) -> i32 {
     var input = List<u8>()
     if abi.invocation_input(ctx, mut input) < 4 { return -1 }
     let op = i32_le(input, 0)
+    var raw = 0i64
+    if abi.worldgen_raw_seed(ctx, mut raw) != 0 or raw != -173 { return -1 }
     if op == 1 { return abi.invocation_output(ctx, BlockPos { x: 64, y: 100, z: 64 }.encode()) }
     if op == 2 { return abi.invocation_output(ctx, BlockPos { x: 456, y: 80, z: -321 }.encode()) }
     var stage = List<u8>()
     if abi.worldgen_stage(ctx, mut stage) != 40 { return -1 }
+    var derived = 0u64
+    if abi.worldgen_seed(ctx, mut derived) != 0 or derived == u64.wrap(raw) { return -1 }
     let x = i32_le(stage, 16)
     let z = i32_le(stage, 20)
     let step = i32_le(stage, 32)
@@ -746,6 +775,192 @@ fn call(ctx: u64, _kind: u32, target: u64, _len: u32) -> i32 {
 }
 "#
 
+const WORKER_CACHE: str = #"
+import calcite.abi
+import calcite.{PROVIDER_WORLDGEN_OP_INIT, PROVIDER_WORLDGEN_OP_SHUTDOWN, PROVIDER_WORLDGEN_OP_STAGE}
+import std.bytes.{u32_le}
+import std.registration
+
+@export_c("calcite_v1_on_load")
+fn load(ctx: u64) -> i32 {
+    var claim = 0u64
+    if abi.worldgen_claim(ctx, "*", 1, 0, 4, mut claim) != 0 { return -1 }
+    if abi.provider_claim_ops(ctx, claim, 17) >= 0 { return -1 }
+    if not registration.set(1, 42) { return -1 }
+    return abi.provider_claim_ops(ctx, claim, 25)
+}
+
+@export_c("calcite_v1_on_call")
+fn call(ctx: u64, _kind: u32, _target: u64, len: u32) -> i32 {
+    var input = List<u8>()
+    if registration.get(1) != some(42i64) { return -1 }
+    if abi.invocation_input(ctx, mut input) != i32.wrap(len) or len < 4 { return -1 }
+    let op = u32_le(input, 0)
+    if op == PROVIDER_WORLDGEN_OP_INIT {
+        var stage = List<u8>()
+        var draw = 0u64
+        if len <= 20 or abi.worldgen_stage(ctx, mut stage) >= 0 or abi.random_u64(ctx, mut draw) >= 0 { return -1 }
+        if u32_le(input, 12) != u32.wrap(-64i32) or u32_le(input, 16) != 384 { return -1 }
+        _ = abi.log(ctx, 1, "worker init")
+        return abi.invocation_output(ctx, [2 + (input[4] & 1)])
+    }
+    if len != 5 or input[4] < 2 or input[4] > 3 { return -1 }
+    if op == PROVIDER_WORLDGEN_OP_SHUTDOWN {
+        _ = abi.log(ctx, 1, "worker shutdown")
+        return 0
+    }
+    if op != PROVIDER_WORLDGEN_OP_STAGE { return -1 }
+    var section = List<u8>()
+    if abi.worldgen_section_read(ctx, 19, mut section) != 16648 { return -1 }
+    section[0] = input[4]
+    return abi.worldgen_section_write(ctx, 19, section)
+}
+"#
+
+fn worker_cache_store_pressure(world: World, dir: String, builds: Builds, wasm: String) {
+    if os() != "linux" { return }
+    var host = wasm_host(world, "{dir}/cache-store-pressure", builds, wasm, "ridge_worker_cache", false, true)
+    let hook = host.terrain_hook(0, 3, world.type_id, world.setup.seed, -64, 384)!
+    let table = world.ctx.table.copy()
+    let source = Chunk.new(table, -64, 24, 0)
+    var occupied = List<Heap>()
+    for _ in memory().1..1023usize { occupied.push(Heap.new(1048576)) }
+    worker_cache.begin()
+    for x in 0..2 {
+        var chunk = source.copy()
+        var vanilla = true
+        let TerrainResult.Replaced(id) = hook.value.replace_chunk_stage(WORLDGEN_STAGE_TERRAIN, x, 0, table, source, mut chunk, mut vanilla, none, none) else panic("one free slot did not suffice for WASM init and stage")
+        assert(id == "ridge" and not vanilla)
+        assert(chunk.block(0, 304, 0) == 3)
+        if x == 0 { _ = occupied.pop() }
+    }
+    worker_cache.end(false)
+    occupied.clear()
+    host.shutdown()
+}
+
+// Takes every std.plugin heap slot still free into `held`.
+fn hold_every_slot(held: mut List<Heap>) {
+    while memory().1 < 1024 { held.push(Heap.new(1048576)) }
+}
+
+// With every std.plugin heap slot held, failed terrain is tried again at once only where no live
+// stage of its chain takes a slot (CAL-2565). The WASM pass-through provider's module doesn't
+// register, so its stores take none, and its chain doesn't wait. The WASM worker-cache provider's
+// does, so its chain waits till a slot is free. The native worker-cache provider's scratch heap
+// takes one, so a chain with it beside the WASM pass-through provider waits too, till a fault
+// disables it and leaves the pass-through provider alone.
+fn terrain_capacity(world: World, dir: String, builds: Builds, wasm: String) {
+    // Only Linux reserves the heap slots without committing a MiB per heap.
+    if os() != "linux" { return }
+    var held = List<Heap>()
+
+    var plain = wasm_host(world, "{dir}/capacity-plain", builds, wasm.copy(), "ridge_pass_through", false, true)
+    let open = plain.terrain_hook(0, 3, world.type_id, world.setup.seed, -64, 384)!
+    hold_every_slot(mut held)
+    assert(open.value.capacity(), "a chain whose WASM stage doesn't register waits for a heap slot")
+    held.clear()
+    plain.shutdown()
+
+    var registers = wasm_host(world, "{dir}/capacity-registers", builds, wasm.copy(), "ridge_worker_cache", false, true)
+    let waits = registers.terrain_hook(0, 3, world.type_id, world.setup.seed, -64, 384)!
+    hold_every_slot(mut held)
+    assert(not waits.value.capacity(), "a chain whose WASM stage registers has capacity with every heap slot held")
+    _ = held.pop()
+    assert(waits.value.capacity(), "a chain whose WASM stage registers has no capacity with a heap slot free")
+    held.clear()
+    registers.shutdown()
+
+    // The native worker-cache provider as "ridge", replacing the terrain stage, and the WASM
+    // pass-through provider as "valley", wrapping it.
+    let mixed = "{dir}/capacity-mixed"
+    plugins(mixed.copy(), [("ridge", String(WORKER_CACHE))])
+    copy("{wasm}/ridge_pass_through.wasm", "{mixed}/plugins/valley.wasm")!
+    write_text("{mixed}/plugins/valley.toml", "id = \"valley\"\nversion = \"1.0.0\"\napi_version = \"1.0\"\ncapabilities = [\"providers\"]\n")!
+    var both = PluginHost.before_packs(Settings {
+        dir: "{mixed}/plugins", cache: builds.cache_at("{mixed}/cache"), reports: "{mixed}/reports", universe: mixed.copy(),
+        compile_source: true, trusted_source: ["ridge"], calx: builds.calx.copy(), live_terrain: true, fault_limit: 1,
+        wasm: some(WasmConfig { allow_download: true }),
+    })
+    both.bind_registries(world.regs)
+    let overworld = AbiHandle.make(HANDLE_WORLD, 0, 1).raw
+    var tape = LiveInputs {}
+    both.publish_services(Snapshot { worlds: [(overworld, String("minecraft:overworld"))] }, mut tape)
+    if both.load_order.len() != 2 { panic("the native and WASM providers didn't both load: {both.take_notices()}") }
+    let native = both.find(String("ridge"))!
+    let chain = both.terrain_hook(0, 1, world.type_id, world.setup.seed, -64, 384)!
+    hold_every_slot(mut held)
+    assert(not chain.value.capacity(), "a chain with a native stage has capacity with every heap slot held")
+    held.clear()
+    // Its stage fails a call without the worker cache's input, which disables it at once.
+    let info = StageInfo {
+        world: overworld, dimension: entry_handle(REGISTRY_DIMENSION_TYPE, u32.wrap(world.type_id)).raw,
+        min_y: -64, height: 384, stage: WORLDGEN_STAGE_TERRAIN,
+    }
+    let claim = both.worldgen_provider(info)!
+    assert(usize(claim.index()) == native, "the native provider doesn't replace the terrain stage")
+    var chunk = Chunk.new(world.ctx.table, -64, 24, 0)
+    _ = both.worldgen_stage(some(claim), info, world.ctx.table, mut chunk)
+    assert(not both.plugins[native].enabled, "a failed call didn't disable the native provider")
+    assert(chain.value.claims_chunk_stage(WORLDGEN_STAGE_TERRAIN), "the WASM pass-through provider isn't live in the chain")
+    hold_every_slot(mut held)
+    assert(chain.value.capacity(), "a chain whose native stage is disabled waits for a heap slot for its WASM stage that doesn't register")
+    held.clear()
+    both.shutdown()
+}
+
+fn worker_cache_chunks(world: World, dir: String, builds: Builds, wasm: String?) -> Map<i64, Chunk> {
+    let name = "ridge_worker_cache"
+    let kind = if wasm == none { "native" } else { "wasm" }
+    let path = "{dir}/{name}-{kind}"
+    let ids: List<String> = ["ridge"]
+    if wasm == none { plugins("{dir}/{name}", [("ridge", String(WORKER_CACHE))]) }
+    let asks = row(0)
+    let reordered: List<ChunkPos> = [asks[2], asks[1], asks[0]]
+    var baseline = Map<i64, Chunk>()
+    for workers in [1, 4] {
+        var host = if let fixtures = wasm {
+            wasm_host(world, "{path}/live-{workers}", builds, fixtures, name, false, true)
+        } else {
+            open_host(world, dir, builds, name, "live-{workers}", ids, 40, false)
+        }
+        let hook = host.terrain_hook(0, 3, world.type_id, world.setup.seed, -64, 384)!
+        let rec = record_waves(world, mut host, some(hook.copy()), "{path}/chunks-{workers}", workers, [asks.copy()], false, false)
+        let rebuilt = record_waves(world, mut host, some(hook), "{path}/rebuilt-{workers}", workers, [reordered.copy()], false, false)
+        for recorded in [rec.copy(), rebuilt.copy()] {
+            let inits = recorded.seen.logs.filter(|line| line == "log ridge worker init").len()
+            let stops = recorded.seen.logs.filter(|line| line == "log ridge worker shutdown").len()
+            assert(inits > 0 and inits <= usize.wrap(workers) and stops == inits, "{kind}/{workers}: {inits} init, {stops} shutdown: {recorded.seen.ticked}")
+        }
+        for p in asks {
+            let k = key(p.x, p.z)
+            let chunk = rec.chunks[k].copy()
+            let expected = u32.wrap(2 + (u64.wrap(world.setup.seed) & 1))
+            let actual = chunk.block(0, 19 * 16, 0)
+            assert(actual == expected, "{kind}/{workers}: stage wrote {actual}, expected {expected}: {rec.seen.ticked}")
+            same(chunk, rebuilt.chunks[k], "{kind}/{workers}: rebuilt cache")
+            if workers == 1 { baseline.insert(k, chunk) } else { same(baseline[k], chunk, "{kind}: worker pools") }
+        }
+        host.shutdown()
+
+        let original = unsafe { pool_workers() }
+        set_workers(usize.wrap(workers))
+        var replay = if let fixtures = wasm {
+            wasm_host(world, "{path}/replay-{workers}", builds, fixtures, name, true, true)
+        } else {
+            open_host(world, dir, builds, name, "replay-{workers}", ids, 40, true)
+        }
+        let selected = replay.replay_terrain(0, 3, world.type_id, world.setup.seed, -64, 384)
+        assert(selected == some(ids.copy()))
+        let back = replay_log(world, rec.log, mut replay, selected, asks.copy())
+        matches(rec, back, asks, "{kind} cache replay at pool {workers}")
+        assert(replay.settle_terrain(skip_empty: true).is_empty(), "{kind}: replay ran terrain hooks")
+        replay.shutdown()
+        set_workers(original)
+    }
+    return baseline
+}
+
 fn density_source(legacy: bool) -> String {
     return if legacy {
         String(DENSITY).replace("CLAIM", "abi.provider_claim(ctx, 0, \"*\", 1, 0, mut claim)").replace("FINISH", "_ = target\n    return 0")
@@ -772,11 +987,11 @@ fn plugins(dir: String, providers: List<(str, String)>) {
 // A host of the plugins in `set`, recording or replaying, as the server makes it then. Each host
 // builds its plugins in a cache of its own, `name`: a library loaded again from the same file is
 // the one already started, which another host can't bind.
-fn open_host(world: World, dir: String, builds: Builds, set: str, name: String, trusted: List<String>, limit: i32, replays: bool, count: usize = 3) -> PluginHost {
+fn open_host(world: World, dir: String, builds: Builds, set: str, name: String, trusted: List<String>, limit: i32, replays: bool, count: usize = 3, terrain_inputs: bool = true) -> PluginHost {
     var h = PluginHost.before_packs(Settings {
         dir: "{dir}/{set}/plugins", cache: builds.cache_at("{dir}/{set}/{name}/cache"), reports: "{dir}/{set}/reports", universe: "{dir}/{set}",
         compile_source: true, trusted_source: trusted.copy(), calx: builds.calx.copy(), live_terrain: true, fault_limit: limit,
-        terrain_inputs: true, replays: replays,
+        terrain_inputs: terrain_inputs, replays: replays,
     })
     h.bind_registries(world.regs)
     var dimensions = List<(u64, String)>()
@@ -1567,6 +1782,8 @@ fn generation_commands(world: World, dir: String, builds: Builds, wasm: String?)
     _ = server.take_logs()
     assert(rejected_starts, "{kind}: /pregen did not reject the duplicate start")
     let log = server.take_log()
+    // The provider answered both, so no search of the server's own is kept beside them (CAL-3075).
+    assert(count_of(log, 63) == 2 and count_of(log, 80) == 0, "{kind}: {count_of(log, 63)} provider answers and {count_of(log, 80)} searches recorded")
     var regions = RegionStorage.new("{path}/region", false)
     let chunk = ChunkPos { x: 0, z: 0 }
     var lines = List<Entry>()
@@ -1574,19 +1791,21 @@ fn generation_commands(world: World, dir: String, builds: Builds, wasm: String?)
     let Loaded.Saved(generated) = prepare(chunk, read, context, LightStates.with_table(some(context.table.copy())), mut lines) else panic("{kind}: /pregen saved no chunk: {lines}")
     assert(generated.chunk.value.block(0, -64, 0) == 0, "{kind}: /pregen missed the surface/carving hook")
     regions.close()!
-    let replay_host = starts_host(world, dir, builds, ids, "command-replay", true, wasm)
-    let (opened_again, _) = terrain_server(path, world.setup, world.regs, Link.replay(log)!, replay_host, flat: false)
-    var replay = opened_again
-    assert(replay.spawn_chosen(), "{kind}: replay did not read the spawn: {replay.report().to_string()}")
-    _ = replay.take_logs()
-    assert(replay.replay_step() and replay.rcon_reply() == result, "{kind}: replay did not use the /locate answer")
-    _ = replay.take_logs()
-    assert(replay.replay_step(), "{kind}: missing scoreboard command")
-    _ = replay.take_logs()
-    assert(replay.replay_step() and replay.rcon_reply() == synchronous, "{kind}: replay did not use the synchronous /locate answer")
-    _ = replay.take_logs()
-    let report = replay.replay_all()
-    assert(report.same(), "{kind}: command replay diverged: {report.to_string()}")
+    for workers in [1, 4] {
+        let replay_host = starts_host(world, dir, builds, ids, "command-replay-{workers}", true, wasm)
+        let (opened_again, _) = terrain_server(path, world.setup, world.regs, Link.replay(log.copy())!, replay_host, flat: false, workers: workers)
+        var replay = opened_again
+        assert(replay.spawn_chosen(), "{kind}: replay did not read the spawn: {replay.report().to_string()}")
+        _ = replay.take_logs()
+        assert(replay.replay_step() and replay.rcon_reply() == result, "{kind}: replay did not use the /locate answer")
+        _ = replay.take_logs()
+        assert(replay.replay_step(), "{kind}: missing scoreboard command")
+        _ = replay.take_logs()
+        assert(replay.replay_step() and replay.rcon_reply() == synchronous, "{kind}: replay did not use the synchronous /locate answer")
+        _ = replay.take_logs()
+        let report = replay.replay_all()
+        assert(report.same(), "{kind}: command replay at {workers} workers diverged: {report.to_string()}")
+    }
 }
 
 fn exercise_core(dir: String, builds: Builds) {
@@ -1725,30 +1944,37 @@ fn exercise_faults(dir: String, builds: Builds) {
     assert(said, "the fault wasn't said: {faulted.seen.ticked}")
 
     // Every call faulting, each is rolled back and counted, recorded and replayed alike, and the
-    // chunk is the generator's own.
+    // chunk is the generator's own. With a fault limit of 0, only the first few get crash reports.
     var n = open_host(world, dir, builds, "none", "plain", nobody, 40, false)
     let plain = record_waves(world, mut n, none, "{dir}/plain", 3, [origin.copy()], false, false)
     n.shutdown()
-    var a = open_host(world, dir, builds, "one", "all-faulted", one, 40, false)
-    let ha = a.terrain_hook(0, 3, type_id, seed, -64, 384)
-    let all_faulted = record_waves(world, mut a, ha, "{dir}/all-faulted", 3, [origin.copy()], false, false)
-    let all_calls = a.plugins[0].guard.calls
-    let all_faults = a.plugins[0].guard.faults
-    assert(a.plugins[0].enabled, "{all_faults} faults disabled the provider")
-    a.shutdown()
-    var ap = open_host(world, dir, builds, "one", "all-faulted-replay", one, 40, true)
-    let all_ids = ap.replay_terrain(0, 3, type_id, seed, -64, 384)
-    let all_back = replay_log(world, all_faulted.log, mut ap, all_ids, origin.copy())
-    matches(all_faulted, all_back, origin.copy(), "every call faulted")
-    assert(ap.plugins[0].enabled and ap.plugins[0].guard.faults == all_faults and ap.plugins[0].guard.calls == all_calls, "the replay counted the faults otherwise")
-    ap.shutdown()
-    assert(all_back.terrain.len() > 1 and all_faults == u64(all_back.terrain.len()), "{all_faults} faults of {all_back.terrain.len()} terrain calls")
-    for line in all_back.terrain {
-        assert(line.ends_with(" vanilla"), "a faulted call's terrain was recorded as the provider's: {line}")
+    plugins("{dir}/panics", [("ridge", panicking_source())])
+    for limit in [40, 0] {
+        let reports = reports_in("{dir}/panics/reports")
+        var a = open_host(world, dir, builds, "panics", "all-faulted-{limit}", one, limit, false)
+        let ha = a.terrain_hook(0, 3, type_id, seed, -64, 384)
+        let all_faulted = record_waves(world, mut a, ha, "{dir}/all-faulted-{limit}", 3, [origin.copy()], false, false)
+        let all_calls = a.plugins[0].guard.calls
+        let all_faults = a.plugins[0].guard.faults
+        assert(a.plugins[0].enabled, "{all_faults} faults disabled the provider")
+        a.shutdown()
+        let written = reports_in("{dir}/panics/reports") - reports
+        let want = if limit == 0 { FAULTS_LOGGED } else { usize.wrap(all_faults) }
+        assert(all_faults > u64(FAULTS_LOGGED) and written == want, "a fault limit of {limit}: {written} crash reports of {all_faults} faults")
+        var ap = open_host(world, dir, builds, "panics", "all-faulted-replay-{limit}", one, limit, true)
+        let all_ids = ap.replay_terrain(0, 3, type_id, seed, -64, 384)
+        let all_back = replay_log(world, all_faulted.log, mut ap, all_ids, origin.copy())
+        matches(all_faulted, all_back, origin.copy(), "every call faulted")
+        assert(ap.plugins[0].enabled and ap.plugins[0].guard.faults == all_faults and ap.plugins[0].guard.calls == all_calls, "the replay counted the faults otherwise")
+        ap.shutdown()
+        assert(all_faults == u64(all_back.terrain.len()), "{all_faults} faults of {all_back.terrain.len()} terrain calls")
+        for line in all_back.terrain {
+            assert(line.ends_with(" vanilla"), "a faulted call's terrain was recorded as the provider's: {line}")
+        }
+        let all_rolled = all_faulted.chunks.find(key(0, 0)) else panic("no chunk every call faulted around")
+        let generated = plain.chunks.find(key(0, 0)) else panic("no plain chunk")
+        same(all_rolled, generated, String("a chunk every call faulted around against the generator's own"))
     }
-    let all_rolled = all_faulted.chunks.find(key(0, 0)) else panic("no chunk every call faulted around")
-    let generated = plain.chunks.find(key(0, 0)) else panic("no plain chunk")
-    same(all_rolled, generated, String("a chunk every call faulted around against the generator's own"))
 }
 
 fn exercise_mixed(dir: String, builds: Builds) {
@@ -2051,7 +2277,7 @@ fn tags() {
 
 const LIFECYCLE: str = #"
 import calcite.abi
-import calcite.{BlockBox, BlockPos, CALL_KIND_EVENT, CALL_KIND_PROVIDER, EVENT_TICK_START, FEATURE_DYNAMIC_WORLDS, LOG_LEVEL_INFO, PROVIDER_MOB_AI, PROVIDER_MOB_AI_OP_SENSE, PROVIDER_MODE_REPLACE, PROVIDER_WORLDGEN_OP_LOCATE_STRUCTURE, STATUS_BAD_HANDLE, STATUS_CONFLICT, STATUS_IO_ERROR, STATUS_NOT_FOUND, STATUS_OK, STATUS_PENDING, STATUS_STALE_HANDLE, STATUS_UNSUPPORTED, WORLD_OPEN_STATE_PENDING}
+import calcite.{BlockBox, BlockPos, CALL_KIND_EVENT, CALL_KIND_PROVIDER, EVENT_TICK_START, FEATURE_DYNAMIC_WORLDS, LOG_LEVEL_INFO, PROVIDER_MOB_AI, PROVIDER_MOB_AI_OP_SENSE, PROVIDER_MODE_REPLACE, PROVIDER_WORLDGEN_OP_LOCATE_STRUCTURE, STATUS_CONFLICT, STATUS_IO_ERROR, STATUS_NOT_FOUND, STATUS_OK, STATUS_PENDING, STATUS_STALE_HANDLE, WORLD_OPEN_STATE_PENDING}
 import calcite.kit.{from_bytes, recall, remember, to_bytes}
 import std.bytes.{u32_le}
 import std.nbt.{Tag}
@@ -2124,7 +2350,37 @@ fn operator_lifecycle(ctx: u64, tick: i64) -> i32 {
     return STATUS_OK
 }
 
-fn replay_lifecycle(ctx: u64, failed: bool) -> i32 {
+// Up to tick 6100 each tick makes a world. From then on each is opened and deleted in turn. The third
+// has the longest name a world can have.
+fn new_worlds(ctx: u64, tick: i64) -> i32 {
+    var world = recall(ctx, String("world")) ?? 0
+    let n = if tick < 6100 { tick } else { 6000 + (tick - 6100) / 10 }
+    let name = if n == 6002 { "ridge:new{n}{"x".repeat(242)}" } else { "ridge:new{n}" }
+    if tick < 6100 { return create(ctx, name, "minecraft:overworld", mut world) }
+    let step = tick % 10
+    if step == 0 {
+        if create(ctx, name, "minecraft:overworld", mut world) != STATUS_OK { return -140 }
+        if let err(_) = remember(ctx, String("world"), world) { return -141 }
+    } else if step == 2 or step == 4 {
+        return abi.log(ctx, LOG_LEVEL_INFO, "new{n} step {step}: {abi.world_delete(ctx, world)}")
+    }
+    return STATUS_OK
+}
+
+fn reload_lifecycle(ctx: u64, tick: i64) -> i32 {
+    var world = recall(ctx, String("world")) ?? 0
+    if tick == 7000 or tick == 7200 {
+        if create(ctx, String("ridge:moon"), String("minecraft:overworld"), mut world) != STATUS_OK { return -140 }
+        if let err(_) = remember(ctx, String("world"), world) { return -141 }
+    } else if tick >= 7100 and tick < 7200 {
+        // Refused while the world still reads or saves, and then asked again.
+        let status = abi.world_unload(ctx, world, true)
+        if status != STATUS_PENDING and status != STATUS_CONFLICT and status != STATUS_OK and status != STATUS_STALE_HANDLE { return -142 }
+    }
+    return STATUS_OK
+}
+
+fn replay_lifecycle(ctx: u64, tick: i64, failed: bool) -> i32 {
     let step = recall(ctx, String("step")) ?? 0
     let name = String("ridge:moon")
     var world = recall(ctx, String("world")) ?? 0
@@ -2132,6 +2388,8 @@ fn replay_lifecycle(ctx: u64, failed: bool) -> i32 {
         if create(ctx, name, String("minecraft:overworld"), mut world) != STATUS_OK { return -100 }
         if let err(_) = remember(ctx, String("world"), world) { return -101 }
     } else if step == 1 {
+        // From 500 on it's left open for a tick, so that something can come into it.
+        if tick % 1000 == 501 { return STATUS_OK }
         var out = List<u8>()
         if abi.world_name(ctx, world, mut out) != i32.wrap(name.len()) { return -102 }
         if abi.world_unload(ctx, world, true) != STATUS_PENDING { return -103 }
@@ -2166,6 +2424,8 @@ fn call(ctx: u64, kind: u32, target: u64, _len: u32) -> i32 {
         var input = List<u8>()
         if abi.invocation_input(ctx, mut input) < 4 { return -50 }
         if u32_le(input, 0) == PROVIDER_WORLDGEN_OP_LOCATE_STRUCTURE {
+            var raw = 0i64
+            if abi.worldgen_raw_seed(ctx, mut raw) != STATUS_OK or raw != 42 { return -1 }
             return abi.invocation_output(ctx, BlockPos { x: 456, y: 80, z: -321 }.encode())
         }
         if u32_le(input, 0) != PROVIDER_MOB_AI_OP_SENSE { return STATUS_OK }
@@ -2186,23 +2446,16 @@ fn call(ctx: u64, kind: u32, target: u64, _len: u32) -> i32 {
     }
     if kind != CALL_KIND_EVENT or target != u64(EVENT_TICK_START) { return -1 }
     if abi.has_feature(ctx, FEATURE_DYNAMIC_WORLDS) == 0 { return -99 }
-    if _len == 0 {
-        var world = 0u64
-        var reason = List<u8>()
-        if create(ctx, String("ridge:moon"), String("minecraft:overworld"), mut world) != STATUS_UNSUPPORTED { return -100 }
-        if abi.last_error(ctx, mut reason) <= 0 { return -101 }
-        let first = String.from_utf8(reason.copy()) else return -102
-        if abi.world_unload(ctx, world, true) != STATUS_BAD_HANDLE { return -103 }
-        return abi.log(ctx, LOG_LEVEL_INFO, "last_error: {first}")
-    }
     var input = List<u8>()
     if abi.invocation_input(ctx, mut input) < 0 { return -2 }
     let ok(Tag.Compound(fields)) = from_bytes(input) else return -3
     let Tag.Long(tick) = fields.find(String("tick")) else return -4
     if tick < 1000 { return STATUS_OK }
+    if tick >= 7000 { return reload_lifecycle(ctx, tick) }
+    if tick >= 6000 { return new_worlds(ctx, tick) }
     if tick >= 5000 { return template_lifecycle(ctx, tick) }
     if tick >= 4000 { return slow_open(ctx, tick) }
-    if tick >= 2000 { return replay_lifecycle(ctx, tick < 3000) }
+    if tick >= 2000 { return replay_lifecycle(ctx, tick, tick < 3000) }
     let step = recall(ctx, String("step")) ?? 0
     let name = String("ridge:moon")
     var world = recall(ctx, String("world")) ?? 0
@@ -2248,13 +2501,18 @@ fn call(ctx: u64, kind: u32, target: u64, _len: u32) -> i32 {
         if step == 4 or step == 6 {
             if abi.log(ctx, LOG_LEVEL_INFO, if occupied { "occupied unload refused" } else { "failed flush reported" }) != STATUS_OK { return -90 - i32.wrap(step) }
         }
+    } else if step == 7 {
+        if tick < 1300 { return STATUS_OK }
+        let status = abi.world_unload(ctx, world, true)
+        if status == STATUS_PENDING or status == STATUS_CONFLICT { return STATUS_OK }
+        if abi.log(ctx, LOG_LEVEL_INFO, "unload after a failed flush: {status}") != STATUS_OK { return -100 }
     }
     if let err(_) = remember(ctx, String("step"), step + 1) { return -40 }
     return STATUS_OK
 }
 "#
 
-fn lifecycle_host(world: World, path: String, builds: Builds, wasm: String?, rescue: bool, replay: bool) -> PluginHost {
+fn lifecycle_host(world: World, path: String, builds: Builds, wasm: String?, replay: bool) -> PluginHost {
     let kind = if wasm == none { "native" } else { "wasm" }
     var settings = if let fixtures = wasm {
         let given = wasm_fixture(path, builds, fixtures, "ridge_lifecycle")
@@ -2266,9 +2524,8 @@ fn lifecycle_host(world: World, path: String, builds: Builds, wasm: String?, res
     }
     write_text("{path}/plugins/capabilities.toml", "[plugins.ridge]\ngrant = [\"dynamic_worlds\", \"events\", \"persistence\", \"providers\"]\n")!
     settings.live_terrain = true
-    settings.configure_dynamic_worlds(rescue)
+    settings.configure_dynamic_worlds()
     settings.replays = replay
-    if rescue { settings.locale = Locale.Es }
     settings.budgets.tick_ms = 5000
     var host = PluginHost.before_packs(settings)
     host.bind_registries(world.regs)
@@ -2276,35 +2533,39 @@ fn lifecycle_host(world: World, path: String, builds: Builds, wasm: String?, res
     return host
 }
 
+fn copy_crash_world(from: String, to: String) ! String {
+    if let err(e) = make_dir_all(to.copy()) { fail "{to}: {e}" }
+    let ok(names) = list(from.copy()) else fail "could not list {from}"
+    for name in names {
+        if name == "session.lock" { continue }
+        let src = "{from}/{name}"
+        let dst = "{to}/{name}"
+        match file_kind(src.copy()) {
+            ok(some(Kind.Dir)) => {
+                if let err(e) = copy_dir_all(src.copy(), dst) { fail "{src}: {e}" }
+            },
+            ok(some(Kind.File)) => {
+                if let err(e) = copy(src.copy(), dst) { fail "{src}: {e}" }
+            },
+            err(e) => fail "{src}: {e}",
+            _ => fail "unexpected world entry {src}",
+        }
+    }
+}
+
 fn exercise_lifecycle(world: World, dir: String, builds: Builds, wasm: String?, rescue: bool = false) {
     let kind = if wasm == none { "native" } else { "wasm" }
     let path = "{dir}/lifecycle-{kind}{if rescue { "-rescue" } else { "" }}"
-    var host = lifecycle_host(world, path, builds, wasm, rescue, false)
-    if rescue {
-        host.bindings.anvil_worlds = true
-        assert(host.settings.features & (1u64 << FEATURE_DYNAMIC_WORLDS) != 0)
-        let reason = dynamic_worlds_need_journal_support(Locale.Es)
-        for attempt in 0..2 {
-            _ = host.dispatch_event(EVENT_TICK_START, SCOPE_GLOBAL, [])
-            let notices = host.take_notices()
-            let warnings = notices.filter(|n| match n {
-                Notice.Log(id, level, line) => id == "ridge" and level == LOG_LEVEL_WARN and line == reason,
-                _ => false,
-            })
-            assert(warnings.len() == (if attempt == 0 { 1 } else { 0 }), "{kind}: unexpected refusal warnings: {notices}")
-            assert(notices.any(|n| match n {
-                Notice.Log(id, _, line) => id == "ridge" and line == "last_error: {reason}",
-                _ => false,
-            }), "{kind}: missing refusal result: {notices}")
-        }
-        return
-    }
+    let host = lifecycle_host(world, path, builds, wasm, false)
     let net = Net.new()!
     let (opened, _) = terrain_server("{path}/save", world.setup, world.regs, Link.live(net), host, chunk_distance: some(2))
     var server = opened
     var lines = List<Entry>()
     let root = WorldFolder.open(path, "save", mut lines)!
     server.open_saving(PlayerFiles.open(root), root.path.copy())
+    if rescue {
+        server.open_journal(JournalSetup { folder: "{path}/rescue", level: "world", max_bytes: 1 << 30, id: "2308", started_ms: 0, prefix: "journal" }, 1)
+    }
     server.rcon("forceload add -16 -16 31 31")
     server.prepare_levels()
     var events = List<Event>()
@@ -2359,6 +2620,17 @@ fn exercise_lifecycle(world: World, dir: String, builds: Builds, wasm: String?, 
     assert(rig.server.rcon_reply().contains("Test passed"), "{kind}: player did not enter the dynamic world: {rig.server.rcon_reply()}")
     rig.console("execute in ridge:moon run locate structure minecraft:buried_treasure")
     assert(rig.server.rcon_reply().contains("456") and rig.server.rcon_reply().contains("-321"), "{kind}: dynamic world locate provider was not called: {rig.server.rcon_reply()}")
+    if rescue {
+        rig.console("save-all flush")
+        assert(rig.server.rcon_reply().contains("Saved the game"), "{kind}: could not save the crash baseline: {rig.server.rcon_reply()}")
+        if let err(e) = copy_crash_world("{path}/save", "{path}/crash-world") {
+            panic("{kind}: could not copy the crash baseline: {e}")
+        }
+        assert(not is_file("{path}/crash-world/session.lock"), "{kind}: crash baseline includes the live world lock")
+        rig.console("execute in ridge:moon run setblock 3 99 2 minecraft:stone")
+        rig.console("execute in ridge:moon run setblock 3 100 2 minecraft:bell")
+        assert(rig.server.rcon_reply().contains("Changed the block"), "{kind}: could not place the bell: {rig.server.rcon_reply()}")
+    }
     rig.console("execute in ridge:moon run setblock 2 100 2 minecraft:stone")
     rig.console("execute in ridge:moon run summon minecraft:zombie 2.5 101 2.5")
     var dynamic_reads = false
@@ -2370,6 +2642,7 @@ fn exercise_lifecycle(world: World, dir: String, builds: Builds, wasm: String?, 
         if dynamic_reads { break }
     }
     assert(dynamic_reads, "{kind}: dynamic world block and entity reads did not succeed")
+    if rescue { copy_dynamic_anvil_journal(mut rig, path, kind) }
     rig.console("data get entity Moonwalker Pos")
     let position = rig.server.rcon_reply()
     assert(position.contains("2.5d"), "{kind}: could not read player position: {position}")
@@ -2419,6 +2692,86 @@ fn exercise_lifecycle(world: World, dir: String, builds: Builds, wasm: String?, 
     rig.accept_pending(player)
     rig.console("execute as Moonwalker at @s if dimension ridge:moon")
     assert(rig.server.rcon_reply().contains("Test passed"), "{kind}: player could not reenter after a failed flush: {rig.server.rcon_reply()}")
+    // Once the disk is in order the world can be unloaded, with what was changed after (CAL-2968).
+    rig.console("execute in minecraft:overworld run tp Moonwalker 2.5 100 2.5")
+    rig.accept_pending(player)
+    rig.server.set_game_time_for_test(0, 1300)
+    var told: String? = none
+    for _ in 0..200 {
+        rig.tick()
+        if let driver = mut rig.server.driver.value {
+            for notice in driver.host.take_notices() {
+                if let Notice.Log(_, _, line) = notice { if line.starts_with("unload after") { told = some(line.copy()) } }
+            }
+        }
+        if told != none { break }
+    }
+    assert(told == some("unload after a failed flush: {STATUS_OK}"), "{kind}: the world doesn't unload after a failed flush: {told}")
+    var accounter = Accounter.unlimited()
+    let border = read_compressed(blocked, mut accounter)!
+    assert("{border}".contains("120"), "{kind}: the unloaded world's border isn't the last: {border}")
+    terrain_server_halt(mut rig.server, net)
+    if rescue { reopen_recovered_anvil(world, path, builds, wasm, kind) }
+}
+
+fn copy_dynamic_anvil_journal(rig: mut Rig, path: String, kind: str) {
+    let dim = "dimensions/ridge/moon"
+    let rescue = "{path}/rescue"
+    let copied = "{path}/crash-rescue"
+    let start = unsafe { Instant.now() }
+    var recovered_batch = false
+    while not recovered_batch {
+        assert(unsafe { Instant.now() }.nanos_since(start) < 30000000000, "{kind}: no rescue batch carried dynamic Anvil records and the player")
+        // Let the journal and saver run without starting the occupied unload at 1100.
+        rig.server.set_game_time_for_test(0, 1099)
+        rig.tick()
+        while rig.server.saves_away() != 0 {
+            assert(unsafe { Instant.now() }.nanos_since(start) < 30000000000, "{kind}: saver did not finish writing the rescue batch")
+            rig.wait_step()
+        }
+        for (_, file) in journal_files(rescue.copy(), "journal") {
+            let bytes = read_file(file.copy())!
+            let log = read_journal(bytes)
+            if not log.batches.any(|batch| {
+                batch.records.any(|r| r.key == "{dim}/region/c.0.0.chunk" and not r.payload.is_empty()) and
+                    batch.records.any(|r| r.key == "{dim}/entities/c.0.0.chunk" and not r.payload.is_empty()) and
+                    batch.records.any(|r| r.key == "{dim}/poi/c.0.0.chunk") and
+                    batch.records.any(|r| r.key.starts_with("players/data/")) and
+                    batch.records.any(|r| r.key == "level.dat")
+            }) { continue }
+            copy_dir_all(rescue.copy(), copied.copy())!
+            recovered_batch = true
+            break
+        }
+    }
+}
+
+fn reopen_recovered_anvil(world: World, path: String, builds: Builds, wasm: String?, kind: str) {
+    var lines = List<Entry>()
+    let root = WorldFolder.open(path, "crash-world", mut lines)!
+    let result = recover("{path}/crash-rescue", root.path.copy(), "world", "crash", none, mut lines)
+    let Recovery.Done(done) = result else panic("{kind}: dynamic Anvil recovery failed: {result}, {lines}")
+    assert(done.chunks > 0 and done.entities > 0 and done.pois > 0 and done.players > 0 and done.levels > 0, "{kind}: recovery missed a record: {done}")
+    let host = lifecycle_host(world, "{path}/restarted", builds, wasm, false)
+    let net = Net.new()!
+    let (opened, _) = terrain_server("{path}/crash-world", world.setup, world.regs, Link.live(net), host, chunk_distance: some(2))
+    var server = opened
+    server.open_saving(PlayerFiles.open(root), root.path.copy())
+    server.set_game_time_for_test(0, 4000)
+    var rig = Rig { net: net, server: server, port: 0, clients: [], now: 0, loud: false }
+    rig.tick()
+    rig.server.await_anvil_opens_for_test(1)
+    for _ in 0..3 { rig.tick() }
+    let opens = rig.server.driver.value!.host.bindings.world_opens.copy()!
+    assert(opens.value.state(WorldOpens.handle(1)) == some(WORLD_OPEN_STATE_READY), "{kind}: recovered world did not reopen")
+    rig.console("execute in ridge:moon run forceload add 0 0")
+    let start = unsafe { Instant.now() }
+    loop {
+        rig.tick()
+        rig.console("execute in ridge:moon if block 3 100 2 minecraft:bell")
+        if rig.server.rcon_reply().contains("Test passed") { break }
+        assert(unsafe { Instant.now() }.nanos_since(start) < 30000000000, "{kind}: reopened world did not load the recovered bell: {rig.server.rcon_reply()}")
+    }
     terrain_server_halt(mut rig.server, net)
 }
 
@@ -2427,28 +2780,43 @@ fn assert_lifecycle_notice(rig: mut Rig, kind: str, expected: String) {
     assert(notices.any(|notice| match notice { Notice.Log(_, _, line) => line == expected, _ => false }), "{kind}: missing {expected}: {notices}")
 }
 
-fn exercise_lifecycle_replay(world: World, dir: String, builds: Builds, wasm: String?, failed: bool) {
-    let kind = if wasm == none { "native" } else { "wasm" }
-    let path = "{dir}/lifecycle-record-{kind}-{failed}"
+// Puts a marker in a chunk of the plugin world `name` whose own entities nobody has asked for: a
+// flush in the same tick is the first to read them, and waits for that (CAL-3194).
+fn arrive_unread(rig: mut Rig, name: str) {
+    rig.server.rcon("execute in ridge:{name} run summon marker 804.5 100.0 4.5")
+    let told = rig.server.rcon_reply()
+    rig.settle()
+    assert(told.contains("ummon"), "no marker came into {name}: {told}")
+}
+
+// A world's unload, or one that failed, replays as it was recorded, also where something had `arrived` in a chunk
+// nobody had read, so that the save before it waited for a read (CAL-3194).
+fn exercise_lifecycle_replay(world: World, dir: String, builds: Builds, wasm: String?, failed: bool, arrived: bool) {
+    let runtime = if wasm == none { "native" } else { "wasm" }
+    let kind = if not arrived { runtime } else if wasm == none { "native with an arrival" } else { "wasm with an arrival" }
+    let path = "{dir}/lifecycle-record-{runtime}-{failed}-{arrived}"
     let net = Net.new()!
-    let host = lifecycle_host(world, path, builds, wasm, false, false)
+    let host = lifecycle_host(world, path, builds, wasm, false)
     let (opened, _) = terrain_server("{path}/save", world.setup, world.regs, Link.record(net), host)
     var server = opened
     var lines = List<Entry>()
     let root = WorldFolder.open(path, "save", mut lines)!
     server.open_saving(PlayerFiles.open(root), root.path.copy())
-    let start = if failed { 2000i64 } else { 3000i64 }
+    let start = (if failed { 2000i64 } else { 3000i64 }) + (if arrived { 500i64 } else { 0i64 })
     server.set_game_time_for_test(0, start)
     _ = server.take_logs()
     var rig = Rig { net: net, server: server, port: 0, clients: [], now: 0, loud: false }
     rig.tick()
     rig.server.await_anvil_opens_for_test(1)
     _ = rig.server.take_logs()
+    // The world's there from this tick on.
+    if arrived { rig.tick() }
     let blocked = "{path}/save/dimensions/ridge/moon/data/minecraft/world_border.dat"
     if failed {
         make_dir_all(blocked.copy())!
         rig.console("execute in ridge:moon run worldborder set 100")
     }
+    if arrived { arrive_unread(mut rig, "moon") }
     rig.tick()
     _ = rig.server.take_logs()
     if failed { remove_dir(blocked)! }
@@ -2458,8 +2826,8 @@ fn exercise_lifecycle_replay(world: World, dir: String, builds: Builds, wasm: St
     terrain_server_halt(mut rig.server, net)
     _ = rig.server.take_logs()
     let log = rig.server.take_log()
-    let absent = "{dir}/lifecycle-replay-{kind}-{failed}"
-    let replay_host = lifecycle_host(world, absent, builds, wasm, false, true)
+    let absent = "{dir}/lifecycle-replay-{runtime}-{failed}-{arrived}"
+    let replay_host = lifecycle_host(world, absent, builds, wasm, true)
     let (again, _) = terrain_server("{absent}/save", world.setup, world.regs, Link.replay(log)!, replay_host)
     var replay = again
     replay.set_game_time_for_test(0, start)
@@ -2472,12 +2840,15 @@ fn exercise_lifecycle_replay(world: World, dir: String, builds: Builds, wasm: St
 
 fn all_replay_sources() -> List<(str, String)> {
     var sources = provider_sources()
+    sources.push(("ridge", panicking_source()))
     sources.push(("ridge", String(CUSTOM_PROVIDER)))
     sources.push(("ridge", starts_source()))
     sources.push(("ridge", String(PASS_THROUGH)))
     sources.push(("ridge", density_source(false)))
     sources.push(("ridge", density_source(true)))
+    sources.push(("ridge", String(WORKER_CACHE)))
     sources.push(("ridge", String(LIFECYCLE)))
+    sources.extend(cache_review_sources())
     return sources
 }
 
@@ -2485,7 +2856,7 @@ fn exercise_templates(world: World, dir: String, builds: Builds, wasm: String?) 
     let kind = if wasm == none { "native" } else { "wasm" }
     let path = "{dir}/templates-{kind}"
     let net = Net.new()!
-    let host = lifecycle_host(world, path, builds, wasm, false, false)
+    let host = lifecycle_host(world, path, builds, wasm, false)
     let (opened, _) = terrain_server("{path}/save", world.setup, world.regs, Link.record(net), host)
     var server = opened
     var lines = List<Entry>()
@@ -2516,6 +2887,8 @@ fn exercise_templates(world: World, dir: String, builds: Builds, wasm: String?) 
             assert(rig.server.driver.value!.host.bindings.world_opens!.value.state(WorldOpens.handle(sequence)) == none, "{kind}: world did not close at {at - 1}")
             rig.server.await_world_lifecycle_for_test()
         }
+        // The snapshot, the rollback and the deletion each save the world first (CAL-3194).
+        if at == 5002 or at == 5008 or at == 5014 { arrive_unread(mut rig, "arena") }
         rig.tick()
         _ = rig.server.take_logs()
         if at == 5001 {
@@ -2541,7 +2914,7 @@ fn exercise_templates(world: World, dir: String, builds: Builds, wasm: String?) 
     terrain_server_halt(mut rig.server, net)
     _ = rig.server.take_logs()
     let absent = "{dir}/templates-replay-{kind}"
-    let replay_host = lifecycle_host(world, absent, builds, wasm, false, true)
+    let replay_host = lifecycle_host(world, absent, builds, wasm, true)
     let (again, _) = terrain_server("{absent}/save", world.setup, world.regs, Link.replay(rig.server.take_log())!, replay_host)
     var replay = again
     replay.set_game_time_for_test(0, 5000)
@@ -2553,11 +2926,11 @@ fn exercise_templates(world: World, dir: String, builds: Builds, wasm: String?) 
 
 fn template_crash_child(mode: String) {
     let path = variable("CALCITE_TEMPLATE_CRASH_PATH")!
-    let builds = Builds { calx: variable("CALCITE_TERRAIN_CALX")!, cache: variable("CALCITE_TEMPLATE_CRASH_CACHE")! }
+    let builds = Builds { calx: variable("CALCITE_TERRAIN_CALX")!, cache: variable("CALCITE_TEMPLATE_CRASH_CACHE") ?? String() }
     let wasm = variable("CALCITE_TEMPLATE_CRASH_WASM")
     let world = make_world_only()
     let net = Net.new()!
-    let host = lifecycle_host(world, "{path}/{mode}", builds, wasm, false, false)
+    let host = lifecycle_host(world, "{path}/{mode}", builds, wasm, false)
     let (opened, _) = terrain_server("{path}/save", world.setup, world.regs, Link.live(net), host)
     var server = opened
     var lines = List<Entry>()
@@ -2567,9 +2940,15 @@ fn template_crash_child(mode: String) {
     server.open_saving(PlayerFiles.open(root), root.path.copy())
     server.set_world_templates("{path}/templates")
     let restarting = mode == "recover"
-    let start = if restarting { 5006 } else { 5000 }
+    let start = i32.parse(mode) ?? if restarting { 5006 } else { 5000 }
     server.set_game_time_for_test(0, i64(start))
     var rig = Rig { net: net, server: server, port: 0, clients: [], now: 0, loud: false }
+    if start >= 6000 {
+        rig.tick()
+        rig.server.await_anvil_opens_for_test(1)
+        unsafe { sleep(60000000000) }
+        panic("the child wasn't killed")
+    }
     if mode == "clone" {
         var release = rig.server.hold_anvil_copy_for_test()
         rig.tick()
@@ -2609,8 +2988,8 @@ fn template_crash_child(mode: String) {
     terrain_server_halt(mut rig.server, net)
 }
 
-fn template_crash_command(path: String, mode: String, builds: Builds, wasm: String?) -> Command {
-    var cmd = Command.new(current_exe()).arg("plugin_terrain_replay").env("CALCITE_TEMPLATE_CRASH", mode).env("CALCITE_TEMPLATE_CRASH_PATH", path).env("CALCITE_TEMPLATE_CRASH_CACHE", builds.cache)
+fn template_crash_command(test_name: str, path: String, mode: String, builds: Builds, wasm: String?) -> Command {
+    var cmd = Command.new(current_exe()).arg(test_name).env("CALCITE_TEMPLATE_CRASH", mode).env("CALCITE_TEMPLATE_CRASH_PATH", path).env("CALCITE_TEMPLATE_CRASH_CACHE", builds.cache)
     if let fixtures = wasm { cmd = cmd.env("CALCITE_TEMPLATE_CRASH_WASM", fixtures) }
     return cmd
 }
@@ -2636,7 +3015,7 @@ fn kill_template_copy(cmd: own Command, partial: String, edited: String? = none)
     assert(copying and not result.status.success(), "child did not reach {partial}: {result.text()}{result.error_text()}")
 }
 
-fn exercise_template_crash(dir: String, builds: Builds, wasm: String?) {
+fn exercise_template_crash(dir: String, builds: Builds, wasm: String?, test_name: str) {
     let kind = if wasm == none { "native" } else { "wasm" }
     let path = "{dir}/template-crash-{kind}"
     let template = "{path}/templates/arena"
@@ -2646,23 +3025,104 @@ fn exercise_template_crash(dir: String, builds: Builds, wasm: String?) {
     make_dir_all("{template}/data")!
     write_text("{template}/data/marker", "template")!
     write_text("{template}/data/tail", "template tail")!
-    kill_template_copy(template_crash_command(path, "clone", builds, wasm), "{stage}/data/marker")
+    kill_template_copy(template_crash_command(test_name, path, "clone", builds, wasm), "{stage}/data/marker")
     assert(not is_file("{stage}/data/tail") and not is_dir(target.copy()), "{kind}: interrupted clone was published")
-    kill_template_copy(template_crash_command(path, "rollback", builds, wasm), "{stage}/calcite-world.dat", some("{target}/data/marker"))
+    kill_template_copy(template_crash_command(test_name, path, "rollback", builds, wasm), "{stage}/calcite-world.dat", some("{target}/data/marker"))
     assert(not is_file("{stage}/data/marker"), "{kind}: rollback did not stop during copying")
     assert(read_text("{target}/data/marker")! == some(String("edited")), "{kind}: rollback replaced the live directory during copy")
-    let result = template_crash_command(path, "recover", builds, wasm).timeout(60000).output()!
+    let result = template_crash_command(test_name, path, "recover", builds, wasm).timeout(60000).output()!
     assert(result.status.success(), "{kind}: restart after rollback failed: {result.text()}{result.error_text()}")
     assert(read_text("{template}/data/marker")! == some(String("template")))
     assert(read_text("{template}/data/tail")! == some(String("template tail")))
     println("{kind}: recovered after killing the server during clone and rollback")
 }
 
+// Runs a server that makes the world `new<tick>` and kills it as soon as there's something at `path`.
+// Gives what a folder there held just before the kill, as the server can go on for a moment.
+fn kill_new_world(cmd: own Command, path: String) -> List<String> {
+    var child = cmd.stdout(Stdio.Pipe).stderr(Stdio.Pipe).spawn()!
+    let began = unsafe { Instant.now() }
+    // No sleep, which can take longer than the server needs for the rest.
+    while file_kind(path.copy())! == none and child.try_wait() == none and unsafe { Instant.now() }.secs_since(began) < 60.0 {}
+    let first = if let ok(names) = list(path.copy()) { names.copy() } else { List<String>() }
+    child.kill()
+    let result = child.wait()
+    assert(file_kind(path.copy())! != none and not result.status.success(), "child did not reach {path}: {result.text()}{result.error_text()}")
+    return first
+}
+
+// A link to a folder, on Windows a junction, as not every account there may make a link.
+fn link_folder(target: String, link: String) {
+    if os() != "windows" {
+        make_link(target, link)!
+        return
+    }
+    let made = Command.new("cmd").arg("/c").arg("mklink").arg("/J").arg(link.replace("/", "\\")).arg(target.replace("/", "\\")).output()!
+    assert(made.status.success(), "no junction at {link}: {made.text()}{made.error_text()}")
+}
+
+// A server killed while it makes a world leaves none or a whole one, and what isn't one it made stays.
+fn exercise_new_world_crash(world: World, dir: String, builds: Builds, wasm: String?, test_name: str) {
+    let kind = if wasm == none { "native" } else { "wasm" }
+    let path = "{dir}/new-crash-{kind}"
+    let worlds = "{path}/save/dimensions/ridge"
+    for at in 6000..6003 {
+        let made = "{worlds}/new{at}{if at == 6002 { "x".repeat(242) } else { String() }}"
+        let first = kill_new_world(template_crash_command(test_name, path, "{at}", builds, wasm), made)
+        assert(first.contains("calcite-world-managed") and first.contains("calcite-world.dat"), "{kind}: a world was there before it was done: {first}")
+        assert(is_file("{made}/calcite-world-managed"), "{kind}: a world cut short isn't marked: {list(made)!}")
+        assert(read_file("{made}/calcite-world.dat")! != [], "{kind}: a world cut short has no settings")
+    }
+    // Two folders that were there before. In the second an older build was killed.
+    for at in 6003..6005 { make_dir_all("{worlds}/new{at}/region")! }
+    _ = kill_new_world(template_crash_command(test_name, path, "6003", builds, wasm), "{worlds}/new6003/calcite-world.dat")
+    assert(read_file("{worlds}/new6003/calcite-world.dat")! != [], "{kind}: a world in a folder that was there has no settings")
+    write_text("{worlds}/new6004/calcite-world.dat", "")!
+
+    let net = Net.new()!
+    let host = lifecycle_host(world, "{path}/after", builds, wasm, false)
+    let (opened, _) = terrain_server("{path}/save", world.setup, world.regs, Link.live(net), host)
+    var server = opened
+    var lines = List<Entry>()
+    let root = WorldFolder.open(path, "save", mut lines)!
+    server.open_saving(PlayerFiles.open(root), root.path.copy())
+    server.set_game_time_for_test(0, 6100)
+    _ = server.take_logs()
+    // What a kill leaves before the world is moved in, with a link in it, and a link in its place.
+    make_dir_all("{path}/kept")!
+    write_text("{path}/kept/file", "kept")!
+    let stage = "{worlds}/~calcite-new"
+    make_dir_all(stage.copy())!
+    link_folder("{path}/kept", "{stage}/region")
+    var rig = Rig { net: net, server: server, port: 0, clients: [], now: 0, loud: false }
+    for at in 6100..6170 {
+        if at % 10 == 1 { rig.server.await_anvil_opens_for_test(1) }
+        let i = (at - 6100) / 10
+        if at % 10 == 3 and (i < 3 or i == 5) { rig.server.await_world_lifecycle_for_test() }
+        rig.tick()
+        if at % 10 == 2 or at % 10 == 4 {
+            let want = if i == 4 or i == 6 { STATUS_IO_ERROR } else if at % 10 == 2 { STATUS_PENDING } else if i == 3 { STATUS_CONFLICT } else { STATUS_OK }
+            assert_lifecycle_notice(mut rig, kind, "new{6000 + i} step {at % 10}: {want}")
+        }
+        if at == 6151 {
+            assert(is_file("{worlds}/new6005/calcite-world-managed") and is_dir("{worlds}/new6005/region") and file_kind(stage.copy())! == none)
+            link_folder("{path}/kept", stage)
+        }
+    }
+    terrain_server_halt(mut rig.server, net)
+    var left = list(worlds.copy())!
+    left.sort()
+    assert(left == ["new6003", "new6004", "~calcite-new"], "{kind}: left after the deletions: {left}")
+    assert(read_file("{worlds}/new6004/calcite-world.dat")! == [], "{kind}: an older build's leftover was changed")
+    assert(read_text("{path}/kept/file")! == some(String("kept")), "{kind}: a leftover's link was followed")
+    println("{kind}: recovered after killing the server while it made a world")
+}
+
 fn exercise_slow_open(world: World, dir: String, builds: Builds, wasm: String?) {
     let kind = if wasm == none { "native" } else { "wasm" }
     let path = "{dir}/slow-open-{kind}"
     let net = Net.new()!
-    let host = lifecycle_host(world, path, builds, wasm, false, false)
+    let host = lifecycle_host(world, path, builds, wasm, false)
     let (opened, _) = terrain_server("{path}/save", world.setup, world.regs, Link.record(net), host)
     var server = opened
     var lines = List<Entry>()
@@ -2690,7 +3150,7 @@ fn exercise_slow_open(world: World, dir: String, builds: Builds, wasm: String?) 
     terrain_server_halt(mut rig.server, net)
     _ = rig.server.take_logs()
     let absent = "{dir}/slow-open-replay-{kind}"
-    let replay_host = lifecycle_host(world, absent, builds, wasm, false, true)
+    let replay_host = lifecycle_host(world, absent, builds, wasm, true)
     let (again, _) = terrain_server("{absent}/save", world.setup, world.regs, Link.replay(rig.server.take_log())!, replay_host)
     var replay = again
     replay.set_game_time_for_test(0, 4000)
@@ -2705,35 +3165,269 @@ fn exercise_slow_open(world: World, dir: String, builds: Builds, wasm: String?) 
     }
 }
 
+// When a plugin unloads a world, the crash keeper forgets the threads that saved it, which have
+// ended. When the plugin loads it again, the keeper's told of the new ones, which write what they
+// were handed when it asks, as it does after a panic (CAL-2928). It's told of both on the tick they
+// start or end, not the next time it's told how the server is (CAL-2974), and the generators the
+// watchdog asks are told apart by their worlds' places, not by their number (CAL-2973).
+fn exercise_keeper_reload(world: World, dir: String, builds: Builds, wasm: String?) {
+    let kind = if wasm == none { "native" } else { "wasm" }
+    let path = "{dir}/keeper-reload-{kind}"
+    let net = Net.new()!
+    let host = lifecycle_host(world, path, builds, wasm, false)
+    let (opened, _) = terrain_server("{path}/save", world.setup, world.regs, Link.live(net), host, chunk_distance: some(2))
+    var server = opened
+    var lines = List<Entry>()
+    let root = WorldFolder.open(path, "save", mut lines)!
+    server.open_saving(PlayerFiles.open(root), root.path.copy())
+    var rig = Rig { net: net, server: server, port: 0, clients: [], now: 0, loud: false }
+    let (chunks, pois, entities) = saving_names(String("ridge:moon"))
+    let names = [chunks, pois, entities]
+    var notes = Receiver<Keep>()
+    var kept = Kept()
+
+    rig.server.keep_crashes(notes.sender())
+    let before = saving_threads(mut rig, 1000000, mut notes, mut kept)
+    for name in names { assert(not before.contains(name), "{kind}: the crash keeper has {before} before the world's loaded") }
+    open_moon(mut rig, 7000, kind)
+    let first = saving_threads(mut rig, 1000000, mut notes, mut kept)
+    for name in names { assert(first.contains(name), "{kind}: the crash keeper isn't told of the {name}: {first}") }
+    // Only that world's is started, after the places of the three dimensions there always are.
+    assert(rig.server.generating() == [3], "{kind}: the generators are at {rig.server.generating()} with the world loaded")
+
+    rig.server.set_game_time_for_test(0, 7100)
+    var unloaded: i32? = none
+    for _ in 0..90 {
+        rig.tick()
+        unloaded = rig.server.driver.value!.host.bindings.world_unloads!.value.get(WorldOpens.handle(1).raw)
+        if unloaded == some(STATUS_OK) { break }
+    }
+    assert(unloaded == some(STATUS_OK), "{kind}: the world wasn't unloaded: {unloaded}, {rig.server.take_logs()}")
+    // It isn't told anything more until the world's loaded again, when there are as many threads.
+    let left = heard(mut notes, mut kept)
+    for name in first { assert(left.contains(name) != names.contains(name), "{kind}: of {first}, the crash keeper keeps {left} once {names} have ended") }
+
+    open_moon(mut rig, 7200, kind)
+
+    rig.console("execute in ridge:moon run setblock 4 100 4 minecraft:diamond_block")
+    assert(rig.server.rcon_reply().contains("Changed the block"), "{kind}: {rig.server.rcon_reply()}")
+    rig.console("save-all")
+    let again = saving_threads(mut rig, 1000000, mut notes, mut kept)
+    for name in names { assert(again.contains(name), "{kind}: the crash keeper isn't told of the {name} of the world loaded again: {again}") }
+    assert(rig.server.generating() == [4], "{kind}: the generators are at {rig.server.generating()} with the world loaded again")
+
+    for (name, flush) in kept.flushers {
+        if names.contains(name) {
+            var answer = flush.ask()
+            assert(unsafe { answer.wait_for(30000000000) } == some(true), "{kind}: the {name} didn't finish what they were handed")
+        }
+    }
+    var storage = RegionStorage.new("{path}/save/dimensions/ridge/moon/region", false)
+    let saved = storage.read(ChunkPos { x: 0, z: 0 }, mut lines)!
+    storage.close()!
+    assert(saved!.to_snbt().contains("minecraft:diamond_block"), "{kind}: what the world loaded again was changed to wasn't written when the crash keeper asked")
+    terrain_server_halt(mut rig.server, net)
+}
+
+// Has the plugin load `ridge:moon`, which it does at the game time `at`, and waits for a chunk of it.
+fn open_moon(rig: mut Rig, at: i64, kind: str) {
+    rig.server.set_game_time_for_test(0, at)
+    rig.tick()
+    rig.server.await_anvil_opens_for_test(1)
+    rig.tick()
+    rig.console("execute in ridge:moon run forceload add 0 0")
+    let start = unsafe { Instant.now() }
+    loop {
+        rig.console("execute in ridge:moon if loaded 0 100 0")
+        if rig.server.rcon_reply().contains("Test passed") { return }
+        assert(unsafe { Instant.now() }.nanos_since(start) < 60000000000, "{kind}: no chunk of the world loaded: {rig.server.rcon_reply()}")
+        // The game time stands still, so that waiting doesn't come to what the plugin does next.
+        rig.server.set_game_time_for_test(0, at + 1)
+        rig.tick()
+    }
+}
+
+// The names of the threads the crash keeper would ask to finish, with what it's told at `now_ms`.
+fn saving_threads(rig: mut Rig, now_ms: i64, notes: mut Receiver<Keep>, kept: mut Kept) -> List<String> {
+    rig.server.set_clock(Timestamp { unix_ms: now_ms })
+    rig.server.tell_keeper()
+    return heard(mut notes, mut kept)
+}
+
+// Those names with what it was told so far.
+fn heard(notes: mut Receiver<Keep>, kept: mut Kept) -> List<String> {
+    while let n = notes.next() { kept.hear(n) }
+    return kept.flushers.map(|f| f.0.copy())
+}
+
+fn stage_sources() -> List<(str, String)> {
+    return [("ridge_starts", starts_source()), ("ridge_pass_through", String(PASS_THROUGH)), ("ridge_lifecycle", String(LIFECYCLE)), ("ridge_density", density_source(false)), ("ridge_density_legacy", density_source(true)), ("ridge_worker_cache", String(WORKER_CACHE))]
+}
+
+fn lifecycle_sources() -> List<(str, String)> {
+    var sources: List<(str, String)> = [("ridge", density_source(false)), ("ridge", density_source(true)), ("ridge", String(LIFECYCLE))]
+    sources.extend(cache_review_sources())
+    return sources
+}
+
+fn failing_init_source() -> String {
+    return String(WORKER_CACHE).replace("abi.worldgen_claim(ctx, \"*\", 1, 0, 4, mut claim)", "abi.provider_claim(ctx, 0, \"*\", 1, 0, mut claim)").replace("return abi.invocation_output(ctx, [2 + (input[4] & 1)])", "return -1")
+}
+
+fn legacy_init_fault(world: World, dir: String, builds: Builds) {
+    plugins("{dir}/legacy-init-fault", [("ridge", failing_init_source())])
+    var host = open_host(world, dir, builds, "legacy-init-fault", "live", ["ridge"], 2, false, terrain_inputs: false)
+    let hook = host.terrain_hook(0, 3, world.type_id, world.setup.seed, -64, 384)!
+    let table = world.ctx.table.copy()
+    var chunk = Chunk.new(table, -64, 24, 0)
+    for count in 1usize..3 {
+        worker_cache.begin()
+        let TerrainResult.Vanilla = hook.value.dispatch(0, 0, table, mut chunk, none, none) else panic("failed init did not fall back")
+        worker_cache.end(false)
+        host.collect_terrain()
+        let faults = host.take_notices().filter(|notice| match notice { Notice.Faulted(_) => true, _ => false })
+        assert(faults.len() == 1, "expected one init fault: {faults}")
+        let Notice.Faulted(f) = faults[0] else panic("expected a fault")
+        assert(f.handler == "worldgen.init" and f.count == count and f.disabled == (count == 2), "wrong init fault: {f}")
+        assert(hook.value.active() == (count == 1))
+    }
+    host.shutdown()
+}
+
+const CACHE_WRAPPER: str = #"
+import calcite.abi
+import std.bytes.{i32_le}
+
+@export_c("calcite_v1_on_load")
+fn load(ctx: u64) -> i32 {
+    var claim = 0u64
+    return abi.worldgen_claim(ctx, "*", 0, 0, 4, mut claim)
+}
+
+@export_c("calcite_v1_on_call")
+fn call(ctx: u64, _kind: u32, target: u64, _len: u32) -> i32 {
+    var input = List<u8>()
+    if abi.invocation_input(ctx, mut input) != 4 { return -1 }
+    var info = List<u8>()
+    if abi.worldgen_stage(ctx, mut info) < 0 { return -1 }
+    if i32_le(info, 16) == 1 { return 0 }
+    var out = List<u8>()
+    let status = abi.provider_call_next(ctx, target, input, mut out)
+    if status < 0 { return status }
+    var section = List<u8>()
+    if abi.worldgen_section_read(ctx, 19, mut section) != 16648 or section[0] != 3 { return -1 }
+    section[4] = 4
+    return abi.worldgen_section_write(ctx, 19, section)
+}
+"#
+
+fn slow_init_source() -> String {
+    return String(WORKER_CACHE).replace("_ = abi.log(ctx, 1, \"worker init\")", #"
+        var work = u32_le(input, 4)
+        for _ in 0..50000000 {
+            work = (work ^ (work >> 13)).wrapping_mul(1664525) + 1013904223
+        }
+        if work == 0 { return -1 }
+        _ = abi.log(ctx, 1, "worker init {work}")
+    "#)
+}
+
+fn cache_review_sources() -> List<(str, String)> {
+    return [("ridge", failing_init_source()), ("ridge", slow_init_source()), ("valley", String(CACHE_WRAPPER))]
+}
+
+fn wrapper_init_budget(world: World, dir: String, builds: Builds) {
+    let set = "wrapper-init-budget"
+    plugins("{dir}/{set}", [("ridge", slow_init_source()), ("valley", String(CACHE_WRAPPER))])
+    write_text("{dir}/{set}/plugins/capabilities.toml", "[plugins.ridge]\ngrant = [\"providers\"]\nworldgen-budget-ms = 3000\n[plugins.valley]\ngrant = [\"providers\"]\nworldgen-budget-ms = 10\n")!
+    var host = open_host(world, dir, builds, set, "live", ["ridge", "valley"], 40, false, terrain_inputs: false)
+    let hook = host.terrain_hook(0, 3, world.type_id, world.setup.seed, -64, 384)!
+    let table = world.ctx.table.copy()
+    let source = Chunk.new(table, -64, 24, 0)
+    let before = host.plugins[0].guard.metrics().busy_ns
+    worker_cache.begin()
+    var chunk = source.copy()
+    var vanilla = true
+    let TerrainResult.Replaced(skipped) = hook.value.replace_chunk_stage(WORLDGEN_STAGE_TERRAIN, 1, 0, table, source, mut chunk, mut vanilla, none, none) else panic("wrapper did not skip the downstream provider")
+    assert(skipped == "valley" and chunk.block(0, 304, 0) == 0)
+    host.collect_terrain()
+    assert(host.plugins[0].guard.metrics().busy_ns == before, "uncalled provider initialized")
+    let TerrainResult.Replaced(id) = hook.value.replace_chunk_stage(WORLDGEN_STAGE_TERRAIN, 0, 0, table, source, mut chunk, mut vanilla, none, none) else panic("slow downstream init lost wrapper output")
+    assert(id == "valley" and not vanilla and chunk.block(0, 304, 0) == 3 and chunk.block(1, 304, 0) == 4)
+    worker_cache.end(false)
+    host.collect_terrain()
+    let elapsed = host.plugins[0].guard.metrics().busy_ns - before
+    assert(elapsed > 10000000, "fixture init did not exceed the wrapper's 10 ms budget")
+    assert(host.plugins[1].guard.faults == 0)
+    host.shutdown()
+}
+
 pub fn run_replay_core() {
+    if not in_child() {
+        run_child("plugin_terrain_replay")
+        return
+    }
+    if let (dir, builds) = child_builds(all_replay_sources(), extra_wasm: stage_sources()) {
+        exercise_core(dir, builds)
+    }
+}
+
+pub fn run_replay_lifecycle() {
     if let mode = variable("CALCITE_TEMPLATE_CRASH") {
         template_crash_child(mode)
         return
     }
     if not in_child() {
-        run_child("plugin_terrain_replay")
+        run_child("plugin_terrain_replay_lifecycle", "plugin_terrain_replay")
         return
     }
-    let stages: List<(str, String)> = [("ridge_starts", starts_source()), ("ridge_pass_through", String(PASS_THROUGH)), ("ridge_lifecycle", String(LIFECYCLE)), ("ridge_density", density_source(false)), ("ridge_density_legacy", density_source(true))]
-    if let (dir, builds) = child_builds(all_replay_sources(), extra_wasm: stages) {
-        exercise_core(dir, builds)
+    if let (dir, builds) = child_builds(lifecycle_sources()) {
+        legacy_init_fault(make_world_only(), dir, builds)
+        wrapper_init_budget(make_world_only(), dir, builds)
         for legacy in [false, true] { density_chunks(make_world_only(), dir, builds, none, legacy) }
         exercise_lifecycle(make_world_only(), dir, builds, none)
         exercise_slow_open(make_world_only(), dir, builds, none)
+        exercise_keeper_reload(make_world_only(), dir, builds, none)
         exercise_templates(make_world_only(), dir, builds, none)
-        exercise_template_crash(dir, builds, none)
-        for failed in [false, true] { exercise_lifecycle_replay(make_world_only(), dir, builds, none, failed) }
+        exercise_template_crash(dir, builds, none, "plugin_terrain_replay_lifecycle")
+        exercise_new_world_crash(make_world_only(), dir, builds, none, "plugin_terrain_replay_lifecycle")
+        for arrived in [false, true] {
+            for failed in [false, true] { exercise_lifecycle_replay(make_world_only(), dir, builds, none, failed, arrived) }
+        }
         exercise_lifecycle(make_world_only(), dir, builds, none, rescue: true)
+    }
+}
+
+pub fn run_replay_stages_wasm() {
+    if let mode = variable("CALCITE_TEMPLATE_CRASH") {
+        template_crash_child(mode)
+        return
+    }
+    if not in_child() {
+        run_child("plugin_terrain_replay_stages_wasm", "plugin_terrain_replay")
+        return
+    }
+    let stages = stage_sources()
+    if let (dir, builds) = child_builds([("ridge", String(WORKER_CACHE))]) {
+        let native_cache = worker_cache_chunks(make_world_only(), dir, builds, none)
         if let wasm = wasm_builds(dir, builds, stages) {
+            worker_cache_store_pressure(make_world_only(), dir, builds, wasm)
+            terrain_capacity(make_world_only(), dir, builds, wasm)
+            let wasm_cache = worker_cache_chunks(make_world_only(), dir, builds, some(wasm.copy()))
+            for (pos, chunk) in native_cache { same(chunk, wasm_cache[pos], "native and WASM worker cache") }
             live_structure_starts(make_world_only(), dir, builds, some(wasm.copy()))
             pass_through_chunks(make_world_only(), dir, builds, some(wasm.copy()))
             for legacy in [false, true] { density_chunks(make_world_only(), dir, builds, some(wasm.copy()), legacy) }
             generation_commands(make_world_only(), dir, builds, some(wasm.copy()))
             exercise_lifecycle(make_world_only(), dir, builds, some(wasm.copy()))
             exercise_slow_open(make_world_only(), dir, builds, some(wasm.copy()))
+            exercise_keeper_reload(make_world_only(), dir, builds, some(wasm.copy()))
             exercise_templates(make_world_only(), dir, builds, some(wasm.copy()))
-            exercise_template_crash(dir, builds, some(wasm.copy()))
-            for failed in [false, true] { exercise_lifecycle_replay(make_world_only(), dir, builds, some(wasm.copy()), failed) }
+            exercise_template_crash(dir, builds, some(wasm.copy()), "plugin_terrain_replay_stages_wasm")
+            exercise_new_world_crash(make_world_only(), dir, builds, some(wasm.copy()), "plugin_terrain_replay_stages_wasm")
+            for arrived in [false, true] {
+                for failed in [false, true] { exercise_lifecycle_replay(make_world_only(), dir, builds, some(wasm.copy()), failed, arrived) }
+            }
             exercise_lifecycle(make_world_only(), dir, builds, some(wasm), rescue: true)
         } else {
             assert(variable("CI") == none, "CI runs the WASM structure-start provider, but there's no wasm-ld and no published fixture")
@@ -2747,7 +3441,7 @@ pub fn run_replay_faults() {
         return
     }
     let sources = provider_sources()
-    if let (dir, builds) = child_builds([sources[0].copy()]) {
+    if let (dir, builds) = child_builds([sources[0].copy(), ("ridge", panicking_source())]) {
         exercise_faults(dir, builds)
     }
 }

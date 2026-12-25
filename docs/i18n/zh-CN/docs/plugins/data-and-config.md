@@ -5,7 +5,7 @@ description: 用 @save 和 @session 按玩家、实体、区块、世界或插�
 
 # 数据和配置
 
-宿主替插件保管数据：属于某个玩家、实体、区块、世界或插件全局实例的 NBT 记录。记录随其所有者在区域之间移动，已保存的记录随世界的存档一起写在世界旁边。原生插件在调用之间不保留自己的状态，因此需要记住的内容都应放在这里。插件的设置放在 `plugins/<id>/config.toml` 中，由宿主读取，插件负责写入默认值。
+宿主替插件保管数据：属于某个玩家、实体、区块、世界或插件全局实例的 NBT 记录。记录随其所有者在区域之间移动，已保存的记录随世界的存档一起写在世界旁边。除了在 [live 实例](live-instance.md)中，原生插件在调用之间不保留自己的状态，因此需要记住的内容都应放在这里。插件的设置放在 `plugins/<id>/config.toml` 中，由宿主读取，插件负责写入默认值。
 
 ## 示例 {#example}
 
@@ -64,14 +64,14 @@ greeting = "Welcome back"
 | `chunk` | 区块句柄 | 区块所在的世界和位置。区域拆分和合并时，记录随区块移动。 |
 | `world` | 世界句柄 | 世界的名称。 |
 
-数据调用目前还不认识实体和区块，因此 `entity` 或 `chunk` 键会以 `stale_handle` 失败。目前只有 `global`、`player` 和 `world` 记录可用。上表说明的是实体和区块记录将来的保存依据。
+`entity` 键是任意世界中某个实体的句柄，也可以是同一次调用刚生成的实体的句柄。玩家的实体视为该玩家，末影龙的部位视为末影龙。实体彻底消失（被杀死、自然消失或被丢弃）时，无论插件当时是否已加载，其已保存的记录都会被移除。如果世界拒绝了某次调用生成的实体，其已保存的记录会在 30 秒后被移除。实体随区块卸载或切换维度时，记录会保留。落在玩家肩上的鹦鹉属于被丢弃，因此其记录会被移除。区块键是来自 [`chunk_at`](worlds-and-blocks.md#chunks) 或区块事件的句柄。
 
 生命周期是一个 `Lifetime`：
 
 | 生命周期 | 持续时间 |
 | --- | --- |
 | `saved` | 直到被移除。每次自动保存和关闭服务器时随世界一起写入，并经由救援日志写入，因此崩溃不会使其与世界不同步。 |
-| `session` | 保存在内存中，直到其所有者消失（玩家退出、实体被移除、区块卸载）或服务器停止。热重启时会保留。 |
+| `session` | 保存在内存中，直到其所有者消失（玩家退出、实体消失或卸载，或者区块或世界卸载）或服务器停止。热重启时会保留。如果实体或区块当时没有加载，且 30 秒后仍未加载，其记录会被移除。 |
 
 已保存的记录位于世界文件夹旁边的 `plugins-data/<id>/` 中，从不放在世界文件夹内，因此世界自己的文件与原版写入的保持一致。
 
@@ -81,7 +81,7 @@ greeting = "Welcome back"
 
 ## 用 @save 和 @session 定义记录 {#records-with-save-and-session}
 
-`@save(per: Owner.Player)` 用于结构体，使其成为已保存的记录，每个所有者一条。`@session` 使其成为会话记录。`per` 为 `Owner.Global`、`Owner.Player`、`Owner.Entity`、`Owner.Chunk` 或 `Owner.World`，不过实体和区块记录目前还不可用。每个字段都需要默认值，因为尚不存在的记录会被读作一条空白记录。
+`@save(per: Owner.Player)` 用于结构体，使其成为已保存的记录，每个所有者一条。`@session` 使其成为会话记录。`per` 为 `Owner.Global`、`Owner.Player`、`Owner.Entity`、`Owner.Chunk` 或 `Owner.World`。每个字段都需要默认值，因为尚不存在的记录会被读作一条空白记录。
 
 该结构体会获得三个方法。对于 `Owner.Global`，省略所有者参数：
 
@@ -101,11 +101,11 @@ greeting = "Welcome back"
 
 | 调用 | 作用 | 失败情况 |
 | --- | --- | --- |
-| `data_read(owner, key, lifetime, name)` | 以 NBT 复合标签表示的记录；没有记录时为空字节。 | 所有者未知，或 `global` 的键不为 0 时返回 `bad_argument`。键不是该所有者类型的句柄时返回 `bad_handle`。服务器不认识该玩家或世界时，以及对于所有实体和区块，返回 `stale_handle`。 |
+| `data_read(owner, key, lifetime, name)` | 以 NBT 复合标签表示的记录；没有记录时为空字节。 | 所有者未知，或 `global` 的键不为 0 时返回 `bad_argument`。键不是该所有者类型的句柄时返回 `bad_handle`。服务器不认识该玩家、实体、区块或世界时返回 `stale_handle`。 |
 | `data_write(owner, key, lifetime, name, nbt)` | 保存该记录。 | 同 `data_read`；此外，名称为空或超过 256 字节、记录超过 1 MiB 或生命周期未知时返回 `bad_argument`。`nbt` 不是单个 NBT 复合标签、重新写出后某个键或字符串超过 65535 字节或记录超过 1 MiB，或已保存的记录嵌套过深无法保存时返回 `bad_layout`。所有者的保存文件存在但无法读取时返回 `io_error`。 |
 | `data_remove(owner, key, lifetime, name)` | 移除该记录。 | 同 `data_read`；此外，生命周期未知时返回 `bad_argument`。`io_error` 同 `data_write`。在全局实例中，没有记录时返回 `not_found`。在区域中，移除不存在的记录会成功。 |
 
-在具有 `persistence` 权限的全局上下文中，`player_data_read(uuid, name)` 和 `player_data_write(uuid, name, nbt)` 可按 UUID 访问本插件的已保存记录，即使玩家离线也可以。读取不存在的记录会返回空字节。为从未加入过的玩家写入记录不会创建档案或会话。
+`player_data_read(uuid, name)` 和 `player_data_write(uuid, name, nbt)` 按 UUID 访问玩家的已保存记录，即使玩家离线也可以，但只能在全局实例中使用。这些记录与 `Owner.Player` 加 `saved` 得到的是同一批，失败情况与 `data_read` 和 `data_write` 相同。读取不存在的记录会返回空字节。为从未加入过的玩家写入记录不会创建档案或会话。会话记录需要玩家在线。
 
 ## 配置 {#config}
 
@@ -120,6 +120,48 @@ greeting = "Welcome back"
 | `config_read()` | 本游戏刻 `config.toml` 的文本。区域或全局实例。 | |
 | `config_write_default(toml)` | 如果还没有文件，将 `toml` 写为配置；否则补上文件缺少的键。文件在加载成功时写入。`@config` 会调用它。仅限全局实例的加载阶段。 | `toml` 不是 TOML 时返回 `bad_argument`。现有文件无法读取时返回 `io_error`。无法写入文件时会记录日志。加载之后调用返回 `wrong_phase`。 |
 
-插件数据与世界区块的存放位置相互独立。想要自己存储区块的插件应作为区块存储提供者，其设计见[世界存储提供者约定](../../../../../docs/plugins/STORAGE.md)，但尚未实现。
+## 数据文件夹 {#the-data-folder}
 
-参考文档（英文）：[data](../../../../../docs/plugins/api/data.md)、[config](../../../../../docs/plugins/api/config.md)。
+原本是 Java 插件的插件，文件位于 `plugins/<Name>/`，并在代码执行过程中直接读写。在 Calcite 上也可以照旧。`plugin.toml` 中的 `data_folder` 指定 `plugins/` 中的一个文件夹，下面的调用在其中工作并即时返回结果，`on_load` 中也一样：
+
+```toml
+id = "sethome"
+version = "1.0.0"
+api_version = "1.0"
+capabilities = ["data_folder"]
+data_folder = "SetHome"
+```
+
+专为 Calcite 编写的插件更适合使用上文的记录和配置，或使用不会拖住 tick 的 [`async_file`](async-io.md)。
+
+名称为 1 到 64 个字母、数字、`_`、`-` 和 `.`，写法与文件夹一致。如果该文件夹属于另一个插件，或是某个插件的源代码文件夹，则无论大小写如何，插件都不会加载。如果两个插件指定同一个文件夹，两者都不会加载：请移除其中一个，或在 `plugins/capabilities.toml` 中把 `data_folder` 加入其中一个的 `deny`。设为 `require-trusted-plugins=true` 时，需要管理员授予该能力或信任该插件。
+
+| 调用 | 作用 |
+| --- | --- |
+| `data_folder_read(path)` | 读取整个文件，最多 16 MiB。 |
+| `data_folder_write(path, data)` | 替换或新建文件，最多 16 MiB。内容先写在文件旁边，再重命名覆盖，因此服务器崩溃后留下的要么是旧文件，要么是新文件。 |
+| `data_folder_append(path, data)` | 在文件末尾追加内容，或新建文件。 |
+| `data_folder_stat(path)` | 一个 `DataFolderStat`：是文件还是文件夹、大小以及最后修改时间。 |
+| `data_folder_list(path)` | 文件夹中的名称，已排序，以零字节分隔。 |
+| `data_folder_make(path)` | 创建文件夹以及途经的缺失文件夹。新建返回 1，已存在返回 0。 |
+| `data_folder_remove(path)` | 删除文件或空文件夹。 |
+| `data_folder_rename(from, to)` | 移动文件或文件夹。文件会替换目标处的文件。 |
+
+这些调用可在区域、全局实例和 `NetCtx` 中使用。路径相对于该文件夹，名称之间用 `/` 分隔，最长 512 字节。对 `stat`、`list` 和 `make` 来说，空路径表示文件夹本身。`write`、`append` 和 `rename` 不会创建文件所在的文件夹。调用失败时，`last_error` 会说明原因，例如 `plugins/SetHome/homes.yml: not found`：
+
+| 状态 | 情形 |
+| --- | --- |
+| `not_found` | 文件或途经的文件夹不存在。 |
+| `denied` | 路径越出文件夹或经过链接、被系统拒绝、文件为只读，或是直接位于文件夹中的 `plugin.toml`。 |
+| `io_error` | 其他情况：磁盘已满、应为文件处是文件夹、文件夹非空，或文件超过 16 MiB。 |
+| `budget_exceeded` | 插件在本 tick 内已调用 4,096 次或读写了 64 MiB，或本 tick 已为所有插件的文件和[区块](calling-the-host.md)总共等待了 15 秒。`crash-hang-seconds` 或 `max-tick-time` 低于 25 秒时会更短。在 `on_load` 和 `on_unload` 中为 65,536 次和 1 GiB，服务器启动和停止期间没有时间限制。 |
+
+服务器会像 Paper 一样等待磁盘，因此磁盘慢时 tick 也会变慢。这段时间不算在插件头上：不计入其[预算](capabilities-and-budgets.md#what-a-budget-measures)，也不会使调用出错。
+
+调用写入的内容会保留，即使该调用随后失败。在[重载](reloading.md)加载新版本期间，或热重启的新进程处于试运行期间，更改保存在内存中，插件自己的调用可以看到，待其接管后再写入磁盘。录制会保留每次调用的结果，包括文件内容；回放则完全不读写磁盘。
+
+如果文件夹名称与插件自身的 ID 相同（不区分大小写），则不会从 `plugins/<id>/data/` 读取数据包。
+
+插件数据与世界区块的存放位置相互独立。插件也可以存储用 `world_create` 创建的世界的区块：见[创建世界](worlds-and-blocks.md#storage)和[世界存储提供者约定](../../../../../docs/plugins/STORAGE.md)。
+
+参考文档（英文）：[data](../../../../../docs/plugins/api/data.md)、[config](../../../../../docs/plugins/api/config.md)、[数据文件夹](../../../../../docs/plugins/api/data_folder.md)。

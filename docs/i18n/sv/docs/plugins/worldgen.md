@@ -1,0 +1,124 @@
+---
+title: Världsgenerering
+description: Generera en dimensions terräng med en världsgenereringsleverantör, en chunksektion i taget.
+---
+
+# Världsgenerering
+
+En `"worldgen"`-leverantör genererar terräng för en dimension. Servern anropar den på sina chunkarbetartrådar, en gång per chunk och steg, och pluginen läser och skriver chunken en sektion på 16x16x16 i taget.
+
+```calx
+import calcite.{AbiError, WorldgenCtx}
+import calcite.attrs.{override, plugin}
+
+@plugin(id: "slab")
+pub struct Slab {
+    terrain: Terrain
+}
+
+// Vanilla's runtime block-state ID for stone.
+const STONE: u32 = 1
+
+// The overworld is solid stone up to Y 0 and air above.
+@override("worldgen", target: "minecraft:overworld", replace: true)
+pub fn terrain(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiError {
+    let stage = try ctx.worldgen_stage()
+    for y in stage.min_y / 16..0 {
+        var section = try ctx.worldgen_section_read(y)
+        for i in 0usize..4096 { section.states[i] = STONE }
+        try ctx.worldgen_section_write(y, section)
+    }
+    return []
+}
+```
+
+Anspråket fungerar som under [Leverantörer](providers.md): det kräver behörigheten `providers` och ett mål som är ett dimensions-id som `minecraft:overworld`, eller `*` för varje dimension. Det kräver också `replace: true`, om det inte omsluter steg. Den högsta prioriteten vinner en dimension, och operatören kan låsa en i `plugins/overrides.toml`. Utan `stages:` täcker anspråket bara steget `terrain`, som fyller blocktillstånden, och kan inte omsluta.
+
+`stages:` väljer vad anspråket täcker, som en mask: `1 << stage` för varje [`WorldgenStage`](api/types.md#worldgenstage), 128 för spawnpositionen och 256 för strukturuppslag. `stages: 36` täcker `terrain` och `features`. Utelämna `replace: true` för att omsluta chunkstegen. Med `stages:` registrerar `@override` med `worldgen_claim` i stället för `provider_claim`. `worldgen_claim` misslyckas med `bad_argument` för en tom mask, en okänd bit eller ett mål som inte är `*` eller ett id med namnrymd, med `conflict` när pluginen redan gör anspråk på ett av stegen för målet, och med `wrong_phase` efter laddningen.
+
+## När den körs {#when-it-runs}
+
+Native leverantörer måste byggas från källkod av servern, med `compile-source-plugins=true` och id:t i `trusted-source-plugins`, inte `trusted-plugins`. Ett färdigbyggt native bibliotek kan inte generera terräng. En WASM-leverantör behöver ingen av inställningarna. Inspelningar behåller bekräftade terrängresultat; uppspelning läser de resultaten utan att anropa leverantören.
+
+Utan featuren misslyckas `provider_claim` med `unsupported` och pluginen laddas inte. `@override` gör sitt anspråk medan pluginen laddas, oavsett om featuren finns eller inte, så en leverantör som ska vara valfri behöver en egen registrering. Ett sätt är en egen plugin för leverantören. Ett annat behåller en plugin: implementera `Part` för hand, låt dess `part_target` anropa den genererade leverantörens `part_target` bara när `has_feature(FEATURE_WORLDGEN)` är sant, och skicka vidare `part_call` till den.
+
+En omslutning av `initial_mobs` kan behålla eller undertrycka vanillas spawning och lägga till entiteter med `worldgen_add_entity`, men kan inte granska eller skriva om vanillas mobbar. Vanillas spawning körs fortfarande efter ljussättningen; leverantörens entiteter använder de vanliga entitets-id:na och seeds. Uppspelning använder det inspelade spawnbeslutet och entiteterna.
+
+I stegmasken utgör ytregler och utgrävning ett steg, `surface_and_carvers`. Vanilla varvar dem, så de kan inte göras anspråk på separat. En omslutning som bara skickar vidare till vanilla måste lämna chunken oförändrad jämfört med vanilla.
+
+Spawnposition och strukturuppslag går bara att ersätta än så länge. En omslutningsmask som innehåller någon av de åtgärderna returnerar `bad_argument`.
+
+För `structure_starts` returnerar en ersättning en NBT-lista med strukturstarter i sparat format via `invocation_output`. En ogiltig start avvisar hela resultatet med en varning. Vanilla används bara om det uttryckligen begärs. Uppspelning använder den inspelade utdatan utan att anropa leverantören, och starter läses in oförändrade från den sparade världen.
+
+Anrop körs på flera arbetartrådar samtidigt, så leverantören får inte behålla tillstånd mellan dem. Allt som en chunk behöver kommer från steget, seeden och chunkens egna sektioner. Ett anrop som misslyckas eller kraschar räknas mot pluginens kraschgräns, och när den har inaktiverats genererar nästa anspråk eller vanilla senare chunkar.
+
+[Kartor över världar och generatorer](../guide/maps.md) visar hur du ritar det en generator gör utan en server, och hur du kontrollerar att den gör samma chunkar varje gång.
+
+## Arbetarcache {#worker-cache}
+
+Välj `init` (3) med `provider_claim_ops(claim, 9)` vid laddningen, eller `init` och `shutdown` (4) med masken `25`. Bara chunkanspråk stöder detta; spawn och lokalisering är oförändrade. `init` får rå seed, minsta Y, höjd och världens id. Returnera upp till 64 KiB med `invocation_output`. Chunksteg läser de bytena efter åtgärdens id i `invocation_input`. Värden håller bytena oföränderliga för det anspråket i varje arbetarkopia.
+
+Bygg samma bytes från samma indata. Behåll inte tillstånd i native globaler eller WASM-minne. Krokarna har ingen chunk, ingen stegslump och ingen serverklocka. En arbetare kan bygga om sin cache efter att ha varit inaktiv, och `shutdown` får bytena när kopian pensioneras normalt. Uppspelning läser inspelad terräng och kör ingen av krokarna.
+
+## Featuretyper {#feature-types}
+
+En `"feature"`-leverantör är en egen featuretyp från pluginen, `Feature` i vanilla. Anspråkets mål är typens id. En `worldgen/feature`-fil i pluginens datapaket, eller i en världs, kan då ha den `type`, med vad pluginen än vill ha i den i övrigt, och placerade features, biomer och `/place feature` använder den som vilken annan som helst.
+
+```calx
+@override("feature", target: "slab:pillar", replace: true)
+pub fn pillar(ctx: WorldgenCtx, _op: u32, input: List<u8>) -> List<u8> ! AbiError {
+    let (x, y, z) = (i32_le(input, 4), i32_le(input, 8), i32_le(input, 12))
+    var rows = List<u8>()
+    for up in 0..1 + try ctx.worldgen_random_next(2) {
+        put_i32_le(mut rows, x)
+        put_i32_le(mut rows, y + up)
+        put_i32_le(mut rows, z)
+        put_u32_le(mut rows, STONE)
+    }
+    try ctx.worldgen_blocks_write(rows)
+    return [1]
+}
+```
+
+Den kräver behörigheten `providers` och `replace: true`. `provider_claim` misslyckas med `bad_argument` för `*` eller en wrap, `unsupported` för en av vanillas typer och `conflict` för ett andra anspråk på samma typ. En typ som två pluginer gör anspråk på går till den med högst prioritet.
+
+Indata är operationens id, ursprungets X, Y och Z, världens lägsta Y och dess höjd, alla little-endian-tal på 4 byte, sedan featurens fil som JSON. Svara med en byte, 1 där featuren placerade något. `/place feature` säger att det misslyckades där den inte gjorde det.
+
+Anropen är `worldgen_random_next`, `worldgen_height`, `worldgen_blocks_read` och `worldgen_blocks_write`. De fungerar bara i de här anropen: i ett chunksteg misslyckas de med `wrong_phase`, och det gör också chunkstegets anrop här. Slumptalen är de som vanilla skulle ge featuren, så det som placeras efter den beror på hur många den drar. Dra lika många för samma indata. Flera chunkar placerar features samtidigt, var och en på sin egen tråd, så behåll inget tillstånd mellan anrop.
+
+Ett förbyggt native-bibliotek i `trusted-plugins` kan lägga till featuretyper, även om det inte kan generera terräng: det har funktionen `feature_types` men inte `worldgen`. Servern anropar det från flera trådar samtidigt, så dess kod måste vara redo för det. Om pluginen stängs av placerar nästa plugin med typen dess features, och utan en sådan placerar de ingenting.
+
+En uppspelning av en inspelning anropar pluginen igen.
+
+## Anrop {#calls}
+
+Bara en `WorldgenCtx` har dessa. Anropade genom ABI:t från ett annat omfång misslyckas de med `wrong_scope`. I ett världsgenereringsanrop som inte är ett chunksteg, som åtgärden `spawn_position`, misslyckas chunkstegsanropen med `wrong_phase`.
+
+| Anrop | Returnerar | Regler och fel |
+| --- | --- | --- |
+| `worldgen_stage()` | En `StageInfo`: världens handtag, dimensionstypen, `chunk_x`, `chunk_z`, världens `min_y` och `height`, och `stage`. | |
+| `worldgen_seed()` | En `u64`-seed gjord av världens seed, pluginens id, chunken och steget, densamma varje gång chunken genereras. | |
+| `worldgen_raw_seed()` | Världens ursprungliga seed (`i64`). Vanilla-dimensioner delar den; dynamiska världar använder seeden som gavs till `world_create`. | |
+| `worldgen_section_read(section_y)` | En `ChunkSection`: 4096 blocktillstånds-id:n på index `(y * 16 + z) * 16 + x`, 64 biom-id:n och antalet som inte är luft. `section_y` är sektionens index, block-Y delat med 16. | `bad_argument` för en sektion utanför världen. |
+| `worldgen_section_write(section_y, section)` | Ingenting. Värden räknar om `non_air`. | `bad_argument` för en sektion utanför världen eller ett okänt tillstånds- eller biom-id. `bad_layout` om `states` eller `biomes` har fel längd eller `reserved` inte är 0. |
+| `worldgen_heightmap_write(heightmap, heights)` | Ingenting. | 256 little-endian `i32` första lediga höjder, i ordningen `z * 16 + x`, mellan `min_y` och `min_y + height` inklusive. |
+| `worldgen_add_entity(kind, at, nbt)` | Ingenting. | Positionen måste ligga inne i chunken. Extra NBT är tomt eller ett namnlöst compound utan passagerare. Värden sätter typen och positionen. |
+| `worldgen_add_block_entity(pos, nbt)` | Ingenting. | Ett namnlöst compound med ett känt blockentitets-`id`. Värden använder den angivna positionen och behåller resultatet bara om den färdiga terrängen har ett matchande block där. |
+| `worldgen_density(function, x, y, z)` | Densiteten vid ett block. | Slå upp funktionen i `REGISTRY_DENSITY_FUNCTION` med `id_resolve` under steget. Samplingen använder den genererande dimensionens seed och datapaket, utan att förbruka stegets slumpdragningar. |
+
+Läs eller skriv hela steget med `worldgen_sections_read()` och `worldgen_sections_write(bytes)`. Bufferten håller exakt `height / 16` på varandra följande `ChunkSection`-poster i little-endian-ordning, nedersta först. Använd `ChunkSection.decode_all` och `ChunkSection.encode_all` för att konvertera den. Läsningar inkluderar väntande skrivningar; en avvisad bulkskrivning ersätter inga väntande sektioner.
+
+Effekter på sektioner, höjdkartor och entiteter publiceras bara vid framgång.
+
+Där en featuretyp placerar en feature:
+
+| Anrop | Returnerar | Regler och fel |
+| --- | --- | --- |
+| `worldgen_random_next(bits)` | De nästa `bits` bitarna av featurens slump, `BitRandomSource.next`. | `bad_argument` för ett annat antal bitar än 1 till 32. |
+| `worldgen_height(heightmap, x, z)` | Ett över det högsta blocket som höjdkartan räknar i kolumnen, `getHeight`. | `bad_argument` för en höjdkarta som inte finns. `out_of_region` bortom de 3 gånger 3 chunkarna runt den som dekoreras. |
+| `worldgen_blocks_read(x0, y0, z0, x1, y1, z1)` | Tillstånden i en låda, en little-endian `u32` var, efter Y, sedan Z, sedan X. Den största `u32` där featuren inte får skriva. | `bad_argument` för mer än 33 block per sida. |
+| `worldgen_blocks_write(blocks)` | Ingenting. Sätter tillstånd som malmer sätts: inga höjdkartor eller grannar ändras, och ingen blockentitet skapas. | En rad per block: X, Y, Z och tillståndet. `out_of_region` där featuren inte får skriva. |
+
+`world_name` fungerar också i ett världsgenereringsanrop, för världen i `StageInfo`.
+
+Referens: [worldgen](api/worldgen.md), [leverantörerna `"worldgen"` och `"feature"`](api/providers.md).

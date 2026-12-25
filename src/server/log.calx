@@ -11,12 +11,15 @@ module server.log
 import server.console.{ConsoleInput, StopNote}
 import server.dashboard.{Place, ToConsole, draw_dashboard_in}
 import server.i18n.{plugin_invalid_provider_starts}
-import server.i18n.{Locale, ParkLine, StoreLine, card_accounts_offline, card_accounts_offline_hint, card_accounts_online, card_accounts_velocity, card_label_accounts, card_label_address, card_label_players, card_label_world, card_made_files, card_players_max, card_players_whitelist_count, card_players_whitelist_empty, card_players_whitelist_empty_hint, card_ready_in, card_world_line, console_unsigned, display_width}
+import server.i18n.{CardLine, Locale, ParkLine, StoreLine, card_accounts_offline, card_accounts_offline_hint, card_accounts_online, card_accounts_velocity, card_label_accounts, card_label_address, card_label_players, card_label_world, card_made_files, card_players_max, card_players_whitelist_count, card_players_whitelist_empty, card_players_whitelist_empty_hint, card_ready_in, card_world_line, console_unsigned, display_width}
+import server.crash.{ContainedReport, ContainedTarget}
 import server.log_file.{FileLine, FileWriter, ToFile}
 import server.paint.{Colors, Hue, badge, paint, strong, terminal_colors}
 import std.env.{variable}
+import std.fs.{is_dir, list, read_text, remove_dir_all, temp_dir}
 import std.io.{flush, is_terminal}
 import std.net.{Waker}
+import std.panic.{isolate}
 import std.time.{Instant, Timestamp}
 
 /// How much a line matters, as log4j's levels name them.
@@ -43,6 +46,8 @@ pub enum Look {
     Store(StoreLine)
     /// A parked partial-save warning line, in the language the console has as it's shown (CAL-1879).
     Park(ParkLine)
+    /// What there's to say of the graphics card that generates chunks, in that language too (D2619).
+    Card(CardLine)
     InvalidProviderStarts(String, i32, i32, String)
     /// Not shown: a step vanilla logs that tells whoever runs the server nothing new, or that
     /// the card shows instead.
@@ -62,6 +67,8 @@ pub struct Entry {
     /// keeps it for a crash report's `Suppressed Exceptions`, as for a chunk that couldn't be
     /// loaded or saved (CAL-1131). It isn't shown.
     pub thrown: String? = none
+    pub contained: ContainedReport? = none
+    pub replay_check: bool = true
 }
 
 impl Entry {
@@ -79,17 +86,21 @@ impl Entry {
 
     /// The entry, logged on the thread named `thread`.
     pub fn on(own self, thread: own String) -> Entry {
-        return Entry { level: self.level, message: self.message, thread: some(thread), look: self.look, thrown: self.thrown }
+        return Entry { level: self.level, message: self.message, thread: some(thread), look: self.look, thrown: self.thrown, contained: self.contained, replay_check: self.replay_check }
     }
 
     /// The entry, shown as `look` in Calcite's style.
     pub fn calcite(own self, look: own Look) -> Entry {
-        return Entry { level: self.level, message: self.message, thread: self.thread, look: look, thrown: self.thrown }
+        return Entry { level: self.level, message: self.message, thread: self.thread, look: look, thrown: self.thrown, contained: self.contained, replay_check: self.replay_check }
     }
 
     /// The entry, logged with the exception `exception`, as `thrown` keeps it.
     pub fn with_thrown(own self, exception: own String) -> Entry {
-        return Entry { level: self.level, message: self.message, thread: self.thread, look: self.look, thrown: some(exception) }
+        return Entry { level: self.level, message: self.message, thread: self.thread, look: self.look, thrown: some(exception), contained: self.contained, replay_check: self.replay_check }
+    }
+
+    pub fn diagnostic(own self) -> Entry {
+        return Entry { level: self.level, message: self.message, thread: self.thread, look: self.look, thrown: self.thrown, contained: self.contained, replay_check: false }
     }
 
     /// The thread it's logged on: its own, or else `caller`.
@@ -168,6 +179,7 @@ pub fn styled_in(at: Timestamp, offset: i32, level: Level, message: String, look
         },
         Look.Store(s) => words = s.words(loc),
         Look.Park(p) => words = p.words(loc),
+        Look.Card(c) => words = c.words(loc),
         Look.InvalidProviderStarts(id, x, z, reason) => words = plugin_invalid_provider_starts(loc, id, x, z, reason),
         Look.Quiet => return none,
     }
@@ -322,11 +334,18 @@ pub struct Log {
     // Whether what's logged is held back, `hold`, and what is, in order, till `release`.
     holding: bool = false
     held: List<Held> = List<Held>()
+    batching: bool = false
+    stdout_buf: String = String()
+    file_buf: String = String()
+    file_buf_at: Timestamp = Timestamp { unix_ms: 0 }
+    // What's said in words since `copy_said`, till `take_said`, where it is.
+    said: List<String>? = none
 }
 
 // What was logged while the log was held, as it was to be logged.
 enum Held {
     Write(String, Level, String, Look)
+    Report(String, Level, ContainedReport)
     Card(Card)
 }
 
@@ -373,6 +392,7 @@ impl Log {
         while let h = items.pop() {
             match h {
                 Held.Write(thread, level, message, look) => self.write(thread, level, message, look),
+                Held.Report(thread, level, report) => self.report(thread, level, report),
                 Held.Card(c) => self.show_card(c),
             }
         }
@@ -462,17 +482,98 @@ impl Log {
 
     /// Logs `e`, on its thread, or else on `caller`.
     pub fn entry(mut self, caller: String, e: Entry) {
-        self.write(e.thread_or(caller), e.level, e.message, e.look)
+        let thread = e.thread_or(caller)
+        self.write(thread, e.level, e.message, e.look)
+        if let report = e.contained { self.report(thread, e.level, report) }
+    }
+
+    fn report(mut self, thread: String, level: Level, report: ContainedReport) {
+        if self.holding {
+            self.held.push(Held.Report(thread.copy(), level, report.copy()))
+            return
+        }
+        if let to = self.file.take() {
+            var s = to
+            let at = report.at
+            let offset = unsafe { at.local_offset() }
+            let (success, failure) = match report.target {
+                ContainedTarget.Site(_) => {
+                    let prefix = line(at, offset, thread, level, String())
+                    (prefix.copy(), prefix)
+                },
+                ContainedTarget.Chunk(_) => (line(at, offset, "IO-Worker-1", Level.Info, String()), line(at, offset, "IO-Worker-1", Level.Warn, String())),
+            }
+            s.send(ToFile.Report(report.copy(), success, failure))
+            self.file = some(s)
+        }
     }
 
     /// Logs `message` at the wall clock's time now: to the console in its style, where `look` is
     /// how Calcite's shows it, and to the log file as vanilla's line. Each is printed at once, or
     /// handed to the dashboard's thread where it's drawn, so the console and anything reading it
     /// see it as it happens, and sent to the file's thread.
+    pub fn buffered_stdout_len(self) -> usize {
+        return self.stdout_buf.len()
+    }
+
+    pub fn flush_buffered(mut self) {
+        if not self.stdout_buf.is_empty() {
+            print(self.stdout_buf)
+            flush()
+            self.stdout_buf.clear()
+        }
+        if not self.file_buf.is_empty() {
+            if let to = self.file.take() {
+                var s = to
+                s.send(ToFile.Line(FileLine { at: self.file_buf_at, text: self.file_buf.copy() }))
+                self.file = some(s)
+            }
+            self.file_buf.clear()
+        }
+    }
+
+    pub fn begin_batch(mut self) {
+        self.batching = true
+    }
+
+    pub fn end_batch(mut self) {
+        self.batching = false
+        self.flush_buffered()
+    }
+
+    pub fn end_batch_or_hold(mut self, flush_now: bool) {
+        self.batching = false
+        if flush_now {
+            self.flush_buffered()
+        }
+    }
+
+    /// Keeps a copy of each line logged from now on that's said in words, a server line's, not a
+    /// player's chat, join or leave, nor a quiet one, as the console's language has it, till
+    /// `take_said`: what a restart said, for the player who asked for it (CAL-909).
+    pub fn copy_said(mut self) {
+        self.said = some(List<String>())
+    }
+
+    /// What was said since `copy_said`, in order, and no more copies kept.
+    pub fn take_said(mut self) -> List<String> {
+        return self.said.take() ?? List<String>()
+    }
+
     pub fn write(mut self, thread: String, level: Level, message: String, look: Look) {
         if self.holding {
             self.held.push(Held.Write(thread.copy(), level, message.copy(), look.copy()))
             return
+        }
+        if let kept = mut self.said {
+            match look {
+                Look.Plain => kept.push(message.copy()),
+                Look.Words(w) => kept.push(w.copy()),
+                _ => {},
+            }
+        }
+        if not self.batching and (not self.stdout_buf.is_empty() or not self.file_buf.is_empty()) {
+            self.flush_buffered()
         }
         let now = unsafe { Timestamp.now() }
         let sec = now.unix_ms / 1000
@@ -489,6 +590,22 @@ impl Log {
                     self.show(shown)
                 }
             },
+        }
+        if self.batching and self.file != none {
+            if self.file_buf.is_empty() {
+                self.file_buf_at = now
+            } else if (now.unix_ms + i64(offset) * 1000).floor_div(86400000) != (self.file_buf_at.unix_ms + i64(offset) * 1000).floor_div(86400000) {
+                if let to = self.file.take() {
+                    var s = to
+                    s.send(ToFile.Line(FileLine { at: self.file_buf_at, text: self.file_buf.copy() }))
+                    self.file = some(s)
+                }
+                self.file_buf.clear()
+                self.file_buf_at = now
+            }
+            self.file_buf.push_str(text)
+            self.file_buf.push_str("\n")
+            return
         }
         if let to = self.file.take() {
             var s = to
@@ -521,6 +638,11 @@ impl Log {
             self.screen = some(s)
             return
         }
+        if self.batching {
+            self.stdout_buf.push_str(text)
+            self.stdout_buf.push_str("\n")
+            return
+        }
         println(text)
         flush()
     }
@@ -528,6 +650,7 @@ impl Log {
     /// Waits, up to 5 seconds, for every line logged so far to be in the file, for a program
     /// about to end at once, as the watchdog ends it (CAL-507).
     pub fn flush(mut self) {
+        self.flush_buffered()
         if let to = self.file.take() {
             var s = to
             var done = Receiver<bool>()
@@ -541,8 +664,10 @@ impl Log {
     /// every line logged so far to be in the file, and for its archives to be compressed, if this
     /// `Log` opened it. Lines that other handles log after this go to the console alone.
     pub fn close(own self) {
-        var screen = self.screen
-        var drawer = self.drawer
+        var me = self
+        me.flush_buffered()
+        var screen = me.screen
+        var drawer = me.drawer
         if let d = drawer.take() {
             if let to = screen.take() {
                 var s = to
@@ -550,8 +675,8 @@ impl Log {
             }
             d.join()
         }
-        var file = self.file
-        var writer = self.writer
+        var file = me.file
+        var writer = me.writer
         if let t = writer.take() {
             if let to = file.take() {
                 var s = to
@@ -562,12 +687,72 @@ impl Log {
     }
 }
 
+@test
+fn contained_trace_is_logged_after_the_report_is_written() {
+    let root = temp_dir()!
+    let at = unsafe { Timestamp.now() }
+    let panic_data = match isolate(|| { panic("test contained crash") }) {
+        err(p) => p,
+        ok => panic("isolate didn't catch the panic"),
+    }
+    for (target, stem) in [(ContainedTarget.Site(String("test")), "contained-"), (ContainedTarget.Chunk(String("test")), "chunk-")] {
+        let reports = "{root}/{stem}reports"
+        var e = Entry.error(String("Contained test panic"))
+        e.contained = some(ContainedReport {
+            title: String("test report"), panic: panic_data.copy(), categories: [],
+            processors: 1, at: at, folder: reports.copy(), target: target.copy(),
+        })
+        let folder = "{root}/{stem}logs"
+        var log = unsafe { Log.open(folder, at) }
+        log.hold()
+        log.entry(String("Test thread"), e)
+        assert(not is_dir(reports), "the report was written before the held log was released")
+        log.release()
+        log.close()
+        let names = list(reports)!
+        assert(names.len() == 1 and names[0].starts_with(stem), "the log writer did not save the report")
+        let path = "{reports}/{names[0]}"
+        let report = read_text(path)!!
+        assert(report.contains("test contained crash") and report.contains("contained_trace_is_logged_after_the_report_is_written"), report)
+        let latest = read_text("{folder}/latest.log")!!
+        assert(latest.contains(names[0]), latest)
+        assert(latest.contains("contained_trace_is_logged_after_the_report_is_written"), "latest.log did not get the full trace")
+    }
+    remove_dir_all(root)!
+}
+
+// What a restart said is kept for the player who asked for it: a server line, in Calcite's words
+// where it has them, not a player's chat or a quiet line, and a held line once it's released.
+@test
+fn copy_said_keeps_server_lines_in_words() {
+    var log = Log.console()
+    log.write(String("Server thread"), Level.Info, String("before"), Look.Plain)
+    log.copy_said()
+    log.write(String("Server thread"), Level.Warn, String("Restart failed"), Look.Plain)
+    log.write(String("Server thread"), Level.Warn, String("offline mode"), Look.Words(card_accounts_offline(Locale.Nb)))
+    log.write(String("Server thread"), Level.Info, String("<Steve> hi"), Look.Chat { name: String("Steve"), words: String("hi"), signed: false })
+    log.write(String("Server thread"), Level.Info, String("Saving players"), Look.Quiet)
+    log.hold()
+    log.write(String("Server thread"), Level.Info, String("held"), Look.Plain)
+    let while_held = log.take_said()
+    assert(while_held == [String("Restart failed"), card_accounts_offline(Locale.Nb)], "kept {while_held}")
+    log.copy_said()
+    log.release()
+    assert(log.take_said() == [String("held")], "a held line wasn't kept once released")
+    log.write(String("Server thread"), Level.Info, String("after"), Look.Plain)
+    assert(log.take_said().is_empty(), "lines were kept after take_said")
+}
+
 /// Details of an overload warning emitted when the tick loop falls behind.
 pub struct OverloadWarning {
     pub behind_ms: u64
     pub skipped_ticks: u64
     pub window_s: u64
     pub avg_ms: u64
+    /// How many ticks the server fell behind in: none when most of the delay came between two, as when
+    /// its machine was paused. Then there's no window and no average either, as they'd blame the
+    /// ticks (CAL-2929).
+    pub ticks: u64 = 0
 }
 
 /// Tracks vanilla's overload warning throttle and the backlog window used to report average
@@ -577,12 +762,14 @@ pub struct OverloadTracker {
     last_warning: u64 = 0
     window_start: u64 = 0
     ticks: u64 = 0
+    // When the last tick was done.
+    last_done: u64 = 0
 }
 
 impl OverloadTracker {
     /// Starts tracking with the first tick scheduled at `first_next`.
     pub fn new(first_next: u64) -> OverloadTracker {
-        return OverloadTracker { last_warning: 0, window_start: first_next, ticks: 0 }
+        return OverloadTracker { last_warning: 0, window_start: first_next, ticks: 0, last_done: first_next }
     }
 
     /// Resets both the throttle and the backlog window (on sprints or hot restarts).
@@ -590,6 +777,7 @@ impl OverloadTracker {
         self.last_warning = next
         self.window_start = wall
         self.ticks = 0
+        self.last_done = wall
     }
 
     /// Checks whether the tick loop at `now` is behind `next` by more than vanilla's threshold
@@ -604,13 +792,14 @@ impl OverloadTracker {
         if behind > 1000000000 + 20 * step and (self.last_warning == 0 or (next >= self.last_warning and next - self.last_warning >= 10000000000 + 100 * step)) {
             let skipped = behind / step
             let window_ns = if now > self.window_start { now - self.window_start } else { 0 }
-            let window_s = if self.ticks > 0 { (window_ns + 500000000) / 1000000000 } else { 0 }
-            let avg_ms = if self.ticks > 0 { (window_ns / self.ticks + 500000) / 1000000 } else { 0 }
+            let ticks = if now.saturating_sub(self.last_done) > behind / 2 { 0u64 } else { self.ticks }
+            let window_s = if ticks > 0 { (window_ns + 500000000) / 1000000000 } else { 0 }
+            let avg_ms = if ticks > 0 { (window_ns / ticks + 500000) / 1000000 } else { 0 }
             next += skipped * step
             self.last_warning = next
             self.window_start = now
             self.ticks = 0
-            return some(OverloadWarning { behind_ms: behind / 1000000, skipped_ticks: skipped, window_s: window_s, avg_ms: avg_ms })
+            return some(OverloadWarning { behind_ms: behind / 1000000, skipped_ticks: skipped, window_s: window_s, avg_ms: avg_ms, ticks: ticks })
         }
         return none
     }
@@ -619,6 +808,7 @@ impl OverloadTracker {
     /// When the tick caught up (`done <= next`), resets the backlog window to `next` so idle
     /// wait time before the next tick is excluded.
     pub fn tick_done(mut self, done: u64, next: u64) {
+        self.last_done = done
         if done <= next {
             self.window_start = next
             self.ticks = 0

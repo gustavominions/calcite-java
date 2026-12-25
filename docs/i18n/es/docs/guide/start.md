@@ -7,6 +7,45 @@ description: Descarga una compilación nightly o compila desde el código fuente
 
 Todavía no hay una versión estable de Calcite. Puedes descargar una compilación nightly o compilarlo desde el código fuente, lo cual es un solo comando una vez instalado Calx.
 
+## Instalarlo con un solo comando {#install-it-with-one-command}
+
+En Windows, abre PowerShell desde el menú Inicio y pega:
+
+```powershell
+irm https://calcitemc.com/install.ps1 | iex
+```
+
+En Linux, en una terminal:
+
+```sh
+curl -fsSL https://calcitemc.com/install.sh | sh
+```
+
+Descarga la nightly más reciente para tu procesador, comprueba su SHA-256 y pregunta la carpeta, el nombre del servidor, tu nombre de Minecraft, quién puede entrar y si aceptas el EULA de Minecraft. Intro mantiene la respuesta sugerida, y si quieres cambiar más ajustes pregunta también el modo de juego, la dificultad, el tipo de mundo, la semilla, el límite de jugadores, la distancia de visión y el puerto. Si otro servidor ya usa el puerto 25565, propone el siguiente libre. Al final muestra la dirección para entrar, o dice por qué el servidor no pudo arrancar. La barra de la parte inferior de la ventana del servidor viene de [`console-dashboard`](console.md#the-dashboard). [Jugar con amigos](friends.md) explica cómo llegan los demás. Las preguntas están en inglés.
+
+- En Windows, el servidor va en `calcite`, dentro de tu carpeta de usuario, con un acceso directo en el escritorio y en el menú Inicio. No necesita permisos de administrador.
+- En Linux va en `~/calcite`, y puede funcionar en segundo plano con systemd y arrancar con la máquina. `~/calcite/manage` lo inicia y lo detiene, sigue su registro y ejecuta comandos de consola. Como root, el servidor recibe un usuario propio, `calcite`, y un servicio del sistema con sus archivos en `/opt/calcite`, y el comando es `sudo /usr/local/bin/calcite`.
+
+Ejecuta el mismo comando otra vez para actualizar el programa. En Windows, detén antes el servidor. Tu mundo, los ajustes, las listas de jugadores y los plugins nunca se reemplazan. También puedes escribir `update` en la consola del servidor. Si aceptas las actualizaciones automáticas, las nuevas compilaciones para la misma versión de Minecraft se instalan cuando no hay nadie conectado. Una versión nueva de Minecraft nunca se instala sola, porque los plugins y los paquetes de datos podrían no funcionar con ella: para cambiar se usa `upgrade` ([Actualizaciones y cambios de versión](configuration.md#updates-and-upgrades)).
+
+Para configurarlo sin preguntas, o con cualquier ajuste de `server.properties`, pásale opciones. `-AcceptEula` y `--accept-eula` significan que aceptas el [EULA de Minecraft](https://aka.ms/MinecraftEULA). `--help` en Linux, o el principio [del script de Windows](https://calcitemc.com/install.ps1), las enumera:
+
+```powershell
+& ([scriptblock]::Create((irm https://calcitemc.com/install.ps1))) -Yes -AcceptEula -Dir D:\server -Set max-players=8,gamemode=creative
+```
+
+```sh
+curl -fsSL https://calcitemc.com/install.sh | sh -s -- --yes --accept-eula --dir ~/server --set max-players=8 --set gamemode=creative
+```
+
+Para desinstalarlo, ejecuta `~/calcite/manage uninstall` en Linux, o `sudo /usr/local/bin/calcite uninstall` si lo instalaste como root. En Windows, detén el servidor y abre `uninstall.cmd` en su carpeta, o ejecuta esto, con `-Dir` y la carpeta si elegiste otra:
+
+```powershell
+& ([scriptblock]::Create((irm https://calcitemc.com/install.ps1))) -Uninstall
+```
+
+Después ambos preguntan si quieres borrar también el mundo, los ajustes y los plugins, y los conservan salvo que escribas `delete`.
+
 ## Descargar una compilación nightly {#download-a-nightly}
 
 Cada noche se compila el commit más reciente de `main` cuyas pruebas pasaron, para Windows, Linux y macOS (x86-64 y ARM64), como prelanzamiento con fecha (`nightly-YYYY-MM-DD`, conservado 30 días) y registro de cambios automático. [calcitemc.com/download](https://calcitemc.com/download) tiene las compilaciones recientes, y [GitHub Releases](https://github.com/ellipog/calcite/releases) guarda el commit, los cambios y las sumas de verificación de cada lanzamiento. Las direcciones estables de la nightly más reciente no cambian de una noche a otra:
@@ -24,7 +63,7 @@ Las compilaciones x86-64 de arriba necesitan un procesador con AVX2 (x86-64-v3: 
 
 En Linux, `grep -c avx2 /proc/cpuinfo` imprime `0` en un procesador sin AVX2. `update` y `upgrade` en un servidor Legacy solo instalan compilaciones Legacy.
 
-Una compilación nightly solo ha pasado las pruebas de Calcite y nada más, así que haz una copia de seguridad de cualquier mundo antes de abrirlo con una. Cada archivo comprimido se descomprime en una carpeta `calcite`, con el servidor, su `LICENSE`, `NOTICE` y un breve archivo léeme. Inicia el servidor en esa carpeta o cópialo a la carpeta donde quieras los archivos del servidor, y continúa en [Iniciarlo](#start-it).
+Una compilación nightly solo ha pasado las pruebas de Calcite y nada más, así que haz una copia de seguridad de cualquier mundo antes de abrirlo con una. Cada archivo comprimido se descomprime en una carpeta `calcite`, con el servidor, la biblioteca Wasmtime en la que se ejecutan los plugins WASM (`libwasmtime.so`, `wasmtime.dll` o `libwasmtime.dylib`), `LICENSE`, `NOTICE`, `THIRD_PARTY.txt` y un breve archivo léeme, y en Windows `start.cmd`. Mantén la biblioteca Wasmtime junto al servidor. Las compilaciones de 26.3 no ejecutan plugins WASM y vienen sin ella. Inicia el servidor en esa carpeta o cópialo a la carpeta donde quieras los archivos del servidor, y continúa en [Iniciarlo](#start-it).
 
 La página de descarga también puede [configurar el servidor primero](/es/download#setup). Elige un ajuste preestablecido, como supervivencia con amigos o un mundo plano creativo, cambia lo que quieras, indica los jugadores que pueden entrar, y el archivo descargado vendrá con `server.properties`, `whitelist.json`, `ops.json`, `calcite.properties` y un `server-icon.png`, descomprimiéndose en una carpeta con el nombre del servidor. Todo se arma en tu navegador.
 
@@ -79,6 +118,8 @@ calx build --release src/calcite.calx -o server/calcite
 
 En Windows, nómbralo `server/calcite.exe`. La compilación release es la que debes ejecutar: una compilación de depuración es muchas veces más lenta.
 
+Para ver qué hace la compilación, añade `--verbose`, que muestra los comandos de clang y del enlazador, o `--timings`, que muestra cuánto tardó cada paso.
+
 ## Iniciarlo {#start-it}
 
 Calcite lee y escribe sus archivos en la carpeta desde la que se inicia, igual que vanilla:
@@ -90,7 +131,9 @@ cd server
 
 En Windows, ejecuta `.\start.cmd` del archivo en vez de `calcite.exe`. Mantén ambos archivos juntos para que el script pueda restaurar el ejecutable tras una actualización interrumpida. Si tu servicio o panel requiere un ejecutable, inicia el script con `cmd.exe /c`. Para una instalación existente, copia el script de un archivo de Windows más reciente: el actualizador del servidor no lo instala.
 
-La primera vez escribe `server.properties` con cada ajuste que tiene vanilla, en su valor predeterminado, y `eula.txt`, y se detiene, igual que vanilla. Para aceptar el [EULA de Minecraft](https://aka.ms/MinecraftEULA), establece `eula=true` en `eula.txt` e inícialo de nuevo. Entonces:
+En un servidor nuevo, `start.cmd` hace primero las preguntas del instalador, la del EULA incluida, y después lo inicia. Con argumentos, o sin teclado, como en un servicio o un panel, no pregunta nada. Si lo abres con doble clic, la ventana sigue abierta un minuto después de que el servidor se detenga, para que puedas leer el motivo.
+
+Si se inicia de otra forma, la primera vez escribe `server.properties` con cada ajuste que tiene vanilla, con el valor predeterminado de vanilla salvo `white-list`, que está desactivado, y `eula.txt`, y se detiene, igual que vanilla. Para aceptar el [EULA de Minecraft](https://aka.ms/MinecraftEULA), establece `eula=true` en `eula.txt` e inícialo de nuevo. Entonces:
 
 - escribe `calcite.properties` con los ajustes propios de Calcite ([Configuración](configuration.md));
 - lee los datos de vanilla del jar del cliente de Minecraft: desde el juego instalado si el lanzador de Mojang, Prism Launcher o la app de Modrinth lo instalaron, o si no descargando de Mojang únicamente los 5.6 MB del jar que los contienen, verificados contra su hash fijado y guardados en `cache/`;
@@ -100,15 +143,15 @@ La primera vez escribe `server.properties` con cada ajuste que tiene vanilla, en
 Cuando está listo, una terminal muestra su tarjeta, aquí en un inicio posterior:
 
 ```text
-   calcite   Minecraft 26.4.1 · ready in 4.8 ms
+   calcite   Minecraft 26.4.1 · listo en 4.8 ms
 
-  ›  Address    localhost:25565
-  ›  Accounts   checked with Mojang
-  ›  World      Default, 10 chunks in view, 10 simulated
-  ›  Players    up to 20
+  ›  Dirección  localhost:25565
+  ›  Cuentas    verificadas con Mojang
+  ›  Mundo      Default, 10 chunks de visión, 10 simulados
+  ›  Jugadores  hasta 20
 ```
 
-Un archivo o una tubería, que es como los paneles de alojamiento ejecutan un servidor, reciben en su lugar las líneas exactas de vanilla ([La consola](console.md)). El primer inicio crea la caché de arranque, `cache/boot.bin`, lo que toma unos 50 ms más, o medio segundo con la descarga. Los inicios posteriores la leen y quedan escuchando pocos milisegundos después de arrancar.
+Un archivo o una tubería, que es como los paneles de alojamiento ejecutan un servidor, reciben en su lugar las líneas exactas de vanilla ([La consola](console.md)). El primer inicio crea la caché de arranque, `cache/boot.bin`, lo que toma cerca de una décima de segundo más, o medio segundo con la descarga. Los inicios posteriores la leen y quedan escuchando en menos de una décima de segundo.
 
 ## Permitir la entrada de jugadores {#let-players-in}
 
@@ -123,6 +166,8 @@ La whitelist está desactivada por defecto (`white-list=false`), así que cualqu
   ```
 
 Los comandos de consola guardan las listas al instante; si editas `whitelist.json` a mano, ejecuta `whitelist reload` o reinicia el servidor. Los operadores se añaden a `ops.json` de la misma manera, con un campo `level`; `pregen` requiere nivel 4 o la consola.
+
+[Jugar con amigos](friends.md) trata los demás equipos de casa y los amigos por internet.
 
 ## Conectarse {#join}
 

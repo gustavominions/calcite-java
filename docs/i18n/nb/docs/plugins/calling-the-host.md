@@ -1,0 +1,134 @@
+---
+title: Kall til host-API-et
+description: Kall alle plugins bruker til logging, inn- og utdata, spilltid, tilfeldige tall, ID-er med navnerom og tekst.
+---
+
+# Kall til host-API-et
+
+Hver kontekst har bare kallene som er tillatt i virkeområdet. Tabellene viser hvilke virkeområder som er unntatt, og når et kall kan mislykkes selv der det er tillatt. Du bruker kallene som metoder på konteksten, med samme navn som funksjonene, for eksempel `ctx.server_tick()` og `ctx.id_resolve(...)`.
+
+## Eksempel {#example}
+
+Én gang i minuttet logger den globale instansen spilltiden og antall påloggede spillere. Deretter trekker den en tilfeldig spiller med pluginens egen strøm av tilfeldige tall.
+
+```calx
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_INFO, Player, REGISTRY_ITEM}
+import calcite.attrs.{every, plugin}
+
+@plugin(id: "census", name: "Census", version: "0.1.0")
+pub struct Census {
+    count: Count
+}
+
+@every(ticks: 1200)
+pub fn count(ctx: GlobalCtx) ! AbiError {
+    let players = try ctx.server_players()
+    let tick = try ctx.server_tick()
+    try ctx.log(LOG_LEVEL_INFO, "{players.len()} online at tick {tick}")
+    if players.is_empty() {
+        return
+    }
+    let pick = try ctx.random_u64()
+    let lucky = players[usize.wrap(pick % u64(players.len()))].player
+    let name = try ctx.player_name(Player { raw: lucky })
+    let prize = try ctx.id_resolve(REGISTRY_ITEM, String("minecraft:cake"))
+    let item = try ctx.id_name(prize)
+    try ctx.log(LOG_LEVEL_INFO, "{name} wins {item}")
+}
+```
+
+`random_u64` leser en strøm som hosten gir et deterministisk seed. Dermed velger `--replay` den samme spilleren. Bruk denne strømmen i stedet for systemets tilfeldige tall til alt som endrer spillet.
+
+## Kjerne {#core}
+
+| Kall | Resultat | Mulige feil |
+| --- | --- | --- |
+| `abi_version` | Hostens ABI-versjon, `major << 16 \| minor`. | |
+| `has_feature` | Om hosten støtter en funksjon, for eksempel `FEATURE_ASYNC_IO`. | |
+| `has_capability` | Om pluginen har fått en rettighet, for eksempel `CAP_FILES`. | |
+| `plugin_limits` | Hvor mye minne pluginen kan ha, og hvor mye av stacken et kall kan bruke, begge i byte. Stacken er 0 for en native plugin. | |
+| `last_error` | En forklaring på hvorfor det siste mislykkede kallet i denne håndtereren gikk galt, eller en tom streng. | |
+| `log` | Skriver en linje i serverloggen med pluginens ID og loggnivået `LOG_LEVEL_*`. | `budget_exceeded` ved mer enn 128 linjer eller 64 KiB i én håndterer. |
+| `plugin_id` | Pluginens ID fra `plugin.toml`. | |
+| `invocation_input` | Bytene hosten sendte til dette kallet. Attributtene leser dem for deg. | |
+| `invocation_output` | Setter resultatet av kallet, for eksempel svaret fra en leverandør. Attributtene gjør det for deg. | |
+| `scratch_read` | En del av pluginens eneste arbeidsbuffer, måltabellen som SDK-et publiserer ved innlasting. Den er skrivebeskyttet og beholdes til pluginen lastes ut. SDK-et leser den. | `bad_handle` for alle andre buffere. |
+| `scratch_free` | Frigjør en arbeidsbuffer før håndtereren avsluttes. | |
+| `take_result` | Et resultat som var lengre enn bufferen kallet fikk. SDK-et gjør dette kallet og utvider bufferen. | `not_found` når ingen resultater er lagret. |
+
+## Tid og tilfeldige tall {#time-and-randomness}
+
+| Kall | Resultat | Mulige feil |
+| --- | --- | --- |
+| `server_tick` | Antall tick siden verdenen ble opprettet, altså spilltiden i vanilla. | `unsupported` på arbeidstråder for verdensgenerering. |
+| `server_now_millis` | Millisekunder siden Unix-epoken. Tiden leses og registreres én gang ved starten av hver tick, så alle kall i samme tick får samme tid. Ikke tilgjengelig under verdensgenerering. | |
+| `server_players` | Én `PlayerInfo` for hver spiller som var pålogget ved starten av ticken, i fast rekkefølge. Ikke tilgjengelig under verdensgenerering. | `wrong_phase` når hosten mangler spilleroversikt, for eksempel ved innlasting. |
+| `server_broadcast` | Sender en systemmelding til konsollen og alle påloggede spillere, eller bare til spillere med en bestemt tillatelse. Bare i regionale og globale virkeområder. | `bad_argument` hvis bytene ikke utgjør en tekstkomponent, eller tillatelsen ikke er en gyldig node. |
+| `server_protocol` | Protokollversjonen serveren bruker. | |
+| `server_game_version` | Minecraft-versjonen, for eksempel `26.4.1`. | |
+| `random_u64` | 64 bit fra pluginens egen strøm i denne regionen, i den globale instansen eller på dette trinnet av chunkgenereringen. Ikke tilgjengelig i nettverkskonteksten. | |
+| `random_bytes` | `len` byte fra samme strøm. Ikke tilgjengelig i nettverkskonteksten. | `bad_argument` ved mer enn 65 536 byte. |
+
+## ID-er og tekst {#ids-and-text}
+
+Registrene har navn fra `REGISTRY_*`-konstantene. Et handle fra `id_resolve` er gyldig så lenge serveren kjører. Slå opp navn ved innlasting og behold handlene.
+
+| Kall | Resultat | Mulige feil |
+| --- | --- | --- |
+| `id_resolve` | Et handle for en ID med navnerom, for eksempel `minecraft:stone`, i et register. | `not_found` |
+| `id_name` | ID-en med navnerom som handlet viser til. | `bad_handle` |
+| `id_in_tag` | Om en oppføring er med i en tagg slik gjeldende datapacks definerer den. | `unsupported`, unntatt for en blokk i et kall til [leverandøren `"feature"`](worldgen.md#feature-types). |
+| `block_state_resolve` | Kjøretids-ID-en til en blokktilstand skrevet som i kommandoer, for eksempel `minecraft:oak_stairs[facing=east]`. Utelatte egenskaper får standardverdien. | `not_found` for en blokk som ikke finnes. `bad_argument` for uleselig tekst. `wrong_phase` ved innlasting av en egendefinert blokk som ennå ikke har fått tilstander. |
+| `block_state_name` | En blokktilstand med alle egenskapene skrevet ut, for eksempel `minecraft:chest[facing=north,type=single,waterlogged=false]`. | `bad_argument` for en ID etter siste tilstand. |
+| `text_parse` | En tekstkomponent i NBT-format fra formatering som `<green>Hi <bold>{name}`. `kit.Text.parse` pakker inn kallet. | `unsupported` på arbeidstråder for verdensgenerering. |
+| `text_plain` | Ren tekst fra en komponent, med oversettelser på engelsk slik serveren logger dem. En nøkkel vanilla ikke har, gir reserveteksten fra komponenten eller selve nøkkelen. Mens plugins lastes inn ved oppstart, er tekstene til vanilla ikke lest ennå, så da gir en oversettelse alltid reserveteksten eller nøkkelen. | `bad_argument` hvis bytene ikke utgjør en tekstkomponent. `unsupported` på arbeidstråder for verdensgenerering. |
+
+## Hele verdenen {#the-whole-world}
+
+Kallene til en plugin kjører i én region, eller i den globale konteksten uten region, og når resten av serveren med [meldinger](tasks-and-messages.md#messages). Kode skrevet for en server med én tråd, for eksempel en konvertert Bukkit-plugin, må kunne nå alle spillere, blokker og entiteter fra alle kall. Da ber den om `whole_world` i `plugin.toml`:
+
+```toml
+api_version = "1.20"
+capabilities = ["commands", "events", "world_write", "whole_world"]
+```
+
+Hendelser, kommandoer, oppgaver, meldinger, asynkrone resultater, dialoger, tilbakekall og RPC-metoder kjører da i serverkonteksten og tar en `ServerCtx`, som har kallene til både `RegionCtx` og `GlobalCtx`. Der referansen sier «i denne regionen», gjelder alle regioner og verdener. Innlasting, avlasting, leverandører og tjenester beholder sine vanlige kontekster. Kallene kjører på serverens tråd mens ingen region ticker, og regionene ticker fortsatt parallelt mellom dem.
+
+```calx
+import calcite.{AbiError, Location, Player, ServerCtx}
+import calcite.attrs.{command, plugin}
+import calcite.kit.{Source, Text}
+
+@plugin(id: "visit", name: "Visit", version: "0.1.0", api: "1.20")
+pub struct VisitPlugin {
+    visit: Visit
+}
+
+@command("visit")
+pub fn visit(ctx: ServerCtx, src: Source, target: Player) -> Text ! Text {
+    let me = src.player() else fail Text.plain("Only players can visit.")
+    let entity = try ctx.player_entity(target)
+    let there = try ctx.entity_snapshot(entity)
+    let world = try ctx.entity_world(entity)
+    try ctx.player_teleport(me, Location { world: world.raw, x: there.x, y: there.y, z: there.z, yaw: there.yaw, pitch: there.pitch })
+    return Text.plain("Visiting {try ctx.player_name(target)} in {try ctx.world_name(world)}.")
+}
+```
+
+Et kall ser sine egne endringer med en gang: spillere og entiteter der det flyttet dem, blokker det satte, entiteter det opprettet eller fjernet, og gjenstandene, spillmodusene, evnene, maten og erfaringen det satte. Skade, helbredelse, effekter, blokkentitetsdata og høydekart vises i senere kall. Hosten utfører endringene når kallet har returnert, hvis det lyktes, og flytter spillere på slutten av ticken etter å ha lastet inn chunkene de kommer til.
+
+| Kall | Resultat | Mulige feil |
+| --- | --- | --- |
+| `server_worlds` | En `WorldInfo` for hver innlastede verden: handlet, laveste Y og høyden. Finnes også i region- og global-konteksten. | `wrong_phase` under innlasting. |
+| `chunk_loaded` | Om en chunk er lastet inn, i en hvilken som helst verden. Finnes også i region- og global-konteksten. [`terrain_request`](worlds-and-blocks.md) ber om en som ikke er det. Den kommer noen ticker senere. | `stale_handle` for en verden som ikke er lastet inn. |
+| `entity_world` | Verdenen en entitet er i. Finnes også i regionkonteksten. | `stale_handle` |
+| `entity_by_uuid` | En innlastet entitet, eller entiteten til en pålogget spiller, slått opp etter UUID. Bare i serverkonteksten. | `not_found` |
+| `player_has_played` | Om en spiller har vært på serveren før. Bare i serverkonteksten. | |
+| `chunk_load` | Laster inn en chunk før kallet returnerer, og lager den hvis den ikke finnes. Serveren venter på den, uten at det teller mot pluginens budsjetter. 0 når den ikke kan vente, for eksempel midt i ticken til en entitet, eller når ticken har ventet 15 sekunder på [filene](data-and-config.md) og chunkene til pluginene. Chunken kan være der i en senere tick. Krever `world_write`. Bare i serverkonteksten. | `stale_handle` for en verden som ikke er lastet inn. `bad_argument` utenfor verdens kant. `unsupported` i en native plugin, for en chunk som ikke er lastet inn. |
+| `world_uuid` | UUID-en til en verden, den samme etter en omstart. Den kommer fra Bukkits `uid.dat` i verdensmappen når filen finnes. Finnes også i region- og global-konteksten. | `wrong_phase` under innlasting. `stale_handle` |
+| `player_op_level` | Nivået til en operatør etter UUID, pålogget eller ikke, og 0 for alle andre. Finnes også i region- og global-konteksten. | `wrong_phase` under innlasting. |
+| `player_sound`, `world_sound` | Spiller en lyd med samme navn som i `/playsound`, under en `SOUND_CATEGORY_*`-glidebryter. Finnes også i regionkonteksten. | `bad_argument` for et navn som ikke er en ID, eller en ukjent glidebryter. |
+| `permission_check_default` | `permission_check`, med kallerens standard for en node ingen plugin har registrert. Finnes også i region- og global-konteksten. | `stale_handle` |
+| `server_online_mode`, `server_max_players`, `server_level_name` | `online-mode`, `max-players` og `level-name`. Finnes også i region- og global-konteksten. | `wrong_phase` under innlasting. |
+
+Du finner signaturer, virkeområder og dataoppsett i referansen for [kjernen](../../../../../docs/plugins/api/core.md), [serveren, tid og tilfeldige tall](../../../../../docs/plugins/api/server.md), [ID-er med navnerom](../../../../../docs/plugins/api/id.md) og [tekst](../../../../../docs/plugins/api/text.md).

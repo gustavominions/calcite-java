@@ -18,7 +18,7 @@ Pregen minecraft:overworld done: 62500 chunks in 31 s, 1956 a second
 
 ## Escolhendo o que gerar {#choosing-what-to-generate}
 
-Cada jogador, e também o console, tem uma seleção própria. Ela começa no padrão do Chunky: um quadrado de 500 blocos ao redor de 0, 0, região por região. Estes comandos a alteram, e o próximo `pregen start` a usa:
+Cada jogador, e também o console, tem uma seleção própria. Ela começa no padrão do Chunky: um quadrado de 500 blocos ao redor de 0, 0, região por região. A de um jogador é esquecida quando ele sai. Estes comandos a alteram, e o próximo `pregen start` a usa:
 
 | Comando | O que faz |
 | --- | --- |
@@ -28,7 +28,7 @@ Cada jogador, e também o console, tem uma seleção própria. Ela começa no pa
 | `pregen radius <radius> [<radius_z>]` | O raio, em blocos. Retângulos e elipses podem ter um raio diferente ao longo de `z`. |
 | `pregen shape <shape>` | `square`, `rectangle`, `circle`, `ellipse`, `diamond`, `triangle`, `pentagon`, `hexagon` ou `star`. A primeira ponta de um triângulo, pentágono, hexágono ou estrela fica no norte. |
 | `pregen pattern <pattern>` | A ordem em que os chunks são gerados: `region`, os 32 × 32 chunks de um arquivo de região por vez, que escreve cada arquivo de uma só vez e é o mais rápido; `concentric`, anéis quadrados a partir do centro; `spiral`, uma espiral para fora a partir dele; ou `loop`, linha por linha. |
-| `pregen worldborder` | Um quadrado do tamanho da borda do mundo, de 29,999,984 blocos ao redor de 0, 0. |
+| `pregen worldborder` | Um quadrado do tamanho da maior borda do mundo possível, de 29,999,984 blocos ao redor de 0, 0, seja qual for a borda definida no mundo. |
 | `pregen selection` | Diz qual é a seleção atual e quantos chunks ela tem. |
 
 Um chunk faz parte da área quando o meio dele está dentro da forma.
@@ -43,13 +43,13 @@ Um chunk faz parte da área quando o meio dele está dentro da forma.
 | `pregen cancel` | Cancela todas as tarefas. |
 | `pregen progress` | Mostra como está cada tarefa. |
 | `pregen quiet <seconds>` | De quanto em quanto tempo o console recebe o andamento das tarefas: a cada 5 segundos, até você definir outro valor. |
-| `pregen silent` | Desliga essas linhas de progresso, ou liga de novo. Início, término, pausa e cancelamento continuam sendo informados. |
+| `pregen silent` | Desliga essas linhas de progresso, ou liga de novo, e também as do chat do jogador que iniciou uma tarefa. Início, término, pausa e cancelamento continuam sendo informados. |
 
 O jogador que iniciou uma tarefa recebe um aviso no chat a cada décimo concluído e quando ela termina. Os operadores são avisados quando uma tarefa começa, pausa, continua ou é cancelada, como o vanilla avisa sobre outros comandos.
 
 ## Como funciona {#how-it-works}
 
-Uma tarefa segura até 1024 chunks ao mesmo tempo. Ela carrega cada um com um ticket próprio e o solta quando o chunk está totalmente gerado e iluminado. Depois o chunk é salvo e descarregado, então a memória fica estável, por maior que seja a área. Um chunk que já está salvo como totalmente gerado é lido, não gerado de novo.
+Uma tarefa segura até 1024 chunks ao mesmo tempo ou, sem ninguém online, 64 para cada thread do gerador, de 192 a 1536. Ela carrega cada um com um ticket próprio e o solta quando o chunk está totalmente gerado e iluminado. Depois o chunk é salvo e descarregado, então a memória fica estável, por maior que seja a área. Um chunk que já está salvo como totalmente gerado é lido, não gerado de novo.
 
 As tarefas sobrevivem a reinícios e crashes. O progresso de cada uma é salvo em `data/calcite/pregen.dat`, no mundo: quando ela começa, pausa, continua, é cancelada ou termina, a cada 30 segundos enquanto roda e a cada save do mundo. Quando o servidor inicia, cada tarefa continua de onde estava, pausada se estava pausada. Os chunks em que ela trabalhava quando parou são gerados de novo ou lidos.
 
@@ -58,3 +58,25 @@ Os jogadores têm prioridade. Enquanto os chunks de um jogador estão carregando
 Um chunk pré-gerado é o mesmo chunk que um jogador andando até lá teria gerado.
 
 Na nossa máquina de testes, com 32 threads, o Overworld de um mundo novo é pré-gerado a cerca de 2,000 chunks por segundo: um raio de 2000 blocos, 62,500 chunks, leva 31 segundos, com o servidor usando no máximo 764 MB. A pré-geração vai tão rápido quanto o Calcite gera chunks, então com mais núcleos fica mais rápida. `chunk-workers` em calcite.properties define quantas threads geram chunks.
+
+## Com uma placa de vídeo {#with-a-graphics-card}
+
+Uma placa de vídeo pode calcular a maior parte do terreno de cada chunk novo: a pedra, as cavernas e a água e a lava dentro delas. O processador continua cuidando dos biomas, da superfície, dos minérios, das estruturas, das plantas e da luz. Com o servidor em quatro núcleos de um Core i9-13900K, uma RTX 4090 tirou do processador de 5 a 10% do trabalho de pré-gerar o Overworld. Ela tira mais onde o terreno é uma parte maior do trabalho. O vídeo integrado simples de um processador pode ser lento demais para ajudar.
+
+O recurso fica desligado até que `gpu-worldgen`, em calcite.properties, diga o contrário:
+
+| `gpu-worldgen` | Quando a placa é usada |
+| --- | --- |
+| `off` | Nunca. É o padrão. |
+| `pregen` | Enquanto o `/pregen` está em execução. Ela é liberada um minuto depois, e os chunks voltam a ser gerados no processador. |
+| `always` | Em todos os chunks novos, inclusive durante o jogo. |
+
+Para gerar um mundo antes de abrir o servidor, defina `gpu-worldgen=pregen`, inicie o servidor e execute `pregen start` no console antes que alguém entre. Depois não é preciso mudar nada: quando a tarefa termina, o servidor deixa de usar a placa.
+
+Os chunks são os mesmos com ou sem a placa. Antes de usar uma placa, o Calcite faz com que ela calcule alguns milhares de operações e, se algum resultado for diferente do obtido no processador, não a usa. Depois disso, a placa calcula cada chunk duas vezes, e o processador também calcula os primeiros 16 e, em seguida, um a cada 16. Se dois resultados do mesmo chunk forem diferentes, a placa só volta a ser usada depois que o servidor for reiniciado, e isso aparece no log. Assim, uma placa que erra de vez em quando é descoberta antes que um chunk errado chegue ao mundo. Uma que erra do mesmo jeito nas duas vezes só é descoberta quando o processador também calcula aquele chunk, então pode haver alguns chunks errados antes disso. Nesse caso, o log informa quais arquivos de região têm chunks feitos pela placa, para que você possa gerá-los de novo. Não use uma placa instável ou com overclock exagerado.
+
+A placa precisa de um driver com OpenCL, que no Windows vem com o driver de vídeo comum e no Linux pode ser um pacote separado, e de precisão dupla, que as da Apple não têm. O recurso já foi testado com uma placa NVIDIA e uma AMD. Quando há mais de uma, `gpu-worldgen-device` escolhe a placa por parte do nome, como `nvidia`. Na primeira vez, o driver leva alguns segundos para compilar o que executa, e até lá os chunks são gerados pelo processador.
+
+Nada espera pela placa. Um chunk que ela não termina a tempo é gerado no processador. Se não houver placa ou driver, o servidor diz por quê e gera tudo no processador. O driver roda em um processo próprio, então, se ele travar ou falhar, o servidor continua funcionando: tenta usar a placa de novo após alguns segundos e desiste dela depois de três falhas seguidas.
+
+Alguns chunks são sempre gerados no processador: os que ficam ao lado de chunks de uma versão mais antiga, que são mesclados com eles, e os de uma dimensão cujo pacote de dados usa algo que a placa não consegue calcular com exatidão. Com alguns pacotes de dados, a placa faz só uma parte do terreno de uma dimensão e economiza menos. Quando uma dimensão fica de fora ou é feita só em parte, o log informa isso e o motivo.

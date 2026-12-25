@@ -1,14 +1,15 @@
-/// Plugins' data packs (CAL-1564): a plugin's `plugins/<id>/data/` or, failing that, a trusted
-/// native bundle's cached `data/` is a data pack, `plugin/<id>`, which loads after the
+/// Plugins' data packs (CAL-1564): a plugin's `plugins/<id>/data/` or, failing that, a native
+/// bundle's cached `data/` (requiring `trusted-plugins` when `require-trusted-plugins=true`), with
+/// the `pack.mcmeta` beside either, is a data pack, `plugin/<id>`, which loads after the
 /// world's packs through `pack.repository` and is in the boot cache's fingerprint
 /// (`server.boot`), so recipes, loot tables, advancements, tags, functions and worldgen a plugin
 /// ships work as a world's packs do, and a warm boot stays fast until a plugin's data changes.
 module plugin.datapacks
 
 import pack.repository.{PluginPack}
-import plugin.bundle.{Artifact, ExtractError, Kind as ArtifactKind, extract_tree}
+import plugin.bundle.{Artifact, ExtractError, Kind as ArtifactKind, PACK_META, extract_entry, extract_tree}
 import plugin.loader.{PluginHost, Problem, Settings}
-import plugin.manifest.{id_problem}
+import plugin.manifest.{Manifest, id_problem}
 import plugin.notices.{why}
 import std.fs.{Kind, kind}
 import std.path.{join}
@@ -86,10 +87,10 @@ pub fn find_packs(host: PluginHost) -> Found {
     var out = Found { packs: [], problems: [] }
     for id in host.load_order {
         let i = host.find(id) else continue
-        if not host.plugins[i].enabled or local_pack(mut out, host.settings.dir, id) {
-            continue
-        }
-        if host.plugins[i].trusted and host.plugins[i].runtime == "native" {
+        if not host.plugins[i].enabled { continue }
+        // A plugin that writes the folder itself could make a data pack there for the next start.
+        if not host.plugins[i].manifest.writes_own_folder() and local_pack(mut out, host.settings.dir, id) { continue }
+        if (host.plugins[i].trusted or not host.settings.require_trusted) and host.plugins[i].runtime == "native" {
             bundle_pack(mut out, id, host.plugins[i].artifact, host.settings)
         }
     }
@@ -101,11 +102,23 @@ pub fn find_packs(host: PluginHost) -> Found {
 pub fn prewarm_packs(settings: Settings, candidates: List<(String, Artifact, bool)>) -> Found {
     var out = Found { packs: [], problems: [] }
     for (id, artifact, trusted_native) in candidates {
-        if not local_pack(mut out, settings.dir, id) and trusted_native {
+        var writes = false
+        if let text = artifact.manifest {
+            if let ok(m) = Manifest.parse(text) { writes = m.writes_own_folder() }
+        }
+        if (writes or not local_pack(mut out, settings.dir, id)) and trusted_native {
             bundle_pack(mut out, id, artifact, settings)
         }
     }
     return out
+}
+
+// Puts a bundle's `data/` at `data`, and its `PACK_META`, if it has one, beside it in `root`.
+fn extract_pack(a: Artifact, root: String, data: String) ! ExtractError {
+    try extract_tree(a, "data/", data)
+    if a.pack_meta {
+        try extract_entry(a, String(PACK_META), join(root, PACK_META))
+    }
 }
 
 fn bundle_pack(out: mut Found, id: String, a: Artifact, settings: Settings) {
@@ -115,7 +128,7 @@ fn bundle_pack(out: mut Found, id: String, a: Artifact, settings: Settings) {
     // PruneCache keeps the loaded library's hash directory.
     let root = join(join(join(settings.cache, "bundles"), a.hash), "pack")
     let data = join(root, "data")
-    if let err(e) = extract_tree(a, "data/", data) {
+    if let err(e) = extract_pack(a, root, data) {
         let problem = match e {
             ExtractError.Changed => Problem.BundleChanged(a.path.copy()),
             ExtractError.Failed(detail) => Problem.LoadFailed(detail),

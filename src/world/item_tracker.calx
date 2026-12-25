@@ -30,6 +30,7 @@ module world.item_tracker
 import nbt.tag.{Tag}
 import protocol.wire.{Writer}
 import world.body.{Body}
+import world.tnt.{PrimedTnt}
 
 /// How many ticks an item's or orb's tracker waits between runs, `updateInterval`, and how far it's
 /// seen, `clientTrackingRange`, in chunks, the same for both; and an armor stand's.
@@ -175,8 +176,11 @@ pub struct Tracker {
     never: bool = false
     // Whether it sends its motion as that changes, `trackDelta`, as all but a player's do.
     pub deltas: bool = true
+    pub is_player: bool = false
     pub see_snap_x: f64 = 0.0
     pub see_snap_z: f64 = 0.0
+    pub see_anchor_x: f64 = 0.0
+    pub see_anchor_z: f64 = 0.0
     pub see_snap_ck: i64 = 0
     pub see_snap_riders: i32 = 0
     pub see_snap_valid: bool = false
@@ -201,6 +205,8 @@ pub struct Tracker {
     sent_y_rot: i8
     sent_x_rot: i8
     sent_head: i8 = 0
+    /// The head's yaw of a plugin's entity that has one (CAL-2676).
+    pub head: f32? = none
     // A living entity's path since its tracker last ran, and the ticks since its last step,
     // `trackedSteps` and `ticksSinceLastStep`.
     steps: List<PathStep> = List<PathStep>()
@@ -213,8 +219,12 @@ pub struct Tracker {
     /// none where all are.
     pub data: Tag
     pub values: List<u8>? = none
+    pub values_replay_check: bool = true
+    pub dirty_values_replay_check: bool = true
     pub values_stale: bool = false
     pub stale_tnt_fuse: i32 = 80
+    /// Whether it's primed TNT its clients were told to leave floating where it is, `stand_still`.
+    pub still: bool = false
     /// An item's or orb's shared flags as they were last sent, `trackedDataValues`' (D435).
     pub flags: i8 = 0i8
     /// The `NoGravity` it last sent, false, the default, until it's sent another: one loaded
@@ -235,12 +245,16 @@ pub struct Tracker {
     pub seen_set: OpenHashSet<i32> = OpenHashSet<i32>()
     /// Connection slot indices mirroring `seen_by` for zero-HashMap broadcast dispatch.
     pub seen_slots: List<usize> = List<usize>()
-    /// Bitset of connection slot indices mirroring `seen_slots` for O(1) visibility checks.
-    pub seen_bits: List<u64> = List<u64>()
+    /// Inline bitset for connection slots 0..127 (zero heap chase in `sees_slot`).
+    pub seen_bits0: u64 = 0u64
+    pub seen_bits1: u64 = 0u64
+    /// Overflow bitset for connection slots >= 128.
+    seen_bits: List<u64> = List<u64>()
+    /// Cached dense indices into `Entities.hot` and `TrackSeeState.ents`.
+    pub see_hot_idx: usize = 0
+    pub see_ent_idx: usize = 0
     /// Connection slot if this tracker belongs to a player (`-1` for non-player entities).
     pub player_slot: i32 = -1
-    /// Monotonic insertion order matching `LevelEntities.tracked`.
-    pub order: u64 = 0
     // What rode it at its last run, `lastPassengers`, and whether it rode anything then,
     // `wasRiding`, which has its next move sent whole (D708).
     passengers: List<i32> = List<i32>()
@@ -271,11 +285,17 @@ impl Tracker {
     }
 
     pub fn sees_slot(self, slot: usize) -> bool {
-        let word = slot >> 6
+        if slot < 64usize {
+            return (self.seen_bits0 & (1u64 << slot)) != 0u64
+        }
+        if slot < 128usize {
+            return (self.seen_bits1 & (1u64 << (slot - 64usize))) != 0u64
+        }
+        let word = (slot >> 6) - 2usize
         if word >= self.seen_bits.len() {
             return false
         }
-        return (self.seen_bits[word] & (1u64 << (slot & 63))) != 0
+        return (self.seen_bits[word] & (1u64 << (slot & 63))) != 0u64
     }
 
     pub fn add_viewer(mut self, pid: i32, slot: usize) {
@@ -283,11 +303,17 @@ impl Tracker {
         self.seen_by.push(pid)
         self.seen_set.insert(pid)
         self.seen_slots.push(slot)
-        let word = slot >> 6
-        while self.seen_bits.len() <= word {
-            self.seen_bits.push(0u64)
+        if slot < 64usize {
+            self.seen_bits0 |= 1u64 << slot
+        } else if slot < 128usize {
+            self.seen_bits1 |= 1u64 << (slot - 64usize)
+        } else {
+            let word = (slot >> 6) - 2usize
+            while self.seen_bits.len() <= word {
+                self.seen_bits.push(0u64)
+            }
+            self.seen_bits[word] |= 1u64 << (slot & 63)
         }
-        self.seen_bits[word] |= 1u64 << (slot & 63)
     }
 
     // Disconnects keep the remaining viewers in order; leaving sight swaps in the last.
@@ -299,12 +325,20 @@ impl Tracker {
             if self.seen_by[i] == pid {
                 if synced {
                     let slot = self.seen_slots[i]
-                    let word = slot >> 6
-                    if word < self.seen_bits.len() {
-                        self.seen_bits[word] &= ~(1u64 << (slot & 63))
+                    if slot < 64usize {
+                        self.seen_bits0 &= ~(1u64 << slot)
+                    } else if slot < 128usize {
+                        self.seen_bits1 &= ~(1u64 << (slot - 64usize))
+                    } else {
+                        let word = (slot >> 6) - 2usize
+                        if word < self.seen_bits.len() {
+                            self.seen_bits[word] &= ~(1u64 << (slot & 63))
+                        }
                     }
                 } else {
                     self.seen_slots.clear()
+                    self.seen_bits0 = 0u64
+                    self.seen_bits1 = 0u64
                     self.seen_bits.clear()
                 }
                 var at = i
@@ -330,13 +364,21 @@ impl Tracker {
         self.see_vis_gen += 1
         self.seen_by = seen_by
         self.seen_set = seen_set
+        self.seen_bits0 = 0u64
+        self.seen_bits1 = 0u64
         self.seen_bits.clear()
         for slot in seen_slots {
-            let word = slot >> 6
-            while self.seen_bits.len() <= word {
-                self.seen_bits.push(0u64)
+            if slot < 64usize {
+                self.seen_bits0 |= 1u64 << slot
+            } else if slot < 128usize {
+                self.seen_bits1 |= 1u64 << (slot - 64usize)
+            } else {
+                let word = (slot >> 6) - 2usize
+                while self.seen_bits.len() <= word {
+                    self.seen_bits.push(0u64)
+                }
+                self.seen_bits[word] |= 1u64 << (slot & 63)
             }
-            self.seen_bits[word] |= 1u64 << (slot & 63)
         }
         self.seen_slots = seen_slots
     }
@@ -504,6 +546,38 @@ impl Tracker {
         return t
     }
 
+    /// Reconstructs a `FallingBlock` tracker from inline `CompactFalling` state.
+    pub fn of_falling_compact(id: i32, bx: i32, bz: i32, base_y: f64, sent_vy: f64, tick_count: i32, tp_delay: i32, sy: i32, sec_changed: bool, values: own List<u8>?) -> Tracker {
+        return Tracker {
+            id: id,
+            interval: FALLING_UPDATE_INTERVAL,
+            range: TNT_TRACKING_RANGE,
+            item: false,
+            thrown: true,
+            deltas: true,
+            base_x: f64(bx) + 0.5,
+            base_y: base_y,
+            base_z: f64(bz) + 0.5,
+            sent_vx: 0.0,
+            sent_vy: sent_vy,
+            sent_vz: 0.0,
+            sent_y_rot: 0i8,
+            sent_x_rot: 0i8,
+            tick_count: tick_count,
+            teleport_delay: tp_delay,
+            was_on_ground: false,
+            data: Tag.End,
+            values: values,
+            values_stale: false,
+            section: (bx >> 4, sy, bz >> 4),
+            section_changed: sec_changed,
+        }
+    }
+
+    pub fn set_tick_count(mut self, tc: i32) {
+        self.tick_count = tc
+    }
+
     /// The tracker of the boat `e`, its values `values`, packed (CAL-315): run every 3 ticks and
     /// seen 10 chunks off, `EntityType.OAK_BOAT`'s and the rest's, its motion sent.
     pub fn of_boat(e: Body, values: own List<u8>?) -> Tracker {
@@ -537,6 +611,7 @@ impl Tracker {
         t.interval = PLAYER_UPDATE_INTERVAL
         t.range = PLAYER_TRACKING_RANGE
         t.deltas = false
+        t.is_player = true
         return t
     }
 
@@ -639,6 +714,16 @@ impl Tracker {
     /// `sync_velocity == false`, `predicted == (0, 0, 0)`, and `data.is_dirty() == false`).
     /// Produces the exact same `Tracker` state transitions and `Sent` list without moving a 4 KB
     /// `Mob` out of `Entities.all`.
+    pub fn apply_predicted(mut self, px: f64, py: f64, pz: f64) {
+        if self.living and not self.no_steps and px * px + py * py + pz * pz > f64(1.0e-5f32) {
+            for i in 0..self.steps.len() {
+                self.steps[i].x += px
+                self.steps[i].y += py
+                self.steps[i].z += pz
+            }
+        }
+    }
+
     pub fn send_living_state(mut self, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, y_rot_f: f32, x_rot_f: f32, y_head_rot: f32, on_ground: bool, precise: bool, fall_flying: bool, vehicle: i32?, passengers: List<i32>, out: mut List<Sent>) {
         if (not passengers.is_empty() or not self.passengers.is_empty()) and passengers != self.passengers {
             out.push(Sent.Passengers(passengers.copy()))
@@ -767,7 +852,150 @@ impl Tracker {
     /// `sendChanges` of a thrown potion, as of an arrow, `dirty` whether its values changed (D527);
     /// and of a cloud (D529).
     pub fn send_thrown_changes(mut self, e: mut Body, dirty: bool, out: mut List<Sent>) {
-        self.run(mut e, dirty, Changed {}, 0.0f32, mut out)
+        if e.passengers.is_empty() and self.passengers.is_empty() and not e.sync_position and not e.needs_sync and not e.sync_velocity and not dirty and not self.never and self.tick_count % self.interval != 0 {
+            e.predicted = (0.0, 0.0, 0.0)
+            self.tick_count += 1
+            return
+        }
+        let head = self.head ?? 0.0f32
+        self.run(mut e, dirty, Changed {}, head, mut out)
+    }
+
+    /// A plugin's entity's head turned `yaw` before it's first seen, where it has one (CAL-2676).
+    pub fn turn_head(mut self, yaw: f32?) {
+        self.head = yaw
+        self.sent_head = pack_degrees(yaw ?? 0.0f32)
+    }
+
+    /// What's sent of the primed TNT `p` while its turns are some ticks apart, from what its
+    /// changes `out` would be: where it is, and once, that it has no motion and no gravity and a
+    /// fuse no client sees the end of, which is returned packed.
+    pub fn stand_still(mut self, p: PrimedTnt, out: mut List<Sent>) -> List<u8>? {
+        out.retain(|s: Sent| match s {
+            Sent.Motion(_, _, _) => false,
+            Sent.Velocity(_, _, _) => false,
+            Sent.Dirty => false,
+            _ => true,
+        })
+        let moved = self.sent_vx != 0.0 or self.sent_vy != 0.0 or self.sent_vz != 0.0
+        self.sent_vx = 0.0
+        self.sent_vy = 0.0
+        self.sent_vz = 0.0
+        if self.still {
+            return none
+        }
+        self.still = true
+        if moved {
+            out.push(Sent.Motion(0.0, 0.0, 0.0))
+        }
+        out.push(Sent.Dirty)
+        let (changed, values) = p.standing()
+        self.values = values
+        self.values_stale = false
+        return changed
+    }
+
+    /// Fast O(1) skip for a clean falling/thrown tracker when no players are watching and no
+    /// periodic update is due this tick.
+    pub fn try_skip_clean_thrown(mut self) -> bool {
+        if not self.section_changed and self.passengers.is_empty() and not self.never and self.tick_count % self.interval != 0 {
+            self.tick_count += 1
+            return true
+        }
+        return false
+    }
+
+    /// Silent tracker state update for a falling block / thrown entity when no players can observe
+    /// packets in the dimension, keeping exact tracker state for any player who later pairs.
+    /// Returns whether `Sent.Dirty` would have been emitted.
+    pub fn send_thrown_changes_silent(mut self, e: mut Body, dirty: bool) -> bool {
+        if e.passengers.is_empty() and self.passengers.is_empty() and not e.sync_position and not e.needs_sync and not e.sync_velocity and not dirty and not self.never and self.tick_count % self.interval != 0 {
+            e.predicted = (0.0, 0.0, 0.0)
+            self.tick_count += 1
+            return false
+        }
+        if (not e.passengers.is_empty() or not self.passengers.is_empty()) and e.passengers != self.passengers {
+            self.passengers = e.passengers.copy()
+        }
+        e.predicted = (0.0, 0.0, 0.0)
+        if e.sync_position {
+            self.tick_count = if self.never { 0 } else { self.tick_count / self.interval * self.interval + self.interval }
+            e.sync_position = false
+        }
+        let due = not self.never and self.tick_count % self.interval == 0
+        var has_dirty = false
+        if (e.needs_sync or due or dirty) and e.vehicle != none {
+            let y_rot = pack_degrees(e.y_rot)
+            let x_rot = pack_degrees(e.x_rot)
+            if (i32(y_rot) - i32(self.sent_y_rot)).abs() >= 1 or (i32(x_rot) - i32(self.sent_x_rot)).abs() >= 1 {
+                self.sent_y_rot = y_rot
+                self.sent_x_rot = x_rot
+            }
+            self.steps.clear()
+            self.since_step = 0
+            self.base_x = e.x
+            self.base_y = e.y
+            self.base_z = e.z
+            has_dirty = true
+            self.was_riding = true
+            e.needs_sync = false
+        } else if e.needs_sync or due or dirty {
+            let y_rot = pack_degrees(e.y_rot)
+            let x_rot = pack_degrees(e.x_rot)
+            let turned = (i32(y_rot) - i32(self.sent_y_rot)).abs() >= 1 or (i32(x_rot) - i32(self.sent_x_rot)).abs() >= 1
+            self.teleport_delay += 1
+            let dx = e.x - self.base_x
+            let dy = e.y - self.base_y
+            let dz = e.z - self.base_z
+            let changed = dx * dx + dy * dy + dz * dz >= f64(7.6293945e-6f32)
+            let send_position = changed or self.tick_count % 60 == 0
+            let mx = e.vx - self.sent_vx
+            let my = e.vy - self.sent_vy
+            let mz = e.vz - self.sent_vz
+            let diff = mx * mx + my * my + mz * mz
+            let still = e.vx * e.vx + e.vy * e.vy + e.vz * e.vz == 0.0
+            var has_position = false
+            var has_rotation = false
+            if e.precise or self.teleport_delay > 400 or self.was_riding or self.was_on_ground != e.on_ground {
+                self.was_on_ground = e.on_ground
+                self.teleport_delay = 0
+                has_position = true
+                has_rotation = true
+            } else if send_position {
+                let xa = round(e.x * 4096.0) - round(self.base_x * 4096.0)
+                let ya = round(e.y * 4096.0) - round(self.base_y * 4096.0)
+                let za = round(e.z * 4096.0) - round(self.base_z * 4096.0)
+                let big = xa < -32768 or xa > 32767 or ya < -32768 or ya > 32767 or za < -32768 or za > 32767
+                if big or turned {
+                    has_rotation = true
+                }
+                has_position = true
+            } else if turned {
+                has_rotation = true
+            }
+            if (self.deltas or e.needs_sync or e.fall_flying) and (diff > 1.0e-7 or (diff > 0.0 and still)) {
+                self.sent_vx = e.vx
+                self.sent_vy = e.vy
+                self.sent_vz = e.vz
+            }
+            has_dirty = true
+            if has_position {
+                self.base_x = e.x
+                self.base_y = e.y
+                self.base_z = e.z
+            }
+            if has_rotation {
+                self.sent_y_rot = y_rot
+                self.sent_x_rot = x_rot
+            }
+            self.was_riding = false
+            e.needs_sync = false
+        }
+        self.tick_count += 1
+        if e.sync_velocity {
+            e.sync_velocity = false
+        }
+        return has_dirty
     }
 
     /// `ServerEntity.sendChanges` for the minecart `e` where it moves as `NewMinecartBehavior` has
@@ -916,7 +1144,7 @@ impl Tracker {
             var has_position = false
             var has_rotation = false
             let start_immediately = e.needs_sync
-            let head_rot = if self.living { y_head_rot } else { 0.0f32 }
+            let head_rot = if self.living or self.head != none { y_head_rot } else { 0.0f32 }
             var sent_head_in_sync = false
             if e.precise or self.teleport_delay > 400 or self.was_riding or self.was_on_ground != e.on_ground {
                 self.was_on_ground = e.on_ground
@@ -959,7 +1187,7 @@ impl Tracker {
                 moved = some(Sent.Rot(y_rot, x_rot, e.on_ground))
                 has_rotation = true
             }
-            if sent_head_in_sync and self.living {
+            if sent_head_in_sync and (self.living or self.head != none) {
                 self.sent_head = pack_degrees(head_rot)
             }
             if (self.deltas or e.needs_sync or e.fall_flying) and (diff > 1.0e-7 or (diff > 0.0 and still)) {
@@ -1017,9 +1245,9 @@ impl Tracker {
         }
     }
 
-    // A living entity's head's turn, where it turned.
+    // The head's turn of what's living, or of a plugin's entity that has one, where it turned.
     fn send_head(mut self, y_head_rot: f32, out: mut List<Sent>) {
-        if self.living {
+        if self.living or self.head != none {
             let head = pack_degrees(y_head_rot)
             if (i32(head) - i32(self.sent_head)).abs() >= 1 {
                 out.push(Sent.Head(head))

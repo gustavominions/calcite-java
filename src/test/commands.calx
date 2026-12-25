@@ -15,11 +15,11 @@ import nbt.path.{NbtPath}
 import nbt.snbt.{SyntaxError, parse, units_of}
 import nbt.tag.{Tag}
 import command.selector.{Selector, Sorting}
-import server.commands.{BorderAction, ComputeFrom, TestAction, TestNear, TestPick, DebugAction, ProfileAction, ProfileAsk, TickAction, WhitelistAction, PostEffectAction, CloneFilter, DialogAction, StopwatchAction, LootSource, LootTarget, LootTool, TeamAction, TeamChange, WaypointAction, BossBarAction, Condition, DamageFrom, DataAction, ForceLoadAction, DataPackAction, PackPlace, ItemAction, ItemFrom, ItemTarget, SlotsGiven, DataHow, DataSource, DataTarget, Destination, ExecuteEnd, ExecuteStep, Facing, Failure, FunctionArgs, ScheduleAction, TimeAction, NumberFormatGiven, Parsed, PregenCommand, RestartAsk, ScoreboardAction, StoreTarget, TitleAction, TriggerChange, UpdateAsk, UpgradeAsk, WeatherKind, failure_context, full_tree, help_node, parse_in, signable_in, tree, usage}
+import server.commands.{BorderAction, ComputeFrom, TestAction, TestNear, TestPick, DebugAction, ProfileAction, ProfileAsk, TickAction, WhitelistAction, PostEffectAction, CloneFilter, DialogAction, StopwatchAction, LootSource, LootTarget, LootTool, TeamAction, TeamChange, WaypointAction, BossBarAction, Condition, DamageFrom, DataAction, ForceLoadAction, DataPackAction, PackPlace, ItemAction, ItemFrom, ItemTarget, SlotsGiven, DataHow, DataSource, DataTarget, Destination, ExecuteEnd, ExecuteStep, Facing, Failure, FunctionArgs, ScheduleAction, TimeAction, NumberFormatGiven, Parsed, PluginAsk, PregenCommand, RestartAsk, ScoreboardAction, StoreTarget, TitleAction, TriggerChange, UpdateAsk, UpgradeAsk, WeatherKind, failure_context, full_tree, help_node, parse_in, signable_in, tree, usage}
 import resources.identifier.{Identifier}
 import registry.components.{ItemCodecs}
 import registry.loot_tables.{LootCodecs}
-import registry.registry.{Registry}
+import registry.registry.{Registry, Tag as RegistryTag}
 import registry.registries.{Registries, builtin_registries}
 import world.states.{StateCodec}
 import world.boat.{Boat}
@@ -311,8 +311,18 @@ fn parsed_text(p: Parsed) -> String {
             UpdateAsk.Check => String("update check"),
             UpdateAsk.Rollback => String("update rollback"),
             UpdateAsk.Apply(tag, plugs, force) => "update {tag} {plugs} {force}",
-            UpdateAsk.PluginSearch(query, _) => "plugin search {query}",
-            UpdateAsk.PluginInstall(release, _) => "plugin install {release}",
+            UpdateAsk.Channel(to) => "update channel [{to}]",
+            UpdateAsk.Plugin(wanted) => match wanted {
+                PluginAsk.List => String("plugin list"),
+                PluginAsk.Browse(page) => "plugin browse {page}",
+                PluginAsk.Search(query, page) => "plugin search [{query}] {page}",
+                PluginAsk.Info(id) => "plugin info {id}",
+                PluginAsk.Install(release) => "plugin install {release}",
+                PluginAsk.UpdateCheck => String("plugin update check"),
+                PluginAsk.Update(id) => "plugin update {id.copy() ?? String("all")}",
+                PluginAsk.Remove(id, data) => "plugin remove {id} {data}",
+                PluginAsk.Rollback(confirmed) => "plugin rollback {confirmed}",
+            },
         },
         Parsed.Upgrade(ask) => match ask {
             UpgradeAsk.Check => String("upgrade check"),
@@ -322,6 +332,7 @@ fn parsed_text(p: Parsed) -> String {
         Parsed.Mspt => String("mspt"),
         Parsed.MsptXray => String("mspt xray"),
         Parsed.Health => String("health"),
+        Parsed.Diag(full) => if full { String("diag full") } else { String("diag") },
         Parsed.Profile(action) => match action {
             ProfileAction.Start(opts) => "profile start {opts}",
             ProfileAction.Stop(opts) => "profile stop {opts}",
@@ -1160,6 +1171,119 @@ fn suggested_in(t: Tree, input: str, level: i32) -> String {
     return out
 }
 
+// The texts suggested for `input` to an operator, with a `|` between them, as some hold spaces.
+fn listed(input: str) -> String {
+    let t = full_tree()
+    let command = String(input)
+    let types = entity_types()
+    let p = parse_from(t, command.copy(), 1, 2, types)
+    let (parent, start) = suggestion_context(p, units_of(command).len())
+    let known = Known { players: [], level: 2, selectors: true, objectives: [], types: types.copy() }
+    var parts = List<Suggestions>()
+    for child in t.nodes[parent].children {
+        var b = Builder.new(command.copy(), start)
+        suggest_node(t, child, mut b, known)
+        parts.push(create(command.copy(), b.list.copy()))
+    }
+    return merge(command, parts).list.map(|x| x.text.copy()).join("|")
+}
+
+// The tree with the blocks and the items, and a tag of the test's own of each,
+// `minecraft:test_stones` and `minecraft:test_sticks`, but for `doors`, where the blocks' is of two
+// doors and a chest.
+fn with_tests(doors: bool = false) -> Tree {
+    var t = with_blocks()
+    if doors {
+        let states = test_states()
+        var ids = List<i32>()
+        for name in ["minecraft:oak_door", "minecraft:iron_door", "minecraft:chest"] {
+            ids.push(i32.wrap(states.blocks.parse(String(name))!))
+        }
+        let entities = t.blocks!.value.entities.copy()
+        t.blocks = some(Shared(BlockNames { states: states, entities: entities, tags: [BlockTag { name: Identifier { namespace: String("minecraft"), path: String("test_doors") }, blocks: ids }] }))
+    }
+    var builtin = builtin_registries()
+    let registries = Registries { synced: [], builtin: builtin.copy() }
+    let item = registries.find_builtin(String("item"))!
+    builtin[item].tags.push(RegistryTag { name: Identifier { namespace: String("minecraft"), path: String("test_sticks") }, values: [1] })
+    t.items = some(Shared(ItemCodecs.new(Shared(Registries { synced: [], builtin: builtin }))))
+    return t
+}
+
+// What the server suggests for `input`, against the tree `t`, where the suggestions start and at
+// most the first `most` of them, with how many there are where there are more.
+fn answered(t: Tree, input: str, most: usize = 12) -> String {
+    let command = String(input)
+    let types = entity_types()
+    let p = parse_from(t, command.copy(), 1, 2, types)
+    let (parent, start) = suggestion_context(p, units_of(command).len())
+    let known = Known { players: [], level: 2, selectors: true, objectives: [], types: types.copy(), teams: [String("Red"), String("blue")], dimensions: [Identifier { namespace: String("minecraft"), path: String("overworld") }, Identifier { namespace: String("minecraft"), path: String("the_nether") }, Identifier { namespace: String("rig"), path: String("mines") }] }
+    var parts = List<Suggestions>()
+    for child in t.nodes[parent].children {
+        var b = Builder.new(command.copy(), start)
+        suggest_node(t, child, mut b, known)
+        parts.push(create(command.copy(), b.list.copy()))
+    }
+    let found = merge(command, parts)
+    var out = "{found.start}"
+    for i in 0..found.list.len().min(most) {
+        out.push_str(" ")
+        out.push_str(found.list[i].text)
+    }
+    if found.list.len() > most {
+        out.push_str(" of {found.list.len()}")
+    }
+    return out
+}
+
+// The arguments a vanilla client completes by itself, which one a plugin translates for has the
+// server complete.
+fn answered_for_clients() {
+    let t = with_tests()
+    check(answered(t, "/team empty "), "12 blue Red", "teams")
+    check(answered(t, "/team empty r"), "12 Red", "a team, typed without its capital")
+    check(answered(t, "/execute in "), "12 minecraft:overworld minecraft:the_nether rig:mines", "dimensions")
+    check(answered(t, "/execute in neth"), "12 minecraft:the_nether", "a dimension by a part of its name")
+    check(answered(t, "/execute positioned over "), "25 motion_blocking motion_blocking_no_leaves ocean_floor world_surface", "heightmaps")
+    check(answered(t, "/place template a 0 0 0 "), "24 180 clockwise_90 counterclockwise_90 none", "a template's rotations")
+    check(answered(t, "/place template a 0 0 0 none "), "29 front_back left_right none", "a template's mirrors")
+    check(answered(t, "/loot replace entity @s weapon"), "24 weapon.mainhand weapon.offhand", "slots, without the ranges")
+    check(answered(t, "/particle hear"), "10 minecraft:heart", "particles")
+    check(answered(t, "/particle minecraft:happy_vil"), "10 minecraft:happy_villager", "a particle by its whole name")
+
+    // `BlockPredicateArgument`: a block as `setblock` has it, or a tag of blocks.
+    check(answered(t, "/execute if block 0 0 0 #"), "24 #minecraft:test_stones", "the blocks' tags")
+    check(answered(t, "/execute if block 0 0 0 test"), "24 minecraft:test_block minecraft:test_instance_block", "blocks, without a tag")
+    check(answered(t, "/execute if block 0 0 0 #sto"), "24 #minecraft:test_stones", "a tag by a part of its name")
+    check(answered(t, "/execute if block 0 0 0 #test_stones"), "0", "a tag of blocks without properties")
+    check(answered(t, "/execute if block 0 0 0 chest"), "29 [ \{", "after a block")
+    check(answered(t, "/execute if block 0 0 0 chest["), "30 ] facing= type= waterlogged=", "a block's properties")
+    check(answered(t, "/execute if block 0 0 0 chest[type="), "35 left right single", "a property's values")
+    let doors = with_tests(true)
+    check(answered(doors, "/execute if block 0 0 0 #test_doors"), "35 [ \{", "after a tag, of which some have properties and one a block entity")
+    check(answered(doors, "/execute if block 0 0 0 #test_doors["), "36 ] facing= half= hinge= open= powered= type= waterlogged=", "the properties any block of a tag has")
+    check(answered(doors, "/execute if block 0 0 0 #test_doors[h"), "36 half= hinge=", "properties, typed")
+    check(answered(doors, "/execute if block 0 0 0 #test_doors[half="), "41 , ] lower upper", "the values any block of a tag gives a property")
+    check(answered(doors, "/execute if block 0 0 0 #test_doors[half=upper,"), "47 facing= hinge= open= powered= type= waterlogged=", "the properties left")
+    check(answered(doors, "/execute if block 0 0 0 #test_doors[half=upper,half"), "0", "a property given before")
+    check(answered(doors, "/execute if block 0 0 0 #test_doors[half=upper]"), "47 \{", "after a tag's properties")
+    check(answered(doors, "/execute if block 0 0 0 #test_doors\{"), "0", "a tag's block entity")
+
+    // `ItemPredicateArgument`, where its grammar got furthest.
+    check(answered(t, "/clear @s stick"), "15 [", "after an item")
+    check(answered(t, "/clear @s minecraft:stic"), "10 minecraft:stick minecraft:sticky_piston", "an item, typed")
+    check(answered(t, "/clear @s #"), "11 minecraft:test_sticks", "the items' tags, after the #")
+    check(answered(t, "/clear @s #test_sticks"), "22 [", "after a tag of items")
+    check(answered(t, "/clear @s *"), "11 [", "after any item")
+    check(answered(t, "/clear @s stick[", 2), "16 ! ] of 123", "what a stack is tested for")
+    check(answered(t, "/clear @s stick[cou"), "16 minecraft:count", "a stack's count")
+    check(answered(t, "/clear @s stick[custom_d"), "16 minecraft:custom_data", "a component, which is a predicate too, once")
+    check(answered(t, "/clear @s stick[custom_data"), "27 , = ] | ~", "after a component")
+    check(answered(t, "/clear @s stick[custom_data="), "0", "a component's value")
+    check(answered(t, "/clear @s stick[!custom_data|", 2), "29 ! minecraft:attack_animation of 122", "another test")
+    check(answered(t, "/clear @s stick[custom_data]"), "0", "a whole test")
+}
+
 fn failed(f: Failure) -> String {
     var lang = Language.empty()
     lang.add("command.context.here", "<--[HERE]")
@@ -1218,6 +1342,7 @@ pub fn main() {
     ride_mounts()
     typed_data_order()
     every_tag()
+    answered_for_clients()
     container_order()
     // Commands that read.
     check(read("gamemode creative", 4), "gamemode creative me", "gamemode")
@@ -1263,14 +1388,14 @@ pub fn main() {
     check(read("datapack disable \"file/x\"", 2), "datapack disable file/x", "datapack disable")
     check(read("datapack create made \"A pack\"", 4), "datapack create made \"A pack\"", "datapack create")
     check(read("datapack create made \"A pack\"", 3), "command.unknown.argument @9 | datapack create made \"A pack\"<--[HERE]", "datapack create at level 3")
-    check(read("calcite flyspeed", 2), "flyspeed", "flyspeed alone")
-    check(read("calcite flyspeed 2.5", 2), "flyspeed 2.5", "flyspeed")
-    check(read("calcite flyspeed .5", 2), "flyspeed 0.5", "a float without its 0")
-    check(read("calcite dimension minecraft:the_nether", 2), "dimension minecraft:the_nether me", "dimension")
-    check(read("calcite dimension the_end", 2), "dimension minecraft:the_end me", "a dimension without its namespace")
-    check(read("calcite dimension nowhere:at/all", 2), "dimension nowhere:at/all me", "a dimension the world hasn't, which is read")
-    check(read("calcite dimension the_end Steve", 2), "dimension minecraft:the_end name Steve", "a dimension for another")
-    check(read("calcite dimension the_end @a", 2), "dimension minecraft:the_end @a", "a dimension for every one")
+    check(read("flyspeed", 2), "flyspeed", "flyspeed alone")
+    check(read("flyspeed 2.5", 2), "flyspeed 2.5", "flyspeed")
+    check(read("flyspeed .5", 2), "flyspeed 0.5", "a float without its 0")
+    check(read("dimension minecraft:the_nether", 2), "dimension minecraft:the_nether me", "dimension")
+    check(read("dimension the_end", 2), "dimension minecraft:the_end me", "a dimension without its namespace")
+    check(read("dimension nowhere:at/all", 2), "dimension nowhere:at/all me", "a dimension the world hasn't, which is read")
+    check(read("dimension the_end Steve", 2), "dimension minecraft:the_end name Steve", "a dimension for another")
+    check(read("dimension the_end @a", 2), "dimension minecraft:the_end @a", "a dimension for every one")
     for word in ["start", "pause", "continue", "cancel", "progress", "selection", "spawn", "worldborder", "silent"] {
         check(read_text("pregen {word}", 4), "pregen {word}", "pregen {word}")
     }
@@ -1310,19 +1435,21 @@ pub fn main() {
     check(read("gamemode creative \"St\\eve\"", 4), "parsing.quote.escape e @22 | ...ative \"St\\eve\"<--[HERE]", "a bad escape")
     check(read("stop now", 4), "command.unknown.argument @5 | stop now<--[HERE]", "stop and more")
     check(read("stop ", 4), "command.unknown.argument @4 | stop <--[HERE]", "stop and a space")
-    check(read("calcite", 2), "command.unknown.command @7 | calcite<--[HERE]", "calcite alone")
-    check(read("calcite fly", 2), "command.unknown.argument @8 | calcite fly<--[HERE]", "calcite and another word")
-    check(read("calcite flyspeed x", 2), "parsing.float.expected @17 | ... flyspeed x<--[HERE]", "no float")
-    check(read("calcite flyspeed 1.2.3", 2), "parsing.float.invalid 1.2.3 @17 | ... flyspeed 1.2.3<--[HERE]", "a bad float")
-    check(read("calcite flyspeed -1", 2), "argument.float.low 0.0 -1.0 @17 | ... flyspeed -1<--[HERE]", "too slow")
-    check(read("calcite flyspeed 1000.5", 2), "argument.float.big 1000.0 1000.5 @17 | ... flyspeed 1000.5<--[HERE]", "too fast")
+    for old in ["calcite", "calcite flyspeed", "calcite dimension the_end", "calcite language", "calcite health", "calcite profile status", "calcite plugin reload all"] {
+        check(read_text("{old}", 4), "command.unknown.command @0 | {old}<--[HERE]", "no {old}")
+    }
+    check(read("flyspeed x", 2), "parsing.float.expected @9 | flyspeed x<--[HERE]", "no float")
+    check(read("flyspeed 1.2.3", 2), "parsing.float.invalid 1.2.3 @9 | flyspeed 1.2.3<--[HERE]", "a bad float")
+    check(read("flyspeed -1", 2), "argument.float.low 0.0 -1.0 @9 | flyspeed -1<--[HERE]", "too slow")
+    check(read("flyspeed 1000.5", 2), "argument.float.big 1000.0 1000.5 @9 | flyspeed 1000.5<--[HERE]", "too fast")
+    check(read("flyspeed 2", 1), "command.unknown.command @0 | flyspeed 2<--[HERE]", "flyspeed at level 1")
     check(read("gmc  Steve", 2), "argument.entity.invalid @4 | gmc  Steve<--[HERE]", "two spaces")
-    check(read("calcite dimension", 2), "command.unknown.command @17 | ... dimension<--[HERE]", "dimension alone")
-    check(read("calcite dimension ", 2), "command.unknown.argument @17 | ... dimension <--[HERE]", "dimension and a space")
-    check(read("calcite dimension Nether", 2), "command.expected.separator @18 | ...dimension Nether<--[HERE]", "a capital")
-    check(read("calcite dimension a:b:c", 2), "argument.id.invalid @18 | ...dimension a:b:c<--[HERE]", "two colons")
-    check(read("calcite dimension the_end Steve more", 2), "command.unknown.argument @32 | ...end Steve more<--[HERE]", "more after the player")
-    check(read("calcite dimension the_end", 1), "command.unknown.command @0 | calcite dimension the_end<--[HERE]", "dimension at level 1")
+    check(read("dimension", 2), "command.unknown.command @9 | dimension<--[HERE]", "dimension alone")
+    check(read("dimension ", 2), "command.unknown.argument @9 | dimension <--[HERE]", "dimension and a space")
+    check(read("dimension Nether", 2), "command.expected.separator @10 | dimension Nether<--[HERE]", "a capital")
+    check(read("dimension a:b:c", 2), "argument.id.invalid @10 | dimension a:b:c<--[HERE]", "two colons")
+    check(read("dimension the_end Steve more", 2), "command.unknown.argument @24 | ...end Steve more<--[HERE]", "more after the player")
+    check(read("dimension the_end", 1), "command.unknown.command @0 | dimension the_end<--[HERE]", "dimension at level 1")
     check(read("pregen start", 3), "command.unknown.command @0 | pregen start<--[HERE]", "pregen at level 3")
     check(read("pregen", 4), "command.unknown.command @6 | pregen<--[HERE]", "pregen alone")
     check(read("pregen begin", 4), "command.unknown.argument @7 | pregen begin<--[HERE]", "an unknown pregen word")
@@ -1331,11 +1458,11 @@ pub fn main() {
     check(read("quarantine list", 4), "quarantine list", "quarantine list")
     check(read("quarantine release 2", 4), "quarantine release 2", "quarantine release")
     check(read("quarantine list", 3), "command.unknown.command @0 | quarantine list<--[HERE]", "quarantine at level 3")
-    check(read("calcite plugin reload keeper", 4), "plugin reload keeper", "a plugin reload")
-    check(read("calcite plugin reload keeper --cascade", 4), "plugin reload keeper --cascade", "a plugin reload with the plugins that depend on it")
-    check(read("calcite plugin reload all", 4), "plugin reload all", "every plugin reloaded")
-    check(read("calcite plugin reload", 4), "command.unknown.command @21 | ...gin reload<--[HERE]", "plugin reload alone")
-    check(read("calcite plugin reload keeper", 3), "command.unknown.argument @8 | calcite plugin reload keeper<--[HERE]", "plugin reload at level 3")
+    check(read("plugin reload keeper", 4), "plugin reload keeper", "a plugin reload")
+    check(read("plugin reload keeper --cascade", 4), "plugin reload keeper --cascade", "a plugin reload with the plugins that depend on it")
+    check(read("plugin reload all", 4), "plugin reload all", "every plugin reloaded")
+    check(read("plugin reload", 4), "command.unknown.command @13 | ...gin reload<--[HERE]", "plugin reload alone")
+    check(read("plugin reload keeper", 3), "command.unknown.command @0 | plugin reload keeper<--[HERE]", "plugin reload at level 3")
     check(read("pregen radius -5", 4), "argument.double.low 0.0 -5.0 @14 | ...en radius -5<--[HERE]", "a radius under 0")
     check(read("pregen radius 30000000", 4), "argument.double.big 2.9999984E7 3.0E7 @14 | ...en radius 30000000<--[HERE]", "a radius past the border")
     check(read("pregen radius x", 4), "parsing.double.expected @14 | ...en radius x<--[HERE]", "no radius")
@@ -1872,6 +1999,18 @@ pub fn main() {
     check(suggested("/msg @", 0), "0..0", "an @ where selectors aren't let in")
     check(suggested("/time add 1", 2), "11..11 d s t", "a time's units")
     check(suggested("/say hi", 2), "0..0", "a message")
+    // Coordinates, as vanilla's server suggests them: it doesn't know what the player looks at.
+    check(listed("/setblock "), "~|~ ~|~ ~ ~", "a block's place")
+    check(listed("/setblock 1"), "1 ~|1 ~ ~", "after its x")
+    check(listed("/setblock 1 "), "1 ~|1 ~ ~", "after its x and a space")
+    check(listed("/setblock 1 2"), "1 2 ~", "after its y")
+    check(listed("/setblock 1 2 3"), "", "a whole place")
+    check(listed("/setblock ^"), "^ ^|^ ^ ^", "a place seen from the player")
+    check(listed("/setblock 1.5"), "", "no block's place")
+    check(listed("/teleport 1.5"), "1.5 ~|1.5 ~ ~", "a place between blocks")
+    check(listed("/spreadplayers "), "~|~ ~", "an x and a z")
+    check(listed("/forceload add 1"), "1 ~", "a column")
+    check(listed("/forceload add x"), "", "no column")
     check(suggested("/execute run t", 2), "13..14 tag team teammsg teleport tell tellraw test tick time title tm tp tps transfer trigger", "through a redirect")
     check(suggested("/scoreboard objectives remove ", 2), "30..30 door kills", "objectives, sorted")
     // The entries of a registry, and its tags where the type takes them, as the server's
@@ -1995,13 +2134,13 @@ pub fn main() {
 
     // `help`'s lines, as `getSmartUsage` gives them.
     check(lines(usage(full, 0, 0)), "/me <action>|/help [<command>]|/list [uuids]|/msg <targets> <message>|/tell -> msg|/w -> msg|/random (value|roll)|/teammsg <message>|/tm -> teammsg|/trigger <objective> [add|set]", "a player's help")
-    let gamemode = help_node(full, String("gamemode"), 2, types) ?? 0
+    let gamemode = help_node(full, String("gamemode"), 2, types).node ?? 0
     check(lines(usage(full, gamemode, 2)), "/<gamemode> [<target>]", "help gamemode")
-    let random = help_node(full, String("random"), 0, types) ?? 0
+    let random = help_node(full, String("random"), 0, types).node ?? 0
     check(lines(usage(full, random, 0)), "/value <range>|/roll <range>", "help random, for a player")
-    let execute = help_node(full, String("execute run"), 2, types) ?? 0
+    let execute = help_node(full, String("execute run"), 2, types).node ?? 0
     check(lines(usage(full, execute, 2)), "", "help execute run, which redirects")
-    check("{help_node(full, String("nothing"), 0, types) ?? 99}", "99", "help of something that isn't a command")
+    check("{help_node(full, String("nothing"), 0, types).node ?? 99}", "99", "help of something that isn't a command")
 
     // The trees, read back: vanilla's, as its packet numbers them, the root, then a level at a
     // time, each node's children and then the node it redirects to, and Calcite's after.
@@ -2009,9 +2148,9 @@ pub fn main() {
     let gm_count = tree(2, 0).nodes.len()
     let gm_mc_count = tree(2, 8).nodes.len()
     check("{gm_mc_count - gm_count}", "4", "minecart_improvements adds 4 gamerule nodes")
-    check(roots(tree(2, 0)), "advancement attribute execute bossbar clear clone compute damage data datapack defaultgamemode dialog difficulty effect me enchant experience xp fill fillbiome forceload function gamemode gamerule give help item kill list locate loot msg tell w swing particle place playsound posteffect random reload recipe fetchprofile return ride rotate say schedule scoreboard seed version setblock spawnpoint setworldspawn spectate spreadplayers stopsound stopwatch summon tag team teammsg tm teleport tp tellraw test time title trigger waypoint weather worldborder calcite gmc gms gma gmsp tps mspt health", "a game master's commands")
+    check(roots(tree(2, 0)), "advancement attribute execute bossbar clear clone compute damage data datapack defaultgamemode dialog difficulty effect me enchant experience xp fill fillbiome forceload function gamemode gamerule give help item kill list locate loot msg tell w swing particle place playsound posteffect random reload recipe fetchprofile return ride rotate say schedule scoreboard seed version setblock spawnpoint setworldspawn spectate spreadplayers stopsound stopwatch summon tag team teammsg tm teleport tp tellraw test time title trigger waypoint weather worldborder flyspeed dimension language gmc gms gma gmsp tps mspt health", "a game master's commands")
     check("{tree(4, 0).nodes.len() > gm_count}", "true", "an owner has more nodes than a game master")
-    check(roots(tree(4, 0)), "advancement attribute execute bossbar clear clone compute damage data datapack debug defaultgamemode dialog difficulty effect me enchant experience xp fill fillbiome forceload function gamemode gamerule give help item kick kill list locate loot msg tell w swing particle place playsound posteffect random reload recipe fetchprofile return ride rotate say schedule scoreboard seed version setblock spawnpoint setworldspawn spectate spreadplayers stopsound stopwatch summon tag team teammsg tm teleport tp tellraw test tick time title trigger waypoint weather worldborder jfr ban-ip banlist ban deop op pardon pardon-ip perf save-all save-off save-on setidletimeout stop transfer whitelist calcite gmc gms gma gmsp pregen restart quarantine update plugin upgrade tps mspt health profile", "an owner's commands")
+    check(roots(tree(4, 0)), "advancement attribute execute bossbar clear clone compute damage data datapack debug defaultgamemode dialog difficulty effect me enchant experience xp fill fillbiome forceload function gamemode gamerule give help item kick kill list locate loot msg tell w swing particle place playsound posteffect random reload recipe fetchprofile return ride rotate say schedule scoreboard seed version setblock spawnpoint setworldspawn spectate spreadplayers stopsound stopwatch summon tag team teammsg tm teleport tp tellraw test tick time title trigger waypoint weather worldborder jfr ban-ip banlist ban deop op pardon pardon-ip perf save-all save-off save-on setidletimeout stop transfer whitelist flyspeed dimension language gmc gms gma gmsp pregen restart quarantine update plugin upgrade tps mspt health diag profile", "an owner's commands")
     // Calcite's own, as they were before vanilla's came.
     let d = argument_type("dimension")
     let f_id = argument_type("float")
@@ -2019,38 +2158,42 @@ pub fn main() {
     let i_id = argument_type("integer")
     let gs_id = argument_type("greedy_string")
     let e_id = argument_type("entity")
-    check(subtree(tree(2, 0), "calcite"), "calcite!(flyspeed*(<speed:{f_id}>*) dimension(<dimension:{d}>*(<target:{e_id}>*)) health* language*(auto* en* zh* ja* es* pt*))", "calcite")
-    check(read("calcite language", 2), "language", "calcite language query")
-    check(read("calcite language auto", 2), "language auto", "calcite language auto")
-    check(read("calcite language ja", 2), "language ja", "calcite language ja")
-    check(read("calcite language pt", 2), "language pt", "calcite language pt")
-    check(read("calcite language", 0), "command.unknown.command @0 | calcite language<--[HERE]", "calcite language at level 0")
+    check(subtree(tree(2, 0), "flyspeed"), "flyspeed!*(<speed:{f_id}>*)", "flyspeed")
+    check(subtree(tree(2, 0), "dimension"), "dimension!(<dimension:{d}>*(<target:{e_id}>*))", "dimension")
+    check(subtree(tree(2, 0), "language"), "language!*(auto* en* zh* ja* es* pt* nb* sv*)", "language")
+    check(read("language", 2), "language", "language query")
+    check(read("language auto", 2), "language auto", "language auto")
+    check(read("language ja", 2), "language ja", "language ja")
+    check(read("language pt", 2), "language pt", "language pt")
+    check(read("language nb", 2), "language nb", "language nb")
+    check(read("language sv", 2), "language sv", "language sv")
+    check(read("language", 1), "command.unknown.command @0 | language<--[HERE]", "language at level 1")
     check(subtree(tree(2, 0), "gmsp"), "gmsp!*(<target:{e_id}>*)", "gmsp")
     check(subtree(tree(4, 0), "pregen"), "pregen!(start* pause* continue* cancel* progress* selection* spawn* worldborder* silent* dimension(<dimension:{d}>*) world(<dimension:{d}>*) center*(<x:{dbl_id}>(<z:{dbl_id}>*)) radius(<radius:{dbl_id}>*(<radius_z:{dbl_id}>*)) shape(square* rectangle* circle* ellipse* diamond* triangle* pentagon* hexagon* star*) pattern(region* concentric* spiral* loop*) quiet(<seconds:{i_id}>*))", "pregen")
     // `restart`, into a program or by transfer (CAL-909).
     check(subtree(tree(4, 0), "restart"), "restart!*(transfer* into(<path:{gs_id}>*))", "restart")
     check(subtree(tree(4, 0), "quarantine"), "quarantine!(list* release(<id:{i_id}>*))", "quarantine")
-    check(subtree(tree(4, 0), "update"), "update!*(check* rollback* <options:{gs_id}>*)", "update")
+    check(subtree(tree(4, 0), "update"), "update!*(check* rollback* channel*(release* nightly*) <options:{gs_id}>*)", "update")
     check(subtree(tree(4, 0), "upgrade"), "upgrade!*(check* <options:{gs_id}>*)", "upgrade")
     check(read("tps", 2), "tps", "tps at level 2")
     check(read("tps", 1), "command.unknown.command @0 | tps<--[HERE]", "tps needs gamemasters")
     check(read("mspt", 2), "mspt", "mspt at level 2")
     check(read("mspt xray", 2), "mspt xray", "mspt xray at level 2")
     check(read("health", 2), "health", "health at level 2")
-    check(read("calcite health", 2), "health", "calcite health")
+    check(read("diag", 4), "diag", "diag at level 4")
+    check(read("diag full", 4), "diag full", "diag full at level 4")
+    check(read("diag", 3), "command.unknown.command @0 | diag<--[HERE]", "diag needs an owner")
     check(read("profile start 30s --share", 3), "profile start 30s --share", "profile start options")
     check(read("profile stop --local", 3), "profile stop --local", "profile stop options")
     check(read("profile spikes", 3), "profile spikes", "profile spikes")
     check(read("profile entities", 3), "profile entities", "profile entities")
     check(read("profile chunks", 3), "profile chunks", "profile chunks")
     check(read("profile plugins", 3), "profile plugins", "profile plugins")
-    check(read("calcite profile plugins", 3), "profile plugins", "calcite profile plugins")
     check(read("profile xray", 3), "profile xray", "profile xray")
-    check(read("calcite profile xray", 3), "profile xray", "calcite profile xray")
     check(read("profile monitor 25", 3), "profile monitor 25", "profile monitor")
-    check(read("calcite profile status", 3), "profile status", "calcite profile status")
+    check(read("profile status", 3), "profile status", "profile status")
     check(read("profile start", 2), "command.unknown.command @0 | profile start<--[HERE]", "profile needs admins")
-    print("ok")
+    println("ok")
 }
 
 // The tree, written and read back: each node's name, `!` where it's restricted, `*` where it

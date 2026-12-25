@@ -15,41 +15,111 @@ Um objeto é criado oculto, mostrado aos jogadores um de cada vez e destruído p
 
 | Chamada | Faz | Falha com |
 | --- | --- | --- |
-| `virtual_create(kind, spec)` | Cria um objeto de um tipo `VIRTUAL_KIND_*` a partir de um compound NBT, ainda sem mostrá-lo a ninguém. Região ou instância global. | `unsupported` para um tipo que não foi feito, `bad_layout` se `spec` não decodifica, `bad_argument` se quebra as regras do tipo, `denied` além dos 4096 objetos do plugin ou dos 128 MiB que os objetos de todos os plugins dividem. |
-| `virtual_update(object, spec)` | Altera os campos que `spec` traz e reenvia o objeto aos jogadores que o veem. Região ou instância global. | `bad_layout`, `bad_argument`, `denied` além do limite de um jogador ou dos 128 MiB que os objetos de todos os plugins dividem. |
-| `virtual_show(object, player)` | Mostra o objeto a um jogador na região que faz a chamada. Mostrar de novo não faz nada. | `stale_handle` se o jogador saiu, `denied` além do limite dele ou dos 128 MiB que os objetos de todos os plugins dividem. |
-| `virtual_hide(object, player)` | Oculta o objeto de um jogador na região que faz a chamada. Ocultar de novo não faz nada. | `stale_handle` se o jogador saiu. |
+| `virtual_create(kind, spec)` | Cria um objeto de um tipo `VIRTUAL_KIND_*` a partir de um compound NBT, ainda sem mostrá-lo a ninguém. Região ou instância global. | `unsupported` para um tipo que não foi feito, `bad_layout` se `spec` não decodifica, `bad_argument` se quebra as regras do tipo, `denied` além dos 4096 objetos do plugin ou dos 128 MiB que os objetos de todos os plugins dividem, `not_found` para um mundo que o servidor não tem, `wrong_phase` em uma chamada `mob_ai`. |
+| `virtual_update(object, spec)` | Altera os campos que `spec` traz e reenvia o objeto aos jogadores que o veem. Região ou instância global. | `bad_layout`, `bad_argument`, `not_found` para um mundo que o servidor não tem, `denied` além do limite de um jogador ou dos 128 MiB que os objetos de todos os plugins dividem. |
+| `virtual_show(object, player)` | Mostra o objeto a um jogador na região que faz a chamada. Mostrar de novo não faz nada. | `stale_handle` se o jogador saiu, `out_of_region` para um jogador em outro lugar, `denied` além do limite dele ou dos 128 MiB que os objetos de todos os plugins dividem, ou para um diálogo que outro jogador está vendo. |
+| `virtual_hide(object, player)` | Oculta o objeto de um jogador na região que faz a chamada. Ocultar de novo não faz nada. | `stale_handle` se o jogador saiu, `out_of_region` para um jogador em outro lugar. |
 | `virtual_destroy(object)` | Remove o objeto de todos os jogadores que o veem. Região ou instância global. | |
 
 Toda chamada também falha com `bad_handle` para um handle que não é um dos objetos do plugin, e com `stale_handle` para um já destruído.
 
 Uma chamada do plugin (um handler, uma tarefa ou um comando) pode fazer no máximo 16384 mudanças nos seus objetos, e juntas elas podem tocar no máximo 1048576 blocos falsos: os blocos de um spec contam uma vez, e de novo para cada jogador a quem são enviados quando um objeto é mostrado, escondido, mudado ou destruído. Uma mudança além de qualquer um dos dois limites falha com `denied`, exceto a primeira mudança de uma chamada, que é feita não importa quantos blocos toque, então um objeto mostrado a muitos jogadores sempre pode ser mudado ou destruído.
 
-Os objetos de todos os plugins dividem um total de 128 MiB, então os objetos de um plugin podem deixar sem espaço os de outro. Um objeto conta o que um reinício a quente leva dele: 16 bytes por bloco falso, os campos de uma entidade falsa ou holograma (os mesmos bytes que o limite de 256 KiB dele conta), 16 bytes por jogador a quem é mostrado, e 32 bytes mais os nomes do mundo e do plugin dele. Uma criação, uma exibição ou uma atualização que faça um objeto ocupar mais falha com `denied` se passar do total, e o servidor registra um aviso com o nome do plugin, no máximo uma vez por minuto para cada plugin. Destruir ou esconder um objeto, ou uma atualização que o faça ocupar menos, devolve o espaço.
-
-Abre menus de baú (`minecraft:generic_9x1` a `minecraft:generic_9x6`), `minecraft:anvil` e `minecraft:hopper`. Use o identificador retornado para preencher os espaços durante a chamada de abertura. `inventory_click` fornece um instantâneo somente para leitura. Os cliques não movem itens do menu nem do jogador; fechar restaura o cursor.
+Os objetos de todos os plugins dividem um total de 128 MiB, então os objetos de um plugin podem deixar sem espaço os de outro. Um objeto conta o que um reinício a quente leva dele: 16 bytes por bloco falso, os campos de uma entidade falsa ou holograma (os mesmos bytes que o limite de 256 KiB dele conta), os campos de uma barra de chefe, um placar, uma entrada da lista ou um diálogo, 64 bytes para uma borda, 16 bytes por jogador a quem é mostrado, e 32 bytes mais os nomes do mundo e do plugin dele. Uma criação, uma exibição ou uma atualização que faça um objeto ocupar mais falha com `denied` se passar do total, e o servidor registra um aviso com o nome do plugin, no máximo uma vez por minuto para cada plugin. Destruir ou esconder um objeto, ou uma atualização que o faça ocupar menos, devolve o espaço.
 
 As mudanças de uma chamada valem quando ela retorna, e são enviadas aos jogadores no fim do tick. As chamadas seguintes na mesma invocação já as veem, então um objeto pode ser criado, mostrado e destruído num só comando. Se a invocação falhar, nenhuma das mudanças dela fica.
 
 ## Tipos {#kinds}
 
-| Tipo | O que é | Feito |
-| --- | --- | --- |
-| `VIRTUAL_KIND_FAKE_BLOCK` | Blocos mostrados no lugar dos reais. | Sim |
-| `VIRTUAL_KIND_FAKE_ENTITY` | Uma entidade, incluindo entidades de exibição. | Sim |
-| `VIRTUAL_KIND_HOLOGRAM` | Linhas de texto flutuando numa posição. | Sim |
-| `VIRTUAL_KIND_BOSS_BAR` | Uma barra de chefe. | Sim |
-| `VIRTUAL_KIND_SCOREBOARD` | Uma barra lateral ou equipe. | Sim |
-| `VIRTUAL_KIND_TAB_LIST` | Uma entrada na lista de jogadores. | Sim |
-| `VIRTUAL_KIND_DIALOG` | Uma tela de diálogo. | Sim |
-| `VIRTUAL_KIND_CAMERA` | Uma posição de câmera de onde o jogador vê. | Sim |
-| `VIRTUAL_KIND_WORLD_BORDER` | Uma borda do mundo que só aquele jogador vê. | Sim |
+| Tipo | O que é |
+| --- | --- |
+| `VIRTUAL_KIND_FAKE_BLOCK` | [Blocos](#fake-blocks) mostrados no lugar dos reais. |
+| `VIRTUAL_KIND_FAKE_ENTITY` | Uma [entidade](#fake-entities-and-holograms), incluindo entidades de exibição. |
+| `VIRTUAL_KIND_HOLOGRAM` | [Linhas de texto](#fake-entities-and-holograms) flutuando numa posição. |
+| `VIRTUAL_KIND_BOSS_BAR` | Uma [barra de chefe](#virtual-hud). |
+| `VIRTUAL_KIND_SCOREBOARD` | Uma [barra lateral, uma equipe ou pontuações](#virtual-hud) na lista de jogadores ou abaixo dos nomes. |
+| `VIRTUAL_KIND_TAB_LIST` | Uma entrada, um cabeçalho e rodapé ou jogadores ocultos na [lista de jogadores](#virtual-hud). |
+| `VIRTUAL_KIND_DIALOG` | Uma tela de [diálogo](#dialogs). |
+| `VIRTUAL_KIND_CAMERA` | Uma posição de [câmera](#camera-and-border) de onde o jogador vê. |
+| `VIRTUAL_KIND_WORLD_BORDER` | Uma [borda do mundo](#camera-and-border) que só aquele jogador vê. |
 
 ## Diálogos {#dialogs}
 
-Crie um diálogo com `calcite.kit.Dialog.notice`, `Dialog.confirmation` ou um `Dialog` com até oito botões e oito campos de texto. Passe `dialog.spec()` para `virtual_create(VIRTUAL_KIND_DIALOG, ...)` e chame `virtual_show` para um jogador. Use `virtual_hide` antes de mostrar o mesmo objeto a outro jogador. Uma atualização substitui a especificação inteira.
+Crie um diálogo com `calcite.kit.Dialog.notice`, `Dialog.confirmation` ou um `Dialog` com até oito botões. Passe `dialog.spec()` para `virtual_create(VIRTUAL_KIND_DIALOG, ...)` e chame `virtual_show` para um jogador. Use `virtual_hide` antes de mostrar o mesmo objeto a outro jogador. Uma atualização substitui a especificação inteira.
 
-Adicione `@on_dialog fn answered(ctx: GlobalCtx, answer: DialogAnswer) ! AbiError` e inclua sua parte em `@plugin`. A resposta traz o objeto, o jogador, o índice do botão a partir de zero e valores de campos não confiáveis. Um diálogo novo substitui o anterior, e cada exibição aceita no máximo uma resposta. O recarregamento invalida a exibição anterior e os diálogos não sobrevivem à reinicialização a quente.
+O título e cada rótulo têm de 1 a 1024 bytes de texto simples. `kind` é `notice` (um botão), `confirmation` (dois) ou `multi_action`.
+
+Um diálogo tem até 16 campos, mostrados na ordem em que você os adiciona:
+
+| Método | Campo | Na resposta |
+| --- | --- | --- |
+| `text(name, label, max_length: 32, lines: 1, initial: "")` | Uma caixa de texto. | O texto dela, em `fields`. |
+| `checkbox(name, label, initial: false)` | Uma caixa de seleção. | Se está marcada, em `flags`. |
+| `choice(name, label, options, initial: "")` | Um botão que alterna entre até 64 opções. `options` associa o ID de cada opção ao rótulo dela. Começa em `initial` ou na primeira opção. | O ID escolhido, em `fields`. |
+| `number(name, label, start, end, step: 0.0, initial: none)` | Um controle deslizante de `start` a `end`. Começa em `initial` ou em `start`, e com `step` só para em passos inteiros a partir dali. | O número dele, em `numbers`. |
+
+Os nomes e os IDs têm de 1 a 32 letras minúsculas, dígitos e `_`, e dois campos não podem ter o mesmo nome. Uma caixa de texto tem até 64 linhas, e as caixas de texto de um diálogo comportam até 8192 caracteres no total. Em uma caixa de várias linhas, o texto que passa para a linha seguinte também conta, com cerca de 32 caracteres por linha, e um texto `initial` que precisa de mais linhas do que a caixa tem a deixa vazia. `fields` é um jeito mais curto de adicionar até oito caixas de texto de 32 caracteres: associa cada nome ao rótulo dele, e elas vêm antes dos outros campos.
+
+O `start` de um controle deslizante é menor que o `end`, `initial` fica entre os dois e `step` não passa da distância entre eles. O controle só para em `end` se houver um número inteiro de passos até lá.
+
+`paragraph(text)` e `item(stack, description: "", tooltip: true, decorations: true)` adicionam até 16 textos e itens abaixo da mensagem. `stack` é o que `item_make` retorna, `description` aparece ao lado e `decorations` é a quantidade e a barra de durabilidade.
+
+Um plugin que escreve o NBT da especificação por conta própria usa `inputs`, uma lista de compostos com `kind` (`text`, `checkbox`, `choice` ou `number`), `name`, `label` e os argumentos acima com os mesmos nomes, em que `options` é uma lista de `{id, label}`. `body` é uma lista de `{text}` e `{item, description, tooltip, decorations}`. `max_length` e `lines` são int, os valores de um controle deslizante float, e o que está ligado ou não, byte. Um servidor anterior a `inputs` e `body` retorna `bad_argument` para uma especificação que tenha qualquer um dos dois. Todo servidor cujo `abi_version` é 1.18 ou mais recente aceita os dois.
+
+Adicione `@on_dialog fn answered(ctx: GlobalCtx, answer: DialogAnswer) ! AbiError` e inclua sua parte em `@plugin`. A resposta traz o objeto, o jogador, o índice do botão a partir de zero e os valores pelo nome do campo. Os valores vêm do cliente, então não confie no texto deles: ele pode ter caracteres que ninguém consegue digitar na caixa, como `§`. Uma resposta que o diálogo não pode ter dado, por exemplo com uma opção que ele não tem ou um texto longo demais, nunca chega ao plugin. Um diálogo novo substitui o anterior, e cada exibição aceita no máximo uma resposta. O recarregamento invalida a exibição anterior e os diálogos não sobrevivem à reinicialização a quente.
+
+`/nick` pede um apelido e o mostra antes do nome do jogador:
+
+```calx
+import calcite.{AbiError, GlobalCtx, RegionCtx, VIRTUAL_KIND_DIALOG}
+import calcite.attrs.{command, on_dialog, permission, plugin}
+import calcite.kit.{Dialog, DialogAnswer, Source, Text}
+
+@plugin(id: "nick", name: "Nicknames", version: "0.1.0")
+pub struct Nicknames {
+    use_nick: UseNick
+    nick: Nick
+    answered: Answered
+}
+
+@permission("nick.use")
+pub struct UseNick {}
+
+@command("nick", requires: "nick.use")
+pub fn nick(ctx: RegionCtx, src: Source) ! Text {
+    let player = src.player() else fail Text.plain("Only players can use this.")
+    var ask = Dialog { title: "Nickname", buttons: ["Save", "Cancel"] }
+    ask.fields.insert("nickname", "What should people call you?")
+    try ctx.virtual_show(try ctx.virtual_create(VIRTUAL_KIND_DIALOG, ask.spec()), player)
+}
+
+@on_dialog
+pub fn answered(ctx: GlobalCtx, answer: DialogAnswer) ! AbiError {
+    try ctx.virtual_destroy(answer.object)
+    if answer.button != 0 { return }
+    let given = if let text = answer.fields.find("nickname") { text.copy() } else { String() }
+    // The text comes from the client, so nothing but letters gets into the markup.
+    var clean = String()
+    for b in given.to_bytes() {
+        if (b >= 65 and b <= 90) or (b >= 97 and b <= 122) { clean.push_str(String.from_utf8([b]) ?? String()) }
+    }
+    try ctx.player_set_prefix(answer.player, if clean.is_empty() { String() } else { "[{clean}] " })
+}
+```
+
+Este formulário pede uma cor e um número:
+
+```calx
+var form = Dialog { title: "Order wool", buttons: ["Order", "Cancel"] }
+let wool = try ctx.id_resolve(REGISTRY_ITEM, "minecraft:white_wool")
+try form.item(try ctx.item_make(wool, 1, []), description: "Sheared today")
+var colours = LinkedMap<String, String>()
+colours.insert("white", "White")
+colours.insert("red", "Red")
+form.choice("colour", "Colour", colours)
+form.number("count", "How many", 1.0, 64.0, step: 1.0)
+form.checkbox("gift", "Wrap it")
+```
 
 ## Câmera e borda {#camera-and-border}
 
@@ -61,8 +131,8 @@ As visualizações só são enviadas aos jogadores selecionados. Sair apaga a vi
 
 Os textos aceitam strings ou componentes. Campos inalterados podem ser omitidos, mas o modo do placar não pode mudar.
 
-- `VIRTUAL_KIND_BOSS_BAR`: `title` é obrigatório. `progress` é um ponto flutuante de 0 a 1 (padrão 1). Os inteiros `color`, `overlay` e `flags` valem 0 por padrão e aceitam 0–6, 0–4 e 0–7.
-- `VIRTUAL_KIND_SCOREBOARD`: `mode: sidebar` (padrão) aceita `title` e até 15 `lines`. `mode: team` aceita `title`, `prefix` e `suffix` opcionais, `color` inteiro (-1 para nenhuma cor, ou 0–15) e até 64 nomes distintos em `members` (40 bytes cada). `mode: list` e `mode: below_name` aceitam `title` e um composto `scores` com até 64 nomes (até 40 bytes cada) associados a inteiros NBT. O maior identificador prevalece em cada posição de exibição. Ao removê-lo, volta a próxima sobreposição ou o objetivo atual do mundo.
+- `VIRTUAL_KIND_BOSS_BAR`: `title` é obrigatório. `progress` é um ponto flutuante de 0 a 1 (padrão 1). Os inteiros `color`, `overlay` e `flags` valem 0 por padrão e aceitam de 0 a 6, de 0 a 4 e de 0 a 7, respectivamente.
+- `VIRTUAL_KIND_SCOREBOARD`: `mode: sidebar` (padrão) aceita `title` e até 15 `lines`. `mode: team` aceita `title`, `prefix` e `suffix` opcionais, `color` inteiro (-1 para nenhuma cor, ou de 0 a 15) e até 64 nomes distintos em `members` (40 bytes cada). `mode: list` e `mode: below_name` aceitam `title` e um composto `scores` com até 64 nomes (até 40 bytes cada) associados a inteiros NBT. O maior identificador prevalece em cada posição de exibição. Ao removê-lo, volta a próxima sobreposição ou o objetivo atual do mundo.
 - `VIRTUAL_KIND_TAB_LIST`: `label` é obrigatório. Os inteiros `latency` (milissegundos) e `order` são não negativos e valem 0 por padrão. `mode: header_footer` aceita `header` e `footer`. O maior identificador prevalece. Ao removê-lo, volta a próxima sobreposição ou ambos os campos são limpos.
 
 `mode: sidebar` também aceita até 15 `entries` no lugar de `lines`. Cada composto tem um `label` de texto, um `score` inteiro NBT (que pode ser negativo) e um `number_format` opcional: `{mode:"blank"}` oculta o número, `{mode:"styled",style:{bold:1b}}` aplica um estilo e `{mode:"fixed",text:"Pontos"}` substitui o número por texto. Sem formato, o inteiro aparece sem estilo. Uma atualização que define `entries` substitui `lines`, e vice-versa.
@@ -163,7 +233,7 @@ Inscreva-se em `virtual_interact` para receber ataques e usos nas entidades fals
 
 Uma recarga remove os objetos da versão antiga de todo jogador assim que a nova versão carrega, e daí em diante os handles antigos estão vencidos. Se a recarga falhar, a versão antiga mantém os objetos dela. Descarregar um plugin, ou desativá-lo após uma falha, remove os objetos dele.
 
-Um reinício a quente leva cada objeto, o handle dele e quem o vê. Um jogador mantido em jogo continua vendo o que via, e um que passa de novo pela configuração recebe os chunks com os blocos falsos dentro. As entidades falsas são removidas e enviadas de novo quando o jogador é assumido. Se um plugin não carregar no novo processo, os objetos dele são removidos e os blocos reais são enviados de novo. Se o que é levado passar de algum limite, como o total de 128 MiB, os objetos que não cabem, na ordem em que foram criados, são removidos do mesmo jeito.
+Um reinício a quente leva cada objeto, exceto os diálogos, com o handle dele e quem o vê. Um jogador mantido em jogo continua vendo o que via, e um que passa de novo pela configuração recebe os chunks com os blocos falsos dentro. As entidades falsas são removidas e enviadas de novo quando o jogador é assumido. Se um plugin não carregar no novo processo, os objetos dele são removidos e os blocos reais são enviados de novo. Se o que é levado passar de algum limite, como o total de 128 MiB, os objetos que não cabem, na ordem em que foram criados, são removidos do mesmo jeito.
 
 Um jogador que sai não vê nada ao voltar. Mostre os objetos a ele de novo.
 

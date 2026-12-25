@@ -82,7 +82,7 @@ int32_t calcite_v1_packet_cancel(uint64_t ctx);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 126 | 1.0 | region, global, net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+| 126 | 1.0 | region, global, net, server, live | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
 
 ```c
 int32_t calcite_v1_packet_send(uint64_t ctx, uint64_t connection, uint32_t state, uint32_t packet, const uint8_t* data_ptr, size_t data_len);
@@ -154,7 +154,7 @@ int32_t calcite_v1_channel_register(uint64_t ctx, const uint8_t* channel_ptr, si
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 130 | 1.0 | region, global, net | `modded_clients` | `modded_clients` | プロトコルバージョンに非依存 |
+| 130 | 1.0 | region, global, net, server, live | `modded_clients` | `modded_clients` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_custom_payload_send(uint64_t ctx, uint64_t connection, const uint8_t* channel_ptr, size_t channel_len, const uint8_t* payload_ptr, size_t payload_len);
@@ -229,11 +229,11 @@ int32_t calcite_v1_registry_remap(uint64_t ctx, uint64_t connection, uint32_t re
 
 ## auth_complete
 
-オフラインログインを判定します。プロバイダーの呼び出しでは接続ハンドルを使います。後のグローバルコールバックでは、その呼び出しで受け取ったログイントークンを使います。コールバックが成功したときにのみ判定が適用されます。
+認証プロバイダーが扱うログインを判定します。プロバイダーの呼び出しでは接続ハンドルを使います。後のグローバルコールバックでは、その呼び出しで受け取ったログイントークンを使います。コールバックが成功したときにのみ判定が適用されます。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 134 | 1.0 | net, global | `auth` | `providers` | プロトコルバージョンに非依存 |
+| 134 | 1.0 | net, global, server, live | `auth` | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_auth_complete(uint64_t ctx, uint64_t connection, uint32_t accept, const uint8_t* profile_ptr, size_t profile_len);
@@ -253,7 +253,7 @@ int32_t calcite_v1_auth_complete(uint64_t ctx, uint64_t connection, uint32_t acc
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 160 | 1.0 | global, region, net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+| 160 | 1.0 | global, region, net, server, live | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
 
 ```c
 int32_t calcite_v1_packet_intercept_for(uint64_t ctx, uint64_t subscription, uint64_t connection, uint32_t on);
@@ -264,5 +264,364 @@ int32_t calcite_v1_packet_intercept_for(uint64_t ctx, uint64_t subscription, uin
 | `subscription` | [`handle:subscription`](README.md#handles) | `packet_intercept` が返すクライアント向けパケット捕捉。 |
 | `connection` | `u64` | 接続ハンドル。0 は全接続。 |
 | `on` | `bool` | その接続のパケットを捕捉するか。 |
+
+成功時は 0 を返します。
+
+## connection_translate
+
+ハンドシェイクのパケット呼び出し中に現在の接続の生フレーム変換を排他取得します。取得後は status、login、configuration、play の全受信フレームがデコード前に `frame` 呼び出しへ渡され、Calcite の全送信フレームもエンコード後に `frame` 呼び出しへ渡されます（観測専用や状態遷移パケットを含む）。`PRIORITY_OBSERVE` では `denied`、ハンドシェイク外では `wrong_phase`、プロトコルが非正または不明なフラグでは `bad_argument`、他プラグインが取得済みなら `conflict`、別の接続では `stale_handle` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 206 | 1.3 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_translate(uint64_t ctx, uint64_t connection, int32_t client_protocol, uint32_t flags);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 現在の接続。 |
+| `client_protocol` | `i32` | クライアントが話すプロトコル番号（正の整数）。 |
+| `flags` | [`enum:TranslateFlag`](types.md#translateflag) | `TranslateFlag` のビットマスク（標準変換は 0）。 |
+
+成功時は 0 を返します。
+
+## frame_replace
+
+現在の `frame` 呼び出しのパケットIDと本体の両方を置換します。受信側の置換は新しいIDのサーバー向けパケットとしてデコードされ、送信側の置換は観測専用制限やサーバー側ID制限なしで直接クライアントへ送信されます。送受信の `frame` 呼び出し外では `wrong_phase`、IDが `0x7FFFFFFF` 超または本体が 2 MiB 超では `bad_argument`、変更上限 8 MiB 超では `budget_exceeded` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 207 | 1.3 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_frame_replace(uint64_t ctx, uint32_t packet, const uint8_t* data_ptr, size_t data_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `packet` | `u32` | 置換後のワイヤーパケットID。 |
+| `data` | `bytes` | 長さとIDを除いた置換後のパケット本体。 |
+
+成功時は 0 を返します。
+
+## frame_emit
+
+`connection_translate` で取得した接続に生フレームを送出します。`clientbound` は `connection_set_encryption`・`connection_set_compression` と呼び出し順を保ってクライアントへ直接送信され、`serverbound` は `frame` を再入せずに Calcite の受信ハンドラへ直接渡されます。`global` スコープからの呼び出しはネットワークスレッドで適用されます。未取得接続または `PRIORITY_OBSERVE` では `denied`、`closed`・認証プロバイダー呼び出し・`accepted` での `serverbound` では `wrong_phase`、不正な方向・ID・サイズでは `bad_argument`、切断済みなら `stale_handle`、8 MiB 超では `budget_exceeded` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 208 | 1.3 | net, global, server, live | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_frame_emit(uint64_t ctx, uint64_t connection, uint32_t direction, uint32_t packet, const uint8_t* data_ptr, size_t data_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 取得済みの接続。 |
+| `direction` | [`enum:Direction`](types.md#direction) | Calcite へサーバー向け注入するか、クライアントへ送信するか。 |
+| `packet` | `u32` | ワイヤーパケットID。 |
+| `data` | `bytes` | 長さとIDを除いたパケット本体。 |
+
+成功時は 0 を返します。
+
+## connection_state_read
+
+`connection` に保存されたこのプラグイン専用の接続ごとバイトバッファを読み取ります。未設定の場合は空バイト列を返します。状態はプラグインごとに分離され、切断時に自動解放されます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 209 | 1.3 | net, region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_connection_state_read(uint64_t ctx, uint64_t connection, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 対象の接続。 |
+
+結果: `bytes`. 保存されているバイト列（未設定時は空）。
+
+## connection_state_write
+
+`connection` にこのプラグイン専用の接続ごとバイトバッファを保存します（最大 256 KiB、空で消去）。同一呼び出し内の後続読み取りから即座に参照でき、切断まで保持されます。`closed` または認証プロバイダー呼び出しでは `wrong_phase` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 210 | 1.3 | net, region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_connection_state_write(uint64_t ctx, uint64_t connection, const uint8_t* data_ptr, size_t data_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 対象の接続。 |
+| `data` | `bytes` | 保存するバイト列（最大 256 KiB、空で消去）。 |
+
+成功時は 0 を返します。
+
+## connection_protocol_set
+
+現在の接続に記録されるクライアントプロトコル番号を設定します。`connection_info` とオンラインモードの X25519 セッション鍵導出に使用されます。`PRIORITY_OBSERVE` または別プラグインが `connection_translate` で取得済みなら `denied`、非正の値では `bad_argument`、`closed`・`accepted`・認証プロバイダー呼び出し・暗号化開始後・configuration/play では `wrong_phase`、別接続では `stale_handle` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 211 | 1.3 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_protocol_set(uint64_t ctx, uint64_t connection, int32_t protocol);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 現在の接続。 |
+| `protocol` | `i32` | クライアントのプロトコル番号（正の整数）。 |
+
+成功時は 0 を返します。
+
+## connection_info
+
+`connection` のメタデータを無名バイナリ NBT コンパウンドで返します。`handle` (Long)、`protocol` (Int)、`server_protocol` (Int)、`server_version` (String)、`state` (Int, `ProtocolState`)、`online_mode` (Byte)、`velocity_forwarding` (Byte)、`compression_threshold` (Int、サーバー設定のしきい値、無効時 -1)、`encrypted` (Byte)、`compressed` (Byte)、`translated` (Byte)、`host` (String、クライアントの接続先)、`typed_host` (String、プレイヤーが入力したホスト。SRV レコードで別の接続先に案内された場合は `host` と異なります。26.4 以降のクライアントだけが送り、それ以外は `host` と同じです)、`port` (Int)、`peer_ip` (String)、`peer_port` (Int) を含みます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 212 | 1.3 | net, region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_connection_info(uint64_t ctx, uint64_t connection, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 対象の接続。 |
+
+結果: `bytes`. 接続とサーバーのプロトコルメタデータを含む無名バイナリ NBT コンパウンド。
+
+## connection_disconnect
+
+`connection` を `reason` で正常切断します。状態に応じた切断パケット（handshake の login/transfer または login では `login_disconnect`、configuration/play では `disconnect`、status またはハンドシェイク受信前ではそのまま切断）を送信します。`PRIORITY_OBSERVE` では `denied`、`closed`・認証プロバイダー呼び出し・切断パケット変換中では `wrong_phase` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 213 | 1.3 | net, global, server, live | `raw_packets` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_connection_disconnect(uint64_t ctx, uint64_t connection, const uint8_t* reason_ptr, size_t reason_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 切断する接続。 |
+| `reason` | `bytes` | NBT テキストコンポーネント形式の切断理由（空で既定メッセージ）。 |
+
+成功時は 0 を返します。
+
+## connection_set_encryption
+
+`connection_translate` で取得した接続で AES-128-CFB8 暗号化を有効にします（`frame_emit` との呼び出し順を保持）。26.4 未満の対称鍵は 16 バイト、26.4 以降の分離鍵は 64 バイト (`in_key`, `in_iv`, `out_key`, `out_iv`) を渡します。未取得接続は `denied`、不正な長さは `bad_argument`、login 外または暗号化済みは `wrong_phase` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 214 | 1.3 | net, global, server, live | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_set_encryption(uint64_t ctx, uint64_t connection, const uint8_t* keys_ptr, size_t keys_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 取得済みの接続。 |
+| `keys` | `bytes` | 16 バイト（対称秘密鍵）または 64 バイト (`in_key`, `in_iv`, `out_key`, `out_iv`)。 |
+
+成功時は 0 を返します。
+
+## connection_set_compression
+
+`connection_translate` で取得した接続で zlib 圧縮を設定します（`frame_emit` との呼び出し順を保持）。0 以上で閾値（バイト）を有効化、-1 で無効化します。未取得接続は `denied`、-1 未満は `bad_argument` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 215 | 1.3 | net, global, server, live | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_set_compression(uint64_t ctx, uint64_t connection, int32_t threshold);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 取得済みの接続。 |
+| `threshold` | `i32` | 圧縮閾値（バイト）、または無効化の -1。 |
+
+成功時は 0 を返します。
+
+## connection_login_complete
+
+`connection_translate` と `TRANSLATE_FLAG_OWN_LOGIN` で取得した接続のログインを完了します。26.4.1 ログインパケットを送らずに Calcite の通常の入室検査（`pre_auth`、BAN、ホワイトリスト、人数上限、`player_login` イベント、重複ログイン処理）を実行し、既定では即座に configuration へ移行します（`enter_configuration` が 0 の場合は `login_acknowledged` 待ち）。`own_login` 未取得や `PRIORITY_OBSERVE` では `denied`、login 外・`closed`・開始済みでは `wrong_phase`、不正なプロフィールは `bad_argument` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 216 | 1.3 | net, global, server, live | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_login_complete(uint64_t ctx, uint64_t connection, const uint8_t* profile_ptr, size_t profile_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 取得済みの接続。 |
+| `profile` | `bytes` | `name` (String、必須)、任意の `uuid` (ハイフン有無の String または長さ 4 の IntArray)、任意の `properties` (最大 16 個の `{name, value, signature?}` リスト)、任意の `enter_configuration` (Byte または Int、既定 1) を持つ無名バイナリ NBT コンパウンド。 |
+
+成功時は 0 を返します。
+
+## registry_remap_fallback
+
+現在の接続のレジストリに対して多対一の送信フォールバック対応を設定します（例: 新ブロックを石へマップ）。そのレジストリの既存の全単射・フォールバック対応を置き換えます。`block` では `(server_block_state_id, client_block_state_id)`、それ以外では `(server_id, client_id)` の組を渡します。空配列は有効なフォールバックのみを解除し、全単射の `registry_remap` は維持します。`PRIORITY_OBSERVE` では `denied`、ハンドシェイク以外のパケットフック・`closed`・`accepted`・認証プロバイダー呼び出しでは `wrong_phase`、不正な引数は `bad_argument`、別接続は `stale_handle` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 217 | 1.3 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_registry_remap_fallback(uint64_t ctx, uint64_t connection, uint32_t registry, const uint8_t* mapping_ptr, size_t mapping_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 現在の接続。 |
+| `registry` | [`enum:Registry`](types.md#registry) | 対象のレジストリ。 |
+| `mapping` | `bytes` | リトルエンディアン `u32` ペア: サーバーID（`block` はブロック状態ID）、続けてクライアント側フォールバックID。 |
+
+成功時は 0 を返します。
+
+## custom_payload_channel
+
+現在のカスタムペイロードのチャンネルを特定します。数値のターゲットとペイロードのバイト列は変わりません。このプラグインが所有するチャンネルのネットワーク `message` コールバック以外では、構成タスクの実行中も含めて `wrong_phase` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 240 | 1.6 | net | `modded_clients` | `modded_clients` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_custom_payload_channel(uint64_t ctx, uint8_t* out_ptr, size_t out_cap);
+```
+
+結果: `str`. 名前空間を含む完全なチャンネル ID。
+
+## connection_server_steers
+
+`connection` のプレイヤーが操縦するものをサーバーが動かすかどうかを設定します。クライアント自身がまだ動かしていなかった時代の、変換されたクライアント向けです。有効な間は、操縦中のウマ、ラクダ、ブタ、ストライダー、オウムガイ、ハッピーガスト、ボート、いかだを、最後の `player_input` のキー、視線、騎乗ジャンプに従って、現在のクライアントが動かすのと同じように動かします。動きは、それが見えるほかの全員と同じように本人にも送られ、それに対する本人の `move_vehicle` は無視されます。設定するまでは無効で、再設定するか接続が閉じるまで保たれます。`PRIORITY_OBSERVE` の場合、またはこのプラグインが `connection_translate` で接続を取得していない場合は `denied`、play 以外と `closed`、`accepted`、認証プロバイダーの呼び出しでは `wrong_phase`、別の接続では `stale_handle` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 267 | 1.12 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_server_steers(uint64_t ctx, uint64_t connection, uint32_t on);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | このプラグインが取得した現在の接続。 |
+| `on` | `bool` | 操縦するものをサーバーが動かすかどうか。 |
+
+成功時は 0 を返します。
+
+## connection_clicks_by_item
+
+`connection` の `container_click` がコンポーネントなしで伝えたスタックを、アイテムと個数だけで比較するかどうかを設定します。サーバーと同じ形でコンポーネントを伝えられない、変換されたクライアント向けです。Calcite は、クリックが伝えるクライアント側の内容をサーバーの内容と比較し、異なるものを送信します。有効な間、`コンポーネントなし` は `なし` ではなく `不明` を意味するため、エンチャントされたスタックや名前付きのスタックがクリックのたびに再送されることはありません。設定または削除されたコンポーネントが一つでもあるスタックは、これまでどおり完全に比較されます。どちらの場合もクリックが動かすのはサーバー自身のスタックで、古い状態 ID のときはすべてが送信されます。設定するまでは無効で、再設定するか接続が閉じるまで保たれます。`PRIORITY_OBSERVE` の場合、またはこのプラグインが `connection_translate` で接続を取得していない場合は `denied`、play 以外と `closed`、`accepted`、認証プロバイダーの呼び出しでは `wrong_phase`、別の接続では `stale_handle` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 268 | 1.13 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_clicks_by_item(uint64_t ctx, uint64_t connection, uint32_t on);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | このプラグインが取得した現在の接続。 |
+| `on` | `bool` | コンポーネントのないスタックをアイテムと個数だけで比較するかどうか。 |
+
+成功時は 0 を返します。
+
+## connection_use_once
+
+変換されたクライアントの 1 回のクリックで使うものを 1 つだけにするかどうかを設定します。1 回のクリックは最大 4 回の使用で、順番はブロックまたはエンティティへのメインハンド、メインハンド単独、それらへのもう一方の手、もう一方の手単独です。サーバーと同じバージョンのクライアントは、最初に受け付けられた使用、またはブロックに対して失敗した使用で止まります。知らないブロックやアイテムの代わりに別のものを見せられている古いクライアントは、判断を誤って続けます。有効な間、終わったクリックの後の使用は何もしません。そのシーケンスは確認応答され、インベントリとクリックしたブロックが再送されます。使用が見送られた場合は、次の使用の番になります。同じクリックと見なすのは、同じティックか次のティックで、間に腕振り、キープアライブと ping への応答、チャンクバッチの受信通知、そして `use_item` の前のプレイヤーの現在位置（何かに乗っている間はどの位置でもよい）への `move_player_pos_rot` 1 つとその `client_tick_end` 以外がない場合です。プラグインがキャンセルした使用は、受け付けられたものとは数えません。設定するまでは無効で、再設定するか接続が閉じるまで保たれます。`PRIORITY_OBSERVE` の場合、またはこのプラグインが `connection_translate` で接続を取得していない場合は `denied`、play 以外と `closed`、`accepted`、認証プロバイダーの呼び出しでは `wrong_phase`、別の接続では `stale_handle` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 269 | 1.14 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_use_once(uint64_t ctx, uint64_t connection, uint32_t on);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | このプラグインが取得した現在の接続。 |
+| `on` | `bool` | 受け付けられた使用より後の使用を、クリックが終わるまで省くかどうか。 |
+
+成功時は 0 を返します。
+
+## connection_resend
+
+変換されたクライアントに、すでに持っているチャンクとアイテムをもう一度送信します。リソースパックを受け入れたときなど、これ以降それらの見せ方が変わるクライアント向けです。呼び出しが成功すると、クライアントがチャンクを受け取るペースで、まだ届いていないチャンクが残した空きを使って、近いものから順に送信されます。インベントリと、開いているメニューのアイテムはすぐに送信されます。各チャンクは送信時点の内容を持つ `level_chunk_with_light` で、ほかのものと同じようにフレームとしてプラグインに届きます。その間もクライアントはチャンクを持ち続けるため、その中の変更や動きはこれまでどおり送信されます。いずれかの軸でプレイヤーから 33 を超えて離れたチャンクは再送されません。まだ残っている間に呼び出すと、最初からやり直します。`PRIORITY_OBSERVE` の場合、またはこのプラグインが `connection_translate` で接続を取得していない場合は `denied`、play 以外と `closed`、`accepted`、認証プロバイダーの呼び出しでは `wrong_phase`、別の接続では `stale_handle` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 274 | 1.16 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_resend(uint64_t ctx, uint64_t connection);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | このプラグインが取得した現在の接続。 |
+
+成功時は 0 を返します。
+
+## pack_registry_send
+
+コンフィグレーション中のクライアントに、その Mod のデータパックレジストリを送ります。Mod が `RegistryDataLoader.SYNCHRONIZED_REGISTRIES` に追加するレジストリで、クライアントはどのサーバーからも送られることを前提としています。エントリは、有効なデータパックの `data/<namespace>/<folder>/` とその下のフォルダーにある `.json` ファイルです。ファイルの ID は `.json` を除いた `<namespace>:<path>` です。各 ID について最後のパックのファイルが使われ、クライアントは JSON を NBT にしたものを ID 順に受け取ります。null のフィールドは省かれます。送れないファイルはログに記録され、除外されます。JSON でないもの、リストに null を含むもの、1 MiB を超えるものです。ファイルがなければ、クライアントは空のレジストリを受け取ります。呼び出しが終わった後に、その呼び出しのカスタムペイロードと順番どおりに送られ、何度呼び出しても 1 回のコンフィグレーションにつき 1 回だけです。名前やフォルダーとして使えない場合は `bad_argument`、コンフィグレーション以外では `wrong_phase`、サーバー自身が送るレジストリには `denied` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 420 | 1.22 | net | `modded_clients` | `modded_clients` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_pack_registry_send(uint64_t ctx, uint64_t connection, const uint8_t* registry_ptr, size_t registry_len, const uint8_t* folder_ptr, size_t folder_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | 接続。 |
+| `registry` | `str` | レジストリの名前。例: `mymod:gem_type`。 |
+| `folder` | `str` | 各名前空間の中のフォルダー。例: `mymod/gem_type`。 |
+
+成功時は 0 を返します。
+
+## connection_resend_chunk
+
+変換されたクライアントに、すでに持っているチャンクを 1 つだけもう一度送信します。変更された内容よりもチャンクそのものを受け取るほうがよいクライアント向けです。たとえば 1.13.2 までのゲームは、`section_blocks_update` のブロックごとに光を自分で計算するため、地面よりずっと高い場所に大きな床ができると止まってしまいます。呼び出しが成功すると、そのチャンクは `connection_resend` が待たせているものより先に、まだ届いていないチャンクが残した空きを使って、呼び出し前の変更が光に反映されしだい、たいていは数 tick 以内に送信されます。送信時点の内容を持つ `level_chunk_with_light` で、ほかのものと同じようにフレームとしてプラグインに届きます。その間もクライアントはチャンクを持ち続けるため、その中の変更や動きはこれまでどおり送信されます。待っている間にもう一度要求されたチャンクは最大 2 回送信され、最後の 1 回には最後の呼び出しより前の変更がすべて含まれます。1,024 個が待っているときにさらに 1 つ要求すると、`connection_resend` と同じように、クライアントが持つすべてのチャンクが送信されます。クライアントが持っていないチャンクや、いずれかの軸でプレイヤーから 33 を超えて離れたチャンクについては何も送信されません。ワールドの外のチャンクでは `bad_argument` を返します。`PRIORITY_OBSERVE` の場合、またはこのプラグインが `connection_translate` で接続を取得していない場合は `denied`、play 以外と `closed`、`accepted`、認証プロバイダーの呼び出しでは `wrong_phase`、別の接続では `stale_handle` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 426 | 1.26 | net | `raw_packets` | `raw_packets` | プロトコルバージョンに依存 |
+
+```c
+int32_t calcite_v1_connection_resend_chunk(uint64_t ctx, uint64_t connection, int32_t chunk_x, int32_t chunk_z);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `connection` | [`handle:connection`](README.md#handles) | このプラグインが取得した現在の接続。 |
+| `chunk_x` | `i32` | チャンクの X 座標。ブロックの X を 16 で割って切り下げた値です。 |
+| `chunk_z` | `i32` | チャンクの Z 座標。 |
 
 成功時は 0 を返します。

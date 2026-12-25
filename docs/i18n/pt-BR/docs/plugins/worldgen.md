@@ -32,19 +32,19 @@ pub fn terrain(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiEr
 }
 ```
 
-A reivindicação funciona como em [Provedores](providers.md): exige a capacidade `providers`, `replace: true` e um alvo que seja um ID de dimensão, como `minecraft:overworld`, ou `*` para todas as dimensões. A maior prioridade vence em uma dimensão, e o operador pode fixar uma em `plugins/overrides.toml`.
+A reivindicação funciona como em [Provedores](providers.md): exige a capacidade `providers` e um alvo que seja um ID de dimensão, como `minecraft:overworld`, ou `*` para todas as dimensões. Também exige `replace: true`, a menos que seja um wrapper de estágios. A maior prioridade vence em uma dimensão, e o operador pode fixar uma em `plugins/overrides.toml`. Sem `stages:`, a reivindicação cobre só o estágio `terrain`, que preenche os estados de bloco, e não pode ser um wrapper.
+
+`stages:` escolhe o que a reivindicação cobre, como uma máscara: `1 << stage` para cada [`WorldgenStage`](../../../../../docs/plugins/api/types.md#worldgenstage), 128 para o ponto de nascimento e 256 para a busca de estruturas. `stages: 36` cobre `terrain` e `features`. Omita `replace: true` para usar um wrapper nos estágios de chunk. Com `stages:`, `@override` se registra com `worldgen_claim` em vez de `provider_claim`. `worldgen_claim` falha com `bad_argument` para uma máscara vazia, um bit desconhecido ou um alvo que não é `*` nem um ID com namespace, com `conflict` quando o plugin já reivindica um dos estágios para o alvo, e com `wrong_phase` depois do carregamento.
 
 ## Quando roda {#when-it-runs}
 
-Provedores nativos precisam ser compilados a partir do código-fonte com a tabela de workers do SDK e estar em `trusted-source-plugins`, não em `trusted-plugins`. Provedores WASM podem rodar quando o Wasmtime e a geração de terreno estão ativos. A gravação guarda o terreno aplicado; a reprodução lê esses resultados sem chamar o provedor.
+Provedores nativos precisam ser compilados a partir do código-fonte pelo servidor, com `compile-source-plugins=true` e o ID em `trusted-source-plugins`, não em `trusted-plugins`. Uma biblioteca nativa pré-compilada não consegue gerar terreno. Um provedor WASM não precisa de nenhuma das duas configurações. A gravação guarda o terreno aplicado; a reprodução lê esses resultados sem chamar o provedor.
 
 Sem o recurso, `provider_claim` falha com `unsupported` e o plugin não carrega. `@override` faz sua reivindicação enquanto o plugin carrega, com ou sem o recurso, então um provedor que deve ser opcional precisa de um registro próprio. Uma forma é colocar o provedor em um plugin à parte. Outra mantém um só plugin: implemente `Part` à mão, faça seu `part_target` chamar o `part_target` do provedor gerado só quando `has_feature(FEATURE_WORLDGEN)` for verdadeiro e encaminhe `part_call` para ele.
 
-Uma reivindicação de dimensão antiga substitui apenas o estágio `terrain` do vanilla, que preenche os estados de bloco.
-
 Um wrapper de `initial_mobs` pode manter ou suprimir a geração de mobs do vanilla e adicionar entidades com `worldgen_add_entity`, mas não pode inspecionar nem alterar os mobs do vanilla. O vanilla ainda gera seus mobs depois da iluminação. As entidades do provedor usam os IDs e as seeds normais. A reprodução usa a decisão e as entidades gravadas.
 
-O registro explícito com `worldgen_claim` usa uma máscara de estágios. Nessa máscara, as regras de superfície e a escavação formam um único estágio, `surface_and_carvers`. O vanilla intercala as duas operações, então elas não podem ser reivindicadas separadamente. Um wrapper que apenas delega ao vanilla deve gerar um chunk idêntico ao do vanilla.
+Na máscara de estágios, as regras de superfície e a escavação formam um único estágio, `surface_and_carvers`. O vanilla intercala as duas operações, então elas não podem ser reivindicadas separadamente. Um wrapper que apenas delega ao vanilla deve gerar um chunk idêntico ao do vanilla.
 
 Por enquanto, a escolha do ponto de nascimento e a busca de estruturas só aceitam substituições. Uma máscara de wrapper que inclua qualquer uma dessas operações retorna `bad_argument`.
 
@@ -52,14 +52,53 @@ Para `structure_starts`, uma substituição retorna por `invocation_output` uma 
 
 As chamadas rodam em várias threads de trabalho ao mesmo tempo, então o provedor não deve guardar estado entre elas. Tudo de que um chunk precisa vem do estágio, da seed e das próprias seções do chunk. Uma chamada que falha ou gera uma falha grave conta para o limite de falhas do plugin e, depois que ele é desativado, a próxima reivindicação ou o vanilla gera os chunks seguintes.
 
+[Mapas de mundos e geradores](../guide/maps.md) mostra como desenhar sem um servidor o que um gerador cria e como conferir se ele cria os mesmos chunks todas as vezes.
+
+## Cache do worker {#worker-cache}
+
+Ative `init` (3) com `provider_claim_ops(claim, 9)` no carregamento, ou `init` e `shutdown` (4) com a máscara `25`. Isso vale apenas para reivindicações de chunks; nada muda para o ponto de nascimento e a busca de estruturas. `init` recebe a semente bruta, Y mínimo, altura e ID do mundo. Retorne até 64 KiB com `invocation_output`. As etapas leem esses bytes após o ID da operação em `invocation_input`. O host mantém o cache imutável por reivindicação e cópia do worker.
+
+Gere os mesmos bytes para as mesmas entradas. Não guarde estado em globais nativas nem na memória WASM. Os hooks não têm chunk, RNG da etapa nem relógio do servidor. O cache pode ser reconstruído após um período ocioso. `shutdown` recebe seus bytes quando a cópia é descartada normalmente. O replay lê o terreno gravado sem executar os hooks.
+
+## Tipos de característica {#feature-types}
+
+Um provedor `"feature"` é um tipo de característica do plugin, `Feature` no vanilla. O alvo da reivindicação é o ID do tipo. Um arquivo `worldgen/feature` no data pack do plugin, ou no de um mundo, pode então ter esse `type`, com o que mais o plugin quiser nele, e características posicionadas, biomas e `/place feature` o usam como qualquer outro.
+
+```calx
+@override("feature", target: "slab:pillar", replace: true)
+pub fn pillar(ctx: WorldgenCtx, _op: u32, input: List<u8>) -> List<u8> ! AbiError {
+    let (x, y, z) = (i32_le(input, 4), i32_le(input, 8), i32_le(input, 12))
+    var rows = List<u8>()
+    for up in 0..1 + try ctx.worldgen_random_next(2) {
+        put_i32_le(mut rows, x)
+        put_i32_le(mut rows, y + up)
+        put_i32_le(mut rows, z)
+        put_u32_le(mut rows, STONE)
+    }
+    try ctx.worldgen_blocks_write(rows)
+    return [1]
+}
+```
+
+Ele precisa da capacidade `providers` e de `replace: true`. `provider_claim` falha com `bad_argument` para `*` ou um wrap, `unsupported` para um dos tipos do vanilla e `conflict` para uma segunda reivindicação do mesmo tipo. Um tipo que dois plugins reivindicam vai para o de maior prioridade.
+
+A entrada é o ID da operação, X, Y e Z da origem, o Y mais baixo do mundo e a altura dele, todos números little-endian de 4 bytes, e depois o arquivo da característica como JSON. Responda um byte, 1 se a característica colocou algo. `/place feature` diz que falhou se ela não colocou.
+
+As chamadas são `worldgen_random_next`, `worldgen_height`, `worldgen_blocks_read` e `worldgen_blocks_write`. Elas só funcionam nestas chamadas: em um estágio de chunk falham com `wrong_phase`, assim como as chamadas dos estágios de chunk aqui. Os números aleatórios são os que o vanilla daria à característica, então o que é colocado depois dela depende de quantos ela tira. Tire os mesmos para a mesma entrada. Vários chunks colocam características ao mesmo tempo, cada um na sua própria thread, então não guarde estado entre chamadas.
+
+Uma biblioteca nativa pré-compilada em `trusted-plugins` pode adicionar tipos de característica, embora não possa gerar terreno: ela tem o recurso `feature_types`, mas não `worldgen`. O servidor a chama de várias threads ao mesmo tempo, então o código dela precisa estar pronto para isso. Se o plugin for desativado, o próximo plugin com o tipo coloca as características dele, e sem nenhum elas não colocam nada.
+
+Uma reprodução de uma gravação chama o plugin de novo.
+
 ## Chamadas {#calls}
 
-Só um `WorldgenCtx` as tem. Chamadas pela ABI a partir de outro escopo, falham com `wrong_scope`. Em uma chamada de worldgen que não é um estágio de chunk, como a operação `spawn_position` ou uma operação de armazenamento de chunks quando o host passar a fazer essas chamadas, as chamadas do estágio de chunk falham com `wrong_phase`.
+Só um `WorldgenCtx` as tem. Chamadas pela ABI a partir de outro escopo, falham com `wrong_scope`. Em uma chamada de worldgen que não é um estágio de chunk, como a operação `spawn_position`, as chamadas do estágio de chunk falham com `wrong_phase`.
 
-| Chamada | Retorna | Falha com |
+| Chamada | Retorna | Regras e erros |
 | --- | --- | --- |
 | `worldgen_stage()` | Um `StageInfo`: o handle do mundo, o tipo de dimensão, `chunk_x`, `chunk_z`, o `min_y` e a `height` do mundo, e o `stage`. | |
 | `worldgen_seed()` | Uma seed `u64` feita a partir da seed do mundo, do ID do plugin, do chunk e do estágio, a mesma toda vez que o chunk é gerado. | |
+| `worldgen_raw_seed()` | A seed original do mundo (`i64`). As dimensões do Vanilla a compartilham; mundos dinâmicos usam a seed de `world_create`. | |
 | `worldgen_section_read(section_y)` | Uma `ChunkSection`: 4096 IDs de estado de bloco no índice `(y * 16 + z) * 16 + x`, 64 IDs de bioma e a contagem de blocos que não são ar. `section_y` é o índice da seção, o Y do bloco dividido por 16. | `bad_argument` para uma seção fora do mundo. |
 | `worldgen_section_write(section_y, section)` | Nada. O host recalcula `non_air`. | `bad_argument` para uma seção fora do mundo ou um ID de estado ou de bioma desconhecido. `bad_layout` se `states` ou `biomes` tiver o tamanho errado ou `reserved` não for 0. |
 | `worldgen_heightmap_write(heightmap, heights)` | Nada. | 256 alturas `i32` little-endian do primeiro bloco livre, na ordem `z * 16 + x`, de `min_y` a `min_y + height`, inclusive. |
@@ -71,6 +110,15 @@ Só um `WorldgenCtx` as tem. Chamadas pela ABI a partir de outro escopo, falham 
 
 Seções, mapas de altura e entidades só são aplicados se a chamada tiver sucesso.
 
+Onde um tipo de característica coloca uma característica:
+
+| Chamada | Retorna | Regras e erros |
+| --- | --- | --- |
+| `worldgen_random_next(bits)` | Os próximos `bits` bits aleatórios da característica, `BitRandomSource.next`. | `bad_argument` para um número de bits fora de 1 a 32. |
+| `worldgen_height(heightmap, x, z)` | Um acima do bloco mais alto que o mapa de altura conta na coluna, `getHeight`. | `bad_argument` para um mapa de altura que não existe. `out_of_region` além dos 3 por 3 chunks em volta do que está sendo decorado. |
+| `worldgen_blocks_read(x0, y0, z0, x1, y1, z1)` | Os estados de uma caixa, um `u32` little-endian cada, por Y, depois Z, depois X. O maior `u32` onde a característica não pode escrever. | `bad_argument` para mais de 33 blocos por lado. |
+| `worldgen_blocks_write(blocks)` | Nada. Põe os estados como os minérios são postos: não muda mapas de altura nem vizinhos, e nenhuma entidade de bloco é criada. | Uma linha por bloco: X, Y, Z e o estado. `out_of_region` onde a característica não pode escrever. |
+
 `world_name` também funciona em uma chamada de worldgen, para o mundo em `StageInfo`.
 
-Referência (em inglês): [worldgen](../../../../../docs/plugins/api/worldgen.md), [o provedor `"worldgen"`](../../../../../docs/plugins/api/providers.md).
+Referência (em inglês): [worldgen](../../../../../docs/plugins/api/worldgen.md), [os provedores `"worldgen"` e `"feature"`](../../../../../docs/plugins/api/providers.md).

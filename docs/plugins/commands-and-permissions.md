@@ -64,7 +64,7 @@ The plugin requests the `commands` capability in `plugin.toml`, which is granted
 
 The function returns nothing or a `Text`, which the sender sees as the reply. It fails with a `Text`, which the sender sees in red. A failed host call inside it, passed on with `try`, shows as "the server refused it" with the status's name.
 
-Each command is reachable as `/<plugin>:<name>`, and as `/<name>` unless vanilla has that name or a plugin earlier in plugin ID order took it.
+Each command is reachable as `/<plugin>:<name>`, and as `/<name>` unless vanilla or Calcite has that name or a plugin earlier in plugin ID order took it.
 
 ## Arguments
 
@@ -89,17 +89,67 @@ A type of the plugin's own implements `Argument`: `READS` (`"word"`, `"phrase"` 
 
 | Helper | Does |
 | --- | --- |
-| `CommandInput.read(data)` | Reads a command call's input: `command` (the name it was registered under), `sender` (a `Source`), `args` by name, and `suggest`, the argument and partial text of a completion request. |
+| `CommandInput.read(data)` | Reads a command call's input: `command` (the name it was registered under), `path` (every word of its path), `sender` (a `Source`), `args` by name, and `suggest`, the argument and partial text of a completion request. |
 | `arg_text(cmd, name)` | A `String` argument, or a plugin argument's raw text. |
 | `arg_value<T>(cmd, name)` | An argument read as `T`, such as `i32`, `BlockPos` or `Greedy`. |
 | `arg_player(cmd, name)` | A `Player` argument. |
 | `arg_parsed<T>(cmd, name)` | A plugin argument, read by `T.parse_arg`. |
 | `need(value, name)` | The value, or the failure "missing argument" for a required one that's absent. |
 | `reply(ctx, text, failure)` | Sends `text` to the sender, in red when `failure` is true. |
-| `suggest(ctx, options)` | Answers a completion request. The first 256 options are sent. |
+| `suggest(ctx, options)` | Answers a completion request. The first 256 options are sent, and replace the whole argument. To complete a later word of a `greedy` one, set the output to a compound of `options` and `from`, the UTF-16 units before that word. |
 | `command_spec(path, args, optional_from, permission, scope)` | Builds the spec `command_register` takes. `arg_spec` builds each argument. |
 
 The `arg_` helpers return `none` for an argument that wasn't given, and fail with a `Text` for one that doesn't read as the type.
+
+### The spec
+
+A spec gives commands more than `@command` can, such as a path of several words or a number with limits. It's an NBT compound:
+
+| Key | Holds |
+| --- | --- |
+| `path` | A list of the command's literal words, 1 to 8. The first may start with a `/`, which gives a command such as `//set`. |
+| `args` | A list of its arguments, up to 16. |
+| `optional_from` | The index of the first argument that may be left out, or the number of arguments for none. |
+| `permission` | The node it needs, or an empty string. |
+| `scope` | `"region"` for players only, in their region, `"global"` for the global instance, the console and RCON too, or `"live"` for the same in the plugin's [live instance](live-instance.md#the-calls-it-gets). |
+| `replace` | A bool, for a plugin granted `whole_world`: take `/<name>` though vanilla has it, as a Bukkit plugin's command does. Vanilla's is `/minecraft:<name>` then, and functions keep it as it was. Calcite's own names can't be taken. |
+
+A command call that returns `COMMAND_ANSWER_UNKNOWN` says there's no such command for the sender, who gets the server's own answer for an unknown one.
+
+Each argument has a `name`, a `parser`, optional `props` and, with `suggest: "ask_server"`, completions from the plugin. The parsers are vanilla's: `angle`, `block_pos`, `block_state`, `bool`, `column_pos`, `component`, `dimension`, `double`, `entity`, `float`, `game_profile`, `gamemode`, `greedy_string`, `hex_color`, `integer`, `item_stack`, `long`, `message`, `nbt_compound_tag`, `nbt_tag`, `objective`, `quoted_string`, `resource`, `resource_location`, `rotation`, `swizzle`, `team`, `uuid`, `vec2`, `vec3` and `word`.
+
+`props` depends on the parser:
+
+- `integer`, `long`, `float` and `double` take `min` and `max`, as the parser's own type. Both must be finite, and `min` no more than `max`. The client refuses a number outside them before it's sent.
+- `entity` takes the bytes `single` (one match only) and `players` (players only).
+- `resource` takes `registry`, the registry the ID must be in.
+
+This part registers `/kit give <player> <count>`, with a count from 1 to 64:
+
+```calx
+import calcite.{AbiError, GlobalCtx}
+import calcite.kit.{Part, arg_spec, command_spec}
+import std.nbt.{Tag}
+
+pub struct KitCommand {}
+
+impl Part for KitCommand {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        var who = LinkedMap<String, Tag>()
+        who.insert(String("single"), Tag.Byte(1))
+        who.insert(String("players"), Tag.Byte(1))
+        var limits = LinkedMap<String, Tag>()
+        limits.insert(String("min"), Tag.Int(1))
+        limits.insert(String("max"), Tag.Int(64))
+        let args: List<Tag> = [arg_spec("player", String("entity"), who, false), arg_spec("count", String("integer"), limits, false)]
+        _ = try ctx.command_register(command_spec(["kit", "give"], args, 2, String("kits.give"), "region"))
+    }
+}
+```
+
+Its `part_call` then handles the call, as in the Homes sample. `CommandInput.read` gives every word of the path in `path`, so commands that share their first word can be told apart. `command` is only the first word. An older server sends no more than that, and `path` then has one word. There, compare the call's `target` with the handle `command_register` returned.
+
+A command registered with the path `["/set"]`, or with `@command("/set")`, is `//set` in chat and `/<plugin>:/set` with the plugin's ID. The console and RCON take one `/` off the start of a line, so it's `//set` there too. A line in a function file can't start with a `/`, so write `<plugin>:/set` there. `command_run_console` takes its line as it is, so it's `/set` in that. An older server refuses such a name with `bad_layout`.
 
 ## Permission nodes
 
@@ -113,7 +163,7 @@ Who has a node by default is a `PermissionDefault`:
 | `default: Access.Op, level: n` | `op_level_1` to `op_level_4` | Operators of level `n` and up. `level` is 1 unless given. |
 | `default: Access.Nobody` | `nobody` | No one, until a permissions provider grants it. |
 
-A plugin that claims the permissions provider can grant or deny any node for any player. Where it has no opinion, the default applies. See [Providers](providers.md). A node no plugin registered is held only by operators of level 4.
+A plugin that claims the permissions provider can grant or deny any node for any player. With `require-trusted-plugins=true`, a permissions provider's yes to one of Minecraft's commands only counts if the plugin also has `session_op`, and its no always does. Where it has no opinion, the default applies. See [Providers](providers.md). A node no plugin registered is held only by operators of level 4. A provider that allows Minecraft's commands should ask for `session_op` in its `plugin.toml`.
 
 A command with `requires` is left out of the tree sent to each player who lacks the node, and they can't run it. When what a player may use changes, because a node is registered, a plugin loads or unloads, a permissions provider says so with `permission_invalidate`, or their operator level changes, the server sends them a fresh tree. The console and RCON can run every global command, whatever its node, and no region command.
 
@@ -123,12 +173,13 @@ Answers are cached in each region for the rest of the tick, so checking the same
 
 | Call | Does | Fails with |
 | --- | --- | --- |
-| `command_register(spec)` | Registers a command from an NBT spec: its literal path, its arguments with their parsers, the first optional argument, its permission node and its scope. Returns the command's handle. `@command` calls it. Global instance, load phase only. Needs `commands`. | `bad_layout` for a spec that doesn't read, with the reason in the server log: a path of more than 8 words, a word that isn't 1 to 64 lowercase letters, digits, `_`, `-` or `.`, more than 16 arguments, two arguments with one name, or a parser a plugin's command can't use. `conflict` for a path the plugin already registered, or a literal and an argument with the same name in one place. `bad_argument` for a plugin ID with a `.`, which can't prefix a command. `wrong_phase` after load. |
+| `command_register(spec)` | Registers a command from an NBT spec: its literal path, its arguments with their parsers, the first optional argument, its permission node and its scope. Returns the command's handle. `@command` calls it. Global instance, load phase only. Needs `commands`. | `bad_layout` for a spec that doesn't read, with the reason in the server log: a path of more than 8 words, a word that isn't 1 to 64 lowercase letters, digits, `_`, `-` or `.` (the first word may have a `/` before them), more than 16 arguments, two arguments with one name, a `message` argument whose name is over 16 characters, limits that don't fit the parser, or a parser a plugin's command can't use. `conflict` for a path the plugin already registered, or a literal and an argument with the same name in one place. `bad_argument` for a plugin ID with a `.`, which can't prefix a command. `wrong_phase` after load. |
 | `command_reply(text, failure)` | Replies to whoever ran the current command, in red when `failure` is true. `text` is an NBT text component. Replies are sent in order when the call returns, and dropped if it fails. Region or global instance. | `bad_argument` if `text` isn't a text component or is over 1 MiB. `budget_exceeded` once the call's queued changes pass 8 MiB. |
-| `command_run_console(line)` | Queues a command, without the `/`, to run as the console at the barrier. Commands queued by a failed callback are discarded. Global instance. Needs `console`, which only the operator grants. | `bad_argument` for an empty line or one containing a newline; `budget_exceeded` when the call runs out of effect bytes. |
+| `command_run_console(line)` | Queues a command, without the `/`, to run as the console at the barrier. Commands queued by a failed callback are discarded. Global instance. Needs `console`, which runs any command there is, so with `require-trusted-plugins=true` an operator has to [grant it](capabilities-and-budgets.md#capabilities) or trust the plugin. | `bad_argument` for an empty line or one containing a newline; `budget_exceeded` when the call runs out of effect bytes. |
 | `permission_register(node, granted_to)` | Registers a node with its `PermissionDefault`. Registering it again changes its default. `@permission` calls it. Global instance, load phase only. | `bad_argument` for a node that isn't valid or a default above 5. `conflict` for a node another plugin registered. `wrong_phase` after load. |
+| `permission_register_namespace(prefix, granted_to)` | Sets the default for every node under `prefix`, including ones first used later, such as `homes.warp.spawn` under `homes.warp`. The prefix itself isn't covered. It lasts until the plugin unloads. Global instance, load phase only. | `bad_argument` for a prefix that isn't the plugin's ID or under it, one over 126 bytes or a default above 5. `wrong_phase` after load. |
 | `permission_check(player, node)` | Whether the player has the node: 1 for yes, 0 for no. It asks the permissions provider, if one is claimed, and otherwise goes by the default and the player's operator level. Region, global instance and net. | `bad_handle` for a handle that isn't a player's. `stale_handle` for a player the server doesn't know. `denied` inside a permissions provider's own check. |
 
-At load time, call `permission_register_namespace("homes.warp", granted_to)` to set a default for warp nodes created later, such as `homes.warp.spawn`. Use your plugin ID or a dotted node under it. It does not grant the prefix itself. An explicit provider answer wins, then an exact registration, then the longest matching namespace.
+Where several apply, the permissions provider's answer wins, then the node's own registration, then the longest prefix.
 
 Reference: [command](api/command.md), [permission](api/permission.md).

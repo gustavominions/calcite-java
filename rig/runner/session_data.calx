@@ -666,7 +666,7 @@ pub fn sky_pack() -> List<(String, String)> {
     return [
         (String("pack.mcmeta"), String(#"{"pack": {"description": "A dimension of its own", "min_format": 129, "max_format": 129}}"#)),
         (String("data/cal499/dimension/sky.json"), String(#"{"type": "minecraft:overworld", "generator": {"type": "minecraft:noise", "settings": "cal499:islands", "biome_source": {"type": "minecraft:fixed", "biome": "minecraft:forest"}}}"#)),
-        (String("data/cal499/worldgen/noise_settings/islands.json"), String(#"{"default_block": "minecraft:stone", "default_fluid": "minecraft:water", "disable_mob_generation": false, "legacy_random_source": true, "material_rule": "minecraft:overworld_floating_islands", "noise": {"height": 256, "min_y": 0}, "noise_router": {"chunk_surface_level": 0.0, "continents": 0.0, "depth": 0.0, "erosion": 0.0, "final_density": {"type": "minecraft:add", "left": {"type": "minecraft:squeeze", "input": {"type": "minecraft:interpolated", "cell_size_xz": 8, "cell_size_y": 4, "input": {"type": "minecraft:mul", "left": {"type": "minecraft:blend_density", "input": {"type": "minecraft:lerp", "alpha": {"type": "minecraft:gradient", "axis": "y", "from_coordinate": 4, "from_value": 0.0, "to_coordinate": 32, "to_value": 1.0}, "first": -0.234375, "second": {"type": "minecraft:lerp", "alpha": {"type": "minecraft:gradient", "axis": "y", "from_coordinate": 184, "from_value": 1.0, "to_coordinate": 440, "to_value": 0.0}, "first": -23.4375, "second": "minecraft:end/base_3d_noise"}}}, "right": 0.64}}}, "right": {"type": "minecraft:beardifier"}}, "ridges": 0.0, "temperature": 0.0, "vegetation": 0.0}, "sea_level": 40, "spawn_target": []}"#)),
+        (String("data/cal499/worldgen/noise_settings/islands.json"), String(#"{"default_fluid": "minecraft:water", "disable_mob_generation": false, "legacy_random_source": true, "material_rule": "minecraft:overworld_floating_islands", "noise": {"height": 256, "min_y": 0}, "noise_router": {"chunk_surface_level": 0.0, "continents": 0.0, "depth": 0.0, "erosion": 0.0, "final_density": {"type": "minecraft:add", "left": {"type": "minecraft:squeeze", "input": {"type": "minecraft:upscale", "x": {"cell_size": 8, "mode": "interpolate_linear"}, "y": {"cell_size": 4, "mode": "interpolate_linear"}, "z": {"cell_size": 8, "mode": "interpolate_linear"}, "input": {"type": "minecraft:mul", "left": {"type": "minecraft:blend_density", "input": {"type": "minecraft:lerp", "alpha": {"type": "minecraft:gradient", "axis": "y", "from_coordinate": 4, "from_value": 0.0, "to_coordinate": 32, "to_value": 1.0}, "first": -0.234375, "second": {"type": "minecraft:lerp", "alpha": {"type": "minecraft:gradient", "axis": "y", "from_coordinate": 184, "from_value": 1.0, "to_coordinate": 440, "to_value": 0.0}, "first": -23.4375, "second": "minecraft:end/base_3d_noise"}}}, "right": 0.64}}}, "right": {"type": "minecraft:beardifier"}}, "ridges": 0.0, "temperature": 0.0, "vegetation": 0.0}, "sea_level": 40, "spawn_target": []}"#)),
     ]
 }
 
@@ -1106,6 +1106,75 @@ pub fn jockey_templates() -> List<(String, Tag)> {
     }
     let drowned = snbt("\{DataVersion:5141,size:[3,2,3],palette:[\{id:\"minecraft:stone\"\},\{id:\"minecraft:jigsaw\",properties:\{orientation:\"up_north\"\}\}],blocks:[{blocks}],entities:[{entities}]\}")
     return [(String("jockeys/data/rig/structure/drowned.nbt"), drowned)]
+}
+
+/// `nonfinite`'s pack (CAL-2610): the dispense behavior `rig:infinite`, an arrow shot from `1e400`
+/// east of the dispenser, which Gson reads as Infinity and `Codec.DOUBLE` takes, and `rig:nan`, one
+/// shot from `1e400` times the way it faces, NaN on the axes it doesn't (CAL-2617).
+pub fn nonfinite_pack() -> List<(String, String)> {
+    var out = bare_pack("The rig's dispense behaviors")
+    out.push((String("data/rig/dispense_behavior/infinite.json"), String(#"[{"type": "minecraft:shoot_projectile", "offset": [1e400, 0.0, 0.0], "scale": 1.0, "uncertainty": 0.0, "power": 1.0}]"#)))
+    out.push((String("data/rig/dispense_behavior/nan.json"), String(#"[{"type": "minecraft:shoot_projectile", "offset": [0.0, 0.0, 0.0], "scale": 1e400, "uncertainty": 0.0, "power": 1.0}]"#)))
+    return out
+}
+
+/// Mate's in `nonfinite` (CAL-2619): west of the spawn, with nothing, saved, as binary NBT can be,
+/// with a NaN in its motion and turned NaN both ways, so it's still and faces the way its
+/// constructor drew.
+pub fn nonfinite_mate() -> Tag {
+    let nan = f64.NAN
+    var mate = placed(String("\{Pos: [-3.5d, -60.0d, 0.5d], Inventory: [], equipment: \{\}\}"))
+    _ = mate.insert(String("Motion"), Tag.List([Tag.Double(0.5), Tag.Double(nan), Tag.Double(0.25)]))
+    _ = mate.insert(String("Rotation"), Tag.List([Tag.Float(f32.NAN), Tag.Float(f32.NAN)]))
+    return mate
+}
+
+/// One of `nonfinite`'s entities (CAL-2610): an `id` at x, 1, 0 of the template, still and tagged
+/// `tag`, saved with `motion` and `rotation`, which SNBT can't write where they're NaN or
+/// infinite.
+fn nonfinite_entity(x: i32, id: str, tag: str, motion: List<f64>, rotation: List<f32>) -> Tag {
+    var nbt = snbt("\{id:\"minecraft:{id}\",NoGravity:1b,Tags:[\"{tag}\"]\}")
+    var m = List<Tag>()
+    for v in motion {
+        m.push(Tag.Double(v))
+    }
+    _ = nbt.insert(String("Motion"), Tag.List(m))
+    var r = List<Tag>()
+    for v in rotation {
+        r.push(Tag.Float(v))
+    }
+    _ = nbt.insert(String("Rotation"), Tag.List(r))
+    var e = snbt("\{pos:[{x}.5d,1.0d,0.5d],blockPos:[{x},1,0]\}")
+    _ = e.insert(String("nbt"), nbt)
+    return e
+}
+
+/// `nonfinite`'s template (CAL-2610): `rig:nonfinite`, a row of stone with an entity on each,
+/// saved, as binary NBT can be, with a NaN, infinite or huge `Motion` or angles that aren't
+/// finite: armor stands moving NaN, which keeps the motion they had, none, on every axis, and
+/// Infinity and 1.0e20, none past 10 on that axis; markers turned NaN or infinitely, which keep
+/// the angle they had, 0; and an armor stand turned NaN both ways, which keeps the turn its
+/// constructor drew.
+pub fn nonfinite_templates() -> List<(String, Tag)> {
+    let nan = f64.NAN
+    let inf = f64.INFINITY
+    let entities: List<Tag> = [
+        nonfinite_entity(0, "armor_stand", "nf-nan", [nan, 0.5, 0.25], [90.0f32, 0.0f32]),
+        nonfinite_entity(1, "armor_stand", "nf-inf", [inf, -inf, 0.05], [90.0f32, 0.0f32]),
+        nonfinite_entity(2, "armor_stand", "nf-huge", [1.0e20, -1.0e20, 0.0], [90.0f32, 0.0f32]),
+        nonfinite_entity(3, "marker", "nf-yaw", [0.0, 0.0, 0.0], [f32.NAN, 30.0f32]),
+        nonfinite_entity(4, "marker", "nf-pitch", [0.0, 0.0, 0.0], [45.0f32, f32.INFINITY]),
+        nonfinite_entity(5, "marker", "nf-both", [nan, nan, nan], [f32.NEG_INFINITY, f32.NAN]),
+        nonfinite_entity(6, "armor_stand", "nf-turn", [0.0, 0.0, 0.0], [f32.NAN, f32.NAN]),
+    ]
+    var blocks = String()
+    for x in 0..7 {
+        let sep = if blocks.is_empty() { "" } else { "," }
+        blocks = "{blocks}{sep}\{pos:[{x},0,0],state:0\}"
+    }
+    var template = snbt("\{DataVersion:5141,size:[7,2,1],palette:[\{id:\"minecraft:stone\"\}],blocks:[{blocks}],entities:[]\}")
+    _ = template.insert(String("entities"), Tag.List(entities))
+    return [(String("nonfinite/data/rig/structure/nonfinite.nbt"), template)]
 }
 
 /// The command storage `minecraft:deep` of `bossbars` (CAL-1018): `t`, a text component a
@@ -1798,6 +1867,17 @@ pub fn huddle_mate() -> Tag {
     return placed("\{Pos: [0.58d, -60.0d, 0.56d], Rotation: [180.0f, 0.0f], Inventory: [], equipment: \{\}, foodLevel: 17\}")
 }
 
+/// The bot's data in `far-mates`: in creative mode at the spawn, facing south, with nothing.
+pub fn far_bot() -> Tag {
+    return with(huddle(), "\{playerGameType: 1\}")
+}
+
+/// Mate's in `far-mates`: 1,024 blocks east of the bot, in creative mode too, facing north, with
+/// nothing, at 17 food.
+pub fn far_mate() -> Tag {
+    return with(huddle_mate(), "\{Pos: [1024.5d, -60.0d, 0.5d], playerGameType: 1\}")
+}
+
 /// Mate's in `smashes`: south-west of the mace fixture's zombie, within 3.5 of him, so the bot's
 /// smashes on him push it, in the same chunk as the bot, so its view loads nothing the bot's
 /// doesn't, facing north, in an iron chestplate, so the breach on the bot's mace
@@ -2299,6 +2379,37 @@ pub fn chunk_117(x: i32, z: i32, top: i32) -> String {
 /// a mineshaft's `INVALID`, as that game saved one for each structure it tried there.
 pub fn old_pyramid_chunk() -> String {
     return String(#"{DataVersion: 2586, Level: {xPos: 9, zPos: 22, Status: "full", LastUpdate: 100L, InhabitedTime: 0L, Sections: [], Structures: {Starts: {Desert_Pyramid: {id: "Desert_Pyramid", ChunkX: 9, ChunkZ: 22, references: 0, BB: [I; 144, 64, 352, 164, 78, 372], Children: [{id: "TeDP", GD: 0, O: 2, BB: [I; 144, 64, 352, 164, 78, 372], Width: 21, Height: 15, Depth: 21, HPos: -1, hasPlacedChest0: 0b, hasPlacedChest1: 0b, hasPlacedChest2: 0b, hasPlacedChest3: 0b}]}, Mineshaft: {id: "INVALID"}}, References: {}}}}"#)
+}
+
+/// A chunk `odd-starts` saves at `x`, `z` (CAL-2594, CAL-2595), full, as this version saves one: a
+/// section of gold blocks from 96 up and nothing else, so what's made in its place shows, with
+/// `starts` as its `structures.starts`.
+pub fn starts_chunk(x: i32, z: i32, starts: String) -> String {
+    return "\{DataVersion: 5141, xPos: {x}, zPos: {z}, yPos: -4, status: \"minecraft:full\", LastUpdate: 100L, InhabitedTime: 0L, isLightOn: 1b, sections: [\{Y: 6b, block_states: \{palette: [\"minecraft:gold_block\"]\}, biomes: \{palette: [\"minecraft:plains\"]\}\}], block_entities: [], block_ticks: [], fluid_ticks: [], PostProcessing: [], Heightmaps: \{\}, structures: \{starts: \{{starts}\}, References: \{\}\}\}"
+}
+
+/// A mineshaft's start in the chunk `x`, `z` as this version saves one, its room its only piece.
+pub fn mineshaft_start(x: i32, z: i32) -> String {
+    let bx = x * 16 + 2
+    let bz = z * 16 + 2
+    return "\{ChunkX: {x}, ChunkZ: {z}, references: 0, Children: [\{id: \"minecraft:msroom\", BB: [I; {bx}, 50, {bz}, {bx + 8}, 56, {bz + 8}], O: -1, GD: 0, MST: 0, Entrances: []\}]\}"
+}
+
+/// `odd-starts`' chunks (CAL-2594, CAL-2595): two saved with a mineshaft's start whose `id` is
+/// `INVALID`, two with a mineshaft's under both spellings of its key, each beside one with a
+/// mineshaft's as it should be; and one with both spellings, of which only one has a piece.
+pub fn odd_starts_chunks() -> List<(i32, i32, String)> {
+    var out = List<(i32, i32, String)>()
+    for (x, z) in [(64i32, 64i32), (100i32, 100i32)] {
+        out.push((x, z, starts_chunk(x, z, String("\"minecraft:mineshaft\": \{id: \"INVALID\"\}"))))
+        out.push((x + 1, z, starts_chunk(x + 1, z, "\"minecraft:mineshaft\": {mineshaft_start(x + 1, z)}")))
+    }
+    for (x, z) in [(64i32, 100i32), (136i32, 64i32)] {
+        out.push((x, z, starts_chunk(x, z, "\"minecraft:mineshaft\": {mineshaft_start(x, z)}, mineshaft: {mineshaft_start(x, z)}")))
+        out.push((x + 1, z, starts_chunk(x + 1, z, "\"minecraft:mineshaft\": {mineshaft_start(x + 1, z)}")))
+    }
+    out.push((100, 64, starts_chunk(100, 64, "\"minecraft:mineshaft\": \{ChunkX: 100, ChunkZ: 64, references: 0, Children: []\}, mineshaft: {mineshaft_start(100, 64)}")))
+    return out
 }
 
 /// A player saved asleep in the `sleep` fixture's occupied blue bed at (4, -60, 7) (CAL-1416).

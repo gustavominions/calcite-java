@@ -12,7 +12,7 @@
 /// biomes is when the chunk is written.
 module storage.chunk
 
-import nbt.tag.{Accounter, CompoundScan, MAX_DEPTH, Tag, put_byte_array_entry, put_byte_entry, put_end, put_entry, put_int_entry, put_key, put_list_head, put_long_array_entry, put_long_entry, put_short, read_payload, read_unnamed}
+import nbt.tag.{Accounter, MAX_DEPTH, Tag, put_byte_array_entry, put_byte_entry, put_end, put_entry, put_int_entry, put_key, put_list_head, put_long_array_entry, put_long_entry, put_short, read_payload, read_unnamed}
 import protocol.ids.{DATA_VERSION}
 import registry.names.{Names}
 import registry.registries.{Registries}
@@ -23,30 +23,28 @@ import std.text.mutf8.{decode as mutf8_decode}
 import storage.section_delta.{SectionState}
 import world.beacon.{loaded_beacon}
 import world.biome_palette.{BiomeContainer}
+import world.block_palette.{BlockContainer}
 import world.block_entity_updates.{loaded_crafter, loaded_gateway}
 import world.vault.{loaded_vault}
-import world.blocks.{STATE_COUNT}
 import world.chunk.{AIR_STATE, BlockStates, Chunk, Section}
 import world.pos.{ChunkPos}
 import world.states.{StateCodec}
 
 extern "C" fn memcpy(to: *u8, from: *const u8, n: usize) -> *u8
 
-fn section_metadata(bytes: own List<u8>, fields: mut Map<String, List<u8>>) ! ChunkError {
-    var scan = match CompoundScan.open(bytes, 9223372036854775807) {
-        ok(s) => s,
-        err(e) => fail ChunkError { exception: e.exception, message: e.message },
-    }
-    var start: usize = 1
-    loop {
-        let key = match scan.next(bytes) {
-            ok(next) => next,
-            err(e) => fail ChunkError { exception: e.exception, message: e.message },
+fn slice_metadata(bytes: List<u8>, spans: List<(str, usize)>, fields: mut Map<String, List<u8>>) {
+    var start: usize = 0
+    for (name, end) in spans {
+        let n = end - start
+        var field = List<u8>()
+        field.reserve(n)
+        if n > 0 {
+            unsafe {
+                _ = memcpy(field.as_mut_ptr(), bytes.as_ptr().add(start), n)
+                field.set_len(n)
+            }
         }
-        let (from, to) = key else break
-        let name = String.from_utf8(bytes[from..to].copy()) ?? panic("invalid saved metadata name")
-        let end = scan.position()
-        fields.insert(name, bytes[start..end].copy())
+        fields.insert(String(name), field)
         start = end
     }
 }
@@ -85,9 +83,77 @@ pub fn heightmap_names() -> List<String> {
     return ["WORLD_SURFACE_WG", "WORLD_SURFACE", "OCEAN_FLOOR_WG", "OCEAN_FLOOR", "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES"]
 }
 
+const SAVE_BUF_KEEP_MAX: usize = 262144
+
+/// Immutable pre-encoded NBT payload bytes for block states and biomes, shareable across saver
+/// workers via `Shared<SaveTables>` so workers avoid duplicating ~650 KiB tables per thread.
+pub struct SaveTables {
+    state_tag: List<u8>
+    state_off: List<u32>
+    state_len: List<u32>
+    state_arena: List<u8>
+    biome_tag: List<u8>
+    biome_off: List<u32>
+    biome_len: List<u32>
+    biome_arena: List<u8>
+}
+
+impl SaveTables {
+    /// Pre-encodes every block state and biome palette entry in `format` once for sharing.
+    pub fn build(format: ChunkFormat) -> SaveTables {
+        let sc = usize(format.states.total())
+        let bc = usize(format.biomes.len())
+        var st_tag = List<u8>()
+        var st_off = List<u32>()
+        var st_len = List<u32>()
+        var st_arena = List<u8>()
+        st_tag.reserve(sc)
+        st_off.reserve(sc)
+        st_len.reserve(sc)
+        st_arena.reserve(sc * 48usize)
+        for v in 0usize..sc {
+            let tag = format.states.encode(u32.wrap(v))
+            let id = tag.id()
+            let off = st_arena.len()
+            tag.write_payload(mut st_arena)
+            st_off.push(u32.wrap(off))
+            st_len.push(u32.wrap(st_arena.len() - off))
+            st_tag.push(id)
+        }
+        var bm_tag = List<u8>()
+        var bm_off = List<u32>()
+        var bm_len = List<u32>()
+        var bm_arena = List<u8>()
+        bm_tag.reserve(bc)
+        bm_off.reserve(bc)
+        bm_len.reserve(bc)
+        bm_arena.reserve(bc * 24usize)
+        for v in 0usize..bc {
+            let tag = format.biomes.encode(u32.wrap(v))
+            let id = tag.id()
+            let off = bm_arena.len()
+            tag.write_payload(mut bm_arena)
+            bm_off.push(u32.wrap(off))
+            bm_len.push(u32.wrap(bm_arena.len() - off))
+            bm_tag.push(id)
+        }
+        return SaveTables {
+            state_tag: st_tag,
+            state_off: st_off,
+            state_len: st_len,
+            state_arena: st_arena,
+            biome_tag: bm_tag,
+            biome_off: bm_off,
+            biome_len: bm_len,
+            biome_arena: bm_arena,
+        }
+    }
+}
+
 /// Per-worker cache of pre-serialized NBT payload bytes for block state and biome palette entries,
 /// eliminating repeated `JavaHashMap` allocations when saving chunks.
 pub struct SaveCache {
+    shared: Shared<SaveTables>? = none
     state_tag: List<u8> = List<u8>()
     state_off: List<u32> = List<u32>()
     state_len: List<u32> = List<u32>()
@@ -105,6 +171,11 @@ impl SaveCache {
         return SaveCache {}
     }
 
+    /// Creates a worker cache backed by shared immutable `SaveTables` with no per-worker table copy.
+    pub fn with_tables(tables: Shared<SaveTables>) -> SaveCache {
+        return SaveCache { shared: some(tables.copy()) }
+    }
+
     pub fn take_payload(mut self) -> List<u8> {
         if let p = self.payload.take() {
             var buf = p
@@ -117,7 +188,9 @@ impl SaveCache {
     }
 
     pub fn put_payload(mut self, buf: own List<u8>) {
-        self.payload = some(buf)
+        if buf.len() <= SAVE_BUF_KEEP_MAX {
+            self.payload = some(buf)
+        }
     }
 
     pub fn take_encoded(mut self) -> List<u8> {
@@ -132,7 +205,9 @@ impl SaveCache {
     }
 
     pub fn put_encoded(mut self, buf: own List<u8>) {
-        self.encoded = some(buf)
+        if buf.len() <= SAVE_BUF_KEEP_MAX {
+            self.encoded = some(buf)
+        }
     }
 
     fn ensure_state(mut self, format: ChunkFormat, v: u32) -> u8 {
@@ -140,7 +215,8 @@ impl SaveCache {
         if vi >= self.state_tag.len() {
             let old = self.state_tag.len()
             let need = vi + 1
-            let cap = if need < usize(STATE_COUNT) { usize(STATE_COUNT) } else { need }
+            let grown = if old == 0usize { 256usize } else { old * 2usize }
+            let cap = if need > grown { need } else { grown }
             self.state_tag.reserve(cap - old)
             self.state_off.reserve(cap - old)
             self.state_len.reserve(cap - old)
@@ -882,7 +958,8 @@ impl PackedRest {
     }
 
     /// The rest with `entities` as its entities, in place of those it had, as a fresh chunk's
-    /// are given their UUIDs as the server takes it in (D589).
+    /// are given their UUIDs as the server takes it in (D589). They come last, so what's known of
+    /// the rest before them still holds.
     pub fn with_entities(self, entities: List<Tag>) -> PackedRest {
         let end = self.bytes.len()
         var keep = if end > 0 { end - 1 } else { 0 }
@@ -893,7 +970,7 @@ impl PackedRest {
         out.reserve(keep + 1)
         out.extend(self.bytes[0..keep])
         put_entities(mut out, entities)
-        return PackedRest { bytes: out }
+        return PackedRest { bytes: out, entities_off: self.entities_off, has_marks_cached: self.has_marks_cached, has_be_cached: self.has_be_cached, meta_ready: self.meta_ready, cached_index: self.cached_index.copy() }
     }
 
     /// The block entities it saved, as `RestStore.block_entities` gives a held chunk's.
@@ -943,6 +1020,153 @@ impl PackedRest {
         out.extend(self.bytes[at..])
         return PackedRest { bytes: out }
     }
+
+    /// Streams `block_entities` directly from packed NBT bytes into `out` without unpacking Tags.
+    pub fn write_block_entities_entry(self, out: mut List<u8>) {
+        let start = if self.meta_ready { usize(self.entities_off) } else { entities_start(self.bytes, 0) }
+        var at = start
+        let count = usize(var_at(self.bytes, mut at))
+        if count == 0usize {
+            put_key(mut out, 9, "block_entities")
+            put_list_head(mut out, 0, 0)
+            return
+        }
+        var scan = at
+        var all_compound = true
+        for _ in 0usize..count {
+            if scan + 3usize > self.bytes.len() or self.bytes[scan] != 10u8 or self.bytes[scan + 1usize] != 0u8 or self.bytes[scan + 2usize] != 0u8 {
+                all_compound = false
+                break
+            }
+            skip_unnamed(self.bytes, mut scan)
+        }
+        if not all_compound {
+            put_entry(mut out, "block_entities", Tag.List(read_block_entities_from(self.bytes, start)))
+            return
+        }
+        put_key(mut out, 9, "block_entities")
+        put_list_head(mut out, 10, count)
+        for _ in 0usize..count {
+            let el = at
+            skip_unnamed(self.bytes, mut at)
+            append_bytes(mut out, self.bytes, el + 3usize, at - el - 3usize)
+        }
+    }
+
+    /// Streams `structures` directly from packed NBT bytes into `out` without unpacking Tags.
+    pub fn write_structures_entry(self, out: mut List<u8>) {
+        var at = if self.meta_ready { usize(self.entities_off) } else { entities_start(self.bytes, 0) }
+        let count = usize(var_at(self.bytes, mut at))
+        for _ in 0usize..count {
+            skip_unnamed(self.bytes, mut at)
+        }
+        if at + 3usize <= self.bytes.len() and self.bytes[at] == 10u8 and self.bytes[at + 1usize] == 0u8 and self.bytes[at + 2usize] == 0u8 {
+            var end = at
+            skip_unnamed(self.bytes, mut end)
+            put_key(mut out, 10, "structures")
+            append_bytes(mut out, self.bytes, at + 3usize, end - at - 3usize)
+            return
+        }
+        var accounter = Accounter.unlimited()
+        put_entry(mut out, "structures", read_unnamed(self.bytes, mut at, mut accounter)!)
+    }
+
+    /// Streams `blending_data` directly from packed NBT bytes when present, without unpacking Tags.
+    pub fn write_blending_entry(self, out: mut List<u8>) {
+        var at = if self.meta_ready { usize(self.entities_off) } else { entities_start(self.bytes, 0) }
+        let count = usize(var_at(self.bytes, mut at))
+        for _ in 0usize..count {
+            skip_unnamed(self.bytes, mut at)
+        }
+        skip_unnamed(self.bytes, mut at)
+        if at >= self.bytes.len() or self.bytes[at] == 0u8 {
+            return
+        }
+        let bstart = at + 1usize
+        if bstart + 3usize <= self.bytes.len() and self.bytes[bstart] == 10u8 and self.bytes[bstart + 1usize] == 0u8 and self.bytes[bstart + 2usize] == 0u8 {
+            var bend = bstart
+            skip_unnamed(self.bytes, mut bend)
+            put_key(mut out, 10, "blending_data")
+            append_bytes(mut out, self.bytes, bstart + 3usize, bend - bstart - 3usize)
+            return
+        }
+        var accounter = Accounter.unlimited()
+        if let b = blending_at(self.bytes, mut at, mut accounter) {
+            put_entry(mut out, "blending_data", blending_tag(b))
+        }
+    }
+
+    /// Streams `entities` directly from packed NBT bytes into `out` without unpacking Tags.
+    pub fn write_entities_entry(self, out: mut List<u8>) {
+        let span = entities_span(self.bytes, 0, self.bytes.len()) else {
+            put_key(mut out, 9, "entities")
+            put_list_head(mut out, 0, 0)
+            return
+        }
+        let (from, _) = span
+        var at = from
+        let count = usize(var_at(self.bytes, mut at))
+        if count == 0usize {
+            put_key(mut out, 9, "entities")
+            put_list_head(mut out, 0, 0)
+            return
+        }
+        var scan = at
+        var all_compound = true
+        for _ in 0usize..count {
+            if scan + 3usize > self.bytes.len() or self.bytes[scan] != 10u8 or self.bytes[scan + 1usize] != 0u8 or self.bytes[scan + 2usize] != 0u8 {
+                all_compound = false
+                break
+            }
+            skip_unnamed(self.bytes, mut scan)
+        }
+        if not all_compound {
+            put_entry(mut out, "entities", Tag.List(entities_in(self.bytes, 0, self.bytes.len())))
+            return
+        }
+        put_key(mut out, 9, "entities")
+        put_list_head(mut out, 10, count)
+        for _ in 0usize..count {
+            let el = at
+            skip_unnamed(self.bytes, mut at)
+            append_bytes(mut out, self.bytes, el + 3usize, at - el - 3usize)
+        }
+    }
+
+    /// Streams `block_ticks` directly from packed varints into `out`.
+    pub fn write_block_ticks_entry(self, out: mut List<u8>, names: Names) {
+        var at: usize = 0
+        stream_tick_list(self.bytes, mut at, "block_ticks", names, mut out)
+    }
+
+    /// Streams `fluid_ticks` directly from packed varints into `out`.
+    pub fn write_fluid_ticks_entry(self, out: mut List<u8>, names: Names) {
+        var at: usize = 0
+        skip_ticks(self.bytes, mut at)
+        stream_tick_list(self.bytes, mut at, "fluid_ticks", names, mut out)
+    }
+
+    /// Streams `PostProcessing` directly from packed varints into `out`.
+    pub fn write_post_processing_entry(self, out: mut List<u8>) {
+        var at: usize = 0
+        skip_ticks(self.bytes, mut at)
+        skip_ticks(self.bytes, mut at)
+        let sections = usize(var_at(self.bytes, mut at))
+        put_key(mut out, 9, "PostProcessing")
+        put_list_head(mut out, if sections == 0usize { 0 } else { 9 }, sections)
+        for _ in 0usize..sections {
+            let n = usize(var_at(self.bytes, mut at))
+            if n == 0usize {
+                put_list_head(mut out, 0, 0)
+            } else {
+                let m = n - 1usize
+                put_list_head(mut out, if m == 0usize { 0 } else { 2 }, m)
+                for _ in 0usize..m {
+                    put_short(mut out, i16.wrap(var_at(self.bytes, mut at)))
+                }
+            }
+        }
+    }
 }
 
 /// The packed rests of the chunks a level holds, all in one list of bytes, each chunk's where its
@@ -962,6 +1186,8 @@ pub struct RestStore {
     // The chunks whose marks for post-processing were taken out, which their rests keep until
     // they're taken out, without them, so taking the marks doesn't copy the rest (D330).
     taken: OpenHashSet<i64> = OpenHashSet<i64>()
+    // Check for pending entities without decompressing every bulk chunk.
+    entity_keys: OpenHashSet<i64> = OpenHashSet<i64>()
     // Chunks currently holding at least one post-processing mark, for O(1) `marked(k)`.
     marked_keys: OpenHashSet<i64> = OpenHashSet<i64>()
     // Relative byte offset of block entities inside each chunk's span when precomputed, and
@@ -974,6 +1200,13 @@ pub struct RestStore {
     /// them and each referenced chunk's starts with all their pieces, was most of a tick's time
     /// with a player under ground among mineshafts.
     pub index: OpenHashMap<i64, StructureIndex> = OpenHashMap<i64, StructureIndex>()
+    pub index_gen: u64 = 1
+    // The chunks whose `index` entries changed since `take_index_changes`, once it's been asked
+    // (CAL-2533): split spawning keeps its facts of the index from them. Past `INDEX_LOG_MOST`
+    // they're dropped for `index_reset`, so a log no one takes stays small.
+    index_log: bool = false
+    index_changes: List<i64> = List<i64>()
+    index_reset: bool = false
     // Which rest each chunk's is, a number no rest kept before had, so a copy of its block
     // entities made for an earlier one is known to be of another (CAL-1748).
     serials: OpenHashMap<i64, u64> = OpenHashMap<i64, u64>()
@@ -982,6 +1215,7 @@ pub struct RestStore {
 
 // The least that moves the rests up, so a small store isn't copied over and over.
 const LOOSE_AT_LEAST: usize = 65536
+const INDEX_LOG_MOST: usize = 65536
 const SPAN_COMPRESSED: u64 = 0x80000000
 const SPAN_LEN_MASK: u64 = 0x7FFFFFFF
 const REST_COMPRESS_MIN: usize = 192
@@ -1030,9 +1264,13 @@ impl RestStore {
     pub fn put(mut self, k: i64, rest: own PackedRest) {
         self.forget(k)
         var r = rest
+        if entities_span(r.bytes, 0, r.bytes.len()) != none {
+            self.entity_keys.insert(k)
+        }
         if r.meta_ready {
             if let idx = r.cached_index.take() {
                 self.index.insert(k, idx)
+                self.index_changed(k)
             }
             if r.has_marks_cached {
                 self.marked_keys.insert(k)
@@ -1058,6 +1296,7 @@ impl RestStore {
             let index = StructureIndex.of(read_unnamed(r.bytes, mut scan, mut accounter)!)
             if not index.is_empty() {
                 self.index.insert(k, index)
+                self.index_changed(k)
             }
             if rest_has_marks(r.bytes, 0) {
                 self.marked_keys.insert(k)
@@ -1073,6 +1312,30 @@ impl RestStore {
         return self.spans.contains(k)
     }
 
+    fn index_changed(mut self, k: i64) {
+        self.index_gen += 1
+        if self.index_log and not self.index_reset {
+            if self.index_changes.len() >= INDEX_LOG_MOST {
+                self.index_changes.clear()
+                self.index_reset = true
+            } else {
+                self.index_changes.push(k)
+            }
+        }
+    }
+
+    /// The chunks whose index entries changed since it was last asked, some of them more than
+    /// once, and whether the index was let go of since, or it hadn't been asked before, for all of
+    /// it to be read again (CAL-2533).
+    pub fn take_index_changes(mut self) -> (List<i64>, bool) {
+        let reset = self.index_reset or not self.index_log
+        self.index_log = true
+        self.index_reset = false
+        let changes = self.index_changes.copy()
+        self.index_changes.clear()
+        return (changes, reset)
+    }
+
     /// Shrinks internal tables when no rests are held (idle post-disconnect).
     pub fn shrink_idle(mut self) {
         if not self.spans.is_empty() {
@@ -1082,10 +1345,16 @@ impl RestStore {
         self.spans = OpenHashMap<i64, u64>()
         self.loose = 0
         self.taken = OpenHashSet<i64>()
+        self.entity_keys = OpenHashSet<i64>()
         self.marked_keys = OpenHashSet<i64>()
         self.be_offs = OpenHashMap<i64, u32>()
         self.no_be_keys = OpenHashSet<i64>()
         self.index = OpenHashMap<i64, StructureIndex>()
+        self.index_gen += 1
+        if self.index_log {
+            self.index_changes.clear()
+            self.index_reset = true
+        }
         self.serials = OpenHashMap<i64, u64>()
     }
 
@@ -1093,10 +1362,13 @@ impl RestStore {
     pub fn take(mut self, k: i64) -> PackedRest? {
         let span = self.spans.remove(k) else return none
         _ = self.serials.remove(k)
+        self.entity_keys.remove(k)
         self.marked_keys.remove(k)
         _ = self.be_offs.remove(k)
         self.no_be_keys.remove(k)
-        _ = self.index.remove(k)
+        if self.index.remove(k) != none {
+            self.index_changed(k)
+        }
         let start = usize.wrap(span >> 32)
         let len = usize.wrap(span & SPAN_LEN_MASK)
         let out = if span & SPAN_COMPRESSED != 0 {
@@ -1142,10 +1414,15 @@ impl RestStore {
         return self.spans.len()
     }
 
+    pub fn has_entities(self, k: i64) -> bool {
+        return self.entity_keys.contains(k)
+    }
+
     /// Takes the entities out of the chunk at `k`'s rest, the rest left with none, as a chunk that
     /// comes to be full adds them to its level, `postLoadProtoChunk`: none if it has no rest or
     /// none in it. Its span's cut short to its byte of 0, from the end, so nothing moves (D588).
     pub fn take_entities(mut self, k: i64) -> List<Tag> {
+        self.entity_keys.remove(k)
         let span = self.spans.get(k) else return List<Tag>()
         let start = usize.wrap(span >> 32)
         let len = usize.wrap(span & SPAN_LEN_MASK)
@@ -1303,10 +1580,13 @@ impl RestStore {
     // Lets go of the chunk at `k`'s rest, if it has one.
     fn forget(mut self, k: i64) {
         self.taken.remove(k)
+        self.entity_keys.remove(k)
         self.marked_keys.remove(k)
         _ = self.be_offs.remove(k)
         self.no_be_keys.remove(k)
-        _ = self.index.remove(k)
+        if self.index.remove(k) != none {
+            self.index_changed(k)
+        }
         _ = self.serials.remove(k)
         let span = self.spans.remove(k) else return
         self.loose += usize.wrap(span & SPAN_LEN_MASK)
@@ -1656,11 +1936,12 @@ fn skip_payload(kind: u8, b: List<u8>, at: mut usize) {
 /// A structure start a chunk holds, as spawning and loot read it each time (CAL-570): its
 /// structure's ID, the references it has, the boxes of its pieces, each its least x, y, z then its
 /// most, as `BB` saves them, and the box about them all, `calculateBoundingBox`, none where it has
-/// no pieces, as a start that isn't valid.
+/// no pieces, as a start that isn't valid. The pieces are shared, as each look takes a copy and a
+/// trial chambers or a mineshaft has hundreds.
 pub struct HeldStart {
     pub structure: String
     pub references: i32
-    pub pieces: List<i32>
+    pub pieces: Shared<List<i32>>
     pub whole: List<i32>?
 }
 
@@ -1668,8 +1949,8 @@ impl HeldStart {
     /// Whether one of its pieces holds the block, edges too, `structureHasPieceAt`.
     pub fn piece_at(self, x: i32, y: i32, z: i32) -> bool {
         var i: usize = 0
-        while i + 6 <= self.pieces.len() {
-            if x >= self.pieces[i] and x <= self.pieces[i + 3] and y >= self.pieces[i + 1] and y <= self.pieces[i + 4] and z >= self.pieces[i + 2] and z <= self.pieces[i + 5] {
+        while i + 6 <= self.pieces.value.len() {
+            if x >= self.pieces.value[i] and x <= self.pieces.value[i + 3] and y >= self.pieces.value[i + 1] and y <= self.pieces.value[i + 4] and z >= self.pieces.value[i + 2] and z <= self.pieces.value[i + 5] {
                 return true
             }
             i += 6
@@ -1742,7 +2023,7 @@ pub fn piece_box(p: JavaHashMap<String, Tag>) -> List<i32>? {
 /// A saved start: its references, and its pieces' boxes and the box about them, from those of its
 /// `Children` with a box, `piece_box` (CAL-1183).
 pub fn held_start(id: String, start: Tag) -> HeldStart {
-    var out = HeldStart { structure: id.copy(), references: 0, pieces: [], whole: none }
+    var out = HeldStart { structure: id.copy(), references: 0, pieces: Shared(List<i32>()), whole: none }
     let Tag.Compound(m) = start else return out
     if m.contains("references") {
         if let Tag.Int(r) = m["references"] {
@@ -1753,17 +2034,19 @@ pub fn held_start(id: String, start: Tag) -> HeldStart {
         return out
     }
     let Tag.List(children) = m["Children"] else return out
+    var pieces = List<i32>()
     for c in children {
         let Tag.Compound(p) = c else continue
         let pb = piece_box(p) else continue
         for v in pb {
-            out.pieces.push(v)
+            pieces.push(v)
         }
         out.whole = some(match out.whole {
             some(o) => [o[0].min(pb[0]), o[1].min(pb[1]), o[2].min(pb[2]), o[3].max(pb[3]), o[4].max(pb[4]), o[5].max(pb[5])],
             none => pb.copy(),
         })
     }
+    out.pieces = Shared(pieces)
     return out
 }
 
@@ -1808,7 +2091,8 @@ fn read_block_entities_from(b: List<u8>, from: usize) -> List<Tag> {
 }
 
 // The block entity of those packed in `b` from `from`, as `read_block_entities_from` reads them,
-// whose `x`, `y` and `z` are the ints `x`, `y` and `z`, the last where more are, read alone (#32).
+// whose `x`, `y` and `z` read as `getPosFromTag` reads them: numbers of any type, each 0 where
+// missing or not a number, the last where more are, read alone (#32).
 fn block_entity_in(b: List<u8>, from: usize, x: i32, y: i32, z: i32) -> Tag? {
     var at = from
     let count = usize(var_at(b, mut at))
@@ -1825,9 +2109,10 @@ fn block_entity_in(b: List<u8>, from: usize, x: i32, y: i32, z: i32) -> Tag? {
 }
 
 // Whether the tag packed in `b` at `at`, as `write_unnamed` wrote it, is a compound whose `x`,
-// `y` and `z` are ints, the last of each name as a compound read keeps it, and those are `x`, `y`
-// and `z`, as `place_of` reads its place, advancing `at` past the tag in one pass (#32). A packed
-// rest's bytes are its own, so they're well formed and their names as `put_utf` writes them.
+// `y` and `z` read as `place_of` reads its place: numbers of any type, each 0 where missing or not
+// a number, the last of each name as a compound read keeps it, and those are `x`, `y` and `z`,
+// advancing `at` past the tag in one pass (#32). A packed rest's bytes are its own, so they're
+// well formed and their names as `put_utf` writes them.
 fn placed_at(b: List<u8>, at: mut usize, x: i32, y: i32, z: i32) -> bool {
     if b[at] != 10 {
         skip_unnamed(b, mut at)
@@ -1835,9 +2120,9 @@ fn placed_at(b: List<u8>, at: mut usize, x: i32, y: i32, z: i32) -> bool {
     }
     at += 1
     at += 2 + (usize(b[at]) << 8 | usize(b[at + 1]))
-    var got_x: i32? = none
-    var got_y: i32? = none
-    var got_z: i32? = none
+    var got_x = 0
+    var got_y = 0
+    var got_z = 0
     loop {
         let kind = b[at]
         at += 1
@@ -1850,7 +2135,7 @@ fn placed_at(b: List<u8>, at: mut usize, x: i32, y: i32, z: i32) -> bool {
         let which = if n == 1 { b[at] } else { 0u8 }
         at += n
         if which == 120u8 or which == 121u8 or which == 122u8 {
-            let v: i32? = if kind == 3 { some(i32.wrap(u32(b[at]) << 24 | u32(b[at + 1]) << 16 | u32(b[at + 2]) << 8 | u32(b[at + 3]))) } else { none }
+            let v = placed_number(kind, b, at) ?? 0
             if which == 120u8 {
                 got_x = v
             } else if which == 121u8 {
@@ -1861,7 +2146,26 @@ fn placed_at(b: List<u8>, at: mut usize, x: i32, y: i32, z: i32) -> bool {
         }
         skip_payload(kind, b, mut at)
     }
-    return got_x == some(x) and got_y == some(y) and got_z == some(z)
+    return got_x == x and got_y == y and got_z == z
+}
+
+// The number a tag of type `kind` packed at `at` holds, as `Tag.int_value` gives it, or none where
+// it isn't a number: a byte, short, int or long's low bits, or a float or double rounded down and
+// clamped, as `NumericTag.intValue` does.
+fn placed_number(kind: u8, b: List<u8>, at: usize) -> i32? {
+    return match kind {
+        1 => some(i32(i8.wrap(b[at]))),
+        2 => some(i32(i16.wrap(u32(b[at]) << 8 | u32(b[at + 1])))),
+        3 => some(i32.wrap(u32.wrap(int_at(b, at)))),
+        4 => some(i32.wrap(u32.wrap(int_at(b, at + 4)))),
+        5 => some(i32.saturate(f64(f32.from_bits(u32.wrap(int_at(b, at)))).floor())),
+        6 => {
+            let hi = u64(u32.wrap(int_at(b, at)))
+            let lo = u64(u32.wrap(int_at(b, at + 4)))
+            some(i32.saturate(f64.from_bits(hi << 32 | lo).floor()))
+        },
+        _ => none,
+    }
 }
 
 // The structures' starts and references of the packed rest in `b` from `start`, after its block
@@ -1911,6 +2215,10 @@ pub struct Retrogen {
     /// The columns whose bedrock is missing, a bit each, as `BitSet.toLongArray` gives them:
     /// with no zero words at the end.
     pub missing_bedrock: List<i64> = List<i64>()
+    /// Whether `target_status` is `minecraft:features` or past it, and `minecraft:spawn` or past it,
+    /// worked out as it's read, not saved (CAL-3243).
+    pub past_features: bool = false
+    pub past_spawn: bool = false
 }
 
 impl Retrogen {
@@ -1998,6 +2306,10 @@ pub struct SectionData {
     pub noise_biomes: PalettedContainer? = none
     /// Cached disk-packed `blocks` matching `PalettedContainer.pack()`, avoiding re-packing on save.
     pub packed_blocks: Shared<Packed>? = none
+    /// Direct compact `Sub4` or `FullPacked` block container for zero-repack NBT streaming.
+    blocks_direct: BlockContainer? = none
+    /// Uniform 0-bit block state ID (`>= 0`) for allocation-free single-entry `write_bytes_cached`.
+    single_block: i32 = -1
     /// Its light, 2,048 bytes of 4 bits each, if it's saved.
     pub block_light: List<i8>?
     pub sky_light: List<i8>?
@@ -2039,6 +2351,8 @@ pub struct ChunkData {
     pub preserve_biome_palette: bool = false
     /// Decoration inputs, distinct from vanilla noise biomes and the upscaled blocks.
     pub provider_biomes: Shared<List<PalettedContainer>>? = none
+    /// Optional packed rest streamed straight to NBT bytes without unpacking `Tag` trees.
+    raw_rest: PackedRest? = none
 }
 
 impl ChunkData {
@@ -2054,7 +2368,7 @@ impl ChunkData {
         }
         let ChunkRest { block_entities: block_entities, block_ticks: block_ticks, fluid_ticks: fluid_ticks, post_processing: post, structures: structures, entities: entities, blending: blending, upgrade: kept_upgrade, .. } = rest
         var heightmaps = List<List<i64>?>()
-        for kind in 0..heightmap_names().len() {
+        for kind in 0..6usize {
             let k = i32.wrap(kind)
             heightmaps.push(if chunk.holds_heightmap(k) { some(chunk.heightmap_longs(k)) } else { none })
         }
@@ -2088,12 +2402,25 @@ impl ChunkData {
         sections.reserve(chunk.section_count())
         for i in 0..chunk.section_count() {
             let packed = chunk.section_packed_blocks(i)
-            let blocks: PalettedContainer? = if packed != none { none } else { some(chunk.section_blocks(i)) }
-            sections.push(SectionData { y: min_section + i32.wrap(i), blocks: blocks, biomes: some(chunk.section_biomes(i)), packed_blocks: packed, block_light: none, sky_light: none, broken: none })
+            var single_blk: i32 = -1
+            var direct_blk: BlockContainer? = none
+            var blocks: PalettedContainer? = none
+            if packed == none {
+                let sb = chunk.section_single_block(i)
+                if sb >= 0 {
+                    single_blk = sb
+                } else if let dc = chunk.section_compact_blocks_copy(i) {
+                    direct_blk = some(dc)
+                } else {
+                    blocks = some(chunk.section_blocks(i))
+                }
+            }
+            sections.push(SectionData { y: min_section + i32.wrap(i), blocks: blocks, biomes: some(chunk.section_biomes(i)), packed_blocks: packed, blocks_direct: direct_blk, single_block: single_blk, block_light: none, sky_light: none, broken: none })
         }
         let ChunkRest { block_entities: block_entities, block_ticks: block_ticks, fluid_ticks: fluid_ticks, post_processing: post, structures: structures, entities: entities, blending: blending, upgrade: kept_upgrade, .. } = rest
         var heightmaps = List<List<i64>?>()
-        for kind in 0..heightmap_names().len() {
+        heightmaps.reserve(6usize)
+        for kind in 0..6usize {
             let k = i32.wrap(kind)
             heightmaps.push(if chunk.holds_heightmap(k) { some(chunk.heightmap_longs(k)) } else { none })
         }
@@ -2127,6 +2454,66 @@ impl ChunkData {
         return data
     }
 
+    /// Like `generated_for_save`, keeping `packed_rest` packed so `write_bytes_cached` streams its
+    /// raw NBT entries directly without unpacking into `ChunkRest` tags.
+    pub fn generated_for_save_packed(format: ChunkFormat, pos: ChunkPos, chunk: Chunk, packed_rest: own PackedRest, upgrade: own Upgrade?) -> ChunkData {
+        let min_section = chunk.min_y() >> 4
+        var sections = List<SectionData>()
+        sections.reserve(chunk.section_count())
+        for i in 0..chunk.section_count() {
+            let packed = chunk.section_packed_blocks(i)
+            var single_blk: i32 = -1
+            var direct_blk: BlockContainer? = none
+            var blocks: PalettedContainer? = none
+            if packed == none {
+                let sb = chunk.section_single_block(i)
+                if sb >= 0 {
+                    single_blk = sb
+                } else if let dc = chunk.section_compact_blocks_copy(i) {
+                    direct_blk = some(dc)
+                } else {
+                    blocks = some(chunk.section_blocks(i))
+                }
+            }
+            sections.push(SectionData { y: min_section + i32.wrap(i), blocks: blocks, biomes: some(chunk.section_biomes(i)), packed_blocks: packed, blocks_direct: direct_blk, single_block: single_blk, block_light: none, sky_light: none, broken: none })
+        }
+        var heightmaps = List<List<i64>?>()
+        heightmaps.reserve(6usize)
+        for kind in 0..6usize {
+            let k = i32.wrap(kind)
+            heightmaps.push(if chunk.holds_heightmap(k) { some(chunk.heightmap_longs(k)) } else { none })
+        }
+        return ChunkData {
+            pos: pos,
+            min_section: min_section,
+            provider_biomes: chunk.provider_biomes.copy(),
+            last_update: 0,
+            inhabited_time: 0,
+            status: format.full_status,
+            blending: none,
+            retrogen: none,
+            upgrade: upgrade,
+            heightmaps: heightmaps,
+            block_ticks: List<SavedTick>(),
+            fluid_ticks: List<SavedTick>(),
+            post_processing: List<List<i16>?>(),
+            light_correct: false,
+            sections: sections,
+            entities: List<Tag>(),
+            block_entities: List<Tag>(),
+            structures: Tag.End,
+            raw_rest: some(packed_rest),
+        }
+    }
+
+    /// Like `lit_for_save`, streaming `packed_rest` directly during `write_bytes_cached`.
+    pub fn lit_for_save_packed(format: ChunkFormat, pos: ChunkPos, chunk: Chunk, packed_rest: own PackedRest, upgrade: own Upgrade?, sky: own List<List<u8>?>, block: own List<List<u8>?>) -> ChunkData {
+        var data = ChunkData.generated_for_save_packed(format, pos, chunk, packed_rest, upgrade)
+        data.add_light(sky, block)
+        data.light_correct = true
+        return data
+    }
+
     /// A chunk the server holds whole, once it's lit, as `SerializableChunkData.copyOf` saves
     /// it: `generated`'s, with its light on, and the light the engine has for each section from
     /// the one below the world to the one above, `sky` and `block`, `none` where it has none or
@@ -2146,27 +2533,20 @@ impl ChunkData {
         var sky_layers = sky
         var block_layers = block
         let count = self.sections.len()
-        // Lowest last, to pop in order.
-        var inside = List<SectionData>()
-        while let s = self.sections.pop() {
-            inside.push(s)
+        for i in 0..count {
+            self.sections[i].block_light = signed_layer(mut block_layers, i + 1)
+            self.sections[i].sky_light = signed_layer(mut sky_layers, i + 1)
         }
-        var sections = List<SectionData>()
-        for i in 0..count + 2 {
-            let b = signed_layer(mut block_layers, i)
-            let s = signed_layer(mut sky_layers, i)
-            if i == 0 or i == count + 1 {
-                if b != none or s != none {
-                    sections.push(SectionData { y: self.min_section - 1 + i32.wrap(i), blocks: none, biomes: none, block_light: b, sky_light: s, broken: none })
-                }
-                continue
-            }
-            var section = inside.pop() else continue
-            section.block_light = b
-            section.sky_light = s
-            sections.push(section)
+        let below_b = signed_layer(mut block_layers, 0)
+        let below_s = signed_layer(mut sky_layers, 0)
+        if below_b != none or below_s != none {
+            self.sections.insert(0, SectionData { y: self.min_section - 1, blocks: none, biomes: none, block_light: below_b, sky_light: below_s, broken: none })
         }
-        self.sections = sections
+        let above_b = signed_layer(mut block_layers, count + 1)
+        let above_s = signed_layer(mut sky_layers, count + 1)
+        if above_b != none or above_s != none {
+            self.sections.push(SectionData { y: self.min_section + i32.wrap(count), blocks: none, biomes: none, block_light: above_b, sky_light: above_s, broken: none })
+        }
     }
 
     /// Takes its block entities, ticks, blocks to update and structures out, with a copy of its
@@ -2288,7 +2668,17 @@ impl ChunkData {
                     if sec_map.contains("biomes") {
                         match sec_map["biomes"] {
                             Tag.Compound(bm) => {
-                                if not bm.contains("palette") {
+                                if not validate_biome_container_tag(format, bm, 4096usize) {
+                                    return none
+                                }
+                            },
+                            _ => {},
+                        }
+                    }
+                    if sec_map.contains("noise_biomes") {
+                        match sec_map["noise_biomes"] {
+                            Tag.Compound(nb) => {
+                                if not validate_biome_container_tag(format, nb, 64usize) {
                                     return none
                                 }
                             },
@@ -2332,17 +2722,20 @@ impl ChunkData {
                             if not has_poi {
                                 if pal_len > 1usize {
                                     let bits = if pal_len <= 16usize { 4 } else if pal_len <= 32usize { 5 } else if pal_len <= 64usize { 6 } else if pal_len <= 128usize { 7 } else { 8 }
-                                    let per_long = usize.wrap(64 / bits)
-                                    let expected_longs = (4096usize + per_long - 1usize) / per_long
                                     if not bs_map.contains("data") {
                                         return none
                                     }
                                     match bs_map["data"] {
                                         Tag.LongArray(ls) => {
-                                            if ls.len() != expected_longs {
+                                            if not validate_packed_indices_longs(ls, bits, 4096usize, pal_len) {
                                                 return none
                                             }
                                         },
+                                        _ => return none,
+                                    }
+                                } else if bs_map.contains("data") {
+                                    match bs_map["data"] {
+                                        Tag.LongArray(_) => {},
                                         _ => return none,
                                     }
                                 }
@@ -2524,6 +2917,7 @@ impl ChunkData {
             var sy: i32 = 0
             var bs_off: usize? = none
             var bi_off: usize? = none
+            var nb_off: usize? = none
             loop {
                 if sat >= n {
                     return none
@@ -2589,6 +2983,17 @@ impl ChunkData {
                     if not safe_skip_payload(sk, bytes, mut sat, 3) {
                         return none
                     }
+                } else if eq_key(bytes, skstart, sklen, "noise_biomes") {
+                    if (sseen & 64u32) != 0u32 {
+                        return none
+                    }
+                    sseen |= 64u32
+                    if sk == 10u8 {
+                        nb_off = some(sat)
+                    }
+                    if not safe_skip_payload(sk, bytes, mut sat, 3) {
+                        return none
+                    }
                 } else if eq_key(bytes, skstart, sklen, "block_states") {
                     if (sseen & 16u32) != 0u32 {
                         return none
@@ -2613,7 +3018,12 @@ impl ChunkData {
             let iu = usize.wrap(idx)
             listed[iu] = true
             if let bio = bi_off {
-                if not compound_has_key(bytes, bio, "palette") {
+                if not validate_biome_container_bytes(format, bytes, bio, 4096usize, mut cache) {
+                    return none
+                }
+            }
+            if let nb = nb_off {
+                if not validate_biome_container_bytes(format, bytes, nb, 64usize, mut cache) {
                     return none
                 }
             }
@@ -2621,13 +3031,12 @@ impl ChunkData {
                 placed[iu] = some(empty_sec.copy())
                 continue
             }
-            let (pal_len, has_poi, data_longs) = scan_proto_block_states(format, table, bytes, bso, mut cache) else return none
+            let (pal_len, has_poi, data_span) = scan_proto_block_states(format, table, bytes, bso, mut cache) else return none
             if not has_poi {
                 if pal_len > 1usize {
                     let bits = if pal_len <= 16usize { 4 } else if pal_len <= 32usize { 5 } else if pal_len <= 64usize { 6 } else if pal_len <= 128usize { 7 } else { 8 }
-                    let per_long = usize.wrap(64 / bits)
-                    let expected_longs = (4096usize + per_long - 1usize) / per_long
-                    if data_longs != some(expected_longs) {
+                    let (data_off, data_len) = data_span else return none
+                    if not validate_packed_indices_bytes(bytes, data_off, data_len, bits, 4096usize, pal_len) {
                         return none
                     }
                 }
@@ -2943,10 +3352,7 @@ impl ChunkData {
         }
         var retrogen: Retrogen? = none
         if tags.contains("retrogen") {
-            match read_retrogen(format, tags["retrogen"]) {
-                ok(r) => retrogen = some(r),
-                err(message) => lines.push(Entry.error(field_error("retrogen", tags["retrogen"], message))),
-            }
+            retrogen = read_retrogen(format, tags["retrogen"], mut lines)
         }
         var heightmaps = List<List<i64>?>()
         match tags.remove("Heightmaps") {
@@ -3052,7 +3458,8 @@ impl ChunkData {
         out.push(0)
         let block_entities = me.block_entities
         me.block_entities = []
-        me.write_metadata_before_sections(format, Tag.List(block_entities), mut out)
+        var no_spans = List<(str, usize)>()
+        me.write_metadata_before_sections(format, Tag.List(block_entities), mut out, false, mut no_spans)
         put_key(mut out, 9, "sections")
         var count: usize = 0
         for i in 0..me.sections.len() {
@@ -3067,7 +3474,7 @@ impl ChunkData {
         }
         let entities = me.entities
         me.entities = []
-        me.write_metadata_after_sections(format, Tag.List(entities), mut out)
+        me.write_metadata_after_sections(format, Tag.List(entities), mut out, false, mut no_spans)
         put_end(mut out)
     }
 
@@ -3075,18 +3482,20 @@ impl ChunkData {
         var me = self
         try me.check_saved_sections()
         var state = SectionState()
-        var before: List<u8> = [10]
+        var meta_buf = List<u8>()
+        meta_buf.reserve(512)
+        var spans = List<(str, usize)>()
+        spans.reserve(10)
         let block_entities = me.block_entities
         me.block_entities = []
-        me.write_metadata_before_sections(format, Tag.List(block_entities), mut before)
-        put_end(mut before)
-        try section_metadata(before, mut state.metadata)
-        var after: List<u8> = [10]
+        me.write_metadata_before_sections(format, Tag.List(block_entities), mut meta_buf, true, mut spans)
+        slice_metadata(meta_buf, spans, mut state.metadata)
+        meta_buf.clear()
+        spans.clear()
         let entities = me.entities
         me.entities = []
-        me.write_metadata_after_sections(format, Tag.List(entities), mut after)
-        put_end(mut after)
-        try section_metadata(after, mut state.metadata)
+        me.write_metadata_after_sections(format, Tag.List(entities), mut meta_buf, true, mut spans)
+        slice_metadata(meta_buf, spans, mut state.metadata)
         for i in 0..me.sections.len() {
             if not saves_something(me.sections[i]) { continue }
             var bytes = List<u8>()
@@ -3107,69 +3516,152 @@ impl ChunkData {
         }
     }
 
-    fn write_metadata_before_sections(mut self, format: ChunkFormat, block_entities: Tag, out: mut List<u8>) {
+    fn write_metadata_before_sections(mut self, format: ChunkFormat, block_entities: Tag, out: mut List<u8>, record: bool, spans: mut List<(str, usize)>) {
         put_int_entry(mut out, "zPos", self.pos.z)
+        if record { spans.push(("zPos", out.len())) }
         if let quarts = self.provider_biomes.take() {
             put_entry(mut out, "calcite:provider_biomes", provider_tag(format, quarts.value))
+            if record { spans.push(("calcite:provider_biomes", out.len())) }
         }
-        put_entry(mut out, "block_entities", block_entities)
-        put_int_entry(mut out, "yPos", self.min_section)
-        put_long_entry(mut out, "LastUpdate", self.last_update)
-        put_entry(mut out, "structures", self.structures)
-        put_long_entry(mut out, "InhabitedTime", self.inhabited_time)
-        put_int_entry(mut out, "xPos", self.pos.x)
-        if let b = self.blending.take() {
-            put_entry(mut out, "blending_data", blending_tag(b))
+        if let pr = self.raw_rest {
+            pr.write_block_entities_entry(mut out)
+            if record { spans.push(("block_entities", out.len())) }
+            put_int_entry(mut out, "yPos", self.min_section)
+            if record { spans.push(("yPos", out.len())) }
+            put_long_entry(mut out, "LastUpdate", self.last_update)
+            if record { spans.push(("LastUpdate", out.len())) }
+            pr.write_structures_entry(mut out)
+            if record { spans.push(("structures", out.len())) }
+            put_long_entry(mut out, "InhabitedTime", self.inhabited_time)
+            if record { spans.push(("InhabitedTime", out.len())) }
+            put_int_entry(mut out, "xPos", self.pos.x)
+            if record { spans.push(("xPos", out.len())) }
+            let before_blend = out.len()
+            pr.write_blending_entry(mut out)
+            if record and out.len() != before_blend { spans.push(("blending_data", out.len())) }
+        } else {
+            put_entry(mut out, "block_entities", block_entities)
+            if record { spans.push(("block_entities", out.len())) }
+            put_int_entry(mut out, "yPos", self.min_section)
+            if record { spans.push(("yPos", out.len())) }
+            put_long_entry(mut out, "LastUpdate", self.last_update)
+            if record { spans.push(("LastUpdate", out.len())) }
+            put_entry(mut out, "structures", self.structures)
+            if record { spans.push(("structures", out.len())) }
+            put_long_entry(mut out, "InhabitedTime", self.inhabited_time)
+            if record { spans.push(("InhabitedTime", out.len())) }
+            put_int_entry(mut out, "xPos", self.pos.x)
+            if record { spans.push(("xPos", out.len())) }
+            if let b = self.blending.take() {
+                put_entry(mut out, "blending_data", blending_tag(b))
+                if record { spans.push(("blending_data", out.len())) }
+            }
         }
         put_key(mut out, 10, "Heightmaps")
-        let map_names: List<str> = ["OCEAN_FLOOR", "MOTION_BLOCKING_NO_LEAVES", "MOTION_BLOCKING", "WORLD_SURFACE", "OCEAN_FLOOR_WG", "WORLD_SURFACE_WG"]
-        let map_kinds: List<usize> = [3, 5, 4, 1, 2, 0]
-        for m in 0..map_kinds.len() {
-            let k = map_kinds[m]
-            if k < self.heightmaps.len() {
-                if let longs = self.heightmaps[k].take() {
-                    put_long_array_entry(mut out, map_names[m], longs)
-                }
+        let hm_len = self.heightmaps.len()
+        if 3usize < hm_len {
+            if let longs = self.heightmaps[3usize].take() {
+                put_long_array_entry(mut out, "OCEAN_FLOOR", longs)
+            }
+        }
+        if 5usize < hm_len {
+            if let longs = self.heightmaps[5usize].take() {
+                put_long_array_entry(mut out, "MOTION_BLOCKING_NO_LEAVES", longs)
+            }
+        }
+        if 4usize < hm_len {
+            if let longs = self.heightmaps[4usize].take() {
+                put_long_array_entry(mut out, "MOTION_BLOCKING", longs)
+            }
+        }
+        if 1usize < hm_len {
+            if let longs = self.heightmaps[1usize].take() {
+                put_long_array_entry(mut out, "WORLD_SURFACE", longs)
+            }
+        }
+        if 2usize < hm_len {
+            if let longs = self.heightmaps[2usize].take() {
+                put_long_array_entry(mut out, "OCEAN_FLOOR_WG", longs)
+            }
+        }
+        if 0usize < hm_len {
+            if let longs = self.heightmaps[0usize].take() {
+                put_long_array_entry(mut out, "WORLD_SURFACE_WG", longs)
             }
         }
         put_end(mut out)
+        if record { spans.push(("Heightmaps", out.len())) }
     }
 
-    fn write_metadata_after_sections(mut self, format: ChunkFormat, entities: Tag, out: mut List<u8>) {
+    fn write_metadata_after_sections(mut self, format: ChunkFormat, entities: Tag, out: mut List<u8>, record: bool, spans: mut List<(str, usize)>) {
         if self.light_correct {
             put_byte_entry(mut out, "isLightOn", 1)
+            if record { spans.push(("isLightOn", out.len())) }
         }
         if let r = self.retrogen.take() {
             put_entry(mut out, "retrogen", retrogen_tag(format, r))
+            if record { spans.push(("retrogen", out.len())) }
         }
         if self.status != format.full_status {
-            put_entry(mut out, "entities", entities)
+            if let pr = self.raw_rest {
+                pr.write_entities_entry(mut out)
+            } else {
+                put_entry(mut out, "entities", entities)
+            }
+            if record { spans.push(("entities", out.len())) }
         }
         if let u = self.upgrade.take() {
             if not u.is_empty() {
                 put_entry(mut out, "UpgradeData", upgrade_tag(format, u))
+                if record { spans.push(("UpgradeData", out.len())) }
             }
         }
-        put_tick_list(mut out, "block_ticks", self.block_ticks, format.states.blocks)
-        put_key(mut out, 9, "PostProcessing")
-        put_list_head(mut out, if self.post_processing.is_empty() { 0 } else { 9 }, self.post_processing.len())
-        for s in 0..self.post_processing.len() {
-            if let packed = self.post_processing[s].take() {
-                put_list_head(mut out, if packed.is_empty() { 0 } else { 2 }, packed.len())
-                for o in packed {
-                    put_short(mut out, o)
+        if let pr = self.raw_rest {
+            pr.write_block_ticks_entry(mut out, format.states.blocks)
+            if record { spans.push(("block_ticks", out.len())) }
+            pr.write_post_processing_entry(mut out)
+            if record { spans.push(("PostProcessing", out.len())) }
+            put_int_entry(mut out, "DataVersion", DATA_VERSION)
+            if record { spans.push(("DataVersion", out.len())) }
+            pr.write_fluid_ticks_entry(mut out, format.fluids)
+            if record { spans.push(("fluid_ticks", out.len())) }
+        } else {
+            put_tick_list(mut out, "block_ticks", self.block_ticks, format.states.blocks)
+            if record { spans.push(("block_ticks", out.len())) }
+            put_key(mut out, 9, "PostProcessing")
+            put_list_head(mut out, if self.post_processing.is_empty() { 0 } else { 9 }, self.post_processing.len())
+            for s in 0..self.post_processing.len() {
+                if let packed = self.post_processing[s].take() {
+                    put_list_head(mut out, if packed.is_empty() { 0 } else { 2 }, packed.len())
+                    for o in packed {
+                        put_short(mut out, o)
+                    }
+                } else {
+                    put_list_head(mut out, 0, 0)
                 }
-            } else {
-                put_list_head(mut out, 0, 0)
             }
+            if record { spans.push(("PostProcessing", out.len())) }
+            put_int_entry(mut out, "DataVersion", DATA_VERSION)
+            if record { spans.push(("DataVersion", out.len())) }
+            put_tick_list(mut out, "fluid_ticks", self.fluid_ticks, format.fluids)
+            if record { spans.push(("fluid_ticks", out.len())) }
         }
-        put_int_entry(mut out, "DataVersion", DATA_VERSION)
-        put_tick_list(mut out, "fluid_ticks", self.fluid_ticks, format.fluids)
         put_entry(mut out, "status", format.statuses.encode(self.status))
+        if record { spans.push(("status", out.len())) }
     }
 
     pub fn write(own self, format: ChunkFormat) -> Tag ! ChunkError {
         var me = self
+        if let pr = me.raw_rest.take() {
+            let rest = pr.unpack()
+            me.blending = rest.blending
+            me.block_ticks = rest.block_ticks
+            me.fluid_ticks = rest.fluid_ticks
+            me.post_processing = rest.post_processing
+            me.entities = rest.entities
+            me.block_entities = rest.block_entities
+            me.structures = rest.structures
+        }
         var root = JavaHashMap<String, Tag>()
         root.insert("DataVersion", Tag.Int(DATA_VERSION))
         root.insert("xPos", Tag.Int(me.pos.x))
@@ -3197,15 +3689,21 @@ impl ChunkData {
             var fields = JavaHashMap<String, Tag>()
             if let blocks = me.sections[i].blocks {
                 fields.insert("block_states", container_tag(format, true, blocks.pack()))
+            } else if let cached = me.sections[i].packed_blocks {
+                fields.insert("block_states", container_tag(format, true, cached.value.copy()))
+            } else if me.sections[i].single_block >= 0 {
+                fields.insert("block_states", container_tag(format, true, Packed { palette: [u32.wrap(me.sections[i].single_block)], data: none }))
+            } else if let dc = me.sections[i].blocks_direct {
+                fields.insert("block_states", container_tag(format, true, dc.pack_direct()))
             }
-            if let biomes = me.sections[i].biomes {
+            if let biomes = me.sections[i].biomes.take() {
                 if let e = me.sections[i].broken.take() {
                     fail e
                 }
                 let packed = if me.preserve_biome_palette { biomes.pack_preserving() } else { biomes.pack() }
                 fields.insert("biomes", container_tag(format, false, packed))
             }
-            if let nb = me.sections[i].noise_biomes {
+            if let nb = me.sections[i].noise_biomes.take() {
                 if let e = me.sections[i].noise_broken.take() {
                     fail e
                 }
@@ -3569,6 +4067,10 @@ fn write_section(section: mut SectionData, format: ChunkFormat, preserve_biome_p
     }
     if let cached = section.packed_blocks.take() {
         put_container_cached(mut out, format, true, "block_states", cached.value, mut cache)
+    } else if section.single_block >= 0 {
+        put_single_container_cached(mut out, format, true, "block_states", u32.wrap(section.single_block), mut cache)
+    } else if let dc = section.blocks_direct.take() {
+        put_compact_blocks_cached(mut out, format, "block_states", dc, mut cache)
     } else if let blocks = section.blocks.take() {
         if blocks.bits() == 0 {
             put_single_container_cached(mut out, format, true, "block_states", blocks.get_at(0), mut cache)
@@ -3583,6 +4085,8 @@ fn write_section(section: mut SectionData, format: ChunkFormat, preserve_biome_p
     if let biomes = section.biomes.take() {
         if biomes.bits() == 0 {
             put_single_container_cached(mut out, format, false, "biomes", biomes.get_at(0), mut cache)
+        } else if biomes.is_compact_multi() {
+            put_compact_biomes_cached(mut out, format, "biomes", biomes, mut cache)
         } else {
             let packed = if preserve_biome_palette { biomes.pack_preserving() } else { biomes.pack() }
             put_container_cached(mut out, format, false, "biomes", packed, mut cache)
@@ -3597,7 +4101,41 @@ fn write_section(section: mut SectionData, format: ChunkFormat, preserve_biome_p
 
 // Whether `write` makes a compound of the section: whether it has anything but its height.
 fn saves_something(s: SectionData) -> bool {
-    return s.blocks != none or s.packed_blocks != none or s.biomes != none or s.noise_biomes != none or s.block_light != none or s.sky_light != none
+    return s.blocks != none or s.packed_blocks != none or s.blocks_direct != none or s.single_block >= 0 or s.biomes != none or s.noise_biomes != none or s.block_light != none or s.sky_light != none
+}
+
+fn put_be_u32(out: mut List<u8>, v: u32) {
+    let start = out.len()
+    out.reserve(4usize)
+    unsafe {
+        let to = out.as_mut_ptr().add(start)
+        to.write(u8.wrap(v >> 24))
+        to.add(1usize).write(u8.wrap(v >> 16))
+        to.add(2usize).write(u8.wrap(v >> 8))
+        to.add(3usize).write(u8.wrap(v))
+        out.set_len(start + 4usize)
+    }
+}
+
+fn stream_tick_list(b: List<u8>, at: mut usize, name: str, names: Names, out: mut List<u8>) {
+    let n = usize(var_at(b, mut at))
+    put_key(mut out, 9, name)
+    put_list_head(mut out, if n == 0usize { 0 } else { 10 }, n)
+    for _ in 0usize..n {
+        let kind = var_at(b, mut at)
+        let x = signed_at(b, mut at)
+        let y = signed_at(b, mut at)
+        let z = signed_at(b, mut at)
+        let delay = signed_at(b, mut at)
+        let priority = signed_at(b, mut at)
+        put_int_entry(mut out, "p", priority)
+        put_int_entry(mut out, "t", delay)
+        put_int_entry(mut out, "x", x)
+        put_entry(mut out, "i", names.encode(kind))
+        put_int_entry(mut out, "y", y)
+        put_int_entry(mut out, "z", z)
+        put_end(mut out)
+    }
 }
 
 fn append_bytes(out: mut List<u8>, src: List<u8>, off: usize, n: usize) {
@@ -3618,13 +4156,259 @@ fn put_single_container_cached(out: mut List<u8>, format: ChunkFormat, blocks: b
     put_key(mut out, 9, "palette")
     let vi = usize(val)
     if blocks {
+        if let st = cache.shared {
+            if vi < st.value.state_tag.len() {
+                let sid = st.value.state_tag[vi]
+                if sid != 0u8 {
+                    put_list_head(mut out, sid, 1)
+                    append_bytes(mut out, st.value.state_arena, usize(st.value.state_off[vi]), usize(st.value.state_len[vi]))
+                    put_end(mut out)
+                    return
+                }
+            }
+        }
         let id = cache.ensure_state(format, val)
         put_list_head(mut out, id, 1)
         append_bytes(mut out, cache.state_arena, usize(cache.state_off[vi]), usize(cache.state_len[vi]))
     } else {
+        if let st = cache.shared {
+            if vi < st.value.biome_tag.len() {
+                let bid = st.value.biome_tag[vi]
+                if bid != 0u8 {
+                    put_list_head(mut out, bid, 1)
+                    append_bytes(mut out, st.value.biome_arena, usize(st.value.biome_off[vi]), usize(st.value.biome_len[vi]))
+                    put_end(mut out)
+                    return
+                }
+            }
+        }
         let id = cache.ensure_biome(format, val)
         put_list_head(mut out, id, 1)
         append_bytes(mut out, cache.biome_arena, usize(cache.biome_off[vi]), usize(cache.biome_len[vi]))
+    }
+    put_end(mut out)
+}
+
+unsafe fn put_palette_entries_cached(out: mut List<u8>, format: ChunkFormat, blocks: bool, ids: *const u32, n: usize, cache: mut SaveCache) {
+    put_key(mut out, 9, "palette")
+    if n == 0usize {
+        put_list_head(mut out, 0, 0)
+        return
+    }
+    var use_shared = false
+    if let st = cache.shared {
+        let tbl_len = if blocks { st.value.state_tag.len() } else { st.value.biome_tag.len() }
+        use_shared = true
+        unsafe {
+            for i in 0usize..n {
+                let vi = usize(ids.read_at(i))
+                if vi >= tbl_len or (if blocks { st.value.state_tag[vi] } else { st.value.biome_tag[vi] }) == 0u8 {
+                    use_shared = false
+                    break
+                }
+            }
+        }
+        if use_shared {
+            var kind: u8 = 0u8
+            var non_compound: usize = 0
+            var total: usize = 0
+            unsafe {
+                let tp = if blocks { st.value.state_tag.as_ptr() } else { st.value.biome_tag.as_ptr() }
+                let op = if blocks { st.value.state_off.as_ptr() } else { st.value.biome_off.as_ptr() }
+                let lp = if blocks { st.value.state_len.as_ptr() } else { st.value.biome_len.as_ptr() }
+                let src = if blocks { st.value.state_arena.as_ptr() } else { st.value.biome_arena.as_ptr() }
+                for i in 0usize..n {
+                    let vi = usize(ids.read_at(i))
+                    let id = tp.read_at(vi)
+                    total += usize(lp.read_at(vi))
+                    if id != 10u8 {
+                        non_compound += 1usize
+                    }
+                    if kind == 0u8 {
+                        kind = id
+                    } else if kind != id {
+                        kind = 10u8
+                    }
+                }
+                put_list_head(mut out, kind, n)
+                let extra = if kind == 10u8 { non_compound * 4usize } else { 0usize }
+                out.reserve(total + extra + 1usize)
+                var cur = out.len()
+                let dst = out.as_mut_ptr()
+                for i in 0usize..n {
+                    let vi = usize(ids.read_at(i))
+                    let id = tp.read_at(vi)
+                    let off = usize(op.read_at(vi))
+                    let len = usize(lp.read_at(vi))
+                    if kind == 10u8 and id != 10u8 {
+                        dst.add(cur).write(id)
+                        dst.add(cur + 1usize).write(0u8)
+                        dst.add(cur + 2usize).write(0u8)
+                        cur += 3usize
+                        if len > 0usize {
+                            _ = memcpy(dst.add(cur), src.add(off), len)
+                            cur += len
+                        }
+                        dst.add(cur).write(0u8)
+                        cur += 1usize
+                    } else if len > 0usize {
+                        _ = memcpy(dst.add(cur), src.add(off), len)
+                        cur += len
+                    }
+                }
+                out.set_len(cur)
+            }
+            return
+        }
+    }
+    var kind: u8 = 0u8
+    if blocks {
+        var non_compound: usize = 0
+        var total: usize = 0
+        for i in 0usize..n {
+            let v = unsafe { ids.read_at(i) }
+            let vi = usize(v)
+            let id = cache.ensure_state(format, v)
+            total += usize(cache.state_len[vi])
+            if id != 10u8 {
+                non_compound += 1usize
+            }
+            if kind == 0u8 {
+                kind = id
+            } else if kind != id {
+                kind = 10u8
+            }
+        }
+        put_list_head(mut out, kind, n)
+        let extra = if kind == 10u8 { non_compound * 4usize } else { 0usize }
+        out.reserve(total + extra + 1usize)
+        var cur = out.len()
+        unsafe {
+            let dst = out.as_mut_ptr()
+            let src = cache.state_arena.as_ptr()
+            for i in 0usize..n {
+                let vi = usize(ids.read_at(i))
+                let id = cache.state_tag[vi]
+                let off = usize(cache.state_off[vi])
+                let len = usize(cache.state_len[vi])
+                if kind == 10u8 and id != 10u8 {
+                    dst.add(cur).write(id)
+                    dst.add(cur + 1usize).write(0u8)
+                    dst.add(cur + 2usize).write(0u8)
+                    cur += 3usize
+                    if len > 0usize {
+                        _ = memcpy(dst.add(cur), src.add(off), len)
+                        cur += len
+                    }
+                    dst.add(cur).write(0u8)
+                    cur += 1usize
+                } else if len > 0usize {
+                    _ = memcpy(dst.add(cur), src.add(off), len)
+                    cur += len
+                }
+            }
+            out.set_len(cur)
+        }
+    } else {
+        var non_compound: usize = 0
+        var total: usize = 0
+        for i in 0usize..n {
+            let v = unsafe { ids.read_at(i) }
+            let vi = usize(v)
+            let id = cache.ensure_biome(format, v)
+            total += usize(cache.biome_len[vi])
+            if id != 10u8 {
+                non_compound += 1usize
+            }
+            if kind == 0u8 {
+                kind = id
+            } else if kind != id {
+                kind = 10u8
+            }
+        }
+        put_list_head(mut out, kind, n)
+        let extra = if kind == 10u8 { non_compound * 4usize } else { 0usize }
+        out.reserve(total + extra + 1usize)
+        var cur = out.len()
+        unsafe {
+            let dst = out.as_mut_ptr()
+            let src = cache.biome_arena.as_ptr()
+            for i in 0usize..n {
+                let vi = usize(ids.read_at(i))
+                let id = cache.biome_tag[vi]
+                let off = usize(cache.biome_off[vi])
+                let len = usize(cache.biome_len[vi])
+                if kind == 10u8 and id != 10u8 {
+                    dst.add(cur).write(id)
+                    dst.add(cur + 1usize).write(0u8)
+                    dst.add(cur + 2usize).write(0u8)
+                    cur += 3usize
+                    if len > 0usize {
+                        _ = memcpy(dst.add(cur), src.add(off), len)
+                        cur += len
+                    }
+                    dst.add(cur).write(0u8)
+                    cur += 1usize
+                } else if len > 0usize {
+                    _ = memcpy(dst.add(cur), src.add(off), len)
+                    cur += len
+                }
+            }
+            out.set_len(cur)
+        }
+    }
+}
+
+fn put_compact_blocks_cached(out: mut List<u8>, format: ChunkFormat, name: str, bc: BlockContainer, cache: mut SaveCache) {
+    put_key(mut out, 10, name)
+    put_key(mut out, 12, "data")
+    put_be_u32(mut out, u32.wrap(bc.compact_longs_len()))
+    bc.write_compact_longs_be(mut out)
+    let n = bc.compact_palette_len()
+    if n <= 256usize {
+        var pal_buf: [u32; 256] = [0u32; 256]
+        for i in 0usize..n {
+            pal_buf[i] = bc.compact_palette_at(i)
+        }
+        unsafe {
+            put_palette_entries_cached(mut out, format, true, pal_buf.as_ptr(), n, mut cache)
+        }
+    } else {
+        var pal_vec = List<u32>()
+        pal_vec.reserve(n)
+        for i in 0usize..n {
+            pal_vec.push(bc.compact_palette_at(i))
+        }
+        unsafe {
+            put_palette_entries_cached(mut out, format, true, pal_vec.as_ptr(), n, mut cache)
+        }
+    }
+    put_end(mut out)
+}
+
+fn put_compact_biomes_cached(out: mut List<u8>, format: ChunkFormat, name: str, biomes: BiomeContainer, cache: mut SaveCache) {
+    put_key(mut out, 10, name)
+    put_key(mut out, 12, "data")
+    put_be_u32(mut out, u32.wrap(biomes.compact_longs_len()))
+    biomes.write_compact_longs_be(mut out)
+    let n = biomes.compact_palette_len()
+    if n <= 256usize {
+        var pal_buf: [u32; 256] = [0u32; 256]
+        for i in 0usize..n {
+            pal_buf[i] = biomes.compact_palette_at(i)
+        }
+        unsafe {
+            put_palette_entries_cached(mut out, format, false, pal_buf.as_ptr(), n, mut cache)
+        }
+    } else {
+        var pal_vec = List<u32>()
+        pal_vec.reserve(n)
+        for i in 0usize..n {
+            pal_vec.push(biomes.compact_palette_at(i))
+        }
+        unsafe {
+            put_palette_entries_cached(mut out, format, false, pal_vec.as_ptr(), n, mut cache)
+        }
     }
     put_end(mut out)
 }
@@ -3636,64 +4420,8 @@ fn put_container_cached(out: mut List<u8>, format: ChunkFormat, blocks: bool, na
     if let longs = p.data {
         put_long_array_entry(mut out, "data", longs)
     }
-    put_key(mut out, 9, "palette")
-    let n = p.palette.len()
-    if n == 0 {
-        put_list_head(mut out, 0, 0)
-        put_end(mut out)
-        return
-    }
-    var kind: u8 = 0u8
-    if blocks {
-        for i in 0..n {
-            let id = cache.ensure_state(format, p.palette[i])
-            if kind == 0u8 {
-                kind = id
-            } else if kind != id {
-                kind = 10u8
-            }
-        }
-        put_list_head(mut out, kind, n)
-        for i in 0..n {
-            let vi = usize(p.palette[i])
-            let id = cache.state_tag[vi]
-            let off = usize(cache.state_off[vi])
-            let len = usize(cache.state_len[vi])
-            if kind == 10u8 and id != 10u8 {
-                out.push(id)
-                out.push(0u8)
-                out.push(0u8)
-                append_bytes(mut out, cache.state_arena, off, len)
-                out.push(0u8)
-            } else {
-                append_bytes(mut out, cache.state_arena, off, len)
-            }
-        }
-    } else {
-        for i in 0..n {
-            let id = cache.ensure_biome(format, p.palette[i])
-            if kind == 0u8 {
-                kind = id
-            } else if kind != id {
-                kind = 10u8
-            }
-        }
-        put_list_head(mut out, kind, n)
-        for i in 0..n {
-            let vi = usize(p.palette[i])
-            let id = cache.biome_tag[vi]
-            let off = usize(cache.biome_off[vi])
-            let len = usize(cache.biome_len[vi])
-            if kind == 10u8 and id != 10u8 {
-                out.push(id)
-                out.push(0u8)
-                out.push(0u8)
-                append_bytes(mut out, cache.biome_arena, off, len)
-                out.push(0u8)
-            } else {
-                append_bytes(mut out, cache.biome_arena, off, len)
-            }
-        }
+    unsafe {
+        put_palette_entries_cached(mut out, format, blocks, p.palette.as_ptr(), p.palette.len(), mut cache)
     }
     put_end(mut out)
 }
@@ -3919,38 +4647,78 @@ fn blending_tag(blending: Blending) -> Tag {
     return Tag.Compound(fields)
 }
 
-// Generalized retrogen as `RetroGen.CODEC` reads it, or why it can't be.
-fn read_retrogen(format: ChunkFormat, tag: Tag) -> Retrogen ! String {
+// Generalized retrogen as `RetroGen.CODEC` reads it, or why it can't be. A bad list element or
+// optional flag keeps the rest of the record and logs every problem, newest first; a missing or
+// wrong required field drops it.
+fn read_retrogen(format: ChunkFormat, tag: Tag, lines: mut List<Entry>) -> Retrogen? {
     match tag {
         Tag.Compound(fields) => {
+            var errors = List<String>()
+            var status: u32? = none
             if not fields.contains("target_status") {
-                fail no_key("target_status", tag)
-            }
-            let status = try format.statuses.decode(fields["target_status"])
-            if status == format.empty_status {
-                fail "target_status cannot be empty"
-            }
-            if not fields.contains("statuses_to_rerun") {
-                fail no_key("statuses_to_rerun", tag)
+                errors.push(no_key("target_status", tag))
+            } else {
+                match format.statuses.decode(fields["target_status"]) {
+                    ok(s) => {
+                        if s == format.empty_status {
+                            errors.push("target_status cannot be empty")
+                        } else {
+                            status = some(s)
+                        }
+                    },
+                    err(message) => errors.push(message),
+                }
             }
             var rerun = List<u32>()
-            match fields["statuses_to_rerun"] {
-                Tag.List(items) => {
-                    for item in items {
-                        let s = try format.statuses.decode(item)
-                        if s == format.empty_status {
-                            fail "target_status cannot be empty"
+            var statuses_ok = true
+            if not fields.contains("statuses_to_rerun") {
+                errors.push(no_key("statuses_to_rerun", tag))
+                statuses_ok = false
+            } else {
+                match fields["statuses_to_rerun"] {
+                    Tag.List(items) => {
+                        for item in items {
+                            match format.statuses.decode(item) {
+                                ok(s) => {
+                                    if s == format.empty_status {
+                                        errors.push("target_status cannot be empty")
+                                    } else {
+                                        rerun.push(s)
+                                    }
+                                },
+                                err(message) => errors.push(message),
+                            }
                         }
-                        rerun.push(s)
-                    }
-                },
-                _ => fail "Not a list: {fields["statuses_to_rerun"].to_snbt()}",
+                    },
+                    // A stream codec reads arrays as collections of their numbers, each failing as a
+                    // status that isn't a string.
+                    Tag.ByteArray(values) => {
+                        for _ in 0..values.len() {
+                            errors.push("Not a string")
+                        }
+                    },
+                    Tag.IntArray(values) => {
+                        for _ in 0..values.len() {
+                            errors.push("Not a string")
+                        }
+                    },
+                    Tag.LongArray(values) => {
+                        for _ in 0..values.len() {
+                            errors.push("Not a string")
+                        }
+                    },
+                    _ => {
+                        errors.push("Not a list: {fields["statuses_to_rerun"].to_snbt()}")
+                        statuses_ok = false
+                    },
+                }
             }
             var has_below_zero = false
             if fields.contains("has_below_zero_retrogen") {
-                match fields["has_below_zero_retrogen"] {
-                    Tag.Byte(b) => has_below_zero = b != 0,
-                    _ => fail "Not a boolean: {fields["has_below_zero_retrogen"].to_snbt()}",
+                if let b = fields["has_below_zero_retrogen"].number_bool() {
+                    has_below_zero = b
+                } else {
+                    errors.push("Not a number")
                 }
             }
             // Missing bedrock that isn't a list of numbers is left out, as if it weren't there.
@@ -3963,9 +4731,20 @@ fn read_retrogen(format: ChunkFormat, tag: Tag) -> Retrogen ! String {
             while bedrock.len() > 0 and bedrock[bedrock.len() - 1] == 0 {
                 _ = bedrock.pop()
             }
-            return Retrogen { target_status: status, statuses_to_rerun: rerun, has_below_zero_retrogen: has_below_zero, missing_bedrock: bedrock }
+            if not errors.is_empty() {
+                lines.push(Entry.error(field_error("retrogen", tag, newest_first(errors))))
+            }
+            if let s = status {
+                if statuses_ok {
+                    return some(Retrogen { target_status: s, statuses_to_rerun: rerun, has_below_zero_retrogen: has_below_zero, missing_bedrock: bedrock, past_features: format.has_features(s), past_spawn: format.has_spawned(s) })
+                }
+            }
+            return none
         },
-        _ => fail "Not a map: {tag.to_snbt()}",
+        _ => {
+            lines.push(Entry.error(field_error("retrogen", tag, "Not a map: {tag.to_snbt()}")))
+            return none
+        },
     }
 }
 
@@ -4163,10 +4942,8 @@ fn signed_layer(layers: mut List<List<u8>?>, i: usize) -> List<i8>? {
     // Straight into the room made, with no check a byte, as a save's light is much of its bytes
     // (D305).
     unsafe {
-        let from = bytes.as_ptr()
-        let to = out.as_mut_ptr()
-        for k in 0usize..n {
-            to.add(k).write(i8.wrap(from.add(k).read()))
+        if n > 0usize {
+            _ = memcpy(out.as_mut_ptr().cast<u8>(), bytes.as_ptr(), n)
         }
         out.set_len(n)
     }
@@ -4791,9 +5568,123 @@ fn read_section_bytes(format: ChunkFormat, min_section: i32, sections: i32, b: L
     return some(SectionData { y: y, blocks: blocks, biomes: biomes, noise_biomes: noise_biomes, block_light: block_light, sky_light: sky_light, broken: none, noise_broken: none })
 }
 
-fn compound_has_key(b: List<u8>, start: usize, want: str) -> bool {
+fn ceil_log2_proto(n: usize) -> i32 {
+    var bits = 0
+    var v = 1usize
+    while v < n {
+        bits += 1
+        v = v << 1usize
+    }
+    return bits
+}
+
+fn validate_packed_indices_longs(ls: List<i64>, bits: i32, entries: usize, pal_len: usize) -> bool {
+    if bits <= 0 or bits > 32 {
+        return false
+    }
+    let per_long = usize.wrap(64 / bits)
+    let expected_longs = (entries + per_long - 1usize) / per_long
+    if ls.len() != expected_longs {
+        return false
+    }
+    if bits < 32 and pal_len == (1usize << usize.wrap(bits)) {
+        return true
+    }
+    let step = u64.wrap(bits)
+    let mask = (1u64 << step) - 1u64
+    let limit = u64(pal_len)
+    var slot = 0usize
+    for raw in ls {
+        var w = u64.wrap(raw)
+        var j = 0usize
+        while j < per_long and slot < entries {
+            if (w & mask) >= limit {
+                return false
+            }
+            w = w >> step
+            j += 1usize
+            slot += 1usize
+        }
+    }
+    return true
+}
+
+fn validate_packed_indices_bytes(b: List<u8>, data_off: usize, data_len: usize, bits: i32, entries: usize, pal_len: usize) -> bool {
+    if bits <= 0 or bits > 32 {
+        return false
+    }
+    let per_long = usize.wrap(64 / bits)
+    let expected_longs = (entries + per_long - 1usize) / per_long
+    if data_len != expected_longs {
+        return false
+    }
+    if bits < 32 and pal_len == (1usize << usize.wrap(bits)) {
+        return true
+    }
+    let step = u64.wrap(bits)
+    let mask = (1u64 << step) - 1u64
+    let limit = u64(pal_len)
+    var slot = 0usize
+    var p = data_off
+    for _ in 0usize..expected_longs {
+        let hi = (u64(b[p]) << 56) | (u64(b[p + 1]) << 48) | (u64(b[p + 2]) << 40) | (u64(b[p + 3]) << 32)
+        let lo = (u64(b[p + 4]) << 24) | (u64(b[p + 5]) << 16) | (u64(b[p + 6]) << 8) | u64(b[p + 7])
+        var w = hi | lo
+        var j = 0usize
+        while j < per_long and slot < entries {
+            if (w & mask) >= limit {
+                return false
+            }
+            w = w >> step
+            j += 1usize
+            slot += 1usize
+        }
+        p += 8usize
+    }
+    return true
+}
+
+fn validate_biome_container_tag(format: ChunkFormat, fields: JavaHashMap<String, Tag>, entries: usize) -> bool {
+    if not fields.contains("palette") {
+        return false
+    }
+    var pal_len: usize = 0
+    match fields["palette"] {
+        Tag.List(pal_items) => {
+            pal_len = pal_items.len()
+            if pal_len == 0usize {
+                return false
+            }
+            for pe in pal_items {
+                match format.biomes.decode(pe) {
+                    ok(_) => {},
+                    err(_) => return false,
+                }
+            }
+        },
+        _ => return false,
+    }
+    if fields.contains("data") {
+        match fields["data"] {
+            Tag.LongArray(ls) => {
+                if pal_len > 1usize and not validate_packed_indices_longs(ls, ceil_log2_proto(pal_len), entries, pal_len) {
+                    return false
+                }
+            },
+            _ => return false,
+        }
+    } else if pal_len > 1usize {
+        return false
+    }
+    return true
+}
+
+fn validate_biome_container_bytes(format: ChunkFormat, b: List<u8>, start: usize, entries: usize, cache: mut LoadCache) -> bool {
     var at = start
     let n = b.len()
+    var seen: u32 = 0u32
+    var pal_len: usize = 0
+    var data_span: (usize, usize)? = none
     loop {
         if at >= n {
             return false
@@ -4801,7 +5692,7 @@ fn compound_has_key(b: List<u8>, start: usize, want: str) -> bool {
         let k = b[at]
         at += 1
         if k == 0u8 {
-            return false
+            break
         }
         let klen = rd_u16_safe(b, mut at) else return false
         if n - at < klen or not is_plain_ascii(b, at, klen) {
@@ -4809,22 +5700,78 @@ fn compound_has_key(b: List<u8>, start: usize, want: str) -> bool {
         }
         let kstart = at
         at += klen
-        if eq_key(b, kstart, klen, want) {
-            return true
-        }
-        if not safe_skip_payload(k, b, mut at, 4) {
+        if eq_key(b, kstart, klen, "palette") {
+            if (seen & 1u32) != 0u32 or k != 9u8 or n - at < 5 {
+                return false
+            }
+            seen |= 1u32
+            let ek = b[at]
+            let ec = rd_i32_at(b, at + 1)
+            at += 5
+            if ec <= 0 {
+                return false
+            }
+            pal_len = usize.wrap(ec)
+            if pal_len > n - at {
+                return false
+            }
+            if ek == 8u8 {
+                for _ in 0..pal_len {
+                    let slen = rd_u16_safe(b, mut at) else return false
+                    if n - at < slen {
+                        return false
+                    }
+                    let sstart = at
+                    at += slen
+                    if cache.biome_str(format, b, sstart, slen) == none {
+                        return false
+                    }
+                }
+            } else if ek == 10u8 {
+                for _ in 0..pal_len {
+                    let cstart = at
+                    if not safe_skip_payload(10u8, b, mut at, 5) {
+                        return false
+                    }
+                    if cache.biome_compound(format, b, cstart, at - cstart) == none {
+                        return false
+                    }
+                }
+            } else {
+                return false
+            }
+        } else if eq_key(b, kstart, klen, "data") {
+            if (seen & 2u32) != 0u32 or k != 12u8 {
+                return false
+            }
+            seen |= 2u32
+            let count = rd_i32_safe(b, mut at) else return false
+            if count < 0 or (n - at) / 8usize < usize.wrap(count) {
+                return false
+            }
+            data_span = some((at, usize.wrap(count)))
+            at += usize.wrap(count) * 8usize
+        } else if not safe_skip_payload(k, b, mut at, 4) {
             return false
         }
     }
+    if (seen & 1u32) == 0u32 {
+        return false
+    }
+    if pal_len == 1usize {
+        return true
+    }
+    let (data_off, data_len) = data_span else return false
+    return validate_packed_indices_bytes(b, data_off, data_len, ceil_log2_proto(pal_len), entries, pal_len)
 }
 
-fn scan_proto_block_states(format: ChunkFormat, table: BlockStates, b: List<u8>, start: usize, cache: mut LoadCache) -> (usize, bool, usize?)? {
+fn scan_proto_block_states(format: ChunkFormat, table: BlockStates, b: List<u8>, start: usize, cache: mut LoadCache) -> (usize, bool, (usize, usize)?)? {
     var at = start
     let n = b.len()
     var seen: u32 = 0u32
     var pal_len: usize = 0
     var has_poi = false
-    var data_longs: usize? = none
+    var data_span: (usize, usize)? = none
     loop {
         if at >= n {
             return none
@@ -4896,7 +5843,7 @@ fn scan_proto_block_states(format: ChunkFormat, table: BlockStates, b: List<u8>,
             if count < 0 or (n - at) / 8usize < usize.wrap(count) {
                 return none
             }
-            data_longs = some(usize.wrap(count))
+            data_span = some((at, usize.wrap(count)))
             at += usize.wrap(count) * 8usize
         } else if not safe_skip_payload(k, b, mut at, 4) {
             return none
@@ -4905,7 +5852,7 @@ fn scan_proto_block_states(format: ChunkFormat, table: BlockStates, b: List<u8>,
     if (seen & 1u32) == 0u32 {
         return none
     }
-    return some((pal_len, has_poi, data_longs))
+    return some((pal_len, has_poi, data_span))
 }
 
 fn read_ticks_bytes(b: List<u8>, at: mut usize, names: Names) -> List<SavedTick>? {

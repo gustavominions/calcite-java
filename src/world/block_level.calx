@@ -5,6 +5,8 @@
 /// D338). Its own module so the pistons, which `world.block_updates` runs, can read it too.
 module world.block_level
 
+import world.blocks.{STATE_COUNT}
+import world.callbacks.{BLOCK_CONTAINER, BLOCK_HOLDS, HolderAsk, HolderUse}
 import world.environment.{Reading}
 import world.hopper_reach.{HopperWorld, Shearable, Wearer}
 import world.lent_world.{LentWorld}
@@ -14,7 +16,7 @@ import world.level_writer.{UPDATE_LIMIT}
 import world.event_source.{EventSource}
 import world.orientation.{Orientation}
 import world.pos.{BlockPos}
-import world.vibrations.{EntityListener, Hearing}
+import world.vibrations.{Carried, EntityListener, Hearing, ListenerEntry}
 import worldgen.access.{BlockAccess}
 import worldgen.signals.{redstone_conductor_at}
 import worldgen.facts.{Facts, SIGNAL_COMPARATOR, horizontal, step_x, step_z}
@@ -224,9 +226,47 @@ pub interface BlockLevel {
     fn update_neighbours_oriented_with_notice<F: FnMut(Self.NoticeLevel)>(mut self, x: i32, y: i32, z: i32, source: u32, o: Orientation?, notify: F, origin: i64?)
     fn update_neighbours_except_with_notice<F: FnMut(Self.NoticeLevel)>(mut self, x: i32, y: i32, z: i32, source: u32, skip: i32, o: Orientation?, notify: F, origin: i64?)
     fn structure_block_triggered_with_notice<F: FnMut(Self.NoticeLevel)>(mut self, f: Facts, x: i32, y: i32, z: i32, notify: F) ! Thrown
+    /// Whether the plugin of the custom block `state` at `x`, `y`, `z` is asked for what it drops
+    /// in place of its loot table, as `breaker` breaks it with `tool` or an explosion of `radius`
+    /// does (CAL-2676).
+    fn ask_drops(mut self, f: Facts, state: u32, x: i32, y: i32, z: i32, block_entity: Tag?, breaker: i32?, tool: Tag?, radius: f32) -> bool {
+        _ = (state, x, y, z, breaker, radius, f.ids.air_state, block_entity == none, tool == none)
+        return false
+    }
+    /// The container of the block `source` at `from` changed beside the custom block `state` at
+    /// `x`, `y`, `z`, whose plugin may handle that (CAL-2676).
+    fn container_changed(mut self, f: Facts, state: u32, x: i32, y: i32, z: i32, source: u32, from: (i32, i32, i32)) {
+        _ = (state, x, y, z, source, from, f.ids.air_state)
+    }
+    /// Whether the plugin of the custom door `state` at `x`, `y`, `z` is asked to have it `open` or
+    /// shut for the entity `by`, or -1 (CAL-2676).
+    fn ask_open(mut self, f: Facts, state: u32, x: i32, y: i32, z: i32, open: bool, by: i32) -> bool {
+        _ = (state, x, y, z, open, by, f.ids.air_state)
+        return false
+    }
+    /// What the block `state` at `x`, `y`, `z` counts as, `Facts.counted_as` (CAL-2676).
+    fn counted_state(self, f: Facts, state: u32, x: i32, y: i32, z: i32) -> u32 {
+        _ = (x, y, z, f.ids.air_state)
+        return state
+    }
     /// `setBlock(pos, state, flags, limit)`: whether the block at `x`, `y`, `z` was set to
     /// `state`, telling the blocks around as `flags` say, the shapes `limit` deep at most.
     fn set_block_limited(mut self, x: i32, y: i32, z: i32, state: u32, flags: i32, limit: i32) -> bool
+    /// Fast path for replacing a plain block with air during an explosion, equivalent to
+    /// `set_block_limited(x, y, z, f.ids.air_state, 3, UPDATE_LIMIT)`.
+    fn set_block_explosion_air(mut self, f: Facts, x: i32, y: i32, z: i32, state: u32) -> bool {
+        _ = state
+        return self.set_block_limited(x, y, z, f.ids.air_state, 3, UPDATE_LIMIT)
+    }
+    /// Fast direct live-chunk block read for explosion ray tracing; returns `none` when the chunk
+    /// is not live/full or fast reads are unavailable so the caller falls back to `state`.
+    fn ray_block_fast(self, x: i32, y: i32, z: i32, last_k: mut i64, last_li: mut usize, has_last: mut bool) -> u32? {
+        _ = x + y + z
+        _ = last_k
+        _ = last_li
+        _ = has_last
+        return none
+    }
 
     /// `ChestBlockEntity.swapContents` of the chests at `x`, `y`, `z` and `ox`, `oy`, `oz`, as
     /// `UpgradeData` joins two (CAL-74); nothing where the level keeps no block entities.
@@ -268,6 +308,46 @@ pub interface BlockLevel {
     /// in the order its registry keeps them, or none where it isn't loaded, `getChunkNow`
     /// (CAL-275).
     fn listeners_in(mut self, cx: i32, cz: i32) -> List<BlockPos>?
+    /// Whether the `game_events` debug view subscription is currently active.
+    fn debug_game_events_on(self) -> bool
+    /// Precomputed bitmask of the five vibration tags (`GE_TAG_*`) for `event` (with precomputed
+    /// built-in index `idx`, or -1 if custom).
+    fn game_event_tag_flags(mut self, event: String, idx: i32) -> u8
+    /// Touches `getChunkNow` across `[min_cx..=max_cx] x [min_cz..=max_cz]` without inspecting
+    /// listeners (used when no block-entity listener kind can match and debug view is off).
+    fn touch_post_chunks(mut self, min_cx: i32, max_cx: i32, min_cz: i32, max_cz: i32)
+    /// As `listeners_in`, filtered in place by section range `[min_sy, max_sy]`, each listener's
+    /// radius from `(bx, by, bz)`, and `wanted_mask`, appending matches into `out`.
+    /// Still queries `getChunkNow` for the chunk. Returns whether any listener in range existed.
+    fn listeners_in_range(mut self, cx: i32, cz: i32, min_sy: i32, max_sy: i32, bx: i32, by: i32, bz: i32, wanted_mask: u8, check_applicable: bool, out: mut List<ListenerEntry>) -> bool
+    /// Whether any section in `[min_cx..=max_cx] x [min_cz..=max_cz] x [min_sy..=max_sy]` may
+    /// contain a block in `#minecraft:occludes_vibration_signals` (or any chunk in range isn't full).
+    fn region_has_occluder(mut self, f: Facts, min_cx: i32, max_cx: i32, min_cz: i32, max_cz: i32, min_sy: i32, max_sy: i32) -> bool
+    /// Touches the full-chunk read cache for the chunks crossed by a ray from `(ox, oz)` to
+    /// `(dx, dz)` when `region_has_occluder` skipped the DDA block walk.
+    fn touch_ray_chunks(self, ox: i32, oz: i32, dx: i32, dz: i32)
+    /// Zero-copy check whether the vibration listener at pre-packed `p` (`x`, `y`, `z`) currently
+    /// has a vibration in flight (`listener.event`).
+    fn vibration_has_current_at(self, p: i64, x: i32, y: i32, z: i32) -> bool
+    /// Adds a candidate at `now` to the listener at pre-packed `p` (`x`, `y`, `z`), rejecting
+    /// losing candidates before constructing a `Vibration` or touching NBT.
+    fn vibration_add_candidate_fast(mut self, p: i64, x: i32, y: i32, z: i32, kind: u8, event: String, freq: i32, distance: f32, ox: f64, oy: f64, oz: f64, by: EventSource, now: i64)
+    /// Fast path for a traveling vibration with `event_delay > 1` and no reload particle pending:
+    /// decrements `event_delay` in place and touches the chunk without cloning or rebuilding NBT.
+    /// Returns true if the tick was fully handled (caller still notifies nearby comparators).
+    fn vibration_countdown_fast(mut self, x: i32, y: i32, z: i32) -> bool
+    /// Each bee in the hive at x, y, z a tick longer in it, in place, as `keep_block_entity_value`
+    /// keeps them, where none of them may come out this tick (CAL-2772); false, and nothing done,
+    /// where one may, or where one isn't saved with its ticks.
+    fn tick_bees_inside(mut self, x: i32, y: i32, z: i32) -> bool
+    /// Zero-copy read of a vibration block entity's compact listener kind and decoded `Carried`.
+    fn read_vibration(self, x: i32, y: i32, z: i32) -> (u8, Carried)
+    /// Writes updated `listener` NBT in place and touches the chunk without marking listeners stale.
+    fn write_vibration(mut self, x: i32, y: i32, z: i32, value: own Tag)
+    /// Writes `last_vibration_frequency` in place and touches the chunk without marking listeners stale.
+    fn set_sensor_frequency(mut self, x: i32, y: i32, z: i32, freq: i32)
+    /// Whether any dynamic entity listeners (allays or wardens) exist in the level.
+    fn has_entity_listeners(self) -> bool
     /// The game event `event` at x, y, z reached a listener, for the debug view `game_events`,
     /// `GameEventDispatcher.post` (CAL-505).
     fn game_event_posted(mut self, event: String, x: f64, y: f64, z: f64) {
@@ -615,6 +695,19 @@ pub interface BlockLevel {
     /// World revision stamp for redstone wire stability verification.
     fn wire_rev_stamp(self) -> (u64, u64)
     fn listens_wire_power(self) -> bool { return false }
+    /// Whether a plugin's guard refuses what the level is doing now a change to the block at `x`,
+    /// `y`, `z` (`world.guards`). `set_block_limited` asks for itself; what drops something before
+    /// it sets a block asks first, so a refused change drops nothing.
+    fn change_refused(self, x: i32, y: i32, z: i32) -> bool {
+        _ = x + y + z
+        return false
+    }
+    /// Has `change_refused` ask of each block a player or a dispenser changes, for what reaches past
+    /// the block they used. Gives back what it was, to put back after.
+    fn ask_writes(mut self, on: bool) -> bool { return on }
+    /// Lays what follows to the cause `kind`, from where the cause before it came from. Gives back
+    /// the kind it was, to put back after.
+    fn recause(mut self, kind: i32) -> i32 { return kind }
     fn edit_wire_power(mut self, x: i32, y: i32, z: i32, old: i32, proposed: i32) -> i32 {
         return proposed
     }
@@ -756,6 +849,12 @@ pub interface BlockLevel {
     /// matches or the level hasn't the recipes and items (CAL-338). Found by the server's
     /// `RecipeCache`, and each template that wasn't valid warned of (CAL-1201).
     fn crafter_recipe(mut self, grid: List<Tag?>) -> (usize, Tag?, List<Tag?>)?
+    /// Whether what the grid `grid` of the crafter `state` at x, y, z makes is a plugin's to say and
+    /// it's asked, after which the crafter crafts, once the block's tick ends (CAL-2676).
+    fn crafter_asks(mut self, grid: List<Tag?>, state: u32, x: i32, y: i32, z: i32) -> bool {
+        _ = (grid.len(), state, x, y, z)
+        return false
+    }
     /// `ItemStack.onCraftedBySystem` of what a crafter made, `stack`: a map's
     /// `map_post_processing` done, `MapItem.onCraftedPostProcess`, its new map made with the next
     /// map ID where its own map has data (CAL-495). As it was where the level hasn't the maps.
@@ -778,6 +877,19 @@ pub interface BlockLevel {
     /// `cx`, `cy`, `cz`, put into the container at x, y, z through its side `side`,
     /// `world.hopper.crafter_puts`: whether there's one, and what's left of `stack` (CAL-277).
     fn put_crafted(mut self, f: Facts, x: i32, y: i32, z: i32, side: i32, cx: i32, cy: i32, cz: i32, stack: Tag) -> (bool, Tag?) ! Thrown
+    /// Asks the plugin whose container is at `ask`'s place for what `ask` wants of it, once the
+    /// block entity's turn or the block's tick ends (CAL-2676). Whether it's asked: not where the
+    /// plugin answered already that there's none.
+    fn ask_holder(mut self, ask: own HolderAsk) -> bool {
+        _ = ask
+        return false
+    }
+    /// Asks the plugin of the custom item in the slot `slot` of the dispenser `state` at x, y, z
+    /// what comes of letting one go, once the block's tick ends (CAL-2676). Whether it's asked.
+    fn ask_dispense(mut self, state: u32, x: i32, y: i32, z: i32, slot: usize) -> bool {
+        _ = (state, x, y, z, slot)
+        return false
+    }
     /// A projectile of one of `stack` shot from x, y, z along `dx`, `dy`, `dz` at `power` with
     /// `uncertainty`, as a dispenser shoots it, `ProjectileDispenseBehavior` (CAL-378).
     fn add_shot(mut self, stack: own Tag, x: f64, y: f64, z: f64, dx: i32, dy: i32, dz: i32, power: f32, uncertainty: f32)
@@ -946,7 +1058,7 @@ pub fn destroy_block_with_notice<L: BlockAccess + BlockLevel + RandomSource, F: 
 pub fn prepare_block_destruction<L: BlockAccess + BlockLevel + RandomSource>(e: Env, level: mut L, x: i32, y: i32, z: i32, drop: bool, breaker: EventSource?) -> u32? ! Thrown {
     let Env { facts: f, .. } = e
     let state = try level.state(f, x, y, z)
-    if f.is_air(state) {
+    if f.is_air(state) or level.change_refused(x, y, z) {
         return none
     }
     // `spawnDestroyParticles`, which a straw bed and fire have their own of.
@@ -1010,7 +1122,7 @@ pub fn update_output_signal<L: BlockAccess + BlockLevel>(f: Facts, level: mut L,
 }
 
 pub fn update_output_signal_with_notice<L: BlockAccess + BlockLevel, F: FnMut(L.NoticeLevel)>(f: Facts, level: mut L, source: u32, x: i32, y: i32, z: i32, notify: F) ! Thrown {
-    if not level.has_nearby_comparator(x, y, z) {
+    if not level.has_nearby_comparator(x, y, z) and not f.any_callbacks(BLOCK_CONTAINER) {
         return
     }
     let air = f.ids.air_state
@@ -1040,6 +1152,9 @@ pub fn update_output_signal_with_notice<L: BlockAccess + BlockLevel, F: FnMut(L.
         if beside == air {
             continue
         }
+        if beside >= STATE_COUNT {
+            level.container_changed(f, beside, nx, y, nz, source, (x, y, z))
+        }
         if f.signal_kind(f.block(beside)) == SIGNAL_COMPARATOR {
             level.neighbour_changed_as_with_notice(beside, nx, y, nz, source, BlockPos { x: x, y: y, z: z }, false, none, notify)
             mutated = true
@@ -1062,4 +1177,14 @@ pub fn update_output_signal_with_notice<L: BlockAccess + BlockLevel, F: FnMut(L.
 // own state for a liquid, and a source's block for a block that holds water.
 pub fn legacy_block(f: Facts, state: u32) -> u32 {
     return f.legacy_block(state)
+}
+
+/// Has the plugin of the container at x, y, z asked for what `by`, at `from`, wants of it from its
+/// side `side`, once the turn ends (CAL-2676). Whether it is: not where the block there isn't a
+/// plugin's container.
+pub fn ask_holder<L: BlockAccess + BlockLevel>(f: Facts, level: mut L, by: own HolderUse, x: i32, y: i32, z: i32, side: i32, from: BlockPos) -> bool ! Thrown {
+    if not f.any_callbacks(BLOCK_HOLDS) or not level.is_loaded(x, y, z) { return false }
+    let state = try level.state(f, x, y, z)
+    if not f.holds(state) { return false }
+    return level.ask_holder(HolderAsk { by: by, x: x, y: y, z: z, state: state, side: side, from: from })
 }

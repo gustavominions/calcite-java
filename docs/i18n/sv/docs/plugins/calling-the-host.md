@@ -1,0 +1,134 @@
+---
+title: Anropa värden
+description: Anropen som varje plugin använder: loggning, anropets indata och utdata, speltid, slump, id:n med namnrymd och text.
+---
+
+# Anropa värden
+
+Varje kontext har bara de anrop som dess omfång godtar. Tabellerna anger vilka omfång ett anrop utelämnar, och var det misslyckas i ett omfång där det finns. Vart och ett är en metod på kontexten, med samma namn som funktionen: `ctx.server_tick()`, `ctx.id_resolve(...)`.
+
+## Exempel {#example}
+
+En gång i minuten loggar den globala instansen speltiden och antalet inloggade spelare, och väljer sedan en av dem slumpmässigt ur pluginens egen slumpström.
+
+```calx
+import calcite.{AbiError, GlobalCtx, LOG_LEVEL_INFO, Player, REGISTRY_ITEM}
+import calcite.attrs.{every, plugin}
+
+@plugin(id: "census", name: "Census", version: "0.1.0")
+pub struct Census {
+    count: Count
+}
+
+@every(ticks: 1200)
+pub fn count(ctx: GlobalCtx) ! AbiError {
+    let players = try ctx.server_players()
+    let tick = try ctx.server_tick()
+    try ctx.log(LOG_LEVEL_INFO, "{players.len()} online at tick {tick}")
+    if players.is_empty() {
+        return
+    }
+    let pick = try ctx.random_u64()
+    let lucky = players[usize.wrap(pick % u64(players.len()))].player
+    let name = try ctx.player_name(Player { raw: lucky })
+    let prize = try ctx.id_resolve(REGISTRY_ITEM, String("minecraft:cake"))
+    let item = try ctx.id_name(prize)
+    try ctx.log(LOG_LEVEL_INFO, "{name} wins {item}")
+}
+```
+
+`random_u64` läser en ström som värden seedar deterministiskt, så `--replay` väljer samma spelare. Använd den, inte systemets slump, för allt som ändrar spelet.
+
+## Kärna {#core}
+
+| Anrop | Returnerar | Misslyckas med |
+| --- | --- | --- |
+| `abi_version` | Värdens ABI-version, `major << 16 \| minor`. | |
+| `has_feature` | Om värden erbjuder en feature, som `FEATURE_ASYNC_IO`. | |
+| `has_capability` | Om pluginen har beviljats en behörighet, som `CAP_FILES`. | |
+| `plugin_limits` | Hur mycket minne pluginen får ha och hur mycket av stacken ett anrop får använda, båda i byte. Stacken är 0 för en native plugin. | |
+| `last_error` | Varför det senaste misslyckade anropet i den här hanteraren misslyckades, i ord, eller en tom sträng. | |
+| `log` | Skriver en rad till serverloggen under pluginens id, på en `LOG_LEVEL_*`. | `budget_exceeded` efter 128 rader eller 64 KiB i en hanterare. |
+| `plugin_id` | Pluginens id från `plugin.toml`. | |
+| `invocation_input` | Bytena som värden skickade till det här anropet. Attributen läser dem åt dig. | |
+| `invocation_output` | Sätter det här anropets resultat, som en leverantörsåtgärds svar. Attributen sätter det åt dig. | |
+| `scratch_read` | En del av pluginens enda kladdbuffert, måltabellen som SDK:n publicerar vid laddningen. Den är skrivskyddad och behålls tills pluginen laddas ur. SDK:n läser den. | `bad_handle` för alla andra buffertar. |
+| `scratch_free` | Frigör en kladdbuffert innan hanteraren slutar. | |
+| `take_result` | Ett resultat som var längre än bufferten som anropet fick. SDK:n anropar det och förstorar bufferten. | `not_found` när inget behålls. |
+
+## Tid och slump {#time-and-randomness}
+
+| Anrop | Returnerar | Misslyckas med |
+| --- | --- | --- |
+| `server_tick` | Tickar sedan världen skapades, vanillas speltid. | `unsupported` på världsgenereringens arbetare. |
+| `server_now_millis` | Millisekunder sedan Unix-epoken, läst en gång i början av ticken och inspelad, så att varje anropare i ticken ser samma tid. Inte i världsgenereringen. | |
+| `server_players` | En `PlayerInfo` för varje inloggad spelare som vid tickens start, i en fast ordning. Inte i världsgenereringen. | `wrong_phase` där värden inte har någon spelarkatalog, som under laddningen. |
+| `server_broadcast` | Skickar ett systemmeddelande till konsolen och varje inloggad spelare, eller bara till spelare med en behörighet. Bara i region- och globalomfången. | `bad_argument` om bytena inte är en textkomponent eller behörigheten inte är en giltig nod. |
+| `server_protocol` | Protokollversionen som servern talar. | |
+| `server_game_version` | Minecraft-versionen, som `26.4.1`. | |
+| `random_u64` | 64 bitar från pluginens egen ström i den här regionen, den globala instansen eller det här chunksteget. Inte i nätomfånget. | |
+| `random_bytes` | `len` byte från samma ström. Inte i nätomfånget. | `bad_argument` över 65 536 byte. |
+
+## Id:n och text {#ids-and-text}
+
+Register namnges med `REGISTRY_*`-konstanter. Ett handtag från `id_resolve` förblir giltigt under serverns körning; slå upp namn vid laddningen och behåll handtagen.
+
+| Anrop | Returnerar | Misslyckas med |
+| --- | --- | --- |
+| `id_resolve` | Ett handtag för ett id med namnrymd, som `minecraft:stone`, i ett register. | `not_found` |
+| `id_name` | Ett handtags id med namnrymd. | `bad_handle` |
+| `id_in_tag` | Om en post finns i en tagg, som datapaket definierar den nu. | `unsupported`, utom för ett block i ett anrop av [leverantören `"feature"`](worldgen.md#feature-types). |
+| `block_state_resolve` | Körnings-id:t för ett blocktillstånd skrivet som kommandon skriver det, som `minecraft:oak_stairs[facing=east]`. Utelämnade egenskaper får sina standardvärden. | `not_found` för ett block som inte finns. `bad_argument` för text som inte går att läsa. `wrong_phase` vid laddningen för ett eget block vars tillstånd inte har angetts ännu. |
+| `block_state_name` | Ett blocktillstånd utskrivet med varje egenskap, som `minecraft:chest[facing=north,type=single,waterlogged=false]`. | `bad_argument` efter det sista tillståndet. |
+| `text_parse` | En textkomponent, som NBT, från markering som `<green>Hi <bold>{name}`. `kit.Text.parse` omsluter den. | `unsupported` på världsgenereringens arbetare. |
+| `text_plain` | En komponents vanliga text, med översättningar på engelska som servern loggar dem. En nyckel som vanilla inte har ger komponentens reservtext, eller själva nyckeln. Medan pluginer laddas vid starten är vanillas texter inte inlästa än, så en översättning ger alltid sin reservtext eller nyckel. | `bad_argument` om bytena inte är en textkomponent. `unsupported` på världsgenereringens arbetare. |
+
+## Hela världen {#the-whole-world}
+
+En plugins anrop körs i en region, eller i det globala omfånget utan region, och når resten av servern genom [meddelanden](tasks-and-messages.md#messages). Kod som är skriven för en server med en enda tråd, som en konverterad Bukkit-plugin, behöver nå alla spelare, block och entiteter från alla anrop. Då begär den `whole_world` i `plugin.toml`:
+
+```toml
+api_version = "1.20"
+capabilities = ["commands", "events", "world_write", "whole_world"]
+```
+
+Dess händelser, kommandon, uppgifter, meddelanden, asynkrona resultat, dialoger, återanrop och RPC-metoder körs då i serveromfånget och tar en `ServerCtx`, som har anropen från både `RegionCtx` och `GlobalCtx`. Där referensen säger "i den här regionen" duger vilken region och värld som helst. Laddning, urladdning, leverantörer och tjänster behåller sina vanliga omfång. Anropen körs på serverns tråd medan ingen region tickar, och regionerna tickar fortfarande parallellt mellan dem.
+
+```calx
+import calcite.{AbiError, Location, Player, ServerCtx}
+import calcite.attrs.{command, plugin}
+import calcite.kit.{Source, Text}
+
+@plugin(id: "visit", name: "Visit", version: "0.1.0", api: "1.20")
+pub struct VisitPlugin {
+    visit: Visit
+}
+
+@command("visit")
+pub fn visit(ctx: ServerCtx, src: Source, target: Player) -> Text ! Text {
+    let me = src.player() else fail Text.plain("Only players can visit.")
+    let entity = try ctx.player_entity(target)
+    let there = try ctx.entity_snapshot(entity)
+    let world = try ctx.entity_world(entity)
+    try ctx.player_teleport(me, Location { world: world.raw, x: there.x, y: there.y, z: there.z, yaw: there.yaw, pitch: there.pitch })
+    return Text.plain("Visiting {try ctx.player_name(target)} in {try ctx.world_name(world)}.")
+}
+```
+
+Ett anrop ser sina egna ändringar direkt: spelare och entiteter där det flyttade dem, block det satte, entiteter det skapade eller tog bort, och föremålen, spellägena, förmågorna, maten och erfarenheten det satte. Skada, läkning, effekter, blockentitetsdata och höjdkartor syns i senare anrop. Värden gör ändringarna när anropet har returnerat, om det lyckades, och flyttar spelare i slutet av ticken efter att ha läst in chunkarna de kommer till.
+
+| Anrop | Returnerar | Misslyckas med |
+| --- | --- | --- |
+| `server_worlds` | En `WorldInfo` för varje inläst värld: dess handtag, lägsta Y och höjd. Finns även i region- och global-omfånget. | `wrong_phase` under laddningen. |
+| `chunk_loaded` | Om en chunk är inläst, i vilken värld som helst. Finns även i region- och global-omfånget. [`terrain_request`](worlds-and-blocks.md) begär en som inte är det. Den kommer några tickar senare. | `stale_handle` för en värld som inte är inläst. |
+| `entity_world` | Världen en entitet är i. Finns även i regionomfånget. | `stale_handle` |
+| `entity_by_uuid` | En inläst entitet, eller en onlinespelares, efter dess UUID. Bara i serveromfånget. | `not_found` |
+| `player_has_played` | Om en spelare har varit på servern förut. Bara i serveromfånget. | |
+| `chunk_load` | Läser in en chunk innan anropet returnerar, och skapar den om den inte finns. Servern väntar på den, utan att det räknas mot pluginets budgetar. 0 när den inte kan vänta, till exempel mitt i en entitets tick, eller när ticken har väntat 15 sekunder på pluginernas [filer](data-and-config.md) och chunkar. Chunken kan finnas där i en senare tick. Kräver `world_write`. Bara i serveromfånget. | `stale_handle` för en värld som inte är inläst. `bad_argument` bortom världens kant. `unsupported` i en native plugin, för en chunk som inte är inläst. |
+| `world_uuid` | En världs eget UUID, detsamma efter en omstart. Det kommer från Bukkits `uid.dat` i världens mapp när filen finns. Finns även i region- och global-omfånget. | `wrong_phase` under laddningen. `stale_handle` |
+| `player_op_level` | En operatörs nivå efter UUID, online eller inte, och 0 för alla andra. Finns även i region- och global-omfånget. | `wrong_phase` under laddningen. |
+| `player_sound`, `world_sound` | Spelar ett ljud med samma namn som i `/playsound`, under ett `SOUND_CATEGORY_*`-reglage. Finns även i regionomfånget. | `bad_argument` för ett namn som inte är ett ID eller ett okänt reglage. |
+| `permission_check_default` | `permission_check`, med anroparens standard för en nod som inget plugin har registrerat. Finns även i region- och global-omfånget. | `stale_handle` |
+| `server_online_mode`, `server_max_players`, `server_level_name` | `online-mode`, `max-players` och `level-name`. Finns även i region- och global-omfånget. | `wrong_phase` under laddningen. |
+
+Signaturer, omfång och layouter finns i referensen: [Kärna](api/core.md), [Server, tid och slump](api/server.md), [Id:n med namnrymd](api/id.md) och [Text](api/text.md).

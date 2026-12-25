@@ -22,6 +22,8 @@ Chunk generation for a dimension, whole or by stage, on chunk worker threads. A 
 | `stage` | 0 | Runs one `WorldgenStage` for a chunk. | The op ID. Read the chunk with `worldgen_stage` and its sections with `worldgen_section_read`. | For `structure_starts`, return an NBT list of saved-format start compounds with `invocation_output`. Invalid starts reject the entire result. Other stages return nothing: write sections, heightmaps, entities and block entities with the worldgen functions. |
 | `spawn_position` | 1 | Picks the world's spawn position. | The op ID, then the world handle as a little-endian `u64`. | A `BlockPos`. |
 | `locate_structure` | 2 | Finds the nearest structure for `/locate`. | The op ID, then an NBT compound: `structure` and `from` as a block position. | A `BlockPos`, or nothing if there's none in range. |
+| `init` | 3 | Opt in with `provider_claim_ops`. Runs on first use of the claim in a generation worker copy. For opted-in claims, stage input appends the cache bytes after the op ID. | The op ID, then the raw seed as an `i64`, minimum Y and height as `i32`s, all little-endian, then the UTF-8 world ID. | Up to 64 KiB of immutable cache bytes through `invocation_output`. |
+| `shutdown` | 4 | Opt in alongside `init`. Runs when a successfully initialized generation worker copy retires, unless the provider has been disabled. | The op ID followed by the cache bytes. | Nothing. |
 
 ## chunk_storage
 
@@ -39,7 +41,7 @@ The legacy whole-chunk ABI. It cannot open a pinned world. Use `storage_claim` t
 
 ## mob_ai
 
-A mob type's AI, in two phases so crowded regions can run the first in parallel (CAL-1561). Replacing a goal-driven type, such as `minecraft:zombie`, runs `sense` and `act` in place of its goals each tick; vanilla still moves it, steers its vehicle and runs its sensing. A `wrap` claim runs around the type's AI, and each layer hands its op on with `provider_call_next` or `provider_call_vanilla`, as the Wraps section of the providers guide has it. `*`, types that aren't mobs and brain-driven types such as villagers and piglins return `unsupported`. `[mob_ai]` in `plugins/overrides.toml` picks among plugins claiming one type. `goal` runs the goals plugins add to a type's own with `goal_add`, without a claim.
+A mob type's AI, in two phases so crowded regions can run the first in parallel (CAL-1561). Replacing a mob type runs `sense` and `act` in place of its goals or Brain tick; vanilla still handles movement and vehicles. A `wrap` claim runs around the type's AI, and each layer hands its op on with `provider_call_next` or `provider_call_vanilla`, as the Wraps section of the providers guide has it. `*`, non-mobs and mobs without a supported scheduler return `unsupported`. Brain mobs use `brain_sensor_edit` and `brain_behavior_edit` to edit native schedules without claiming the type. `[mob_ai]` in `plugins/overrides.toml` picks among plugins claiming one type. `goal` runs the goals plugins add to a type's own with `goal_add`, without a claim.
 
 | ID | Since | Scope | Feature | Exclusive |
 | --- | --- | --- | --- | --- |
@@ -78,7 +80,7 @@ Natural and special spawners: what spawns where and when.
 | `special` | 1 | Runs a special spawner. | The little-endian op ID, then one nameless binary NBT compound: `world` (long), `spawner` (namespaced string), and optional `origin` (XYZ double list). | Byte `0` for vanilla, or a nameless binary NBT list of up to 16 compounds with `type` (string), `pos` (XYZ double list), and `nbt` (compound). An empty list suppresses the attempt. |
 | `spawner_block` | 2 | Runs once per due cycle for a `minecraft:spawner` block, not a minecart. A replacement applies to this cycle only. The server retains delays, nearby limits and effects; a skip counts as failed tries. | The little-endian op ID, then one nameless binary NBT compound: `world` (long), `pos` (XYZ int array), and `spawn_data` (compound). | Byte `0` for vanilla, byte `1` to skip, or a nameless binary NBT SpawnData compound (at most 16384 bytes). |
 | `trial_spawner` | 3 | Runs once per due attempt for a `minecraft:trial_spawner` block. A replacement applies to this attempt only. The server retains effects, delays, and UUID tracking; a skip counts as a failed attempt. | The little-endian op ID, then one nameless binary NBT compound: `world` (long), `pos` (XYZ int array), `spawn_data` (compound), and `ominous` (byte). | Byte `0` for vanilla, byte `1` to skip, or a nameless binary NBT SpawnData compound (at most 16384 bytes). |
-| `caps` | 4 | Sets a claimed category's natural mob caps once per level tick before filtering chunks. Region limits apply only in a split level. Select this op explicitly with `provider_claim_ops`. | The little-endian op ID, then one nameless binary NBT compound: `world` (long), `category` (namespaced string), `count`, `global`, `region` and `local` (ints), and `regional` (byte). | Byte `0` for vanilla, or a nameless binary NBT compound of optional `global`, `region`, and `local` int limits in 0..1024. Omitted limits stay vanilla. |
+| `caps` | 4 | Sets a claimed category's natural mob caps once per level tick before filtering chunks. Region limits apply only while a level's players are far enough apart to be in several regions. Select this op explicitly with `provider_claim_ops`. | The little-endian op ID, then one nameless binary NBT compound: `world` (long), `category` (namespaced string), `count`, `global`, `region` and `local` (ints), and `regional` (byte). | Byte `0` for vanilla, or a nameless binary NBT compound of optional `global`, `region`, and `local` int limits in 0..1024. Omitted limits stay vanilla. |
 | `raid_wave` | 5 | Claim `minecraft:raid`. Called once after a wave picks its spawn block, before vanilla draws the composition. Delegation returns the vanilla marker; faults and invalid answers fall back to vanilla. A skip counts one wave and keeps the normal countdown. A replacement is validated in full against the wave's per-type limits, including the riders the server adds and mounts. The server keeps raid state, captains, and wave bookkeeping. | The little-endian op ID, then one nameless binary NBT compound: `world` (long), `raid`, `wave` (one-based), `difficulty` and `omen` (ints), `bonus` (byte), `pos` (XYZ int array), and `limits` (int array in vindicator, evoker, pillager, witch, ravager order, including riders). | Byte `0` for vanilla, byte `1` to skip, or byte `2` followed by one or more nine-byte records: one raider type index in limits order, then little-endian f32 X and Z offsets in [0, 1) relative to the spawn block. Y stays at the vanilla spawn height. |
 
 ## combat
@@ -92,10 +94,11 @@ Damage, armor, enchantment, knockback, sweep, shield and invulnerability formula
 | Op | ID | Does | Input | Output |
 | --- | --- | --- | --- | --- |
 | `damage` | 0 | Works out what armor, Resistance, enchantments and a witch's resistance leave of a hit, after the armor's wear. Absorption, health, the combat tracker and statistics follow the answer as vanilla's. | The op ID as a little-endian `u32`, the victim's `EntitySnapshot`, the `DamageSource`, then a `DamageIn`. | The damage left for absorption and health, as a little-endian `f32`, at least 0. Vanilla's applies the reductions `DamageIn` names in its order: armor, Resistance, protection, then a witch's. |
-| `attack_strength` | 1 | Overrides prepared base damage and the sweep and critical decisions of a player's melee attack before the victim is hurt. The separate enchantment contribution stays vanilla. Sweep damage uses the substituted base. | The op ID as a little-endian `u32`, then an unnamed NBT compound: `attacker` (Long entity handle), `weapon` (item stack compound, empty if unarmed), and `vanilla` (the prepared answer as a compound). | An unnamed NBT compound of at most 128 bytes: `damage` (finite, nonnegative Float), `sweep` and `critical` (Byte, 0 or 1). |
+| `attack_strength` | 1 | Overrides the attacker's prepared base damage before the victim of a melee attack is hurt. The separate enchantment contribution stays vanilla. For players it also overrides sweep and critical decisions, and sweep damage uses the substituted base. For mobs both flags are zero in the input and ignored in the answer. | The op ID as a little-endian `u32`, then an unnamed NBT compound: `attacker` (Long entity handle), `weapon` (item stack compound, empty if unarmed), and `vanilla` (the prepared answer as a compound). Player attacks also supply `sprint_knockback` (Byte, 0 or 1), an input-only field. | An unnamed NBT compound of at most 128 bytes: `damage` (finite, nonnegative Float), `sweep` and `critical` (Byte, 0 or 1). |
 | `invulnerability` | 2 | Decides what a hit does against its victim's damage cooldown, before `damage`. `excess` sets `last_hurt` to the hit's damage; `full` sets it too. Spawn protection and other invulnerability that isn't the damage cooldown stay vanilla's and come first. | The op ID as a little-endian `u32`, the victim's `EntitySnapshot`, the `DamageSource`, then a `CooldownIn`. | A `CooldownOut`. Vanilla's, where the damage type doesn't bypass the cooldown and more than 10 ticks of it are left, is `ignore` for damage no more than `last_hurt` and `excess` otherwise; else `full` with 20 ticks. An unknown outcome, `full` with a cooldown outside 0 to 1200 ticks, or `excess` for damage no more than `last_hurt` is out of range. |
 | `knockback` | 3 | Works out how a hit or an explosion pushes a living victim, wherever vanilla pushes it, even where its resistance leaves nothing. A player, or a mob a player steers, that an explosion pushes is sent how much the answer changes its velocity, as their client moves them; a player a hit pushes is sent the answer where the hit's hurt sends them their motion, as vanilla's push is. The attacker's own slowdown after its attack stays vanilla's, as do armor stands, a hit's push of a sitting ender dragon, which takes none, or of a sulfur cube holding a block, which follows where it was aimed at, though an explosion pushes both and asks, as an arrow does the sulfur cube, a creaking that can't move, which nothing pushes, players an explosion doesn't push (riding, spectating, or flying in creative), and pushes that aren't knockback, such as a mace smash's push of those around it. | The op ID as a little-endian `u32`, the victim's `EntitySnapshot`, whose velocity and on-ground flag are from before the push, the `DamageSource`, then a `KnockbackIn`. | The victim's new velocity, as a `Vec3`, each component finite and at most 10 either way. Vanilla's, with `p` as `strength` times one less `resistance`: for `hurt`, `attack`, `sweep` and `shield`, the velocity as it was where `p` isn't above 0, else half of it across less the way made a unit long times `p`, and on the ground, half of it up and `p` more, at most 0.4; for `projectile`, with `p` at least 0, the velocity and the way made a unit long times `p` and 0.1 up, where that's anything across; for `explosion`, the velocity and the way times `p`, where that's finite. |
 | `shield` | 4 | Called on the player victim after the use-time, bypass and piercing checks for a positive hit, before shield wear. Wear, replies from the attacker, pushes, cooldown and sounds run in vanilla order. The disable time only applies where vanilla can disable the blocking item. | The op ID as a little-endian `u32`, then an unnamed NBT compound: `victim` (Long entity handle), `damage` (Float), `angle` (Double in radians), `reductions` (list of damage reduction compounds, including horizontal angles), `blocked` (Float, vanilla blocked damage), and `disable_seconds` (Float, the weapon's vanilla disable time). | Two little-endian finite `f32` values: blocked damage from 0 to the incoming damage, and disable seconds from 0 to 60. The original vanilla disable time may also pass through unchanged. |
+| `sweep` | 5 | Runs in vanilla sweep order for each eligible secondary target, on the attacking player's chain. Can omit a target but cannot add or reorder targets. Armor stands use the hit decision only. Team, range, enchantment, cooldown and PvP rules remain on the host. | Little-endian: the op ID (`u32`), the attacker and candidate entity handles (two `u64`), and the candidate's vanilla sweep damage before enchantments and attack strength scaling (`f32`). | Little-endian: a `u32` (0 to omit the candidate, 1 to hit it) and its finite, nonnegative base sweep damage as a `f32`. Vanilla keeps the candidate and returns its input damage. |
 
 ## physics
 
@@ -111,7 +114,7 @@ Travel displacement for claimed server-controlled mobs. Gravity, drag, fluid pus
 
 ## block_rules
 
-Block behavior, for vanilla and custom blocks. A claim's target is one block's ID, never `*`; a custom block can be claimed before its plugin registers it, and a target that is no block once every plugin's registries are in claims nothing. Each op runs the block's chain where vanilla's own code for it would run: its wraps, the highest priority first, then the first loaded; then the replacement, which `[block_rules]` in `plugins/overrides.toml` picks among plugins; then vanilla. The claims a tick runs are those of the plugins enabled as it starts, or for a task between ticks, as the task starts. This server runs `neighbor_changed` and `random_tick`; claims of `redstone_power` are kept and not called. Vanilla's answer runs nothing in the call, and the block's own code runs once the chain returns, so a chain that hands every op on changes nothing. A call that faults, runs out of time, returns an error or answers out of range gets vanilla's answer.
+Block behavior, for vanilla and custom blocks. A claim's target is one block's ID, never `*`; a custom block can be claimed before its plugin registers it, and a target that is no block once every plugin's registries are in claims nothing. Each op runs the block's chain where vanilla's own code for it would run: its wraps, the highest priority first, then the first loaded; then the replacement, which `[block_rules]` in `plugins/overrides.toml` picks among plugins; then vanilla. The claims a tick runs are those of the plugins enabled as it starts, or for a task between ticks, as the task starts. This server runs all three ops. Vanilla's answer runs nothing in the call, and the block's own code runs once the chain returns, so a chain that hands every op on changes nothing. A call that faults, runs out of time, returns an error or answers out of range gets vanilla's answer.
 
 | ID | Since | Scope | Feature | Exclusive |
 | --- | --- | --- | --- | --- |
@@ -125,7 +128,7 @@ Block behavior, for vanilla and custom blocks. A claim's target is one block's I
 
 ## loot
 
-Loot table rolls.
+Rolls of the loot table a claim names.
 
 | ID | Since | Scope | Feature | Exclusive |
 | --- | --- | --- | --- | --- |
@@ -133,7 +136,7 @@ Loot table rolls.
 
 | Op | ID | Does | Input | Output |
 | --- | --- | --- | --- | --- |
-| `roll` | 0 | Rolls a loot table. | The op ID, then an NBT compound: `table`, `seed` and the loot context. | An NBT list of item stacks. |
+| `roll` | 0 | Called after vanilla rolls the table. On failure the host uses vanilla's stacks. | The op ID, then a nameless binary NBT compound: `table` (string), `seed` and `world` (longs), `luck` (float) and, where the roll has them, `origin`, `tool`, `state`, `damage_type` and the entities of the loot context by their vanilla names. | A nameless binary NBT list of saved item stacks. An empty list drops nothing. |
 
 ## recipes
 
@@ -161,7 +164,7 @@ Villager and wandering trader offers.
 
 ## auth
 
-Custom identity for direct offline-mode logins only, with both the providers and auth capabilities. One plugin may claim the whole provider in replace mode; a second claim conflicts. Mojang authentication and Velocity forwarding never call it. The resulting profile goes through the normal server admission checks.
+One plugin with `providers` and `auth` can claim this provider in replace mode. An empty target or `*` handles only direct offline logins. For local identities, claim `local:identity`. The server must run in online mode without Velocity forwarding, trust the plugin and name it in `local-identity-provider`. Ordinary Java logins still use Mojang authentication in online mode. Normal admission checks apply.
 
 | ID | Since | Scope | Feature | Exclusive |
 | --- | --- | --- | --- | --- |
@@ -169,7 +172,7 @@ Custom identity for direct offline-mode logins only, with both the providers and
 
 | Op | ID | Does | Input | Output |
 | --- | --- | --- | --- | --- |
-| `login` | 0 | A direct offline-mode client is logging in. | The op ID as a little-endian u32, then an unnamed NBT compound: `connection` and `token` (longs), `name` and `address` (strings). | Decide with `auth_complete` in this call, or return 1 and complete later from a global callback using the token. Returning without either refuses the login. |
+| `login` | 0 | A direct offline login or a local identity request. The latter requires a name starting with a period and a connection from `127.0.0.1` or its IPv4-mapped form. | The op ID as a little-endian u32, then an unnamed NBT compound: `connection` and `token` (longs), `name` and `address` (strings). A local request adds `bridge` (byte 1), `bridge_id` (hello UUID string) and `peer_port` (TCP source port, int). | Decide with `auth_complete` in this call, or return 1 and complete later from a global callback using the token. Returning without either refuses the login. For a local identity, verify the name, request ID and port against a live session once. Return the same name and a stable UUID with the high 64 bits set to zero and a nonzero 64-bit account ID in the low half. |
 
 ## permissions
 
@@ -208,3 +211,15 @@ Scheduled spreading of water and lava. Claim `minecraft:water` or `minecraft:lav
 | --- | --- | --- | --- | --- |
 | `scheduled_tick` | 0 | Runs after checking the live fluid and before any mutation or random draw. | The little-endian `u32` op ID followed by a `FluidTickCall`. | A `FluidTickAnswer`. Vanilla returns action 0 without running the tick inside the call. |
 | `spread` | 1 | Runs before a selected placement. Skipping it does not repeat the slope search. | The little-endian `u32` op ID followed by a `FluidSpreadCall`. | A little-endian `u32`: 0 place as vanilla, 1 skip this destination. |
+
+## feature
+
+A feature type of the plugin's. The claim's target is the type's ID, such as `create:layered_ore`, never one of vanilla's. The `worldgen/feature` files of data packs can have that `type` then, and `/place feature`, placed features and biomes place them. Runs on the thread that places the feature, several at once, and never in the plugin's live instance.
+
+| ID | Since | Scope | Feature | Exclusive |
+| --- | --- | --- | --- | --- |
+| 15 | 1.22 | worldgen | `feature_types` | yes |
+
+| Op | ID | Does | Input | Output |
+| --- | --- | --- | --- | --- |
+| `place` | 0 | Places one feature, `Feature.place`. It reads and writes the world with `worldgen_height`, `worldgen_blocks_read` and `worldgen_blocks_write`, and draws with `worldgen_random_next`. A call that fails places nothing more, and what it had put down stays. | The op ID, then the origin's X, Y and Z, the world's lowest Y and its height, all little-endian 4-byte numbers, then the feature's JSON in UTF-8 as its pack has it. | One byte, 1 where it placed anything. Nothing or 0 where it didn't. |

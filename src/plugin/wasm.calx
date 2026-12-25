@@ -18,7 +18,8 @@
 ///   memory is capped (64 MiB by default), and the plugin's granted capabilities are checked again
 ///   here before `dispatch`, whatever the host's invocation says. A trap, a panic, running out of
 ///   fuel or time, or a panic in the host's own code ends the call with a `PluginFault`, leaves the
-///   tick untouched, and poisons the instance; pools replace poisoned instances.
+///   tick untouched, and poisons the instance; pools replace poisoned instances, and the loader
+///   the global one (`renew`).
 /// - Hot reload compiles the new module before touching the old one, hands the old global
 ///   instance's state to the new one through `invocation_output` and `invocation_input`, and keeps
 ///   the old plugin if the new one doesn't load.
@@ -30,6 +31,7 @@ import plugin.abi_v1.{
     STATUS_UNSUPPORTED, check_call, dispatch, fn_by_name, fn_info,
 }
 import plugin.isolation.{WasmTiming, backstop_ns, clock_ns, native_heap, own_ns, set_clock, stalled_clock}
+import plugin.thread_clock.{call_clock_ns, call_time_since, leave_out_waits}
 import plugin.wasm_bridge.{EndpointCall, FaultKind, PluginEndpoint, PluginFault, PluginRuntime}
 import plugin.wasm_capi.{
     Api, EXTERN_WORDS, INSTANCE_WORDS, Raw, TRAP_INTERRUPT, TRAP_OUT_OF_FUEL, Trapped, UPDATE_DEADLINE_CONTINUE,
@@ -93,8 +95,8 @@ pub struct WasmLimits {
     /// deadline stops a call that's slow for any other reason.
     pub fuel_per_ms: u64 = 2000000
     /// The most linear memory each store (the global store and each worker store) may have, in
-    /// bytes.
-    pub memory_bytes: u64 = 67108864
+    /// bytes: `plugin-heap-mb`'s default, as a server gives.
+    pub memory_bytes: u64 = 268435456
     /// The address of the service clock of the call running, which holds the time of its service
     /// calls that faulted, not the call's own, or 0.
     pub clock: u64 = 0
@@ -118,12 +120,25 @@ pub struct WasmLimits {
     /// the epoch clock is counted from, 0 to read the clock as it starts, and `u64.MAX` to count
     /// its wall time alone, as every call does on the wall clock, a store's start too (CAL-1967).
     pub cpu_floor: u64 = 0
+    /// The next call: when it began on `plugin.thread_clock`, as its guard read it, 0 to read the clock as it
+    /// starts. With a reading of its own the store would give the call the time the machine held its thread
+    /// back for between the two (CAL-3233).
+    pub began_ns: u64 = 0
     /// A service's call: the wall time past which the epoch stops it whatever its CPU time, 0 for
     /// its cap's or its budget's backstop (CAL-1967).
     pub backstop_ns: u64 = 0
+    /// The reading of the real clock at which the epoch stops the next call whatever held it up, as
+    /// `Guard.real_end_ns` gives it, 0 for never (CAL-3082).
+    pub real_end_ns: u64 = 0
     pub tick_cutoff_ns: u64 = 0
+    /// The clock that gathers the time of data folder calls, which moves the cutoff on, 0 for none
+    /// (CAL-2839).
+    pub folder_clock: u64 = 0
     pub replay_import: i64 = -1
+    pub replay_cutoff: bool = false
     pub trace_timing: bool = false
+    /// Whether the plugin gets a new global instance after a fault that broke its own.
+    pub renews: bool = true
 }
 
 impl WasmLimits {
@@ -239,7 +254,8 @@ struct StoreState {
     handoff_out: List<u8>?
     panicked: (String, String)?
     host_panicked: (String, String)?
-    call_start: Instant
+    // When its call began, on `plugin.thread_clock`.
+    call_start: u64
     call_budget_ns: u64
     // The thread CPU clock's reading the call's time is counted from, and the wall time past which
     // it's stopped whatever its CPU time (CAL-1967).
@@ -258,6 +274,9 @@ struct StoreState {
     timed_out: bool
     tick_timed_out: bool = false
     tick_cutoff_ns: u64 = 0
+    real_end_ns: u64 = 0
+    folder_clock: u64 = 0
+    folder_before: u64 = 0
     replay_import: i64 = -1
     import_index: i64 = 0
     import_stop: i64 = -1
@@ -275,7 +294,7 @@ struct StoreState {
 // a resettable Calx heap. Stage load writes locally, then freeze them in one Slots.start.
 // Each worker owns its scratch heap and keeps the generation alive until it drains.
 struct Registrations {
-    heap: Heap? = none
+    heap: Shared<Heap>? = none
     pending: List<i64?> = []
     frozen: Shared<Slots>? = none
 }
@@ -294,7 +313,7 @@ impl Registrations {
         }
         let slots = self.frozen else return 0
         let heap = self.heap else return 0
-        return match slots.value.run(heap, || registration(op, index, value)) {
+        return match slots.value.run(heap.value, || registration(op, index, value)) {
             ok(v) => v,
             err(_) => 0,
         }
@@ -303,7 +322,7 @@ impl Registrations {
     fn freeze(self) -> Slots? {
         let heap = self.heap else return none
         let writes = self.pending.copy()
-        if let ok(some(slots)) = Slots.start(heap, || {
+        if let ok(some(slots)) = Slots.start(heap.value, || {
             var accepted = true
             for (i, v) in writes.enumerate() {
                 if let handle = v {
@@ -385,29 +404,27 @@ struct ImportCall {
 
 fn run_import(input: own ImportCall) -> ImportCall {
     var call = input
+    call.status = answered(mut call)
+    // As a native plugin's calls do, so `last_error` has words for either (CAL-2904).
+    if call.status < 0 { call.host.call_failed(call.id, call.status) }
+    return call
+}
+
+fn answered(call: mut ImportCall) -> i32 {
     if let info = fn_info(call.id) {
         if info.capability >= 0 and ((call.granted >> u64.wrap(info.capability)) & 1) == 0 {
             if let now = call.host.invocation(call.ctx) {
-                if now.query {
+                if now.query or now.act_service {
                     let status = check_call(call.id, call.ctx, now)
-                    if status != STATUS_OK {
-                        call.status = status
-                        return call
-                    }
+                    if status != STATUS_OK { return status }
                 }
             }
-            call.status = STATUS_MISSING_CAPABILITY
-            return call
+            return STATUS_MISSING_CAPABILITY
         }
     }
-    if call.id == FN_INVOCATION_OUTPUT and call.capture_output {
-        call.status = handoff_out(mut call)
-    } else if call.id == FN_INVOCATION_INPUT and call.handoff_in != none {
-        call.status = handoff_in(mut call)
-    } else {
-        call.status = dispatch(mut call.host, mut call.mem, call.id, call.ctx, call.args.copy())
-    }
-    return call
+    if call.id == FN_INVOCATION_OUTPUT and call.capture_output { return handoff_out(mut call) }
+    if call.id == FN_INVOCATION_INPUT and call.handoff_in != none { return handoff_in(mut call) }
+    return dispatch(mut call.host, mut call.mem, call.id, call.ctx, call.args.copy())
 }
 
 // Whether `call` may run now, by the same checks `dispatch` makes.
@@ -522,15 +539,19 @@ fn import_callback(env: *u8, caller: *u8, raw: *u8, _count: usize) -> *u8 {
     state.value.import_index += 1
     if forced == entry or (cutoff != 0 and start >= cutoff) {
         state.value.timed_out = true
-        state.value.tick_timed_out = true
+        state.value.tick_timed_out = forced == entry or budget_room_ns(state.value) != 0
         state.value.import_stop = entry
         unsafe { _ = state.into_ptr() }
         unsafe { return api.new_trap(String("wasm epoch deadline reached before host import")).p }
     }
+    let folders = state.value.folder_clock
+    let held = clock_ns(folders)
     unsafe { _ = state.into_ptr() }
     let trapped = unsafe { Raw { p: run_import_callback(env, caller, raw) } }
     let end = if cutoff != 0 or trace { unsafe { cx_clock_ns() } } else { 0u64 }
+    let late = if cutoff == 0 { 0u64 } else { cutoff + clock_ns(folders).saturating_sub(held) }
     var after = unsafe { data.p.cast<StoreState>().to_box() }
+    after.value.tick_cutoff_ns = late
     if let prior = after.value.timing.take() {
         var t = prior
         if end - start > t.longest_import_ns {
@@ -539,9 +560,9 @@ fn import_callback(env: *u8, caller: *u8, raw: *u8, _count: usize) -> *u8 {
         }
         after.value.timing = some(t)
     }
-    if trapped.is_null() and (forced == exit or (cutoff != 0 and end >= cutoff)) {
+    if trapped.is_null() and (forced == exit or (late != 0 and end >= late)) {
         after.value.timed_out = true
-        after.value.tick_timed_out = true
+        after.value.tick_timed_out = forced == exit or budget_room_ns(after.value) != 0
         after.value.import_stop = exit
         unsafe { _ = after.into_ptr() }
         unsafe { return api.new_trap(String("wasm epoch deadline reached after host import")).p }
@@ -555,6 +576,10 @@ unsafe fn run_import_callback(env: *u8, caller: *u8, raw: *u8) -> *u8 {
     let api = e.api
     if e.hook == HOOK_STUB {
         unsafe {
+            let store = api.context_of_caller(Raw { p: caller })
+            var asked = api.get_data(store).p.cast<StoreState>().to_box()
+            if let host = mut asked.value.host { host.call_failed(e.id, STATUS_UNSUPPORTED) }
+            api.set_data(store, Raw { p: asked.into_ptr().cast<u8>() })
             raw.cast<i32>().write(STATUS_UNSUPPORTED)
             return null().p
         }
@@ -659,30 +684,40 @@ fn backstop_wall(state: StoreState, wall: u64, mine: u64) -> u64 {
     return wall.saturating_sub(excluded.saturating_sub(stalls))
 }
 
+fn budget_room_ns(state: StoreState) -> u64 {
+    let wall = call_clock_ns().saturating_sub(state.call_start)
+    // Its time is the thread's CPU time, never more than its own wall time, which the backstop
+    // holds to (CAL-1967).
+    let cpu = unsafe { cx_clock_thread_cpu_ns() }
+    let excluded_cpu = clock_ns(state.fault_cpu_clock).saturating_sub(state.fault_cpu_before)
+    let used = if cpu < state.cpu_start { u64.MAX } else { (cpu - state.cpu_start).saturating_sub(excluded_cpu) }
+    let mine = own_ns(wall, state.clock, state.clock_before)
+    let elapsed = if used < mine { used } else { mine }
+    // A service's cap counts its own service calls' time too, as its caller is charged it.
+    let capped = state.cap_ns > 0
+    let cap_wall = if capped { own_ns(wall, state.cap_clock, state.cap_before) } else { 0 }
+    let charged = if used < cap_wall { used } else { cap_wall }
+    let held = backstop_wall(state, wall, mine)
+    let room = state.call_budget_ns.saturating_sub(elapsed).min(state.backstop_ns.saturating_sub(held))
+    return if capped { room.min(state.cap_ns.saturating_sub(charged)) } else { room }
+}
+
 @export_c("calcite_wasm_epoch_deadline")
 fn epoch_callback(ctx: *u8, data: *u8, epoch_deadline_delta: *u64, update_kind: *u8) -> *u8 {
     let api = unsafe { data.cast<Api>().read() }
     let at_ctx = unsafe { Raw { p: ctx } }
     var state = unsafe { api.get_data(at_ctx).p.cast<StoreState>().to_box() }
-    let wall = unsafe { Instant.now() }.nanos_since(state.value.call_start)
-    // Its time is the thread's CPU time, never more than its own wall time, which the backstop
-    // holds to (CAL-1967).
-    let cpu = unsafe { cx_clock_thread_cpu_ns() }
-    let excluded_cpu = clock_ns(state.value.fault_cpu_clock).saturating_sub(state.value.fault_cpu_before)
-    let used = if cpu < state.value.cpu_start { u64.MAX } else { (cpu - state.value.cpu_start).saturating_sub(excluded_cpu) }
-    let mine = own_ns(wall, state.value.clock, state.value.clock_before)
-    let elapsed = if used < mine { used } else { mine }
-    // A service's cap counts its own service calls' time too, as its caller is charged it.
-    let capped = state.value.cap_ns > 0
-    let cap_wall = if capped { own_ns(wall, state.value.cap_clock, state.value.cap_before) } else { 0 }
-    let charged = if used < cap_wall { used } else { cap_wall }
-    let held = backstop_wall(state.value, wall, mine)
+    var rem_ns = budget_room_ns(state.value)
+    // It's over, unless the machine held its thread back (CAL-3082).
+    if rem_ns == 0 and leave_out_waits() { rem_ns = budget_room_ns(state.value) }
     let cutoff = state.value.tick_cutoff_ns
-    let now = if cutoff != 0 { unsafe { cx_clock_ns() } } else { 0u64 }
-    if elapsed < state.value.call_budget_ns and (not capped or charged < state.value.cap_ns) and held < state.value.backstop_ns and (cutoff == 0 or now < cutoff) {
-        var rem_ns = state.value.call_budget_ns - elapsed
-        if capped and state.value.cap_ns - charged < rem_ns { rem_ns = state.value.cap_ns - charged }
-        if state.value.backstop_ns - held < rem_ns { rem_ns = state.value.backstop_ns - held }
+    let end = state.value.real_end_ns
+    let now = if cutoff != 0 or end != 0 { unsafe { cx_clock_ns() } } else { 0u64 }
+    if end != 0 {
+        let folders = clock_ns(state.value.folder_clock).saturating_sub(state.value.folder_before)
+        rem_ns = rem_ns.min((end + folders).saturating_sub(now))
+    }
+    if rem_ns != 0 and (cutoff == 0 or now < cutoff) {
         if cutoff != 0 and cutoff - now < rem_ns { rem_ns = cutoff - now }
         let rem_ms = rem_ns / 1000000
         let delta = if rem_ms == 0 { 1u64 } else { rem_ms }
@@ -694,7 +729,7 @@ fn epoch_callback(ctx: *u8, data: *u8, epoch_deadline_delta: *u64, update_kind: 
         }
     }
     state.value.timed_out = true
-    state.value.tick_timed_out = cutoff != 0 and now >= cutoff
+    state.value.tick_timed_out = cutoff != 0 and now >= cutoff and rem_ns != 0
     unsafe {
         api.set_data(at_ctx, Raw { p: state.into_ptr().cast<u8>() })
         return api.new_error(String("wasm epoch deadline reached")).p
@@ -985,6 +1020,10 @@ pub struct WasmStores {
 }
 
 impl WasmStores {
+    pub fn fresh(self, reserved: WasmInstance?) -> WasmInstance? ! WasmError {
+        let heap = if let inst = reserved { inst.registration_heap() } else { none }
+        return try WasmInstance.build(self.source, heap)
+    }
     fn lock(self) -> StorePool {
         var rx = self.pool.value.share()
         let hold = rx.sender()
@@ -1005,7 +1044,7 @@ impl WasmStores {
         let kept = pool.free.pop()
         self.unlock(pool)
         if let inst = kept { return some(inst) }
-        return try WasmInstance.build(self.source)
+        return try WasmInstance.build(self.source, none)
     }
 
     /// Gives back a store a call took, for the next call, unless a fault poisoned it or the pool
@@ -1024,6 +1063,12 @@ impl WasmStores {
         pool.closed = true
         pool.free.clear()
         self.unlock(pool)
+    }
+
+    /// The std.plugin heap slots `n` of its stores take, as `WasmPlugin.store_slots` counts them
+    /// for the plugin it was made from (CAL-2565).
+    pub fn store_slots(self, n: usize) -> usize {
+        return if self.source.uses_slots { n } else { 0 }
     }
 
     /// How many stores are kept now.
@@ -1055,6 +1100,8 @@ pub struct WasmPlugin {
     /// The `calcite_v1` imports it has that this host doesn't know, linked to stubs.
     pub stubbed: List<String>
     global: WasmInstance?
+    // The most the memory of a global instance before it held, for `memory_peak`.
+    past_memory: u64 = 0
     pools: List<List<WasmInstance?>>
 }
 
@@ -1159,6 +1206,19 @@ impl WasmPlugin {
         return try WasmInstance.make(self.source())
     }
 
+    /// The std.plugin heap slots `n` of its stores take: one each where its module imports
+    /// `calx.registration`, whose registrations each store keeps in a native heap, and none where
+    /// it doesn't (CAL-2556).
+    pub fn store_slots(self, n: usize) -> usize {
+        return if self.uses_slots { n } else { 0 }
+    }
+
+    /// Whether `inst`, one of its `new_instance`, is still as its last load left it, and no fault
+    /// left it unusable (CAL-1801).
+    pub fn current(self, inst: WasmInstance) -> bool {
+        return not inst.poisoned and inst.generation == self.generation
+    }
+
     pub fn replace_global(mut self, instance: own WasmInstance?) -> WasmInstance? {
         let old = self.global.take()
         self.global = instance
@@ -1171,6 +1231,7 @@ impl WasmPlugin {
         // (CAL-1967).
         var limits = self.limits
         if limits.cpu_floor != u64.MAX { limits.cpu_floor = 0 }
+        limits.began_ns = 0
         return StoreSource {
             code: self.code.copy(),
             engine: self.engine,
@@ -1252,9 +1313,8 @@ impl WasmPlugin {
 
     // Retire pooled stores now. Checked-out stores keep their immutable snapshot until
     // their owner returns or drops them, and cannot enter the replacement pool.
-    fn publish(mut self, g: mut WasmInstance, unloading: bool = false) {
-        var state = g.take_state()
-        if unloading { state.value.registrations.frozen = none }
+    fn publish(mut self, g: mut WasmInstance) {
+        let state = g.take_state()
         self.slots = state.value.registrations.frozen.copy()
         g.put_state(state)
         self.generation = Uuid.random()
@@ -1277,18 +1337,26 @@ impl WasmPlugin {
         // Its own floor is the store's, for its calls outside this: 0, or the wall clock's.
         let floor = g.limits.cpu_floor
         g.limits.cpu_floor = self.limits.cpu_floor
+        g.limits.began_ns = self.limits.began_ns
         g.limits.backstop_ns = self.limits.backstop_ns
+        g.limits.real_end_ns = self.limits.real_end_ns
         g.limits.tick_cutoff_ns = self.limits.tick_cutoff_ns
+        g.limits.folder_clock = self.limits.folder_clock
         g.limits.replay_import = self.limits.replay_import
+        g.limits.replay_cutoff = self.limits.replay_cutoff
         g.limits.trace_timing = self.limits.trace_timing
         let got = match g.invoke(mut host, export, args, budget_ms) {
             ok(v) => Outcome.Done(v),
             err(f) => Outcome.Faulted(f),
         }
         g.limits.cpu_floor = floor
+        g.limits.began_ns = 0
         g.limits.backstop_ns = 0
+        g.limits.real_end_ns = 0
         g.limits.tick_cutoff_ns = 0
+        g.limits.folder_clock = 0
         g.limits.replay_import = -1
+        g.limits.replay_cutoff = false
         g.limits.trace_timing = false
         g.limits.clock = 0
         g.limits.fault_cpu_clock = 0
@@ -1300,7 +1368,6 @@ impl WasmPlugin {
         g.limits.fuel_cell = 0
         if let Outcome.Done(status) = got {
             if export == EXPORT_ON_LOAD and status >= 0 { self.publish(mut g) }
-            if export == EXPORT_ON_UNLOAD { self.publish(mut g, unloading: true) }
         }
         self.global = some(g)
         return try got.result()
@@ -1368,6 +1435,12 @@ impl WasmPlugin {
         }
     }
 
+    /// The most bytes the linear memory of a global instance of its has held: an instance's only
+    /// grows, and a new one's starts small again.
+    pub fn memory_peak(self) -> u64 {
+        return self.memory_bytes().max(self.past_memory)
+    }
+
     /// The fuel the global instance's last call burned.
     pub fn global_fuel(self) -> u64 {
         return match self.global {
@@ -1395,14 +1468,28 @@ impl WasmPlugin {
     }
 
     /// Replaces the global instance with a fresh one, dropping its state, as after a fault or
-    /// before a rollback.
+    /// before a rollback. The new one takes over the old one's registration heap, so it needs no
+    /// free slot.
     pub fn reset_global(mut self) {
-        // Release the old scratch heap first. Rollback may need its slot.
+        let heap = if let g = self.global { g.registration_heap() } else { none }
+        // The plugin's random numbers go on too, except in the replay of a log from when each new
+        // instance's began again.
+        let random = if self.limits.renews { if let g = self.global { some(g.random()) } else { none } } else { none }
+        self.past_memory = self.memory_peak()
         self.global = none
-        self.global = match self.new_instance() {
-            ok(i) => some(i),
+        self.global = match WasmInstance.build(self.source(), heap) {
+            ok(made) => made,
             err(_) => none,
         }
+        if let g = self.global {
+            if let r = random { g.set_random(r) }
+        }
+    }
+
+    /// Replaces the global instance if a fault broke it, for its next call. What the plugin
+    /// registered stays, as the host keeps it, and `on_load` doesn't run again.
+    pub fn renew(mut self) {
+        if self.limits.renews and not self.healthy() { self.reset_global() }
     }
 
     /// The CPU floor of its next call outside a host's, and its global instance's, none without
@@ -1465,14 +1552,14 @@ pub struct WasmInstance {
 impl WasmInstance {
     fn make(source: StoreSource) -> WasmInstance ! WasmError {
         let id = source.id.copy()
-        let made = try WasmInstance.build(source)
+        let made = try WasmInstance.build(source, none)
         let inst = made else fail WasmError.Fault(PluginFault { plugin: id, kind: FaultKind.Memory(1048576) })
         return inst
     }
 
     // A new store for `source`, or none when its registrations need a native heap slot and none
     // is free.
-    fn build(source: StoreSource) -> WasmInstance? ! WasmError {
+    fn build(source: StoreSource, reserved: Shared<Heap>?) -> WasmInstance? ! WasmError {
         let api = source.code.value.api
         var seed: u64 = 0xcbf29ce484222325
         for b in source.id.to_bytes() {
@@ -1480,8 +1567,12 @@ impl WasmInstance {
         }
         var registrations = Registrations {}
         if source.uses_slots {
-            let heap = native_heap(1048576) else return none
-            registrations.heap = some(heap)
+            if let heap = reserved {
+                registrations.heap = some(heap.copy())
+            } else {
+                let heap = native_heap(1048576) else return none
+                registrations.heap = some(Shared(heap))
+            }
             registrations.frozen = source.slots.copy()
         }
         let state = Box(StoreState {
@@ -1493,7 +1584,7 @@ impl WasmInstance {
             handoff_out: none,
             panicked: none,
             host_panicked: none,
-            call_start: unsafe { Instant.now() },
+            call_start: 0,
             call_budget_ns: 0,
             cpu_start: 0,
             backstop_ns: u64.MAX,
@@ -1578,7 +1669,7 @@ impl WasmInstance {
         if self.limits.fuel >= 0 and u64.wrap(self.limits.fuel) < fuel { fuel = u64.wrap(self.limits.fuel) }
         let cap = if not self.limits.untimed and self.limits.cap_ns > 0 and self.limits.cap_ns < ms * 1000000 { self.limits.cap_ns } else { 0u64 }
         var s = self.take_state()
-        s.value.call_start = unsafe { Instant.now() }
+        s.value.call_start = if self.limits.began_ns != 0 { self.limits.began_ns } else { call_clock_ns() }
         s.value.cpu_start = if self.limits.cpu_floor != 0 { self.limits.cpu_floor } else { unsafe { cx_clock_thread_cpu_ns() } }
         // Untimed, the deadline only ever moves on: fuel stops the call.
         s.value.call_budget_ns = if self.limits.untimed { u64.MAX } else { ms * 1000000 }
@@ -1596,6 +1687,9 @@ impl WasmInstance {
         s.value.timed_out = false
         s.value.tick_timed_out = false
         s.value.tick_cutoff_ns = self.limits.tick_cutoff_ns
+        s.value.real_end_ns = self.limits.real_end_ns
+        s.value.folder_clock = self.limits.folder_clock
+        s.value.folder_before = clock_ns(self.limits.folder_clock)
         s.value.replay_import = self.limits.replay_import
         s.value.import_index = 0
         s.value.import_stop = -1
@@ -1615,6 +1709,26 @@ impl WasmInstance {
     // code runs in between.
     fn take_state(self) -> Box<StoreState> {
         return unsafe { self.api.get_data(self.ctx).p.cast<StoreState>().to_box() }
+    }
+
+    fn registration_heap(self) -> Shared<Heap>? {
+        let state = self.take_state()
+        let heap = state.value.registrations.heap.copy()
+        self.put_state(state)
+        return heap
+    }
+
+    fn random(self) -> u64 {
+        let state = self.take_state()
+        let rng = state.value.rng
+        self.put_state(state)
+        return rng
+    }
+
+    fn set_random(self, rng: u64) {
+        var state = self.take_state()
+        state.value.rng = rng
+        self.put_state(state)
     }
 
     fn put_state(self, state: own Box<StoreState>) {
@@ -1690,6 +1804,24 @@ impl WasmInstance {
         self.limits.fuel = fuel
     }
 
+    /// Has its next calls stop at their next host import once the clock reads `ns`, as a tick's
+    /// cutoff stops a call, 0 for none: a `sense` call running ahead on a worker, which its fuel
+    /// alone would let keep calling the host (CAL-1801).
+    pub fn cut_off_at(mut self, ns: u64) {
+        self.limits.tick_cutoff_ns = ns
+    }
+
+    /// Has the epoch stop its next calls after `ns` of wall time whatever their CPU time, 0 for their
+    /// budget's backstop.
+    pub fn over_after(mut self, ns: u64) {
+        self.limits.backstop_ns = ns
+    }
+
+    pub fn excluded_time(mut self, wall: u64, cpu: u64) {
+        self.limits.clock = wall
+        self.limits.fault_cpu_clock = cpu
+    }
+
     /// Calls export `export` (its place in `wasm_exports`) with `args`, one `u64` per parameter,
     /// `host` answering the plugin's calls and lent back when it returns, within `budget_ms`.
     /// Gives what the export returned, `STATUS_UNSUPPORTED` for an optional export the plugin
@@ -1740,16 +1872,13 @@ impl WasmInstance {
         var back = self.take_state()
         if let t = trapped {
             if t.code == some(TRAP_OUT_OF_FUEL) and not self.limits.untimed {
-                let cutoff = back.value.tick_cutoff_ns
-                let tick_expired = cutoff != 0 and unsafe { cx_clock_ns() } >= cutoff
-                let wall = unsafe { Instant.now() }.nanos_since(back.value.call_start)
+                let wall = call_time_since(back.value.call_start)
                 let mine = own_ns(wall, back.value.clock, back.value.clock_before)
                 let capped = back.value.cap_ns > 0
                 let held = backstop_wall(back.value, wall, mine)
                 let cap_wall = if capped { own_ns(wall, back.value.cap_clock, back.value.cap_before) } else { 0 }
                 let wall_budget = back.value.cpu_start == u64.MAX and (mine >= back.value.call_budget_ns or (capped and cap_wall >= back.value.cap_ns))
-                back.value.timed_out = tick_expired or wall_budget or held >= back.value.backstop_ns
-                back.value.tick_timed_out = tick_expired
+                back.value.timed_out = wall_budget or held >= back.value.backstop_ns
             }
         }
         self.last_import_stop = back.value.import_stop
@@ -1765,9 +1894,14 @@ impl WasmInstance {
             fail PluginFault { plugin: self.plugin.copy(), kind: FaultKind.Poisoned }
         }
         if let t = trapped {
-            self.poisoned = true
             let (plugin_side, host_side, timed_out) = self.take_state_faults()
-            fail self.fault_from(t, budget_ms, plugin_side, host_side, timed_out)
+            let fault = self.fault_from(t, budget_ms, plugin_side, host_side, timed_out)
+            self.poisoned = match fault.kind {
+                FaultKind.Time(_) => not (self.limits.replay_cutoff or (self.last_tick_timed_out and not self.limits.untimed)),
+                FaultKind.Fuel(_) => not self.limits.replay_cutoff,
+                _ => true,
+            }
+            fail fault
         }
         return status
     }

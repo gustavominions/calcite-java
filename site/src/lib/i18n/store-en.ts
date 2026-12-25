@@ -9,9 +9,9 @@ import type { Badge, Capability, Target } from '@/lib/store/directory';
 export interface StoreDict {
 	meta: { title: string; description: string };
 	tabs: { plugins: string; ports: string; label: string };
-	creators: { empty: string; noProjects: string; title: string; project: string; projects: string; downloads: string; website: string; discord: string; x: string; unnamed: string };
-	search: { label: string; plugins: string; ports: string; one: string; many: string };
-	featured: { plugins: string; ports: string; previous: string; next: string; viewPlugin: string; viewPort: string; preview: string };
+	creators: { empty: string; noProjects: string; title: string; project: string; projects: string; downloads: string; website: string; discord: string; x: string; unnamed: string; verified: string; verify: string; unverify: string };
+	search: { label: string; plugins: string; ports: string; pluginsOf: string; portsOf: string; one: string; many: string };
+	featured: { plugins: string; ports: string };
 	event: { browse: string; browseOne: string };
 	browse: {
 		heading: string;
@@ -23,7 +23,7 @@ export interface StoreDict {
 		sortLabel: string;
 		sort: { trending: string; best: string; popular: string; updated: string; name: string };
 		layout: string;
-		density: { list: string; large: string; normal: string; compact: string };
+		layouts: { list: string; grid: string };
 		all: string;
 		facets: { category: string; tag: string; mc: string; trust: string; target: string };
 		remove: string;
@@ -43,6 +43,7 @@ export interface StoreDict {
 	byline: string;
 	badges: Record<Badge | 'Verified CI Build', string>;
 	page: {
+		download: string;
 		downloads: string;
 		trailer: string;
 		play: string;
@@ -83,12 +84,14 @@ export interface StoreDict {
 		copied: string;
 		copyFailed: string;
 		copyNamed: string;
-		preview: string;
+		older: string;
+		guide: string;
 		trust: string;
 		means: Record<Badge | 'Verified CI Build', string>;
 		trustNative: string;
 		capabilities: string;
 		grant: string;
+		ownerGrant: string;
 	};
 	capabilities: Record<Capability, string>;
 	targets: Record<Target, string>;
@@ -128,7 +131,6 @@ export interface AdminDict {
 	notAdmin: string;
 	offline: string;
 	failed: string;
-	required: string;
 	optional: string;
 	yes: string;
 	no: string;
@@ -138,6 +140,12 @@ export interface AdminDict {
 	recent: string;
 	noPending: string;
 	mediaReview: string;
+	mcp: string;
+	adminKeys: string;
+	expires: string;
+	verified: string;
+	noVerified: string;
+	unverified: string;
 	noMedia: string;
 	noReleases: string;
 	states: { pending: string; approved: string; rejected: string };
@@ -266,7 +274,6 @@ export interface StudioDict {
 	all: string;
 	filter: string;
 	newProject: string;
-	noProjects: string;
 	noProject: string;
 	projectNav: string;
 	tabs: { overview: string; releases: string; media: string; preview: string; listing: string };
@@ -303,11 +310,10 @@ export interface StudioDict {
 	replace: string;
 	trailerProblems: Record<'type' | 'size' | 'length' | 'frame', string>;
 	fields: Record<DraftField | 'kind', string>;
-	problems: { required: string; format: string; long: string; taken: string; tags: string; commands: string };
+	problems: { required: string; format: string; long: string; taken: string; tags: string; commands: string; link: string; license: string; hidden: string };
 	chooseCategory: string;
 	translations: string;
 	tagsPlaceholder: string;
-	authors: string;
 	description: string;
 	createDraft: string;
 	saveDraft: string;
@@ -369,16 +375,11 @@ export interface StudioDict {
 export const STORE_EN: StoreDict = {
 	meta: { title: 'Plugin store', description: 'Plugins and mod ports for Calcite servers.' },
 	tabs: { plugins: 'Plugins', ports: 'Mod Ports', label: 'Directory sections' },
-	creators: { empty: 'No published creators yet', noProjects: 'No published plugins yet', title: 'Creators', project: '1 project', projects: '{n} projects', downloads: 'Downloads', website: 'Website', discord: 'Discord', x: 'X', unnamed: 'Creator' },
-	search: { label: 'Search', plugins: 'Search plugins', ports: 'Search mod ports', one: '{n} match', many: '{n} matches' },
+	creators: { empty: 'No published creators yet', noProjects: 'No published plugins yet', title: 'Creators', project: '1 project', projects: '{n} projects', downloads: 'Downloads', website: 'Website', discord: 'Discord', x: 'X', unnamed: 'Creator', verified: 'Verified', verify: 'Verify', unverify: 'Remove verification' },
+	search: { label: 'Search', plugins: 'Search plugins', ports: 'Search mod ports', pluginsOf: 'Search {n} plugins', portsOf: 'Search {n} mod ports', one: '{n} match', many: '{n} matches' },
 	featured: {
 		plugins: 'Featured plugins',
 		ports: 'Featured mod ports',
-		previous: 'Previous feature',
-		next: 'Next feature',
-		viewPlugin: 'View plugin',
-		viewPort: 'View port',
-		preview: 'Preview {n}',
 	},
 	event: {
 		browse: 'Browse {n} entries',
@@ -394,7 +395,7 @@ export const STORE_EN: StoreDict = {
 		sortLabel: 'Sort by',
 		sort: { trending: 'Trending', best: 'Best match', popular: 'Most downloaded', updated: 'Recently updated', name: 'Name (A-Z)' },
 		layout: 'Layout',
-		density: { list: 'List', large: 'Large grid', normal: 'Standard grid', compact: 'Compact grid' },
+		layouts: { list: 'List', grid: 'Grid' },
 		all: 'All',
 		facets: { category: 'Category', tag: 'Tags', mc: 'Minecraft version', trust: 'Trust', target: 'Platform' },
 		remove: 'Remove {label}: {value}',
@@ -404,7 +405,7 @@ export const STORE_EN: StoreDict = {
 		noPorts: 'No ports found',
 		clearAll: 'Clear search and filters',
 		noSavedPlugins: 'No saved plugins',
-		noSavedPorts: 'No saved Mod Ports',
+		noSavedPorts: 'No saved mod ports',
 		browseAll: 'Browse all',
 	},
 	card: { downloads: 'Downloads', save: 'Save', saved: 'Saved', unsave: 'Remove from saved', saveNamed: 'Save {name}', more: '+{n} more', less: 'Less' },
@@ -414,6 +415,7 @@ export const STORE_EN: StoreDict = {
 	badges: { 'WASM Sandboxed': 'WASM Sandboxed', 'Safe Native Calx': 'Safe Native Calx', 'Trusted Native': 'Trusted Native', 'Verified CI Build': 'Verified CI Build' },
 	page: {
 		source: 'Source',
+		download: '1 download',
 		downloads: '{n} downloads',
 		trailer: 'Video',
 		play: 'Play video',
@@ -453,23 +455,25 @@ export const STORE_EN: StoreDict = {
 		copied: 'copied',
 		copyFailed: 'copy failed',
 		copyNamed: 'Copy {cmd} command',
-		preview: 'Preview only. Installs and updates aren’t live.',
+		older: 'Unknown command? Run /update first.',
+		guide: 'Installing plugins',
 		trust: 'Trust',
 		means: {
-			'WASM Sandboxed': 'Runs with limited memory and access only to the capabilities you allow.',
+			'WASM Sandboxed': 'Runs in a sandbox with limited memory and only the capabilities it declares, less any you deny.',
 			'Safe Native Calx': 'Built without unsafe Calx or C code, but runs inside the server without a sandbox.',
 			'Trusted Native': 'Native code that uses unsafe Calx or C libraries. It can do anything the server process can.',
 			'Verified CI Build': 'The directory verified the source commit and build workflow.',
 		},
-		trustNative: 'Native code runs without a sandbox. Add {id} to {setting} only if you trust this binary, for example when require-trusted-plugins is enabled.',
+		trustNative: 'Native code runs without a sandbox. With require-trusted-plugins on, this build loads only if {id} is in {setting}.',
 		capabilities: 'Capabilities',
-		grant: '(grant required for unlisted plugins)',
+		grant: '(needs a grant with require-trusted-plugins on, unless the plugin is trusted)',
+		ownerGrant: '(needs a grant with require-trusted-plugins on)',
 	},
 	capabilities: {
 		events: 'Reacts to game events',
 		commands: 'Adds commands',
 		world_write: 'Changes blocks and entities',
-		player_admin: 'Manages players (permissions, kicks, gamemode)',
+		player_admin: 'Manages players (kicks, transfers to other servers, game mode, abilities)',
 		persistence: 'Saves data with players, chunks and worlds',
 		messaging: 'Sends messages between regions',
 		virtual: 'Shows players blocks, entities or menus that only they see',
@@ -480,10 +484,24 @@ export const STORE_EN: StoreDict = {
 		dynamic_worlds: 'Creates and unloads worlds while running',
 		console: 'Runs console commands',
 		net_http: 'Makes web requests to the internet',
-		sockets: 'Opens network ports and connections',
+		sockets: 'Opens network connections to other machines',
 		raw_packets: 'Reads, changes and drops the packets players send and are sent',
 		auth: 'Handles player logins',
 		modded_clients: 'Talks to modded clients',
+		session_op: 'Grants operator access for a session',
+		management_rpc: 'Handles server management requests',
+		moderation: 'Reads, adds and lifts player bans',
+		mine_as_player: 'Mines more blocks for a player when they mine one',
+		protect_mining: 'Can stop players from mining blocks',
+		action_audit: 'Reads who changes blocks and items, with the contents of containers and inventories, and can stop players from mining',
+		udp_listen: 'Receives UDP messages on a network port and answers them',
+		mine_from_origin: 'Keeps mining for a player who has moved away, up to 16 blocks from the first block unless you set another distance',
+		mining_observer: 'Reads what players mine and what anti-xray shows them nearby',
+		visibility_control: 'Makes anti-xray stricter for a player for a while',
+		whole_world: 'Reaches every player, block and entity from any call',
+		data_folder: 'Reads and writes one folder in plugins, such as its old Java folder',
+		hold_tick: 'Can hold the server up for up to 5 seconds at a time',
+		live: 'Reads and changes the world, its entities and players at once, from memory of its own',
 	},
 	targets: {
 		'linux-x64': 'Linux x64',
@@ -525,6 +543,12 @@ export const STORE_EN: StoreDict = {
 	units: { b: '{n} B', kb: '{n} KB', mb: '{n} MB' },
 	admin: {
 		mediaReview: 'Media awaiting review',
+		mcp: 'MCP',
+		adminKeys: 'Admin keys',
+		expires: 'Expires',
+		verified: 'Verified creators',
+		noVerified: 'No verified creators',
+		unverified: 'Verification removed',
 		noMedia: 'No pending media',
 		title: 'Store admin',
 		nav: 'Store admin',
@@ -536,7 +560,6 @@ export const STORE_EN: StoreDict = {
 		notAdmin: 'This account isn’t an admin.',
 		offline: 'Can’t reach the directory service.',
 		failed: 'Request failed.',
-		required: 'Required',
 		optional: 'Optional',
 		yes: 'Yes',
 		no: 'No',
@@ -631,7 +654,7 @@ export const STORE_EN: StoreDict = {
 		noEvents: 'No events',
 		types: {
 			'project.created': 'Project created',
-			'project.updated': 'Listing changed',
+			'project.updated': 'Owner changed or release withdrawn',
 			'release.created': 'First release',
 			'release.updated': 'Release updated',
 			'review.requested': 'Approval required',
@@ -687,14 +710,13 @@ export const STORE_EN: StoreDict = {
 		all: 'All',
 		filter: 'Filter by state',
 		newProject: 'New project',
-		noProjects: 'No projects',
 		noProject: 'No project with this ID',
 		projectNav: '{name} pages',
 		tabs: { overview: 'Overview', releases: 'Releases', media: 'Media', preview: 'Preview', listing: 'Listing' },
 		bundle: 'Bundle',
 		upload: 'Upload',
 		uploadBundle: 'Upload bundle',
-		uploaded: '{id} {version} uploaded for review',
+		uploaded: '{id} {version} uploaded',
 		history: 'Release history',
 		releases: 'Releases',
 		noReleases: 'No releases',
@@ -713,7 +735,7 @@ export const STORE_EN: StoreDict = {
 		galleryRoom: 'Gallery slots available: {n}',
 		uploadProgress: 'Uploading {n} of {total}',
 		alt: 'Alt text',
-		mediaUploaded: 'Uploaded for review',
+		mediaUploaded: 'Uploaded',
 		mediaRemoved: 'Removed',
 		moveUp: 'Move image {n} up',
 		moveDown: 'Move image {n} down',
@@ -745,6 +767,8 @@ export const STORE_EN: StoreDict = {
 			permission: 'License or permission',
 			commands: 'Commands',
 			trailer: 'Video',
+			authors: 'Original authors',
+			maintainers: 'Port maintainers',
 			description: 'Description',
 		},
 		problems: {
@@ -754,11 +778,13 @@ export const STORE_EN: StoreDict = {
 			taken: '{field} is already one of your projects',
 			tags: 'At most {n} tags',
 			commands: 'At most {n} commands',
+			link: '{field} must be an https:// link to a page, with no ? or #',
+			license: '{field} must be an SPDX expression, such as MIT or Apache-2.0 OR MIT',
+			hidden: '{field} has a hidden character, such as the one in some emoji',
 		},
 		chooseCategory: 'Choose category',
 		translations: 'Translations',
 		tagsPlaceholder: 'Up to {n}, comma separated',
-		authors: 'Original authors',
 		description: 'Description',
 		createDraft: 'Create draft',
 		saveDraft: 'Save draft',

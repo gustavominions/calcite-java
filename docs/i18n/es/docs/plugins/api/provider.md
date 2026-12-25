@@ -24,7 +24,7 @@ int32_t calcite_v1_provider_claim(uint64_t ctx, uint32_t provider, const uint8_t
 | Parámetro | Tipo | Descripción |
 | --- | --- | --- |
 | `provider` | `provider` | El ID del proveedor. |
-| `target` | `str` | El ámbito, por ejemplo `minecraft:overworld` o `minecraft:zombie`, o vacío para todo. |
+| `target` | `str` | El ámbito, por ejemplo `minecraft:overworld` o `minecraft:zombie`, o vacío para todo. Un destino vacío para `auth` solo cubre inicios directos sin conexión. |
 | `mode` | [`enum:ProviderMode`](types.md#providermode) | Envolver o reemplazar. |
 | `priority` | `i32` | El valor más alto se ejecuta primero entre envoltorios y gana entre reemplazos. |
 
@@ -32,11 +32,11 @@ Resultado: [`handle:provider`](README.md#handles). La reclamación.
 
 ## provider_call_next
 
-Ejecuta el siguiente proveedor de la cadena para la operación actual: un envoltorio de otro plugin, un reemplazo o vanilla. Una vez por operación, y en una operación `combat` solo si no se ejecutó `provider_call_vanilla`.
+Ejecuta el siguiente proveedor de la cadena para la operación actual: un envoltorio de otro plugin, un reemplazo o vanilla. Una vez por operación, y fuera de `mob_ai` y `block_rules` solo si no se ejecutó `provider_call_vanilla`.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 100 | 1.0 | region, global, worldgen, net, storage | ninguna | `providers` | independiente de la versión del protocolo |
+| 100 | 1.0 | region, global, worldgen, net, storage, server, live | ninguna | `providers` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_provider_call_next(uint64_t ctx, uint64_t provider, const uint8_t* input_ptr, size_t input_len, uint8_t* out_ptr, size_t out_cap);
@@ -51,11 +51,11 @@ Resultado: `bytes`. La salida de la operación.
 
 ## provider_call_vanilla
 
-Ejecuta la implementación de vanilla de la operación actual y omite el resto de la cadena. Una vez por operación, y en una operación `combat` solo si no se ejecutó `provider_call_next`.
+Ejecuta la implementación de vanilla de la operación actual y omite el resto de la cadena. Una vez por operación, y fuera de `mob_ai` y `block_rules` solo si no se ejecutó `provider_call_next`.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 101 | 1.0 | region, global, worldgen, net, storage | ninguna | `providers` | independiente de la versión del protocolo |
+| 101 | 1.0 | region, global, worldgen, net, storage, server, live | ninguna | `providers` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_provider_call_vanilla(uint64_t ctx, uint64_t provider, const uint8_t* input_ptr, size_t input_len, uint8_t* out_ptr, size_t out_cap);
@@ -74,7 +74,7 @@ El proveedor de permisos activo lo llama fuera de una comprobación de permisos 
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 136 | 1.0 | global, region, net | `providers` | `providers` | independiente de la versión del protocolo |
+| 136 | 1.0 | global, region, net, server, live | `providers` | `providers` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_permission_invalidate(uint64_t ctx);
@@ -188,7 +188,7 @@ Devuelve 0 si la operación se completa correctamente.
 
 ## provider_claim_ops
 
-Limita una reclamación `combat`, `block_rules` o `fluid_rules` de este plugin a ciertas operaciones del proveedor. Para las demás no se llama al plugin y se ejecuta el resto de la cadena como si no existiera. Sin límite cubre todas las operaciones. Una reclamación de otro proveedor devuelve `unsupported`; si no es de este plugin, devuelve `stale_handle`.
+Limita una reclamación compatible a las operaciones indicadas. Las demás siguen por la cadena. Una reclamación de chunks de worldgen cubre solo `stage` por defecto; incluye `stage` para activar `init`, e `init` para activar `shutdown`. La aparición y la búsqueda se seleccionan con la máscara de etapas. Los demás tipos compatibles cubren todas sus operaciones por defecto. Un proveedor no compatible devuelve `unsupported` y una reclamación ajena devuelve `stale_handle`.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
@@ -320,3 +320,120 @@ int32_t calcite_v1_storage_file_sync(uint64_t ctx, uint64_t store, const uint8_t
 | `name` | `str` | Nombre de archivo relativo, o vacío para sincronizar el directorio del almacén. |
 
 Devuelve 0 si la operación se completa correctamente.
+
+## storage_file_read_at
+
+Lee hasta `len` bytes de un archivo regular del almacén a partir de `offset`. Si el archivo no existe, devuelve `not_found`.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 218 | 1.3 | storage | `dynamic_worlds` | `dynamic_worlds` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_storage_file_read_at(uint64_t ctx, uint64_t store, const uint8_t* name_ptr, size_t name_len, uint64_t offset, uint32_t len, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `store` | `u64` | Identificador activo del almacén devuelto al abrirlo. |
+| `name` | `str` | Nombre de archivo relativo. |
+| `offset` | `u64` | Primer byte que se lee. |
+| `len` | `u32` | Número máximo de bytes que se pueden leer, hasta 16 MiB. |
+
+Resultado: `bytes`. Bytes leídos. El resultado está vacío al final del archivo o después.
+
+## storage_file_write_at
+
+Escribe en `offset` sin truncar el archivo. Crea el archivo si no existe y rellena los huecos con ceros. La escritura no es atómica ni se sincroniza.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 219 | 1.3 | storage | `dynamic_worlds` | `dynamic_worlds` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_storage_file_write_at(uint64_t ctx, uint64_t store, const uint8_t* name_ptr, size_t name_len, uint64_t offset, const uint8_t* data_ptr, size_t data_len);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `store` | `u64` | Identificador activo del almacén devuelto al abrirlo. |
+| `name` | `str` | Nombre de archivo relativo. |
+| `offset` | `u64` | Primer byte que se escribe. |
+| `data` | `bytes` | Bytes que se escriben, hasta 16 MiB. |
+
+Devuelve 0 si la operación se completa correctamente.
+
+## storage_file_size
+
+Devuelve el tamaño de un archivo regular del almacén. Si el archivo no existe, devuelve `not_found`.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 220 | 1.3 | storage | `dynamic_worlds` | `dynamic_worlds` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_storage_file_size(uint64_t ctx, uint64_t store, const uint8_t* name_ptr, size_t name_len, uint64_t* out);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `store` | `u64` | Identificador activo del almacén devuelto al abrirlo. |
+| `name` | `str` | Nombre de archivo relativo. |
+
+Resultado: `u64`. Tamaño en bytes.
+
+## brain_sensor_edit
+
+Quita o reordena un sensor nativo por su nombre en un tipo de criatura con Brain. Aplica las ediciones en orden de registro. Si no hay coincidencia o la posición queda fuera de la lista, no cambia ese Brain. No admite tipos que usan objetivos.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 228 | 1.5 | global, solo durante la carga | `providers` | `providers` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_brain_sensor_edit(uint64_t ctx, const uint8_t* target_ptr, size_t target_len, const uint8_t* sensor_ptr, size_t sensor_len, int32_t order);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `target` | `str` | El tipo de criatura, por ejemplo `minecraft:villager`. |
+| `sensor` | `str` | El nombre del sensor nativo, por ejemplo `nearest_living_entities`. |
+| `order` | `i32` | La posición de destino desde cero en la lista de sensores, o -1 para quitarlo. |
+
+Devuelve 0 si la operación se completa correctamente.
+
+## brain_behavior_edit
+
+Quita o reordena un comportamiento nativo por su nombre dentro de una actividad de un tipo de criatura con Brain. Aplica las ediciones en orden de registro. Si no hay coincidencia o la posición queda fuera de la lista, no cambia ese Brain. No admite tipos que usan objetivos.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 229 | 1.5 | global, solo durante la carga | `providers` | `providers` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_brain_behavior_edit(uint64_t ctx, const uint8_t* target_ptr, size_t target_len, const uint8_t* activity_ptr, size_t activity_len, const uint8_t* behavior_ptr, size_t behavior_len, uint32_t occurrence, int32_t order);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `target` | `str` | El tipo de criatura, por ejemplo `minecraft:villager`. |
+| `activity` | `str` | El nombre de la actividad nativa, por ejemplo `core`. |
+| `behavior` | `str` | El nombre del comportamiento nativo, por ejemplo `move_to_target`. |
+| `occurrence` | `u32` | La aparición del nombre en la actividad, contando desde cero. |
+| `order` | `i32` | La posición de destino desde cero en la actividad, o -1 para quitarlo. |
+
+Devuelve 0 si la operación se completa correctamente.
+
+## storage_current_handle
+
+Devuelve el identificador activo del almacén para esta llamada de almacenamiento, el mismo que recibió `open`. Un proveedor puede usarlo en vez de conservar el identificador entre llamadas.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 248 | 1.7 | storage | `dynamic_worlds` | `dynamic_worlds` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_storage_current_handle(uint64_t ctx, uint64_t* out);
+```
+
+Resultado: `u64`. El identificador activo del almacén.

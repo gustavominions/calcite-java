@@ -28,9 +28,9 @@ pub fn check(_ctx: RegionCtx, op: u32, input: List<u8>) -> List<u8> {
 }
 ```
 
-`@override("name", target:, replace:, priority:)` goes on `fn(ctx, op: u32, input: List<u8>) -> List<u8>`, which may also fail with `AbiError`. `op` is the operation's ID from the table below and `input` is the rest of its input. `target` is what the claim covers, such as `minecraft:overworld`, and defaults to `*`, everything. `replace: true` replaces the system. Without it the claim is a wrap, which runs before the system and hands each operation on with `provider_call_next`. Only `"mob_ai"`, `"combat"`, `"block_rules"` and `"fluid_rules"` take wraps, as [Wraps](#wraps), [Combat](#combat) and [Block rules](#block-rules) say. A wrap of another provider fails, so the plugin doesn't load.
+`@override("name", target:, replace:, priority:, ops:, stages:)` goes on `fn(ctx, op: u32, input: List<u8>) -> List<u8>`, which may also fail with `AbiError`. `op` is the operation's ID from the table below and `input` is the rest of its input. `target` is what the claim covers, such as `minecraft:overworld`, and defaults to `*`, everything. `replace: true` replaces the system. Without it the claim is a wrap, which runs before the system and hands each operation on with `provider_call_next`. `"permissions"` and `"auth"` take no wraps, and `"worldgen"` takes them only for the chunk stages named in `stages:`, as [World generation](worldgen.md) says. A wrap that isn't allowed fails, so the plugin doesn't load. `ops:` limits a `"combat"`, `"block_rules"`, `"fluid_rules"`, `"loot"`, `"pathfinding"`, `"spawning"` or `"trades"` claim to some ops, as [Combat](#combat) says.
 
-Claiming a provider needs the `providers` capability, which only the operator grants:
+Claiming a provider needs the `providers` capability. With `require-trusted-plugins=true`, the operator has to trust the plugin or grant it:
 
 ```toml
 # plugins/capabilities.toml
@@ -40,7 +40,7 @@ grant = ["providers"]
 
 ## Who wins
 
-When several plugins claim the same system and target, the highest `priority` wins, then the plugin that loaded first. The operator can pick the winner in `plugins/overrides.toml`:
+When several plugins claim the same system and target, the highest `priority` wins, then the plugin that loaded first. For `"permissions"`, `"worldgen"`, `"mob_ai"`, `"combat"` and `"block_rules"`, the operator can pick the winner in `plugins/overrides.toml`:
 
 ```toml
 permissions = "ranks"
@@ -56,10 +56,11 @@ A pin for a dimension beats the `*` pin. A pin naming a plugin that has no claim
 
 | Call | Returns | Fails with |
 | --- | --- | --- |
-| `provider_claim(provider, target, mode, priority)` | The claim. `@override` makes it for you, while the plugin loads. | `missing_capability` without `providers`. `unsupported` for a provider the host doesn't route, `"worldgen"` without the `worldgen` feature, a `"mob_ai"` claim on `*` or on a type that isn't a goal-driven mob, a `"combat"` claim on a target other than `*`, `minecraft:player` or a mob type, or a `"block_rules"` claim on `*`. `bad_argument` for a `"permissions"` or `"worldgen"` wrap, a `"permissions"` target other than everything, a `"worldgen"` or `"combat"` target that isn't `*` or a namespaced ID, or a `"mob_ai"` or `"block_rules"` target that isn't a namespaced ID. `conflict` for a second claim on the same target. `wrong_phase` after load. |
-| `provider_call_next(provider, input)` | The next layer's output for the current operation, run with `input`. `provider` is the claim the call came for. See [Wraps](#wraps). | `wrong_phase` outside the claim's own calls, its `sense` and `act` or a `"combat"` or `"block_rules"` op, or for a second call in one, which in a `"combat"` op includes a `provider_call_vanilla` after it. `stale_handle` in a call for any claim but its own, or for a next layer whose plugin was disabled. `unsupported` outside a `"mob_ai"`, `"combat"` or `"block_rules"` call, for another provider's claim. `bad_layout` in a `"combat"` or `"block_rules"` op for an input that isn't a whole input of that op. `denied` past the depth limit. `budget_exceeded` or `service_failed` as [Wraps](#wraps) says, and the next layer's own error. |
+| `provider_claim(provider, target, mode, priority)` | The claim. `@override` makes it for you, while the plugin loads. | `missing_capability` without `providers`. `unsupported` for a provider the host doesn't route, `"worldgen"` without the `worldgen` feature, `"feature"` without the `feature_types` feature, a `"feature"` claim on one of vanilla's types, a `"mob_ai"` claim on `*` or on a type without a goal selector or Brain, a `"pathfinding"` or `"physics"` claim on `*` or on a type that isn't a mob, a `"combat"` claim on a target other than `*`, `minecraft:player` or a mob type, a `"block_rules"` claim on `*`, a `"loot"` target that is `*` or a table the server never asks about, or a `"spawning"`, `"fluid_rules"` or `"trades"` claim on a target its section doesn't name. `denied` for `"auth"` without the `auth` capability, or for `local:identity` from a plugin the operator hasn't set up for it. `bad_argument` for a `"permissions"`, `"auth"`, `"worldgen"` or `"feature"` wrap, a `"feature"` target that isn't a namespaced ID, a `"permissions"` target other than everything, an `"auth"` target other than everything or `local:identity`, a `"worldgen"` or `"combat"` target that isn't `*` or a namespaced ID, or a `"mob_ai"`, `"pathfinding"`, `"physics"`, `"block_rules"` or `"loot"` target that isn't a namespaced ID. `conflict` for a second claim on the same target, or for `"auth"` when a plugin already has it. `wrong_phase` after load. |
+| `worldgen_claim(target, mode, priority, stages)` | The claim. Wraps or replaces the worldgen stages in the mask `stages`. `stages:` on `@override` makes it for you. | See [World generation](worldgen.md#when-it-runs). |
+| `provider_call_next(provider, input)` | The next layer's output for the current operation, run with `input`. `provider` is the claim the call came for. See [Wraps](#wraps). | `wrong_phase` outside the claim's own calls, in a `"mob_ai"` `goal` call, or for a second call in one op. In `"mob_ai"` and `"block_rules"` ops, `provider_call_next` and `provider_call_vanilla` each run once. In the other providers' ops only one of the two runs, once. `stale_handle` in a call for any claim but its own, or for a next layer whose plugin was disabled. `unsupported` for a `"permissions"`, `"auth"` or storage claim. `bad_layout` for an input that isn't a whole input of the op. `"loot"`, `"pathfinding"`, `"spawning"`, `"trades"` and `"worldgen"` take only the op's own input, unchanged. `denied` past the depth limit. `budget_exceeded` or `service_failed` as [Wraps](#wraps) says, and the next layer's own error. |
 | `provider_call_vanilla(provider, input)` | Vanilla's output for the current operation, skipping the rest of the chain. | As `provider_call_next`, without the errors of a next layer. |
-| `provider_claim_ops(provider, ops)` | Nothing. Limits a `"combat"`, `"block_rules"` or `"fluid_rules"` claim to the ops `ops` names, `1 << op` for each, as [Combat](#combat) says. For combat and block rules, `ops:` on `@override` makes the call for you. | `unsupported` for another provider's claim. `bad_handle` for a handle that isn't a claim. `bad_argument` for 0 or a bit for an op the provider doesn't have. `stale_handle` for another plugin's claim. `wrong_phase` after load. |
+| `provider_claim_ops(provider, ops)` | Nothing. Limits a `"combat"`, `"block_rules"`, `"fluid_rules"`, `"loot"`, `"pathfinding"`, `"spawning"`, `"trades"` or `"worldgen"` claim to the ops `ops` names, `1 << op` for each, as [Combat](#combat) says. `ops:` on `@override` makes the call for you, except for `"worldgen"`, where you call it yourself. | `unsupported` for another provider's claim. `bad_handle` for a handle that isn't a claim. `bad_argument` for 0 or a bit for an op the provider doesn't have. `stale_handle` for another plugin's claim. `wrong_phase` after load. |
 | `permission_invalidate()` | Nothing. Every cached permission answer expires and online players get fresh command trees. Call it after a player's ranks change. | `denied` unless this plugin is the permissions provider in use, or when called during a permission check. |
 | `goal_remove(target, selector, goal, priority)` | Nothing. Takes a goal out of a mob type's goals, as [Mob goals](#mob-goals) says. | `missing_capability` without `providers`. `not_found` for a name no vanilla goal has. `unsupported` for a type that isn't a goal-driven mob, such as a villager. `bad_argument` for a selector other than 0 or 1, `*` or a target that isn't a namespaced ID, or a priority under -1. `conflict` for a goal an earlier edit covers. `wrong_phase` after load. |
 | `goal_move(target, selector, goal, priority, to)` | Nothing. Gives the goal the priority `to`. | As `goal_remove`, and `bad_argument` for a `to` under 0. |
@@ -67,19 +68,33 @@ A pin for a dimension beats the `*` pin. A pin naming a plugin that has no claim
 | `path_malus_set(target, path_type, malus)` | Nothing. Sets a mob type's malus for a path type, as [Path costs](#path-costs) says. | `missing_capability` without `providers`. `unsupported` for a type that isn't a mob. `bad_argument` for `*` or a target that isn't a namespaced ID, a path type that isn't one, or a malus that isn't finite or is under -1. `conflict` for a malus an earlier edit set. `wrong_phase` after load. |
 | `path_block_type_set(state, path_type)` | Nothing. Gives a block state a path type. | `missing_capability` without `providers`. `bad_argument` for a state no block has, or a path type a block can't have of itself. `conflict` for a state an earlier edit typed. `wrong_phase` after load. |
 
-One plugin with `providers` and `auth` may claim `auth` in replace mode with an empty target. The `login` operation runs only for direct offline-mode logins, not for Mojang authentication or Velocity forwarding. Call `auth_complete` before returning, or return 1 and pass the login's `token` to `auth_complete` from a later global callback, such as an HTTP or SQLite completion. A refusal sends the supplied reason. A missing decision, a fault, or a timeout denies entry. An accepted profile still goes through bans, the whitelist, capacity and duplicate checks.
+## Authentication
+
+One plugin with `providers` and `auth` may claim `auth` in replace mode. An empty target or `*` handles direct offline logins only. Use `local:identity` for a bridge that authenticates players on the same machine.
+
+To opt in, add the plugin ID to `trusted-plugins` and set `local-identity-provider` to that ID in `calcite.properties`. An empty setting disables the bridge. Keep `velocity-forwarding=false` in `calcite.properties`. Set `online-mode=true` in `server.properties`. Leave `server-ip` empty or set it to `127.0.0.1` or `0.0.0.0`. Calcite must open the listener directly, without a proxy, gate or handoff. When the provider is active and the port is known, `server_started` includes the Java TCP port in `game_port`.
+
+Calcite routes a login to the bridge only if the name starts with a period (`.`), the peer is `127.0.0.1` or its IPv4-mapped address, and the source port is nonzero. Ordinary Java logins still use Mojang authentication. For a local login, `login` adds `bridge=1`, `bridge_id` and `peer_port`. Check the one-use `bridge_id`, name and source port against a session the bridge authenticated. A loopback address alone proves no identity.
+
+Call [`auth_complete`](api/net.md#auth_complete) with `connection` before returning, or return 1 and use `token` in a later global callback. To approve, supply an unnamed NBT compound with `name`, `uuid` (four ints) and a `properties` list. A local profile must keep the exact login name and have a UUID with zero high 64 bits and nonzero low 64 bits. A refusal sends the supplied `reason`. A missing decision, a fault or a timeout denies either kind of login. Local logins also fail if the provider is unavailable. Bans, the whitelist, capacity and duplicate checks still apply.
 
 `plugin-auth-timeout-ticks` in `calcite.properties` defaults to 100 ticks (five seconds at 20 TPS). Deferring never extends the normal login timeout.
+
+If the whitelist blocks a verified local login, Calcite can suggest `/whitelist add .Guest#0123456789abcdef` in the console and to players allowed to add names. Click to fill in the command, check the name, then send it. The usual permissions and `command_preprocess` still apply. Ask the player to reconnect after approval.
+
+Requests require `.` followed by 1–15 ASCII letters, digits, underscores or hyphens. Up to 64 requests stay in memory for five minutes each. The suffix identifies one request. `/whitelist add .Guest` also accepts a unique current request or a connected, verified guest. A cached name alone is insufficient. `/whitelist remove .Guest` matches one full listed name, ignoring case and treating punctuation literally. Ambiguous matches fail.
+
+Only an authenticated local bridge without a Java chat session can send nonblank literal UTF-8 text on `calcite:local_chat_v1` (1–256 UTF-16 code units). It cannot supply a command, sender or signature. The usual chat refusal, filtering, `player_chat` and spam checks apply. Translated chat carries the `[Bridge]` label by default (set `local-identity-chat-tag=false` in `calcite.properties` to hide it) and has no Java player signature.
 
 ## Permission checks
 
 A `"permissions"` provider answers every `permission_check`, from plugins and from vanilla's commands. Op 0, `check`, gets the player's handle as a little-endian `u64` and then the node in UTF-8. It returns one byte: 1 granted, 0 denied, 2 no opinion, so the node's default applies.
 
-During a check the provider may read only the player being checked: `player_location` and `player_game_mode` answer for that player, and other players' handles are `stale_handle`. A check result is cached in the region for the rest of the tick.
+During a check the provider may read only the player being checked: `player_location` and `player_game_mode` answer for that player, and other players' handles are `stale_handle`. A check result is cached in the region for the rest of the tick. A provider that has used 90% of its tick budget, or whose check fails, refuses the node instead of leaving it to its default. Once a provider is disabled for its faults, nodes don't go back to their defaults: only operators of level 4 have them, until another plugin claims permissions or the server restarts. No one gets a node whose default is `nobody`. With `plugin-permission-fallback=true` in `calcite.properties` the defaults apply instead.
 
 ## Mob AI
 
-A `"mob_ai"` provider replaces the goals of one mob type, or wraps them as [Wraps](#wraps) says. The target is the type's ID, such as `minecraft:zombie`. Vanilla still moves the mob, steers its vehicle and runs its sensing. Types whose AI isn't goals, such as villagers, piglins and the ender dragon, can't be claimed yet.
+A `"mob_ai"` provider replaces the AI of one mob type, or wraps it as [Wraps](#wraps) says. The target is the type's ID, such as `minecraft:zombie`. For a goal-driven mob that AI is its goals, and for a Brain mob, such as a villager or a piglin, its Brain tick. Where this page says a mob's goals run, a Brain mob's Brain does. Vanilla still moves the mob, steers its vehicle and runs a goal-driven mob's sensing. The ender dragon can't be claimed.
 
 ```calx
 import calcite.{AbiError, ENTITY_SNAPSHOT_SIZE, Entity, EntitySnapshot, RegionCtx, Vec3}
@@ -110,7 +125,7 @@ pub fn zombies(ctx: RegionCtx, op: u32, input: List<u8>) -> List<u8> ! AbiError 
 
 Each tick the provider gets two calls for every mob it claims:
 
-- `sense`, op 0, before any entity moves, with the mob's `EntitySnapshot`. It only reads: the mobs it sees are as they were when the tick's `sense` calls began, and functions that change something return `wrong_phase`. What it returns, up to 4 KiB, is handed to `act`.
+- `sense`, op 0, before any entity moves, with the mob's `EntitySnapshot`. It only reads: the mobs it sees are as they were when the tick's `sense` calls began, and functions that change something return `wrong_phase`. What it returns, up to 4 KiB, is handed to `act`. On Wasmtime, or built from source in the sandbox, `sense` may run on a worker in an instance or heap of its own made with the load's registrations, not in the plugin's live memory, so anything `act` needs from it must be in what it returns, and its randomness must come from `random_u64`, not the language's own.
 - `act`, op 1, at the start of the mob's own turn, with its snapshot as it is then, followed by what `sense` returned. Its orders, below, apply only if the call succeeds, and only the last of each kind counts, so a `mob_stop` followed by a `mob_navigate` in one `act` counts as the `mob_navigate`.
 
 A mob whose `sense` fails, is skipped or returns more than 4 KiB, or that dies after it, gets no `act` that tick. In both calls `entity_snapshot` and `entities_in_box` read mobs, and `random_u64` draws from a stream of the plugin's own, apart from vanilla's randoms, so a recording replays the same. `[mob_ai]` in `plugins/overrides.toml` pins a type to a plugin, as `"minecraft:zombie" = "homing"`. Claims change only between ticks: when the plugin in use is disabled, its mobs keep its claim, with no orders, until the next tick, and then the next claim takes the type over, or they go back to their goals.
@@ -134,7 +149,7 @@ Orders that apply as the call returns go in the order of their last calls, and o
 
 When no plugin replaces a type any more, or another plugin takes it over, its mobs drop the target the plugin gave them as the next tick begins; until then, a plugin disabled during the tick keeps its claim, with no orders. A change in a type's wraps alone drops nothing, as its goals still run. Effects a plugin gave persist, as `/effect give` leaves them.
 
-`sense` and `act` can call [query-only services](services.md). Ordinary services return `denied`.
+`sense` can call [query-only services](services.md). `act` can also call services listed in `act_services`, with records and acting-mob orders staged until `act` succeeds.
 
 ### Wraps
 
@@ -178,6 +193,10 @@ A layer whose call fails, faults or runs out of time hands that status to the la
 When a layer's plugin is disabled during a tick, the calls that reach it return `stale_handle`. From the next tick, the chain runs without it, as with a replacement.
 
 A permissions provider can be a layer too. A check it can't answer now, because it is running up the chain or is the plugin asking from inside its own `act`, gets the node's default, which is cached for the tick as any answer is. A provider that needs its own answers there should keep them in its own state, not ask the host.
+
+## Brain schedules
+
+Use `brain_sensor_edit` and `brain_behavior_edit` at load time to remove or reorder native entries on Brain mobs such as villagers. No AI claim is needed. A behavior position is relative to its activity.
 
 ## Mob goals
 
@@ -325,7 +344,9 @@ A hit asks three ops:
 - `damage`, op 0, once the hit counts. It answers with the damage left for absorption and health, as a little-endian `f32`.
 - `knockback`, op 3, each time the hit pushes its victim: the hurt's own push, an attack's extra push, a sweep's, a projectile's from its weapon, and a player's push from a hit their shield blocks part of. An explosion asks it too, for each living entity it pushes. The input's `KnockbackIn` says which push it is, how hard, what the victim resists of it and its way, with any way vanilla draws at random already drawn. It answers with the victim's new velocity, as a `Vec3`.
 
-`attack_strength`, op 1, runs only for player melee, before the target's hurt pipeline. It uses the `minecraft:player` chain for the attacker, not the victim's type. `damage` replaces the prepared base damage (also used for sweep damage); the separate enchantment contribution stays vanilla. `sweep` and `critical` override the prepared decisions. Mob melee does not call it. The [provider reference](api/providers.md#combat) gives each op's input and output bytes.
+`attack_strength`, op 1, runs for player and mob melee before the target's hurt pipeline. It uses the attacker's type, not the victim's, to select the chain. `damage` replaces the prepared base damage; the separate enchantment contribution stays vanilla. For players, `sweep` and `critical` override the prepared decisions, and sweep damage uses the substituted base. Mobs have neither decision: both fields are zero in the input, and their values in the answer are ignored. The [provider reference](api/providers.md#combat) gives each op's input and output bytes.
+
+`sweep`, op 5, runs for each eligible secondary target in vanilla order on the attacker's chain. It can omit a target or replace its base sweep damage before enchantments and attack strength scaling. It cannot add targets, bypass PvP or team rules, or change knockback. Armor stands use only the hit decision.
 
 `shield`, op 4, uses the blocking player's chain after the eligibility checks and before wear. It can change how much damage the shield blocks and the base time the attacking weapon disables it for. The server still applies wear, the attacker's response, pushes, cooldown and sounds.
 
@@ -367,7 +388,7 @@ pub fn lamps(_ctx: RegionCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiError
 
 `random_tick`, op 1, takes a `BlockTickCall` and returns the same `BlockRuleAnswer`. It runs only for states that already tick randomly. For a custom block, only `vanilla` runs its template and then its `random_tick` callback. The fluid still gets its separate random tick based on the state at the hit.
 
-`redstone_power`, op 2, runs when the level asks a claimed block for weak or direct power. Its input is a `BlockPowerCall`: `face` is the vanilla direction from the reader toward the block, and `direct` is 0 for weak power or 1 for direct power. Return one little-endian `i32` from 0 to 15. A claim changes neither whether the block is a signal source nor whether it conducts, and never runs in world generation. To claim just this operation, call `provider_claim_ops` with mask 4 when loading.
+`redstone_power`, op 2, runs when the level asks a claimed block for weak or direct power. Its input is a `BlockPowerCall`: `face` is the vanilla direction from the reader toward the block, and `direct` is 0 for weak power or 1 for direct power. Return one little-endian `i32` from 0 to 15. A claim changes neither whether the block is a signal source nor whether it conducts, and never runs in world generation. To claim just this operation, pass `ops: 4`, or call `provider_claim_ops` with mask 4 when loading.
 
 The [provider reference](api/providers.md#block_rules) gives each op's input and output bytes.
 
@@ -385,7 +406,7 @@ Claim `minecraft:water` or `minecraft:lava`, including water held in waterlogged
 
 Vanilla delegation returns a marker without applying changes. The server applies the final answer once and uses vanilla on a failed or invalid answer. Chunk post-processing, bubble columns, random lava ticks and entity currents do not call this provider.
 
-## Pathfinding {#pathfinding}
+## Pathfinding
 
 Claim `pathfinding` for a mob type in replace or wrap mode. `provider_claim_ops` selects `find_path`, `node_cost`, or both. `find_path` receives one or more consecutive `BlockPos` goals with no count; the single-goal layout is unchanged. A replacement path uses the goal closest to its last waypoint by Manhattan distance, breaking ties in input order. `node_cost` still applies only to single-goal searches.
 
@@ -397,25 +418,26 @@ Each provider names the feature it needs. A plugin can check a feature with `has
 
 | Provider | Feature | Ops | What it covers |
 | --- | --- | --- | --- |
-| `"worldgen"` | `worldgen` | 0 `stage`, 1 `spawn_position`, 2 `locate_structure` | Chunk generation for a dimension, whole or by stage. See [World generation](worldgen.md). |
-| `"chunk_storage"` | `dynamic_worlds` | 0 `load`, 1 `save`, 2 `flush` | Where a world's chunks are kept. See [chunk storage](STORAGE.md). |
+| `"worldgen"` | `worldgen` | 0 `stage`, 1 `spawn_position`, 2 `locate_structure`, 3 `init`, 4 `shutdown` | Chunk generation for a dimension, whole or by stage. See [World generation](worldgen.md). |
+| `"chunk_storage"` | `dynamic_worlds` | 0 `load`, 1 `save`, 2 `flush` | The older whole-chunk storage ops, which can't be claimed. A plugin offers a world's storage with `storage_claim` instead. Its store files support `storage_file_read_at`, `storage_file_write_at`, and `storage_file_size`. `storage_current_handle` returns the store handle on any storage call. See [chunk storage](STORAGE.md). |
 | `"mob_ai"` | `providers` | 0 `sense`, 1 `act`, 2 `goal` | A mob type's AI, in a read-only phase and a changing phase, and the goals plugins add. |
 | `"pathfinding"` | `providers` | 0 `find_path`, 1 `node_cost` | Path searches and node costs for mobs. |
 | `"spawning"` | `providers` | 0 `natural`, 1 `special`, 2 `spawner_block`, 3 `trial_spawner`, 4 `caps`, 5 `raid_wave` | Natural and special spawners. |
-| `"combat"` | `providers` | 0 `damage`, 1 `attack_strength`, 2 `invulnerability`, 3 `knockback`, 4 `shield` | Damage, armor, enchantments, knockback, sweeps, shields and the damage cooldown. See [Combat](#combat). |
+| `"combat"` | `providers` | 0 `damage`, 1 `attack_strength`, 2 `invulnerability`, 3 `knockback`, 4 `shield`, 5 `sweep` | Damage, armor, enchantments, knockback, sweeps, shields and the damage cooldown. See [Combat](#combat). |
 | `"physics"` | `providers` | 0 `move` | Pre-collision travel of claimed server-controlled mobs. |
 | `"block_rules"` | `providers` | 0 `neighbor_changed`, 1 `random_tick`, 2 `redstone_power` | Block behavior, for custom and vanilla blocks. See [Block rules](#block-rules). |
 | `"fluid_rules"` | `providers` | 0 `scheduled_tick`, 1 `spread` | Scheduled water and lava spread. See [Fluid rules](#fluid-rules). |
-| `"loot"` | `providers` | 0 `roll` | Loot table rolls. |
+| `"loot"` | `providers` | 0 `roll` | Loot table rolls. See [Loot](#loot). |
 | `"recipes"` | `providers` | 0 `match` | Recipe matching and results. |
 | `"trades"` | `providers` | 0 `offers` | Villager and wandering trader offers. |
-| `"auth"` | `providers`, `auth` | 0 `login` | Custom identity for direct offline-mode logins. |
+| `"auth"` | `providers`, `auth` | 0 `login` | [Direct offline logins and trusted local identities](#authentication). |
 | `"permissions"` | `providers` | 0 `check` | Permission checks. |
 | `"view"` | `providers` | 0 `chunk`, 1 `entity` | What each player is sent, for per-player blocks and disguises. |
+| `"feature"` | `feature_types` | 0 `place` | A feature type of the plugin's, for the features of data packs. See [Feature types](worldgen.md#feature-types). |
 
 The [provider reference](api/providers.md) gives each op's input and output bytes.
 
-Routed today: `"auth"`, `"block_rules"`, `"combat"`, `"fluid_rules"`, `"mob_ai"`, `"pathfinding"`, `"permissions"`, `"physics"`, `"spawning"`, `"trades"`, `"worldgen"`. Claiming any other provider fails with `unsupported`, so a plugin with an `@override` for it doesn't load. Of the `"worldgen"` ops only `stage` is called, and only for the `terrain` stage. Of the `"combat"` ops only `damage`, `invulnerability` and `knockback` are called. Of the `"block_rules"` ops only `neighbor_changed`, `random_tick` and `redstone_power` are called.
+Routed today: `"auth"`, `"block_rules"`, `"combat"`, `"feature"`, `"fluid_rules"`, `"loot"`, `"mob_ai"`, `"pathfinding"`, `"permissions"`, `"physics"`, `"spawning"`, `"trades"`, `"worldgen"`. Claiming any other provider fails with `unsupported`, so a plugin with an `@override` for it doesn't load. Every op of these providers is called. A `"worldgen"` claim made without `stages:` covers only the `terrain` stage.
 
 Claim `spawning` on a namespaced mob category such as `minecraft:monster` for `natural`, or on `minecraft:phantom`, `minecraft:patrol`, `minecraft:cat`, `minecraft:zombie_siege` or `minecraft:wandering_trader` for `special`. Both ops return a binary NBT list (empty to suppress) or byte `0` for vanilla. Use `provider_claim_ops` to enable `caps` on a category and override its global, region, or local limit. Claim `minecraft:spawner` or `minecraft:trial_spawner` to delegate, skip, or replace the SpawnData for a due cycle or attempt. Minecarts and chunk-generation spawning are not routed.
 
@@ -423,9 +445,46 @@ Claim `minecraft:raid` for `raid_wave`. The server calls it once after picking t
 
 For a patrol replacement, the first accepted pillager leads the patrol; the server applies vanilla patrol setup to the pillagers. For each accepted wandering trader in a trader replacement, the server sets its home, looks for places for its two leashed llamas, and resets the trader spawn chance.
 
-`"physics"` runs `move` before collision during a claimed, server-controlled mob’s own travel. Claim a concrete vanilla mob type; wraps run by priority, then load order, followed by the winning replacement. The read-only call receives the live subject snapshot and desired displacement. Return a finite vector up to 10 blocks on each axis or hand the original motion on unchanged. Invalid answers use vanilla. Collision, fall damage, block effects and the motion of players, vehicles and projectiles stay vanilla.
+`"physics"` runs `move` before collision during a claimed, server-controlled mob's own travel. Claim a concrete vanilla mob type; wraps run by priority, then load order, followed by the winning replacement. The read-only call receives the live subject snapshot and desired displacement. Return a finite vector up to 10 blocks on each axis or hand the original motion on unchanged. Invalid answers use vanilla. Collision, fall damage, block effects and the motion of players, vehicles and projectiles stay vanilla.
 
-## Trades {#trades}
+## Loot
+
+Provider 8, op 0 (`roll`), runs after the server rolls a loot table that a plugin claims. Claim one table by its full ID, such as `minecraft:gameplay/piglin_bartering` or `minecraft:entities/blaze`. Wraps run by descending priority, then load order, followed by the winning replacement.
+
+The server rolls the table before it asks, so a claim never changes what vanilla draws. Delegate once with the original input. `provider_call_next` goes to the next layer or to vanilla, and `provider_call_vanilla` returns the stacks already rolled.
+
+The input is the little-endian `u32` op ID, then a nameless NBT compound. A field the roll doesn't have is left out.
+
+| Field | Type | What it is |
+| --- | --- | --- |
+| `table` | string | The table's ID. |
+| `seed` | long | The roll's own seed, or 0 if it draws from the table's random sequence or the world's random. |
+| `world` | long | The world's handle. |
+| `luck` | float | The luck the roll used. |
+| `origin` | list of three doubles | Where the roll happens. |
+| `tool` | compound | The tool, as a saved item stack. |
+| `state` | int | The ID of the block state, as `block_get` gives it. |
+| `damage_type` | string | What killed the entity, such as `minecraft:player_attack`. |
+| `this`, `attacker`, `direct_attacker`, `attacking_player`, `interacting_entity`, `target_entity` | compound | The entities, under vanilla's names for them. |
+
+Each entity has a `type` string and, where known, `pos` (three doubles) and `entity`, its handle as a long. A player also has `player`, their handle as a long, and the strings `uuid` and `name`. For a mob's death, `this` is the mob and `attacking_player` is the player credited with the kill.
+
+Return a nameless NBT list of saved item stacks (`id`, `count`, `components`). An empty list drops nothing. The server uses vanilla's stacks if the call fails or any stack doesn't read, is larger than its item stacks, or the list has over 1024 stacks. Calls can't change the world, and the input is all they get to read about the roll. Use the handles to match entities and players from events, or keep them for a later call. `random_u64` draws from a stream of the plugin's own.
+
+The server asks about mob, player and armor stand deaths, piglin barters, fishing, shearing, brushing, picking berries, carving pumpkins, tilling, gifts and items mobs leave behind, mob equipment, trial spawners, vaults, advancement rewards and `/loot` with a named table.
+
+It doesn't ask about these rolls:
+
+- Block drops, including `/loot mine`. Change those through `drops` in the `block_break` event.
+- Chests, other containers and chest vehicles.
+- What a dispenser gets by using an item on a block, such as shearing a beehive.
+- A table inside another table. Claim the outer one.
+- A table written inline, and the item a vault shows.
+- What a [live instance](live-instance.md) rolls or kills in its own calls.
+
+Claiming a vanilla table under `blocks/`, `chests/`, `barrels/`, `dispensers/` or `pots/` fails with `unsupported`, except the vault rewards `minecraft:chests/trial_chambers/reward` and `minecraft:chests/trial_chambers/reward_ominous`. The server can't tell where a data pack rolls its own tables, so a claim on one loads even if it's never asked about.
+
+## Trades
 
 Provider 10, op 0 (`offers`), runs only when the server draws new offers. Claim `minecraft:villager` or `minecraft:wandering_trader`. Wrappers run by descending priority, then load order, followed by the winning replacement. Delegate once with the original input: `provider_call_next` goes to the next layer or to vanilla; `provider_call_vanilla` returns the same vanilla batch without drawing again.
 

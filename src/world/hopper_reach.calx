@@ -22,6 +22,8 @@ pub struct ReachedItem {
     pub changed: bool = false
     pub order: (i32, i64, usize)
     pub empty: bool = false
+    /// The hoppers that took some while items are watched, each with what it left.
+    pub took: List<((i32, i32, i32), Tag?)> = List<((i32, i32, i32), Tag?)>()
 }
 
 /// A container entity, a chest or hopper minecart's or a chest boat's: its ID, box and slots,
@@ -50,6 +52,8 @@ pub struct ReachedBox {
 pub struct HopperWorld {
     pub items: List<ReachedItem> = List<ReachedItem>()
     pub boxes: List<ReachedBox> = List<ReachedBox>()
+    /// Whether what hoppers take is to be told, `ReachedItem.took`.
+    pub noting: bool = false
     pull_cells: OpenHashSet<BlockPos>? = none
 }
 
@@ -103,8 +107,23 @@ impl HopperWorld {
                 return true
             }
         }
+        return self.has_box_at(ax, ay + 1.0, az)
+    }
+
+    /// Pushes look in the output block itself. The pull index covers every block a vehicle overlaps.
+    pub fn may_push_into(self, into: BlockPos) -> bool {
+        if self.boxes.is_empty() {
+            return false
+        }
+        if let cells = self.pull_cells {
+            return cells.contains(into)
+        }
+        return self.boxes.len() > 8 or self.has_box_at(f64(into.x), f64(into.y), f64(into.z))
+    }
+
+    fn has_box_at(self, x: f64, y: f64, z: f64) -> bool {
         for vehicle in self.boxes {
-            if vehicle.bounds.intersects(ax, ay + 1.0, az, ax + 1.0, ay + 2.0, az + 1.0) {
+            if vehicle.bounds.intersects(x, y, z, x + 1.0, y + 1.0, z + 1.0) {
                 return true
             }
         }

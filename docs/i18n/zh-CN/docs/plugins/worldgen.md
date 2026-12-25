@@ -32,19 +32,19 @@ pub fn terrain(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiEr
 }
 ```
 
-声明方式与[提供者](providers.md)中相同：需要 `providers` 能力和 `replace: true`，目标是维度 ID（如 `minecraft:overworld`），或表示所有维度的 `*`。优先级最高者赢得某个维度，管理员可以在 `plugins/overrides.toml` 中指定。
+声明方式与[提供者](providers.md)中相同：需要 `providers` 能力，目标是维度 ID（如 `minecraft:overworld`），或表示所有维度的 `*`。除非声明用于包装某些阶段，否则还需要 `replace: true`。优先级最高者赢得某个维度，管理员可以在 `plugins/overrides.toml` 中指定。不带 `stages:` 时，声明只覆盖负责填充方块状态的 `terrain` 阶段，且不能包装。
+
+`stages:` 用掩码选择声明覆盖的内容：每个 [`WorldgenStage`](../../../../../docs/plugins/api/types.md#worldgenstage) 为 `1 << stage`，出生点为 128，结构查找为 256。`stages: 36` 覆盖 `terrain` 和 `features`。省略 `replace: true` 即可包装区块阶段。使用 `stages:` 时，`@override` 用 `worldgen_claim` 而不是 `provider_claim` 注册。掩码为空、含有未知位，或目标既不是 `*` 也不是命名空间 ID 时，`worldgen_claim` 返回 `bad_argument`；插件已为该目标声明其中某个阶段时返回 `conflict`；加载之后调用返回 `wrong_phase`。
 
 ## 何时运行 {#when-it-runs}
 
-原生提供者必须使用 SDK 的工作线程表从源码构建，并列在 `trusted-source-plugins` 而非 `trusted-plugins` 中。启用 Wasmtime 和地形生成时，也可以运行 WASM 提供者。录制会保存已提交的地形结果；回放读取这些结果，不调用提供者。
+原生提供者必须由服务器从源码构建，需要设置 `compile-source-plugins=true`，并将 ID 列在 `trusted-source-plugins` 而非 `trusted-plugins` 中。预编译的原生库不能生成地形。WASM 提供者不需要这两项设置。录制会保存已提交的地形结果；回放读取这些结果，不调用提供者。
 
 没有该功能时，`provider_claim` 以 `unsupported` 失败，插件无法加载。无论有没有该功能，`@override` 都会在插件加载时声明，因此可选的提供者需要自己注册。一种做法是把提供者放进单独的插件。另一种做法保留一个插件：手写一个 `Part`，让它的 `part_target` 只在 `has_feature(FEATURE_WORLDGEN)` 为真时调用生成的提供者的 `part_target`，并把 `part_call` 转发给它。
 
-旧式维度声明只替换原版负责填充方块状态的 `terrain` 阶段。
-
 `initial_mobs` 包装器可以保留或抑制原版生物生成，并用 `worldgen_add_entity` 添加实体，但不能查看或改写原版生成的生物。原版仍在光照计算完成后生成生物，提供者添加的实体使用常规 ID 和种子。回放使用已录制的生成决定和实体。
 
-显式注册函数 `worldgen_claim` 使用阶段位掩码。地表规则和雕刻在掩码中合为一个阶段 `surface_and_carvers`。原版交错执行这两项操作，因此不能分别声明。仅转发给原版的包装器必须生成与原版完全相同的区块。
+在阶段掩码中，地表规则和雕刻合为一个阶段 `surface_and_carvers`。原版交错执行这两项操作，因此不能分别声明。仅转发给原版的包装器必须生成与原版完全相同的区块。
 
 目前，出生点选择和结构查找仅支持替换。包装掩码包含任一操作时会返回 `bad_argument`。
 
@@ -52,14 +52,53 @@ pub fn terrain(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiEr
 
 调用会同时在多个工作线程上运行，因此提供者不能在调用之间保留状态。区块所需的一切都来自阶段、种子和区块自身的区块段。失败或出错的调用会计入插件的故障上限。插件被禁用后，后续区块由下一个声明者或原版生成。
 
+[世界与生成器的地图](../guide/maps.md)介绍如何在不启动服务端的情况下绘制生成器的地形，以及如何检查它每次是否生成相同的区块。
+
+## 工作线程缓存 {#worker-cache}
+
+加载时用 `provider_claim_ops(claim, 9)` 启用 `init` (3)，或用掩码 `25` 同时启用 `init` 和 `shutdown` (4)。这仅适用于区块声明，出生点和结构查找不变。`init` 接收原始种子、最低 Y、高度和世界 ID。通过 `invocation_output` 返回最多 64 KiB。区块阶段从 `invocation_input` 的操作 ID 后读取这些字节。宿主为每个声明和工作线程副本保留不可变缓存。
+
+相同输入应生成相同字节。不要把状态保存在原生全局变量或 WASM 内存中。钩子没有区块、阶段随机数流或服务器时钟。空闲后缓存可能重建。副本正常退出时，`shutdown` 接收缓存字节。回放读取录制的地形，不运行钩子。
+
+## 特征类型 {#feature-types}
+
+`"feature"` 提供者是插件自己的特征类型，即原版的 `Feature`。声明的目标是该类型的 ID。之后，插件或某个世界的数据包中的 `worldgen/feature` 文件就可以使用这个 `type`，并加入插件需要的其他内容；放置特征、生物群系和 `/place feature` 会像对待其他类型一样使用它。
+
+```calx
+@override("feature", target: "slab:pillar", replace: true)
+pub fn pillar(ctx: WorldgenCtx, _op: u32, input: List<u8>) -> List<u8> ! AbiError {
+    let (x, y, z) = (i32_le(input, 4), i32_le(input, 8), i32_le(input, 12))
+    var rows = List<u8>()
+    for up in 0..1 + try ctx.worldgen_random_next(2) {
+        put_i32_le(mut rows, x)
+        put_i32_le(mut rows, y + up)
+        put_i32_le(mut rows, z)
+        put_u32_le(mut rows, STONE)
+    }
+    try ctx.worldgen_blocks_write(rows)
+    return [1]
+}
+```
+
+它需要 `providers` 能力和 `replace: true`。对 `*` 或包装，`provider_claim` 以 `bad_argument` 失败；对原版的类型以 `unsupported` 失败；对同一类型的第二次声明以 `conflict` 失败。两个插件声明的同一类型归优先级最高的插件所有。
+
+输入依次为操作 ID、原点的 X、Y 和 Z、世界的最低 Y 及其高度，都是 4 字节小端序数字，然后是 JSON 形式的特征文件。应答一个字节，特征放置了任何内容时为 1。没有放置时，`/place feature` 会报告失败。
+
+可用的调用是 `worldgen_random_next`、`worldgen_height`、`worldgen_blocks_read` 和 `worldgen_blocks_write`。它们只在这些调用中有效：在区块阶段中以 `wrong_phase` 失败，区块阶段的调用在这里也一样。随机数就是原版会给该特征的随机数，因此在它之后放置的内容取决于它取用了多少。相同的输入要取用相同的数量。多个区块会同时放置特征，各在自己的线程上，因此不要在调用之间保留状态。
+
+`trusted-plugins` 中预编译的原生库可以添加特征类型，但不能生成地形：它有 `feature_types` 功能，但没有 `worldgen`。服务器会同时从多个线程调用它，因此其代码必须能应对这种情况。如果插件被禁用，则由下一个拥有该类型的插件放置其特征；没有这样的插件时，什么也不会放置。
+
+重放录制内容时会再次调用插件。
+
 ## 调用 {#calls}
 
-只有 `WorldgenCtx` 有这些调用。从其他作用域通过 ABI 调用时，它们以 `wrong_scope` 失败。在不是区块阶段的世界生成调用中，例如宿主日后调用的 `spawn_position` 操作或区块存储操作，区块阶段调用以 `wrong_phase` 失败。
+只有 `WorldgenCtx` 有这些调用。从其他作用域通过 ABI 调用时，它们以 `wrong_scope` 失败。在不是区块阶段的世界生成调用中，例如 `spawn_position` 操作，区块阶段调用以 `wrong_phase` 失败。
 
-| 调用 | 返回 | 失败情况 |
+| 调用 | 返回 | 规则和错误 |
 | --- | --- | --- |
 | `worldgen_stage()` | 一个 `StageInfo`：世界的句柄、维度类型、`chunk_x`、`chunk_z`、世界的 `min_y` 和 `height`，以及 `stage`。 | |
 | `worldgen_seed()` | 一个 `u64` 种子，由世界种子、插件 ID、区块和阶段生成，每次生成该区块时都相同。 | |
+| `worldgen_raw_seed()` | 原始世界种子（`i64`）。原版各维度共享此种子；动态世界使用 `world_create` 指定的种子。 | |
 | `worldgen_section_read(section_y)` | 一个 `ChunkSection`：按索引 `(y * 16 + z) * 16 + x` 排列的 4096 个方块状态 ID、64 个生物群系 ID，以及非空气方块数。`section_y` 是区块段的索引，即方块 Y 除以 16。 | 区块段超出世界范围时返回 `bad_argument`。 |
 | `worldgen_section_write(section_y, section)` | 无。宿主会重新计算 `non_air`。 | 区块段超出世界范围，或方块状态 ID、生物群系 ID 未知时返回 `bad_argument`。`states` 或 `biomes` 长度错误，或 `reserved` 不为 0 时返回 `bad_layout`。 |
 | `worldgen_heightmap_write(heightmap, heights)` | 无。 | 按 `z * 16 + x` 排列的 256 个小端序 `i32` 高度，表示第一个空闲方块，范围为 `min_y` 到 `min_y + height`，含两端。 |
@@ -71,6 +110,15 @@ pub fn terrain(ctx: WorldgenCtx, _op: u32, _input: List<u8>) -> List<u8> ! AbiEr
 
 调用成功后才应用区块段、高度图和实体的更改。
 
+在特征类型放置特征时：
+
+| 调用 | 返回 | 规则和错误 |
+| --- | --- | --- |
+| `worldgen_random_next(bits)` | 特征随机数的后续 `bits` 位，即 `BitRandomSource.next`。 | 位数不在 1 到 32 之间时返回 `bad_argument`。 |
+| `worldgen_height(heightmap, x, z)` | 该列中高度图计入的最高方块再往上一格，即 `getHeight`。 | 高度图不存在时返回 `bad_argument`。超出正在装饰的区块周围 3×3 个区块时返回 `out_of_region`。 |
+| `worldgen_blocks_read(x0, y0, z0, x1, y1, z1)` | 一个盒子内的状态，每个为小端序 `u32`，依次按 Y、Z、X 排列。特征不能写入的位置为最大的 `u32`。 | 每边超过 33 个方块时返回 `bad_argument`。 |
+| `worldgen_blocks_write(blocks)` | 无。像矿石那样放下状态：不改变高度图和相邻方块，也不创建方块实体。 | 每个方块一行：X、Y、Z 和状态。特征不能写入的位置返回 `out_of_region`。 |
+
 `world_name` 在世界生成调用中同样可用，针对的是 `StageInfo` 中的世界。
 
-参考文档（英文）：[worldgen](../../../../../docs/plugins/api/worldgen.md)、[`"worldgen"` 提供者](../../../../../docs/plugins/api/providers.md)。
+参考文档（英文）：[worldgen](../../../../../docs/plugins/api/worldgen.md)、[`"worldgen"` 和 `"feature"` 提供者](../../../../../docs/plugins/api/providers.md)。

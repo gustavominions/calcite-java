@@ -11,7 +11,7 @@ tools/gen_plugin_abi.calx が plugins/api/v1/calcite_v1.toml から生成した�
 
 ## event_subscribe
 
-プラグインをイベントに登録します。ホストはプラグインが購読したイベントだけを配信するので、未購読のイベントにはコストがかかりません。
+プラグインをイベントに登録します。ホストはプラグインが購読したイベントだけを配信するので、未購読のイベントにはコストがかかりません。一部のイベントには `events` のほかにも権限が必要で、なければ `missing_capability` を返します。`block_break_check`、`block_break_committed`、`item_pickup_committed`、`world_restore_result` には `action_audit`、`observe` より前の優先度の `player_break_check` には `protect_mining`、`player_mined` と `player_break_result` には `mine_as_player`、`virtual_menu` には `virtual` が必要です。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
@@ -30,11 +30,11 @@ int32_t calcite_v1_event_subscribe(uint64_t ctx, uint32_t event, uint32_t priori
 
 ## event_cancel
 
-現在のイベントをキャンセルするか、キャンセルを解除します。後続のハンドラーが解除するまでキャンセル状態が続きます。`observe` ハンドラー内、またはキャンセルできない `block_break` などのイベントでは `denied` を返します。イベントが最終的にキャンセルされるかどうかにかかわらず、ハンドラーの処理は戻った時点で確定します。
+現在のイベントをキャンセルするか、キャンセルを解除します。後続のハンドラーが解除するまでキャンセル状態が続きます。`observe` ハンドラー内、またはキャンセルできない `block_break` などのイベントでは `denied` を返します。イベントが最終的にキャンセルされるかどうかにかかわらず、ハンドラーの処理は戻った時点で確定します。`player_break_check` または `block_break_check` の拒否は取り消せず、取り消そうとすると `denied` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 75 | 1.0 | region, global, net | なし | `core` | プロトコルバージョンに非依存 |
+| 75 | 1.0 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_event_cancel(uint64_t ctx, uint32_t cancelled);
@@ -52,7 +52,7 @@ int32_t calcite_v1_event_cancel(uint64_t ctx, uint32_t cancelled);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 76 | 1.0 | region, global, net | なし | `core` | プロトコルバージョンに非依存 |
+| 76 | 1.0 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_event_cancelled(uint64_t ctx);
@@ -62,11 +62,11 @@ int32_t calcite_v1_event_cancelled(uint64_t ctx);
 
 ## event_set_field
 
-現在のイベントの変更可能なフィールドを一つ変更します。後続のハンドラーと、プラグインイベントなら発火元にも反映されます。`observe` ハンドラー内、プラグインイベントの読み取り専用フィールド、またはすでにドロップを生成した `block_break` の `drops` など、変更できなくなったフィールドでは `denied` を返します。プラグインイベントでは、スキーマにないフィールドなら `not_found`、NBT タグが型と異なれば `bad_argument` を返します。
+現在のイベントの変更可能なフィールドを一つ変更します。後続のハンドラーと、プラグインイベントなら発火元にも反映されます。`observe` ハンドラー内、プラグインイベントの読み取り専用フィールド、またはすでにドロップを生成した `block_break` の `drops` など、変更できなくなったフィールドでは `denied` を返します。組み込みイベントでは、値の型が違う場合やフィールドの範囲外の場合、また、単体でもリスト内でも、アイテムが無効な場合や保存できない場合（`id` がない、未知のアイテムである、データの入れ子が深すぎるなど）に `bad_argument` を返します。`block_break` の `drops` には、耐久値が残っていない道具も入れられません。プラグインイベントでは、スキーマにないフィールドなら `not_found`、NBT タグが型と異なれば `bad_argument` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 77 | 1.0 | region, global, net | なし | `core` | プロトコルバージョンに非依存 |
+| 77 | 1.0 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_event_set_field(uint64_t ctx, const uint8_t* field_ptr, size_t field_len, const uint8_t* value_ptr, size_t value_len);
@@ -100,11 +100,11 @@ int32_t calcite_v1_event_define(uint64_t ctx, const uint8_t* name_ptr, size_t na
 
 ## event_fire
 
-このプラグインが定義したイベントを発火します。戻る前にこのスコープで購読ハンドラーを実行し、順序とキャンセルは組み込みイベントに従います。各ハンドラーはサービス呼び出しと同様に扱われ、発火元の残り時間が上限で、サービス呼び出しと発火を合わせて深さは最大 4、発火元が成功した場合にのみ変更を保持します。時間不足か、プラグインがすでに呼び出しチェーンにあるハンドラーはスキップします。他のプラグインのイベント、または `mob_ai`、`on_unload`、権限プロバイダーの呼び出し中は `denied`、未知のイベントなら `not_found` を返します。購読の有無に関係なく、ペイロードにスキーマと同じ名前のフィールドが最短形式で一度ずつそろっていない場合や、文字列に生のゼロバイトがある場合は `bad_argument` です。`on_load` 内では `wrong_phase` を返します。フィールドの型は検証しません。
+このプラグインが定義したイベントを発火します。戻る前にこのスコープで購読ハンドラーを実行し、順序とキャンセルは組み込みイベントに従います。各ハンドラーはサービス呼び出しと同様に扱われ、発火元の残り時間が上限で、サービス呼び出しと発火を合わせて深さは最大 4、発火元が成功した場合にのみ変更を保持します。時間不足か、プラグインがすでに呼び出しチェーンにあるハンドラーはスキップします。他のプラグインのイベント、または `mob_ai`、`on_unload`、権限プロバイダーの呼び出し中は `denied`、未知のイベントなら `not_found` を返します。購読の有無に関係なく、ペイロードにスキーマと同じ名前のフィールドが最短形式で一度ずつそろっていない場合、文字列に生のゼロバイトがある場合、1 MiB を超える場合、値の NBT 型がフィールドの型と異なる場合は `bad_argument` です。`on_load` 内では `wrong_phase` を返します。スキーマが独自に名付けた型のフィールドは、それ以上検証しません。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 79 | 1.0 | region, global | `messaging` | `plugin_events` | プロトコルバージョンに非依存 |
+| 79 | 1.0 | region, global, server, live | `messaging` | `plugin_events` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_event_fire(uint64_t ctx, uint32_t event, const uint8_t* payload_ptr, size_t payload_len, uint8_t* out_ptr, size_t out_cap);
@@ -135,3 +135,17 @@ int32_t calcite_v1_event_lookup(uint64_t ctx, const uint8_t* plugin_ptr, size_t 
 | `name` | `str` | イベント名。 |
 
 結果: `u32`. イベント ID。
+
+## event_flags
+
+ハンドラーが現在のイベントに対してできることを返します。キャンセルできるか、フィールドを変更できるか、今の時点でキャンセルされているかが分かります。`block_break` のように、常にキャンセルできるとは限らないイベントがあるため、キャンセルを前提とする処理の前に読み取ってください。`observe` ハンドラーでは `cancellable` も `writable` も付きません。イベントハンドラーの外では `wrong_phase` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 275 | 1.17 | region, global, net, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_event_flags(uint64_t ctx, uint32_t* out);
+```
+
+結果: [`enum:EventFlag`](types.md#eventflag). `EventFlag` のビット。

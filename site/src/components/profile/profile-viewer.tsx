@@ -4,10 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChunkHeatmap } from '@/components/profile/chunk-heatmap';
 import { FlamegraphView } from '@/components/profile/flamegraph';
-import { Compare, EntitiesPanel, Findings, Landing, Lifecycle, Overview, PluginsPanel, ProfileHeader, SpikesPanel, SystemPanel, XrayPanel } from '@/components/profile/panels';
+import { Compare, EntitiesPanel, Findings, Landing, Lifecycle, Overview, PluginsPanel, ProfileHeader, SpikesPanel, StepsPanel, SystemPanel, XrayPanel } from '@/components/profile/panels';
 import { Head, phaseFills } from '@/components/profile/parts';
 import { TickTimeline } from '@/components/profile/tick-timeline';
 import { useLocale } from '@/components/locale-provider';
+import { profileError, profileText, unitsOf } from '@/lib/i18n/profile';
+import type { Locale } from '@/lib/i18n/config';
+import { profilePhases } from '@/lib/i18n/profile-charts';
+import { stepText } from '@/lib/i18n/profile-steps';
+import { t as tpl } from '@/lib/i18n/client-en';
 import { Button } from '@/components/ui/button';
 import { Callout, Skeleton } from '@/components/ui/feedback';
 import { useToast } from '@/components/ui/overlay';
@@ -40,18 +45,20 @@ function clearToken(id: string): void {
 	}
 }
 
-function formatCountdown(expiresAt: number, now: number): string {
+function formatCountdown(expiresAt: number, now: number, locale: Locale): string {
 	const left = Math.max(0, expiresAt - now);
 	const mins = Math.floor(left / 60_000);
 	const hrs = Math.floor(mins / 60);
-	if (hrs >= 1) return `${hrs}h ${mins % 60}m`;
-	if (mins >= 1) return `${mins}m`;
-	return `${Math.ceil(left / 1000)}s`;
+	const { hour, minute, second, gap } = unitsOf(locale);
+	if (hrs >= 1) return `${hrs}${hour}${gap}${mins % 60}${minute}`;
+	if (mins >= 1) return `${mins}${minute}`;
+	return `${Math.ceil(left / 1000)}${second}`;
 }
 
 export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 	const router = useRouter();
-	const { dict, href } = useLocale();
+	const { dict, href, locale, intl } = useLocale();
+	const ui = profileText(locale);
 	const toast = useToast();
 
 	const [profile, setProfile] = useState<CalciteProfile | null>(null);
@@ -95,7 +102,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 				const data = (await res.json()) as HostedProfileEnvelope & { error?: string; reason?: string };
 				if (cancelled) return;
 				if (!res.ok) {
-					setError({ message: data.error || `Failed to load profile (HTTP ${res.status}).`, reason: data.reason });
+					setError({ message: profileError(locale, data.error, tpl(ui.loadError, { status: res.status })), reason: data.reason });
 					setLoading(false);
 					return;
 				}
@@ -112,7 +119,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 			})
 			.catch(() => {
 				if (!cancelled) {
-					setError({ message: 'Could not reach the profile API.' });
+					setError({ message: ui.apiError });
 					setLoading(false);
 				}
 			});
@@ -120,7 +127,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 		return () => {
 			cancelled = true;
 		};
-	}, [hostedId]);
+	}, [hostedId, locale, ui]);
 
 	// Ephemeral lifecycle: periodic keepalive while open + delete-on-close beacon on tab close.
 	useEffect(() => {
@@ -175,10 +182,10 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 	const loadFile = useCallback(
 		async (file: File, asCompare = false) => {
 			try {
-				const parsed = await parseUploadedFile(file);
+				const parsed = await parseUploadedFile(file, locale);
 				if (asCompare) {
 					setCompareProfile(parsed);
-					toast(`Comparing against ${file.name} (${parsed.tick_count} ticks)`);
+					toast(tpl(ui.comparing, { file: file.name, ticks: parsed.tick_count.toLocaleString(intl) }));
 					requestAnimationFrame(() => document.getElementById('compare')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 				} else {
 					setProfile(parsed);
@@ -189,13 +196,13 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 					setEditToken(null);
 					setError(null);
 					setIsSample(false);
-					toast(`Loaded ${file.name}`);
+					toast(tpl(ui.loaded, { file: file.name }));
 				}
 			} catch (err) {
-				toast(err instanceof Error ? err.message : 'Could not read profile file.');
+				toast(err instanceof Error ? err.message : ui.readError);
 			}
 		},
-		[toast],
+		[toast, locale, intl, ui],
 	);
 
 	const handleShare24h = async () => {
@@ -210,7 +217,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 				});
 				const data = (await res.json()) as { mode?: 'shared'; expires_at?: number; edit_token?: string; error?: string };
 				if (!res.ok) {
-					toast(data.error || 'Could not promote profile.');
+					toast(profileError(locale, data.error, ui.promoteError));
 					return;
 				}
 				setMode('shared');
@@ -221,7 +228,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 				}
 				const url = `${window.location.origin}${href(`/profile/${profileId}`)}`;
 				await navigator.clipboard.writeText(url).catch(() => {});
-				toast('Shareable link copied (valid for 24h)');
+				toast(ui.copied);
 				return;
 			}
 
@@ -233,7 +240,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 			});
 			const data = (await res.json()) as { id?: string; url?: string; expires_at?: number; edit_token?: string; error?: string };
 			if (!res.ok || !data.id) {
-				toast(data.error || 'Upload failed.');
+				toast(profileError(locale, data.error, ui.uploadError));
 				return;
 			}
 			if (data.edit_token) {
@@ -245,7 +252,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 			if (data.expires_at) setExpiresAt(data.expires_at);
 			const shareUrl = `${window.location.origin}${href(`/profile/${data.id}`)}`;
 			await navigator.clipboard.writeText(shareUrl).catch(() => {});
-			toast('Shareable link copied (valid for 24h)');
+			toast(ui.copied);
 			router.replace(href(`/profile/${data.id}`));
 		} finally {
 			setBusy(null);
@@ -255,7 +262,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 	const handleCopyLink = () => {
 		if (!profileId) return;
 		const url = `${window.location.origin}${href(`/profile/${profileId}`)}`;
-		void navigator.clipboard.writeText(url).then(() => toast('Link copied'));
+		void navigator.clipboard.writeText(url).then(() => toast(ui.linkCopied));
 	};
 
 	const handleDownload = () => {
@@ -278,7 +285,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 				headers: { 'X-Calcite-Token': editToken },
 			});
 			if (!res.ok) {
-				toast('Could not delete profile.');
+				toast(ui.deleteError);
 				return;
 			}
 			clearToken(profileId);
@@ -286,13 +293,13 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 			setMode('local');
 			setExpiresAt(null);
 			setEditToken(null);
-			toast('Deleted from server (local copy stays open in this tab)');
+			toast(ui.deleted);
 		} finally {
 			setBusy(null);
 		}
 	};
 
-	const findings = useMemo(() => (profile ? analyzeProfile(profile) : []), [profile]);
+	const findings = useMemo(() => (profile ? analyzeProfile(profile, locale, profilePhases(locale)) : []), [profile, locale]);
 	const diff = useMemo(() => (profile && compareProfile ? diffProfiles(profile, compareProfile) : null), [profile, compareProfile]);
 
 	const fills = useMemo(() => (profile ? phaseFills(profile) : null), [profile]);
@@ -308,7 +315,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 		return (
 			<div className="wrap py-16 md:py-24">
 				<div className="grid max-w-xl gap-5">
-					<span className="label">Loading profile</span>
+					<span className="label">{dict.profileLanding.loading}</span>
 					<Skeleton lines={[100, 80, 60, 90]} />
 				</div>
 			</div>
@@ -319,15 +326,15 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 		return (
 			<div className="wrap py-16 md:py-24">
 				<div className="grid max-w-2xl gap-6">
-					<Callout title={error.reason === 'closed' ? 'Private profile deleted' : 'Profile unavailable'} strong>
+					<Callout title={error.reason === 'closed' ? dict.profileLanding.closed : dict.profileLanding.unavailable} strong>
 						<p className="mt-1">{error.message}</p>
 					</Callout>
 					<div className="flex flex-wrap gap-3">
 						<Button variant="primary" onClick={() => router.push(href('/profile'))}>
-							Open a local profile
+							{dict.profileLanding.local}
 						</Button>
 						<Button variant="secondary" onClick={loadSample}>
-							Load sample profile
+							{dict.profileLanding.sample}
 						</Button>
 					</div>
 				</div>
@@ -345,13 +352,14 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 	};
 
 	const tabs = [
-		{ title: 'Flamegraph & tree', content: <FlamegraphView tree={profile.tree} ticks={ticksDiv} /> },
-		{ title: `Entities (${profile.entities.length + profile.block_entities.length})`, content: <EntitiesPanel profile={profile} ticks={ticksDiv} /> },
-		{ title: `Chunk map (${profile.chunks.length})`, content: <ChunkHeatmap chunks={profile.chunks} ticks={ticksDiv} /> },
-		{ title: `Spikes (${profile.spikes.length})`, content: <SpikesPanel profile={profile} fills={fills} onShow={showTick} /> },
+		{ title: ui.flame, content: <FlamegraphView tree={profile.tree} ticks={ticksDiv} /> },
+		{ title: `${ui.entities} (${profile.entities.length + profile.block_entities.length})`, content: <EntitiesPanel profile={profile} ticks={ticksDiv} /> },
+		{ title: `${ui.map} (${profile.chunks.length})`, content: <ChunkHeatmap chunks={profile.chunks} ticks={ticksDiv} /> },
+		{ title: `${ui.spikeTab} (${profile.spikes.length})`, content: <SpikesPanel profile={profile} fills={fills} onShow={showTick} /> },
+		...(profile.steps?.length ? [{ title: `${stepText(locale).title} (${profile.steps.length})`, content: <StepsPanel profile={profile} ticks={ticksDiv} /> }] : []),
 		...(profile.plugins?.length ? [{ title: dict.nav.plugins, content: <PluginsPanel profile={profile} /> }] : []),
 		...(profile.hide_ores ? [{ title: dict.profileXray.tab, content: <XrayPanel profile={profile} /> }] : []),
-		{ title: 'Workers & system', content: <SystemPanel profile={profile} /> },
+		{ title: ui.system, content: <SystemPanel profile={profile} /> },
 	].map((t) => ({ ...t, content: <div className="pt-5">{t.content}</div> }));
 
 	return (
@@ -361,10 +369,10 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 				actions={
 					<>
 						<Button size="sm" variant="secondary" onClick={() => compareInputRef.current?.click()}>
-							Compare file
+							{ui.compareFile}
 						</Button>
 						<Button size="sm" variant="secondary" onClick={handleDownload}>
-							Download JSON
+							{ui.download}
 						</Button>
 						<Button
 							size="sm"
@@ -378,7 +386,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 								if (hostedId) router.push(href('/profile'));
 							}}
 						>
-							Open another
+							{ui.another}
 						</Button>
 						<input
 							ref={compareInputRef}
@@ -399,7 +407,7 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 				mode={mode}
 				isSample={isSample}
 				path={profileId ? href(`/profile/${profileId}`) : null}
-				expiresIn={expiresAt ? formatCountdown(expiresAt, nowMs) : null}
+				expiresIn={expiresAt ? formatCountdown(expiresAt, nowMs, locale) : null}
 				busy={busy}
 				canDelete={Boolean(profileId && editToken)}
 				onShare={handleShare24h}
@@ -414,12 +422,12 @@ export function ProfileViewer({ hostedId }: { hostedId?: string }) {
 			{diff && compareProfile && <Compare base={profile} head={compareProfile} diff={diff} onClose={() => setCompareProfile(null)} />}
 
 			<section aria-labelledby="timeline" className="mt-14">
-				<Head id="timeline" title="Tick timeline" note="ms per tick · drag across it to zoom" />
+				<Head id="timeline" title={ui.timeline} note={ui.zoom} />
 				<TickTimeline ticks={profile.ticks} tickRate={profile.server.tick_rate} fills={fills} focusTick={focusTick} onClearFocus={() => setFocusTick(null)} />
 			</section>
 
-			<section aria-label="Profile views" className="mt-16">
-				<Tabs label="Profile views" tabs={tabs} />
+			<section aria-label={ui.views} className="mt-16">
+				<Tabs label={ui.views} tabs={tabs} />
 			</section>
 		</div>
 	);

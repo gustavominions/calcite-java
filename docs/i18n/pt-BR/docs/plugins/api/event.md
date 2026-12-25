@@ -11,7 +11,7 @@ Assinatura de eventos, alteração e cancelamento do evento atual e eventos defi
 
 ## event_subscribe
 
-Inscreve o plugin em um evento. O host só distribui eventos que algum plugin assina, então eventos sem assinantes não têm custo.
+Inscreve o plugin em um evento. O host só distribui eventos que algum plugin assina, então eventos sem assinantes não têm custo. Alguns eventos exigem uma capacidade além de `events` e, sem ela, retornam `missing_capability`: `action_audit` para `block_break_check`, `block_break_committed`, `item_pickup_committed` e `world_restore_result`, `protect_mining` para `player_break_check` abaixo de `observe`, `mine_as_player` para `player_mined` e `player_break_result`, e `virtual` para `virtual_menu`.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
@@ -30,11 +30,11 @@ Resultado: [`handle:subscription`](README.md#handles). A assinatura.
 
 ## event_cancel
 
-Cancela o evento atual ou desfaz o cancelamento. Ele permanece cancelado até que um manipulador posterior desfaça o cancelamento. Retorna `denied` em um manipulador `observe` ou se o evento não puder ser cancelado, como um `block_break` não cancelável. Os efeitos do manipulador são confirmados no retorno, mesmo se o evento acabar cancelado.
+Cancela o evento atual ou desfaz o cancelamento. Ele permanece cancelado até que um manipulador posterior desfaça o cancelamento. Retorna `denied` em um manipulador `observe` ou se o evento não puder ser cancelado, como um `block_break` não cancelável. Os efeitos do manipulador são confirmados no retorno, mesmo se o evento acabar cancelado. O veto em `player_break_check` ou `block_break_check` é definitivo, e tentar desfazê-lo retorna `denied`.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 75 | 1.0 | region, global, net | nenhuma | `core` | independente da versão do protocolo |
+| 75 | 1.0 | region, global, net, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_event_cancel(uint64_t ctx, uint32_t cancelled);
@@ -52,7 +52,7 @@ Se o evento atual está cancelado até o momento.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 76 | 1.0 | region, global, net | nenhuma | `core` | independente da versão do protocolo |
+| 76 | 1.0 | region, global, net, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_event_cancelled(uint64_t ctx);
@@ -62,11 +62,11 @@ Retorna 1 se a condição for verdadeira e 0 caso contrário.
 
 ## event_set_field
 
-Altera um campo mutável do evento atual. Os manipuladores posteriores veem a alteração e, em um evento de plugin, quem o disparou também. Retorna `denied` em um manipulador `observe`, para um campo somente leitura de um evento de plugin ou para um campo que não pode mais mudar, como `drops` de `block_break` depois que algum item já apareceu. Para eventos de plugin, retorna `not_found` se o esquema não tiver o campo e `bad_argument` se a tag NBT não corresponder à do campo.
+Altera um campo mutável do evento atual. Os manipuladores posteriores veem a alteração e, em um evento de plugin, quem o disparou também. Retorna `denied` em um manipulador `observe`, para um campo somente leitura de um evento de plugin ou para um campo que não pode mais mudar, como `drops` de `block_break` depois que algum item já apareceu. Para eventos nativos, retorna `bad_argument` se o valor for de outro tipo ou estiver fora do intervalo do campo, e também se um item, sozinho ou em uma lista, não for válido ou não puder ser salvo, como um sem `id`, um desconhecido ou um com dados aninhados fundo demais. Os `drops` de `block_break` também não podem ter uma ferramenta sem durabilidade restante. Para eventos de plugin, retorna `not_found` se o esquema não tiver o campo e `bad_argument` se a tag NBT não corresponder à do campo.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 77 | 1.0 | region, global, net | nenhuma | `core` | independente da versão do protocolo |
+| 77 | 1.0 | region, global, net, server, live | nenhuma | `core` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_event_set_field(uint64_t ctx, const uint8_t* field_ptr, size_t field_len, const uint8_t* value_ptr, size_t value_len);
@@ -100,11 +100,11 @@ Resultado: `u32`. O ID do evento, igual ou superior a `plugin_event_base`.
 
 ## event_fire
 
-Dispara um evento definido pelo plugin. Antes do retorno, executa os assinantes neste escopo, com a ordem e o cancelamento dos eventos nativos. Cada manipulador roda como uma chamada de serviço: limitado ao tempo restante de quem disparou o evento, com profundidade máxima de 4 contando chamadas de serviço e disparos, e com efeitos preservados apenas se a chamada de origem tiver sucesso. Ignora o manipulador se faltar tempo ou se seu plugin já estiver na cadeia. Retorna `denied` para eventos de outro plugin ou em `mob_ai`, `on_unload` ou em chamada de provedor de permissões, e `not_found` para eventos desconhecidos. Retorna `bad_argument`, com ou sem assinantes, se a carga não contiver exatamente os campos do esquema por nome, apenas uma vez cada e em sua forma mais curta, ou se uma string contiver um byte zero bruto. Em `on_load`, retorna `wrong_phase`. Não verifica os tipos dos campos.
+Dispara um evento definido pelo plugin. Antes do retorno, executa os assinantes neste escopo, com a ordem e o cancelamento dos eventos nativos. Cada manipulador roda como uma chamada de serviço: limitado ao tempo restante de quem disparou o evento, com profundidade máxima de 4 contando chamadas de serviço e disparos, e com efeitos preservados apenas se a chamada de origem tiver sucesso. Ignora o manipulador se faltar tempo ou se seu plugin já estiver na cadeia. Retorna `denied` para eventos de outro plugin ou em `mob_ai`, `on_unload` ou em chamada de provedor de permissões, e `not_found` para eventos desconhecidos. Retorna `bad_argument`, com ou sem assinantes, se a carga não contiver exatamente os campos do esquema por nome, apenas uma vez cada e em sua forma mais curta, se uma string contiver um byte zero bruto, se passar de 1 MiB ou se o tipo NBT de um valor não for o do seu campo. Em `on_load`, retorna `wrong_phase`. Um campo de um tipo que o próprio esquema nomeia não é verificado além disso.
 
 | ID | Desde | Escopos | Capacidade | Recurso | API |
 | --- | --- | --- | --- | --- | --- |
-| 79 | 1.0 | region, global | `messaging` | `plugin_events` | independente da versão do protocolo |
+| 79 | 1.0 | region, global, server, live | `messaging` | `plugin_events` | independente da versão do protocolo |
 
 ```c
 int32_t calcite_v1_event_fire(uint64_t ctx, uint32_t event, const uint8_t* payload_ptr, size_t payload_len, uint8_t* out_ptr, size_t out_cap);
@@ -135,3 +135,17 @@ int32_t calcite_v1_event_lookup(uint64_t ctx, const uint8_t* plugin_ptr, size_t 
 | `name` | `str` | O nome do evento. |
 
 Resultado: `u32`. O ID do evento.
+
+## event_flags
+
+O que o manipulador pode fazer com o evento atual: se pode cancelá-lo ou alterar um dos campos, e se ele está cancelado até o momento. Leia antes de um efeito que dependa do cancelamento, já que alguns eventos nem sempre podem ser cancelados, como `block_break`. Um manipulador `observe` não recebe `cancellable` nem `writable`. Retorna `wrong_phase` fora de um manipulador de eventos.
+
+| ID | Desde | Escopos | Capacidade | Recurso | API |
+| --- | --- | --- | --- | --- | --- |
+| 275 | 1.17 | region, global, net, server, live | nenhuma | `core` | independente da versão do protocolo |
+
+```c
+int32_t calcite_v1_event_flags(uint64_t ctx, uint32_t* out);
+```
+
+Resultado: [`enum:EventFlag`](types.md#eventflag). Os bits de `EventFlag`.

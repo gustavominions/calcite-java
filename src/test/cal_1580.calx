@@ -1,9 +1,11 @@
 module test.cal_1580
 
+import auth.profile.{GameProfile}
 import java.uuid.{Uuid}
 import nbt.tag.{Accounter, Tag}
 import nbt.snbt.{parse as snbt}
-import protocol.play.{ServerboundClientTickEnd, ServerboundMovePlayerPos, ServerboundPlayerCommand, ServerboundPlayerLoaded, ServerboundSetCarriedItem, ServerboundUseItem}
+import protocol.ids.{DATA_VERSION}
+import protocol.play.{ServerboundAttack, ServerboundClientTickEnd, ServerboundMovePlayerPos, ServerboundPlayerAction, ServerboundPlayerCommand, ServerboundPlayerLoaded, ServerboundSetCarriedItem, ServerboundUseItem}
 import protocol.state.{State}
 import random.legacy.{LegacyRandom}
 import random.taped.{RecordedRandom, TapedRandom}
@@ -22,18 +24,19 @@ import std.net.{Net}
 import std.pool.{set_workers, workers}
 import std.path.{file_name, parent_dir}
 import std.time.{Instant}
-import storage.level.{DataPacks, LevelData}
+import storage.level.{DataPacks, LevelData, Spawn}
 import storage.players.{PlayerFiles}
 import storage.regions.{RegionStorage}
 import storage.world.{WorldFolder, read_compressed}
 import test.cal_1448.{BrightPen, NoWear}
-import test.support.hostile.{Rig, Vanilla, WORLDS, answer, load_vanilla_data, one_player, open_server, packet, stopped, with_enchantment_effect, with_registries}
+import test.support.hostile.{Rig, Vanilla, WORLDS, answer, load_nether, load_vanilla_data, one_player, open_server, packet, stopped, with_enchantment_effect, with_registries}
 import world.advancements.{Advancements}
 import world.boat.{Boat}
 import world.body.{BodyFacts, EntitySound, HOSTILE_SOURCE}
 import world.brain.{Told}
 import world.chunk.{BlockStates}
 import world.collision.{Aabb, CollisionBlocks}
+import world.digging.{RELEASE_USE_ITEM}
 import world.display.{MARKER, Prop}
 import world.entities.{AreaPlayer, Entities, EntityMail, EntityTicking, Picking, Reached, Stabber}
 import world.entity_facts.{MONSTER, WATER_CREATURE}
@@ -719,6 +722,7 @@ pub fn split_players(v: Vanilla, rsa: RsaKey, folder: String, last_id: i32? = no
     // join would consume IDs and entity seeds before the two rigs diverge.
     let (made, west) = one_player(v, rsa, folder, "West", true)
     var rig = made
+    rig.server.split_entities_for_test()
     if delay_east > 0 {
         rig.tick_n(delay_east)
     }
@@ -747,6 +751,7 @@ pub fn split_players(v: Vanilla, rsa: RsaKey, folder: String, last_id: i32? = no
 fn crossing_sources(v: Vanilla, rsa: RsaKey, threads: usize, depart: bool) {
     let (made, players) = split_players(v, rsa, "cal1580-sources-{threads}-{depart}")
     var rig = made
+    if depart { load_nether(mut rig) }
     rig.console("team add friends")
     if depart {
         // The fourth activation tick precedes both bites. Each fang has a
@@ -1121,32 +1126,80 @@ fn remote_attack_sound(v: Vanilla, rsa: RsaKey, threads: usize, player_silent: b
     stopped(mut rig)
 }
 
-fn remote_smash_origin(v: Vanilla, rsa: RsaKey, threads: usize) {
+fn player_item_sounds(v: Vanilla, rsa: RsaKey, silent: bool) {
+    let folder = "cal1580-items-{silent}"
+    let (made, listener) = one_player(v, rsa, folder.copy(), "Listener", true)
+    var rig = made
+    var lines = List<Entry>()
+    let world = WorldFolder.open(String(WORLDS), folder, mut lines)!
+    let files = PlayerFiles.open(world)
+    let flag = if silent { 1 } else { 0 }
+    let data = snbt("\{DataVersion:{DATA_VERSION},Silent:{flag}b,Dimension:\"minecraft:overworld\",Pos:[0.5d,-60.0d,3.5d]\}")!
+    check(files.save_checked(GameProfile.offline("Smasher").id, "Smasher", data, mut lines), "player save")
+    rig.server.set_spawn(Spawn { dimension: Identifier { namespace: "minecraft", path: "overworld" }, pos: BlockPos { x: 0, y: -60, z: 0 }, yaw: 0.0f32, pitch: 0.0f32 }, 0, some(files))
+    let a = rig.join("Smasher")
+    rig.console("gamemode survival Smasher")
+    rig.console("item replace entity Smasher weapon.mainhand with minecraft:spyglass")
+    rig.tick()
+    rig.clients[listener].listening = true
+    rig.send(a, packet(ServerboundUseItem { hand: 0, sequence: 1, y_rot: 0.0f32, x_rot: 0.0f32 }, State.Play))
+    rig.tick()
+    rig.send(a, packet(ServerboundPlayerAction { action: RELEASE_USE_ITEM, pos: BlockPos { x: 0, y: 0, z: 0 }, direction: 0u8, sequence: 0 }, State.Play))
+    rig.tick()
+    rig.console("item replace entity Smasher weapon.mainhand with minecraft:mace")
+    rig.console("tp Smasher 0.5 -55 3.5 0 90")
+    rig.accept_pending(a)
+    rig.console(#"summon cow 0.5 -60 3.5 {NoAI:1b,OnGround:1b,Tags:["target"]}"#)
+    rig.tick_n(25)
+    let cow = tagged(rig, "target").id
+    rig.send(a, packet(ServerboundMovePlayerPos { x: 0.5, y: -57.5, z: 3.5, flags: 0u8 }, State.Play))
+    rig.send(a, packet(ServerboundClientTickEnd {}, State.Play))
+    rig.tick()
+    rig.send(a, packet(ServerboundAttack { entity_id: cow }, State.Play))
+    rig.tick_n(2)
+    check(rig.clients[listener].heard.contains("level_event"), "missing mace impact")
+    let sounds = v.registries.value.find_builtin("sound_event")!
+    for name in ["item.spyglass.use", "item.spyglass.stop_using", "item.mace.smash_ground"] {
+        let id = v.registries.value.builtin[sounds].id_named(String(name))!
+        check(rig.clients[listener].sound_ids.contains(id) != silent, "{name} silent={silent}")
+    }
+    stopped(mut rig)
+    world.close(mut lines)
+}
+
+fn remote_smash_origin(v: Vanilla, rsa: RsaKey, threads: usize, silent: bool, player: bool) {
     set_workers(threads)
-    let (made, players) = split_players(v, rsa, "cal1580-smash-origin-{threads}")
+    let (made, players) = split_players(v, rsa, "cal1580-smash-origin-{threads}-{silent}-{player}")
     var rig = made
     rig.console(#"summon zombie 1024.5 -58 1.5 {Tags:["striker"],NoAI:1b,NoGravity:1b,equipment:{mainhand:{id:"minecraft:mace",count:1}}}"#)
+    if not player {
+        rig.console(#"summon cow 0.5 -60 2.5 {Tags:["victim"],NoAI:1b}"#)
+    }
     rig.tick()
+    let target = if player { players[0] } else { tagged(rig, "victim").id }
     let id = tagged(rig, "striker").id
     rig.console("tp @e[tag=striker] 0.5 -58 1.5")
-    rig.console("data merge entity @e[tag=striker,limit=1] \{fall_distance:3.0d\}")
+    let flag = if silent { 1 } else { 0 }
+    rig.console("data merge entity @e[tag=striker,limit=1] \{fall_distance:3.0d,Silent:{flag}b\}")
     rig.clients[0].listening = true
-    rig.server.stage_mob_callback(0, id, Shown.Attack((players[0], 0.5, -58.0, 1.5)))
+    rig.server.stage_mob_callback(0, id, Shown.Attack((target, 0.5, -58.0, 1.5)))
     before_delivery(mut rig)
-    check(rig.server.living_turn(0, players[0])!.1 == 20.0f32, "early player smash")
+    check(rig.server.living_turn(0, target)!.1 == (if player { 20.0f32 } else { 10.0f32 }), "early smash")
     rig.console("tp @e[tag=striker] 0.5 -50 1.5")
+    // Delivery must use the silence flag at the time of the hit.
+    rig.console("data merge entity @e[tag=striker,limit=1] \{Silent:{1 - flag}b\}")
     rig.server.barrier()
     let impact = answer(mut rig, "data get entity @e[tag=striker,limit=1] current_explosion_impact_pos")
     rig.tick()
     let sounds = v.registries.value.find_builtin("sound_event")!
-    let smash = v.registries.value.builtin[sounds].id_named("item.mace.smash_ground")! + 1
+    let smash = v.registries.value.builtin[sounds].id_named(if player { "item.mace.smash_ground" } else { "item.mace.smash_air" })! + 1
     var at = List<(i32, i32, i32)>()
     for s in rig.clients[0].sounds {
         if s.sound.id == smash {
             at.push((s.x, s.y, s.z))
         }
     }
-    check(impact.ends_with(": [0.5d, -58.0d, 1.5d]") and at == [(4, -464, 12)], "{threads} smash: {impact}, sounds {at}")
+    check(impact.ends_with(": [0.5d, -58.0d, 1.5d]") and (if silent { at.is_empty() } else { at == [(4, -464, 12)] }), "{threads} smash player={player} silent={silent}: {impact}, sounds {at}")
     stopped(mut rig)
 }
 
@@ -1910,6 +1963,7 @@ fn throwable_impacts(v: Vanilla, rsa: RsaKey) {
     ]
     let (made, _) = split_players(with_criteria(v, checks), rsa, "cal1580-throw")
     var rig = made
+    load_nether(mut rig)
     rig.console("team add shots")
     // West tracks every source. Compare local and remote snowballs,
     // then valid and departed remote targets for eggs and rockets.
@@ -1973,6 +2027,7 @@ fn combat_predicates(v: Vanilla, rsa: RsaKey) {
     let altered = with_criteria(v, checks)
     let (made, _) = split_players(altered, rsa, "cal1580-combat")
     var rig = made
+    load_nether(mut rig)
     rig.console("team add before")
     rig.console("team join before East")
     rig.console(String(#"summon pig 5 -60 4 {Tags:["survivor"],NoAI:1b,Passengers:[{id:"minecraft:chicken",Tags:["rider"],NoAI:1b}]}"#))
@@ -2359,6 +2414,7 @@ fn dimension_pearls(v: Vanilla, rsa: RsaKey) {
 fn player_pearls(v: Vanilla, rsa: RsaKey) {
     let (made, a) = one_player(v, rsa, "cal1580-pearl", "First")
     var rig = made
+    rig.server.split_entities_for_test()
     rig.console("gamerule spawn_mobs false")
     // Enter before the second player, so the pearl lands before their turn.
     rig.console("summon ender_pearl 8.5 -59 8.5 \{Tags:[\"waiting\"],NoGravity:1b,Owner:{player_owner("Later")}\}")
@@ -2394,6 +2450,7 @@ fn remote_hits(v: Vanilla, rsa: RsaKey, hit: bool) -> List<i64> {
     // Spawned mobs during login would shift East's ID and every later seed.
     let (made, west) = one_player(v, rsa, "cal1580-remote", "West", true)
     var rig = made
+    rig.server.split_entities_for_test()
     if hit {
         // Exercise a slower second login than in the control.
         rig.tick_n(17)
@@ -2545,6 +2602,7 @@ fn remote_hits(v: Vanilla, rsa: RsaKey, hit: bool) -> List<i64> {
 fn projectiles(v: Vanilla, rsa: RsaKey) {
     let (made, a) = one_player(v, rsa, "cal1580-shots", "Left")
     var rig = made
+    rig.server.split_entities_for_test()
     let b = rig.join("Right")
     rig.server.seed_entities(316)
     rig.server.reseed_levels(0, 197)
@@ -2692,6 +2750,8 @@ fn live(v: Vanilla, rsa: RsaKey, threads: usize, enabled: bool = true, scheduled
     check(rig.server.live_actor_report() == none and rig.server.live_actor_count() == 1, "WHOLE is not the default")
     if enabled {
         rig.server.enable_live_actors()
+    } else {
+        rig.server.split_entities_for_test()
     }
     if scheduled {
         rig.server.watch_tick_drain_for_test()
@@ -2799,6 +2859,8 @@ fn live(v: Vanilla, rsa: RsaKey, threads: usize, enabled: bool = true, scheduled
     var reopened = Rig { net: net, server: server, port: port, clients: [], now: 0, loud: false }
     if enabled {
         reopened.server.enable_live_actors()
+    } else {
+        reopened.server.split_entities_for_test()
     }
     if scheduled {
         reopened.server.watch_tick_drain_for_test()
@@ -2912,9 +2974,10 @@ fn live_entity_diagnostics(rig: mut Rig, results: mut List<String>) {
     }
 }
 
-fn busy_entities(v: Vanilla, rsa: RsaKey, threads: usize, enabled: bool, run: usize) {
+// With `freeze_all`, every lent mob keeps its cut copy, as `CALCITE_FREEZE_ALL` has it (CAL-2305).
+fn busy_entities(v: Vanilla, rsa: RsaKey, threads: usize, enabled: bool, freeze_all: bool, run: usize) {
     set_workers(threads)
-    let folder = "cal1580-busy-{threads}-{enabled}-{run}"
+    let folder = "cal1580-busy-{threads}-{enabled}-{freeze_all}-{run}"
     let (made, west) = one_player(v, rsa, folder.copy(), "West", true)
     var rig = made
     if enabled {
@@ -2927,6 +2990,7 @@ fn busy_entities(v: Vanilla, rsa: RsaKey, threads: usize, enabled: bool, run: us
     }
     rig.accept_pending(west)
     rig.tick_n(20)
+    rig.server.set_mob_skips(freeze_all, false, false)
     rig.server.seed_entities(911)
     rig.server.reseed_levels(0, 84756)
     for p in 0..8 {
@@ -2942,6 +3006,7 @@ fn busy_entities(v: Vanilla, rsa: RsaKey, threads: usize, enabled: bool, run: us
     let mobs = rig.server.entity_turns(0).filter(|row| row.0.tags.contains("busy")).len()
     check(logical == 8 and mobs == 512 and actors == (if enabled { 8 } else { 1 }), "busy fixture has {logical} owners, {actors} actors and {mobs} mobs")
     let before = rig.server.live_actor_turns()
+    let skips_before = rig.server.mob_skips(0).0
     rig.server.start_cli_profile("{WORLDS}/{folder}/busy.json")
     for _ in 0..120 {
         rig.now += 50000000
@@ -2965,8 +3030,10 @@ fn busy_entities(v: Vanilla, rsa: RsaKey, threads: usize, enabled: bool, run: us
         phase.push_str(" {name}={f64.nearest(ns) / f64.nearest(n) / 1000000.0}")
     }
     let turns = rig.server.live_actor_turns() - before
+    let skips = rig.server.mob_skips(0).0 - skips_before
+    check(freeze_all or not enabled or skips > 0u64, "busy fixture kept every cut copy")
     check((turns > 0) == enabled, "busy fixture did not exercise expected actor dispatch")
-    println("busy entities: pool={threads} enabled={enabled} run={run} mobs={mobs} owners={logical} actors={actors} turns={turns} p50-mspt={mspt} p95-mspt={p95} mean-mspt={mean}{phase}")
+    println("busy entities: pool={threads} enabled={enabled} freeze_all={freeze_all} run={run} mobs={mobs} owners={logical} actors={actors} turns={turns} skips={skips} p50-mspt={mspt} p95-mspt={p95} mean-mspt={mean}{phase}")
     stopped(mut rig)
 }
 
@@ -2976,6 +3043,7 @@ fn diagnostics(v: Vanilla, rsa: RsaKey, threads: usize, trace: bool, tape: bool)
     // ticks can change the ticket trace even with identical world clocks.
     let (made, _) = one_player(v, rsa, "cal1580-diag", "West", true, some(100))
     var rig = made
+    rig.server.split_entities_for_test()
     if threads == 4 {
         rig.tick_n(7)
     }
@@ -3051,7 +3119,11 @@ pub fn species_cases(v: Vanilla, wearing: Vanilla, rsa: RsaKey, threads: usize) 
 }
 
 pub fn melee_cases(v: Vanilla, wearing: Vanilla, rsa: RsaKey, threads: usize) {
-    remote_smash_origin(v, rsa, threads)
+    for silent in [false, true] {
+        player_item_sounds(v, rsa, silent)
+        remote_smash_origin(v, rsa, threads, silent, true)
+        remote_smash_origin(v, rsa, threads, silent, false)
+    }
     for mode in ["mob", "player", "stale"] {
         split_smash(v, rsa, threads, mode)
     }
@@ -3091,14 +3163,20 @@ pub fn shooter_cases(v: Vanilla, rsa: RsaKey) {
 
 pub fn main() {
     let original = unsafe { workers() }
-    if variable("CAL1580_ENTITY_BENCH") != none {
+    if let bench = variable("CAL1580_ENTITY_BENCH") {
+        // `skip` times split ticks keeping every cut copy (legs 1 and 4) against skipping them
+        // (legs 2 and 3) instead of WHOLE against split (CAL-2305). CAL1580_ENTITY_BLOCKS sets
+        // the blocks, 10 by default.
+        let skip = bench == "skip"
+        let blocks = if let b = variable("CAL1580_ENTITY_BLOCKS") { usize.parse(b)! } else { 10usize }
         let v = load_vanilla_data()
         let rsa = RsaKey.generate(1024)
-        for block in 0usize..10 {
+        for block in 0usize..blocks {
             for j in 0usize..3 {
                 let threads = [1usize, 4usize, 8usize][(block + j) % 3]
                 for leg in 0usize..4 {
-                    busy_entities(v, rsa, threads, leg == 1 or leg == 2, block * 4 + leg + 1)
+                    let b_leg = leg == 1 or leg == 2
+                    busy_entities(v, rsa, threads, skip or b_leg, skip and not b_leg, block * 4 + leg + 1)
                 }
             }
         }
@@ -3127,6 +3205,8 @@ pub fn main() {
     let v = load_vanilla_data()
     brain_mail(v)
     let rsa = RsaKey.generate(1024)
+    whole_order(v, rsa)
+    parked_villager(v, rsa)
     crossing_mobs(v, rsa)
     dimension_pearls(v, rsa)
     pending_impacts(v, rsa, true)
@@ -3154,6 +3234,87 @@ pub fn main() {
     live_equivalence(v, rsa, original, false)
     live_equivalence(v, rsa, original, true)
     println("ok")
+}
+
+// The order a tick runs three pigs by each of two distant players in, west's summoned first.
+fn distant_order(v: Vanilla, rsa: RsaKey, split: bool) -> String {
+    let (made, _) = one_player(v, rsa, "cal1580-order-{split}", "West", true)
+    var rig = made
+    if split {
+        rig.server.split_entities_for_test()
+    }
+    let east = rig.join("East")
+    rig.console("tp East 1024.5 -60 0.5")
+    rig.accept_pending(east)
+    let names = ["w1", "w2", "w3", "e1", "e2", "e3"]
+    for (i, name) in names.enumerate() {
+        let x = if i < 3 { 4 * i } else { 1012 + 4 * i }
+        rig.console("summon pig {x}.5 -60 6.5 \{NoAI:1b,Tags:[\"{name}\"]\}")
+    }
+    rig.tick_n(3)
+    let (logical, actors) = rig.server.lockstep_region_counts()
+    check(logical == 2 and actors == 1, "distant players gave {logical} regions and {actors} actors")
+    check((rig.server.entity_region(0, tagged(rig, "w1").id) != rig.server.entity_region(0, tagged(rig, "e1").id)) == split, "split={split}: wrong owners for the pigs")
+    rig.server.trace_entities()
+    rig.tick()
+    var order = List<String>()
+    for line in rig.server.take_trace().lines() {
+        if line.starts_with("K ") {
+            continue
+        }
+        let id = i32.parse(line.split(" ")[1])!
+        for name in names {
+            if tagged(rig, name).id == id {
+                order.push(String(name))
+            }
+        }
+    }
+    stopped(mut rig)
+    return order.join(" ")
+}
+
+// WHOLE runs a level's mobs in the order they came into it, as vanilla's tick list does, however
+// far apart its players are. Only split owners take turns, a mob each.
+fn whole_order(v: Vanilla, rsa: RsaKey) {
+    let whole = distant_order(v, rsa, false)
+    check(whole == "w1 w2 w3 e1 e2 e3", "WHOLE ran distant mobs out of vanilla's order: {whole}")
+    let split = distant_order(v, rsa, true)
+    check(split == "w1 e1 w2 e2 w3 e3", "split owners didn't take turns: {split}")
+}
+
+// With another player far away, a zombie of WHOLE's still finds a villager whose chunk is loaded and
+// doesn't tick. In split turns such a villager is no owner's, and no owner's mobs find them
+// (CAL-2857).
+fn parked_villager(v: Vanilla, rsa: RsaKey) {
+    let (made, _) = one_player(v, rsa, "cal1580-parked", "West", true)
+    var rig = made
+    let east = rig.join("East")
+    rig.console("tp East 1024.5 -60 0.5")
+    rig.accept_pending(east)
+    rig.console("gamemode creative @a")
+    rig.console("time set 18000")
+    rig.console("tp West 0.5 -60 0.5")
+    // Summoned out of the zombie's reach, then moved right behind the last chunk that ticks, which
+    // ends at 48.
+    rig.console("summon villager 72.5 -60 8.5 \{Tags:[\"parked\"]\}")
+    rig.tick_n(3)
+    rig.console("tp @e[tag=parked] 48.8 -60 8.5")
+    rig.tick_n(5)
+    let (logical, _) = rig.server.lockstep_region_counts()
+    check(logical == 2, "distant players gave {logical} regions")
+    rig.console("summon zombie 44.5 -60 8.5 \{IsBaby:0b,attributes:[\{id:\"minecraft:follow_range\",base:12.0d\}]\}")
+    var health = String()
+    for _ in 0..30 {
+        rig.tick_n(10)
+        health = answer(mut rig, "data get entity @e[tag=parked,limit=1] Health")
+        if not health.contains("20.0f") {
+            break
+        }
+    }
+    check(health.contains("entity data: ") and not health.contains("20.0f"), "the zombie didn't find the parked villager: {health}")
+    let place = answer(mut rig, "data get entity @e[tag=parked,limit=1] Pos")
+    check(place.contains("[48.8d, -60.0d, 8.5d]"), "the parked villager had turns of their own: {place}")
+    stopped(mut rig)
 }
 
 fn live_equivalence(v: Vanilla, rsa: RsaKey, original: usize, scheduled: bool) {

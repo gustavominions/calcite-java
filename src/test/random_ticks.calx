@@ -15,17 +15,22 @@ import registry.registries.{Registries}
 import registry.registry.{Registry, Tag}
 import resources.identifier.{Identifier}
 import server.chunk_jobs.{ChunkContext, Loaded, SavedChunk}
-import server.level.{Level, SPAWN_RADIUS}
+import server.level.{DeferredWeatherHit, Level, SPAWN_RADIUS}
+import server.layout.{Layout, Placed}
+import server.regions.{GLOBAL, Owners}
+import server.terrain_loan.{BlockChange, TerrainDestination, TerrainLoan}
+import std.mail.{Mail}
 import std.palette.{PalettedContainer}
 import storage.chunk.{ChunkData, ChunkFormat, ChunkRest, LoadCache}
 import world.biome_palette.{BiomeContainer}
 import world.block_flags.{FLUID_RANDOMLY_TICKING, RANDOMLY_TICKING}
-import world.chunk.{AIR_STATE, BlockStates, Chunk, Section}
+import world.chunk.{AIR_STATE, BlockStates, Chunk, Section, TickBits}
 import world.flat.{FlatBlocks, FlatChunk, FlatWorld}
 import world.level_writer.{UPDATE_ALL, UPDATE_KNOWN_SHAPE, UPDATE_SKIP_ON_PLACE}
-import world.pos.{ChunkPos}
+import world.pos.{BlockPos, ChunkPos}
 import world.precipitation.{Precipitation}
-import world.random_ticks.{BlockRandom, TickPlace}
+import world.random_ticks.{BlockRandom, RandomTicks, TickPlace}
+import world.state_shapes.{StateRow}
 import world.tickets.{TicketType}
 import world.vibrations.{Carried}
 import worldgen.facts.{Facts}
@@ -190,7 +195,33 @@ fn section_has_ticking_unmasked(chunk: Chunk, table: BlockStates, sec: usize) ->
     return false
 }
 
+// What random ticks from `seed` hit in `chunk`, by `bits` if there are any, and the generator's value after.
+fn hits(chunk: Chunk, bits: TickBits?, table: BlockStates, speed: i32, seed: i32) -> String {
+    var rv = seed
+    var out = String()
+    var sec: usize = 0
+    var roll = 0
+    while sec < chunk.section_count() {
+        let (next_rv, hit_sec, hit_roll, lx, ly, lz, st, fl) = if let b = bits { chunk.scan_random_ticks_by(b, table, sec, roll, speed, rv) } else { chunk.scan_random_ticks(table, sec, roll, speed, rv) }
+        rv = next_rv
+        if hit_roll < 0 {
+            break
+        }
+        out.push_str("{hit_sec}:{hit_roll}:{lx},{ly},{lz}:{st}:{fl} ")
+        if hit_roll + 1 < speed {
+            sec = hit_sec
+            roll = hit_roll + 1
+        } else {
+            sec = hit_sec + 1
+            roll = 0
+        }
+    }
+    return "{out}end={rv}"
+}
+
 fn assert_scan_matches_unmasked(chunk: Chunk, table: BlockStates, seeds: List<i32>, speeds: List<i32>) {
+    // With the bit of each block as well, as a chunk has once it has ticked (CAL-3062).
+    let bits = chunk.tick_bits_now(table)
     var sec_active = List<bool>()
     for sec in 0usize..chunk.section_count() {
         sec_active.push(section_has_ticking_unmasked(chunk, table, sec))
@@ -215,28 +246,10 @@ fn assert_scan_matches_unmasked(chunk: Chunk, table: BlockStates, seeds: List<i3
                 }
             }
             ref_hits.push_str("end={ref_rng.value}")
-
-            var got_rv = seed
-            var got_hits = String()
-            var cur_sec: usize = 0
-            var cur_roll = 0
-            while cur_sec < chunk.section_count() {
-                let (next_rv, hit_sec, hit_roll, lx, ly, lz, st, fl) = chunk.scan_random_ticks(table, cur_sec, cur_roll, speed, got_rv)
-                got_rv = next_rv
-                if hit_roll < 0 {
-                    break
-                }
-                got_hits.push_str("{hit_sec}:{hit_roll}:{lx},{ly},{lz}:{st}:{fl} ")
-                if hit_roll + 1 < speed {
-                    cur_sec = hit_sec
-                    cur_roll = hit_roll + 1
-                } else {
-                    cur_sec = hit_sec + 1
-                    cur_roll = 0
-                }
+            check(hits(chunk, none, table, speed, seed), ref_hits)
+            if bits != none {
+                check(hits(chunk, bits, table, speed, seed), ref_hits)
             }
-            got_hits.push_str("end={got_rv}")
-            check(got_hits, ref_hits)
         }
     }
 }
@@ -284,6 +297,59 @@ fn roundtrip_disk_chunk(ctx: ChunkContext, chunk: Chunk) -> Chunk {
     return Chunk.of_with_empty(ctx.min_section * 16, secs, empty_biomes, ctx.table)
 }
 
+// A plugin can tick a block based on air. A non-air block placed later makes the
+// section tick. The second roll is in a different group from the first miss.
+fn custom_air_ticks(vanilla: BlockStates, grass: u32) {
+    let custom = vanilla.len()
+    let table = vanilla.with_states([custom], [vanilla.flags(AIR_STATE) | RANDOMLY_TICKING], [false], [StateRow { template: AIR_STATE, collision: none, outline: none }])
+    var section = Section.new(table, 0u32)
+    _ = section.set_block(table, 15, 14, 3, custom)
+    check_bool(section.only_air() and not section.only_uniform_air(), "expected a nonuniform air section")
+    var chunk = Chunk.of_with_empty(0, [some(section)], [0u32], table)
+    _ = chunk.set_block(table, 6, 11, 12, grass)
+    let (rv, _, roll, x, y, z, state, _) = chunk.scan_random_ticks(table, 0usize, 0, 3, 0)
+    check_bool(roll == 1 and state == custom and x == 15 and y == 14 and z == 3 and rv == -239350404, "the second roll should find the custom air state")
+    assert_scan_matches_unmasked(chunk, table, [0, 1, -1, i32.MIN, i32.MAX], [1, 2, 3, 16, 65])
+
+    // A section with no other block, which a grass block then makes tick.
+    let solid = Section.from(table, PalettedContainer.new(custom, table.block_strategy()), BiomeContainer.new(0u32, table.biome_count()))
+    check_bool(solid.only_air() and solid.states().bits() == 0, "expected one state, which counts as air")
+    var filled = Chunk.of_with_empty(0, [some(solid)], [0u32], table)
+    _ = filled.set_block(table, 6, 11, 12, grass)
+    assert_scan_matches_unmasked(filled, table, [0, 1, -1, i32.MIN, i32.MAX], [1, 2, 3, 16])
+}
+
+// Seed 0 rolls (7,11,12), (15,14,3), (4,8,6). The first group may tick but
+// the roll misses, the second group cannot tick and the third roll finds lava.
+fn grouped_rolls(table: BlockStates, grass: u32, lava: u32, stone: u32) {
+    var chunk = Chunk.of_with_empty(0, [none], [0u32], table)
+    _ = chunk.set_block(table, 6, 11, 12, grass)
+    _ = chunk.set_block(table, 4, 8, 6, lava)
+    // These 30 groups and the two above leave exactly half the groups set.
+    // Adding the second roll's group after a hit crosses into the dense scan.
+    for g in 0..30 {
+        _ = chunk.set_block(table, 0, g >> 2, (g & 3) << 2, grass)
+    }
+    chunk.share_own()
+    let (rv, _, roll, _, _, _, state, flags) = chunk.scan_random_ticks(table, 0usize, 0, 3, 0)
+    check_bool(roll == 2 and state == lava and flags == table.flags(lava) and rv == 295853011, "a late fluid tick after two misses")
+    assert_scan_matches_unmasked(chunk, table, [0, -1, 42], [1, 3, 12])
+
+    // Change what the second group holds after a hit. Resuming must see the
+    // new block while a shared copy still sees the old section and groups.
+    let before = chunk.copy()
+    _ = chunk.set_block(table, 7, 11, 12, grass)
+    let (rv1, _, first_roll, _, _, _, first, _) = chunk.scan_random_ticks(table, 0usize, 0, 3, 0)
+    check_bool(first_roll == 0 and first == grass, "the first roll should hit")
+    _ = chunk.set_block(table, 7, 11, 12, stone)
+    _ = chunk.set_block(table, 15, 14, 3, grass)
+    let (rv2, _, second_roll, _, _, _, second, _) = chunk.scan_random_ticks(table, 0usize, 1, 3, rv1)
+    check_bool(second_roll == 1 and second == grass and rv2 == -239350404, "the new block should tick on the second roll")
+    let (old_rv, _, old_roll, _, _, _, old, _) = before.scan_random_ticks(table, 0usize, 1, 3, rv1)
+    check_bool(old_roll == 2 and old == lava and old_rv == rv, "the copy should still find lava")
+    assert_scan_matches_unmasked(chunk, table, [0, -1, 42], [1, 3, 12])
+}
+
 // Verifies `Chunk.scan_random_ticks` matches the unmasked 4,096-state-per-section reference across:
 // - direct single-entry zero-bit palettes (ticking, non-ticking, air), asserting bits == 0,
 // - a fluid-only ticking section (lava, FLUID_RANDOMLY_TICKING without RANDOMLY_TICKING),
@@ -304,6 +370,9 @@ fn scan_random_ticks_unmasked_parity() {
     let farmland_wet = with_int(f, named(f, "farmland"), "moisture", 7)
     let budding = named(f, "budding_amethyst")
     let amethyst = named(f, "amethyst_block")
+
+    custom_air_ticks(table, grass)
+    grouped_rolls(table, grass, lava, stone)
 
     check_bool((table.flags(grass) & RANDOMLY_TICKING) != 0u32, "grass_block must be RANDOMLY_TICKING")
     check_bool((table.flags(lava) & FLUID_RANDOMLY_TICKING) != 0u32, "lava must have FLUID_RANDOMLY_TICKING")
@@ -780,11 +849,242 @@ fn precipitate_resolved_parity() {
     println("ok 4 precipitate_resolved parity (live, saved, flat x warm/cold clear, snow, rain)")
 }
 
+fn deferred_weather_hit_keeps_cursor() {
+    let f = make_facts()
+    let table = motion_table()
+    var level = make_precip_level(f, table, 23)
+    let pos = ChunkPos { x: 0, z: 0 }
+    let lava = named(f, "lava")
+    var expected = BlockRandom { value: 0 }
+    let (x, y, z) = expected.next_pos(0, -64, 0, 15)
+    assert(level.set_block(x, y, z, lava, UPDATE_KNOWN_SHAPE | UPDATE_SKIP_ON_PLACE))
+    // A player by the lava, so fire may spread around it and the worker can't run it.
+    level.place.unspectating.push((f64(x), f64(y), f64(z)))
+    let ticks = RandomTicks.new(f)!
+    var keys = OpenHashSet<i64>()
+    keys.insert(pos.pack())
+    var worker = Level.new(0, 0)
+    level.refresh_weather_loan(mut worker, keys, true)
+    level.start_weather_loan(mut worker, Shared(Owners.whole(1)), TerrainLoan.new(0, 1), TapedRandom.new(23))
+    var hit: DeferredWeatherHit? = none
+    var random = BlockRandom { value: 0 }
+    assert(worker.trial_chunk_weather(pos, 2, none, some(ticks), level.shared_env(), none, mut random, mut hit))
+    assert(hit != none)
+    let deferred = hit!
+    assert(deferred.pos.x == x and deferred.pos.y == y and deferred.pos.z == z)
+    assert(deferred.state == lava and deferred.draw == expected.value and random.value == expected.value)
+    assert(deferred.next_section == 0 and deferred.next_roll == 1)
+    assert(not worker.take_terrain_trial().has_writes())
+    println("ok 5 weather loan hands off the first unsupported hit and its cursor")
+}
+
+// A worker's trial of chunk (0, 0) at speed 1, so its one hit is at the chunk's first place, with
+// `state` set there, on a random from `seed`, with the level's `place` as it is: the hit the worker
+// stopped at, the hits it ran because they change nothing, and its random's seed after.
+fn worker_trial(f: Facts, level: mut Level, state: u32, seed: i64) -> (DeferredWeatherHit?, usize, i64) {
+    let pos = ChunkPos { x: 0, z: 0 }
+    var first = BlockRandom { value: 0 }
+    let (x, y, z) = first.next_pos(0, -64, 0, 15)
+    assert(level.set_block(x, y, z, state, UPDATE_KNOWN_SHAPE | UPDATE_SKIP_ON_PLACE))
+    let ticks = RandomTicks.new(f)!
+    var keys = OpenHashSet<i64>()
+    keys.insert(pos.pack())
+    var worker = Level.new(0, 0)
+    level.refresh_weather_loan(mut worker, keys, true)
+    level.start_weather_loan(mut worker, Shared(Owners.whole(1)), TerrainLoan.new(0, 1), TapedRandom.new(seed))
+    var hit: DeferredWeatherHit? = none
+    var random = BlockRandom { value: 0 }
+    assert(worker.trial_chunk_weather(pos, 1, none, some(ticks), level.shared_env(), none, mut random, mut hit))
+    assert(not worker.take_terrain_trial().has_writes())
+    let idle = worker.weather_idle_hits
+    let after = worker.lend_random().raw_seed_if_untaped()!
+    return (hit, idle, after)
+}
+
+// The seed of a random from `seed` after the trial's roll for precipitation and, with `bound`,
+// a draw under it.
+fn seed_after(seed: i64, bound: i32?) -> i64 {
+    var r = TapedRandom.new(seed)
+    _ = r.next_int_below_48()
+    if let b = bound { _ = r.next_int_below(b) }
+    return r.raw_seed_if_untaped()!
+}
+
+fn idle_lava_runs_on_the_worker() {
+    let f = make_facts()
+    let table = motion_table()
+    let lava = named(f, "lava")
+    // No player near and the game rule at its default: fire can't spread, so the worker runs the
+    // hit, which draws nothing.
+    var quiet = make_precip_level(f, table, 23)
+    let (hit, idle, after) = worker_trial(f, mut quiet, lava, 23)
+    assert(hit == none and idle == 1 and after == seed_after(23, none))
+    // At -1 fire spreads by any lava, so the worker leaves the hit to the level.
+    var anywhere = make_precip_level(f, table, 23)
+    anywhere.place.fire_radius = -1
+    let (spread, spread_idle, spread_after) = worker_trial(f, mut anywhere, lava, 23)
+    assert(spread != none and spread_idle == 0 and spread_after == seed_after(23, none))
+    println("ok 8 a weather worker runs lava where fire can't spread and leaves it where fire can")
+}
+
+fn idle_check_puts_the_random_back() {
+    let f = make_facts()
+    let table = motion_table()
+    let bud = named(f, "budding_amethyst")
+    // A seed whose draw for the bud, after the roll for precipitation, grows a bud, and one whose
+    // draw doesn't.
+    var grows: i64? = none
+    var rests: i64? = none
+    var seed = 1i64
+    while grows == none or rests == none {
+        var probe = TapedRandom.new(seed)
+        _ = probe.next_int_below_48()
+        if probe.next_int_below(5) == 0 {
+            if grows == none { grows = some(seed) }
+        } else if rests == none {
+            rests = some(seed)
+        }
+        seed += 1
+    }
+    // Growing, the hit goes to the level with the random as the worker found it.
+    var growing = make_precip_level(f, table, 23)
+    let (hit, idle, after) = worker_trial(f, mut growing, bud, grows!)
+    assert(hit != none and idle == 0 and after == seed_after(grows!, none))
+    // Else the worker runs it, and the random's on by the one draw the bud's tick makes.
+    var resting = make_precip_level(f, table, 23)
+    let (ran, ran_idle, ran_after) = worker_trial(f, mut resting, bud, rests!)
+    assert(ran == none and ran_idle == 1 and ran_after == seed_after(rests!, some(5)))
+    println("ok 9 a weather worker's idle check puts back what it draws")
+}
+
+fn border_chunk_writes_go_by_mail() {
+    let f = make_facts()
+    let table = motion_table()
+    var level = make_precip_level(f, table, 29)
+    // Chunk (0, 0) is the west region's whole claim, so chunk (1, 0) is in the global actor's
+    // ring and (0, 0) is a border chunk.
+    let placed: List<Placed> = [
+        Placed { player: 1, dim: 0, x: 0, z: 0, simulation: 0 },
+        Placed { player: 2, dim: 0, x: 64, z: 0, simulation: 0 },
+    ]
+    var layout = Layout.new()
+    _ = layout.update(placed.copy())
+    let owners = Owners.of_layout(layout, placed)
+    let west = owners.of(0, 0, 0)
+    assert(west != GLOBAL and owners.of(0, 1, 0) == GLOBAL)
+    var keys = OpenHashSet<i64>()
+    for x in -1..2 {
+        for z in -1..2 {
+            keys.insert(ChunkPos { x: x, z: z }.pack())
+        }
+    }
+    var worker = Level.new(0, 0)
+    level.refresh_weather_loan(mut worker, keys, true)
+    level.start_weather_loan(mut worker, Shared(owners.copy()), TerrainLoan.new(0, west), TapedRandom.new(29))
+    let dirt = named(f, "dirt")
+    let grass = named(f, "grass_block")
+    let mycelium = named(f, "mycelium")
+    let across = BlockPos { x: 16, y: -63, z: 5 }
+    let beside = BlockPos { x: 15, y: -63, z: 5 }
+    // A write into the ring goes as mail and leaves the view as the wave found it.
+    assert(worker.set_block(across.x, across.y, across.z, grass, UPDATE_ALL))
+    assert(worker.spawn_state(across.x, across.y, across.z) == dirt)
+    // A write of the west chunk beside it is staged, the ring neighbor just mailed read as found.
+    assert(worker.set_block(beside.x, beside.y, beside.z, grass, UPDATE_ALL))
+    assert(worker.spawn_state(beside.x, beside.y, beside.z) == grass)
+    assert(worker.terrain_trial_ok())
+    var loan = worker.take_terrain_trial()
+    assert(loan.staged_state(beside) == some(grass) and loan.staged_state(across) == none)
+    var mail = Mail<TerrainDestination, BlockChange>.new()
+    loan.collect(mut mail)
+    let sent = mail.next()!
+    assert(sent.from == west and sent.to.owner == GLOBAL and sent.message.pos == across and sent.message.expect == some(dirt))
+    let staged = mail.next()!
+    assert(staged.from == west and staged.to.owner == west and staged.message.pos == beside and staged.message.expect == none)
+    assert(mail.is_empty())
+    // The barrier makes the ring write only while the block is still what the worker read.
+    assert(level.terrain_change_applies(sent.message))
+    assert(level.set_block(across.x, across.y, across.z, mycelium, UPDATE_KNOWN_SHAPE | UPDATE_SKIP_ON_PLACE))
+    assert(not level.terrain_change_applies(sent.message))
+    assert(level.terrain_change_applies(staged.message))
+    // A ring write of anything but dirt, grass and mycelium fails the trial.
+    var other = Level.new(0, 0)
+    level.refresh_weather_loan(mut other, keys, true)
+    level.start_weather_loan(mut other, Shared(owners), TerrainLoan.new(0, west), TapedRandom.new(29))
+    assert(not other.set_block(across.x, across.y, across.z, named(f, "stone"), UPDATE_ALL))
+    assert(not other.terrain_trial_ok())
+    println("ok 6 border chunk writes into the ring go by mail that applies only over what was read")
+}
+
+fn failed_weather_chunk_is_undone() {
+    let f = make_facts()
+    let table = motion_table()
+    var level = make_precip_level(f, table, 29)
+    let placed: List<Placed> = [
+        Placed { player: 1, dim: 0, x: 0, z: 0, simulation: 0 },
+        Placed { player: 2, dim: 0, x: 64, z: 0, simulation: 0 },
+    ]
+    var layout = Layout.new()
+    _ = layout.update(placed.copy())
+    let owners = Owners.of_layout(layout, placed)
+    let west = owners.of(0, 0, 0)
+    var keys = OpenHashSet<i64>()
+    for x in -1..2 {
+        for z in -1..2 {
+            keys.insert(ChunkPos { x: x, z: z }.pack())
+        }
+    }
+    var worker = Level.new(0, 0)
+    level.refresh_weather_loan(mut worker, keys, true)
+    level.start_weather_loan(mut worker, Shared(owners), TerrainLoan.new(0, west), TapedRandom.new(29))
+    let dirt = named(f, "dirt")
+    let grass = named(f, "grass_block")
+    let mycelium = named(f, "mycelium")
+    let kept = BlockPos { x: 15, y: -63, z: 5 }
+    let undone = BlockPos { x: 3, y: -63, z: 3 }
+    let across = BlockPos { x: 16, y: -63, z: 5 }
+    let later = BlockPos { x: 7, y: -63, z: 9 }
+    worker.begin_weather_chunk(TapedRandom.new(1))
+    assert(worker.set_block(kept.x, kept.y, kept.z, grass, UPDATE_ALL))
+    worker.commit_weather_chunk()
+    // A chunk that fails after staging writes, rewriting a kept one and mailing the ring.
+    worker.begin_weather_chunk(TapedRandom.new(2))
+    assert(worker.set_block(undone.x, undone.y, undone.z, grass, UPDATE_ALL))
+    assert(worker.set_block(kept.x, kept.y, kept.z, mycelium, UPDATE_ALL))
+    assert(worker.set_block(across.x, across.y, across.z, grass, UPDATE_ALL))
+    assert(not worker.set_block(later.x, later.y, later.z, named(f, "stone"), UPDATE_ALL))
+    assert(not worker.terrain_trial_ok())
+    worker.undo_weather_chunk()
+    assert(worker.terrain_trial_ok())
+    assert(worker.spawn_state(undone.x, undone.y, undone.z) == dirt)
+    assert(worker.spawn_state(kept.x, kept.y, kept.z) == grass)
+    assert(worker.spawn_state(later.x, later.y, later.z) == dirt)
+    // The next chunk goes on from what the kept chunks left.
+    worker.begin_weather_chunk(TapedRandom.new(3))
+    assert(worker.set_block(later.x, later.y, later.z, mycelium, UPDATE_ALL))
+    worker.commit_weather_chunk()
+    var loan = worker.take_terrain_trial()
+    assert(loan.staged_state(kept) == some(grass) and loan.staged_state(undone) == none and loan.staged_state(later) == some(mycelium))
+    var mail = Mail<TerrainDestination, BlockChange>.new()
+    loan.collect(mut mail)
+    let first = mail.next()!
+    assert(first.to.owner == west and first.message.pos == kept and first.message.state == grass)
+    let second = mail.next()!
+    assert(second.to.owner == west and second.message.pos == later and second.message.state == mycelium)
+    assert(mail.is_empty())
+    println("ok 7 a failed weather chunk is undone and the trial goes on with the next")
+}
+
 pub fn main() {
     block_random()
     scan_random_ticks_unmasked_parity()
     scan_random_ticks_dynamic_mask()
     next_int_below_48_parity()
     precipitate_resolved_parity()
+    deferred_weather_hit_keeps_cursor()
+    border_chunk_writes_go_by_mail()
+    failed_weather_chunk_is_undone()
+    idle_lava_runs_on_the_worker()
+    idle_check_puts_the_random_back()
     println("ok")
 }

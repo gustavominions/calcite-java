@@ -25,9 +25,11 @@
 module worldgen.generator
 
 import chat.language.{Language}
+import gpu.service.{CHECK_EVERY, CardSetup, Standing, Ticket}
 import json.tree.{Json, Member, get}
 import nbt.tag.{Tag}
 import pack.data.{Data}
+import world.block_palette.{BlockContainer}
 import pack.vanilla.{data_path, vanilla_data}
 import plugin.registries.{PluginRegistries}
 import random.any.{AnyPositional, AnyRandom}
@@ -41,7 +43,7 @@ import registry.songs.{Songs}
 import server.counters.{IdBlock, Seeds}
 import server.log.{Entry, invalid_provider_starts}
 import std.math.{PI, sin, cos}
-import std.palette.{Packed, PalettedContainer, Strategy}
+import std.palette.{BitStorage, Packed, PalettedContainer, Strategy}
 import storage.chunk.{Blending, ChunkData, ChunkFormat, ChunkRest, SavedTick}
 import world.biome_palette.{BiomeContainer}
 import world.chunk.{AIR_STATE, BlockStates, Chunk, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES, OCEAN_FLOOR, OCEAN_FLOOR_WG, Section, TerrainEdits, WORLD_SURFACE, WORLD_SURFACE_WG, hash_u16_section, hash_u32_section}
@@ -52,7 +54,7 @@ import world.loot.{Loot}
 import world.mob.{Occasion}
 import world.pos.{ChunkPos}
 import world.states.{StateCodec}
-import world.structure_mobs.{LiveMobs, Seeding, WorldgenMobs, with_structure_tags}
+import world.structure_mobs.{LiveMobs, SEEDED_UUID, Seeding, WorldgenMobs, with_structure_tags}
 import world.variants.{MobFacts}
 import worldgen.beardifier.{Beardifier, beard_kernel}
 import worldgen.biome_manager.{CachedChunkBiomes, ChunkBiomes, SourceBiomes, Zoom, share_chunks, upscale_single_chunk}
@@ -65,26 +67,99 @@ import worldgen.facts.{BlockSet, Facts}
 import worldgen.flat_gen.{FlatGen, flat_terrain, spawn_height}
 import plugin.abi_v1.{WORLDGEN_STAGE_FEATURES, WORLDGEN_STAGE_INITIAL_MOBS, WORLDGEN_STAGE_SURFACE_AND_CARVERS, WORLDGEN_STAGE_TERRAIN}
 import worldgen.provider_starts.{decode_starts, encode_starts}
+import worldgen.custom_features.{FeatureHook}
 import worldgen.features.{Catalog, Decoration, Gen, place_feature, place_placed}
 import worldgen.interval.{Thrown}
-import worldgen.jigsaw.{Alias, JigsawConfig, Pools, box_of, box_thrown, element_of_tag, jigsaw_from, read_saved_element}
+import worldgen.jigsaw.{Alias, JigsawConfig, Pools, jigsaw_from, read_saved_element, saved_jigsaw_box, saved_template_box}
 import worldgen.locate.{Nearest, Reach, SavedLook, Wanted, nearest_biome, nearest_map_structure, nearest_structure, wanted_structures}
-import worldgen.material.{CarvingData, Materials, Rules, build_surface_fused_program, materials, precompile_materials, precompile_rules, read_rules}
-import worldgen.pieces.{JigsawPiece, Piece, PieceData, PieceLoads, Start, TemplatePiece, make_box, random_horizontal, reloaded_start, start_of_tag, template_id}
+import worldgen.material.{CarvingData, Materials, Rules, build_surface_fused_program, collect_material_roots, materials, precompile_materials, precompile_rules, read_rules}
+import worldgen.pieces.{JigsawPiece, Piece, PieceData, PieceLoads, Start, TemplatePiece, make_box, reloaded_structures, start_of_tag, template_id}
 import worldgen.providers.{Anchor, GenContext, HeightProvider}
 import worldgen.placing.{Placer, decorate_structured, place_in_area}
 import worldgen.pool_pieces.{ElementCache, jigsaw_chunks, place_jigsaw}
 import worldgen.predicates.{Readers}
 import worldgen.references.{Refs, StartMap, chunk_key, registry_order}
-import worldgen.region.{Placing, PoiChange, Region, RegionChunk, packed_heights}
-import worldgen.sampler.{Context, CornerFaces, sample}
+import worldgen.region.{Placing, PoiChange, Region, RegionChunk, RegionScratch, SavedLight, packed_heights}
+import worldgen.gpu_program.{FillLayout, GridLayout, GridProgram, translate}
+import worldgen.sampler.{Context, CornerFaces, SharedCornerFaces, SharedQuart2D, corner_values, give_corners, sample, volume}
 import worldgen.secret.{Keyed}
 import worldgen.structure_world.{DEBUG_GEN_DEPTH, DEBUG_GEN_MIN_Y, DEBUG_GEN_SEA_LEVEL, FLAT_GEN_DEPTH, FLAT_GEN_MIN_Y, FLAT_GEN_SEA_LEVEL, StructureWorld}
 import worldgen.debug_gen.{place_debug}
-import worldgen.structures.{Config as StructureConfig, RingSearch, Rings, StructureState, Structures, create_structures, generate, ring_search}
+import worldgen.structures.{BlockSpreadCache, Config as StructureConfig, RingSearch, Rings, StructureState, Structures, create_structures, create_structures_in_block, generate, monument_again, prepare_block_spread, ring_search, start_tag_at}
 import worldgen.survive.{Env}
 import worldgen.template.{Bounds, Processor, Settings, Template, TemplateAsk, TemplateService, Templates, place_in_world}
-import worldgen.terrain.{Filled, Shape, SurfaceLevels, air_filled, clamped, fill_noise_with_program, padded, precompile_shape, read_shape, replacement_aquifer_program, reprime_wg_heightmaps}
+import worldgen.noise.{Volume}
+import worldgen.terrain.{Filled, Shape, SharedSurfaceLevels, SurfaceLevels, air_filled, clamped, could_be_given, fill_given, fill_noise_with_program, padded, precompile_shape, read_shape, replacement_aquifer_program, reprime_wg_heightmaps, same_fill}
+
+unsafe fn pack_section_4bit_u16(
+    sp: *const u16, lut: *u8,
+    pal_out: *u16, pcnt_out: *i32, longs_out: *i64
+) -> i32 {
+    unsafe {
+        let v0 = sp.read_at(0usize)
+        var pal: [u16; 16] = [0u16; 16]
+        var pcnt: [i32; 16] = [0; 16]
+        pal[0usize] = v0
+        var plen: i32 = 1
+        var overflow = false
+        lut.write_at(usize(v0), 0u8)
+        for w in 0usize..256usize {
+            let rptr = sp.add(w << 4)
+            let r0 = rptr.read_at(0usize)
+            let row = u16x16.load(rptr)
+            if row.eq(u16x16.splat(r0)).all() {
+                var idx = lut.read_at(usize(r0))
+                if idx == 255u8 {
+                    if plen < 16 {
+                        idx = u8.wrap(plen)
+                        pal[usize.wrap(plen)] = r0
+                        lut.write_at(usize(r0), idx)
+                        plen += 1
+                    } else {
+                        overflow = true
+                        break
+                    }
+                }
+                longs_out.write_at(w, i64.wrap(u64(idx).wrapping_mul(0x1111111111111111u64)))
+                pcnt[usize(idx)] += 16
+                continue
+            }
+            var word = 0u64
+            for k in 0usize..16usize {
+                let v = rptr.read_at(k)
+                var idx = lut.read_at(usize(v))
+                if idx == 255u8 {
+                    if plen < 16 {
+                        idx = u8.wrap(plen)
+                        pal[usize.wrap(plen)] = v
+                        lut.write_at(usize(v), idx)
+                        plen += 1
+                    } else {
+                        overflow = true
+                        break
+                    }
+                }
+                word |= u64(idx) << u32.wrap(k << 2)
+                pcnt[usize(idx)] += 1
+            }
+            if overflow { break }
+            longs_out.write_at(w, i64.wrap(word))
+        }
+        for p in 0usize..usize.wrap(plen) {
+            lut.write_at(usize(pal[p]), 255u8)
+        }
+        if overflow { return -1 }
+        if plen == 1 {
+            pal_out.write_at(0usize, v0)
+            return 0
+        }
+        for p in 0usize..usize.wrap(plen) {
+            pal_out.write_at(p, pal[p])
+            pcnt_out.write_at(p, pcnt[p])
+        }
+        return plen
+    }
+}
 
 /// The Overworld's bottom and height, which a `GenSetup` has unless it's given another's.
 pub const MIN_Y: i32 = -64
@@ -129,6 +204,8 @@ pub struct GenSetup {
     pub custom_blocks: Shared<PluginRegistries>? = none
     pub terrain_hook: Shared<TerrainHook>? = none
     pub terrain_registries: Shared<TerrainRegistries>? = none
+    /// What runs the feature types plugins add, where one does (CAL-2676).
+    pub features: Shared<FeatureHook>? = none
     pub settings: String
     /// The noise settings where a stem writes them out rather than naming them, as
     /// `NoiseGeneratorSettings.CODEC` takes them either way (CAL-499).
@@ -184,6 +261,9 @@ pub struct GenSetup {
     /// features, structure placements and starts are seeded from in place of the seed; none where
     /// it's off, and they're vanilla's (D2491).
     pub keyed: Keyed? = none
+    /// The graphics card's part in making its chunks, or none where they're the processor's
+    /// alone (D2619).
+    pub card: CardSetup? = none
 }
 
 pub struct RegistryGenTables {
@@ -352,6 +432,7 @@ pub struct StartOutput {
 }
 
 pub interface TerrainProvider {
+    fn worker_cache(self) -> bool { return false }
     fn batch(self, opening: bool)
     fn queue(self, joining: bool)
     fn draining(self) -> bool
@@ -422,6 +503,7 @@ pub struct TerrainHook {
 unsafe impl Send for TerrainHook {}
 
 impl TerrainHook {
+    pub fn worker_cache(self) -> bool { return self.provider.worker_cache() }
     pub fn claims_starts(self) -> bool { return self.provider.claims_starts() }
 
     pub fn claims_biomes(self) -> bool { return self.provider.claims_biomes() }
@@ -550,6 +632,8 @@ pub struct TerrainJob {
     /// the lower corner, `x` fastest, none where none is, for the biomes its surface may meet
     /// (CAL-1185).
     pub imposters: List<bool> = List<bool>()
+    /// What the graphics card was asked ahead to work out of it, which may have come (D2619).
+    pub corners: Shared<Ticket>? = none
 }
 
 /// A chunk to decorate: the nine around it with their terrain, from the lower corner, `x`
@@ -744,6 +828,9 @@ pub struct FinishJob {
     pub starts: List<Start>
     /// The `blending_data` it keeps, where it's old (CAL-502).
     pub blending: Blending? = none
+    /// Whether to retain packed disk representations on the finished `Chunk` to avoid re-packing
+    /// during bulk pregeneration saves.
+    pub cache_disk: bool = false
 }
 
 /// What a worker does.
@@ -769,6 +856,60 @@ impl Job {
         return match self {
             Job.Terrain(t) => some((t.x, t.z)),
             _ => none,
+        }
+    }
+
+    /// The chunks a biomes job makes ready for terrain without a blender, which the graphics card
+    /// can be asked for (D2619).
+    pub fn biomes_of(self) -> List<(i32, i32)> {
+        var out = List<(i32, i32)>()
+        if let Job.Biomes(bx, bz, blenders) = self {
+            let side = 1 << BLOCK_SHIFT
+            var i: usize = 0
+            for z in 0..side {
+                for x in 0..side {
+                    if i >= blenders.len() or blenders[i] == none {
+                        out.push(((bx << BLOCK_SHIFT) + x, (bz << BLOCK_SHIFT) + z))
+                    }
+                    i += 1
+                }
+            }
+        }
+        return out
+    }
+
+    /// The chunk a terrain job makes from the noise alone, which the graphics card's values do
+    /// for: not one blended with old chunks, or read or made again from what was saved (D2619).
+    pub fn corners_at(self) -> (i32, i32)? {
+        if let Job.Terrain(t) = self {
+            if t.blend == none and t.saved == none and t.retro == none {
+                return some((t.x, t.z))
+            }
+        }
+        return none
+    }
+
+    /// The job, a terrain job with what the graphics card was asked for it.
+    pub fn with_corners(own self, corners: own Shared<Ticket>) -> Job {
+        return match self {
+            Job.Terrain(t) => {
+                var given = t
+                given.corners = some(corners)
+                Job.Terrain(given)
+            },
+            other => other,
+        }
+    }
+
+    /// The scheduler queue index (`0=Finish, 1=Decorate, 2=Terrain, 3=Biomes, 4=Starts`), or -1 for Ring.
+    pub fn stage_queue(self) -> i32 {
+        return match self {
+            Job.Finish(_) => 0,
+            Job.Decorate(_) => 1,
+            Job.Terrain(_) => 2,
+            Job.Biomes(_, _, _) => 3,
+            Job.Starts(_, _, _, _, _) => 4,
+            Job.Ring(_) => -1,
         }
     }
 }
@@ -928,7 +1069,7 @@ impl Worker {
 /// What makes chunks' terrain, on one thread: the noise settings' functions with their caches,
 /// the shape, the materials and the carvers.
 pub struct Terrain {
-    functions: Shared<Functions>
+    pub functions: Shared<Functions>
     shape: Shape
     biomes: SourceBiomes
     mat: Shared<Materials>
@@ -954,6 +1095,42 @@ pub struct Terrain {
     ctx: Context
     // Recycled 192 KiB Filled.states buffers from finished chunks (avoids large_alloc/mmap across 32 workers).
     free_states: List<List<u16>> = List<List<u16>>()
+    // Reusable scratch buffers for `CachedChunkBiomes.upscale_chunk_scratch`.
+    upscale_nb: List<i32> = List<i32>()
+    upscale_vals: List<u32> = List<u32>()
+    // What the graphics card works out of the density, or why it can't; none where it isn't used.
+    card: Shared<CardTerrain>? = none
+    // What a chunk's checked with, so the check leaves nothing in `ctx`.
+    check_ctx: Context? = none
+}
+
+/// What the graphics card works out of a dimension's density (D2619).
+pub struct CardTerrain {
+    pub program: GridProgram?
+    /// Why there's none.
+    pub refused: String = String()
+    standing: Shared<Standing>
+}
+
+// The graphics card's part in the terrain of `shape`, if it has one: a flat level's and the debug
+// world's aren't made of a density.
+fn card_terrain(setup: GenSetup, functions: Functions, shape: Shape, states: BlockStates) -> Shared<CardTerrain>? {
+    if setup.flat != none or setup.debug {
+        return none
+    }
+    if let c = setup.card {
+        let (low, height) = clamped(shape, setup.min_y, setup.height)
+        var program: GridProgram? = none
+        var refused = String("its density can't be compiled")
+        if let root = shape.density_root() {
+            match translate(functions.program, root, low, height, shape.fill_facts(states)) {
+                ok(g) => program = some(g),
+                err(e) => refused = e,
+            }
+        }
+        return some(Shared(CardTerrain { program: program, refused: refused, standing: c.standing.copy() }))
+    }
+    return none
 }
 
 impl Terrain {
@@ -985,15 +1162,23 @@ impl Terrain {
         precompile_materials(mut functions, mut mat)
         precompile_rules(mut functions, mut rules)
         functions.drop_compile_keys()
-        return Terrain { functions: Shared(functions), shape: shape, biomes: SourceBiomes.new(source, climate, setup.seed), mat: Shared(mat), rules: Shared(rules), carvers: Shared(carvers), table: facts.table.copy(), registries: setup.terrain_registries.copy(), seed: setup.seed, min_y: setup.min_y, height: setup.height, corners: Corners.new(), levels: some(SurfaceLevels.kept()), faces: some(CornerFaces.new()), plains: setup.biomes.id_named(String("minecraft:plains")) ?? -1, ctx: Context.new(true) }
+        let shared_q2d = Shared(SharedQuart2D.new(functions.program))
+        var face_roots = List<usize>()
+        shape.collect_compiled_roots(mut face_roots)
+        collect_material_roots(mat, rules, mut face_roots)
+        let shared_faces = Shared(SharedCornerFaces.new_for_roots(functions.program, setup.min_y, setup.height, face_roots))
+        var t_ctx = Context.new(true)
+        t_ctx.set_q2d(shared_q2d.copy())
+        let card = card_terrain(setup, functions, shape, facts.table)
+        return Terrain { card: card, functions: Shared(functions), shape: shape, biomes: SourceBiomes.new_shared(source, climate, setup.seed, shared_q2d), mat: Shared(mat), rules: Shared(rules), carvers: Shared(carvers), table: facts.table.copy(), registries: setup.terrain_registries.copy(), seed: setup.seed, min_y: setup.min_y, height: setup.height, corners: Corners.new(), levels: some(SurfaceLevels.kept_shared(Shared(SharedSurfaceLevels.new()))), faces: some(CornerFaces.from_shared(shared_faces)), plains: setup.biomes.id_named(String("minecraft:plains")) ?? -1, ctx: t_ctx }
     }
 
     /// The chunk's terrain: upscaled per-block 16 × 16 × 16 biomes, filled with its beardifier,
     /// carving mask generated + filtered by blender, then fused `ChunkTerrainBuilder`.
-    pub fn make(mut self, job: own TerrainJob, data: Shared<Data>) -> (Filled, List<BiomeContainer>)? ! Thrown {
+    pub fn make(mut self, job: own TerrainJob, data: Shared<Data>) -> (Filled, List<BiomeContainer>, bool)? ! Thrown {
         let x = job.x
         let z = job.z
-        var upscaled = try CachedChunkBiomes.upscale_chunk(x, z, self.min_y, self.height, job.biomes, self.biomes.seed, self.table.biome_count())
+        var upscaled = try CachedChunkBiomes.upscale_chunk_scratch(x, z, self.min_y, self.height, job.biomes, self.biomes.seed, self.table.biome_count(), mut self.upscale_nb, mut self.upscale_vals)
         var unavailable = false
         let density = DensitySource { functions: self.functions.copy(), data: data.copy() }
         let replacement = if let hook = job.hook { hook.value.fill(job, self.table, self.min_y, mut upscaled, mut unavailable, self.registries, density) } else { none }
@@ -1028,11 +1213,26 @@ impl Terrain {
                 none => CornerFaces.new(),
             })
         }
+        var custom_biomes = false
         let (made, noise_aquifer) = if let filled = replacement {
+            custom_biomes = true
             (filled, try replacement_aquifer_program(self.functions.value.program, self.shape, mut self.ctx, x, z, self.min_y, self.height, levels))
         } else {
             let reused_states = self.free_states.pop()
-            try fill_noise_with_program(self.functions.value.program, self.shape, self.table, mut self.ctx, x, z, self.min_y, self.height, levels, reused_states)
+            // A chunk blended with old ones has the blending inside what the corners are of.
+            var given: (Shared<Ticket>, FillLayout)? = none
+            if not blended {
+                if let ticket = job.corners {
+                    if let fill = try self.take_card(ticket.value) {
+                        given = some((ticket.copy(), fill))
+                    }
+                }
+            }
+            if let (ticket, fill) = given {
+                try fill_given(self.functions.value.program, self.shape, self.table, mut self.ctx, x, z, self.min_y, self.height, levels, reused_states, ticket.value.values, fill)
+            } else {
+                try fill_noise_with_program(self.functions.value.program, self.shape, self.table, mut self.ctx, x, z, self.min_y, self.height, levels, reused_states)
+            }
         }
         if not blended {
             self.faces = self.ctx.faces.take()
@@ -1049,6 +1249,7 @@ impl Terrain {
                     TerrainResult.Vanilla => {},
                     TerrainResult.Unavailable => return none,
                     TerrainResult.Replaced(_) => {
+                        custom_biomes = true
                         apply_stage_chunk(mut f, self.table, result, quarts, mut upscaled)
                         if not vanilla {
                             f.provider_materials = true
@@ -1093,6 +1294,7 @@ impl Terrain {
                 TerrainResult.Vanilla => {},
                 TerrainResult.Unavailable => return none,
                 TerrainResult.Replaced(_) => {
+                    custom_biomes = true
                     if not vanilla {
                         for i in 0..f.marked.len() { f.marked[i].clear() }
                     }
@@ -1100,7 +1302,73 @@ impl Terrain {
                 },
             }
         }
-        return some((f, upscaled))
+        return some((f, upscaled, custom_biomes))
+    }
+
+    // Takes what the graphics card worked out of a chunk, where it's come: where its filled blocks
+    // are, or none where the fill is to go on from its corners alone, as structures shape the
+    // ground after them. The first chunks each helper process gives, and one in `CHECK_EVERY`
+    // after, are worked out here too: if anything isn't the same, nothing of the card's is used
+    // again, in any dimension.
+    fn take_card(mut self, ticket: Ticket) -> FillLayout? ! Thrown {
+        let held = self.card.copy() else return none
+        let standing = held.value.standing.copy()
+        let grids = if let g = held.value.program { g.copy_layout() } else { return none }
+        let (low, height) = clamped(self.shape, self.min_y, self.height)
+        if low != grids.low or height != grids.height {
+            return none
+        }
+        if standing.value.off() or not ticket.take() {
+            standing.value.count_missed()
+            return none
+        }
+        // It's asked for nothing that may not be a number, nor for a height outside the chunk.
+        let corners = if let fill = grids.fill { fill.states } else { ticket.values.len() }
+        let possible = if let fill = grids.fill { could_be_given(ticket.values, fill, height) } else { true }
+        if not possible or not all_finite(ticket.values[..corners]) {
+            standing.value.count_checked(ticket, false)
+            return none
+        }
+        let whole = try volume(16, height, 16, ticket.x << 4, low, ticket.z << 4, 1, 1, 1)
+        let n = standing.value.count_used()
+        if standing.value.unproven(ticket) or n % CHECK_EVERY == 0 {
+            var ctx = self.check_ctx.take() ?? Context.new(true)
+            let same = try self.card_agrees(mut ctx, ticket, grids, whole)
+            self.check_ctx = some(ctx)
+            standing.value.count_checked(ticket, same)
+        }
+        if standing.value.off() {
+            return none
+        }
+        ticket.use_up()
+        if self.ctx.beard == none {
+            if let fill = grids.fill {
+                return some(fill)
+            }
+        }
+        try give_corners(self.functions.value.program, mut self.ctx, whole, grids.ids, grids.xz, grids.ys, ticket.values)
+        return none
+    }
+
+    // Whether all the graphics card gave for a chunk is what's worked out here.
+    fn card_agrees(self, ctx: mut Context, ticket: Ticket, grids: GridLayout, whole: Volume) -> bool ! Thrown {
+        ctx.reset()
+        var at: usize = 0
+        for id in grids.ids {
+            for v in try corner_values(self.functions.value.program, mut ctx, id, whole) {
+                // Whether a zero is below or above it isn't anything a block's from.
+                if ticket.values[at] != v {
+                    return false
+                }
+                at += 1
+            }
+        }
+        let fill = grids.fill else return true
+        ctx.reset()
+        let (a, given) = try fill_given(self.functions.value.program, self.shape, self.table, mut ctx, ticket.x, ticket.z, self.min_y, self.height, SurfaceLevels.new(), none, ticket.values, fill)
+        ctx.reset()
+        let (b, learnt) = try fill_noise_with_program(self.functions.value.program, self.shape, self.table, mut ctx, ticket.x, ticket.z, self.min_y, self.height, SurfaceLevels.new(), none)
+        return same_fill(a, given, b, learnt)
     }
 
     /// The terrain of a chunk saved before the world grew down, `old` holding what was saved of
@@ -1127,6 +1395,16 @@ impl Terrain {
         try retrogen_terrain_program(mut f, self.functions.value.program, self.shape, self.mat.value, self.rules.value, self.table, mut ctx, mut chunk_biomes, mut self.biomes, mut self.corners, self.carvers.value, true, self.seed, x, z)
         return (f, upscaled)
     }
+}
+
+// Whether every value is a number.
+fn all_finite(values: List<f32>) -> bool {
+    for v in values {
+        if not v.is_finite() {
+            return false
+        }
+    }
+    return true
 }
 
 fn stage_chunk(table: BlockStates, f: Filled, upscaled: List<BiomeContainer>, quarts: List<i32>) -> Chunk {
@@ -1213,9 +1491,18 @@ pub struct Worker {
     region_positional: AnyPositional? = none
     // Compile-time warnings logged by `Functions` during `Worker.new`, drained once by the server.
     compile_logged: List<Entry> = List<Entry>()
+    // Prebuilt empty `structures` tag template reused on chunks with no starts and no references.
+    empty_structures: Tag
+    // Reusable `init_c_fast9` scratch lists pooled across `Worker.decorate` calls.
+    region_scratch: RegionScratch = RegionScratch {}
 }
 
 impl Worker {
+    /// What the graphics card works out of this dimension's terrain, where it's used (D2619).
+    pub fn card_terrain(self) -> Shared<CardTerrain>? {
+        return self.terrain.card.copy()
+    }
+
     /// The worker `setup` says, from vanilla's data in `zip`.
     pub fn new(zip: own Data, setup: GenSetup) -> Worker ! String {
         return try Worker.new_shared(Shared(zip), setup)
@@ -1223,6 +1510,17 @@ impl Worker {
 
     /// The worker `setup` says, sharing `shared_zip` without copying its archive.
     pub fn new_shared(shared_zip: Shared<Data>, setup: GenSetup) -> Worker ! String {
+        return try Worker.made_from(shared_zip, setup, none)
+    }
+
+    /// `new_shared`, keeping `setup` itself rather than a copy of it, as the generator's thread
+    /// holds its one setup (CAL-1798).
+    pub fn new_sharing(shared_zip: Shared<Data>, setup: own Shared<GenSetup>) -> Worker ! String {
+        let held = setup.copy()
+        return try Worker.made_from(shared_zip, setup.value, some(held))
+    }
+
+    fn made_from(shared_zip: Shared<Data>, setup: GenSetup, held: own Shared<GenSetup>?) -> Worker ! String {
         let facts = try setup.block_facts()
         let (members, legacy) = try noise_settings(shared_zip.value, setup)
         let source = try source_of(shared_zip.value, setup)
@@ -1267,9 +1565,18 @@ impl Worker {
         let compile_logged = functions.take_logged()
         functions.drop_compile_keys()
         let shared_functions = Shared(functions)
-        let terrain = Terrain { functions: shared_functions.copy(), shape: shape.copy(), biomes: SourceBiomes.new(source.copy(), climate, setup.seed), mat: Shared(mat), rules: Shared(rules), carvers: Shared(carvers), table: facts.table.copy(), registries: setup.terrain_registries.copy(), seed: setup.seed, min_y: setup.min_y, height: setup.height, corners: Corners.new(), levels: some(SurfaceLevels.kept()), faces: some(CornerFaces.new()), plains: setup.biomes.id_named(String("minecraft:plains")) ?? -1, ctx: Context.new(true) }
+        let shared_q2d = Shared(SharedQuart2D.new(shared_functions.value.program))
+        var face_roots = List<usize>()
+        shape.collect_compiled_roots(mut face_roots)
+        collect_material_roots(mat, rules, mut face_roots)
+        let shared_faces = Shared(SharedCornerFaces.new_for_roots(shared_functions.value.program, setup.min_y, setup.height, face_roots))
+        let shared_levels = Shared(SharedSurfaceLevels.new())
+        var t_ctx = Context.new(true)
+        t_ctx.set_q2d(shared_q2d.copy())
+        let terrain = Terrain { card: card_terrain(setup, shared_functions.value, shape, facts.table), functions: shared_functions.copy(), shape: shape.copy(), biomes: SourceBiomes.new_shared(source.copy(), climate, setup.seed, shared_q2d.copy()), mat: Shared(mat), rules: Shared(rules), carvers: Shared(carvers), table: facts.table.copy(), registries: setup.terrain_registries.copy(), seed: setup.seed, min_y: setup.min_y, height: setup.height, corners: Corners.new(), levels: some(SurfaceLevels.kept_shared(shared_levels.copy())), faces: some(CornerFaces.from_shared(shared_faces)), plains: setup.biomes.id_named(String("minecraft:plains")) ?? -1, ctx: t_ctx }
         let rd = Readers { blocks: setup.blocks.copy(), fluids: setup.fluids.copy(), biomes: setup.biomes.copy() }
         var catalog = Catalog.new()
+        catalog.custom = setup.features.copy()
         // Templates from the world's `generated` folder first (CAL-706).
         catalog.templates.generated = setup.generated.copy()
         // And from the packs a `/reload` before it selected (CAL-826).
@@ -1311,7 +1618,11 @@ impl Worker {
         let g = Gen.new(env, catalog, decoration, terrain.mat.value.temps.copy())
         var templates = Templates.in_folder(setup.generated.copy())
         templates.data = setup.templates.copy()
-        let w = StructureWorld { functions: shared_functions, shape: shape, facts: world_facts, biomes: SourceBiomes.new(source, climate, setup.seed), templates: templates, temps: terrain.mat.value.temps.copy(), level_min: setup.min_y, level_height: setup.height, seed: setup.seed, keyed: setup.keyed, flat: flat_layers.copy(), debug: setup.debug }
+        var w_col_ctx = Context.new(true)
+        w_col_ctx.set_q2d(shared_q2d.copy())
+        var w_constraint_ctx = Context.new(false)
+        w_constraint_ctx.set_q2d(shared_q2d.copy())
+        let w = StructureWorld { functions: shared_functions, shape: shape, facts: world_facts, biomes: SourceBiomes.new_shared(source, climate, setup.seed, shared_q2d), templates: templates, temps: terrain.mat.value.temps.copy(), level_min: setup.min_y, level_height: setup.height, seed: setup.seed, keyed: setup.keyed, flat: flat_layers.copy(), debug: setup.debug, col_ctx: some(w_col_ctx), constraint_ctx: some(w_constraint_ctx), col_surfaces: some(SurfaceLevels.kept_shared(shared_levels)) }
         let mob_generation = match get(members, "disable_mob_generation") {
             some(Json.Bool(b)) => not b,
             _ => fail "the noise settings {setup.settings} have no `disable_mob_generation`",
@@ -1333,7 +1644,7 @@ impl Worker {
         // world's seed (CAL-1299).
         mobs.seeding = some(Seeding.new(setup.entity_base ?? setup.seed))
         mobs.keeps_uuids = setup.entity_base != none
-        var worker = Worker { zip: shared_zip.copy(), rd: Shared(rd), g: g, w: w, placer: placer, state: state, terrain: terrain, kernel: Shared(beard_kernel()), seed: setup.seed, targets: targets, mob_generation: spawns_mobs, legacy: legacy, mobs: mobs, flat_layers: flat_layers, flat_adjusted: flat_adjusted, debug: setup.debug, setup: Shared(setup.copy()), compile_logged: compile_logged }
+        var worker = Worker { zip: shared_zip.copy(), rd: Shared(rd), g: g, w: w, placer: placer, state: state, terrain: terrain, kernel: Shared(beard_kernel()), seed: setup.seed, targets: targets, mob_generation: spawns_mobs, legacy: legacy, mobs: mobs, flat_layers: flat_layers, flat_adjusted: flat_adjusted, debug: setup.debug, setup: held ?? Shared(setup.copy()), compile_logged: compile_logged, empty_structures: make_empty_structures_tag() }
         // `createState` takes the generator's origin, which only a `dimension_origin` placement
         // reads, so it's only looked for where one may place (CAL-501).
         if worker.state.needs_origin(worker.placer.structures.value) {
@@ -1406,7 +1717,7 @@ impl Worker {
     }
 
     fn with_setup(self, setup: own GenSetup) -> Worker ! String {
-        var made = try Worker.new_shared(self.zip.copy(), setup)
+        var made = try Worker.new_sharing(self.zip.copy(), Shared(setup))
         made.w.templates = self.w.templates.copy()
         var cat = made.g.catalog.value.copy()
         cat.templates = self.g.catalog.value.templates.copy()
@@ -1578,12 +1889,17 @@ impl Worker {
                 self.decorate(d)
             },
             Job.Finish(f) => {
-                let FinishJob { x: x, z: z, made: made, biomes: biomes, refs: refs, starts: starts, blending: blending } = f
+                let FinishJob { x: x, z: z, made: made, biomes: biomes, refs: refs, starts: starts, blending: blending, cache_disk: cache_disk } = f
                 var lines = List<Entry>()
-                var rest = rest_of(self.g.env.facts, self.placer.structures.value, made, refs, starts, x, z, mut lines)
+                let st_tag = if starts.is_empty() and refs.is_empty() {
+                    self.empty_structures.copy()
+                } else {
+                    structures_tag(self.placer.structures.value, refs, starts, x, z)
+                }
+                var rest = rest_with(made, made.saved_block_entities(self.g.env.facts, mut lines), st_tag)
                 rest.blending = blending
                 let table = self.g.env.facts.table.copy()
-                var chunk = to_chunk_with_lut_pool(table, made, biomes.value, false, mut self.pack_lut, mut self.terrain.free_states)
+                var chunk = to_chunk_with_lut_pool(table, made, biomes.value, cache_disk, mut self.pack_lut, mut self.terrain.free_states)
                 if not rest.upgrading {
                     if let hook = self.setup.value.terrain_hook {
                         if hook.value.claims_chunk_stage(WORLDGEN_STAGE_INITIAL_MOBS) {
@@ -1641,6 +1957,50 @@ impl Worker {
         return reads
     }
 
+    /// `locate` with vanilla's `STRUCTURE_STARTS` read list populated when `reach` is
+    /// `Reach.Anywhere`, sharing ring setup, flat adjustment, and structure-tag resolution.
+    /// What the read-collection pass logs is discarded so `found.logged` matches `locate`.
+    pub fn locate_with_reads(mut self, rings: own Rings, wanted: own Wanted, x: i32, y: i32, z: i32, reach: Reach, look: mut SavedLook) -> Nearest {
+        self.state.set_rings(rings)
+        self.flat_as(true)
+        if let Wanted.Biomes(ask) = wanted {
+            var found = match nearest_biome(mut self.w.biomes, self.w.functions.value.program, ask, x, y, z) {
+                ok(f) => f,
+                err(t) => Nearest { placed: true, problems: ["Couldn't search for the nearest biome: {t.exception}: {t.message}"] },
+            }
+            found.scans = look.take_scans()
+            found.logged = self.w.logged.copy()
+            self.w.logged.clear()
+            return found
+        }
+        let (structures, problem) = wanted_structures(self.zip.value, self.placer.structures.value, wanted)
+        let list = structures else {
+            var invalid = Nearest { invalid: true }
+            if let p = problem {
+                invalid.problems.push("Couldn't read a structure tag: {p}")
+            }
+            invalid.scans = look.take_scans()
+            invalid.logged = self.w.logged.copy()
+            self.w.logged.clear()
+            return invalid
+        }
+        var found = self.search_structures(list.copy(), x, y, z, reach, mut look)
+        found.scans = look.take_scans()
+        found.logged = self.w.logged.copy()
+        self.w.logged.clear()
+        if let Reach.Anywhere = reach {
+            match nearest_map_structure(mut self.w, mut self.placer.pools, self.zip.value, self.placer.structures.value, mut self.state, list, x, y, z, LOCATE_SECTORS, false, List<(i32, i32, String)>(), mut look) {
+                ok(theirs) => found.reads = theirs.reads,
+                err(_) => {},
+            }
+            self.w.logged.clear()
+            for s in look.take_scans() {
+                found.scans.push(s.copy())
+            }
+        }
+        return found
+    }
+
     // `locate`, but for what the structure world logs.
     fn finding(mut self, rings: own Rings, wanted: own Wanted, x: i32, y: i32, z: i32, reach: Reach, look: mut SavedLook) -> Nearest {
         self.state.set_rings(rings)
@@ -1659,6 +2019,10 @@ impl Worker {
             }
             return invalid
         }
+        return self.search_structures(list, x, y, z, reach, mut look)
+    }
+
+    fn search_structures(mut self, list: List<usize>, x: i32, y: i32, z: i32, reach: Reach, look: mut SavedLook) -> Nearest {
         match reach {
             Reach.Sectors(radius) => {
                 return match nearest_map_structure(mut self.w, mut self.placer.pools, self.zip.value, self.placer.structures.value, mut self.state, list, x, y, z, radius, false, List<(i32, i32, String)>(), mut look) {
@@ -1702,9 +2066,12 @@ impl Worker {
         var lists = List<List<Start>>()
         var problems = List<Entry>()
         let rebuilt = self.reloaded_starts(saved, mut problems)
-        for z in bz << BLOCK_SHIFT..(bz + 1) << BLOCK_SHIFT {
-            for x in bx << BLOCK_SHIFT..(bx + 1) << BLOCK_SHIFT {
-                lists.push(self.chunk_starts(x, z, false, mut problems))
+        let x0 = bx << BLOCK_SHIFT
+        let z0 = bz << BLOCK_SHIFT
+        let block_cache: BlockSpreadCache? = some(prepare_block_spread(self.placer.structures.value, self.state, x0, z0))
+        for z in z0..(bz + 1) << BLOCK_SHIFT {
+            for x in x0..(bx + 1) << BLOCK_SHIFT {
+                lists.push(self.chunk_starts_opt(x, z, false, block_cache, mut problems))
             }
         }
         return Made.Starts(bx, bz, lists, problems, rebuilt)
@@ -1717,11 +2084,11 @@ impl Worker {
         self.state.set_rings(rings)
         self.flat_as(adjusted)
         var problems = List<Entry>()
-        let starts = self.chunk_starts(x, z, true, mut problems)
+        let starts = self.chunk_starts_opt(x, z, true, none, mut problems)
         return (starts, problems)
     }
 
-    fn chunk_starts(mut self, x: i32, z: i32, peek: bool, problems: mut List<Entry>) -> List<Start> {
+    fn chunk_starts_opt(mut self, x: i32, z: i32, peek: bool, block_cache: BlockSpreadCache?, problems: mut List<Entry>) -> List<Start> {
         if let hook = self.setup.value.terrain_hook.copy() {
             if let record = hook.value.provider.recorded_starts(x, z, peek) {
                 if let reason = record.rejected {
@@ -1743,7 +2110,7 @@ impl Worker {
                 return starts
             }
         }
-        let out = self.vanilla_starts(x, z, mut problems)
+        let out = self.vanilla_starts_opt(x, z, block_cache, mut problems)
         if let hook = self.setup.value.terrain_hook.copy() {
             if hook.value.claims_starts() {
                 let table = self.setup.value.table.copy()
@@ -1782,12 +2149,19 @@ impl Worker {
         return out
     }
 
-    fn vanilla_starts(mut self, x: i32, z: i32, problems: mut List<Entry>) -> List<Start> {
+    fn vanilla_starts_opt(mut self, x: i32, z: i32, block_cache: BlockSpreadCache?, problems: mut List<Entry>) -> List<Start> {
         var out = List<Start>()
         var failed: Thrown? = none
-        match create_structures(mut self.w, mut self.placer.pools, self.zip.value, self.placer.structures.value, mut self.state, x, z) {
-            ok(starts) => out = starts,
-            err(t) => failed = some(t),
+        if let cache = block_cache {
+            match create_structures_in_block(mut self.w, mut self.placer.pools, self.zip.value, self.placer.structures.value, mut self.state, x, z, cache) {
+                ok(starts) => out = starts,
+                err(t) => failed = some(t),
+            }
+        } else {
+            match create_structures(mut self.w, mut self.placer.pools, self.zip.value, self.placer.structures.value, mut self.state, x, z) {
+                ok(starts) => out = starts,
+                err(t) => failed = some(t),
+            }
         }
         for line in self.w.logged {
             problems.push(line.copy())
@@ -1934,6 +2308,7 @@ impl Worker {
             var rc = RegionChunk.saved(self.g.env.facts, saved, self.w.level_min, self.w.level_height)
             if not upscaled.is_empty() {
                 rc.upscaled_biomes = upscaled
+                rc.custom_upscaled_biomes = true
             }
             return Made.Terrain(x, z, rc, List<Entry>())
         }
@@ -1957,6 +2332,7 @@ impl Worker {
                 if let filled = j.hook!.value.fill(j, self.g.env.facts.table, self.w.level_min, mut upscaled, mut unavailable, self.setup.value.terrain_registries, self.density_source()) {
                     var rc = RegionChunk.of(self.g.env.facts, filled)
                     rc.upscaled_biomes = upscaled
+                    rc.custom_upscaled_biomes = true
                     return Made.Terrain(x, z, rc, [])
                 }
                 if unavailable { return Made.Unavailable(x, z) }
@@ -2000,6 +2376,7 @@ impl Worker {
             if let r = data.retrogen {
                 missing = r.missing_bedrock.copy()
             }
+            let retrogen = data.retrogen.copy()
             let upgrade = data.upgrade.take()
             let old = RegionChunk.saved(self.g.env.facts, data, self.w.level_min, self.w.level_height)
             return match self.terrain.make_retro(j, padded(old.filled.copy())) {
@@ -2007,16 +2384,24 @@ impl Worker {
                     let (f, upscaled) = res
                     var rc = RegionChunk.retrogen(self.g.env.facts, some(f), old, missing, upgrade, upgrading)
                     rc.upscaled_biomes = upscaled
+                    rc.below_zero = retrogen
                     Made.Terrain(x, z, rc, List<Entry>())
                 },
-                err(t) => Made.Terrain(x, z, RegionChunk.retrogen(self.g.env.facts, none, old, missing, upgrade, upgrading), [Entry.warn("Couldn't make the terrain of chunk [{x}, {z}] below zero, so it's air there: {t.exception}: {t.message}")]),
+                err(t) => {
+                    var rc = RegionChunk.retrogen(self.g.env.facts, none, old, missing, upgrade, upgrading)
+                    rc.below_zero = retrogen
+                    Made.Terrain(x, z, rc, [Entry.warn("Couldn't make the terrain of chunk [{x}, {z}] below zero, so it's air there: {t.exception}: {t.message}")])
+                },
             }
         }
         return match self.terrain.make(j, self.zip) {
             ok(res) => {
-                let (f, upscaled) = res else return Made.Unavailable(x, z)
+                let (f, upscaled, custom_biomes) = res else return Made.Unavailable(x, z)
                 var rc = RegionChunk.of(self.g.env.facts, f)
                 rc.upscaled_biomes = upscaled
+                if custom_biomes {
+                    rc.custom_upscaled_biomes = true
+                }
                 Made.Terrain(x, z, rc, List<Entry>())
             },
             err(t) => Made.Terrain(x, z, RegionChunk.of(self.g.env.facts, air_filled(self.w.level_min, self.w.level_height)), [Entry.warn("Couldn't make the terrain of chunk [{x}, {z}], so it's air: {t.exception}: {t.message}")]),
@@ -2047,7 +2432,7 @@ impl Worker {
             self.region_positional = some(rp)
             rr
         }
-        var r = Region.around(x, z, chunks, zoom, self.seed, self.w.sea_level(), region_random)
+        var r = Region.around_scratch(x, z, chunks, zoom, self.seed, self.w.sea_level(), region_random, mut self.region_scratch)
         r.keyed = self.w.keyed
         r.below_zero_only = below_zero
         var mobs = self.mobs.copy()
@@ -2100,7 +2485,7 @@ impl Worker {
         // What it changed in the full chunks' block entities, as it left them (CAL-1245).
         let changed_data = r.imposter_block_entities()
         let changed_mask = r.dirty_chunks | 16u16
-        let Region { chunks: given_back, poi: changes, imposter_sets: sets, .. } = r
+        let (given_back, changes, sets) = r.finish_decorate(mut self.region_scratch)
         var back = given_back
         if let b = border {
             if back.len() == 9 {
@@ -2482,24 +2867,9 @@ impl Worker {
         }
     }
 
-    // `OceanMonumentStructure.regeneratePiecesAfterLoad` of a monument's start (CAL-1198): its
-    // pieces put back to one building, at its first piece's west and north, 39 up, 58 by 23 by
-    // 58, facing its first piece's way, or, where that's none, the way a random from the world's
-    // seed and the start's chunk draws, `setLargeFeatureSeed`, or with `seed-protection` the
-    // start's keyed seed (D2491); any pieces after the first gone.
-    // A start the generator made comes out the same, as `generatePieces` made it so.
+    // `monument_again` with this worker's structures and its world's seed.
     fn monument_again(self, start: mut Start) {
-        if start.pieces.is_empty() {
-            return
-        }
-        let st = self.placer.structures.value.structure_ids.get(start.id) else return
-        let StructureConfig.Monument(_) = self.placer.structures.value.structures[st].config else return
-        let first = start.pieces[0].copy()
-        var random = WorldgenRandom.new(LegacyRandom.new(0))
-        self.w.seed_start(mut random, start.chunk_x, start.chunk_z, 0)
-        let drawn = random_horizontal(mut random)
-        let d = if first.orientation == -1 { drawn } else { first.orientation }
-        start.pieces = [Piece { kind: String("minecraft:omb"), bb: make_box(first.bb.min_x, 39, first.bb.min_z, d, 58, 23, 58), orientation: d, gen_depth: 0, data: PieceData.Plain }]
+        monument_again(self.placer.structures.value, self.w.seed, self.w.keyed, mut start)
     }
 
     /// The starts `lists` read from saves with their jigsaw and template pieces' boxes the ones
@@ -2531,53 +2901,75 @@ impl Worker {
         return out
     }
 
-    /// A chunk's `structures` with each start in it as vanilla's loaders read it and `createTag`
-    /// saves it in the chunk at `pos`, `reloaded_start` with this worker's pools and templates
-    /// (CAL-1213), as the server's chunk worker read it with `ElementChecks` first, which left out
-    /// and logged what's to be left out; what loading the templates logged in `logged`.
+    /// A chunk's `structures` with each start in it as `reloaded_structures` reads it again with
+    /// this worker's templates (CAL-1213); what loading the templates logged in `logged`.
     pub fn reloaded_structures(mut self, structures: Tag, pos: ChunkPos, logged: mut List<Entry>) -> Tag {
-        let Tag.Compound(m) = structures else return structures.copy()
-        let starts_tag = m.find("starts") else return structures.copy()
-        let Tag.Compound(starts) = starts_tag else return structures.copy()
-        var rebuilt = JavaHashMap<String, Tag>()
-        for (key, start) in starts {
-            var kept = start.copy()
-            if let Tag.Compound(s) = start {
-                // Each valid one by its own `id` (26.3), or by the map `key` when `id` is omitted (26.4).
-                var own_id: String? = none
-                if let id = s.find("id") {
-                    if let Tag.Str(text) = id {
-                        if text != "INVALID" {
-                            own_id = some(text.copy())
-                        }
-                    }
-                } else {
-                    own_id = some(key.copy())
-                }
-                if let named = own_id {
-                    var quiet = List<Entry>()
-                    if let again = reloaded_start(named, start.copy(), pos, mut self, mut quiet) {
-                        kept = again
-                    }
-                }
-            }
-            rebuilt.insert(key.copy(), kept)
-        }
-        var out = m.copy()
-        out.insert(String("starts"), Tag.Compound(rebuilt))
+        let out = reloaded_structures(structures, pos, mut self)
         logged.extend(self.w.logged.copy())
         self.w.logged.clear()
-        return Tag.Compound(out)
+        return out
     }
 
     // Points the starts' pieces at this worker's pools and templates, which a start made on
     // another names by ID, and loads what their elements need.
     fn localize(mut self, starts: mut StartMap) ! Thrown {
+        if starts.chunks.is_empty() {
+            return
+        }
         var keys = List<i64>()
         for (k, _) in starts.chunks {
             keys.push(k)
         }
         for k in keys {
+            // Fast check: skip deep-copying Start/Piece/NBT when all pool & template indices
+            // already match this worker and no monument needs regeneration.
+            var needs_copy = false
+            if let sh = starts.chunks.find(k) {
+                for s in 0..sh.value.len() {
+                    if not sh.value[s].pieces.is_empty() {
+                        if let st = self.placer.structures.value.structure_ids.get(sh.value[s].id) {
+                            if let StructureConfig.Monument { .. } = self.placer.structures.value.structures[st].config {
+                                if not is_canonical_monument(sh.value[s].pieces) {
+                                    needs_copy = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    for i in 0..sh.value[s].pieces.len() {
+                        match sh.value[s].pieces[i].data {
+                            PieceData.Jigsaw(j) => {
+                                if j.pool_id.is_empty() {
+                                    needs_copy = true
+                                    break
+                                }
+                                let pool = (try self.placer.pools.get(self.zip.value, j.pool_id)) else fail Thrown { exception: "IllegalStateException", message: "there's no template pool {j.pool_id}" }
+                                if pool != j.pool {
+                                    needs_copy = true
+                                    break
+                                }
+                            },
+                            PieceData.Template(t) => {
+                                let index = try self.w.template(self.zip.value, template_id(t))
+                                if index != t.template or t.pivot_x < 0 {
+                                    needs_copy = true
+                                    break
+                                }
+                            },
+                            _ => {},
+                        }
+                    }
+                    if needs_copy {
+                        break
+                    }
+                }
+                if not needs_copy {
+                    for s in 0..sh.value.len() {
+                        try self.placer.elements.prepare(mut self.g.catalog, mut self.w, self.placer.pools, self.zip.value, self.g.env.facts, self.rd.value, sh.value[s].pieces)
+                    }
+                    continue
+                }
+            }
             let old_sh = starts.chunks.remove(k) else continue
             var list = old_sh.value.copy()
             for s in 0..list.len() {
@@ -2647,30 +3039,15 @@ impl PieceLoads for Worker {
     }
 
     fn jigsaw_box(mut self, j: JigsawPiece) -> Bounds? ! String {
-        let e = try element_of_tag(j.element.copy())
-        if let t = box_thrown(e) {
-            fail t
-        }
-        return match box_of(mut self.w, self.zip.value, e, j.x, j.y, j.z, j.rotation) {
-            ok(b) => some(b),
-            err(_) => none,
-        }
+        let box = try saved_jigsaw_box(mut self.w.templates, self.w.facts, self.zip.value, j)
+        self.w.take_template_lines()
+        return box
     }
 
     fn template_box(mut self, t: TemplatePiece) -> Bounds? {
-        let index = match self.w.template(self.zip.value, template_id(t)) {
-            ok(i) => i,
-            err(_) => return none,
-        }
-        let shared = self.w.templates.list[index].copy()
-        var px = t.pivot_x
-        var pz = t.pivot_z
-        // A ruined portal turns about its template's middle, `makeSettings`.
-        if px < 0 {
-            px = shared.value.size_x / 2
-            pz = shared.value.size_z / 2
-        }
-        return some(shared.value.bounding_box(Settings { rotation: t.rotation, mirror: t.mirror, pivot_x: px, pivot_z: pz }, t.x, t.y, t.z))
+        let box = saved_template_box(mut self.w.templates, self.w.facts, self.zip.value, t)
+        self.w.take_template_lines()
+        return box
     }
 
     fn loaded(mut self, start: mut Start) {
@@ -2714,20 +3091,46 @@ fn rest_with(made: RegionChunk, block_entities: own List<Tag>, structures: own T
         }
         post.push(packed)
     }
-    return ChunkRest { block_entities: block_entities, block_ticks: block_ticks, fluid_ticks: fluid_ticks, post_processing: post, structures: structures, entities: made.entities.copy(), upgrade: made.upgrade.copy(), upgrading: made.upgrading, map_order: made.map_order(), waiting_order: made.pending_places() }
+    let map_ord = if made.block_entities.is_empty() { List<(i32, i32, i32)>() } else { made.map_order() }
+    let wait_ord = if made.pending_log.is_empty() { List<(i32, i32, i32)>() } else { made.pending_places() }
+    return ChunkRest { block_entities: block_entities, block_ticks: block_ticks, fluid_ticks: fluid_ticks, post_processing: post, structures: structures, entities: made.entities.copy(), upgrade: made.upgrade.copy(), upgrading: made.upgrading, map_order: map_ord, waiting_order: wait_ord }
+}
+
+fn is_canonical_monument(pieces: List<Piece>) -> bool {
+    if pieces.len() != 1usize {
+        return false
+    }
+    let d = pieces[0].orientation
+    if d == -1 or pieces[0].gen_depth != 0 or pieces[0].kind != "minecraft:omb" or not pieces[0].kept.is_empty() {
+        return false
+    }
+    match pieces[0].data {
+        PieceData.Plain => {},
+        _ => return false,
+    }
+    let bb = pieces[0].bb
+    let expected = make_box(bb.min_x, 39, bb.min_z, d, 58, 23, 58)
+    return bb.min_x == expected.min_x and bb.min_y == expected.min_y and bb.min_z == expected.min_z and bb.max_x == expected.max_x and bb.max_y == expected.max_y and bb.max_z == expected.max_z
+}
+
+fn make_empty_structures_tag() -> Tag {
+    var tag = JavaHashMap<String, Tag>()
+    tag.insert("starts", Tag.Compound(JavaHashMap<String, Tag>()))
+    tag.insert("References", Tag.Compound(JavaHashMap<String, Tag>()))
+    return Tag.Compound(tag)
 }
 
 /// The structures of the chunk x, z as `packStructureData` writes them: its own starts by structure,
 /// each `createTag` of that chunk, and its references, each a structure's chunks in their set's order.
 pub fn structures_tag(structures: Structures, refs: List<Refs>, starts: List<Start>, x: i32, z: i32) -> Tag {
+    if starts.is_empty() and refs.is_empty() {
+        return make_empty_structures_tag()
+    }
     var starts_tag = JavaHashMap<String, Tag>()
     for s in starts {
         // `createTag` of the chunk x, z that holds it, which a start read from a chunk saved at
         // another position isn't from (CAL-1163).
-        var held = s.copy()
-        held.chunk_x = x
-        held.chunk_z = z
-        starts_tag.insert(s.id.copy(), held.tag())
+        starts_tag.insert(s.id.copy(), start_tag_at(s, x, z))
     }
     var refs_tag = JavaHashMap<String, Tag>()
     for r in refs {
@@ -2760,12 +3163,20 @@ pub struct Parked {
 }
 
 /// The parked chunk `p` as `SerializableChunkData.copyOf` saves a `ProtoChunk` (CAL-114): at
-/// `minecraft:features` where it's decorated, else at `minecraft:terrain`, unlit, its sections
-/// with their blocks and biomes; its heightmaps, the final ones, which vanilla's keeps from its
-/// terrain on, and the `_WG` ones as its terrain left them, which vanilla's keeps too and reads
-/// back as they were; its block entities as `part_way_block_entities` gives them, its ticks, its
-/// blocks to update, its structures and its entities.
+/// `minecraft:features` where it's decorated, else at `minecraft:terrain`, or at the status it
+/// went on from where that's past it, `minecraft:initialize_light`; its light not on, with the
+/// layers its save had, what its lit neighbors spread into it, and none where it's made here
+/// (CAL-2649); its sections with their blocks and biomes; its heightmaps, the final ones, which
+/// vanilla's keeps from its terrain on, and the `_WG` ones as its terrain left them, which
+/// vanilla's keeps too and reads back as they were; its block entities as
+/// `part_way_block_entities` gives them, its ticks, its blocks to update, its structures and its
+/// entities.
 pub fn parked_data(format: ChunkFormat, table: BlockStates, p: Parked) -> ChunkData {
+    return parked_with(format, table, p, p.made.saved_status, p.made.saved_light)
+}
+
+// `parked_data` of `p`, at `status` where that's past the one it's parked at, with `light`.
+fn parked_with(format: ChunkFormat, table: BlockStates, p: Parked, status: u32, given: Shared<SavedLight>?) -> ChunkData {
     let min_y = p.made.filled.min_y
     let height = p.made.filled.height
     let surface = packed_heights(p.made.filled.world_surface, min_y, height)
@@ -2773,11 +3184,48 @@ pub fn parked_data(format: ChunkFormat, table: BlockStates, p: Parked) -> ChunkD
     var rest = rest_with(p.made, p.made.part_way_block_entities(), p.structures.copy())
     rest.blending = p.blending.copy()
     var data = ChunkData.generated(format, ChunkPos { x: p.x, z: p.z }, to_chunk(table, p.made, p.biomes, false), rest)
-    data.status = format.part_way_status(p.decorated)
+    data.status = format.part_way_status(p.decorated).max(status)
+    // One made again below zero says so till it's at its target, as vanilla's `updateRetroGenStatus`
+    // has it, or it would be decorated from zero up too once it's read back (CAL-3243).
+    if let r = p.made.below_zero {
+        if data.status < r.target_status {
+            data.retrogen = some(r.copy())
+        }
+    }
+    if let light = given {
+        light.value.add_to(mut data)
+    }
     data.preserve_biome_palette = true
     data.heightmaps[usize.wrap(WORLD_SURFACE_WG)] = some(surface)
     data.heightmaps[usize.wrap(OCEAN_FLOOR_WG)] = some(floor)
-    data.entities = with_own_uuids(data.entities, p.x, p.z)
+    data.entities = with_own_uuids(data.entities, p.made.saved_entities, p.x, p.z)
+    return data
+}
+
+/// The chunk `p` as the generator keeps it, decorated, over `saved`, what's saved of it since the
+/// server held it so and let it go (CAL-2884). What the decorations beside it put in it later is in
+/// `p` alone: its blocks, its block entities, its ticks, its heightmaps and its entities, which are
+/// `p`'s. The rest is the save's, as the generator doesn't have it: its status, the light of its
+/// lit neighbors, its times, the order of its references, and the UUIDs the server gave its
+/// entities.
+pub fn late_data(format: ChunkFormat, table: BlockStates, p: Parked, saved: own ChunkData) -> ChunkData {
+    var before = saved
+    let light = SavedLight.taken_from(mut before.sections, p.made.filled.min_y >> 4, usize.wrap(p.made.filled.height) / 16)
+    let kept: Shared<SavedLight>? = if let l = light { some(Shared(l)) } else { p.made.saved_light.copy() }
+    var data = parked_with(format, table, p, p.made.saved_status.max(before.status), kept)
+    data.last_update = before.last_update
+    data.inhabited_time = before.inhabited_time
+    for (i, named) in named_entities(before).enumerate() {
+        if i >= data.entities.len() { break }
+        if let entity = named {
+            if same_but_uuid(entity, data.entities[i]) { data.entities[i] = entity.copy() }
+        }
+    }
+    if let Tag.Compound(old) = before.structures {
+        if let refs = old.find("References") {
+            if let Tag.Compound(new) = mut data.structures { new.insert(String("References"), refs.copy()) }
+        }
+    }
     return data
 }
 
@@ -2797,7 +3245,7 @@ pub fn decorated_chunk_with_lut(table: BlockStates, p: own Parked, lut: mut List
     let of = made.filled.ocean_floor.copy()
     var rest = rest_with(made, made.part_way_block_entities(), structures)
     rest.blending = blending
-    rest.entities = with_own_uuids(rest.entities, x, z)
+    rest.entities = with_own_uuids(rest.entities, made.saved_entities, x, z)
     var chunk = to_chunk_with_lut(table, made, biomes, false, mut lut)
     chunk.hold_heights(WORLD_SURFACE_WG, ws)
     chunk.hold_heights(OCEAN_FLOOR_WG, of)
@@ -2921,26 +3369,75 @@ pub fn started_data(format: ChunkFormat, table: BlockStates, x: i32, z: i32, min
     return data
 }
 
-// The entities of the parked chunk at `x`, `z`, each with a UUID of its own, made as
-// `Mth.createInsecureUUID` makes one, from a random seeded by where the chunk is and the entity's
-// place in it. The mobs a structure made were made alike, so they'd have shared one, and vanilla
-// adds only the first of those that do; Calcite draws each its own as it takes in the chunk
-// once it's full (D588).
-fn with_own_uuids(entities: List<Tag>, x: i32, z: i32) -> List<Tag> {
+// The entities of the parked chunk at `x`, `z`, each with a UUID of its own. The first `saved` of
+// them keep the ones they were saved with, and a mob its decoration seeded by where it placed it
+// the one it drew, `SEEDED_UUID` (CAL-2837). The others are given `place_uuid`'s: the mobs a
+// structure made were made alike, so they'd have shared one, and vanilla adds only the first of
+// those that do; Calcite draws each its own as it takes in the chunk (D588).
+fn with_own_uuids(entities: List<Tag>, saved: usize, x: i32, z: i32) -> List<Tag> {
     var out = List<Tag>()
     for i in 0..entities.len() {
         let Tag.Compound(fields) = entities[i] else {
             out.push(entities[i].copy())
             continue
         }
+        if fields.contains("UUID") and (i < saved or fields.contains(SEEDED_UUID)) {
+            out.push(entities[i].copy())
+            continue
+        }
         var tag = fields.copy()
-        var random = AnyRandom.of(false, chunk_key(x, z) ^ (i64.wrap(i) * i64.wrap(0x9E3779B97F4A7C15u64)))
-        let most = (random.next_long() & ~0xF000i64) | 0x4000i64
-        let least = (random.next_long() & 0x3FFFFFFFFFFFFFFFi64) | i64.MIN
-        tag.insert("UUID", Tag.IntArray([i32.wrap(most >> 32), i32.wrap(most), i32.wrap(least >> 32), i32.wrap(least)]))
+        tag.insert("UUID", place_uuid(x, z, i))
         out.push(Tag.Compound(tag))
     }
     return out
+}
+
+/// The UUID the generator gives the entity at place `i` of the chunk at `x`, `z` as it parks the
+/// chunk, till the server draws it one: made as `Mth.createInsecureUUID` makes one, from a random
+/// seeded by the two places.
+pub fn place_uuid(x: i32, z: i32, i: usize) -> Tag {
+    var random = AnyRandom.of(false, chunk_key(x, z) ^ (i64.wrap(i) * i64.wrap(0x9E3779B97F4A7C15u64)))
+    let most = (random.next_long() & ~0xF000i64) | 0x4000i64
+    let least = (random.next_long() & 0x3FFFFFFFFFFFFFFFi64) | i64.MIN
+    return Tag.IntArray([i32.wrap(most >> 32), i32.wrap(most), i32.wrap(least >> 32), i32.wrap(least)])
+}
+
+/// The entities of `data`, a chunk's save, that were given their UUIDs, each at its place: by
+/// vanilla, or by Calcite's server as it took in the chunk. None at the place of one the server
+/// never took in, which has `place_uuid`'s, or is still marked as seeded, `SEEDED_UUID`; and an
+/// empty list where the server or vanilla gave none (CAL-2837).
+pub fn named_entities(data: ChunkData) -> List<Tag?> {
+    var out = List<Tag?>()
+    var any = false
+    for (i, tag) in data.entities.enumerate() {
+        var named = false
+        if let Tag.Compound(m) = tag {
+            if let uuid = m.find("UUID") {
+                named = not m.contains(SEEDED_UUID) and uuid != place_uuid(data.pos.x, data.pos.z, i)
+            }
+        }
+        any = any or named
+        out.push(if named { some(tag.copy()) } else { none })
+    }
+    return if any { out } else { List<Tag?>() }
+}
+
+/// Whether `held`, an entity of a chunk held or saved decorated, and `made`, one of the same chunk
+/// as the generator gives it again, have the same data, all but the UUID `held` was given and the
+/// mark of one `made` drew itself, `SEEDED_UUID` (CAL-2791).
+pub fn same_but_uuid(held: Tag, made: Tag) -> bool {
+    let Tag.Compound(a) = held else return false
+    let Tag.Compound(b) = made else return false
+    var same = 0usize
+    for (key, value) in a {
+        if key == "UUID" { continue }
+        let other = b.find(key) else return false
+        if not value.java_equals(other) { return false }
+        same += 1
+    }
+    let own_uuid = if b.contains("UUID") { 1usize } else { 0usize }
+    let mark = if b.contains(SEEDED_UUID) { 1usize } else { 0usize }
+    return b.len() == same + own_uuid + mark
 }
 
 // `BlendingData.SURFACE_BLOCKS`.
@@ -3061,7 +3558,8 @@ fn to_chunk_with_lut(table: BlockStates, made: RegionChunk, biomes: List<i32>, c
 fn to_chunk_with_lut_pool(table: BlockStates, made: own RegionChunk, biomes: List<i32>, cache_disk: bool, lut: mut List<u8>, pool: mut List<List<u16>>) -> Chunk {
     var chunk = to_chunk_view(table, made.filled, made.non_air, made.upscaled_biomes, biomes, cache_disk, mut lut)
     made.copy_provider_heights(mut chunk)
-    if pool.len() < 4usize and made.filled.states.capacity() >= 65536usize {
+    let full_need = usize.wrap(made.filled.height) * 256usize
+    if pool.len() < 4usize and made.filled.states.capacity() >= full_need {
         pool.push(made.filled.states)
     }
     return chunk
@@ -3077,8 +3575,7 @@ fn to_chunk_view(table: BlockStates, f: Filled, non_air: List<i32>, upscaled: Li
     let strategy = table.block_strategy()
     let bcount = table.biome_count()
     let air16 = u16.wrap(AIR_STATE)
-    let use_lut = cache_disk or lut.len() >= 65536usize
-    if cache_disk and lut.len() < 65536usize {
+    if lut.len() < 65536usize {
         lut = [255u8; 65536]
     }
     var row = List<u32>()
@@ -3110,28 +3607,17 @@ fn to_chunk_view(table: BlockStates, f: Filled, non_air: List<i32>, upscaled: Li
             continue
         }
         let base = s * 4096
-        // Fast uniform-section check (4 u16s per iteration) before allocating any `longs` or
-        // running `PalettedContainer.unpack`: handles all-air, solid-stone, solid-deepslate, and
-        // solid-water sections in ~60ns as 0-bit single-value containers.
-        var uniform_st = true
-        var v0: u16 = air16
-        unsafe {
-            let sp = f.states.as_ptr().add(base)
-            v0 = sp.read()
-            var i: usize = 0
-            while i < 4096usize {
-                var diff: u16 = 0u16
-                for k in 0..16usize {
-                    diff = diff | (sp.add(i + k).read() ^ v0)
-                }
-                if diff != 0u16 {
-                    uniform_st = false
-                    break
-                }
-                i += 16
-            }
+        let v0 = f.states[base]
+        var pal: [u16; 16] = [0u16; 16]
+        var pcnt: [i32; 16] = [0; 16]
+        var longs_buf: [i64; 256] = [0; 256]
+        let pack_res = unsafe {
+            pack_section_4bit_u16(
+                f.states.as_ptr().add(base), lut.as_mut_ptr(),
+                pal.as_mut_ptr(), pcnt.as_mut_ptr(), longs_buf.as_mut_ptr()
+            )
         }
-        if uniform_st {
+        if pack_res == 0 {
             if v0 == air16 {
                 if b.bits() == 0 {
                     sections.push(none)
@@ -3151,241 +3637,9 @@ fn to_chunk_view(table: BlockStates, f: Filled, non_air: List<i32>, upscaled: Li
             }
             continue
         }
-        // Fast single-pass 4-bit palette builder for sections with <= 16 distinct states
-        // (covers >95% of non-uniform worldgen sections), preserving vanilla's exact
-        // `[AIR_STATE, ...]` order and computing all 6 section counts from the <= 16 entries.
-        var pal: [u16; 16] = [0u16; 16]
-        pal[0] = air16
-        var pcnt: [i32; 16] = [0; 16]
-        var plen: usize = 1
-        var longs: List<i64> = [0; 256]
-        var overflow = false
-        if use_lut {
-            unsafe {
-                let sp = f.states.as_ptr().add(base)
-                let lp = longs.as_mut_ptr()
-                let lut_p = lut.as_mut_ptr()
-                let pal_p = pal.as_mut_ptr()
-                let pcnt_p = pcnt.as_mut_ptr()
-                lut_p.add(usize(air16)).write(0u8)
-                for w in 0..256usize {
-                    let rptr = sp.add(w << 4)
-                    let r0 = rptr.read()
-                    var rdiff: u16 = 0u16
-                    for k in 1..16usize {
-                        rdiff = rdiff | (rptr.add(k).read() ^ r0)
-                    }
-                    if rdiff == 0u16 {
-                        var idx = lut_p.add(usize(r0)).read()
-                        if idx == 255u8 {
-                            if plen < 16 {
-                                idx = u8.wrap(plen)
-                                pal_p.add(plen).write(r0)
-                                lut_p.add(usize(r0)).write(idx)
-                                plen += 1
-                            } else {
-                                overflow = true
-                                break
-                            }
-                        }
-                        lp.add(w).write(i64.wrap(u64(idx) * 0x1111111111111111u64))
-                        let cp = pcnt_p.add(usize(idx))
-                        cp.write(cp.read() + 16)
-                        continue
-                    }
-                    var word: u64 = 0
-                    for k in 0..16usize {
-                        let v = rptr.add(k).read()
-                        var idx = lut_p.add(usize(v)).read()
-                        if idx == 255u8 {
-                            if plen < 16 {
-                                idx = u8.wrap(plen)
-                                pal_p.add(plen).write(v)
-                                lut_p.add(usize(v)).write(idx)
-                                plen += 1
-                            } else {
-                                overflow = true
-                                break
-                            }
-                        }
-                        word = word | (u64(idx) << u64(k << 2))
-                        let cp = pcnt_p.add(usize(idx))
-                        cp.write(cp.read() + 1)
-                    }
-                    if overflow {
-                        break
-                    }
-                    lp.add(w).write(i64.wrap(word))
-                }
-                for p in 0..plen {
-                    lut_p.add(usize(pal_p.add(p).read())).write(255u8)
-                }
-            }
-        } else {
-            var last_v = air16
-            var last_idx: usize = 0
-            var prev_v = air16
-            var prev_idx: usize = 0
-            var mru2_v = air16
-            var mru2_idx: usize = 0
-            var mru3_v = air16
-            var mru3_idx: usize = 0
-            unsafe {
-                let sp = f.states.as_ptr().add(base)
-                let lp = longs.as_mut_ptr()
-                for w in 0..256usize {
-                    let wbase = w << 4
-                    let rptr = sp.add(wbase)
-                    let r0 = rptr.read()
-                    var rdiff: u16 = 0u16
-                    for k in 1..16usize {
-                        rdiff = rdiff | (rptr.add(k).read() ^ r0)
-                    }
-                    if rdiff == 0u16 {
-                        var idx = last_idx
-                        if r0 != last_v {
-                            if r0 == prev_v {
-                                let tv = last_v
-                                let ti = last_idx
-                                last_v = prev_v
-                                last_idx = prev_idx
-                                prev_v = tv
-                                prev_idx = ti
-                                idx = last_idx
-                            } else if r0 == mru2_v {
-                                idx = mru2_idx
-                                mru2_v = prev_v
-                                mru2_idx = prev_idx
-                                prev_v = last_v
-                                prev_idx = last_idx
-                                last_v = r0
-                                last_idx = idx
-                            } else if r0 == mru3_v {
-                                idx = mru3_idx
-                                mru3_v = mru2_v
-                                mru3_idx = mru2_idx
-                                mru2_v = prev_v
-                                mru2_idx = prev_idx
-                                prev_v = last_v
-                                prev_idx = last_idx
-                                last_v = r0
-                                last_idx = idx
-                            } else {
-                                var found: usize = 16
-                                for p in 0..plen {
-                                    if pal[p] == r0 {
-                                        found = p
-                                        break
-                                    }
-                                }
-                                if found < 16 {
-                                    idx = found
-                                } else if plen < 16 {
-                                    idx = plen
-                                    pal[plen] = r0
-                                    plen += 1
-                                } else {
-                                    overflow = true
-                                    break
-                                }
-                                mru3_v = mru2_v
-                                mru3_idx = mru2_idx
-                                mru2_v = prev_v
-                                mru2_idx = prev_idx
-                                prev_v = last_v
-                                prev_idx = last_idx
-                                last_v = r0
-                                last_idx = idx
-                            }
-                        }
-                        lp.add(w).write(i64.wrap(u64(idx) * 0x1111111111111111u64))
-                        pcnt[idx] += 16
-                        continue
-                    }
-                    var word: u64 = 0
-                    for k in 0..16usize {
-                        let v = rptr.add(k).read()
-                        var idx = last_idx
-                        if v != last_v {
-                            if v == prev_v {
-                                let tv = last_v
-                                let ti = last_idx
-                                last_v = prev_v
-                                last_idx = prev_idx
-                                prev_v = tv
-                                prev_idx = ti
-                                idx = last_idx
-                            } else if v == mru2_v {
-                                idx = mru2_idx
-                                mru2_v = prev_v
-                                mru2_idx = prev_idx
-                                prev_v = last_v
-                                prev_idx = last_idx
-                                last_v = v
-                                last_idx = idx
-                            } else if v == mru3_v {
-                                idx = mru3_idx
-                                mru3_v = mru2_v
-                                mru3_idx = mru2_idx
-                                mru2_v = prev_v
-                                mru2_idx = prev_idx
-                                prev_v = last_v
-                                prev_idx = last_idx
-                                last_v = v
-                                last_idx = idx
-                            } else {
-                                var found: usize = 16
-                                for p in 0..plen {
-                                    if pal[p] == v {
-                                        found = p
-                                        break
-                                    }
-                                }
-                                if found < 16 {
-                                    idx = found
-                                } else if plen < 16 {
-                                    idx = plen
-                                    pal[plen] = v
-                                    plen += 1
-                                } else {
-                                    overflow = true
-                                    break
-                                }
-                                mru3_v = mru2_v
-                                mru3_idx = mru2_idx
-                                mru2_v = prev_v
-                                mru2_idx = prev_idx
-                                prev_v = last_v
-                                prev_idx = last_idx
-                                last_v = v
-                                last_idx = idx
-                            }
-                        }
-                        word = word | (u64(idx) << u64(k << 2))
-                        pcnt[idx] += 1
-                    }
-                    if overflow {
-                        break
-                    }
-                    lp.add(w).write(i64.wrap(word))
-                }
-            }
-        }
+        let overflow = pack_res < 0
+        let plen: usize = if overflow { 0usize } else { usize.wrap(pack_res) }
         if not overflow {
-            if plen == 1 {
-                if b.bits() == 0 {
-                    sections.push(none)
-                    empty_biomes.push(b.get_at(0))
-                } else {
-                    sections.push(some(Section.from_counted(strategy, PalettedContainer.new(AIR_STATE, strategy), b, 0, 0, 0, 0, 0, 0, 0)))
-                    empty_biomes.push(0u32)
-                }
-                if cache_disk {
-                    packed_list.push(none)
-                    hashes_list.push((0u64, 0u64))
-                }
-                continue
-            }
             var entries = List<u32>()
             var counts = List<i32>()
             entries.reserve(plen)
@@ -3395,34 +3649,44 @@ fn to_chunk_view(table: BlockStates, f: Filled, non_air: List<i32>, upscaled: Li
                 counts.push(pcnt[p])
             }
             let (ne, tk, fl, tfl, li, po, comparators) = table.count_palette(entries, counts)
-            var cached_disk: Shared<Packed>? = none
-            if cache_disk {
-                if v0 == air16 {
-                    cached_disk = some(Shared(Packed { palette: entries.copy(), data: some(longs.copy()) }))
-                } else if pcnt[0] == 0 {
-                    if plen == 2 {
-                        cached_disk = some(Shared(Packed { palette: [u32(pal[1])], data: none }))
-                    } else {
-                        var disk_entries = List<u32>()
-                        disk_entries.reserve(plen - 1)
-                        for p in 1..plen {
-                            disk_entries.push(u32(pal[p]))
+            if plen <= 8usize {
+                let bc = unsafe { BlockContainer.from_4bit_direct(pal, plen, longs_buf.as_ptr(), strategy) }
+                sections.push(some(Section.from_counted_container(strategy, bc, b, ne, tk, fl, tfl, li, po, comparators)))
+                empty_biomes.push(0u32)
+                if cache_disk {
+                    var disk_longs = List<i64>()
+                    disk_longs.reserve(256usize)
+                    unsafe {
+                        let lp = disk_longs.as_mut_ptr()
+                        let sp = longs_buf.as_ptr()
+                        for w in 0..256usize {
+                            lp.add(w).write(sp.add(w).read())
                         }
-                        var disk_longs: List<i64> = [0; 256]
-                        unsafe {
-                            let sp_l = longs.as_ptr()
-                            let dp_l = disk_longs.as_mut_ptr()
-                            for w in 0..256usize {
-                                dp_l.add(w).write(i64.wrap(u64.wrap(sp_l.add(w).read()) - 0x1111111111111111u64))
-                            }
-                        }
-                        cached_disk = some(Shared(Packed { palette: disk_entries, data: some(disk_longs) }))
+                        disk_longs.set_len(256usize)
                     }
+                    packed_list.push(some(Shared(Packed { palette: entries, data: some(disk_longs) })))
+                    hashes_list.push(hash_u16_section(f.states, base))
                 }
+                continue
             }
-            match PalettedContainer.unpack(strategy, Packed { palette: entries, data: some(longs) }) {
-                ok(states) => {
-                    sections.push(some(Section.from_counted(strategy, states, b, ne, tk, fl, tfl, li, po, comparators)))
+            var longs = List<i64>()
+            longs.reserve(256usize)
+            unsafe {
+                let lp = longs.as_mut_ptr()
+                let sp = longs_buf.as_ptr()
+                for w in 0..256usize {
+                    lp.add(w).write(sp.add(w).read())
+                }
+                longs.set_len(256usize)
+            }
+            match BitStorage.from_longs(4, 4096usize, longs) {
+                ok(storage) => {
+                    var cached_disk: Shared<Packed>? = none
+                    if cache_disk {
+                        cached_disk = some(Shared(Packed { palette: entries.copy(), data: some(storage.longs()) }))
+                    }
+                    let bc = BlockContainer.from_packed_direct(entries, storage)
+                    sections.push(some(Section.from_counted_container(strategy, bc, b, ne, tk, fl, tfl, li, po, comparators)))
                     empty_biomes.push(0u32)
                     if cache_disk {
                         packed_list.push(cached_disk)
@@ -3433,7 +3697,7 @@ fn to_chunk_view(table: BlockStates, f: Filled, non_air: List<i32>, upscaled: Li
                 err(_) => {},
             }
         }
-        let (wide_sec, wide_pk) = pack_section_wide(table, f.states, base, v0, air16, cache_disk, use_lut, mut lut, b, mut row)
+        let (wide_sec, wide_pk) = pack_section_wide(table, f.states, base, v0, cache_disk, mut lut, b, mut row)
         sections.push(some(wide_sec))
         empty_biomes.push(0u32)
         if cache_disk {
@@ -3492,91 +3756,40 @@ fn to_chunk_wide(table: BlockStates, f: Filled, upscaled: List<BiomeContainer>, 
 // Out-of-line 5..8-bit and global fallback section packer so `to_chunk_with_lut`'s hot 4-bit path
 // never allocates or zero-fills the wide palette buffers on every section. Reuses `lut` directly
 // for O(1) zero-hash indexing up to 255 distinct states whenever available.
-fn pack_section_wide(table: BlockStates, states_flat: List<u16>, base: usize, v0: u16, air16: u16, cache_disk: bool, use_lut: bool, lut: mut List<u8>, b: own BiomeContainer, row: mut List<u32>) -> (Section, Shared<Packed>?) {
+fn pack_section_wide(table: BlockStates, states_flat: List<u16>, base: usize, v0: u16, cache_disk: bool, lut: mut List<u8>, b: own BiomeContainer, row: mut List<u32>) -> (Section, Shared<Packed>?) {
     let strategy = table.block_strategy()
     var pal256: [u16; 256] = [0u16; 256]
     var pcnt256: [i32; 256] = [0; 256]
     var idx4096: [u8; 4096] = [0u8; 4096]
-    pal256[0] = air16
+    pal256[0] = v0
     var plen256: usize = 1
     var overflow256 = false
-    if use_lut {
-        unsafe {
-            let sp = states_flat.as_ptr().add(base)
-            let lut_p = lut.as_mut_ptr()
-            let pal_p = pal256.as_mut_ptr()
-            let pcnt_p = pcnt256.as_mut_ptr()
-            let idx_p = idx4096.as_mut_ptr()
-            lut_p.add(usize(air16)).write(0u8)
-            for i in 0..4096usize {
-                let v = sp.add(i).read()
-                var idx = lut_p.add(usize(v)).read()
-                if idx == 255u8 {
-                    if plen256 >= 255usize {
-                        overflow256 = true
-                        break
-                    }
-                    idx = u8.wrap(plen256)
-                    pal_p.add(plen256).write(v)
-                    lut_p.add(usize(v)).write(idx)
-                    plen256 += 1
+    unsafe {
+        let sp = states_flat.as_ptr().add(base)
+        let lut_p = lut.as_mut_ptr()
+        let pal_p = pal256.as_mut_ptr()
+        let pcnt_p = pcnt256.as_mut_ptr()
+        let idx_p = idx4096.as_mut_ptr()
+        lut_p.add(usize(v0)).write(0u8)
+        for i in 0..4096usize {
+            let v = sp.add(i).read()
+            var idx = lut_p.add(usize(v)).read()
+            if idx == 255u8 {
+                if plen256 >= 255usize {
+                    overflow256 = true
+                    break
                 }
-                idx_p.add(i).write(idx)
-                let cp = pcnt_p.add(usize(idx))
-                cp.write(cp.read() + 1)
+                idx = u8.wrap(plen256)
+                pal_p.add(plen256).write(v)
+                lut_p.add(usize(v)).write(idx)
+                plen256 += 1
             }
-            for p in 0..plen256 {
-                lut_p.add(usize(pal_p.add(p).read())).write(255u8)
-            }
+            idx_p.add(i).write(idx)
+            let cp = pcnt_p.add(usize(idx))
+            cp.write(cp.read() + 1)
         }
-    } else {
-        var ht_key: [u32; 512] = [0u32; 512]
-        var ht_val: [u8; 512] = [0u8; 512]
-        let h0 = usize.wrap(((u64(air16) * 2654435761u64) >> 23) & 511u64)
-        ht_key[h0] = u32(air16) + 1u32
-        ht_val[h0] = 0u8
-        var last_v2 = air16
-        var last_idx2: u8 = 0u8
-        unsafe {
-            let sp = states_flat.as_ptr().add(base)
-            let idx_p = idx4096.as_mut_ptr()
-            let pcnt_p = pcnt256.as_mut_ptr()
-            for i in 0..4096usize {
-                let v = sp.add(i).read()
-                var idx = last_idx2
-                if v != last_v2 {
-                    let key = u32(v) + 1u32
-                    var slot = usize.wrap(((u64(v) * 2654435761u64) >> 23) & 511u64)
-                    loop {
-                        let k = ht_key[slot]
-                        if k == key {
-                            idx = ht_val[slot]
-                            break
-                        }
-                        if k == 0u32 {
-                            if plen256 >= 256 {
-                                overflow256 = true
-                                break
-                            }
-                            idx = u8.wrap(plen256)
-                            pal256[plen256] = v
-                            ht_key[slot] = key
-                            ht_val[slot] = idx
-                            plen256 += 1
-                            break
-                        }
-                        slot = (slot + 1) & 511usize
-                    }
-                    if overflow256 {
-                        break
-                    }
-                    last_v2 = v
-                    last_idx2 = idx
-                }
-                idx_p.add(i).write(idx)
-                let cp = pcnt_p.add(usize(idx))
-                cp.write(cp.read() + 1)
-            }
+        for p in 0..plen256 {
+            lut_p.add(usize(pal_p.add(p).read())).write(255u8)
         }
     }
     if not overflow256 {
@@ -3638,13 +3851,16 @@ fn pack_section_wide(table: BlockStates, states_flat: List<u16>, base: usize, v0
             counts.push(pcnt256[p])
         }
         let (ne, tk, fl, tfl, li, po, comparators) = table.count_palette(entries, counts)
-        let cached_disk2: Shared<Packed>? = if cache_disk and v0 == air16 {
-            some(Shared(Packed { palette: entries.copy(), data: some(longs2.copy()) }))
-        } else {
-            none
-        }
-        match PalettedContainer.unpack(strategy, Packed { palette: entries, data: some(longs2) }) {
-            ok(states) => return (Section.from_counted(strategy, states, b, ne, tk, fl, tfl, li, po, comparators), cached_disk2),
+        match BitStorage.from_longs(i32.wrap(bits), 4096usize, longs2) {
+            ok(storage) => {
+                let cached_disk2: Shared<Packed>? = if cache_disk {
+                    some(Shared(Packed { palette: entries.copy(), data: some(storage.longs()) }))
+                } else {
+                    none
+                }
+                let bc = BlockContainer.from_packed_direct(entries, storage)
+                return (Section.from_counted_container(strategy, bc, b, ne, tk, fl, tfl, li, po, comparators), cached_disk2)
+            },
             err(_) => {},
         }
     }

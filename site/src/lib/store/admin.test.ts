@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { STORE_EN, type StoreDict } from '@/lib/i18n/store-en';
 import { STORE_ES } from '@/lib/i18n/store-es';
 import { STORE_JA } from '@/lib/i18n/store-ja';
+import { STORE_NB } from '@/lib/i18n/store-nb';
 import { STORE_PT } from '@/lib/i18n/store-pt';
 import { STORE_ZH } from '@/lib/i18n/store-zh';
 import { Release } from '@/components/store/admin/reviews';
@@ -15,11 +16,27 @@ import type { Shelf, StoreEvent } from './listing';
 
 const title = (t: string) => ({ en: t, zh: t, ja: t, es: t, pt: t });
 test('sign-in carries the localized Studio path', () => {
-	assert.equal(signInTo('/ja/store/studio/performance'), '/api/v1/sign-in?return_to=%2Fja%2Fstore%2Fstudio%2Fperformance');
+	assert.equal(signInTo('/ja/plugins/studio/performance'), '/api/v1/sign-in?return_to=%2Fja%2Fplugins%2Fstudio%2Fperformance');
+});
+
+test('directory requests use the selected page language for error messages', async () => {
+	const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+	Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: { lang: 'nb-NO' } } });
+	try {
+		globalThis.fetch = (async (_url: string, init: RequestInit) => {
+			assert.equal(new Headers(init.headers).get('Accept-Language'), 'nb-NO');
+			return Response.json({ error: 'denied', message: 'Ingen tilgang.' }, { status: 403 });
+		}) as typeof fetch;
+		await assert.rejects(api('GET', '/admin/pending'), { message: 'Ingen tilgang.' });
+		await assert.rejects(api('POST', '/admin/reviews/abc', 'tok'), { message: 'Ingen tilgang.' });
+	} finally {
+		if (original) Object.defineProperty(globalThis, 'document', original);
+		else Reflect.deleteProperty(globalThis, 'document');
+	}
 });
 
 test('pending media pages and review decisions use the admin API', async () => {
-	const media = { id: 'example', sha256: 'a'.repeat(64), kind: 'trailer' as const, alt: '', url: '/preview' };
+	const media = { id: 'example', sha256: 'a'.repeat(64), kind: 'trailer' as const, alt: '', width: 1280, height: 720, url: '/preview' };
 	const requests: [string, RequestInit][] = [];
 	globalThis.fetch = (async (url: string, init: RequestInit) => {
 		requests.push([url, init]);
@@ -37,14 +54,14 @@ test('pending media pages and review decisions use the admin API', async () => {
 const shelf = (over: Partial<Shelf> = {}): Shelf => ({ id: 'plugins-top', tab: 'plugins', title: title('Top'), items: ['a', 'b'], ranked: true, ...over });
 
 test('event labels come from the dictionary, unknown types show as sent', () => {
-	assert.equal(eventLabel(STORE_EN.admin.types, 'project.updated'), 'Listing changed');
+	assert.equal(eventLabel(STORE_EN.admin.types, 'project.updated'), 'Owner changed or release withdrawn');
 	assert.equal(eventLabel(STORE_EN.admin.types, 'review.requested'), 'Approval required');
 	assert.equal(eventLabel(STORE_EN.admin.types, 'something.new'), 'something.new');
 	assert.deepEqual(DEFAULT_EVENTS, ['project.created', 'project.updated', 'release.created', 'release.updated', 'review.requested']);
 });
 
 test('every dictionary labels every event type', () => {
-	for (const d of [STORE_EN, STORE_ZH, STORE_JA, STORE_ES, STORE_PT] as StoreDict[]) {
+	for (const d of [STORE_EN, STORE_ZH, STORE_JA, STORE_ES, STORE_PT, STORE_NB] as StoreDict[]) {
 		for (const t of EVENT_TYPES) assert.ok(d.admin.types[t], t);
 	}
 });
@@ -58,6 +75,7 @@ test('a delivery reads as a failed connection, its status, or queued', () => {
 
 test('times show in UTC', () => {
 	assert.equal(utc('en-US', 0), 'Jan 1, 1970, 00:00 UTC');
+	assert.match(utc('nb-NO', 1797238800), /^14\. des\. 2026.*09:00 UTC$/);
 	assert.match(utc('en-US', 1797238800), /^Dec 14, 2026, 09:00 UTC$/);
 });
 
@@ -72,6 +90,7 @@ test('shelf checks catch each limit', () => {
 	assert.deepEqual(shelfProblems([shelf({ items: [] })]), [{ kind: 'items', shelf: 0, max: 24 }]);
 	for (const id of ['', '1top', 'Top', 'top_x', 'a'.repeat(41), 'top x']) assert.deepEqual(shelfProblems([shelf({ id })]), [{ kind: 'id', shelf: 0 }], id);
 	assert.deepEqual(shelfProblems([shelf(), shelf()]), [{ kind: 'duplicateId', shelf: 1, id: 'plugins-top' }]);
+	assert.deepEqual(shelfProblems([shelf({ title: { ...title('Top'), nb: 'x'.repeat(81) } })]), [{ kind: 'title', shelf: 0, locale: 'nb' }]);
 	assert.deepEqual(shelfProblems([shelf({ title: { ...title('Top'), ja: '' } })]), [{ kind: 'title', shelf: 0, locale: 'ja' }]);
 	assert.deepEqual(shelfProblems([shelf({ title: { ...title('Top'), es: 'x'.repeat(81) } })]), [{ kind: 'title', shelf: 0, locale: 'es' }]);
 	assert.deepEqual(shelfProblems([shelf({ title: { ...title('Top'), zh: '字'.repeat(80) } })]), [], 'characters, not bytes');
@@ -100,6 +119,7 @@ test('event checks catch each limit', () => {
 	assert.deepEqual(eventProblems(jam({ art: 'http://media.example.invalid/x.webp' })), [{ kind: 'art' }]);
 	assert.deepEqual(eventProblems(jam({ entries: [] })), [{ kind: 'items', max: 24 }]);
 	assert.deepEqual(eventProblems(jam({ entries: ['a', 'a'] })), [{ kind: 'duplicateItem', item: 'a' }]);
+	assert.deepEqual(eventProblems(jam({ title: { ...title('Jam'), nb: '' } })), [{ kind: 'title', locale: 'nb' }]);
 	assert.deepEqual(eventProblems(jam({ title: { ...title('Jam'), pt: '' } })), [{ kind: 'title', locale: 'pt' }]);
 	assert.deepEqual(eventLines(STORE_EN, eventProblems(jam({ ends: '2026-11-30', entries: [] }))), ['Event: give a start and an end on or after it', 'Event: 1 to 24 plugins']);
 });
@@ -180,7 +200,7 @@ test('publisher and server text in a release renders as text, never as HTML', ()
 	assert.ok(!html.includes('href="javascript:'), html);
 	assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'), html);
 	assert.ok(html.includes('<li>&lt;script&gt;alert(1)&lt;/script&gt;</li>'), html);
-	assert.ok(html.includes('Creator / Jan 1, 1970, 00:00 UTC'), html);
+	assert.ok(html.includes('<span>Creator</span> <span>Jan 1, 1970, 00:00 UTC</span>'), html);
 });
 
 test('a withdrawn release shows how, when, by whom and why, as text', () => {
@@ -216,11 +236,15 @@ test('a withdrawn release shows how, when, by whom and why, as text', () => {
 	assert.ok(gone.includes('<dt>Taken down</dt><dd>Jan 1, 1970, 00:03 UTC</dd>'), gone);
 	assert.ok(gone.includes('<dt>Withdrawn by</dt><dd>@mod-ann</dd>'), gone);
 	assert.ok(render({ revoked_by: { provider: 'github', account_id: '3' } }).includes('<dt>Withdrawn by</dt><dd>Admin</dd>'), 'no login yet');
-	assert.ok(gone.includes('@tea-maker / Jan 1, 1970, 00:00 UTC') && gone.includes('<dt>Decided by</dt><dd>Admin</dd>'), gone);
+	assert.ok(gone.includes('<span>@tea-maker</span> <span>Jan 1, 1970, 00:00 UTC</span>') && gone.includes('<dt>Decided by</dt><dd>Admin</dd>'), gone);
 	assert.ok(render({ decided_by: { provider: 'github', account_id: '2', login: 'mod-bo' } }).includes('<dt>Decided by</dt><dd>@mod-bo</dd>'), 'with a login');
 	assert.ok(!gone.includes('GitHub'), gone);
 	assert.ok(gone.includes('<dt>Reason</dt><dd>&lt;b&gt;Malware&lt;/b&gt;</dd>'), gone);
 	assert.ok(!gone.includes('>Take down<') && !gone.includes('>Revoke<'), gone);
+	assert.ok(!gone.includes('class="verified"'), gone);
+	const verified = render({ publisher: { ...r.publisher, verified: true } });
+	assert.match(verified, /<span>@tea-maker <svg class="verified" role="img"[^>]*><title>Verified<\/title>/);
+	assert.equal(verified.match(/class="verified"/g)?.length, 1, 'beside the publisher and no one else');
 	const revoked = render({ taken_down: false, revoked_reason: null });
 	assert.ok(revoked.includes('<dt>Revoked</dt>') && !revoked.includes('<dt>Reason</dt>'), revoked);
 	assert.ok(revoked.includes('>Take down<') && !revoked.includes('>Revoke<'), revoked);

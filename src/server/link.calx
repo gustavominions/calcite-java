@@ -36,6 +36,7 @@ import storage.region.{External, ReadError, Stored}
 import storage.regions.{ChunkRead, StartsScan}
 import storage.store.{WorldId}
 import world.pos.{BlockPos, ChunkPos}
+import worldgen.locate.{Nearest}
 
 /// Whether a link asks the system, and whether it writes the answers in a log or takes them
 /// from one.
@@ -71,6 +72,26 @@ pub struct LocateRequest {
     pub from: BlockPos
 }
 
+/// Where the server looks for what a `locate` search on the generator's threads has come to
+/// (CAL-3075).
+pub enum LocateStage {
+    /// As its command runs, in the dimension of this place.
+    Asked(usize)
+    /// As a tick takes in the answers that weren't there then, by the search's place among them.
+    Answered(usize)
+    /// As a tick takes in the chunks vanilla's searches read, by the search's place among those
+    /// answered whose reads are still to come.
+    Reads(usize)
+}
+
+/// What has come of a `locate` search (CAL-3075).
+pub enum LocateCame {
+    /// Nothing in the time its command waits, so a later tick answers it.
+    Late
+    /// Its answer, or, after it, the chunks vanilla's search reads.
+    Found(Nearest)
+}
+
 /// What a replay hands the server next, as the server's loop handed it over as it ran: an event
 /// of its `Net`, a tick or a sweep of stale connections, each at a time on the loop's clock, the
 /// wall clock's time, a line typed into the console, the console's request to stop, or what its
@@ -83,6 +104,7 @@ pub enum Input {
     Event(Event, u64)
     Tick(u64)
     Sweep(u64)
+    GateSettle
     Clock(Timestamp)
     Command(String)
     /// A command that came over RCON (CAL-508).
@@ -354,6 +376,23 @@ const PLUGIN_LOAD_CLOCKS: u8 = 70
 const WORLD_LIFECYCLE: u8 = 71
 const WORLD_LIFECYCLE_DONE: u8 = 72
 const PLUGIN_ROSTER: u8 = 73
+const GATE_SETTLE: u8 = 74
+const CHUNK_EPOCH: u8 = 76
+// What a plugin's data folder call came to, kept as `PLUGIN_PLAYER_FILE` is, apart from what comes
+// in order (CAL-2839).
+const PLUGIN_DATA_FOLDER: u8 = 78
+// That a flush the server waited for, `save-all flush`, couldn't save everything, as on a full disk, or
+// that a save's chunks are held back while the rescue journal can't be written (CAL-2891). None is kept
+// of one that could, so a log without any replays as one where each did (CAL-3007).
+const FLUSH_FAILED: u8 = 79
+// What had come of a `locate` search on the generator's threads where the server looked for it, which
+// goes by the clock: that its answer wasn't there as its command ran, its answer, or the chunks
+// vanilla's search reads, which come after it (CAL-3075). A log without any was made before they were
+// kept, and its replay searches as each command runs.
+const LOCATED: u8 = 80
+
+// The most characters what a data folder call asks may be: a plugin's ID and two paths.
+const MAX_FOLDER_CALL: i32 = 2048
 
 const PACK_LISTENER_THREAD: str = "Plugin resource pack"
 
@@ -362,6 +401,10 @@ const ADOPTION_STAGE_PLAYERS: u8 = 1
 const ADOPTION_STAGE_CANCELLED_BREAK: u8 = 6
 const ADOPTION_STAGE_KEPT_ENTITIES: u8 = 7
 const ADOPTION_STAGE_LOGIN_WAIVER: u8 = 8
+const ADOPTION_STAGE_HANDSHAKE: u8 = 9
+const ADOPTION_STAGE_HOOKS: u8 = 10
+const ADOPTION_STAGE_HOST: u8 = 11
+const ADOPTION_STAGE_PACK: u8 = 12
 
 // Staging and joining ask for files and can be separated by ordinary
 // worker inputs. Keep the calls in the stream, not in a startup snapshot.
@@ -384,8 +427,8 @@ fn read_adoption(r: mut Reader) -> AdoptionStep ! DecodeError {
     let tag = try r.u8()
     let step = match tag {
         0 => AdoptionStep.Counts(try r.i32(), u64.wrap(try r.i64()), u64.wrap(try r.i64())),
-        ADOPTION_STAGE_PLAYERS | ADOPTION_STAGE_CANCELLED_BREAK | ADOPTION_STAGE_KEPT_ENTITIES | ADOPTION_STAGE_LOGIN_WAIVER => {
-            let format = if tag == ADOPTION_STAGE_LOGIN_WAIVER { 11 } else if tag == ADOPTION_STAGE_KEPT_ENTITIES { 10 } else if tag == ADOPTION_STAGE_CANCELLED_BREAK { 9 } else { 8 }
+        ADOPTION_STAGE_PLAYERS | ADOPTION_STAGE_CANCELLED_BREAK | ADOPTION_STAGE_KEPT_ENTITIES | ADOPTION_STAGE_LOGIN_WAIVER | ADOPTION_STAGE_HANDSHAKE | ADOPTION_STAGE_HOST | ADOPTION_STAGE_PACK | ADOPTION_STAGE_HOOKS => {
+            let format = if tag == ADOPTION_STAGE_HOOKS { 15 } else if tag == ADOPTION_STAGE_PACK { 14 } else if tag == ADOPTION_STAGE_HOST { 13 } else if tag == ADOPTION_STAGE_HANDSHAKE { 12 } else if tag == ADOPTION_STAGE_LOGIN_WAIVER { 11 } else if tag == ADOPTION_STAGE_KEPT_ENTITIES { 10 } else if tag == ADOPTION_STAGE_CANCELLED_BREAK { 9 } else { 8 }
             let now = u64.wrap(try r.i64())
             var players = List<HandedPlayer>()
             let n = try r.count(100000)
@@ -398,6 +441,15 @@ fn read_adoption(r: mut Reader) -> AdoptionStep ! DecodeError {
             }
             if tag == ADOPTION_STAGE_LOGIN_WAIVER and not players.any(|p| p.waived != 0) {
                 fail DecodeError { message: "missing login waiver" }
+            }
+            if tag == ADOPTION_STAGE_HOOKS and not players.any(|p| not p.hooks.is_plain()) {
+                fail DecodeError { message: "missing plugins' connection state" }
+            }
+            if tag == ADOPTION_STAGE_HANDSHAKE and not players.any(|p| p.claim != none) {
+                fail DecodeError { message: "missing handshake" }
+            }
+            if tag == ADOPTION_STAGE_HOST and not players.any(|p| p.handshake != none) {
+                fail DecodeError { message: "missing host" }
             }
             AdoptionStep.Stage(now, players)
         },
@@ -432,13 +484,14 @@ fn read_outcome(r: mut Reader) -> StreamOutcome ! DecodeError {
 }
 
 // What a record of each kind is, as a replay that went another way says.
-fn kind_name(tag: u8) -> String {
+pub fn kind_name(tag: u8) -> String {
     return match tag {
         ACCEPTED => String("accepted a connection"),
         RECEIVED => String("received bytes"),
         CLOSED => String("lost a connection"),
         TICK => String("ticked"),
         SWEEP => String("swept stale connections"),
+        GATE_SETTLE => String("settled chunk work at the Rig gate"),
         COMMAND => String("ran a console command"),
         HALT => String("was asked to stop"),
         RCON => String("ran a command from RCON"),
@@ -458,12 +511,15 @@ fn kind_name(tag: u8) -> String {
         RESPONSE => String("took a request's response"),
         WORLD => String("opened its world folder"),
         FILE => String("read a file of its world"),
+        JSON_FILE => String("read one of its world's JSON files"),
         ENTITY_FOLDERS => String("opened its entities folders"),
         POIS => String("read a POI chunk"),
         LOOK => String("took what the generator found saved of a chunk"),
         STARTS => String("read a chunk's saved structure starts"),
         SAVED_POIS => String("read the saved chunks with points of interest"),
         LIGHT_WAITED => String("waited for a step of light"),
+        SENT => String("sent something"),
+        LOGGED => String("logged something"),
         PASS => String("began a main-thread pass in its tick"),
         PASSED => String("ended a main-thread pass in its tick"),
         RPC => String("ran a management client's requests"),
@@ -484,22 +540,31 @@ fn kind_name(tag: u8) -> String {
         ANSWERS => String("waited for the players' answers to a tick's end"),
         FETCHED_STARTS => String("read a chunk's structure starts on the server's thread"),
         PLUGIN_IO => String("took what plugins' async I/O completed"),
+        CHUNK_EPOCH => String("took a plugin chunk event epoch"),
         AUTH_COMPLETION => String("settled a deferred offline login"),
         AUTH_LOGIN => String("asked an offline auth provider"),
+        STARTUP_GAME_PORT => String("started with a game port to tell plugins"),
+        STARTUP_PARALLEL_REGIONS => String("started with regions ticked in parallel"),
+        PLUGIN_ROSTER => String("listed the plugins it started with"),
+        BOOT_PLUGINS_HELD => String("held its plugins back as it started"),
         ADOPTION => String("took over a server"),
         ADOPTED => String("took over a connection"),
         TERRAIN => String("took what a terrain call of the generator came to"),
         TERRAIN_SETTLED => String("settled terrain providers' calls"),
         MOB_AI_SETTLED => String("settled what the clock decided of mob AI calls"),
         ROUTES => String("settled routed plugin calls and query answers"),
+        PLUGIN_LOAD_CLOCKS => String("settled what the clock decided as plugins loaded"),
         PLUGIN_CLOCKS => String("settled what the clock decided of plugin calls"),
         PLUGIN_PLAYER_FILE => String("read a plugin's saved player data file"),
+        PLUGIN_DATA_FOLDER => String("used a plugin's data folder"),
         BLOCK_NUMBERING => String("numbered plugins' block states"),
         WORLDGEN_LOCATE => String("took a worldgen provider's locate answer"),
         WORLD_OPEN => String("settled a provider-backed world open"),
         WORLD_UNLOAD => String("settled a dynamic world unload"),
         WORLD_LIFECYCLE => String("started a dynamic world lifecycle request"),
         WORLD_LIFECYCLE_DONE => String("settled a dynamic world lifecycle request"),
+        FLUSH_FAILED => String("waited for a save that failed"),
+        LOCATED => String("looked for what a locate search had come to"),
         _ => "did something this build doesn't know ({tag})",
     }
 }
@@ -516,6 +581,18 @@ struct Record {
     tag: u8
     body: List<u8>
 }
+
+// Optional metadata for the local identity provider's server_started event.
+const STARTUP_GAME_PORT: u8 = 75
+
+// Whether natural spawning, random ticks, rain and snow ran by region, `parallel-regions`, which
+// changes what they draw. Kept only where they did, so a log without one is of a server that ran
+// them in one pass (CAL-2804).
+const STARTUP_PARALLEL_REGIONS: u8 = 77
+
+// A failed auth call that also disabled its owner. Like verdict 4, it
+// refuses the login and carries no profile. Only the replay needs the distinction.
+pub const AUTH_PROVIDER_DISABLED: u8 = 5
 
 pub struct ReplayPlugin {
     pub id: String
@@ -550,6 +627,8 @@ fn read_plugin_roster(body: own List<u8>) -> List<ReplayPlugin> ! DecodeError {
     return plugins
 }
 
+/// A saved player file a plugin read, by its name, or a call it made on its data folder, by what it
+/// asked, with what that came to (CAL-2839).
 pub struct PlayerFileInput {
     pub key: String
     pub data: List<u8>
@@ -597,11 +676,16 @@ pub struct Link {
     // the plugin host takes whole (CAL-1760).
     routes: List<u8> = []
     player_files: List<PlayerFileInput>? = none
+    data_folders: List<PlayerFileInput>? = none
     // Replaying: what the clock decided of plugins' calls, every `PLUGIN_CLOCKS` record's in
     // order, which the plugin host takes whole; none if the log had none (CAL-1737).
     clocks: List<u8>? = none
     load_clocks: List<u8>? = none
+    recorded_chunk_epochs: bool = false
     plugin_roster: List<ReplayPlugin>? = none
+    recorded_game_port: u16 = 0
+    // Replaying: whether the recording ran natural spawning and random ticks by region.
+    recorded_parallel_regions: bool = false
     // Whether the end of the replay counted what the plugin host left of them, as once.
     clocks_counted: bool = false
     boot_plugins_held: bool = false
@@ -617,7 +701,7 @@ impl Link {
     /// Writes `line` on `conn`, a channel of this process's own, such as its supervisor's, on this
     /// link's sockets, and sends it now. It isn't a client's, so it isn't recorded, and a replay,
     /// which has no sockets, writes nothing.
-    pub fn tell(self, conn: Conn, line: str) {
+    pub fn tell(self, conn: Conn, line: String) {
         let n = self.net else return
         n.write(conn, line.to_bytes())
         n.flush()
@@ -691,6 +775,15 @@ impl Link {
                 if let c = mut link.clocks { c.extend(body) } else { link.clocks = some(body) }
             } else if tag == PLUGIN_LOAD_CLOCKS {
                 if let c = mut link.load_clocks { c.extend(body) } else { link.load_clocks = some(body) }
+            } else if tag == STARTUP_GAME_PORT {
+                if link.recorded_game_port != 0 { fail "the log has more than one startup game port" }
+                var port = Reader.new(body)
+                let ok(value) = port.u16() else fail "the log has an invalid startup game port"
+                if value == 0 or port.left() != 0 { fail "the log has an invalid startup game port" }
+                link.recorded_game_port = value
+            } else if tag == STARTUP_PARALLEL_REGIONS {
+                if not body.is_empty() { fail "the log has an invalid parallel regions record" }
+                link.recorded_parallel_regions = true
             } else if tag == PLUGIN_ROSTER {
                 if link.plugin_roster != none { fail "the log has more than one startup plugin roster" }
                 link.plugin_roster = some(match read_plugin_roster(body) {
@@ -705,6 +798,14 @@ impl Link {
                 }
                 if link.player_files == none { link.player_files = some(List<PlayerFileInput>()) }
                 if let files = mut link.player_files { files.push(PlayerFileInput { key: key, data: file.rest() }) }
+            } else if tag == PLUGIN_DATA_FOLDER {
+                var call = Reader.new(body)
+                let key = match call.string(MAX_FOLDER_CALL) {
+                    ok(key) => key,
+                    err(_) => fail "the log has an invalid plugin data folder call",
+                }
+                if link.data_folders == none { link.data_folders = some(List<PlayerFileInput>()) }
+                if let calls = mut link.data_folders { calls.push(PlayerFileInput { key: key, data: call.rest() }) }
             } else if tag == BLOCK_NUMBERING {
                 link.numbering = some(body)
             } else if tag == BOOT_PLUGINS_HELD and body.is_empty() {
@@ -716,6 +817,10 @@ impl Link {
                 }
                 link.lines.push_last(Record { tag: tag, body: body })
             } else {
+                if tag == CHUNK_EPOCH {
+                    if body.len() != 4 { fail "the log has an invalid plugin chunk event epoch" }
+                    link.recorded_chunk_epochs = true
+                }
                 if tag == ADOPTION {
                     link.has_adoption = true
                     if not body.is_empty() and body[0] == 0 { link.has_counts = true }
@@ -735,6 +840,27 @@ impl Link {
     pub fn take_log(mut self) -> List<u8> {
         let log = self.log.replace(Writer.new()) ?? Writer.new()
         return log.into_bytes()
+    }
+
+    /// Keep the port actually passed to startup listeners. Replay never binds a
+    /// socket and an older recording without this field must still omit it.
+    pub fn startup_game_port(mut self, bound: u16) -> u16 {
+        if self.replaying() { return self.recorded_game_port }
+        if self.recording() and bound != 0 {
+            var w = Writer.new()
+            w.u16(bound)
+            self.put(STARTUP_GAME_PORT, w)
+        }
+        return bound
+    }
+
+    /// Whether natural spawning, random ticks, rain and snow run by region: `wanted`, as
+    /// `parallel-regions` has it, or replaying, as the recording did, whatever it says now
+    /// (CAL-2804).
+    pub fn parallel_regions(mut self, wanted: bool) -> bool {
+        if self.replaying() { return self.recorded_parallel_regions }
+        if self.recording() and wanted { self.put(STARTUP_PARALLEL_REGIONS, Writer.new()) }
+        return wanted
     }
 
     pub fn keep_plugin_roster(mut self, plugins: List<ReplayPlugin>) {
@@ -770,6 +896,23 @@ impl Link {
         }
     }
 
+    /// The calls plugins make on their data folders: a recording's to keep, or a replay's to take.
+    pub fn take_data_folder_tape(mut self) -> PlayerFileTape {
+        if self.replaying() {
+            return PlayerFileTape { replay: some(self.data_folders.take() ?? List<PlayerFileInput>()) }
+        }
+        return PlayerFileTape { recording: self.recording() }
+    }
+
+    pub fn keep_data_folders(mut self, calls: List<PlayerFileInput>) {
+        for call in calls {
+            var w = Writer.new()
+            w.string(call.key, MAX_FOLDER_CALL)
+            w.raw(call.data)
+            self.put(PLUGIN_DATA_FOLDER, w)
+        }
+    }
+
     pub fn compare_player_files(mut self, problem: own String?) {
         if not self.replaying() { return }
         if let why = problem {
@@ -779,6 +922,11 @@ impl Link {
             if not unread.is_empty() {
                 self.compared += 1
                 self.differ("the replay did not read plugin player file {unread[0].key}")
+            }
+        } else if let unmade = self.data_folders.take() {
+            if not unmade.is_empty() {
+                self.compared += 1
+                self.differ("the replay did not make the data folder call {unmade[0].key}")
             }
         }
     }
@@ -839,6 +987,12 @@ impl Link {
 
     // --- What the server's loop hands it ---
 
+    pub fn gate_settle(mut self) {
+        if self.recording() {
+            self.put(GATE_SETTLE, Writer.new())
+        }
+    }
+
     pub fn adoption(mut self, step: own AdoptionStep) {
         if not self.recording() { return }
         var w = Writer.new()
@@ -852,12 +1006,16 @@ impl Link {
             AdoptionStep.Stage(now, players) => {
                 // Each Stage tag names a player format, so an older replay refuses state it can't restore.
                 let queued = players.any(|p| not p.kept_entities.is_empty())
+                let translated = players.any(|p| p.claim != none)
                 let waived = players.any(|p| p.waived != 0)
                 let guarded = players.any(|p| p.digging.stop_cancelled)
-                w.u8(if waived { ADOPTION_STAGE_LOGIN_WAIVER } else if queued { ADOPTION_STAGE_KEPT_ENTITIES } else if guarded { ADOPTION_STAGE_CANCELLED_BREAK } else { ADOPTION_STAGE_PLAYERS })
+                let hooked = players.any(|p| not p.hooks.is_plain())
+                let placed = players.any(|p| p.handshake != none)
+                let packed = players.any(|p| p.pack_known)
+                w.u8(if hooked { ADOPTION_STAGE_HOOKS } else if packed { ADOPTION_STAGE_PACK } else if placed { ADOPTION_STAGE_HOST } else if translated { ADOPTION_STAGE_HANDSHAKE } else if waived { ADOPTION_STAGE_LOGIN_WAIVER } else if queued { ADOPTION_STAGE_KEPT_ENTITIES } else if guarded { ADOPTION_STAGE_CANCELLED_BREAK } else { ADOPTION_STAGE_PLAYERS })
                 w.i64(i64.wrap(now))
                 w.count(players.len())
-                for p in players { p.write_stage(mut w, if waived { 11 } else if queued { 10 } else if guarded { 9 } else { 8 }) }
+                for p in players { p.write_stage(mut w, if hooked { 15 } else if packed { 14 } else if placed { 13 } else if translated { 12 } else if waived { 11 } else if queued { 10 } else if guarded { 9 } else { 8 }) }
             },
             AdoptionStep.Check => w.u8(2),
             AdoptionStep.Go(now, changes, behind, locale, auto) => {
@@ -1413,6 +1571,17 @@ impl Link {
         self.put(WITHDRAWN, w)
     }
 
+    /// Whether a flush the server waited for saved everything, or a save's chunks could go to the
+    /// world, as `worked` says: recorded where not, and a replay, which writes nothing, gives what the
+    /// recording's came to (CAL-3007).
+    pub fn flushed(mut self, worked: bool) -> bool {
+        if self.recording() and not worked { self.put(FLUSH_FAILED, Writer.new()) }
+        if not self.replaying() { return worked }
+        if self.stopped != none or self.inputs.is_empty() or self.inputs[0].tag != FLUSH_FAILED { return true }
+        _ = self.inputs.pop_first()
+        return false
+    }
+
     /// Records what one of the saver's saves logged, as the server is handed it, if it logged
     /// anything.
     pub fn saved(mut self, lines: List<Entry>) {
@@ -1437,24 +1606,7 @@ impl Link {
         w.varint(i32.wrap(dim))
         w.varint(pos.x)
         w.varint(pos.z)
-        var flags = 0u8
-        if scan.stored {
-            flags |= 2u8
-        }
-        if scan.failed {
-            flags |= 4u8
-        }
-        let structures = if scan.unavailable { some(Tag.Str(String("StorageProviderException"))) } else { scan.structures.copy() }
-        if structures != none {
-            flags |= 1u8
-        }
-        w.u8(flags)
-        write_entries(mut w, scan.lines)
-        if let t = structures {
-            var bytes = List<u8>()
-            t.write_unnamed(mut bytes)
-            w.raw(bytes)
-        }
+        write_scan(mut w, scan)
         self.put(STARTS, w)
     }
 
@@ -1690,6 +1842,12 @@ impl Link {
         return try net.connect_local(name)
     }
 
+    /// The sockets themselves, for what's sent past the recording: a resource pack's download, which
+    /// no replay sends. Replaying, there are none.
+    pub fn sockets(self) -> Net? {
+        return self.net
+    }
+
     /// The connection's address, as `Net.peer` gives it.
     pub fn peer(mut self, c: Conn) -> Address? {
         if self.replaying() {
@@ -1758,6 +1916,26 @@ impl Link {
         return bytes
     }
 
+    /// Reads what arrived on `c` into `bytes` (cleared first), avoiding per-slot `List`
+    /// allocations when sockets have no unread data.
+    pub fn read_into(mut self, c: Conn, bytes: mut List<u8>) {
+        bytes.clear()
+        if self.replaying() {
+            if let r = self.answer(READ) {
+                var rr = r
+                bytes.extend(rr.rest())
+            }
+            return
+        }
+        let net = self.net else return
+        _ = net.read(c, mut bytes)
+        if self.recording() {
+            var w = Writer.new()
+            w.raw(bytes)
+            self.put(READ, w)
+        }
+    }
+
     // Inherited ciphers never enter the recording. The replay's decoder
     // receives these same plaintext frames via the ordinary READ record.
     pub fn record_adopted_read(mut self, c: Conn, decoder: mut Decoder) -> usize {
@@ -1821,6 +1999,24 @@ impl Link {
         return live
     }
 
+    pub fn allows_chunk_events(self) -> bool {
+        return not self.replaying() or self.recorded_chunk_epochs
+    }
+
+    pub fn chunk_epoch(mut self, live: own List<u8>) -> List<u8> {
+        if self.replaying() {
+            if not self.recorded_chunk_epochs { return [] }
+            var r = self.answer(CHUNK_EPOCH) else return []
+            return r.rest()
+        }
+        if self.recording() {
+            var w = Writer.new()
+            w.raw(live.copy())
+            self.put(CHUNK_EPOCH, w)
+        }
+        return live
+    }
+
     pub fn record_auth_login(mut self, token: u64, verdict: u8, payload: List<u8>, effects: List<u8>) {
         if not self.recording() { return }
         var w = Writer.new()
@@ -1836,7 +2032,7 @@ impl Link {
         if let ok(found) = r.i64() {
             if u64.wrap(found) == token {
                 if let ok(verdict) = r.u8() {
-                    if verdict == 0 or verdict == 1 or verdict == 2 or verdict == 4 {
+                    if verdict == 0 or verdict == 1 or verdict == 2 or verdict == 4 or verdict == AUTH_PROVIDER_DISABLED {
                         if let ok(payload) = r.byte_array_in_left() {
                             if verdict == 1 or verdict == 2 or payload.is_empty() {
                                 return some((verdict, payload, r.rest()))
@@ -1991,12 +2187,12 @@ impl Link {
         return self.load_clocks.take()
     }
 
-    /// Replaying, whether what the recording kept of the clock's decisions begins with `mark`,
-    /// as one made since plugins' calls were charged their thread's CPU time does (CAL-1967).
-    pub fn clocks_begin_with(self, mark: u8) -> bool {
+    /// Replaying, whether what the recording kept of the clock's decisions begins with `marks`,
+    /// which say what rules its plugins' calls went by (CAL-1967).
+    pub fn clocks_begin_with(self, marks: List<u8>) -> bool {
         if not self.replaying() { return false }
         let c = self.clocks else return false
-        return not c.is_empty() and c[0] == mark
+        return c.len() >= marks.len() and c[..marks.len()] == marks
     }
 
     /// Replaying, whether the recording ran terrain providers live, which its replay then
@@ -2090,6 +2286,18 @@ impl Link {
         return some(status)
     }
 
+    /// Replaying, what the next flush of a plugin's world in the log came to, for its unload or for what else
+    /// closes it, with what was recorded during the flush still before it. `none` where the log ends before that.
+    pub fn next_flush_outcome(self) -> u8? {
+        if not self.replaying() or self.stopped != none { return none }
+        for record in self.inputs {
+            if record.tag != WORLD_UNLOAD and record.tag != WORLD_LIFECYCLE { continue }
+            // Its last byte in both. One without a byte is told of where it's read.
+            return if record.body.is_empty() { none } else { some(record.body[record.body.len() - 1]) }
+        }
+        return none
+    }
+
     pub fn next_world_lifecycle(self) -> bool {
         return self.replaying() and self.stopped == none and not self.inputs.is_empty() and self.inputs[0].tag == WORLD_LIFECYCLE_DONE
     }
@@ -2160,15 +2368,49 @@ impl Link {
         return answer
     }
 
+    /// What has come of a `locate` search where the server looks for it, `stage`: `live`, recorded, as
+    /// the clock decides it. None where it's still to come, or nothing searches off the tick. A replay
+    /// has what the recording had there, so it answers and reads on the same ticks (CAL-3075); none
+    /// as its command runs is a log made before these were kept.
+    pub fn locate_came(mut self, stage: LocateStage, live: own LocateCame?) -> LocateCame? {
+        if self.replaying() {
+            if self.stopped != none or self.inputs.is_empty() or self.inputs[0].tag != LOCATED { return none }
+            let whose = locate_stage(stage)
+            if self.inputs[0].body.len() < whose.len() or self.inputs[0].body[..whose.len()] != whose[..] { return none }
+            let record = self.inputs.pop_first() else return none
+            var r = Reader.new(record.body)
+            match read_located(mut r, whose.len()) {
+                ok(came) => return some(came),
+                err(e) => self.damaged(e),
+            }
+            return none
+        }
+        let came = live else return none
+        if self.recording() {
+            var w = Writer.new()
+            w.raw(locate_stage(stage))
+            match came {
+                LocateCame.Late => w.bool(false),
+                LocateCame.Found(found) => {
+                    w.bool(true)
+                    write_nearest(mut w, found)
+                },
+            }
+            self.put(LOCATED, w)
+        }
+        return some(came)
+    }
+
     /// Replaying, stops: what the recording kept of its plugins' clocks can't be read (CAL-1737).
     pub fn clocks_damaged(mut self) {
         self.stop("the log is damaged: what the clock decided of its plugins' calls can't be read")
     }
 
     /// Replaying, counts what the plugin host found of the recording's clock decisions once the
-    /// replay ends: `missing` the replay made that the recording had none of, and `left` the
-    /// recording had that the replay didn't make (CAL-1737).
-    pub fn clocks_unmatched(mut self, missing: u64, left: usize) {
+    /// replay ends: `missing` the replay made that the recording had none of, `left` the
+    /// recording had that the replay didn't make (CAL-1737), and `unfollowed` calls whose turns
+    /// took a run ahead in the recording that the replay's couldn't take (CAL-2551).
+    pub fn clocks_unmatched(mut self, missing: u64, left: usize, unfollowed: u64 = 0) {
         if not self.replaying() or self.clocks_counted { return }
         self.clocks_counted = true
         if missing > 0 {
@@ -2178,6 +2420,10 @@ impl Link {
         if left > 0 {
             self.compared += 1
             self.differ("the recording's clock decided {left} plugin calls the replay didn't make")
+        }
+        if unfollowed > 0 {
+            self.compared += 1
+            self.differ("the recording's turns took {unfollowed} plugin calls' runs ahead the replay's couldn't take")
         }
     }
 
@@ -2487,6 +2733,13 @@ impl Link {
         }
     }
 
+    /// Closes the connection now, what's queued on it dropped, as `Net.abort`.
+    pub fn abort(self, c: Conn) {
+        if let net = self.net {
+            net.abort(c)
+        }
+    }
+
     /// Stops listening on `port`, closing this program's listener, as a restart by transfer does
     /// before it asks whether the address it sends players to answers, so this server, stopping,
     /// doesn't answer for it (CAL-910).
@@ -2513,7 +2766,7 @@ impl Link {
 
     /// Records that the server queued `packet`, its ID then its fields, or bytes that go as they
     /// are, for the connection; replaying, compares it with what the recording queued next.
-    pub fn sent(mut self, c: Conn, packet: List<u8>) {
+    pub fn sent(mut self, c: Conn, packet: List<u8>, replay_check: bool = true) {
         if self.mode == Mode.Live {
             return
         }
@@ -2527,6 +2780,9 @@ impl Link {
                 panic("writing packet dump: {e}")
             }
             self.packet_offset = next
+        }
+        if not replay_check {
+            return
         }
         var w = Writer.new()
         w.varlong(i64(c.id()))
@@ -2548,10 +2804,9 @@ impl Link {
         }
     }
 
-    /// Records a line the server logged; replaying, compares it with what the recording logged
-    /// next.
+    /// Records a deterministic log line; replaying, compares it with the next recorded line.
     pub fn logged(mut self, e: Entry) {
-        if self.mode == Mode.Live {
+        if self.mode == Mode.Live or not e.replay_check {
             return
         }
         var w = Writer.new()
@@ -2641,6 +2896,10 @@ fn read_input(tag: u8, r: mut Reader) -> Input? ! DecodeError {
         },
         TICK => return some(Input.Tick(u64.wrap(try r.varlong()))),
         SWEEP => return some(Input.Sweep(u64.wrap(try r.varlong()))),
+        GATE_SETTLE => {
+            if r.left() != 0 { fail DecodeError { message: String("trailing Rig gate settlement bytes") } }
+            return some(Input.GateSettle)
+        },
         CLOCK => return some(Input.Clock(Timestamp { unix_ms: try r.varlong() })),
         COMMAND => {
             let n = r.left()
@@ -2918,7 +3177,34 @@ fn read_starts(r: mut Reader) -> (usize, ChunkPos, StartsScan) ! DecodeError {
     let dim = usize.wrap(try r.varint())
     let x = try r.varint()
     let z = try r.varint()
-    let pos = ChunkPos { x: x, z: z }
+    return (dim, ChunkPos { x: x, z: z }, try read_scan(mut r))
+}
+
+// A look at a chunk's saved starts, whose `structures` compound, where it has one, is the rest of
+// what `w` holds.
+fn write_scan(w: mut Writer, scan: StartsScan) {
+    var flags = 0u8
+    if scan.stored {
+        flags |= 2u8
+    }
+    if scan.failed {
+        flags |= 4u8
+    }
+    let structures = if scan.unavailable { some(Tag.Str(String("StorageProviderException"))) } else { scan.structures.copy() }
+    if structures != none {
+        flags |= 1u8
+    }
+    w.u8(flags)
+    write_entries(mut w, scan.lines)
+    if let t = structures {
+        var bytes = List<u8>()
+        t.write_unnamed(mut bytes)
+        w.raw(bytes)
+    }
+}
+
+// What `write_scan` wrote.
+fn read_scan(r: mut Reader) -> StartsScan ! DecodeError {
     let flags = try r.u8()
     if flags > 7u8 {
         fail DecodeError { message: "no such look at saved starts as {flags}" }
@@ -2926,7 +3212,7 @@ fn read_starts(r: mut Reader) -> (usize, ChunkPos, StartsScan) ! DecodeError {
     var scan = StartsScan { stored: (flags & 2u8) != 0u8, failed: (flags & 4u8) != 0u8 }
     scan.lines = try read_entries(mut r)
     if (flags & 1u8) == 0u8 {
-        return (dim, pos, scan)
+        return scan
     }
     let bytes = r.rest()
     var at: usize = 0
@@ -2941,7 +3227,116 @@ fn read_starts(r: mut Reader) -> (usize, ChunkPos, StartsScan) ! DecodeError {
         },
         err(_) => fail DecodeError { message: String("a look at saved starts isn't NBT") },
     }
-    return (dim, pos, scan)
+    return scan
+}
+
+// Where a `locate` search is looked for, first in its record, so a replay sees whose it is.
+fn locate_stage(stage: LocateStage) -> List<u8> {
+    var w = Writer.new()
+    let (kind, at) = match stage {
+        LocateStage.Asked(dim) => (0u8, dim),
+        LocateStage.Answered(at) => (1u8, at),
+        LocateStage.Reads(at) => (2u8, at),
+    }
+    w.u8(kind)
+    w.varint(i32.wrap(at))
+    return w.into_bytes()
+}
+
+// What `locate_came` recorded, after the `skip` bytes that say whose it is.
+fn read_located(r: mut Reader, skip: usize) -> LocateCame ! DecodeError {
+    _ = try r.bytes(skip)
+    if not try r.bool() {
+        if r.left() != 0 { fail DecodeError { message: String("trailing locate search bytes") } }
+        return LocateCame.Late
+    }
+    let found = try read_nearest(mut r)
+    if r.left() != 0 { fail DecodeError { message: String("trailing locate search bytes") } }
+    return LocateCame.Found(found)
+}
+
+fn write_strings(w: mut Writer, all: List<String>) {
+    w.count(all.len())
+    for s in all { w.byte_array(s.to_bytes()) }
+}
+
+fn read_strings(r: mut Reader) -> List<String> ! DecodeError {
+    var out = List<String>()
+    let n = try r.count(1048576)
+    for _ in 0..n { out.push(text(try r.byte_array_in_left())) }
+    return out
+}
+
+// What a search found, all of it.
+fn write_nearest(w: mut Writer, found: Nearest) {
+    w.bool(found.at != none)
+    if let (x, y, z) = found.at { write_locate_pos(mut w, BlockPos { x: x, y: y, z: z }) }
+    w.bool(found.chunk != none)
+    if let (x, z) = found.chunk {
+        w.varint(x)
+        w.varint(z)
+    }
+    w.byte_array(found.structure.to_bytes())
+    w.varint(found.biome)
+    w.bool(found.invalid)
+    w.bool(found.placed)
+    w.bool(found.stopped_at != none)
+    if let far = found.stopped_at { w.varlong(far) }
+    write_strings(mut w, found.missing)
+    write_strings(mut w, found.problems)
+    w.varlong(i64.wrap(found.nanos))
+    write_entries(mut w, found.logged)
+    w.count(found.reads.len())
+    for (x, z) in found.reads {
+        w.varint(x)
+        w.varint(z)
+    }
+    w.count(found.scans.len())
+    for (x, z, scan) in found.scans {
+        w.varint(x)
+        w.varint(z)
+        var body = Writer.new()
+        write_scan(mut body, scan)
+        w.byte_array(body.into_bytes())
+    }
+}
+
+fn read_nearest(r: mut Reader) -> Nearest ! DecodeError {
+    var found = Nearest {}
+    if try r.bool() {
+        let at = try read_locate_pos(mut r)
+        found.at = some((at.x, at.y, at.z))
+    }
+    if try r.bool() {
+        let x = try r.varint()
+        let z = try r.varint()
+        found.chunk = some((x, z))
+    }
+    found.structure = text(try r.byte_array_in_left())
+    found.biome = try r.varint()
+    found.invalid = try r.bool()
+    found.placed = try r.bool()
+    if try r.bool() { found.stopped_at = some(try r.varlong()) }
+    found.missing = try read_strings(mut r)
+    found.problems = try read_strings(mut r)
+    found.nanos = u64.wrap(try r.varlong())
+    found.logged = try read_entries(mut r)
+    // As many as the bytes left can hold: a search may look at every saved chunk there is.
+    let most = r.left()
+    let reads = try r.count(most)
+    for _ in 0..reads {
+        let x = try r.varint()
+        let z = try r.varint()
+        found.reads.push((x, z))
+    }
+    let scans = try r.count(most)
+    for _ in 0..scans {
+        let x = try r.varint()
+        let z = try r.varint()
+        var body = Reader.new(try r.byte_array_in_left())
+        found.scans.push((x, z, try read_scan(mut body)))
+    }
+    return found
 }
 
 // A read of the chunks saved with points of interest, as `saved_pois_read` records it: its
@@ -3016,7 +3411,7 @@ fn read_fetched_starts(r: mut Reader) -> (usize, ChunkPos, Tag?) ! DecodeError {
 // Whether a record of the kind `tag` is something the server asked for as it handled what it
 // was handed, rather than what its loop hands it.
 fn asked(tag: u8) -> bool {
-    return tag == READ or tag == PEER or tag == RANDOM or tag == KEY or tag == DONE or tag == RESPONSE or tag == WORLD or tag == FILE or tag == ENTITY_FOLDERS or tag == JSON_FILE or tag == STARTS or tag == SAVED_POIS or tag == LIGHT_WAITED or tag == ANSWERS or tag == FETCHED_STARTS or tag == ADOPTED or tag == PLUGIN_IO or tag == TERRAIN_SETTLED or tag == MOB_AI_SETTLED or tag == WORLDGEN_LOCATE or tag == WORLD_OPEN or tag == WORLD_UNLOAD or tag == WORLD_LIFECYCLE or tag == WORLD_LIFECYCLE_DONE or tag == AUTH_COMPLETION or tag == AUTH_LOGIN
+    return tag == READ or tag == PEER or tag == RANDOM or tag == KEY or tag == DONE or tag == RESPONSE or tag == WORLD or tag == FILE or tag == ENTITY_FOLDERS or tag == JSON_FILE or tag == STARTS or tag == SAVED_POIS or tag == LIGHT_WAITED or tag == ANSWERS or tag == FETCHED_STARTS or tag == ADOPTED or tag == PLUGIN_IO or tag == CHUNK_EPOCH or tag == TERRAIN_SETTLED or tag == MOB_AI_SETTLED or tag == WORLDGEN_LOCATE or tag == WORLD_OPEN or tag == WORLD_UNLOAD or tag == WORLD_LIFECYCLE or tag == WORLD_LIFECYCLE_DONE or tag == AUTH_COMPLETION or tag == AUTH_LOGIN or tag == FLUSH_FAILED or tag == LOCATED
 }
 
 fn read_locate_answer(r: mut Reader) -> LocateAnswer ! DecodeError {

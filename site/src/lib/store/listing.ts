@@ -34,13 +34,6 @@ export interface DirectoryTable {
 	issues?: string;
 }
 
-/** The built-in banner art a listing without screenshots shows. */
-export const BANNER_ART = ['Summit', 'Mesa', 'Pines', 'Moonrise', 'Orchard', 'Aurora', 'Seabreeze', 'Dunes', 'Embers', 'Cobalt'] as const;
-export type BannerArt = (typeof BANNER_ART)[number];
-
-/** The built-in art for an ID, the same on every page. */
-export const bannerOf = (id: string): BannerArt => BANNER_ART[[...id].reduce((n, c) => (31 * n + c.charCodeAt(0)) >>> 0, 0) % BANNER_ART.length];
-
 /** A publishing account. Profiles with display names come later (CAL-1930). */
 export interface Account {
 	provider: string;
@@ -55,6 +48,8 @@ export interface Image {
 	height: number;
 	/** Where a gallery image is cropped as the banner, from 0 at its left or top edge to FOCUS_MAX. */
 	focus?: number;
+	/** How wide it is in pixels of its own when it's pixel art. */
+	pixels?: number;
 }
 
 /** The furthest a banner's crop goes, as the directory's FOCUS_MAX. */
@@ -97,7 +92,6 @@ export interface Listing {
 	icon?: Image;
 	gallery: Image[];
 	video?: Image;
-	banner: BannerArt;
 	/** The plugin's own license as an SPDX expression. A port's is in its port table. */
 	license?: string;
 	description?: string;
@@ -105,12 +99,21 @@ export interface Listing {
 	trailer?: string;
 }
 
-/** A featured list an admin sets, titled in every language: the shape the directory service's
+// Earlier directory entries have no Norwegian or Swedish title. Preserve that when editing them.
+type OptionalTitleLocale = 'nb' | 'sv';
+type FeaturedTitle = Record<Exclude<Locale, OptionalTitleLocale>, string> & Partial<Record<OptionalTitleLocale, string>>;
+
+/** Whether a featured title may leave out `locale`, as catalogs from before it was added do. */
+export function optionalTitle(locale: Locale): locale is OptionalTitleLocale {
+	return locale === 'nb' || locale === 'sv';
+}
+
+/** A featured list an admin sets: the shape the directory service's
  *  /api/v1/featured sends and /api/v1/admin/featured takes. */
 export interface Shelf {
 	id: string;
 	tab: 'plugins' | 'ports';
-	title: Record<Locale, string>;
+	title: FeaturedTitle;
 	/** Approval IDs, in order. */
 	items: string[];
 	/** Whether the list is ranked, which numbers its entries. */
@@ -121,7 +124,7 @@ export interface Shelf {
  *  UTC days, its art, and its entries, which the store tags with its title. */
 export interface StoreEvent {
 	tab: 'plugins' | 'ports';
-	title: Record<Locale, string>;
+	title: FeaturedTitle;
 	starts: string;
 	ends: string;
 	art: string | null;
@@ -139,16 +142,16 @@ export interface Category {
 
 /** The categories a [directory] table accepts, in src/server/i18n.calx's order. */
 export const CATEGORIES: Category[] = [
-	{ id: 'admin', name: { en: 'Admin', zh: '管理', ja: '管理', es: 'Administración', pt: 'Administração' } },
-	{ id: 'chat', name: { en: 'Chat', zh: '聊天', ja: 'チャット', es: 'Chat', pt: 'Chat' } },
-	{ id: 'economy', name: { en: 'Economy', zh: '经济', ja: '経済', es: 'Economía', pt: 'Economia' } },
-	{ id: 'gameplay', name: { en: 'Gameplay', zh: '玩法', ja: 'ゲームプレイ', es: 'Jugabilidad', pt: 'Jogabilidade' } },
-	{ id: 'library', name: { en: 'Libraries', zh: '库', ja: 'ライブラリ', es: 'Bibliotecas', pt: 'Bibliotecas' } },
-	{ id: 'minigames', name: { en: 'Minigames', zh: '小游戏', ja: 'ミニゲーム', es: 'Minijuegos', pt: 'Minijogos' } },
-	{ id: 'protection', name: { en: 'Protection', zh: '保护', ja: '保護', es: 'Protección', pt: 'Proteção' } },
-	{ id: 'utility', name: { en: 'Utilities', zh: '实用工具', ja: 'ユーティリティ', es: 'Utilidades', pt: 'Utilitários' } },
-	{ id: 'world', name: { en: 'World', zh: '世界', ja: 'ワールド', es: 'Mundo', pt: 'Mundo' } },
-	{ id: 'other', name: { en: 'Other', zh: '其他', ja: 'その他', es: 'Otros', pt: 'Outros' } },
+	{ id: 'admin', name: { en: 'Admin', zh: '管理', ja: '管理', es: 'Administración', pt: 'Administração', nb: 'Administrasjon', sv: 'Administration' } },
+	{ id: 'chat', name: { en: 'Chat', zh: '聊天', ja: 'チャット', es: 'Chat', pt: 'Chat', nb: 'Chat', sv: 'Chatt' } },
+	{ id: 'economy', name: { en: 'Economy', zh: '经济', ja: '経済', es: 'Economía', pt: 'Economia', nb: 'Økonomi', sv: 'Ekonomi' } },
+	{ id: 'gameplay', name: { en: 'Gameplay', zh: '玩法', ja: 'ゲームプレイ', es: 'Jugabilidad', pt: 'Jogabilidade', nb: 'Spillmekanikk', sv: 'Spelmekanik' } },
+	{ id: 'library', name: { en: 'Libraries', zh: '库', ja: 'ライブラリ', es: 'Bibliotecas', pt: 'Bibliotecas', nb: 'Biblioteker', sv: 'Bibliotek' } },
+	{ id: 'minigames', name: { en: 'Minigames', zh: '小游戏', ja: 'ミニゲーム', es: 'Minijuegos', pt: 'Minijogos', nb: 'Minispill', sv: 'Minispel' } },
+	{ id: 'protection', name: { en: 'Protection', zh: '保护', ja: '保護', es: 'Protección', pt: 'Proteção', nb: 'Beskyttelse', sv: 'Skydd' } },
+	{ id: 'utility', name: { en: 'Utilities', zh: '实用工具', ja: 'ユーティリティ', es: 'Utilidades', pt: 'Utilitários', nb: 'Verktøy', sv: 'Verktyg' } },
+	{ id: 'world', name: { en: 'World', zh: '世界', ja: 'ワールド', es: 'Mundo', pt: 'Mundo', nb: 'Verden', sv: 'Värld' } },
+	{ id: 'other', name: { en: 'Other', zh: '其他', ja: 'その他', es: 'Otros', pt: 'Outros', nb: 'Annet', sv: 'Övrigt' } },
 ];
 
 type Json = Record<string, unknown>;
@@ -178,7 +181,7 @@ export function translationsOf(value: unknown): Translations {
 export function imageOf(v: unknown): Image | null {
 	if (!isObject(v) || !count(v.width) || !count(v.height)) return null;
 	const url = imageSrc(text(v.url) ?? null);
-	return url ? { url, alt: text(v.alt) ?? '', width: v.width, height: v.height, ...(isFocus(v.focus) ? { focus: v.focus } : {}) } : null;
+	return url ? { url, alt: text(v.alt) ?? '', width: v.width, height: v.height, ...(isFocus(v.focus) ? { focus: v.focus } : {}), ...(count(v.pixels) ? { pixels: v.pixels } : {}) } : null;
 }
 
 /** A LISTING from the service, or null when it is malformed. Only what the pages read is checked;
@@ -213,16 +216,23 @@ export function apiListingOf(v: unknown): ApiListing | null {
 	};
 }
 
+function titleOf(value: unknown): FeaturedTitle | null {
+	if (!isObject(value)) return null;
+	const entries = LOCALES.filter((l) => !optionalTitle(l) || value[l] !== undefined);
+	if (!entries.every((l) => typeof value[l] === 'string')) return null;
+	return Object.fromEntries(entries.map((l) => [l, value[l]])) as FeaturedTitle;
+}
+
 /** A shelf from the service, or null when it is malformed. */
 export function shelfOf(v: unknown): Shelf | null {
-	if (!isObject(v) || !isObject(v.title) || !Array.isArray(v.items)) return null;
+	if (!isObject(v) || !Array.isArray(v.items)) return null;
 	const id = text(v.id);
-	const title = v.title;
-	if (!id || (v.tab !== 'plugins' && v.tab !== 'ports') || !LOCALES.every((l) => typeof title[l] === 'string')) return null;
+	const title = titleOf(v.title);
+	if (!id || (v.tab !== 'plugins' && v.tab !== 'ports') || !title) return null;
 	return {
 		id,
 		tab: v.tab,
-		title: Object.fromEntries(LOCALES.map((l) => [l, title[l]])) as Record<Locale, string>,
+		title,
 		items: v.items.filter((i): i is string => typeof i === 'string'),
 		ranked: v.ranked === true,
 	};
@@ -235,15 +245,15 @@ export const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 export const isDay = (s: string) => DAY.test(s) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
 
 export function eventOf(v: unknown): StoreEvent | null {
-	if (!isObject(v) || !isObject(v.title) || !Array.isArray(v.entries)) return null;
-	const title = v.title;
+	if (!isObject(v) || !Array.isArray(v.entries)) return null;
+	const title = titleOf(v.title);
 	const starts = text(v.starts) ?? '';
 	const ends = text(v.ends) ?? '';
 	if ((v.tab !== 'plugins' && v.tab !== 'ports') || (v.placement !== 'feature' && v.placement !== 'strip')) return null;
-	if (!isDay(starts) || !isDay(ends) || ends < starts || !LOCALES.every((l) => typeof title[l] === 'string')) return null;
+	if (!isDay(starts) || !isDay(ends) || ends < starts || !title) return null;
 	return {
 		tab: v.tab,
-		title: Object.fromEntries(LOCALES.map((l) => [l, title[l]])) as Record<Locale, string>,
+		title,
 		starts,
 		ends,
 		art: imageSrc(text(v.art) ?? null),
@@ -275,7 +285,6 @@ export function listingOf(l: ApiListing, locale: Locale = 'en'): Listing {
 		...(l.icon ? { icon: l.icon } : {}),
 		gallery: l.gallery,
 		...(l.video ? { video: l.video } : {}),
-		banner: bannerOf(l.id),
 		...(e.license ? { license: e.license } : {}),
 		...(description ? { description } : {}),
 		...(l.commands.length ? { commands: l.commands } : {}),

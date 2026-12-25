@@ -1,5 +1,5 @@
 /// Checks the Wasmtime plugin runtime (P7.10, CAL-1571): the sidecar pins match the release
-/// packer's, every fault has an alert in each of the five languages, and inter-plugin calls route
+/// packer's, every fault has an alert in each of the six languages, and inter-plugin calls route
 /// by plugin ID whatever runtime each plugin is in. Where `calx` and `wasm-ld` are installed, it
 /// builds real Calx `--target wasm32` plugins and runs them through `WasmRuntime` with the pinned
 /// Wasmtime sidecar (downloaded once into cache/ if it isn't beside the test): host imports through
@@ -17,6 +17,8 @@ import plugin.abi_v1.{
 }
 import plugin.host.{HostBox}
 import plugin.isolation.{LOAD_BUDGET_MS, native_heap, routed_clock, set_clock, stalled_clock}
+import plugin.capabilities.{DEFAULT_HEAP_MB}
+import plugin.thread_clock.{call_begins_ns}
 import plugin.wasm.{EXPORT_ON_LOAD, PluginRouter, WasmConfig, WasmError, WasmInstance, WasmLimits, WasmPlugin, WasmRuntime, WasmStores, event_call, wasmtime_version}
 import plugin.wasm_bridge.{EndpointCall, FaultKind, PluginEndpoint, PluginFault, PluginRuntime}
 import plugin.wasm_sidecar.{SidecarError, WASMTIME_VERSION, pin_for, pins}
@@ -27,9 +29,10 @@ import std.env.{os, script, variable}
 import std.fs.{current_dir, is_file, read, read_text, remove_dir_all, temp_dir, write_text}
 import std.path
 import std.plugin.{Heap}
-import std.process.{Command, Output, which}
+import std.process.{Command, Output}
 import std.thread.{Task, sleep}
 import std.time.{Instant}
+import test.support.plugin_compiler.{has_wasm_ld, test_calx}
 
 fn check(good: bool, what: String) {
     if not good {
@@ -259,32 +262,32 @@ fn alerts_in_every_language() {
     for kind in kinds {
         let f = PluginFault { plugin: String("homes"), kind: kind.copy() }
         var seen = Set<String>()
-        for loc in [Locale.En, Locale.Zh, Locale.Ja, Locale.Es, Locale.Pt] {
+        for loc in Locale.all() {
             let alert = f.alert(loc)
             check(alert.contains("homes") and not alert.contains("—"), "{loc.code()} alert: {alert}")
             seen.insert(alert)
         }
-        check(seen.len() == 5, "each language words {f.what(Locale.En)} its own way")
+        check(seen.len() == Locale.all().len(), "each language words {f.what(Locale.En)} its own way")
     }
     check(PluginFault { plugin: String("x"), kind: FaultKind.Memory(67108864) }.what(Locale.En).contains("64 MiB"), "the memory cap in MiB")
     let entry = PluginFault { plugin: String("homes"), kind: FaultKind.Fuel(10) }.log_entry(Locale.Es)
     check(entry.level == Level.Error and entry.message.contains("homes") and entry.message.contains("10 ms"), "the alert as a log line: {entry.message}")
     check(not PluginFault { plugin: String("x"), kind: FaultKind.Busy }.poisons() and PluginFault { plugin: String("x"), kind: FaultKind.Fuel(1) }.poisons(), "which faults poison")
     let l = WasmLimits {}
-    check(l.tick_ms == 10 and l.worldgen_ms == 500 and l.memory_bytes == 64 * 1024 * 1024, "the default budgets and cap")
+    check(l.tick_ms == 10 and l.worldgen_ms == 500 and l.memory_bytes == u64.wrap(DEFAULT_HEAP_MB) * 1048576, "the default budgets and cap, as a server gives them")
     check(l.budget_ms(CtxToken.make(SCOPE_REGION, false, 1, 1)) == 10 and l.budget_ms(CtxToken.make(SCOPE_WORLDGEN, false, 1, 1)) == 500 and l.budget_ms(CtxToken.make(SCOPE_GLOBAL, true, 1, 1)) == l.load_ms, "each scope's budget")
     let missing = WasmError.Sidecar(SidecarError.Missing([String("/srv/libwasmtime.so")]))
-    for loc in [Locale.En, Locale.Zh, Locale.Ja, Locale.Es, Locale.Pt] {
+    for loc in Locale.all() {
         check(missing.message(loc).contains("/srv/libwasmtime.so"), "the missing sidecar's message in {loc.code()}")
     }
     let bad_export = WasmError.ExportShape(String("homes"), String("calcite_v1_plugin_abi"))
     var export_msgs = Set<String>()
-    for loc in [Locale.En, Locale.Zh, Locale.Ja, Locale.Es, Locale.Pt] {
+    for loc in Locale.all() {
         let m = bad_export.message(loc)
         check(m.contains("homes") and m.contains("calcite_v1_plugin_abi") and not m.contains("—"), "{loc.code()} export shape: {m}")
         export_msgs.insert(m)
     }
-    check(export_msgs.len() == 5, "each language words ExportShape its own way")
+    check(export_msgs.len() == Locale.all().len(), "each language words ExportShape its own way")
 }
 
 fn native_routing() {
@@ -325,15 +328,6 @@ fn repo_root() -> String {
         }
         dir = up
     }
-}
-
-fn calx_path() -> String? {
-    if let given = variable("CALX") {
-        if not given.is_empty() {
-            return some(given)
-        }
-    }
-    return which("calx")
 }
 
 fn run(calx: String, args: List<String>, dir: String) -> Output {
@@ -745,6 +739,8 @@ fn guest_stack(rt: WasmRuntime, bytes: List<u8>) {
     check(stack.pooled(SCOPE_REGION) == 0, "a worker with an exhausted stack isn't pooled")
     var replacement = worker(mut stack, SCOPE_REGION, 0)
     same(recursive_call(mut replacement, mut host, mut slot, 5)!, 100, "a fresh worker can recurse")
+    // Four times as far as on Wasmtime's own 512 KiB, which ends between 5,000 and 10,000 calls.
+    _ = recursive_call(mut replacement, mut host, mut slot, 20000)!
 }
 
 // A WebAssembly plugin's on_load gets a native plugin's 5 s (CAL-2153), and making its instance
@@ -854,6 +850,20 @@ fn faults_and_budgets(rt: WasmRuntime, bytes: List<u8>) {
     check(hp.pooled(SCOPE_REGION) == 0, "a host-panicked worker isn't pooled")
     var hfresh = worker(mut hp, SCOPE_REGION, 0)
     same(ok_call(mut hfresh, mut slot, 9, 0, "a fresh worker after a host panic"), 1234, "a fresh worker works after a host panic")
+}
+
+// A call's time counts from when its guard says it began, and from its start in the store where nothing does.
+fn begun_before(rt: WasmRuntime, bytes: List<u8>) {
+    for (before, want) in [(0u64, FaultKind.Fuel(10)), (1000000000, FaultKind.Time(10))] {
+        var slot: (dyn HostV1)? = some(mock(tokens()))
+        var p = load(rt, "begun-before", bytes.copy(), CAPS_GRANTED, WasmLimits { fuel_per_ms: 1000 })
+        same(p.on_load(mut slot, load_ctx())!, 0, "the fixture of a call begun before loads")
+        p.limits.began_ns = if before == 0 { 0 } else { call_begins_ns() - before }
+        match p.on_call(mut slot, region_call(3, 0)) {
+            err(f) => check(f.kind == want, "a runaway loop begun {before} ns before: {f.alert(Locale.En)}"),
+            ok(v) => panic("a runaway loop begun {before} ns before returned {v}"),
+        }
+    }
 }
 
 fn nested_backstop(rt: WasmRuntime, bytes: List<u8>) {
@@ -1000,9 +1010,11 @@ impl Task for EpochCall {
 // A WASM plugin's worker stores on three threads (CAL-1736). The plugin is dropped and the pool
 // closed on the main thread while the workers take, make and use stores; the pool's share of the
 // module and linker keeps both alive for the stores made after. A loop in a host import, which
-// uses no fuel, is stopped on each worker thread by the epoch deadline.
+// uses no fuel, is stopped on each worker thread by the epoch deadline. The other calls get a budget
+// far past what they need: on the default one, a call whose thread a busy machine pauses for 50 ms
+// is stopped by the wall clock, and with 1203 calls one now and then is (CAL-2504).
 fn worker_stores(rt: WasmRuntime, bytes: List<u8>) {
-    var p = load(rt, "stores", bytes.copy(), CAPS_GRANTED, WasmLimits {})
+    var p = load(rt, "stores", bytes.copy(), CAPS_GRANTED, WasmLimits { tick_ms: 2000 })
     var slot: (dyn HostV1)? = some(mock(tokens()))
     same(p.on_load(mut slot, load_ctx())!, 0, "the load the worker stores are made after")
     let stores = p.worker_stores()
@@ -1074,6 +1086,37 @@ fn exhausted_rollback(rt: WasmRuntime, calx: String, dir: String, v1: List<u8>) 
     check(result.error == none and result.status == -10 and result.plugin.healthy(), "rollback reuses the previous heap slot")
     var restored = result.plugin
     same(restored.on_call(mut slot, region_call(15, 0))!, 1234, "rollback restored callable slots")
+}
+
+// A store takes one of std.plugin's heap slots only where its module imports
+// `calx.registration`, as `store_slots` counts them (CAL-2556): with every slot held, a plugin
+// that imports none still makes stores, and one that does makes none.
+fn slotless_stores(rt: WasmRuntime, calx: String, dir: String, registers: List<u8>) {
+    let bytes = build(calx, dir, "slotless", "{NO_ON_CALL}\n@export_c(\"calcite_v1_on_call\")\nfn call(_ctx: u64, _kind: u32, _target: u64, _len: u32) -> i32 \{ return 7 \}\n")
+    let plain = load(rt, "slotless", bytes, CAPS_GRANTED, WasmLimits {})
+    let kept = load(rt, "registers", registers, CAPS_GRANTED, WasmLimits {})
+    check(plain.store_slots(8) == 0 and kept.store_slots(8) == 8, "8 stores take {plain.store_slots(8)} heap slots with no registrations and {kept.store_slots(8)} with them")
+    // Only Linux reserves the heap slots without committing a MiB per heap.
+    if os() != "linux" { return }
+    var occupied = List<Heap>()
+    while let heap = native_heap(1048576) { occupied.push(heap) }
+    var slot: (dyn HostV1)? = some(mock(tokens()))
+    var stores = List<WasmInstance>()
+    for _ in 0..8 {
+        match plain.new_instance() {
+            ok(inst) => stores.push(inst),
+            err(e) => panic("a store with no registrations, every heap slot held: {e.message(Locale.En)}"),
+        }
+    }
+    for inst in mut stores {
+        same(ok_call(mut inst, mut slot, 0, 0, "a store made with every heap slot held"), 7, "a store made with every heap slot held")
+    }
+    match kept.new_instance() {
+        ok(_) => panic("a store that registers was made with every heap slot held"),
+        err(WasmError.Fault(f)) => check(f.kind == FaultKind.Memory(1048576), "a store that registers, every heap slot held: {f.what(Locale.En)}"),
+        err(e) => panic("a store that registers, every heap slot held: {e.message(Locale.En)}"),
+    }
+    occupied.clear()
 }
 
 fn hot_reload(rt: WasmRuntime, calx: String, dir: String, v1: List<u8>) {
@@ -1252,10 +1295,7 @@ fn load_errors(rt: WasmRuntime, calx: String, dir: String) {
 }
 
 fn with_wasmtime(calx: String, root: String) {
-    if which("wasm-ld") == none {
-        println("no wasm-ld, so the WASM plugin checks are skipped")
-        return
-    }
+    if not has_wasm_ld() { return }
     let in_ci = variable("CI") != none
     let rt = match unsafe { WasmRuntime.open(WasmConfig { allow_download: true, cache: path.join(root.copy(), "cache") }) } {
         ok(r) => r,
@@ -1270,11 +1310,13 @@ fn with_wasmtime(calx: String, root: String) {
     let basic = build(calx.copy(), dir.copy(), "basic", plugin_source(1, 0x10000))
     imports_and_results(rt, basic.copy())
     faults_and_budgets(rt, basic.copy())
+    begun_before(rt, basic.copy())
     nested_backstop(rt, basic.copy())
     guest_stack(rt, basic.copy())
     worker_pools(rt, basic.copy())
     worker_stores(rt, basic.copy())
     exhausted_rollback(rt, calx.copy(), dir.copy(), basic.copy())
+    slotless_stores(rt, calx.copy(), dir.copy(), basic.copy())
     hot_reload(rt, calx.copy(), dir.copy(), basic.copy())
     cross_runtime(rt, basic)
     load_budget(rt, calx.copy(), dir.copy())
@@ -1287,10 +1329,8 @@ pub fn main() {
     pins_match_the_packer(root.copy())
     alerts_in_every_language()
     native_routing()
-    if let calx = calx_path() {
+    if let calx = test_calx() {
         with_wasmtime(calx, root)
-    } else {
-        println("no calx, so the WASM plugin checks are skipped")
     }
     println("ok")
 }

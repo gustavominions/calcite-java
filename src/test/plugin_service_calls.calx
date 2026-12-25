@@ -36,6 +36,7 @@ import std.path.{join}
 import std.process.{Command, current_exe, which}
 import std.time.{Instant, ThreadClock}
 import test.support.hostile.{Rig, load_vanilla_data, open_server, packet, stopped}
+import test.support.plugin_compiler.{has_wasm_ld}
 
 // Counters are session records {n: count}, whose int's four bytes, big-endian, are 5 to 8.
 const COUNTER: str = #"
@@ -67,6 +68,13 @@ fn ask(ctx: GlobalCtx, owner: String, name: String, input: List<u8>, function: u
     }
 }
 
+// Goes `n` calls down the stack before it goes on with the rest of a path.
+fn down(ctx: GlobalCtx, n: i32, rest: List<u8>) -> List<u8> {
+    if n == 0 { return hop(ctx, rest) }
+    let out = down(ctx, n - 1, rest)
+    return if out.len() > 100 { rest.copy() } else { out }
+}
+
 // A 1 for this plugin, then what the plugins named in `path`, between commas, answer as each
 // calls the next.
 fn hop(ctx: GlobalCtx, path: List<u8>) -> List<u8> {
@@ -81,6 +89,8 @@ fn hop(ctx: GlobalCtx, path: List<u8>) -> List<u8> {
     if next == "spin" {
         // The bank's work, as many turns as the rest says.
         out.extend(ask(ctx, String("bank"), String("bank"), rest, 13))
+    } else if next.starts_with("down") {
+        out.extend(down(ctx, i32.parse(next[4..]) ?? 0, rest))
     } else if next == "bank" {
         out.extend(ask(ctx, next.copy(), next.copy(), rest, 10))
     } else if next == "vault" {
@@ -658,7 +668,7 @@ pub fn crash(ctx: GlobalCtx) {
 
 // The console plugin's management RPC methods (CAL-2090).
 const CONSOLE: str = #"
-import calcite.{AbiError, GlobalCtx}
+import calcite.{AbiError, BlockPos, GlobalCtx, HEIGHTMAP_WORLD_SURFACE, STATUS_PENDING}
 import calcite.attrs.{plugin, rpc_method}
 
 @plugin(id: "console")
@@ -668,6 +678,7 @@ pub struct Console {
     garbled: Garbled
     abi: Abi
     boom: Boom
+    terrain: Terrain
 }
 
 @rpc_method("echo", description: "Answers with its params")
@@ -703,11 +714,24 @@ pub fn boom(ctx: GlobalCtx, params: String) -> String {
     if params.is_empty() { panic("console boom") }
     return params.copy()
 }
+
+@rpc_method("terrain")
+pub fn terrain(ctx: GlobalCtx, params: String) -> String ! String {
+    _ = params
+    let world = match ctx.world_by_name(String("minecraft:overworld")) { ok(w) => w, err(e) => fail "world: {e.code}" }
+    let state = match ctx.terrain_block_get(world, BlockPos { x: 2, y: -61, z: 2 }) { ok(s) => s, err(e) => fail "block: {e.code}" }
+    let top = match ctx.terrain_top_y(world, 2, 2, HEIGHTMAP_WORLD_SURFACE) { ok(y) => y, err(e) => fail "height: {e.code}" }
+    if state == 0 or top != -60 { fail "flat terrain: {state} {top}" }
+    let distant = match ctx.terrain_top_y(world, 4096, 0, HEIGHTMAP_WORLD_SURFACE) { ok(_) => 0, err(e) => e.code }
+    if distant != STATUS_PENDING { fail "distant: {distant}" }
+    if let err(e) = ctx.terrain_request(world, 4096, 0) { fail "request: {e.code}" }
+    return String("true")
+}
 "#
 
 // The spinner plugin's management RPC method, which spins as many turns as the digits of its
-// params say (CAL-2090). A stop leaves a WASM plugin unusable until it's reloaded, so it's a
-// plugin of its own, apart from the console's checks.
+// params say (CAL-2090), a plugin of its own, so that a stop is charged to it and not to the
+// console's checks.
 const SPINNER: str = #"
 import calcite.{GlobalCtx}
 import calcite.attrs.{plugin, rpc_method}
@@ -850,8 +874,7 @@ after [0, 9]
 "#
 
 // The scenarios in order, each followed by a check of the counters it changes. The ones where a
-// service faults come last: a WASM plugin's trap poisons its instance, which refuses every later
-// call, so after one the checks leave that plugin alone, and native and WASM answer alike.
+// service faults come last.
 fn scenarios() -> List<u64> {
     return [34, 1, 19, 2, 3, 4, 6, 4, 9, 4, 10, 4, 11, 12, 16, 17, 18, 26, 8, 15, 7, 15, 5, 13, 14]
 }
@@ -1471,6 +1494,34 @@ fn fuel_reserve(dir: String) {
     host.shutdown()
 }
 
+// Each service in a chain may use a stack of its own, and they're all on the server's thread. So a
+// call isn't made where there may not be room for another: the chain is told so, and the server
+// lives (CAL-2839).
+fn nested_stacks(dir: String) {
+    let budgets: List<(str, i32)> = [("desk", 5000), ("hop1", 5000), ("hop2", 5000), ("hop3", 5000)]
+    // How far down one goes. One that went too far is stopped for good, so each try has a host.
+    var (goes, ends) = (4000, 256000)
+    var lines = List<String>()
+    while ends - goes > goes / 32 {
+        let half = (goes + ends) / 2
+        var tried = budgeted(dir.copy(), "stacks", budgets, 1000000000)
+        if task(mut tried, 22, "down{half}".to_bytes(), mut lines).is_empty() { goes = half } else { ends = half }
+        tried.shutdown()
+        remove_dir_all(join(dir.copy(), "stacks"))!
+    }
+    println("a call goes {goes} down")
+    lines.clear()
+    var host = budgeted(dir, "stacks", budgets, 1000000000)
+    let deep = "down{goes / 32 * 31}"
+    let faulted = task(mut host, 22, "{deep},hop1,{deep},hop2,{deep},hop3,{deep},vault".to_bytes(), mut lines)
+    // Two have gone as deep as they may, and a third hasn't the room. 10 is `denied`.
+    assert(lines == ["spun [1, 1, 1, 1, 10]"] and faulted.is_empty(), "deep: {lines}, faulted: {faulted}")
+    lines.clear()
+    let after = task(mut host, 22, "hop1,hop2,hop3".to_bytes(), mut lines)
+    assert(lines == ["spun [1, 1, 1, 1]"] and after.is_empty(), "shallow: {lines}, faulted: {after}")
+    host.shutdown()
+}
+
 // A service past its cap is at fault, and the report on its fault is its own time, not its
 // the caller's: the desk on three milliseconds, whose sleeper runs past its backstop,
 // still answers while only the sleeper records a fault and writes a report (CAL-1760).
@@ -1768,6 +1819,7 @@ fn rpc_rig(dir: String, wasm: bool, world: str, said: mut List<String>) -> Rig {
     write_text(join(plugins.copy(), "capabilities.toml"), caps)!
     var settings = settings_for(dir.copy(), plugins)
     settings.trusted = if wasm { List<String>() } else { [String("console"), String("spinner"), String("nocap"), String("rawrpc")] }
+    settings.require_trusted = true
     // The console's panic disables it, and a refusal would too if it were a fault.
     settings.fault_limit = 1
     var host = PluginHost.start(settings, [])
@@ -1834,8 +1886,19 @@ fn rpc(dir: String, wasm: bool) {
     if cut_got != some(cut) { wrong.push("the long refusal's data: {cut_got}") }
     let row = rig.server.driver.value!.host.plugins[console].stats.value.handlers[SLOT_RPC]
     if row.calls != 6 or row.faults != 0 { wrong.push("the rpc row: {row.calls} calls, {row.faults} faults") }
+    rig.console("forceload add 0 0")
+    for _ in 0..100 {
+        if rig.server.chunk_full_for_test(0, 0, 0) { break }
+        rig.tick()
+    }
+    assert(rig.server.chunk_full_for_test(0, 0, 0), "RPC terrain fixture did not load")
+    console_takes(mut rig.server, 0)
+    let terrain = ask_server(mut rig.server, String(#"{"jsonrpc":"2.0","id":18,"method":"plugin:console/terrain"}"#))
+    assert(terrain == #"{"jsonrpc":"2.0","id":18,"result":true}"#, "RPC terrain: {terrain}")
+    let queued = rig.server.driver.value!.host.terrain_requests.copy()
+    assert(queued.len() == 1 and queued[0].cx == 256 and queued[0].cz == 0, "RPC did not stage the requested terrain")
     let listed = ask_server(mut rig.server, String(#"{"jsonrpc":"2.0","id":9,"method":"calcite:plugins"}"#))
-    let methods = #""rpc_methods":[{"name":"plugin:console/echo","description":"Answers with its params"},{"name":"plugin:console/refuse","description":"Refuses, its params in the error"},{"name":"plugin:console/garbled","description":""},{"name":"plugin:console/abi","description":""},{"name":"plugin:console/boom","description":""}]"#
+    let methods = #""rpc_methods":[{"name":"plugin:console/echo","description":"Answers with its params"},{"name":"plugin:console/refuse","description":"Refuses, its params in the error"},{"name":"plugin:console/garbled","description":""},{"name":"plugin:console/abi","description":""},{"name":"plugin:console/boom","description":""},{"name":"plugin:console/terrain","description":""}]"#
     if not listed.contains(methods) or listed.split("\"rpc_methods\":[]").len() != 2 { wrong.push("listed: {listed}") }
     var logged = List<String>()
     for e in rig.server.take_logs() {
@@ -1971,6 +2034,8 @@ fn run_part(dir: String, name: String, wasm: bool) {
         query_services(dir)
     } else if name == "service-undos" {
         service_undos(dir)
+    } else if name == "stacks" {
+        nested_stacks(dir)
     } else if name == "reserve" {
         fuel_reserve(dir)
     } else if name == "report" {
@@ -2041,7 +2106,7 @@ pub fn main() {
                 println("WASM service checks skipped: no prebuilt WASM fixtures")
                 continue
             }
-        } else if wasm and ((variable("CALCITE_WASMTIME") == none and variable("CI") == none) or which("wasm-ld") == none) {
+        } else if wasm and ((variable("CALCITE_WASMTIME") == none and variable("CI") == none) or not has_wasm_ld()) {
             println("WASM service checks skipped: need wasm-ld and Wasmtime")
             continue
         }
@@ -2079,6 +2144,7 @@ pub fn main() {
         if wasm {
             println("WASM sleeper checks skipped: waiting needs a native plugin")
             parts.push("reserve")
+            parts.push("stacks")
             parts.extend(WASM_ROUTE_PARTS)
             parts.push("wasm-route-stop")
             parts.push("wasm-route-fuel")

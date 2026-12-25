@@ -1,0 +1,151 @@
+---
+title: Hendelser
+description: Funksjonene i gruppen event i calcite_v1.
+---
+
+# Hendelser
+
+Generert av tools/gen_plugin_abi.calx fra plugins/api/v1/calcite_v1.toml. Ikke rediger filen for hånd.
+
+Abonnement på hendelser, endring og avbryting av den aktive hendelsen og hendelser definert av plugins.
+
+## event_subscribe
+
+Lar pluginen abonnere på en hendelse. Hosten sender bare ut hendelser som minst én plugin abonnerer på, så ubrukte hendelser koster ingenting. Noen hendelser krever en rettighet i tillegg til `events`, og gir `missing_capability` uten den: `action_audit` for `block_break_check`, `block_break_committed`, `item_pickup_committed` og `world_restore_result`, `protect_mining` for `player_break_check` med en prioritet under `observe`, `mine_as_player` for `player_mined` og `player_break_result`, og `virtual` for `virtual_menu`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 74 | 1.0 | global, bare i innlastingsfasen | `events` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_event_subscribe(uint64_t ctx, uint32_t event, uint32_t priority, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `event` | `event` | Hendelsens ID. |
+| `priority` | [`enum:Priority`](types.md#priority) | Når håndtereren kjører. |
+
+Resultat: [`handle:subscription`](README.md#handles). Abonnementet.
+
+## event_cancel
+
+Avbryter den aktive hendelsen eller opphever avbrytelsen. Hendelsen forblir avbrutt til en senere håndterer eventuelt opphever avbrytelsen. Gir `denied` i en `observe`-håndterer eller når hendelsen ikke kan avbrytes, for eksempel ved enkelte `block_break`-hendelser. Endringene til hver håndterer trer i kraft når den returnerer, uansett om hendelsen til slutt avbrytes. Et veto i `player_break_check` eller `block_break_check` kan ikke oppheves, og et forsøk gir `denied`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 75 | 1.0 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_event_cancel(uint64_t ctx, uint32_t cancelled);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `cancelled` | `bool` | Om hendelsen er avbrutt. |
+
+Returnerer 0 når kallet lykkes.
+
+## event_cancelled
+
+Om den aktive hendelsen er avbrutt så langt.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 76 | 1.0 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_event_cancelled(uint64_t ctx);
+```
+
+Returnerer 1 for ja og 0 for nei.
+
+## event_set_field
+
+Endrer et skrivbart felt i den aktive hendelsen. Senere håndterere ser endringen, og ved en pluginhendelse ser også den som utløste hendelsen den. Gir `denied` i en `observe`-håndterer, for skrivebeskyttede felt i en pluginhendelse og for felt som ikke lenger kan endres, som `drops` i `block_break` når noen items allerede har spawnet. For innebygde hendelser gir en verdi av feil type eller utenfor feltets grenser `bad_argument`. Det gjør også et item, alene eller i en liste, som er ugyldig eller ikke kan lagres, for eksempel fordi det mangler `id`, er ukjent eller har for dypt nøstede data. `drops` i `block_break` kan heller ikke ha et verktøy uten holdbarhet igjen. For pluginhendelser gir ukjente feltnavn `not_found` og verdier med feil NBT-tagg `bad_argument`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 77 | 1.0 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_event_set_field(uint64_t ctx, const uint8_t* field_ptr, size_t field_len, const uint8_t* value_ptr, size_t value_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `field` | `str` | Feltnavnet. |
+| `value` | `bytes` | Ny verdi som NBT-taggen felttypen bruker. En tom verdi utelater et valgfritt felt. Felt i pluginhendelser kan ikke utelates. |
+
+Returnerer 0 når kallet lykkes.
+
+## event_define
+
+Definerer en pluginhendelse andre plugins kan abonnere på. Hendelsen beholder ID-en når pluginen lastes på nytt under kjøring. En ny versjon som definerer hendelsen på nytt, kan legge til felt. Fjerner den et felt eller endrer type eller skrivetilgang, avvises den nye versjonen. Ugyldig navn eller skjema gir `bad_argument`. Et navn som pluginen allerede har definert under denne innlastingen, gir `conflict`. Mer enn 256 hendelser definert av samme plugin i denne serverkjøringen gir `budget_exceeded`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 78 | 1.0 | global, bare i innlastingsfasen | `messaging` | `plugin_events` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_event_define(uint64_t ctx, const uint8_t* name_ptr, size_t name_len, const uint8_t* schema_ptr, size_t schema_len, uint32_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `name` | `str` | Hendelsens navn i pluginens navnerom. Som for tjenester kan du bruke 1 til 128 tegn fra `a-z`, `0-9`, `_`, `-` og `.`. |
+| `schema` | `bytes` | En NBT-compound med én oppføring per felt, opptil 64. Hver oppføring er en compound med `type`, en streng som forteller abonnentene felttypen, og `mutable`, en byte med verdien 1 hvis abonnentene kan endre feltet med `event_set_field`. Uten `mutable` er feltet skrivebeskyttet. |
+
+Resultat: `u32`. Hendelsens ID, minst `plugin_event_base`.
+
+## event_fire
+
+Utløser en hendelse pluginen har definert. Abonnentene kjører i denne konteksten før kallet returnerer, med samme rekkefølge og regler for avbryting som innebygde hendelser. Som ved tjenestekall får hver håndterer høyst tiden som gjenstår for den som utløste hendelsen. Kallkjeden kan være opptil fire nivåer dyp medregnet tjenestekall og utløsning av hendelser. Endringene beholdes bare hvis det utløsende kallet lykkes. Håndterere uten tid igjen eller med en plugin som allerede er i kjeden, hoppes over. Andre plugins sine hendelser og kall fra `mob_ai`, `on_unload` og en tilgangsleverandør gir `denied`. En ukjent hendelse gir `not_found`. Nyttelasten må ha nøyaktig feltene i skjemaet, hvert navn én gang i korteste form, og ingen rå nullbyte i strenger. Den kan være på høyst 1 MiB, og NBT-typen til hver verdi må passe til feltet. Hosten sjekker kjente NBT-typer, også for elementer i lister. Egendefinerte typenavn angir ikke noe bestemt NBT-format. Feil i nyttelasten gir `bad_argument` selv uten abonnenter. Kall fra `on_load` gir `wrong_phase`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 79 | 1.0 | region, global, server, live | `messaging` | `plugin_events` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_event_fire(uint64_t ctx, uint32_t event, const uint8_t* payload_ptr, size_t payload_len, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `event` | `u32` | ID-en fra `event_define`. |
+| `payload` | `bytes` | Feltene som en NBT-compound med alle feltene i skjemaet. |
+
+Resultat: `bytes`. Først én byte med verdien 1 hvis hendelsen endte som avbrutt, ellers 0. Deretter følger feltene slik håndtererne etterlot dem, som en NBT-compound. Hvis ingen håndterer satte et felt, brukes de opprinnelige bytene fra nyttelasten.
+
+## event_lookup
+
+Finner hendelsen til en annen plugin etter navn, slik at du kan abonnere med `event_subscribe`. Har den kallende pluginen en obligatorisk eller valgfri avhengighet til pluginen som definerer hendelsen, lastes sistnevnte først. Gir `not_found` hvis pluginen ikke er lastet eller ikke definerer hendelsen.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 156 | 1.0 | global, bare i innlastingsfasen | `events` | `plugin_events` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_event_lookup(uint64_t ctx, const uint8_t* plugin_ptr, size_t plugin_len, const uint8_t* name_ptr, size_t name_len, uint32_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `plugin` | `str` | ID-en til pluginen som definerer hendelsen. |
+| `name` | `str` | Hendelsens navn. |
+
+Resultat: `u32`. Hendelsens ID.
+
+## event_flags
+
+Hva håndtereren kan gjøre med den aktive hendelsen: om den kan avbryte den eller endre et av feltene, og om hendelsen er avbrutt så langt. Les dette før en handling som forutsetter at hendelsen avbrytes, siden noen hendelser ikke alltid kan avbrytes, for eksempel `block_break`. En `observe`-håndterer får verken `cancellable` eller `writable`. Gir `wrong_phase` utenfor en hendelseshåndterer.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 275 | 1.17 | region, global, net, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_event_flags(uint64_t ctx, uint32_t* out);
+```
+
+Resultat: [`enum:EventFlag`](types.md#eventflag). Bitene i `EventFlag`.

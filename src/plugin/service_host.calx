@@ -11,39 +11,107 @@
 /// state till the barrier, so regions running in parallel never touch one another's.
 module plugin.service_host
 
+import chat.component.{Argument, Component, Contents, Translation}
+import chat.language.{Language}
 import java.uuid.{Uuid}
 import nbt.tag.{CompoundScan, DEFAULT_QUOTA, Tag}
 import plugin.carry.{MAX_CHUNK_HANDLES}
 import plugin.abi_v1.{
-    ABI_VERSION, AbiHandle, CtxToken, DATA_OWNER_CHUNK, DATA_OWNER_ENTITY, DATA_OWNER_GLOBAL, DATA_OWNER_PLAYER,
+    ABI_VERSION, AbiHandle, CAP_SESSION_OP, CAP_WHOLE_WORLD, CtxToken, DATA_OWNER_CHUNK, DATA_OWNER_ENTITY, DATA_OWNER_GLOBAL, DATA_OWNER_PLAYER,
     DATA_OWNER_WORLD, FEATURES_ALL, HANDLE_CHUNK, HANDLE_COMMAND, HANDLE_ENTITY, HANDLE_PLAYER, HANDLE_RPC_METHOD, HANDLE_SERVICE, HANDLE_TASK,
     HANDLE_WORLD, HostV1, Invocation, LIFETIME_SAVED, LIFETIME_SESSION, MESSAGE_TARGET_CHUNK, MESSAGE_TARGET_ENTITY, MESSAGE_TARGET_GLOBAL,
     MESSAGE_TARGET_PLAYER, PLUGIN_EVENT_BASE, SCOPE_REGION, STATUS_BAD_ARGUMENT, STATUS_BAD_HANDLE, STATUS_BUDGET_EXCEEDED, STATUS_CONFLICT,
-    STATUS_DENIED, STATUS_INTERNAL, STATUS_IO_ERROR, STATUS_NOT_FOUND, STATUS_OK, STATUS_STALE_HANDLE, TASK_OWNER_CHUNK,
+    STATUS_DENIED, STATUS_INTERNAL, STATUS_IO_ERROR, STATUS_NOT_FOUND, STATUS_OK, STATUS_STALE_HANDLE, STATUS_WRONG_PHASE, TASK_OWNER_CHUNK,
     TASK_OWNER_ENTITY, TASK_OWNER_GLOBAL, TASK_OWNER_PLAYER,
 }
-import plugin.async_io.{AsyncIo, Completion, IoQueue, IoTape}
+import plugin.async_io.{AsyncIo, Completion, IoQueue, IoTape, MemoryTape, OpSeen}
+import plugin.packs.{listed, pack_address}
 import plugin.abi_v1.{Uuid as PluginUuid}
+import std.fs.{is_file, read_part}
 import plugin.commands.{ArgumentParsers, CommandRegistry, VanillaParsers}
 import plugin.config.{PluginConfig}
+import plugin.data_folder.{Answer as FolderAnswer, Ask as FolderAsk, DataFolders}
 import plugin.manifest.{ID_MAX, Version, VersionReq, id_problem}
-import plugin.permissions.{Answer, PermissionProvider, Permissions, RegionCache, valid_node}
+import plugin.permissions.{Answer, PermissionProvider, Permissions, RegionCache, command_of, default_allows, valid_node}
 import plugin.rpc_methods.{RpcMethod, RpcMethods}
 import plugin.services.{Clock, Delivery, Finder, Firing, Follows, Message, Place, Post, Randoms, Scheduler, Target, TaskBatch}
 import plugin.storage.{DataFiles, DiskFiles, Owner, Pending, RegionalWrites, SetAside, Store}
-import plugin.text.{checked_wire, component_bytes, component_tag, markup as parse_markup, plain, read_component}
-import plugin.virtual.{Draft, VirtualTable, object_handle, object_id, read_spec}
+import plugin.text.{checked_wire, component_bytes, component_tag, markup as parse_markup, read_component}
+import plugin.virtual.{Draft, VirtualTable, object_handle, object_id, read_spec_with}
 import registry.components.{ItemCodecs}
 import registry.registries.{Registries, builtin_registries}
 import server.link.{PlayerFileInput, PlayerFileTape}
 import server.saving.{Save, Saving}
+import std.bytes.{u32_le}
+import std.crypto.{random_bytes}
 import std.path.{join}
+
+const MAX_CHUNK_EVENT_SERIAL: u32 = (1 << 23) - 1
 
 pub struct LiveInputs {}
 
 impl IoTape for LiveInputs {
     fn tape_pass(mut self, live: own List<u8>) -> List<u8> { return live }
     fn tape_replays(self) -> bool { return false }
+}
+
+@test
+fn text_plain_puts_translations_in_english() {
+    var texts = Map<String, String>()
+    texts.insert(String("death.attack.mob"), String("%1$s was slain by %2$s"))
+    texts.insert(String("commands.give.success.single"), String("Gave %s %s to %s"))
+    texts.insert(String("options.percent_value"), String("%s: %s%%"))
+    texts.insert(String("entity.minecraft.zombie"), String("Zombie"))
+    let zombie = Component.translatable("entity.minecraft.zombie", [])
+    let steve = Component.literal("Steve")
+    var death = Component.translatable("death.attack.mob", [steve.copy(), zombie.copy()])
+    death.extra.push(Component.literal("!"))
+    var unknown = Translation { key: String("plugin.greeting"), fallback: some(String("Hello %2$s and %1$s")), args: [Argument.Text(steve.copy()), Argument.Text(zombie)] }
+    let with_fallback = Component { contents: Contents.Translatable(unknown.copy()), extra: [] }
+    unknown.fallback = none
+    let without = Component { contents: Contents.Translatable(unknown), extra: [] }
+    let known = Component { contents: Contents.Translatable(Translation { key: String("entity.minecraft.zombie"), fallback: some(String("Undead")), args: [] }), extra: [] }
+    var host = ServiceHost.new(String(), String(), 0, false, Snapshot {})
+    host.language = Language.from_map(texts)
+    for (c, want) in [
+        (death, "Steve was slain by Zombie!"),
+        (Component.translatable_args("commands.give.success.single", [Argument.Number(Tag.Int(3)), Argument.Text(Component.literal("[Stick]")), Argument.Text(steve)]), "Gave 3 [Stick] to Steve"),
+        (Component.translatable("options.percent_value", [Component.literal("FOV"), Component.literal("70")]), "FOV: 70%"),
+        (with_fallback, "Hello Zombie and Steve"),
+        (without, "plugin.greeting"),
+        (known, "Zombie"),
+    ] {
+        var shown = String()
+        assert(host.text_plain(CtxToken { raw: 0 }, component_bytes(c), mut shown) == STATUS_OK)
+        assert(shown == want, "want {want}, got {shown}")
+    }
+}
+
+@test
+fn chunk_event_epoch_rolls() {
+    let first = (String("minecraft:overworld"), 4, 5)
+    let second = (String("minecraft:overworld"), 6, 7)
+    var host = ServiceHost.new(String(), String(), 0, false, Snapshot {})
+    var recording = MemoryTape.recording()
+    let expired = host.begin_chunk_event(first, mut recording)!
+    host.end_chunk_event()
+    host.last_event_chunk = MAX_CHUNK_EVENT_SERIAL
+    let active = host.begin_chunk_event(second, mut recording)!
+    assert(host.chunk_location(active) == some(second.copy()))
+    assert(host.chunk_location(expired) == none)
+    host.end_chunk_event()
+    assert(host.begin_chunk_event(first, mut recording)!.raw != active.raw)
+    host.end_chunk_event()
+    assert(recording.kept.len() == 2, "record only the startup and replacement epochs")
+
+    var replay = ServiceHost.new(String(), String(), 0, true, Snapshot {})
+    var tape = MemoryTape.replaying(recording.kept)
+    assert(replay.begin_chunk_event(first, mut tape)!.raw == expired.raw)
+    replay.end_chunk_event()
+    replay.last_event_chunk = MAX_CHUNK_EVENT_SERIAL
+    assert(replay.begin_chunk_event(second, mut tape)!.raw == active.raw)
+    assert(replay.chunk_location(expired) == none)
+    replay.end_chunk_event()
 }
 
 // Keep missing, empty and unreadable files distinct on the same input tape as plugin I/O.
@@ -98,9 +166,30 @@ pub interface World {
     fn world_name(self, handle: u64) -> String?
 }
 
+/// What the server says of itself to plugins that ask, as Bukkit's do (CAL-2839).
+pub struct ServerFacts {
+    pub online_mode: bool = false
+    pub max_players: i32 = 0
+    pub level_name: String = ""
+    /// The operators and their levels, online or not.
+    pub ops: List<(Uuid, i32)> = []
+    pub worlds: List<OwnWorld> = []
+}
+
+/// A world as `world_uuid` needs it (CAL-2839).
+pub struct OwnWorld {
+    pub handle: u64
+    pub name: String
+    /// Its own UUID where Bukkit left none, and the file Bukkit would have left it in, empty where the
+    /// world isn't on a disk.
+    pub made: Uuid
+    pub file: String
+}
+
 /// The server's players as the services see them at the start of a tick: each player's handle,
 /// UUID and operator level, in the one region the server runs as, and each world's handle and
-/// name. Entities and chunks aren't named to plugins yet, so their handles are stale.
+/// name. It has no entities or chunks: a call names those from what the server lent it
+/// (`ServiceHost.name_entity`), and the loader finds them for the barrier.
 pub struct Snapshot {
     pub players: List<(u64, Uuid, i32)> = []
     // Adopted connections still outside play are not visible to plugin calls.
@@ -168,6 +257,42 @@ impl Finder for Snapshot {
             Target.Entity(_) => Place.Gone,
             Target.Chunk(_, _, _) => Place.Unloaded,
         }
+    }
+}
+
+/// The entities and chunks that left the server's levels since the last barrier (CAL-2714).
+pub struct Departures {
+    /// Entities that went for good: killed, despawned or discarded.
+    pub destroyed: List<Uuid> = []
+    /// Entities taken out with their chunk, with the player they carried, or to another dimension.
+    pub entities: List<Uuid> = []
+    /// Full chunks that unloaded.
+    pub chunks: List<(String, i32, i32)> = []
+}
+
+impl Departures {
+    pub fn is_empty(self) -> bool {
+        return self.destroyed.is_empty() and self.entities.is_empty() and self.chunks.is_empty()
+    }
+}
+
+// How many ticks a session record or task may wait for its chunk or entity to load, where it isn't
+// here: a hot restart carried it, or it was made as its chunk was unloading.
+const ATTACH_WAIT: i64 = 600
+
+fn target_of_owner(owner: Owner) -> Target? {
+    return match owner {
+        Owner.Entity(id) => some(Target.Entity(id)),
+        Owner.Chunk(w, x, z) => some(Target.Chunk(w.copy(), x, z)),
+        _ => none,
+    }
+}
+
+fn here(finder: dyn Finder, owner: Owner) -> bool {
+    let target = target_of_owner(owner) else return true
+    return match finder.place_of(target) {
+        Place.Region(_) => true,
+        _ => false,
     }
 }
 
@@ -268,6 +393,7 @@ pub struct Call {
     pub replies: List<(List<u8>, bool)>
     kept: List<u8>?
     writes: Pending? = none
+    act_service: bool = false
     tasks: TaskBatch? = none
     messages: List<Message> = []
     // Each message's place in its outermost call's sends, which the services it called share
@@ -387,8 +513,21 @@ pub fn field_fits(ty: String, tag: Tag, opaque: bool = false) -> bool {
         "BlockPos" => opaque and field_fits(String("block_pos"), tag),
         "Vec3" => opaque and field_fits(String("vec3"), tag),
         "Uuid" => opaque and (if let Tag.IntArray(v) = tag { v.len() == 4 } else { false }),
+        "Place" => opaque and place_fits(tag),
         _ => opaque,
     }
+}
+
+// Whether `tag` is a `Place` as the SDK reads one: its world's name, 3 coordinates and 2 angles,
+// which it fills in where they're missing (CAL-2131).
+fn place_fits(tag: Tag) -> bool {
+    let Tag.Compound(m) = tag else return false
+    let world = m.find("world") else return false
+    let pos = m.find("pos") else return false
+    if world.id() != 8 or not field_fits(String("vec3"), pos) { return false }
+    let turn = m.find("rotation") else return true
+    let Tag.List(angles) = turn else return false
+    return angles.len() == 2 and angles.all(|a| a.id() == 5)
 }
 
 // Whether `payload` is a compound in network form holding each of `fields` once and nothing else.
@@ -496,24 +635,60 @@ pub struct ServiceHost {
     pub io: AsyncIo
     /// Lines plugins logged: the plugin, the level and the line.
     pub logs: List<(String, u32, String)>
+    /// The permissions providers whose yes to a command didn't count, each with that command's node, and those
+    /// the log was told of (D2683).
+    pub in_vain: List<(String, String)> = []
+    told_in_vain: Set<String> = Set<String>()
     /// Commands plugins asked to run as the console, run at the barrier.
     pub console: List<String>
     pub broadcasts: List<Broadcast> = []
     pub player_files: PlayerFileTape = PlayerFileTape {}
+    /// The folder of the players' saved data, once the server knows it, and the players known to
+    /// have some: those it was asked of, and those who have been here since it started, whose save
+    /// may still be on its way to the disk (CAL-2839).
+    pub players_folder: String? = none
+    pub visited: Set<Uuid> = Set<Uuid>()
+    /// What the server says of itself, once it knows (CAL-2839).
+    pub facts: Shared<ServerFacts>? = none
+    // Each world's own UUID, by its name, once a plugin asked.
+    world_uuids: Map<String, Uuid> = Map<String, Uuid>()
+    /// The folders plugins read and write at once (CAL-2839).
+    pub folders: DataFolders
     files: DiskFiles
     world: dyn World
+    // The entity the call under way names, by its handle and UUID, set around each such call.
+    named: (u64, Uuid)? = none
+    // The entities and chunks with session records, tasks or loaded files, so the barrier looks
+    // at nothing on a server where none has any (CAL-2714); those attached since the last barrier;
+    // and those not here then, each with the tick it's let go at if it hasn't come.
+    attached: Set<Owner> = Set<Owner>()
+    fresh: List<Owner> = []
+    unseen: List<(Owner, i64)> = []
+    // The entities that got their first saved records of a plugin since they were last looked for,
+    // which take them along if they never come, as one a call spawned that its world refused.
+    born: List<(String, Uuid)> = []
+    // A world went, and its entities may have gone with it untold.
+    recheck: bool = false
     chunks: List<(String, i32, i32)> = []
     chunk_handles: Map<(String, i32, i32), AbiHandle> = Map<(String, i32, i32), AbiHandle>()
+    event_chunk_epoch: u32? = none
+    event_chunk_epochs: Set<u32> = Set<u32>()
+    last_event_chunk: u32 = 0
+    event_chunk: (AbiHandle, (String, i32, i32))? = none
     provider: dyn PermissionProvider?
     plugins: Map<String, Plugin>
     // Slot 0 is unused so live call slots start at 1; ended slots are recycled via `free_slots`.
     calls: List<Call?> = [none]
     free_slots: List<u32> = []
     standalone_text: Shared<ItemCodecs>? = none
+    /// The server's language, which `text_plain` gives a translation's text in: empty till the
+    /// server has read vanilla's, after the plugins load.
+    pub language: Language
     serial: u32
     next_command: u32
     next_rpc: u32 = 1
     next_service: u64
+    live_services: bool = false
     service_undos: Map<u32, List<ServiceUndo>> = Map<u32, List<ServiceUndo>>()
     // Whether some plugin exports a service now, kept as exports land and leave.
     exporting: bool = false
@@ -583,10 +758,10 @@ impl ServiceHost {
     }
 
     /// Stages call `ctx`'s new packet-only object of `kind`, read from `bytes` with `states`
-    /// block states, in one of `worlds` where the call knows them.
-    pub fn stage_virtual_create(mut self, ctx: CtxToken, kind: u32, bytes: List<u8>, states: u32, worlds: List<String>?, out: mut AbiHandle) -> i32 {
+    /// block states and the items' codecs `items`, in one of `worlds` where the call knows them.
+    pub fn stage_virtual_create(mut self, ctx: CtxToken, kind: u32, bytes: List<u8>, states: u32, worlds: List<String>?, items: Shared<ItemCodecs>?, out: mut AbiHandle) -> i32 {
         if not self.has_call(ctx.slot()) { return STATUS_INTERNAL }
-        let spec = match read_spec(kind, bytes, states, none) {
+        let spec = match read_spec_with(kind, bytes, states, none, items) {
             ok(s) => s,
             err(s) => return s,
         }
@@ -612,7 +787,7 @@ impl ServiceHost {
     }
 
     /// Stages call `ctx`'s change to `object` from `bytes`, as `stage_virtual_create` reads them.
-    pub fn stage_virtual_update(mut self, ctx: CtxToken, object: AbiHandle, bytes: List<u8>, states: u32, worlds: List<String>?) -> i32 {
+    pub fn stage_virtual_update(mut self, ctx: CtxToken, object: AbiHandle, bytes: List<u8>, states: u32, worlds: List<String>?, items: Shared<ItemCodecs>?) -> i32 {
         let id = object_id(object) else return STATUS_BAD_HANDLE
         if not self.has_call(ctx.slot()) { return STATUS_INTERNAL }
         let plugin = self.plugin_of(ctx)
@@ -621,7 +796,7 @@ impl ServiceHost {
         if let c = mut self.calls[i] {
             draft = c.virtuals.take() ?? Draft {}
         }
-        let status = self.update_virtual(plugin, mut draft, id, bytes, states, worlds)
+        let status = self.update_virtual(plugin, mut draft, id, bytes, states, worlds, items)
         if draft.take_over_total() { self.warn_over_total(plugin) }
         if let c = mut self.calls[i] {
             c.virtuals = some(draft)
@@ -641,12 +816,12 @@ impl ServiceHost {
         self.over_total.push(plugin.copy())
     }
 
-    fn update_virtual(self, plugin: String, draft: mut Draft, id: u64, bytes: List<u8>, states: u32, worlds: List<String>?) -> i32 {
+    fn update_virtual(self, plugin: String, draft: mut Draft, id: u64, bytes: List<u8>, states: u32, worlds: List<String>?, items: Shared<ItemCodecs>?) -> i32 {
         let (kind, before) = match self.virtuals.before_update(plugin, draft, id) {
             ok(b) => b,
             err(s) => return s,
         }
-        let spec = match read_spec(kind, bytes, states, some(before)) {
+        let spec = match read_spec_with(kind, bytes, states, some(before), items) {
             ok(s) => s,
             err(s) => return s,
         }
@@ -704,7 +879,8 @@ impl ServiceHost {
     pub fn register_command<T: ArgumentParsers>(mut self, ctx: CtxToken, spec: List<u8>, out: mut AbiHandle, definitions: T) -> i32 {
         let plugin = self.plugin_of(ctx)
         let h = handle_of(HANDLE_COMMAND, u64(self.next_command))
-        let (status, why) = self.commands.register_with(plugin, h.raw, spec, definitions)
+        let whole = self.has_capability(ctx, CAP_WHOLE_WORLD) == 1
+        let (status, why) = self.commands.register_with(plugin, h.raw, spec, definitions, whole)
         if status != STATUS_OK {
             if let w = why {
                 self.logs.push((plugin, 3, w))
@@ -728,7 +904,7 @@ impl ServiceHost {
 
     /// The services of a server whose world's folder is in `universe`, plugins in `plugins`, with
     /// the world's `seed`, asking `world` about handles; `replays` for a `--replay`.
-    pub fn new(universe: String, plugins: String, seed: i64, replays: bool, world: own dyn World) -> ServiceHost {
+    pub fn new(universe: String, plugins: String, seed: i64, replays: bool, world: own dyn World, live_services: bool = false) -> ServiceHost {
         return ServiceHost {
             store: Store.new(),
             permissions: Permissions.new(),
@@ -740,13 +916,16 @@ impl ServiceHost {
             io: AsyncIo.new(plugins.copy(), replays),
             logs: [],
             console: [],
+            folders: DataFolders.new(plugins, replays),
             files: DiskFiles { root: universe.copy(), replay: replays },
             world: world,
             provider: none,
             plugins: Map<String, Plugin>(),
+            language: Language.empty(),
             serial: 0,
             next_command: 1,
             next_service: 1,
+            live_services: live_services and not replays,
             queues: SortedMap<u32, IoQueue>(),
             caches: Map<u32, RegionCache>(),
             features: FEATURES_ALL,
@@ -773,7 +952,23 @@ impl ServiceHost {
         self.plugins.insert(id.copy(), Plugin { folder: folder.copy(), config: config, granted: granted })
         let data = file_input(self.files, Owner.Global.file(id), mut tape)
         let loaded = self.store.load(data, id, Owner.Global)
+        if not self.files.replay { self.store.find_entities(self.files) }
         return problem ?? loaded
+    }
+
+    /// Whether the yes of `plugin`, the permissions provider, to `node` counts for the player whose handle is
+    /// `player` (D2683). The log says once of each plugin that one didn't.
+    pub fn takes_yes(mut self, plugin: String, player: u64, node: String) -> bool {
+        if not self.permissions.is_kept(node) { return true }
+        if let p = self.plugins.find(plugin) {
+            if p.granted & (1u64 << CAP_SESSION_OP) != 0 { return true }
+        }
+        // An operator of the command's level has it all the same.
+        if not self.told_in_vain.contains(plugin) and self.permissions.above(node, self.world.op_level(player)) {
+            self.told_in_vain.insert(plugin.copy())
+            self.in_vain.push((plugin.copy(), command_of(node)))
+        }
+        return false
     }
 
     // An old invocation must never acquire a replacement plugin's grants or publish its exports.
@@ -813,6 +1008,7 @@ impl ServiceHost {
             queue.drop_plugin(id)
         }
         self.io.drop_plugin(id)
+        self.folders.drop_plugin(id)
         self.randoms.forget(id)
         self.drop_events(id)
         self.virtuals.drop_plugin(id)
@@ -900,6 +1096,7 @@ impl ServiceHost {
     /// `let_go` keeps the new version's where it took over.
     pub fn set_aside(mut self, id: String) -> Aside? {
         if not self.io.hold_reload() { return none }
+        self.folders.hold()
         self.invalidate_calls(id)
         var aside = Aside {
             commands: self.commands.copy(),
@@ -947,6 +1144,7 @@ impl ServiceHost {
     pub fn put_back(mut self, id: String, aside: own Aside) {
         self.invalidate_calls(id)
         self.io.end_reload(id, aside.io, false)
+        self.folders.forget()
         self.commands.restore_plugin(id.copy(), aside.commands)
         self.rpc.restore_plugin(id.copy(), aside.rpc)
         self.permissions.restore_plugin(id.copy(), aside.permissions)
@@ -986,6 +1184,7 @@ impl ServiceHost {
     /// version wrote as it loaded are saved now (CAL-2052).
     pub fn let_go(mut self, id: String, aside: own Aside) {
         self.io.end_reload(id, aside.io, true)
+        self.release_folders()
         for queue in mut self.queues.values() {
             queue.drop_plugin(id)
         }
@@ -1047,8 +1246,9 @@ impl ServiceHost {
         return none
     }
 
-    /// Loads what every plugin keeps for `owner`, as a player joins or a chunk loads: why a file
-    /// that's there didn't read, for each that didn't.
+    /// Loads what every plugin keeps for `owner`, as a player joins or a world opens: why a file
+    /// that's there didn't read, for each that didn't. An entity's or a chunk's is loaded as a
+    /// call first reaches it, `reach_saved`.
     pub fn joined(mut self, owner: Owner) -> List<String> {
         var tape = LiveInputs {}
         return self.joined_with_inputs(owner, mut tape)
@@ -1074,25 +1274,125 @@ impl ServiceHost {
     /// unloading: its session records and tasks are dropped, and its saved records unloaded once
     /// they're flushed.
     pub fn left(mut self, owner: Owner) {
-        self.store.end_session(owner)
-        self.pending.end_session(owner)
-        let follows = match owner {
-            Owner.Player(id) => some(Follows.Player(id)),
-            Owner.Entity(id) => some(Follows.Entity(id)),
-            Owner.Chunk(w, x, z) => some(Follows.Chunk(w.copy(), x, z)),
-            _ => none,
+        var gone = Set<Owner>()
+        gone.insert(owner.copy())
+        if let Owner.World(name) = owner {
+            for o in self.attached {
+                if let Owner.Chunk(w, _, _) = o {
+                    if w == name { gone.insert(o.copy()) }
+                }
+            }
+            self.recheck = not self.attached.is_empty()
+            // One spawned there just before may be in what the world saved.
+            self.born.clear()
         }
-        if let f = follows {
-            self.scheduler.drop_owner(f)
-        }
+        self.left_all(gone)
         if let Owner.Player(who) = owner { self.virtuals.left(who) }
-        var ids = List<String>()
-        for (id, _) in self.plugins {
-            ids.push(id.copy())
+    }
+
+    // `left` for each of `owners`, in one pass over the records and tasks.
+    fn left_all(mut self, owners: Set<Owner>) {
+        self.store.end_sessions(owners)
+        self.pending.end_sessions(owners)
+        var follows = Set<Follows>()
+        for owner in owners {
+            match owner {
+                Owner.Player(id) => follows.insert(Follows.Player(id)),
+                Owner.Entity(id) => follows.insert(Follows.Entity(id)),
+                Owner.Chunk(w, x, z) => follows.insert(Follows.Chunk(w.copy(), x, z)),
+                _ => {},
+            }
         }
-        for id in ids {
-            self.store.unload(id, owner)
+        if not follows.is_empty() { self.scheduler.drop_owners(follows) }
+        for owner in owners {
+            for (id, _) in self.plugins {
+                self.store.unload(id, owner)
+            }
+            self.attached.remove(owner)
         }
+    }
+
+    /// Notes that `owner` has a session record, a task or a loaded file, where it's an entity or a
+    /// chunk, so the barrier lets go of it once it's gone.
+    pub fn attach(mut self, owner: Owner) {
+        if target_of_owner(owner) == none or self.attached.contains(owner) { return }
+        self.attached.insert(owner.copy())
+        self.fresh.push(owner.copy())
+    }
+
+    /// Whether anything is kept on an entity or a chunk.
+    pub fn keeps_owners(self) -> bool {
+        return not self.attached.is_empty() or self.store.has_entities()
+    }
+
+    /// Lets go of the entities and chunks that went since the last barrier, those `gone` has that
+    /// `finder` doesn't find (CAL-2714). An entity that went for good takes its saved records with
+    /// it. One that only unloaded keeps those, as a chunk does, and loses the rest, and one that
+    /// changed dimension keeps everything, as it's here again with the same UUID. One that never
+    /// came, as its world refused it, takes what was saved on it since along (CAL-2746).
+    pub fn settle_owners(mut self, finder: dyn Finder, gone: Departures) {
+        if self.attached.is_empty() and (gone.destroyed.is_empty() or not self.store.has_entities()) { return }
+        var leaving = Set<Owner>()
+        for id in gone.destroyed {
+            let owner = Owner.Entity(id)
+            let saved = self.store.knows_entity(id)
+            if not saved and not self.attached.contains(owner) { continue }
+            // One put back with the UUID it had is the same entity.
+            if here(finder, owner) { continue }
+            if saved { self.store.erase_entity(id) }
+            leaving.insert(owner)
+        }
+        for id in gone.entities {
+            let owner = Owner.Entity(id)
+            if self.attached.contains(owner) and not here(finder, owner) { leaving.insert(owner) }
+        }
+        for (w, x, z) in gone.chunks {
+            let owner = Owner.Chunk(w.copy(), x, z)
+            if self.attached.contains(owner) and not here(finder, owner) { leaving.insert(owner) }
+        }
+        if self.recheck {
+            self.recheck = false
+            for owner in self.attached {
+                if not self.awaited(owner) and not here(finder, owner) { leaving.insert(owner.copy()) }
+            }
+        }
+        for owner in self.fresh {
+            if not here(finder, owner) { self.unseen.push((owner.copy(), self.elapsed + ATTACH_WAIT)) }
+        }
+        self.fresh.clear()
+        var never = Set<Owner>()
+        if not self.unseen.is_empty() {
+            var waiting = List<(Owner, i64)>()
+            for (owner, until) in self.unseen {
+                if leaving.contains(owner) or here(finder, owner) { continue }
+                if self.elapsed < until { waiting.push((owner.copy(), until)) } else { never.insert(owner.copy()) }
+            }
+            self.unseen = waiting
+        }
+        if not self.born.is_empty() {
+            var waiting = List<(String, Uuid)>()
+            for (plugin, id) in self.born {
+                let owner = Owner.Entity(id)
+                if never.contains(owner) { self.store.erase(plugin, id) } else if self.awaited(owner) { waiting.push((plugin.copy(), id)) }
+            }
+            self.born = waiting
+        }
+        for owner in never { leaving.insert(owner.copy()) }
+        if not leaving.is_empty() { self.left_all(leaving) }
+    }
+
+    // Whether `owner` still has time to load.
+    fn awaited(self, owner: Owner) -> bool {
+        for (o, _) in self.unseen {
+            if o == owner { return true }
+        }
+        return self.fresh.contains(owner)
+    }
+
+    /// Has the call under way name the entity `id` by the handle `raw`, which the world it's in
+    /// resolved, or none once the call is over.
+    pub fn name_entity(mut self, named: (u64, Uuid)?) {
+        self.named = named
     }
 
     /// Hand settled files to the saver in key order. Physical I/O must not
@@ -1159,6 +1459,35 @@ impl ServiceHost {
     /// Limits the features this host gives, as `has_feature` and `check_call` see them.
     pub fn set_features(mut self, features: u64) {
         self.features = features
+    }
+
+    /// `permission_check` with `granted_to` for who has a node no plugin registered, given what the
+    /// permission provider said (CAL-2839). It isn't kept for the tick, as another caller's default
+    /// can differ.
+    pub fn permission_vote_default(self, player: AbiHandle, node: String, granted_to: u32, answer: Answer) -> i32 {
+        let has = match answer {
+            Answer.Granted => true,
+            Answer.Denied => false,
+            Answer.Default => default_allows(self.permissions.default_or(node, granted_to), self.world.op_level(player.raw)),
+        }
+        return if has { 1 } else { 0 }
+    }
+
+    /// The UUID of the player `player` names, for a permission provider to be asked about.
+    pub fn permission_subject(self, player: AbiHandle) -> Uuid ! i32 {
+        if not player.is(HANDLE_PLAYER) { fail STATUS_BAD_HANDLE }
+        let id = self.world.player_uuid(player.raw) else fail STATUS_STALE_HANDLE
+        return id
+    }
+
+    /// The operator level of the player `id`, whose handle is `online` where they're on the server.
+    pub fn op_level_of(self, id: Uuid, online: u64?) -> i32? {
+        if let raw = online { return some(self.world.op_level(raw)) }
+        let facts = self.facts else return none
+        for (op, level) in facts.value.ops {
+            if op == id { return some(level) }
+        }
+        return some(0)
     }
 
     /// Starts an invocation of `plugin` in `scope`, in region `region` for a region's, during its
@@ -1234,7 +1563,7 @@ impl ServiceHost {
     /// Starts a call of plugin `plugin`'s service from the live call `parent`, in its scope,
     /// region and player session, handed `input` (CAL-1760): the call's token, or none for a
     /// parent that has ended.
-    pub fn begin_service(mut self, parent: CtxToken, plugin: String, input: List<u8>) -> CtxToken? {
+    pub fn begin_service(mut self, parent: CtxToken, plugin: String, input: List<u8>, act_service: bool = false) -> CtxToken? {
         let pi = usize(parent.slot())
         if pi >= self.calls.len() { return none }
         var root = parent.slot()
@@ -1252,8 +1581,19 @@ impl ServiceHost {
         if let c = mut self.calls[usize(token.slot())] {
             c.root = some(root)
             c.dirty = true
+            c.act_service = act_service
         }
         return some(token)
+    }
+
+    pub fn service_records(self, token: CtxToken) -> Pending {
+        return self.calls[usize(token.slot())]!.writes.copy() ?? Pending.new()
+    }
+
+    pub fn restore_service_records(mut self, token: CtxToken, records: own Pending) {
+        if let call = mut self.calls[usize(token.slot())] {
+            call.writes = some(records)
+        }
     }
 
     // Numbers the message the call `ctx` just staged, so it goes out in the order it was sent
@@ -1362,12 +1702,11 @@ impl ServiceHost {
         }
         if success {
             if let staged = call.staged.take() {
+                var asked = staged
                 if let r = call.region {
-                    self.queues[r].commit(staged)
-                } else {
-                    var direct = staged
-                    self.io.adopt(mut direct)
-                }
+                    self.io.expect(mut asked)
+                    self.queues[r].commit(asked)
+                } else { self.io.adopt(mut asked) }
             }
             if let writes = call.writes.take() {
                 if let r = call.region {
@@ -1450,18 +1789,30 @@ impl ServiceHost {
     pub fn inherit_work(mut self, global: u32, regions: List<(u32, u32)>, holding: bool) {
         if holding { self.task_origin = none }
         self.io.inherit(global, holding)
+        if holding { self.folders.hold() }
         for (region, serial) in regions { self.queues.insert(region, IoQueue.new(region, serial)) }
     }
 
     pub fn release_work(mut self) {
         self.task_origin = some(if self.elapsed > 0 { self.elapsed - 1 } else { 0 })
         self.io.release()
+        self.release_folders()
+    }
+
+    fn release_folders(mut self) {
+        for (id, why) in self.folders.release() { self.logs.push((id.copy(), 4, why.copy())) }
+    }
+
+    /// Does what the plugin of call `ctx` asks of its data folder (CAL-2839).
+    pub fn data_folder(mut self, ctx: CtxToken, ask: FolderAsk) -> FolderAnswer {
+        return self.folders.run(self.plugin_of(ctx), ask)
     }
 
     // Packet callbacks can schedule work before the global phase extracts due tasks.
     pub fn start_tick(mut self, elapsed: i64, game_time: i64, now_ms: i64) {
         self.elapsed = elapsed
         self.clock.begin(game_time, now_ms)
+        self.folders.begin_tick()
         for c in mut self.caches.values() {
             c.begin(u64.wrap(elapsed))
         }
@@ -1504,19 +1855,25 @@ impl ServiceHost {
         self.io.deliver(c)
     }
 
-    /// The barrier: each region's writes and I/O applied in ascending region order, reloaded
-    /// configs made current, and the plugins' messages handed over where `finder` finds their
-    /// targets.
+    /// `barrier_after` where nothing went.
     pub fn barrier(mut self, finder: dyn Finder) -> List<Delivery> {
+        return self.barrier_after(finder, Departures())
+    }
+
+    /// The barrier: each region's writes and I/O applied in ascending region order, what's attached
+    /// to the entities and chunks that went, `gone`, let go, reloaded configs made current, and the
+    /// plugins' messages handed over where `finder` finds their targets.
+    pub fn barrier_after(mut self, finder: dyn Finder, gone: Departures) -> List<Delivery> {
         self.settle_tasks()
         self.commit_writes()
-        var io_regions = List<u32>()
-        for (r, _) in self.queues {
-            io_regions.push(r)
+        self.settle_owners(finder, gone)
+        self.io.barrier(mut self.queues)
+        for (h, lost) in self.io.lost {
+            let (plugin, n) = lost
+            let sends = if n == 1 { String("Send") } else { "{n} sends" }
+            self.logs.push((plugin.copy(), 3, "{sends} on async operation {h} dropped at the barrier: the socket had closed"))
         }
-        for r in io_regions {
-            self.io.adopt(mut self.queues[r])
-        }
+        self.io.lost.clear()
         for p in mut self.plugins.values() {
             _ = p.config.barrier()
         }
@@ -1594,9 +1951,12 @@ impl ServiceHost {
         return none
     }
 
-    fn read_record(self, ctx: CtxToken, o: Owner, lifetime: u32, name: String, player: u64?, out: mut List<u8>) -> i32 {
+    fn read_record(mut self, ctx: CtxToken, o: Owner, lifetime: u32, name: String, player: u64?, out: mut List<u8>) -> i32 {
         let plugin = self.plugin_of(ctx)
         let ci = usize(ctx.slot())
+        if not self.record_available(ctx, plugin, o, lifetime) { return STATUS_WRONG_PHASE }
+        // A file that doesn't read is logged once, and reads as empty.
+        if lifetime == LIFETIME_SAVED { _ = self.reach_saved(plugin, o) }
         if let writes = self.calls[ci]!.writes {
             if let bytes = writes.lookup(plugin, o, lifetime, name) {
                 out = bytes
@@ -1621,7 +1981,13 @@ impl ServiceHost {
 
     fn write_record(mut self, ctx: CtxToken, o: Owner, lifetime: u32, name: String, nbt: List<u8>) -> i32 {
         let plugin = self.plugin_of(ctx)
+        if not self.record_available(ctx, plugin, o, lifetime) { return STATUS_WRONG_PHASE }
+        if lifetime == LIFETIME_SAVED and not self.reach_saved(plugin, o) { return STATUS_IO_ERROR }
+        self.attach(o)
         if lifetime == LIFETIME_SAVED and self.region_of(ctx) == none and self.store.load(self.files, plugin, o) != none { return STATUS_IO_ERROR }
+        if let Owner.Entity(id) = o {
+            if lifetime == LIFETIME_SAVED and not self.store.has_records(plugin, o) { self.born.push((plugin.copy(), id)) }
+        }
         let ci = usize(ctx.slot())
         var writes: Pending? = none
         if let c = mut self.calls[ci] {
@@ -1635,7 +2001,29 @@ impl ServiceHost {
         return status
     }
 
+    fn record_available(self, ctx: CtxToken, plugin: String, owner: Owner, lifetime: u32) -> bool {
+        return not self.calls[usize(ctx.slot())]!.act_service or lifetime == LIFETIME_SESSION or
+            (lifetime == LIFETIME_SAVED and self.region_of(ctx) != none and self.store.knows_file(owner.file(plugin)))
+    }
+
     fn prepare_player_record(mut self, plugin: String, owner: Owner) -> bool {
+        if not self.reach_file(plugin, owner) { return false }
+        self.pending.commit_player(mut self.store, self.files, plugin, owner)
+        return true
+    }
+
+    // Loads the file of the saved records an entity or a chunk has of `plugin`, the first time a
+    // call reaches it since it came: false where it's there and doesn't read. Every other owner's
+    // is loaded as it comes.
+    fn reach_saved(mut self, plugin: String, owner: Owner) -> bool {
+        if target_of_owner(owner) == none { return true }
+        self.attach(owner)
+        return self.reach_file(plugin, owner)
+    }
+
+    // Loads the file `owner`'s saved records of `plugin` are in, where this is the first call to
+    // reach it since its owner was let go. What's read is recorded, so a replay reads the same.
+    fn reach_file(mut self, plugin: String, owner: Owner) -> bool {
         let key = owner.file(plugin)
         if not self.store.knows_file(key) {
             var data = List<u8>()
@@ -1652,18 +2040,89 @@ impl ServiceHost {
             } else if self.files.replay {
                 return false
             } else {
-                data = encode_file_input(self.files, key)
+                // Its last writes may still be on their way to the disk.
+                if let bytes = self.store.file_bytes(key) {
+                    if bytes.is_empty() { data.push(0) } else { data.push(1); data.extend(bytes) }
+                } else {
+                    data = encode_file_input(self.files, key)
+                }
                 if self.player_files.recording {
                     self.player_files.kept.push(PlayerFileInput { key: key.copy(), data: data.copy() })
                 }
             }
             let input = decode_file_input(data)
-            if self.store.load(input, plugin, owner) != none { return false }
-        } else if self.store.load(self.files, plugin, owner) != none {
-            return false
+            if let why = self.store.load(input, plugin, owner) {
+                self.logs.push((plugin.copy(), 4, why))
+                return false
+            }
+            return true
         }
-        self.pending.commit_player(mut self.store, self.files, plugin, owner)
-        return true
+        return self.store.load(self.files, plugin, owner) == none
+    }
+
+    /// The own UUID of the world `handle`: the one Bukkit left in `uid.dat`, or the one made for it.
+    /// None for a world that isn't there. What the file says is recorded the first time a plugin asks,
+    /// so a replay answers the same (CAL-2839).
+    pub fn own_world_uuid(mut self, handle: u64) -> Uuid? {
+        let facts = self.facts.copy() else return none
+        let at = facts.value.worlds.position(|w| w.handle == handle) else return none
+        let name = facts.value.worlds[at].name.copy()
+        if let known = self.world_uuids.get(name) { return some(known) }
+        let key = "worlds/{name}/uid.dat"
+        var left = List<u8>()
+        if self.player_files.replay != none {
+            let next = self.player_files.next
+            if next < self.player_files.replay!.len() and self.player_files.replay![next].key == key {
+                left = self.player_files.replay![next].data.copy()
+                self.player_files.next += 1
+            } else if self.player_files.mismatch == none {
+                self.player_files.mismatch = some("the replay read {key} out of order")
+            }
+        } else if not self.files.replay {
+            let file = facts.value.worlds[at].file.copy()
+            // One with another size isn't Bukkit's.
+            if not file.is_empty() {
+                if let ok(bytes) = read_part(file, 0, 17) {
+                    if bytes.len() == 16 { left = bytes }
+                }
+            }
+            if self.player_files.recording { self.player_files.kept.push(PlayerFileInput { key: key, data: left.copy() }) }
+        }
+        var id = facts.value.worlds[at].made
+        if left.len() == 16 {
+            var b: [u8; 16] = [0; 16]
+            for i in 0usize..16 { b[i] = left[i] }
+            id = Uuid.from_bytes(b)
+        }
+        self.world_uuids.insert(name, id)
+        return some(id)
+    }
+
+    /// Whether the player `id`, who isn't online, has saved data here (CAL-2839), none where a
+    /// replay can't tell. What the disk says is recorded, so a replay answers the same.
+    pub fn has_played(mut self, id: Uuid) -> bool? {
+        if self.visited.contains(id) { return some(true) }
+        let name = id.to_string()
+        let key = "players/data/{name}"
+        var there = false
+        if self.player_files.replay != none {
+            let next = self.player_files.next
+            if next >= self.player_files.replay!.len() or self.player_files.replay![next].key != key {
+                if self.player_files.mismatch == none {
+                    self.player_files.mismatch = some("the replay read player file {key} out of order")
+                }
+                return none
+            }
+            there = self.player_files.replay![next].data == [1u8]
+            self.player_files.next += 1
+        } else if self.files.replay {
+            return none
+        } else {
+            if let folder = self.players_folder { there = is_file(join(folder.copy(), "{name}.dat")) or is_file(join(folder, "{name}.dat_old")) }
+            if self.player_files.recording { self.player_files.kept.push(PlayerFileInput { key: key, data: [if there { 1u8 } else { 0u8 }] }) }
+        }
+        if there { self.visited.insert(id) }
+        return some(there)
     }
 
     fn session(self, player: u64?) -> (u64, Uuid)? {
@@ -1691,7 +2150,46 @@ impl ServiceHost {
         return some(handle)
     }
 
+    pub fn start_chunk_epoch<T: IoTape>(mut self, tape: mut T) {
+        if self.event_chunk_epoch == none { self.roll_chunk_epoch(mut tape) }
+    }
+
+    fn roll_chunk_epoch<T: IoTape>(mut self, tape: mut T) {
+        var live = List<u8>()
+        if not tape.tape_replays() {
+            live = random_bytes(4)
+            while self.event_chunk_epochs.contains(u32_le(live, 0)) { live = random_bytes(4) }
+        }
+        let bytes = tape.tape_chunk_epoch(live)
+        if bytes.len() != 4 { return }
+        let epoch = u32_le(bytes, 0)
+        if self.event_chunk_epochs.contains(epoch) { return }
+        self.event_chunk_epochs.insert(epoch)
+        self.event_chunk_epoch = some(epoch)
+        self.last_event_chunk = 0
+    }
+
+    pub fn begin_chunk_event<T: IoTape>(mut self, location: (String, i32, i32), tape: mut T) -> AbiHandle? {
+        if self.event_chunk != none { return none }
+        if self.event_chunk_epoch == none or self.last_event_chunk == MAX_CHUNK_EVENT_SERIAL {
+            self.roll_chunk_epoch(mut tape)
+        }
+        let epoch = self.event_chunk_epoch else return none
+        if self.last_event_chunk == MAX_CHUNK_EVENT_SERIAL { return none }
+        self.last_event_chunk += 1
+        let handle = AbiHandle.make(HANDLE_CHUNK, ((epoch & 0x1ff) << 23) | self.last_event_chunk, (epoch >> 9) | 0x800000)
+        self.event_chunk = some((handle, location.copy()))
+        return some(handle)
+    }
+
+    pub fn end_chunk_event(mut self) {
+        self.event_chunk = none
+    }
+
     pub fn chunk_location(self, handle: AbiHandle) -> (String, i32, i32)? {
+        if let (active, location) = self.event_chunk {
+            if active.raw == handle.raw { return some(location.copy()) }
+        }
         if not handle.is(HANDLE_CHUNK) or handle.generation() != 1 { return none }
         let index = usize(handle.index())
         if index >= self.chunks.len() { return none }
@@ -1717,6 +2215,9 @@ impl ServiceHost {
         if owner == DATA_OWNER_ENTITY {
             if not h.is(HANDLE_ENTITY) {
                 fail STATUS_BAD_HANDLE
+            }
+            if let (raw, named) = self.named {
+                if raw == key { return Owner.Entity(named) }
             }
             let id = self.world.entity_uuid(key) else fail STATUS_STALE_HANDLE
             return Owner.Entity(id)
@@ -1917,7 +2418,7 @@ impl HostV1 for ServiceHost {
             ok(c) => c,
             err(_) => return STATUS_BAD_ARGUMENT,
         }
-        out = plain(c)
+        out = c.get_string(self.language)
         return STATUS_OK
     }
 
@@ -2009,6 +2510,8 @@ impl HostV1 for ServiceHost {
             err(s) => return s,
         }
         let plugin = self.plugin_of(ctx)
+        if not self.record_available(ctx, plugin, o, lifetime) { return STATUS_WRONG_PHASE }
+        if lifetime == LIFETIME_SAVED and not self.reach_saved(plugin, o) { return STATUS_IO_ERROR }
         if self.region_of(ctx) == none and (lifetime == LIFETIME_SAVED or lifetime == LIFETIME_SESSION) {
             if lifetime == LIFETIME_SAVED and self.store.load(self.files, plugin, o) != none { return STATUS_IO_ERROR }
             var before = List<u8>()
@@ -2080,6 +2583,11 @@ impl HostV1 for ServiceHost {
         if status != STATUS_OK {
             return status
         }
+        match follows {
+            Follows.Entity(who) => self.attach(Owner.Entity(who)),
+            Follows.Chunk(w, x, z) => self.attach(Owner.Chunk(w.copy(), x, z)),
+            _ => {},
+        }
         out = handle_of(HANDLE_TASK, id)
         return STATUS_OK
     }
@@ -2136,21 +2644,24 @@ impl HostV1 for ServiceHost {
     }
 
     fn service_export(mut self, ctx: CtxToken, name: String, version: String, out: mut AbiHandle) -> i32 {
-        // Service names use the same bounded dotted identifiers as permission nodes.
-        if not valid_node(name) or version.len() > 128 {
-            return STATUS_BAD_ARGUMENT
-        }
+        // The export-only prefix asks for a service whose inputs aren't on the tape.
+        // A colon is invalid in a service name, so older hosts refuse the request.
+        if name.len() > 133 or version.len() > 128 { return STATUS_BAD_ARGUMENT }
+        let live = name.starts_with("live:")
+        let exposed = if live { name[5..].copy() } else { name.copy() }
+        if not valid_node(exposed) { return STATUS_BAD_ARGUMENT }
         let parsed = match Version.parse(version) {
             ok(v) => v,
             err(_) => return STATUS_BAD_ARGUMENT,
         }
+        if live and not self.live_services { return STATUS_DENIED }
         let id = self.plugin_of(ctx)
         // A live reload's new version gets the handle the version it replaces exported the
         // service under, and its callers, where each of them takes the new version (CAL-2045).
         var kept: (AbiHandle, List<Caller>)? = none
         if let old = self.swapping.find(id.copy()) {
             for s in old {
-                if s.name != name { continue }
+                if s.name != exposed { continue }
                 var takes = true
                 for c in s.callers {
                     if not c.takes(s.version, parsed) { takes = false }
@@ -2160,7 +2671,7 @@ impl HostV1 for ServiceHost {
         }
         let p = mut self.plugins.find(id) else return STATUS_NOT_FOUND
         for service in p.services {
-            if service.name == name {
+            if service.name == exposed {
                 return STATUS_CONFLICT
             }
         }
@@ -2176,7 +2687,7 @@ impl HostV1 for ServiceHost {
             out = handle_of(HANDLE_SERVICE, self.next_service)
             self.next_service += 1
         }
-        p.services.push(Service { name: name.copy(), version: parsed, handle: out, pending: some(ctx.raw), callers: callers })
+        p.services.push(Service { name: exposed, version: parsed, handle: out, pending: some(ctx.raw), callers: callers })
         return STATUS_OK
     }
 
@@ -2262,10 +2773,42 @@ impl HostV1 for ServiceHost {
         return status
     }
 
+    fn resource_pack_publish(mut self, ctx: CtxToken, name: String, source: u32, data: List<u8>, file_name: String, callback: u32, out: mut AbiHandle) -> i32 {
+        let plugin = self.plugin_of(ctx)
+        var q = self.queue_for(ctx)
+        let (status, h) = self.io.publish(mut q, plugin, name, source, data, file_name, callback)
+        self.put_queue(ctx, q)
+        out = AbiHandle { raw: h }
+        return status
+    }
+
+    fn resource_pack_withdraw(mut self, ctx: CtxToken, name: String) -> i32 {
+        let plugin = self.plugin_of(ctx)
+        var q = self.queue_for(ctx)
+        let status = self.io.withdraw(mut q, plugin, name)
+        self.put_queue(ctx, q)
+        return status
+    }
+
+    fn resource_pack_list(mut self, ctx: CtxToken, out: mut List<u8>) -> i32 {
+        out = listed(self.io.packs.of(self.plugin_of(ctx)))
+        return STATUS_OK
+    }
+
     fn async_sql(mut self, ctx: CtxToken, sql: String, params: List<u8>, callback: u32, out: mut AbiHandle) -> i32 {
         let plugin = self.plugin_of(ctx)
         var q = self.queue_for(ctx)
         let (status, h) = self.io.sql(mut q, plugin, sql, params, callback)
+        self.put_queue(ctx, q)
+        out = AbiHandle { raw: h }
+        return status
+    }
+
+    fn async_udp_listen(mut self, ctx: CtxToken, address: String, callback: u32, out: mut AbiHandle) -> i32 {
+        if not self.live_services { return STATUS_DENIED }
+        let plugin = self.plugin_of(ctx)
+        var q = self.queue_for(ctx)
+        let (status, h) = self.io.listen_udp(mut q, plugin, address, callback)
         self.put_queue(ctx, q)
         out = AbiHandle { raw: h }
         return status
@@ -2282,45 +2825,55 @@ impl HostV1 for ServiceHost {
 
     fn async_send(mut self, ctx: CtxToken, op: AbiHandle, data: List<u8>) -> i32 {
         let plugin = self.plugin_of(ctx)
+        let seen = self.see_op(ctx, plugin, op.raw)
         var q = self.queue_for(ctx)
-        // During probation a guarded region can also send on a socket an
-        // earlier call committed to its queue, before the barrier adopts it.
-        var prior: i32? = none
-        if self.task_origin == none {
-            if let r = self.region_of(ctx) {
-                if let parent = self.queues.find(r) {
-                    prior = some(parent.staged_status(op.raw, self.io.owned(plugin, op.raw), some(plugin.copy())))
-                }
-            }
-        }
-        let status = self.io.send(mut q, plugin, op.raw, data, prior)
+        let status = self.io.send(mut q, plugin, op.raw, data, some(seen))
         self.put_queue(ctx, q)
         return status
     }
 
     fn async_result(mut self, ctx: CtxToken, op: AbiHandle, out: mut List<u8>) -> i32 {
-        let i = usize(ctx.slot())
-        if i < self.calls.len() {
-            if let call = self.calls[i] {
-                if let q = call.staged {
-                    let status = q.staged_status(op.raw, STATUS_OK)
-                    if status != STATUS_OK { return status }
-                }
-            }
-        }
-        return self.io.result(self.plugin_of(ctx), op.raw, mut out)
+        let plugin = self.plugin_of(ctx)
+        let seen = self.see_op(ctx, plugin, op.raw)
+        if seen.status != STATUS_OK { return seen.status }
+        return self.io.result(plugin, op.raw, mut out)
     }
 
     fn async_cancel(mut self, ctx: CtxToken, op: AbiHandle) -> i32 {
         let plugin = self.plugin_of(ctx)
+        let seen = self.see_op(ctx, plugin, op.raw)
         var q = self.queue_for(ctx)
-        let status = self.io.cancel(mut q, plugin, op.raw)
+        let status = self.io.cancel(mut q, plugin, op.raw, some(seen))
         self.put_queue(ctx, q)
         return status
     }
 }
 
 impl ServiceHost {
+    /// `resource_pack_url`: where the client that connected to `host` and `port`, behind a proxy or
+    /// not, downloads what the calling plugin has up as `name`, or the status that says why not.
+    pub fn pack_url(self, ctx: CtxToken, name: String, host: String, port: u16, proxied: bool) -> String ! i32 {
+        let pack = self.io.packs.find(self.plugin_of(ctx), name) else fail STATUS_NOT_FOUND
+        let url = pack_address(self.io.packs.base, host, port, proxied, pack.sha1) else fail STATUS_DENIED
+        return url
+    }
+
+    // What the call `ctx` finds of its plugin's operation `handle`. The services' calls its outermost
+    // call has kept and it itself may have started or cancelled it without `io` knowing yet.
+    fn see_op(self, ctx: CtxToken, plugin: String, handle: u64) -> OpSeen {
+        var seen = self.io.see(plugin, handle)
+        if not self.has_call(ctx.slot()) { return seen }
+        let call = self.calls[usize(ctx.slot())] else return seen
+        if let kept = self.nested.find(call.root ?? ctx.slot()) {
+            for t in kept {
+                let earlier = self.calls[usize(t.slot())] else continue
+                if let q = earlier.staged { seen = q.see(plugin, handle, seen) }
+            }
+        }
+        if let q = call.staged { seen = q.see(plugin, handle, seen) }
+        return seen
+    }
+
     // Native invocations cannot send to the driver's queue from the plugin heap.
     // Stage until the guard returns, then start global work or commit to the region.
     fn queue_for(mut self, ctx: CtxToken) -> IoQueue? {
@@ -2353,7 +2906,9 @@ impl ServiceHost {
                 c.dirty = true
             }
         } else if let r = self.region_of(ctx) {
-            self.queues.insert(r, queue)
+            var asked = queue
+            self.io.expect(mut asked)
+            self.queues.insert(r, asked)
         }
     }
 

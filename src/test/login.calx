@@ -6,18 +6,24 @@
 module test.login
 
 import auth.services.{Environment, Services}
-import auth.session.{SessionKeys, iv_pair, x25519_public_der}
+import auth.profile.{GameProfile}
+import auth.session.{SessionKeys, iv_pair, server_hash, x25519_public_der}
 import chat.component.{Component}
 import chat.language.{Language}
 import java.uuid.{Uuid}
 import plugin.abi_v1.{PROTOCOL_STATE_LOGIN, STATUS_OK, STATUS_STALE_HANDLE, STATUS_WRONG_PHASE}
-import plugin.abi_v1.{STATUS_CONFLICT}
+import plugin.abi_v1.{CALL_KIND_MESSAGE, SCOPE_GLOBAL, STATUS_CONFLICT}
+import plugin.isolation.{Budget}
 import plugin.loader.{Notice, PluginHost, Problem, Settings}
-import plugin.net_hooks.{NetHooks, connection_handle}
+import plugin.abi_v1.{AbiHandle, CALL_KIND_FRAME, CALL_KIND_PACKET, DIRECTION_CLIENTBOUND, HANDLE_SUBSCRIPTION, PRIORITY_NORMAL, TRANSLATE_FLAG_LEGACY_LOGIN}
+import plugin.net_hooks.{FrameOp, NetActions, NetHooks, NetPlugins, body as handshake_body, connection_handle}
 import protocol.codec.{Codec}
 import protocol.configuration.{ClientboundFinishConfiguration, ServerboundFinishConfiguration, ServerboundSelectKnownPacks}
 import protocol.handshake.{ClientIntent, ClientIntention}
 import protocol.ids.{PROTOCOL_VERSION}
+import java.base64.{encode}
+import protocol.legacy_login.{decode_login_proof, original_hello}
+import plugin.abi_v1.{DIRECTION_SERVERBOUND}
 import protocol.login.{ClientboundApplyOptions, ClientboundKey, ClientboundLoginFinished, FLAG_COMPRESSION, FLAG_ENCRYPTION, KeySignature, ServerboundCustomQueryAnswer, ServerboundHello, ServerboundKey, ServerboundLoginAcknowledged, ServerboundOptionsApplied}
 import protocol.state.{State}
 import protocol.wire.{Reader, Writer, Wire, Packet, write_packet}
@@ -29,14 +35,16 @@ import server.link.{Link, run_http_helper}
 import server.network.{LoginSettings, MAX_LOGIN_TICKS, Network, StatusInfo}
 import server.play.{World}
 import server.status.{ServerStatus}
-import std.crypto.{X25519Key}
+import std.bytes.{put_u32_le}
+import std.crypto.{RsaKey, RsaPublicKey, X25519Key, random_bytes}
 import std.env.{args}
 import std.fs.{copy_dir_all, read}
-import std.hash.{hmac_sha256}
+import std.hash.{Algorithm, hmac_sha256}
 import std.http.{Error as HttpError, Header}
 import std.net.{Net, Conn, Event}
 import std.path.{join}
 import std.process.{current_exe, exit}
+import std.time.{Instant}
 
 fn check(got: String, want: String) {
     if got != want {
@@ -195,6 +203,7 @@ struct Web {
     requests: List<List<u8>>
     asked: List<String>
     held: List<Conn>
+    authority: String = ""
 }
 
 impl Web {
@@ -265,7 +274,8 @@ impl Web {
             let keys = "\"authentication\":\{\"endpoints\":\{\"getPublicKeys\":\{\"uri\":\"{self.url("/keys")}\",\"validUris\":[]\}\}\}"
             self.respond(c, 200, "application/json", "\{\"environment\":\"test\",\"discovery\":\{{session},{keys},\"player\":null\}\}")
         } else if path == "/keys" {
-            self.respond(c, 200, "application/json", "\{\"profilePropertyKeys\":[\{\"publicKey\":\"QUJD\"\}],\"playerCertificateKeys\":[]\}")
+            let keys = if self.authority.is_empty() { String() } else { "\{\"publicKey\":\"{self.authority}\"\}" }
+            self.respond(c, 200, "application/json", "\{\"profilePropertyKeys\":[\{\"publicKey\":\"QUJD\"\}],\"playerCertificateKeys\":[{keys}]\}")
         } else if path.starts_with("/hasJoined?") {
             let name = path[path.find("username=")! + 9..]
             if name == "Later" {
@@ -314,6 +324,22 @@ fn settle(net: Net, s: mut Network, clients: mut List<Client>) {
             return
         }
     }
+}
+
+// Whether the server closes the connection of the client at `at`. The close comes after the last
+// packet, so on a busy machine `settle` can end between the two (CAL-3006).
+fn left(net: Net, s: mut Network, clients: mut List<Client>, at: usize) -> bool {
+    let began = unsafe { Instant.now() }
+    while not clients[at].closed and unsafe { Instant.now() }.secs_since(began) < 30.0 {
+        settle(net, mut s, mut clients)
+    }
+    return clients[at].closed
+}
+
+// The server closes the connection of the client at `at`, and nothing's left to read.
+fn closes(net: Net, s: mut Network, clients: mut List<Client>, at: usize) {
+    _ = left(net, mut s, mut clients, at)
+    check(clients[at].next(), "closed")
 }
 
 // One poll of up to `ms` milliseconds, its events handled. Whether there were any.
@@ -512,7 +538,7 @@ fn refused(net: Net, s: mut Network, port: u16, name: String, send: List<u8>, ra
     }
     settle(net, mut s, mut clients)
     let reason = clients[a].reason()
-    check(clients[a].next(), "closed")
+    closes(net, mut s, mut clients, a)
     // Its listener logs it in the tick's connections (D445).
     s.tick(0)
     return (reason, clients[a].address.copy())
@@ -531,7 +557,7 @@ fn failures(net: Net) {
     let a = start(net, mut s, port, mut clients, "bad name")
     let unexpected = "java.lang.IllegalStateException: "
     check(clients[a].reason(), generic("{unexpected}Invalid characters in username"))
-    check(clients[a].next(), "closed")
+    closes(net, mut s, mut clients, a)
     // Its listener logs it in the tick's connections (D445).
     s.tick(0)
     check(logs(mut s), "{clients[a].address} lost connection: Error: Internal Exception: {unexpected}Invalid characters in username|")
@@ -580,7 +606,7 @@ fn failures(net: Net) {
     s.tick(0)
     settle(net, mut s, mut slow)
     check(slow[b].reason(), "\{\"translate\":\"multiplayer.disconnect.slow_login\"\}")
-    check(slow[b].next(), "closed")
+    closes(net, mut s, mut slow, b)
     // Kicked as its connection ticked, it's handed to its listener in the next tick's
     // connections (D445).
     s.tick(0)
@@ -623,6 +649,319 @@ fn apply_client_encryption(net: Net, c: mut Client, keys: SessionKeys) {
     c.send(net, packet(ServerboundOptionsApplied {}, State.Login))
     let ivs = iv_pair(keys.integrity_digest())
     c.codec.start_encryption(keys.stream_a_to_b.copy(), ivs.server_to_client, keys.stream_b_to_a.copy(), ivs.client_to_server)
+}
+
+// The translator changes the handshake, applies compression at the 26.3 boundary
+// and removes the options byte. It never handles a secret or supplies a profile.
+struct LegacyTranslator {
+    claim: i32
+    flags: u32
+}
+
+impl NetPlugins for LegacyTranslator {
+    fn call(mut self, plugin: u32, kind: u32, target: u64, connection: u64, input: List<u8>) -> NetActions {
+        var out = NetActions()
+        if kind == CALL_KIND_PACKET {
+            var r = Reader.new(input.copy())
+            var p = ClientIntention.read(mut r)!
+            p.protocol_version = PROTOCOL_VERSION
+            _ = out.replace(handshake_body(p))
+            out.translate_claim = some((self.claim, self.flags))
+        } else if kind == CALL_KIND_FRAME and u32.wrap(target & 255) == PROTOCOL_STATE_LOGIN and u32.wrap((target >> 8) & 255) == DIRECTION_SERVERBOUND and target >> 16 == 0 and self.claim < 764 {
+            // Only the name survives normalization. The host must retain the original proof.
+            var r = Reader.new(input.copy())
+            var w = Writer.new()
+            let name = r.string(16)!
+            w.string(if name == "RenameMe" { String("Steve") } else { name }, 16)
+            w.uuid(Uuid.new(0, 0))
+            _ = out.replace_frame(0, w.into_bytes())
+        } else if kind == CALL_KIND_FRAME and u32.wrap(target & 255) == PROTOCOL_STATE_LOGIN and u32.wrap((target >> 8) & 255) == DIRECTION_CLIENTBOUND {
+            match target >> 16 {
+                3 => {
+                    var r = Reader.new(input.copy())
+                    out.frame_ops.push(FrameOp.SetCompression(r.varint()!))
+                },
+                2 => {
+                    var reply = input.copy()
+                    _ = reply.pop()
+                    _ = out.replace_frame(2, reply)
+                },
+                _ => {},
+            }
+        }
+        return out
+    }
+}
+
+fn legacy_hooks(protocol: i32, flags: u32 = TRANSLATE_FLAG_LEGACY_LOGIN) -> NetHooks {
+    var hooks = NetHooks()
+    check("{hooks.intercept_handshake(1, AbiHandle.make(HANDLE_SUBSCRIPTION, 0, 1), PRIORITY_NORMAL)}", "{STATUS_OK}")
+    hooks.plugins = LegacyTranslator { claim: protocol, flags: flags }
+    return hooks
+}
+
+fn legacy_start(net: Net, s: mut Network, port: u16, clients: mut List<Client>, protocol: i32, name: String, certificate: List<u8> = []) -> usize {
+    connect(net, mut s, port, mut clients)
+    let at = clients.len() - 1
+    clients[at].send(net, packet(ClientIntention { protocol_version: protocol, host_name: "localhost", port: port, intention: ClientIntent.Login }, State.Handshake))
+    var hello = Writer.new()
+    hello.varint(0)
+    hello.string(name, 16)
+    if protocol == 759 or protocol == 760 {
+        hello.bool(not certificate.is_empty())
+        hello.raw(certificate)
+    }
+    if protocol >= 760 and protocol < 764 { hello.bool(true) }
+    if protocol >= 760 { hello.uuid(Uuid.new(0, 0)) }
+    clients[at].send(net, hello.into_bytes())
+    settle(net, mut s, mut clients)
+    return at
+}
+
+fn answer_legacy(net: Net, c: mut Client, wrong: bool, protocol: i32, signer: RsaKey?) -> String {
+    var r = Reader.new(c.codec.next()!!)
+    check("{r.varint()!}", "1")
+    check(r.string(20)!, "")
+    let der = r.byte_array(512)!
+    let key = RsaPublicKey.from_der(der.copy())!
+    var token = r.byte_array(4)!
+    if protocol >= 766 { assert(r.bool()!) }
+    assert(r.left() == 0 and token.len() == 4, "wrong challenge shape for {protocol}")
+    if wrong { token[0] ^= 1u8 }
+    let secret = random_bytes(16)
+    var reply = Writer.new()
+    reply.varint(1)
+    reply.byte_array(key.encrypt(secret)!)
+    if protocol == 759 or protocol == 760 { reply.bool(signer == none) }
+    if let player = signer {
+        let salt = -1234567890123456789i64
+        var message = Writer.new()
+        message.raw(token)
+        message.i64(salt)
+        reply.i64(salt)
+        reply.byte_array(player.sign(Algorithm.Sha256, message.into_bytes()))
+    } else {
+        reply.byte_array(key.encrypt(token)!)
+    }
+    c.send(net, reply.into_bytes())
+    if not wrong { c.codec.start_encryption(secret.copy(), secret.copy(), secret.copy(), secret.copy()) }
+    return server_hash(secret, der)
+}
+
+fn legacy_online(net: Net, protocol: i32) {
+    var web = Web.new()
+    let ip = protocol == 776
+    var s = online_server(net, web.url("/discovery"), ip)
+    s.set_net_hooks(legacy_hooks(protocol))
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    let prefix = if ip { "ip=127.0.0.1&" } else { "" }
+
+    for name in ["Nobody", "Down", "Steve"] {
+        let a = legacy_start(net, mut s, port, mut clients, protocol, String(name))
+        let hash = answer_legacy(net, mut clients[a], false, protocol, none)
+        var seen = String()
+        run_until(net, mut web, mut s, mut clients, a, "", mut seen)
+        let expected = "/hasJoined?{prefix}serverId={hash}&username={name}"
+        var count = 0
+        for url in web.asked {
+            if url == expected { count += 1 }
+        }
+        assert(count == 1, "expected one matching session request")
+        if name == "Steve" {
+            check(clients[a].next(), "3:8002")
+            clients[a].codec.start_compression(256)
+            var r = Reader.new(clients[a].codec.next()!!)
+            check("{r.varint()!}", "2")
+            let profile = GameProfile.read(mut r)!
+            check(profile.id.to_string(), "069a79f4-44e9-4726-a5be-fca90e38aaf5")
+            check(profile.name, "Steve")
+            assert(profile.properties.len() == 3 and r.left() == 16, "properties and 26.3 session UUID")
+            clients[a].send(net, packet(ServerboundLoginAcknowledged {}, State.Login))
+            settle(net, mut s, mut clients)
+            check(clients[a].next(), "1:0f{hex("minecraft:brand".to_bytes())}07{hex("calcite".to_bytes())}")
+            net.close(clients[a].conn)
+            settle(net, mut s, mut clients)
+        } else {
+            let reason = if name == "Nobody" { "unverified_username" } else { "authservers_down" }
+            assert(clients[a].reason().contains("multiplayer.disconnect.{reason}"), "wrong encrypted refusal for {name}")
+            closes(net, mut s, mut clients, a)
+        }
+    }
+
+    // A wrong token must not reach the session service. A translator cannot
+    // select this exchange for a native handshake by claiming an older version.
+    let bad = legacy_start(net, mut s, port, mut clients, protocol, "BadToken")
+    _ = answer_legacy(net, mut clients[bad], true, protocol, none)
+    settle(net, mut s, mut clients)
+    assert(left(net, mut s, mut clients, bad), "bad challenge accepted")
+    let native = legacy_start(net, mut s, port, mut clients, PROTOCOL_VERSION, "Native")
+    closes(net, mut s, mut clients, native)
+    var requests = 0
+    for url in web.asked {
+        if url.starts_with("/hasJoined?") { requests += 1 }
+    }
+    assert(requests == 3, "unexpected extra session lookup")
+
+    // Replay must use the key and challenges from the recorded connection.
+    _ = s.take_logs()
+    var replay = with_link(Link.replay(s.take_log())!, online_settings(ip), online_services(web.url("/discovery")))
+    replay.set_net_hooks(legacy_hooks(protocol))
+    let report = replay.replay_all()
+    assert(report.same(), "legacy login replay differs: {report.to_string()}")
+}
+
+fn legacy_malformed() {
+    // Keyless hello for 'A'. The second flag (optional UUID) exists only in 760.
+    assert(original_hello([1, 65, 0], 759) != none)
+    assert(original_hello([1, 65, 0, 0], 760) != none)
+    assert(original_hello([1, 65, 0], 760) == none)
+    assert(original_hello([1, 65, 0, 0], 759) == none)
+    assert(original_hello([1, 65, 0, 1], 760) == none)
+    assert(original_hello([1, 65, 2], 759) == none)
+    assert(original_hello([1, 65, 1, 0], 759) == none)
+    assert(original_hello([1, 65, 0, 2], 760) == none)
+    // Packet id, empty encrypted secret, discriminator, proof. Reject unknown
+    // discriminators, truncated salt, excessive lengths and trailing data.
+    assert(decode_login_proof(Reader.new([1, 0, 2, 0])) == none)
+    assert(decode_login_proof(Reader.new([1, 0, 0, 0])) == none)
+    assert(decode_login_proof(Reader.new([1, 129, 1])) == none)
+    assert(decode_login_proof(Reader.new([1, 0, 1, 0, 0])) == none)
+}
+
+// Issue the two certificate formats independently of the host's verification code.
+fn issue_credential(protocol: i32, authority: RsaKey, player: RsaKey, expires: i64, valid: bool) -> List<u8> {
+    let der = player.public_der()
+    var data = Writer.new()
+    if protocol == 759 {
+        let b = encode(der)
+        assert(b.len() == 392)
+        data.raw("{expires}-----BEGIN RSA PUBLIC KEY-----\n{b[..76]}\n{b[76..152]}\n{b[152..228]}\n{b[228..304]}\n{b[304..380]}\n{b[380..]}\n-----END RSA PUBLIC KEY-----\n".to_bytes())
+    } else {
+        data.uuid(if valid { Uuid.parse("069a79f4-44e9-4726-a5be-fca90e38aaf5")! } else { Uuid.new(0, 0) })
+        data.i64(expires)
+        data.raw(der)
+    }
+    var signature = authority.sign(Algorithm.Sha1, data.into_bytes())
+    if not valid and protocol == 759 { signature[0] ^= 1u8 }
+    var out = Writer.new()
+    out.i64(expires)
+    out.byte_array(der)
+    out.byte_array(signature)
+    return out.into_bytes()
+}
+
+fn legacy_signatures(net: Net, protocol: i32) {
+    let authority = RsaKey.generate(2048)
+    let signer = some(RsaKey.generate(2048))
+    var web = Web.new()
+    web.authority = encode(authority.public_der())
+    var s = online_server(net, web.url("/discovery"), false)
+    s.set_net_hooks(legacy_hooks(protocol))
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    for _ in 0..1000 {
+        web.serve(5)
+        _ = poll(net, mut s, mut clients, 5)
+        s.tick(0)
+        if s.service_keys() != none { break }
+    }
+    assert(s.service_keys()!.player_certificate.len() == 1)
+    for mode in ["good", "bad_cert", "expired", "missing", "wrong_nonce", "stripped", "invented", "refused"] {
+        let name = if mode == "refused" { "Nobody" } else { "Steve" }
+        let expires = if mode == "expired" { -1i64 } else { 4102444800000i64 }
+        var certificate = List<u8>()
+        if mode != "missing" and mode != "invented" {
+            let player = signer else panic("no fixture key")
+            certificate = issue_credential(protocol, authority, player, expires, mode != "bad_cert")
+        }
+        let a = legacy_start(net, mut s, port, mut clients, protocol, name, certificate)
+        let hash = if mode == "missing" or mode == "stripped" {
+            answer_legacy(net, mut clients[a], false, protocol, none)
+        } else {
+            answer_legacy(net, mut clients[a], mode == "wrong_nonce", protocol, signer)
+        }
+        let request = "/hasJoined?serverId={hash}&username={name}"
+        if mode == "wrong_nonce" or mode == "stripped" or mode == "invented" {
+            settle(net, mut s, mut clients)
+            assert(left(net, mut s, mut clients, a) and not web.asked.contains(request), "invalid challenge accepted for {mode}")
+            continue
+        }
+        var seen = String()
+        run_until(net, mut web, mut s, mut clients, a, "", mut seen)
+        assert(web.asked.contains(request))
+        if mode == "good" {
+            check(clients[a].next(), "3:8002")
+            clients[a].codec.start_compression(256)
+            var r = Reader.new(clients[a].codec.next()!!)
+            check("{r.varint()!}", "2")
+            check(GameProfile.read(mut r)!.id.to_string(), "069a79f4-44e9-4726-a5be-fca90e38aaf5")
+            net.close(clients[a].conn)
+            settle(net, mut s, mut clients)
+        } else {
+            let reason = match mode {
+                "expired" => "expired_public_key",
+                "missing" => "missing_public_key",
+                "refused" => "unverified_username",
+                _ => "invalid_public_key_signature",
+            }
+            assert(clients[a].reason().contains("multiplayer.disconnect.{reason}"), "wrong signed refusal for {mode}")
+            closes(net, mut s, mut clients, a)
+        }
+    }
+    var requests = 0
+    for url in web.asked {
+        if url.starts_with("/hasJoined?") { requests += 1 }
+    }
+    assert(requests == 5, "unexpected session requests from invalid proofs")
+    _ = s.take_logs()
+    var replay = with_link(Link.replay(s.take_log())!, online_settings(false), online_services(web.url("/discovery")))
+    replay.set_net_hooks(legacy_hooks(protocol))
+    let report = replay.replay_all()
+    assert(report.same(), "signed login replay differs: {report.to_string()}")
+}
+
+fn legacy_admission(net: Net) {
+    var web = Web.new()
+    var s = online_server(net, web.url("/discovery"), false)
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    // Unclaimed protocols still get the normal incompatible-version response.
+    let old = legacy_start(net, mut s, port, mut clients, 777, "Old")
+    assert(clients[old].reason().contains("multiplayer.disconnect.incompatible"))
+
+    // Even a translator claiming an allowlisted version cannot change the actual
+    // version, select a snapshot or rename the player on a credential-bearing hello.
+    for protocol in [759, 760] {
+        s.set_net_hooks(legacy_hooks(protocol))
+        let changed = legacy_start(net, mut s, port, mut clients, protocol, "RenameMe")
+        closes(net, mut s, mut clients, changed)
+        let mismatch = legacy_start(net, mut s, port, mut clients, 758, "Mismatch")
+        closes(net, mut s, mut clients, mismatch)
+    }
+    for protocol in [48, 339, 778, PROTOCOL_VERSION] {
+        s.set_net_hooks(legacy_hooks(protocol))
+        let unsupported = legacy_start(net, mut s, port, mut clients, protocol, "Unsupported")
+        closes(net, mut s, mut clients, unsupported)
+    }
+
+    // Merely rewriting the handshake does not change the host's key exchange.
+    s.set_net_hooks(legacy_hooks(777, 0))
+    let normal = legacy_start(net, mut s, port, mut clients, 777, "Modern")
+    _ = server_key(mut clients[normal])
+    net.close(clients[normal].conn)
+    settle(net, mut s, mut clients)
+
+    // A verified session still has to pass the server's own admission checks.
+    s.set_net_hooks(legacy_hooks(777))
+    s.set_access(Access.empty(true))
+    let denied = legacy_start(net, mut s, port, mut clients, 777, "Unlisted")
+    let hash = answer_legacy(net, mut clients[denied], false, 777, none)
+    var seen = String()
+    run_until(net, mut web, mut s, mut clients, denied, "", mut seen)
+    assert(web.asked.contains("/hasJoined?serverId={hash}&username=Unlisted"))
+    assert(clients[denied].reason().contains("multiplayer.disconnect.not_whitelisted"))
+    closes(net, mut s, mut clients, denied)
 }
 
 fn online(net: Net) {
@@ -697,7 +1036,7 @@ fn online(net: Net) {
         var lines = String()
         run_until(net, mut web, mut s, mut clients, b, "", mut lines)
         check(clients[b].reason(), "\{\"translate\":\"multiplayer.disconnect.{reasons[i]}\"\}")
-        check(clients[b].next(), "closed")
+        closes(net, mut s, mut clients, b)
         let thread = "User Authenticator #{i + 2}: "
         let user = "{name} ({clients[b].address})"
         var want = String()
@@ -754,7 +1093,7 @@ fn online(net: Net) {
         clients[d].send(net, packet(ServerboundKey { client_key: pub_der, signature: KeySignature { bytes: sig } }, State.Login))
         settle(net, mut s, mut clients)
         check(clients[d].reason(), protocol_error)
-        check(clients[d].next(), "closed")
+        closes(net, mut s, mut clients, d)
         s.tick(0)
         let prefix = if wrong == 0 { "Signature mismatch, potential tampering detected!|" } else { "" }
         check(logs(mut s), "{prefix}Steve ({clients[d].address}) lost connection: Error: Internal Exception: java.lang.IllegalStateException: Protocol error|")
@@ -833,6 +1172,13 @@ fn velocity_start(net: Net, s: mut Network, port: u16, clients: mut List<Client>
     return a
 }
 
+// Answers the query for Velocity's player data, which must be the next packet, with `payload`.
+fn answer_query(net: Net, s: mut Network, clients: mut List<Client>, at: usize, payload: List<u8>) {
+    let id = clients[at].query()
+    clients[at].send(net, packet(ServerboundCustomQueryAnswer { transaction_id: id, payload: payload.copy() }, State.Login))
+    settle(net, mut s, mut clients)
+}
+
 fn velocity(net: Net) {
     let secret = String("hunter2")
     var s = velocity_server(net, secret)
@@ -891,16 +1237,111 @@ fn velocity(net: Net) {
     for i in 0..answers.len() {
         let c = velocity_start(net, mut s, port, mut clients, "Steve", answers[i], false)
         check(clients[c].reason(), "\"{messages[i]}\"")
-        check(clients[c].next(), "closed")
+        closes(net, mut s, mut clients, c)
         s.tick(0)
         let user = "Steve ({clients[c].address})"
         check(logs(mut s), "Disconnecting {user}: {messages[i]}|{user} lost connection: {messages[i]}|")
     }
     let d = velocity_start(net, mut s, port, mut clients, "Steve", forwarded(secret, 4, "203.0.113.7", "Notch"), true)
     check(clients[d].reason(), "\{\"translate\":\"multiplayer.disconnect.unexpected_query_response\"\}")
-    check(clients[d].next(), "closed")
+    closes(net, mut s, mut clients, d)
     _ = logs(mut s)
     replays(mut s, velocity_settings(secret), Services.offline())
+}
+
+// Behind Velocity, a native client (`none`) and one a translator claims from an older release are
+// let in on the same proof, the proxy's signature with the shared secret, and refused alike
+// without it.
+fn velocity_translated(net: Net, protocol: i32?) {
+    let secret = String("hunter2")
+    let wire = protocol ?? PROTOCOL_VERSION
+    var s = velocity_server(net, secret)
+    if protocol != none { s.set_net_hooks(legacy_hooks(wire)) }
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+
+    // Signed with the secret, the player joins as the one the proxy names, not as the name the
+    // hello gave, with their UUID, address and signed skin.
+    let a = legacy_start(net, mut s, port, mut clients, wire, "Steve")
+    answer_query(net, mut s, mut clients, a, forwarded(secret, 4, "203.0.113.7", "Notch"))
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    check(clients[a].next(), "3:8002")
+    if protocol == none {
+        let (profile, _) = clients[a].finished_with(FLAG_COMPRESSION)
+        check(profile, "069a79f4-44e9-4726-a5be-fca90e38aaf5 Notch 1 textures=abc/c2ln")
+    } else {
+        clients[a].codec.start_compression(256)
+        var r = Reader.new(clients[a].codec.next()!!)
+        check("{r.varint()!}", "2")
+        let profile = GameProfile.read(mut r)!
+        check("{profile.id.to_string()} {profile.name} {profile.properties.len()}", "069a79f4-44e9-4726-a5be-fca90e38aaf5 Notch 1")
+        check("{profile.properties[0].name} {profile.properties[0].value} {profile.properties[0].signature.copy() ?? String("-")}", "textures abc c2ln")
+    }
+    let local = clients[a].address[clients[a].address.find(":")! + 1..]
+    net.close(clients[a].conn)
+    settle(net, mut s, mut clients)
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    assert(logs(mut s).starts_with("UUID of player Notch is 069a79f4-44e9-4726-a5be-fca90e38aaf5|Notch (/203.0.113.7:{local}) lost connection: "))
+
+    // A client that came straight to the server answers that it doesn't know the question. Data
+    // signed with another secret, data changed after it was signed, and data with no signature
+    // name a player just as well, and let no one in.
+    let direct = "This server only lets players in through its Velocity proxy"
+    let unsigned = "The server couldn't verify the player data Velocity sent: its velocity-secret isn't Velocity's forwarding secret"
+    var changed = forwarded(secret, 4, "203.0.113.7", "Notch")
+    let last = changed.len() - 1
+    changed[last] ^= 1u8
+    var bare: List<u8> = [1]
+    let whole = forwarded(secret, 4, "203.0.113.7", "Notch")
+    for i in 33..whole.len() { bare.push(whole[i]) }
+    let answers: List<(List<u8>, str)> = [
+        ([0], direct),
+        ([], direct),
+        (forwarded("hunter3", 4, "203.0.113.7", "Notch"), unsigned),
+        (forwarded("", 4, "203.0.113.7", "Notch"), unsigned),
+        (changed, unsigned),
+        (bare, unsigned),
+    ]
+    for (answer, message) in answers {
+        let c = legacy_start(net, mut s, port, mut clients, wire, "Steve")
+        answer_query(net, mut s, mut clients, c, answer)
+        check(clients[c].reason(), "\"{message}\"")
+        closes(net, mut s, mut clients, c)
+        s.tick(0)
+        let user = "Steve ({clients[c].address})"
+        check(logs(mut s), "Disconnecting {user}: {message}|{user} lost connection: {message}|")
+    }
+
+    // A login that goes on without an answer isn't let in either.
+    let silent = legacy_start(net, mut s, port, mut clients, wire, "Steve")
+    _ = clients[silent].query()
+    clients[silent].send(net, packet(ServerboundLoginAcknowledged {}, State.Login))
+    settle(net, mut s, mut clients)
+    assert(clients[silent].reason().contains("Unexpected login acknowledgement packet"))
+    closes(net, mut s, mut clients, silent)
+
+    _ = s.take_logs()
+    var replay = with_link(Link.replay(s.take_log())!, velocity_settings(secret), Services.offline())
+    if protocol != none { replay.set_net_hooks(legacy_hooks(wire)) }
+    let report = replay.replay_all()
+    assert(report.same(), "forwarded login replay differs: {report.to_string()}")
+}
+
+// Before 1.13 a client can't be asked, so it's told as it says hello, with one line in the log,
+// and never gets as far as a name.
+fn velocity_old(net: Net, protocol: i32) {
+    var s = velocity_server(net, String("hunter2"))
+    s.set_net_hooks(legacy_hooks(protocol))
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    let message = "This server only lets players in through its Velocity proxy, and that needs Minecraft 1.13 or newer"
+    let a = legacy_start(net, mut s, port, mut clients, protocol, "Steve")
+    check(clients[a].reason(), "\"{message}\"")
+    closes(net, mut s, mut clients, a)
+    s.tick(0)
+    check(logs(mut s), "Disconnecting {clients[a].address}: {message}|")
 }
 
 // With `rig-gate`, the next tick waits while a connection not yet in play owes the server an
@@ -983,7 +1424,7 @@ fn allowed_ids(net: Net) {
         clients[a].send(net, p.copy())
     }
     settle(net, mut s, mut clients)
-    check(clients[a].next(), "closed")
+    closes(net, mut s, mut clients, a)
     // Rejected with wrong _id.
     connect(net, mut s, port, mut clients)
     let b = clients.len() - 1
@@ -991,7 +1432,7 @@ fn allowed_ids(net: Net) {
         clients[b].send(net, p.copy())
     }
     settle(net, mut s, mut clients)
-    check(clients[b].next(), "closed")
+    closes(net, mut s, mut clients, b)
     // Rejected with empty _id.
     connect(net, mut s, port, mut clients)
     let empty_id = clients.len() - 1
@@ -999,7 +1440,7 @@ fn allowed_ids(net: Net) {
         clients[empty_id].send(net, p.copy())
     }
     settle(net, mut s, mut clients)
-    check(clients[empty_id].next(), "closed")
+    closes(net, mut s, mut clients, empty_id)
     // Rejected when an unrelated property is malformed too: URLDecoder reads the whole map.
     connect(net, mut s, port, mut clients)
     let malformed = clients.len() - 1
@@ -1007,7 +1448,7 @@ fn allowed_ids(net: Net) {
         clients[malformed].send(net, p.copy())
     }
     settle(net, mut s, mut clients)
-    check(clients[malformed].next(), "closed")
+    closes(net, mut s, mut clients, malformed)
     // Set but with no entry after trimming, it lets nobody in, as vanilla's isEmpty check on the
     // raw value leaves acceptsConnectionId to refuse every id.
     for blank in [String(" , "), String("   "), String(",,,")] {
@@ -1023,7 +1464,7 @@ fn allowed_ids(net: Net) {
                 strict_clients[e].send(net, p.copy())
             }
             settle(net, mut strict, mut strict_clients)
-            check(strict_clients[e].next(), "closed")
+            closes(net, mut strict, mut strict_clients, e)
         }
         _ = logs(mut strict)
     }
@@ -1057,7 +1498,7 @@ fn allowed_ids(net: Net) {
             spaced_clients[r].send(net, p.copy())
         }
         settle(net, mut spaced, mut spaced_clients)
-        check(spaced_clients[r].next(), "closed")
+        closes(net, mut spaced, mut spaced_clients, r)
     }
     for host in [String("localhost?_id=lobby"), String("localhost?_id=a+b")] {
         connect(net, mut spaced, spaced_port, mut spaced_clients)
@@ -1206,23 +1647,352 @@ pub fn main() {
     uncompressed(net)
     failures(net)
     online(net)
+    legacy_malformed()
+    for protocol in [47, 107, 108, 109, 110, 210, 315, 316, 335, 338, 340, 393, 401, 404, 477, 480, 485, 490, 498, 573, 575, 578, 735, 736, 751, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777] {
+        legacy_online(net, protocol)
+    }
+    legacy_signatures(net, 759)
+    legacy_signatures(net, 760)
+    legacy_admission(net)
     online_subprocess(net)
     unreachable(net)
     velocity(net)
+    velocity_translated(net, none)
+    for protocol in [47, 107, 108, 109, 110, 210, 315, 316, 335, 338, 340, 393, 401, 404, 477, 480, 485, 490, 498, 573, 575, 578, 735, 736, 751, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776, 777] {
+        if protocol < 393 { velocity_old(net, protocol) } else { velocity_translated(net, some(protocol)) }
+    }
     gate(net)
     allowed_ids(net)
     println("ok")
 }
 
-fn with_provider(link: own Link, login: own LoginSettings, plugins: Settings, fixture: String, limit: i32, access: own Access) -> Network {
+// The hello UUID is a one-use bridge request identifier, never the player's UUID.
+fn bridge_start(net: Net, s: mut Network, port: u16, clients: mut List<Client>, name: String) -> usize {
+    let at = start(net, mut s, port, mut clients, String())
+    let hello = ServerboundHello { name: name.copy(), profile_id: Uuid.new(16384, i64.MIN) }
+    clients[at].send(net, packet(hello, State.Login))
+    settle(net, mut s, mut clients)
+    return at
+}
+
+fn bridge_provider(plugins: Settings) {
+    let net = Net.new()!
+    var login = online_settings(false)
+    login.local_identity_provider = String("authfirst")
+    login.plugin_auth_timeout_ticks = 4
+    login.compression_threshold = -1
+    var listed = Access.empty(true)
+    listed.add_to_whitelist(Named { id: Uuid.new(0, 42), name: ".Bedrock" })
+    var s = with_provider(Link.record(net), login.copy(), plugins, "bridge-live", 10, listed.copy())
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    let before = s.auth_provider_calls_for_test()
+    let java = start(net, mut s, port, mut clients, "Alex")
+    _ = server_key(mut clients[java])
+    assert(s.auth_provider_calls_for_test() == before, "a Java hello must still challenge the client without consulting the bridge")
+
+    let accepted = bridge_start(net, mut s, port, mut clients, ".Bedrock")
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    let (profile, _) = clients[accepted].finished()
+    check(profile, "00000000-0000-0000-0000-00000000002a .Bedrock 0")
+    assert(s.auth_provider_calls_for_test() > before, "the trusted provider must attest the local profile")
+    for name in [String(".WrongName"), String(".WrongId"), String(".NoId")] {
+        let bad = bridge_start(net, mut s, port, mut clients, name.copy())
+        assert(clients[bad].reason().contains("multiplayer.disconnect.unverified_username"), "invalid local profile for {name}")
+    }
+    let denied = bridge_start(net, mut s, port, mut clients, ".Unlisted")
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    assert(clients[denied].reason().contains("multiplayer.disconnect.not_whitelisted"), "a valid bridge identity must still pass admission")
+    let pending = bridge_start(net, mut s, port, mut clients, ".Timeout")
+    assert(clients[pending].waiting(), "the provider can defer a local identity")
+    wait_for_auth(net, mut s, mut clients, pending)
+    assert(clients[pending].reason().contains("multiplayer.disconnect.slow_login"), "a deferred identity must expire")
+    let notices = logs(mut s)
+    assert(notices.contains("/whitelist add .Unlisted#"), "missing verified whitelist request")
+    for name in [String(".WrongName"), String(".WrongId"), String(".NoId"), String(".Timeout"), String(".Unlisted#stale")] {
+        assert(not notices.contains("/whitelist add {name}#"))
+        s.command("whitelist add {name}")
+        s.tick(0)
+        assert(logs(mut s).contains("argument.player.unknown"), "approved an invalid request for {name}")
+    }
+
+    // A verified request alone grants no access. The operator can approve it by name.
+    let retry = bridge_start(net, mut s, port, mut clients, ".Unlisted")
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    assert(clients[retry].reason().contains("multiplayer.disconnect.not_whitelisted"))
+    assert(not logs(mut s).contains("/whitelist add .Unlisted#"), "duplicate whitelist request")
+    s.command("whitelist add .Unlisted")
+    s.tick(0)
+    assert(logs(mut s).contains("commands.whitelist.add.success"))
+    let approved = bridge_start(net, mut s, port, mut clients, ".Unlisted")
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    let (verified, _) = clients[approved].finished()
+    check(verified, "00000000-0000-0000-0000-00000000002b .Unlisted 0")
+    net.close(clients[approved].conn)
+    settle(net, mut s, mut clients)
+    s.command("whitelist remove .Unlisted")
+    s.tick(0)
+    assert(logs(mut s).contains("commands.whitelist.remove.success"))
+    let removed = bridge_start(net, mut s, port, mut clients, ".Unlisted")
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    assert(clients[removed].reason().contains("multiplayer.disconnect.not_whitelisted"))
+    assert(logs(mut s).contains("/whitelist add .Unlisted#"))
+    s.command("whitelist add .Unlisted")
+    s.tick(300_000_000_000u64)
+    assert(logs(mut s).contains("argument.player.unknown"), "a five-minute-old request still granted access")
+    var replay = with_provider(Link.replay(s.take_log())!, login.copy(), plugins, "bridge-replay", 10, listed.copy())
+    let calls = replay.auth_provider_calls_for_test()
+    let report = replay.replay_all()
+    assert(report.same(), "local identity replay differs: {report.to_string()}")
+    assert(replay.auth_provider_calls_for_test() == calls, "replay must not consume a live bridge session")
+}
+
+fn bridge_owner_enabled(s: Network) -> bool {
+    let d = s.driver.value else panic("missing bridge host")
+    let owner = d.host.bindings.auth_owner else panic("missing auth provider")
+    assert(d.host.bindings.local_identity_claimed and d.host.plugins[usize(owner)].manifest.id == "authfirst")
+    return d.host.plugins[usize(owner)].enabled
+}
+
+// The test provider returns -18 for a different fixture ticket. A single
+// fault disables it, so the next local hello has no provider call to replay.
+fn bridge_disabled_replay(plugins: Settings) {
+    let net = Net.new()!
+    var settings = plugins.copy()
+    settings.fault_limit = 1
+    var login = online_settings(false)
+    login.local_identity_provider = String("authfirst")
+    var s = with_provider(Link.record(net), login.copy(), settings, "bridge-fault", 10, Access.empty(false))
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    assert(bridge_owner_enabled(s))
+    let before = s.auth_provider_calls_for_test()
+    let a = start(net, mut s, port, mut clients, "")
+    let hello = ServerboundHello { name: ".Fault", profile_id: Uuid.new(16384, i64.MIN + 1) }
+    clients[a].send(net, packet(hello, State.Login))
+    settle(net, mut s, mut clients)
+    assert(clients[a].reason().contains("multiplayer.disconnect.unverified_username"), "faulted bridge login")
+    assert(not bridge_owner_enabled(s) and s.auth_provider_calls_for_test() == before + 1)
+    s.tick(0)
+    let b = bridge_start(net, mut s, port, mut clients, ".Bedrock")
+    assert(clients[b].reason().contains("multiplayer.disconnect.unverified_username"), "disabled bridge must refuse a valid ticket")
+    let java = start(net, mut s, port, mut clients, "Alex")
+    _ = server_key(mut clients[java])
+    assert(s.auth_provider_calls_for_test() == before + 1, "disabled bridge ran again")
+    _ = s.take_logs()
+    var replay = with_provider(Link.replay(s.take_log())!, login.copy(), settings, "bridge-fault-replay", 10, Access.empty(false))
+    assert(bridge_owner_enabled(replay))
+    let calls = replay.auth_provider_calls_for_test()
+    let report = replay.replay_all()
+    assert(report.same(), "disabled bridge replay differs: {report.to_string()}")
+    assert(not bridge_owner_enabled(replay), "replay left the provider enabled")
+    assert(replay.auth_provider_calls_for_test() == calls, "replay ran the disabled bridge")
+}
+
+fn bridge_routing(plugins: Settings) {
+    let net = Net.new()!
+    var login = online_settings(false)
+    login.local_identity_provider = String("authfirst")
+    var missing = with_link(Link.record(net), login.copy(), Services.offline())
+    let port = missing.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    let attempt = bridge_start(net, mut missing, port, mut clients, ".Bedrock")
+    assert(clients[attempt].reason().contains("multiplayer.disconnect.unverified_username"), "missing local provider must fail closed")
+
+    var forwarding = velocity_settings(String("test"))
+    forwarding.local_identity_provider = String("authfirst")
+    var proxy = with_link(Link.record(net), forwarding, Services.offline())
+    let proxy_port = proxy.listen("127.0.0.1", 0)!
+    let routed = bridge_start(net, mut proxy, proxy_port, mut clients, ".Bedrock")
+    _ = clients[routed].query()
+
+    for (fixture, provider) in [(String("disabled"), String()), (String("wrong"), String("authsecond")), (String("untrusted"), String("authfirst"))] {
+        var settings = plugins.copy()
+        if fixture == "untrusted" { settings.trusted = ["authsecond"] }
+        login.local_identity_provider = provider.copy()
+        var s = with_provider(Link.record(net), login.copy(), settings, "bridge-{fixture}", 10, Access.empty(false))
+        let bound = s.listen("127.0.0.1", 0)!
+        var peers = List<Client>()
+        let calls = s.auth_provider_calls_for_test()
+        let client = bridge_start(net, mut s, bound, mut peers, ".Bedrock")
+        if fixture == "disabled" {
+            _ = server_key(mut peers[client])
+        } else {
+            assert(peers[client].reason().contains("multiplayer.disconnect.unverified_username"), "local provider {fixture} must fail closed")
+        }
+        assert(s.auth_provider_calls_for_test() == calls, "must not invoke the {fixture} provider")
+    }
+}
+
+fn local_port(c: Client) -> u16 {
+    let address = c.address.copy()
+    let port = u16.parse(address[address.find(":")! + 1..])!
+    assert(port != 0)
+    return port
+}
+
+// Bind a synthetic ticket to the TCP source port observed by the client harness.
+// This deterministic fixture never verifies real accounts or opens external connections.
+fn service_hello(net: Net, s: mut Network, port: u16, clients: mut List<Client>, name: String, mismatch: bool = false) -> usize {
+    let at = start(net, mut s, port, mut clients, String())
+    let peer = i64(local_port(clients[at]))
+    let ticket = Uuid.new(16384, i64.MIN + (if mismatch { 0i64 } else { peer }))
+    clients[at].send(net, packet(ServerboundHello { name: name.copy(), profile_id: ticket }, State.Login))
+    settle(net, mut s, mut clients)
+    return at
+}
+
+pub fn bridge_services(plugins: Settings, owner: String, available: bool) {
+    let net = Net.new()!
+    var login = online_settings(false)
+    login.local_identity_provider = owner.copy()
+    login.compression_threshold = -1
+    var listed = Access.empty(true)
+    listed.add_to_whitelist(Named { id: Uuid.new(0, 8589934591), name: ".Bedrock" })
+    let fixture = "service-{owner}-{available}"
+    let count = if available { 2usize } else { 1usize }
+    var s = with_provider(Link.record(net), login.copy(), plugins, fixture, 10, listed.copy(), count)
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    let before = s.auth_provider_calls_for_test()
+    let java = start(net, mut s, port, mut clients, "Alex")
+    _ = server_key(mut clients[java])
+    assert(s.auth_provider_calls_for_test() == before, "Java must challenge the client without consulting either plugin")
+    if not available or owner != "identitygate" {
+        let blocked = service_hello(net, mut s, port, mut clients, ".Bedrock")
+        assert(s.auth_provider_calls_for_test() > before, "the designated provider must attempt the lookup")
+        assert(clients[blocked].reason().contains("multiplayer.disconnect.unverified_username"), "missing service or unexpected caller must fail closed")
+        return
+    }
+    let mismatched = service_hello(net, mut s, port, mut clients, ".Bedrock", true)
+    assert(clients[mismatched].reason().contains("multiplayer.disconnect.unverified_username"), "mismatched ticket must not match a session")
+    let renamed = service_hello(net, mut s, port, mut clients, ".Other")
+    assert(clients[renamed].reason().contains("multiplayer.disconnect.unverified_username"), "wrong name must not consume the ticket")
+    let accepted = service_hello(net, mut s, port, mut clients, ".Bedrock")
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    let (profile, _) = clients[accepted].finished()
+    check(profile, "00000000-0000-0000-0000-0001ffffffff .Bedrock 0")
+    let reused = service_hello(net, mut s, port, mut clients, ".Bedrock")
+    assert(clients[reused].reason().contains("multiplayer.disconnect.unverified_username"), "a consumed session must stay consumed")
+    _ = s.take_logs()
+    var replay = with_provider(Link.replay(s.take_log())!, login.copy(), plugins, "service-replay", 10, listed.copy(), count)
+    let calls = replay.auth_provider_calls_for_test()
+    let report = replay.replay_all()
+    assert(report.same(), "identity service replay differs: {report.to_string()}")
+    assert(replay.auth_provider_calls_for_test() == calls, "replay must not take another session")
+    concurrent_logins(plugins)
+}
+
+// Seed the fixture from the client sockets before either sends a hello. Keep this
+// out of the replay case above, which records only calls made by the server.
+fn fixture_ports(s: mut Network, first: u16, second: u16, verify: bool) {
+    assert(first != second)
+    var bytes = List<u8>()
+    put_u32_le(mut bytes, u32(first) | (u32(second) << 16))
+    let d = mut s.driver.value else panic("no plugin host")
+    let broker = d.host.find("sessionbroker")!
+    let target = if verify { 2u64 } else { 1u64 }
+    let out = d.host.call(broker, "fixture.ports", SCOPE_GLOBAL, Budget.Tick, CALL_KIND_MESSAGE, target, bytes)
+    assert(out.status == some(0) and out.fault == none, "session reservations, verify={verify}")
+}
+
+fn concurrent_logins(plugins: Settings) {
+    let net = Net.new()!
+    var web = Web.new()
+    var login = online_settings(false)
+    login.local_identity_provider = String("identitygate")
+    var listed = Access.empty(true)
+    listed.add_to_whitelist(Named { id: Uuid.new(0, 42), name: ".First" })
+    listed.add_to_whitelist(Named { id: Uuid.new(0, 8589934591), name: ".Second" })
+    listed.add_to_whitelist(Named { id: Uuid.parse("069a79f4-44e9-4726-a5be-fca90e38aaf5")!, name: "Later" })
+    var s = with_provider(Link.record(net), login, plugins, "concurrent-logins", 10, listed, 2, web.url("/discovery"))
+    let port = s.listen("127.0.0.1", 0)!
+    var clients = List<Client>()
+    let first = start(net, mut s, port, mut clients, "")
+    let second = start(net, mut s, port, mut clients, "")
+    let a = local_port(clients[first])
+    let b = local_port(clients[second])
+    fixture_ports(mut s, a, b, false)
+
+    // Leave a real Java login waiting on the local session-server fixture.
+    let before = s.auth_provider_calls_for_test()
+    let (java, keys) = online_start(net, mut web, mut s, port, mut clients, "Later")
+    for _ in 0..1000 {
+        web.serve(5)
+        _ = poll(net, mut s, mut clients, 5)
+        s.tick(0)
+        if not web.held.is_empty() { break }
+    }
+    assert(web.held.len() == 1 and web.asked.contains("/hasJoined?serverId={keys.auth_digest()}&username=Later"))
+    assert(clients[java].waiting() and s.auth_provider_calls_for_test() == before)
+
+    let one = ServerboundHello { name: ".First", profile_id: Uuid.new(16384, i64.MIN + 1) }
+    let two = ServerboundHello { name: ".Second", profile_id: Uuid.new(16384, i64.MIN + 2) }
+    let other = start(net, mut s, port, mut clients, "")
+    clients[other].send(net, packet(one, State.Login))
+    settle(net, mut s, mut clients)
+    assert(clients[other].reason().contains("multiplayer.disconnect.unverified_username"), "correct name and ticket on the wrong socket")
+
+    // Finish in reverse order. Each guest must get its own account, and
+    // neither guest can complete the pending Java login.
+    clients[second].send(net, packet(two, State.Login))
+    settle(net, mut s, mut clients)
+    clients[first].send(net, packet(one, State.Login))
+    settle(net, mut s, mut clients)
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    for (at, want) in [(second, String("00000000-0000-0000-0000-0001ffffffff .Second 0")), (first, String("00000000-0000-0000-0000-00000000002a .First 0"))] {
+        check(clients[at].next(), "3:8002")
+        let (profile, _) = clients[at].finished_with(FLAG_COMPRESSION)
+        check(profile, want)
+    }
+    fixture_ports(mut s, a, b, true)
+    assert(clients[java].waiting())
+    let calls = s.auth_provider_calls_for_test()
+    assert(calls == before + 3, "only the three bridge attempts should call the provider")
+
+    web.release()
+    var seen = String()
+    run_until(net, mut web, mut s, mut clients, java, "", mut seen)
+    apply_client_encryption(net, mut clients[java], keys)
+    settle(net, mut s, mut clients)
+    s.tick(0)
+    settle(net, mut s, mut clients)
+    check(clients[java].next(), "3:8002")
+    let (profile, _) = clients[java].finished_with(FLAG_COMPRESSION)
+    check(profile, "069a79f4-44e9-4726-a5be-fca90e38aaf5 Later 3 textures=abc/c2ln textures=def/- other=x/-")
+    clients[java].send(net, packet(ServerboundLoginAcknowledged {}, State.Login))
+    clients[java].codec.start_compression(256)
+    settle(net, mut s, mut clients)
+    check(clients[java].next(), "1:0f{hex("minecraft:brand".to_bytes())}07{hex("calcite".to_bytes())}")
+
+    let (denied, _) = online_start(net, mut web, mut s, port, mut clients, "Nobody")
+    run_until(net, mut web, mut s, mut clients, denied, "", mut seen)
+    assert(clients[denied].reason().contains("multiplayer.disconnect.unverified_username"))
+    assert(s.auth_provider_calls_for_test() == calls, "Java session failure must not fall back to the local provider")
+    for at in [first, second, java] { net.close(clients[at].conn) }
+    settle(net, mut s, mut clients)
+}
+
+fn with_provider(link: own Link, login: own LoginSettings, plugins: Settings, fixture: String, limit: i32, access: own Access, loaded: usize = 0, discovery: String = String()) -> Network {
     let status = StatusInfo { enabled: true, status: ServerStatus.starting(Component.literal("Auth fixture"), 20, none), motd: "Auth fixture" }
     let configuration = Configuration.new("calcite", [], [], Registries { synced: [], builtin: [] }, [])
     var world = World.defaults()
     world.settings.max_players = limit
     let replaying = link.replaying()
-    var s = Network.new(link, status, login, Language.empty(), Services.offline(), configuration, world)
-    s.set_access(access)
     var fresh = plugins.copy()
+    if login.online_mode and login.velocity_secret == none {
+        fresh.local_identity_provider = login.local_identity_provider.copy()
+    }
+    let services = if discovery.is_empty() { Services.offline() } else { online_services(discovery) }
+    var s = Network.new(link, status, login, Language.empty(), services, configuration, world)
+    s.set_access(access)
     fresh.replays = replaying
     fresh.dir = join(plugins.universe.copy(), fixture)
     copy_dir_all(plugins.dir.copy(), fresh.dir.copy())!
@@ -1233,7 +2003,11 @@ fn with_provider(link: own Link, login: own LoginSettings, plugins: Settings, fi
             if code == STATUS_CONFLICT { conflict = true }
         }
     }
-    assert(conflict, "a second auth provider must conflict")
+    if loaded == 0 {
+        assert(conflict, "a second auth provider must conflict")
+    } else {
+        assert(not conflict and host.load_order.len() == loaded, "identity fixture plugins failed to load for {fixture}")
+    }
     s.install_plugins(host)
     return s
 }
@@ -1241,6 +2015,9 @@ fn with_provider(link: own Link, login: own LoginSettings, plugins: Settings, fi
 pub fn auth_provider(plugins: Settings) {
     let net = Net.new()!
     let login = offline_settings(-1, false)
+    bridge_routing(plugins)
+    bridge_provider(plugins)
+    bridge_disabled_replay(plugins)
     let id = Uuid.new(1, 2)
     var listed = Access.empty(true)
     listed.add_to_whitelist(Named { id: id, name: "Verified" })
@@ -1280,7 +2057,7 @@ pub fn auth_provider(plugins: Settings) {
     let duplicate = start(net, mut s, port, mut clients, "Different")
     s.tick(0)
     settle(net, mut s, mut clients)
-    assert(clients[a].closed, "a login with the same verified UUID must kick the existing player")
+    assert(left(net, mut s, mut clients, a), "a login with the same verified UUID must kick the existing player")
     s.tick(0)
     settle(net, mut s, mut clients)
     let (again, _) = clients[duplicate].finished()

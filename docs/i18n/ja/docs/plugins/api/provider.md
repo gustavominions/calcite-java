@@ -24,7 +24,7 @@ int32_t calcite_v1_provider_claim(uint64_t ctx, uint32_t provider, const uint8_t
 | 引数 | 型 | 説明 |
 | --- | --- | --- |
 | `provider` | `provider` | プロバイダーの ID。 |
-| `target` | `str` | 対象範囲。例: `minecraft:overworld`、`minecraft:zombie`。空ならすべて。 |
+| `target` | `str` | 対象範囲。例: `minecraft:overworld`、`minecraft:zombie`。空ならすべて。`auth` で空欄にすると、オフラインモードでの直接ログインのみが対象です。 |
 | `mode` | [`enum:ProviderMode`](types.md#providermode) | ラップか置き換えか。 |
 | `priority` | `i32` | 値が大きいほど、ラッパー間では先に実行され、置き換え間では優先されます。 |
 
@@ -32,11 +32,11 @@ int32_t calcite_v1_provider_claim(uint64_t ctx, uint32_t provider, const uint8_t
 
 ## provider_call_next
 
-現在の操作でチェーンの次のプロバイダーを実行します。他のプラグインのラッパー、置き換え、またはバニラの実装です。操作につき一度まで。`combat` 操作では `provider_call_vanilla` の実行前に限ります。
+現在の操作でチェーンの次のプロバイダーを実行します。他のプラグインのラッパー、置き換え、またはバニラの実装です。操作につき一度まで。`mob_ai` と `block_rules` 以外では `provider_call_vanilla` の実行前に限ります。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 100 | 1.0 | region, global, worldgen, net, storage | なし | `providers` | プロトコルバージョンに非依存 |
+| 100 | 1.0 | region, global, worldgen, net, storage, server, live | なし | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_provider_call_next(uint64_t ctx, uint64_t provider, const uint8_t* input_ptr, size_t input_len, uint8_t* out_ptr, size_t out_cap);
@@ -51,11 +51,11 @@ int32_t calcite_v1_provider_call_next(uint64_t ctx, uint64_t provider, const uin
 
 ## provider_call_vanilla
 
-チェーンの残りを飛ばし、現在の操作のバニラ実装を実行します。操作につき一度まで。`combat` 操作では `provider_call_next` の実行前に限ります。
+チェーンの残りを飛ばし、現在の操作のバニラ実装を実行します。操作につき一度まで。`mob_ai` と `block_rules` 以外では `provider_call_next` の実行前に限ります。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 101 | 1.0 | region, global, worldgen, net, storage | なし | `providers` | プロトコルバージョンに非依存 |
+| 101 | 1.0 | region, global, worldgen, net, storage, server, live | なし | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_provider_call_vanilla(uint64_t ctx, uint64_t provider, const uint8_t* input_ptr, size_t input_len, uint8_t* out_ptr, size_t out_cap);
@@ -74,7 +74,7 @@ int32_t calcite_v1_provider_call_vanilla(uint64_t ctx, uint64_t provider, const 
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 136 | 1.0 | global, region, net | `providers` | `providers` | プロトコルバージョンに非依存 |
+| 136 | 1.0 | global, region, net, server, live | `providers` | `providers` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_permission_invalidate(uint64_t ctx);
@@ -188,7 +188,7 @@ int32_t calcite_v1_path_block_type_set(uint64_t ctx, uint32_t state, uint32_t pa
 
 ## provider_claim_ops
 
-このプラグインの `combat`、`block_rules` または `fluid_rules` クレームをプロバイダーの一部の操作に限定します。他の操作ではこのプラグインを呼ばず、チェーンの残りを実行します。制限なしではすべての操作が対象です。他のプロバイダーのクレームは `unsupported`、他のプラグインのクレームは `stale_handle` を返します。
+対応するクレームを指定の操作に限定します。他の操作はチェーンの残りに進みます。worldgen のチャンククレームは既定で `stage` のみです。`init` には `stage` を、`shutdown` には `init` を含めてください。スポーンと構造物検索はステージマスクで選択します。他の対応クレームは既定ですべての操作を対象にします。未対応のプロバイダーは `unsupported`、他のプラグインのクレームは `stale_handle` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
@@ -320,3 +320,120 @@ int32_t calcite_v1_storage_file_sync(uint64_t ctx, uint64_t store, const uint8_t
 | `name` | `str` | 相対ファイル名。空の場合はストアのディレクトリを同期します。 |
 
 成功時は 0 を返します。
+
+## storage_file_read_at
+
+ストア内の通常ファイルの `offset` から最大 `len` バイトを読み取ります。ファイルがなければ `not_found` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 218 | 1.3 | storage | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_storage_file_read_at(uint64_t ctx, uint64_t store, const uint8_t* name_ptr, size_t name_len, uint64_t offset, uint32_t len, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `store` | `u64` | オープン時に取得した有効なストアハンドル。 |
+| `name` | `str` | 相対ファイル名。 |
+| `offset` | `u64` | 読み取りを開始するバイト位置。 |
+| `len` | `u32` | 読み取る最大バイト数。上限は 16 MiB です。 |
+
+結果: `bytes`. 読み取ったバイト列。ファイル末尾以降では空になります。
+
+## storage_file_write_at
+
+ファイルを切り詰めずに `offset` から書き込みます。ファイルがなければ作成し、隙間をゼロで埋めます。書き込みはアトミックではなく、同期も行いません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 219 | 1.3 | storage | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_storage_file_write_at(uint64_t ctx, uint64_t store, const uint8_t* name_ptr, size_t name_len, uint64_t offset, const uint8_t* data_ptr, size_t data_len);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `store` | `u64` | オープン時に取得した有効なストアハンドル。 |
+| `name` | `str` | 相対ファイル名。 |
+| `offset` | `u64` | 書き込みを開始するバイト位置。 |
+| `data` | `bytes` | 書き込むバイト列。上限は 16 MiB です。 |
+
+成功時は 0 を返します。
+
+## storage_file_size
+
+ストア内の通常ファイルのサイズを返します。ファイルがなければ `not_found` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 220 | 1.3 | storage | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_storage_file_size(uint64_t ctx, uint64_t store, const uint8_t* name_ptr, size_t name_len, uint64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `store` | `u64` | オープン時に取得した有効なストアハンドル。 |
+| `name` | `str` | 相対ファイル名。 |
+
+結果: `u64`. バイト単位のサイズ。
+
+## brain_sensor_edit
+
+Brain で動くモブの種類について、名前で指定した既存のセンサーを削除または並べ替えます。編集は登録順に適用されます。対象が見つからない場合や移動先が範囲外の場合、その Brain は変更されません。ゴールで動く種類には対応しません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 228 | 1.5 | global, ロード時のみ | `providers` | `providers` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_brain_sensor_edit(uint64_t ctx, const uint8_t* target_ptr, size_t target_len, const uint8_t* sensor_ptr, size_t sensor_len, int32_t order);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `target` | `str` | モブの種類。例: `minecraft:villager`。 |
+| `sensor` | `str` | 既存のセンサー名。例: `nearest_living_entities`。 |
+| `order` | `i32` | センサー一覧での移動先 (0 始まり)。削除する場合は -1。 |
+
+成功時は 0 を返します。
+
+## brain_behavior_edit
+
+Brain で動くモブの種類について、指定したアクティビティ内の既存の行動を名前で削除または並べ替えます。編集は登録順に適用されます。対象が見つからない場合や移動先が範囲外の場合、その Brain は変更されません。ゴールで動く種類には対応しません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 229 | 1.5 | global, ロード時のみ | `providers` | `providers` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_brain_behavior_edit(uint64_t ctx, const uint8_t* target_ptr, size_t target_len, const uint8_t* activity_ptr, size_t activity_len, const uint8_t* behavior_ptr, size_t behavior_len, uint32_t occurrence, int32_t order);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `target` | `str` | モブの種類。例: `minecraft:villager`。 |
+| `activity` | `str` | 既存のアクティビティ名。例: `core`。 |
+| `behavior` | `str` | 既存の行動名。例: `move_to_target`。 |
+| `occurrence` | `u32` | アクティビティ内で同名の行動が現れる順番 (0 始まり)。 |
+| `order` | `i32` | アクティビティ内での移動先 (0 始まり)。削除する場合は -1。 |
+
+成功時は 0 を返します。
+
+## storage_current_handle
+
+このストレージ呼び出しで有効なストアハンドルを返します。`open` が受け取ったものと同じです。プロバイダーは呼び出し間でハンドルを保持する代わりにこれを使えます。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 248 | 1.7 | storage | `dynamic_worlds` | `dynamic_worlds` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_storage_current_handle(uint64_t ctx, uint64_t* out);
+```
+
+結果: `u64`. 有効なストアハンドル。

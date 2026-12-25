@@ -21,6 +21,7 @@ module world.random_ticks
 
 import random.source.{RandomSource}
 import world.block_flags.{FLUID_RANDOMLY_TICKING, RANDOMLY_TICKING}
+import world.world_causes.{CAUSE_DECAY, CAUSE_GROWTH, CAUSE_LAVA_FIRE, CAUSE_MELT, CAUSE_OTHER, CAUSE_REDSTONE, CAUSE_SOIL, CAUSE_SPREAD, CAUSE_WEATHERING}
 import world.block_level.{BLOCK_BROKEN, BlockLevel, remove_block}
 import world.block_updates.{eyeblossom_trail, eyeblossom_turn, fire_state}
 import world.trees.{advance_tree}
@@ -36,7 +37,7 @@ import world.event_source.{EventSource}
 import world.pos.{BlockPos}
 import world.game_events.{post_at_block}
 import world.natural.{SpawnLevel, raw_brightness}
-import world.speleothem.{icicle_random, speleothem_random}
+import world.speleothem.{icicle_random, speleothem_random, tip_toward}
 import worldgen.access.{BlockAccess}
 import worldgen.facts.{BlockSet, CENTER, EAST, Facts, NORTH, SOUTH, WATER_FLUID, WEST, clockwise, direction_name, step_x, step_y, step_z}
 import worldgen.interval.{Thrown}
@@ -607,19 +608,17 @@ const RT_SNOW_LAYER_1: u8 = 4u8
 const RT_DECAYING_LEAVES: u8 = 8u8
 const RT_LIT_REDSTONE: u8 = 16u8
 
-// Equivalent to `raw_brightness(level, x, y, z, darken) >= threshold`, skipping the block-light
-// lookup when sky light alone already reaches `threshold`.
+// Equivalent to `raw_brightness(level, x, y, z, darken) >= threshold`, using the level's
+// single-lookup fast path when available.
 fn raw_brightness_at_least<L: SpawnLevel>(level: L, x: i32, y: i32, z: i32, darken: i32, threshold: i32) -> bool {
-    if x < -30000000 or z < -30000000 or x >= 30000000 or z >= 30000000 {
-        return 15 >= threshold
-    }
-    if level.light(true, x, y, z) - darken >= threshold {
-        return true
-    }
-    return level.light(false, x, y, z) >= threshold
+    return level.raw_brightness_at_least(x, y, z, darken, threshold)
 }
 
 impl RandomTicks {
+    pub fn decaying_leaves(self, state: u32) -> bool {
+        return usize(state) < self.fast_flags.len() and (self.fast_flags[usize(state)] & RT_DECAYING_LEAVES) != 0u8
+    }
+
     pub fn new(facts: Facts) -> RandomTicks ! String {
         var kinds = List<u8>()
         for b in 0..facts.block_count {
@@ -750,7 +749,7 @@ impl RandomTicks {
         } else if kind == LEAVES {
             // `LeavesBlock.randomTick`: leaves decaying, far from a log and not placed, drop what
             // they drop and go; only those tick at random.
-            if (self.fast_flags[usize(state)] & RT_DECAYING_LEAVES) != 0u8 {
+            if self.decaying_leaves(state) {
                 level.drop_resources(f, state, x, y, z, none, none, none)
                 _ = try remove_block(f, mut level, x, y, z)
             }
@@ -895,6 +894,101 @@ impl RandomTicks {
         }
     }
 
+    /// The cause a random tick of `block` lays its changes to, one of `world.world_causes`.
+    pub fn cause_of(self, block: u32) -> i32 {
+        let kind = self.kinds[usize(block)]
+        if kind == SPREADING or kind == MUSHROOM { return CAUSE_SPREAD }
+        if kind == LEAVES or kind == NYLIUM { return CAUSE_DECAY }
+        if kind == ICE or kind == SNOW_LAYER { return CAUSE_MELT }
+        if kind == FARMLAND { return CAUSE_SOIL }
+        if kind == COPPER or kind == COPPER_DOOR or kind == COPPER_CHEST { return CAUSE_WEATHERING }
+        if kind == LIQUID { return CAUSE_LAVA_FIRE }
+        if kind == REDSTONE_ORE { return CAUSE_REDSTONE }
+        if kind == NOTHING or kind == NETHER_PORTAL or kind == OTHER { return CAUSE_OTHER }
+        return CAUSE_GROWTH
+    }
+
+    /// Whether a weather worker asks `block_idle` of a hit on `block` (CAL-2580): the classes
+    /// whose tick changes something only at times, by its light, age or room or one time in so
+    /// many.
+    pub fn checks_idle(self, block: u32) -> bool {
+        let kind = self.kinds[usize(block)]
+        return kind == LIQUID or kind == ICE or kind == SNOW_LAYER or kind == SUGAR_CANE or kind == CACTUS or kind == CROP or kind == CROP_THIRD or kind == STEM or kind == PITCHER or kind == SAPLING or kind == PROPAGULE or kind == FARMLAND or kind == BUDDING or kind == MUSHROOM or kind == PLANT_HEAD or kind == VINE or kind == BAMBOO or kind == BAMBOO_SAPLING or kind == BERRY_BUSH or kind == NETHER_WART or kind == COCOA or kind == COPPER or kind == COPPER_DOOR or kind == DRIPSTONE or kind == SPELEOTHEM
+    }
+
+    /// Whether `block_idle` of `block`, and its tick where that's true, reads the light.
+    pub fn idle_reads_light(self, block: u32) -> bool {
+        let kind = self.kinds[usize(block)]
+        return kind == ICE or kind == SNOW_LAYER or kind == CROP or kind == CROP_THIRD or kind == STEM or kind == SAPLING or kind == BAMBOO or kind == BAMBOO_SAPLING or kind == BERRY_BUSH
+    }
+
+    /// Whether `block_tick` of `state` at x, y, z changes nothing (CAL-2580), as a weather worker
+    /// asks before running a hit itself. It reads what the tick reads and draws what it draws, in
+    /// the tick's order, up to where it knows, and is false wherever the tick may change
+    /// something. The worker reads without asking for chunks, puts its random back after, and
+    /// runs the tick only where this is true, so the tick draws and reads as the level would.
+    pub fn block_idle<L: SpawnLevel + RandomSource + BlockAccess + BlockLevel>(self, e: Env, level: mut L, state: u32, x: i32, y: i32, z: i32) -> bool {
+        let Env { facts: f, .. } = e
+        let block = f.block(state)
+        let kind = self.kinds[usize(block)]
+        if kind == LIQUID {
+            return lava_idle(level, x, y, z)
+        } else if kind == ICE {
+            return level.light(false, x, y, z) <= 11 - self.light.dampening(state)
+        } else if kind == SNOW_LAYER {
+            return level.light(false, x, y, z) <= 11
+        } else if kind == SUGAR_CANE {
+            return cane_idle(f, level, state, x, y, z)
+        } else if kind == CACTUS {
+            return cactus_idle(f, level, state, x, y, z)
+        } else if kind == CROP {
+            return self.crop_idle(f, mut level, state, x, y, z)
+        } else if kind == CROP_THIRD {
+            return level.next_int_below(3) == 0 or self.crop_idle(f, mut level, state, x, y, z)
+        } else if kind == STEM {
+            if raw_brightness(level, x, y, z, 0) < 9 {
+                return true
+            }
+            let bound = growth_bound(self.growth_speed(f, level, block, x, y, z))
+            return level.next_int_below(bound) != 0
+        } else if kind == PITCHER {
+            let bound = growth_bound(self.growth_speed(f, level, block, x, y, z))
+            return level.next_int_below(bound) != 0
+        } else if kind == SAPLING {
+            return not raw_brightness_at_least(level, x, y + 1, z, level.sky_darken(), 9) or level.next_int_below(7) != 0
+        } else if kind == PROPAGULE {
+            if f.get_bool(state, "hanging") { return (f.get_int(state, String("age")) ?? 0) >= 4 }
+            return level.next_int_below(7) != 0
+        } else if kind == FARMLAND {
+            return (f.get_int(state, String("moisture")) ?? 0) == 7 and near_water(f, level, x, y, z)
+        } else if kind == BUDDING {
+            return level.next_int_below(5) != 0
+        } else if kind == MUSHROOM {
+            return level.next_int_below(25) != 0
+        } else if kind == PLANT_HEAD {
+            return plant_head_idle(f, mut level, state)
+        } else if kind == VINE {
+            return not level.vines_spread() or level.next_int_below(4) != 0
+        } else if kind == BAMBOO {
+            return f.get_int(state, String("stage")) != some(0) or level.next_int_below(3) != 0 or not f.is_air(level.spawn_state(x, y + 1, z)) or raw_brightness(level, x, y + 1, z, 0) < 9
+        } else if kind == BAMBOO_SAPLING {
+            return level.next_int_below(3) != 0 or not f.is_air(level.spawn_state(x, y + 1, z)) or not raw_brightness_at_least(level, x, y + 1, z, 0, 9)
+        } else if kind == BERRY_BUSH {
+            return (f.get_int(state, String("age")) ?? 0) >= 3 or level.next_int_below(5) != 0 or not raw_brightness_at_least(level, x, y + 1, z, 0, 9)
+        } else if kind == NETHER_WART {
+            return (f.get_int(state, String("age")) ?? 0) >= 3 or level.next_int_below(10) != 0
+        } else if kind == COCOA {
+            return level.next_int_below(5) != 0 or (f.get_int(state, String("age")) ?? 0) >= 2
+        } else if kind == COPPER {
+            return level.next_float() >= 0.05688889f32
+        } else if kind == COPPER_DOOR {
+            return f.get_name(state, String("half")) != some(String("lower")) or level.next_float() >= 0.05688889f32
+        } else if kind == DRIPSTONE or kind == SPELEOTHEM {
+            return speleothem_idle(f, mut level, state, x, y, z, kind == DRIPSTONE)
+        }
+        return false
+    }
+
     // `SpreadingSnowyBlock.randomTick`: where it can't stay alive, it turns to dirt, its base
     // block; where it can and the light above it is 9 or more, it tries four places around it,
     // each drawn, and spreads to each that's dirt it can stay alive on with no water above it,
@@ -913,6 +1007,30 @@ impl RandomTicks {
         let dirt_st = self.dirt_state
         let is_grass = block == self.grass
         let is_mycelium = block == self.mycelium
+        let lx = x & 15
+        let lz = z & 15
+        if lx >= 1 and lx <= 14 and lz >= 1 and lz <= 14 and level.is_flat_around_chunk(x, z) {
+            var any_spread = false
+            for ty in (y - 3)..=(y + 1) {
+                let target = level.flat_layer_state_at(ty)
+                let is_dirt = if dirt_single { target == dirt_st } else { facts.is(target, self.dirt) }
+                if is_dirt {
+                    let above = level.flat_layer_state_at(ty + 1)
+                    if self.stays_alive_under(facts, spreading, above) and (self.fast_flags[usize(above)] & RT_WATER) == 0u8 {
+                        any_spread = true
+                        break
+                    }
+                }
+            }
+            if not any_spread {
+                for _ in 0..4 {
+                    _ = level.next_int_below(3)
+                    _ = level.next_int_below(5)
+                    _ = level.next_int_below(3)
+                }
+                return
+            }
+        }
         for _ in 0..4 {
             // `pos.offset(nextInt(3) - 1, nextInt(5) - 3, nextInt(3) - 1)`, its arguments drawn
             // in order.
@@ -1069,8 +1187,7 @@ impl RandomTicks {
             return
         }
         let block = f.block(state)
-        let speed = self.growth_speed(f, level, block, x, y, z)
-        let bound = i32.saturate(f64(25.0f32 / speed).floor()) + 1
+        let bound = growth_bound(self.growth_speed(f, level, block, x, y, z))
         if level.next_int_below(bound) != 0 {
             return
         }
@@ -1089,18 +1206,19 @@ impl RandomTicks {
         }
         let fruit = f.block_named(String(if melon { "minecraft:melon" } else { "minecraft:pumpkin" })) else return
         let attached = f.block_named(String(if melon { "minecraft:attached_melon_stem" } else { "minecraft:attached_pumpkin_stem" })) else return
-        _ = level.set_block(tx, y, tz, f.default_state(fruit), UPDATE_ALL)
+        // A guard may keep the fruit from growing, and then the stem stays as it is.
+        if not level.set_block(tx, y, tz, f.default_state(fruit), UPDATE_ALL) { return }
         _ = level.set_block(x, y, z, try f.with_name(f.default_state(attached), String("facing"), direction_name(way)), UPDATE_ALL)
     }
 
     // `PitcherCropBlock.randomTick` of the lower half `state` at x, y, z (CAL-380): one time in
     // as many as 25 over its growth speed, floored, and 1, as a crop's, where it's younger than 4,
     // in a light of 8 or more, with the block above in the world and, at 3 or older, air or pitcher
-    // crop, a year older, flags 2, and from 3 its upper half above, flags 3.
+    // crop, a year older, flags 2, and from 3 its upper half above, flags 3. Where a plugin's guard keeps
+    // either half as it is, the other stays as it is too.
     fn grow_pitcher<L: SpawnLevel + LevelWriter + RandomSource + BlockAccess + BlockLevel>(self, f: Facts, level: mut L, state: u32, x: i32, y: i32, z: i32) ! Thrown {
         let block = f.block(state)
-        let speed = self.growth_speed(f, level, block, x, y, z)
-        let bound = i32.saturate(f64(25.0f32 / speed).floor()) + 1
+        let bound = growth_bound(self.growth_speed(f, level, block, x, y, z))
         if level.next_int_below(bound) != 0 {
             return
         }
@@ -1114,10 +1232,10 @@ impl RandomTicks {
             if not f.is_air(above) and not f.is(above, block) {
                 return
             }
+            if level.change_refused(x, y + 1, z) { return }
         }
         let grown = try f.with_int(state, String("age"), age)
-        _ = level.set_block(x, y, z, grown, 2)
-        if age >= 3 {
+        if level.set_block(x, y, z, grown, 2) and age >= 3 {
             _ = level.set_block(x, y + 1, z, try f.with_name(grown, String("half"), String("upper")), UPDATE_ALL)
         }
     }
@@ -1132,8 +1250,7 @@ impl RandomTicks {
         if age >= last {
             return
         }
-        let speed = self.growth_speed(f, level, block, x, y, z)
-        let bound = i32.saturate(f64(25.0f32 / speed).floor()) + 1
+        let bound = growth_bound(self.growth_speed(f, level, block, x, y, z))
         if level.next_int_below(bound) != 0 {
             return
         }
@@ -1142,6 +1259,19 @@ impl RandomTicks {
             grown = try f.with_int(f.default_state(block), String("age"), age + 1)
         }
         _ = level.set_block(x, y, z, grown, 2)
+    }
+
+    // Whether `grow_crop` changes nothing (CAL-2580): too dark, at its last age, or not this time.
+    fn crop_idle<L: SpawnLevel + RandomSource>(self, f: Facts, level: mut L, state: u32, x: i32, y: i32, z: i32) -> bool {
+        if raw_brightness(level, x, y, z, 0) < 9 {
+            return true
+        }
+        let block = f.block(state)
+        if (f.get_int(state, String("age")) ?? 0) >= f.crop_max_age(block) {
+            return true
+        }
+        let bound = growth_bound(self.growth_speed(f, level, block, x, y, z))
+        return level.next_int_below(bound) != 0
     }
 
     // `CropBlock.getGrowthSpeed`: 1, and for each of the 3 by 3 under it, x then z, 1 for what
@@ -1233,6 +1363,12 @@ impl RandomTicks {
     }
 }
 
+// The bound a crop's growth is drawn under, growing one time in it: 25 over its growth speed,
+// floored, and 1.
+fn growth_bound(speed: f32) -> i32 {
+    return i32.saturate(f64(25.0f32 / speed).floor()) + 1
+}
+
 // `FarmlandBlock.isNearWater`: water, or a block holding it, within 4 across of `x`, `z`, at `y`
 // or one up.
 fn near_water<L: SpawnLevel>(f: Facts, level: L, x: i32, y: i32, z: i32) -> bool {
@@ -1266,6 +1402,12 @@ fn flammable<L: SpawnLevel + BlockLevel>(f: Facts, level: L, x: i32, y: i32, z: 
         return false
     }
     return f.ignited_by_lava(level.spawn_state(x, y, z))
+}
+
+/// Whether `lava_tick` at x, y, z changes nothing (CAL-2580): where fire can't spread around it,
+/// it draws and reads nothing either.
+pub fn lava_idle<L: BlockLevel>(level: L, x: i32, y: i32, z: i32) -> bool {
+    return not level.fire_spreads(x, y, z)
 }
 
 // `MushroomBlock.randomTick`: one time in 25, where at most 4 of it are in the 9 by 3 by 9
@@ -1352,6 +1494,15 @@ fn grow_cane<L: SpawnLevel + LevelWriter>(f: Facts, level: mut L, state: u32, x:
     }
 }
 
+// Whether `grow_cane` changes nothing (CAL-2580): no air above, or three high.
+fn cane_idle<L: SpawnLevel>(f: Facts, level: L, state: u32, x: i32, y: i32, z: i32) -> bool {
+    if not f.is_air(level.spawn_state(x, y + 1, z)) {
+        return true
+    }
+    let block = f.block(state)
+    return f.is(level.spawn_state(x, y - 1, z), block) and f.is(level.spawn_state(x, y - 2, z), block)
+}
+
 // `CactusBlock.randomTick` of the cactus `state` at x, y, z (CAL-380): with air above, its height
 // counted down, the tick done at a third of 3 at age 15; at age 8, where a cactus could stand above
 // it, a flower there, one time in 4 for one 3 high and in 10 else, by a double from the level's
@@ -1386,6 +1537,15 @@ fn grow_cactus<L: SpawnLevel + LevelWriter + RandomSource + BlockAccess>(e: Env,
     }
 }
 
+// Whether `grow_cactus` changes nothing (CAL-2580): no air above, or at age 15 three high.
+fn cactus_idle<L: SpawnLevel>(f: Facts, level: L, state: u32, x: i32, y: i32, z: i32) -> bool {
+    if not f.is_air(level.spawn_state(x, y + 1, z)) {
+        return true
+    }
+    let block = f.block(state)
+    return f.get_int(state, String("age")) == some(15) and f.is(level.spawn_state(x, y - 1, z), block) and f.is(level.spawn_state(x, y - 2, z), block)
+}
+
 // `GrowingPlantHeadBlock.randomTick` of the head `state` at x, y, z (CAL-380): younger than 25,
 // at its chance a tick, by a double from the level's random, kelp's 0.14 and the vines' 0.1, where
 // the block it grows into, up for kelp and twisting vines and down for cave and weeping vines, is
@@ -1415,6 +1575,36 @@ fn grow_plant_head<L: SpawnLevel + LevelWriter + RandomSource>(f: Facts, level: 
         grown = try f.with_bool(grown, String("berries"), level.next_float() < 0.11f32)
     }
     _ = level.set_block(x, ty, z, grown, UPDATE_ALL)
+}
+
+// Whether `grow_plant_head` changes nothing (CAL-2580): 25 old, or not this time.
+fn plant_head_idle<L: RandomSource>(f: Facts, level: mut L, state: u32) -> bool {
+    if (f.get_int(state, String("age")) ?? 0) >= 25 {
+        return true
+    }
+    let chance = if f.codec.blocks.name(f.block(state)) == "minecraft:kelp" { 0.14 } else { 0.1 }
+    return level.next_double() >= chance
+}
+
+// Whether `speleothem_random` changes nothing (CAL-2580): a speleothem not the top of a
+// stalactite, `isStalactiteStartPos`, moves no fluid and grows nothing, whatever it draws; the top
+// of one only where pointed dripstone's first float is over the most a fluid moves at,
+// `maybeTransferFluid`, and the float for growing misses.
+fn speleothem_idle<L: BlockAccess + RandomSource>(f: Facts, level: mut L, state: u32, x: i32, y: i32, z: i32, dripstone: bool) -> bool {
+    var start = tip_toward(f, state, true)
+    if start {
+        match level.state(f, x, y + 1, z) {
+            ok(above) => { start = f.block(above) != f.block(state) },
+            err(_) => return false,
+        }
+    }
+    if not start {
+        return true
+    }
+    if dripstone and level.next_float() <= 0.17578125f32 {
+        return false
+    }
+    return level.next_float() >= 0.011377778f32
 }
 
 // `BambooStalkBlock.randomTick` of the bamboo `state` at x, y, z (CAL-380): still growing, one
@@ -1627,7 +1817,8 @@ fn chorus_room<L: SpawnLevel>(f: Facts, level: L, x: i32, y: i32, z: i32, ignore
 // goes above, level event 1033. Else, younger than 4, as many as a draw of 4 tries, one more on
 // such a pillar, each a side drawn where there's air with air under it and on each side of it but
 // back, a flower a year older there, 1033; where one went, it becomes plant, and else, or at 4,
-// it's dead, at 5, level event 1034. Each with flags 2.
+// it's dead, at 5, level event 1034. Each with flags 2. Where plugins' guards keep the flower from the
+// block above, nothing grows and it stays as it is. A side they keep one from is one with no room.
 fn grow_chorus_flower<L: SpawnLevel + LevelWriter + RandomSource + BlockAccess + BlockLevel>(f: Facts, level: mut L, state: u32, x: i32, y: i32, z: i32) ! Thrown {
     if not f.is_air(level.spawn_state(x, y + 1, z)) or not level.in_height(y + 1) {
         return
@@ -1663,6 +1854,7 @@ fn grow_chorus_flower<L: SpawnLevel + LevelWriter + RandomSource + BlockAccess +
         up = true
     }
     if up and chorus_room(f, level, x, y + 1, z, -1) and f.is_air(level.spawn_state(x, y + 2, z)) {
+        if level.change_refused(x, y + 1, z) { return }
         let joined = chorus_joined(f, level, plant, flower, x, y, z)
         _ = level.set_block(x, y, z, joined, 2)
         _ = level.set_block(x, y + 1, z, try f.with_int(f.default_state(flower), String("age"), age), 2)
@@ -1680,7 +1872,7 @@ fn grow_chorus_flower<L: SpawnLevel + LevelWriter + RandomSource + BlockAccess +
             let d = sides[usize.wrap(level.next_int_below(4))]
             let (tx, tz) = (x + step_x(d), z + step_z(d))
             if f.is_air(level.spawn_state(tx, y, tz)) and f.is_air(level.spawn_state(tx, y - 1, tz)) and chorus_room(f, level, tx, y, tz, d ^ 1) {
-                _ = level.set_block(tx, y, tz, try f.with_int(f.default_state(flower), String("age"), age + 1), 2)
+                if not level.set_block(tx, y, tz, try f.with_int(f.default_state(flower), String("age"), age + 1), 2) { continue }
                 level.level_event(1033, tx, y, tz, 0)
                 branched = true
             }

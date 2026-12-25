@@ -20,9 +20,9 @@ import protocol.wire.{Writer, Wire, Packet, write_packet}
 import registry.registries.{Registries}
 import server.config.{CalciteConfig}
 import server.configuration.{Configuration}
-import server.i18n.{Locale}
-import server.link.{InPass, Input, Link}
-import server.log.{Entry, Log}
+import server.i18n.{Locale, cmd_plugin_recording}
+import server.link.{AdoptionStep, InPass, Input, Link}
+import server.log.{Entry, Log, Look}
 import server.network.{LoginSettings, Network, StatusInfo}
 import server.play.{World}
 import server.quarantine.{QUARANTINE_FILE, Quarantine}
@@ -47,9 +47,13 @@ fn login(threshold: i32, velocity: bool) -> LoginSettings {
 }
 
 fn server(link: own Link, settings: own LoginSettings) -> Network {
+    return server_with_language(link, settings, Language.empty())
+}
+
+fn server_with_language(link: own Link, settings: own LoginSettings, language: own Language) -> Network {
     let status = StatusInfo { enabled: true, status: ServerStatus.starting(Component.literal("A Minecraft Server"), 20, none), motd: "A Minecraft Server" }
     let configuration = Configuration.new("calcite", [], [], Registries { synced: [], builtin: [] }, [])
-    return Network.new(link, status, settings, Language.empty(), Services.offline(), configuration, World.defaults())
+    return Network.new(link, status, settings, language, Services.offline(), configuration, World.defaults())
 }
 
 fn packet<T: Wire + Packet>(p: T, state: State) -> List<u8> {
@@ -139,6 +143,69 @@ fn refusal(log: own List<u8>) -> String {
     }
 }
 
+fn startup_game_port() {
+    let net = Net.new()!
+    var live = Link.live(net)
+    assert(live.startup_game_port(50000) == 50000)
+    let old = header(9, game_version())
+    var empty = Link.record(net)
+    assert(empty.startup_game_port(0) == 0)
+    assert(empty.take_log() == old)
+    var legacy = Link.replay(old.copy())!
+    assert(legacy.startup_game_port(25565) == 0)
+
+    var recording = Link.record(net)
+    assert(recording.startup_game_port(50000) == 50000)
+    let log = recording.take_log()
+    var replayed = Link.replay(log.copy())!
+    assert(replayed.startup_game_port(0) == 50000)
+    assert(replayed.startup_game_port(25565) == 50000)
+    assert(not replayed.has_adoption)
+
+    var handed = Link.record(net)
+    handed.adoption(AdoptionStep.Check)
+    var handoff = Link.replay(handed.take_log())!
+    assert(handoff.has_adoption)
+    assert(handoff.startup_game_port(25565) == 0)
+
+    var twice = log.copy()
+    twice.extend(log[old.len()..])
+    check(refusal(twice), "the log has more than one startup game port")
+    let invalid: List<List<u8>> = [[0u8], [0u8, 0u8], [0u8, 1u8, 2u8]]
+    for body in invalid {
+        var w = Writer.new()
+        w.raw(old)
+        w.u8(log[old.len()])
+        w.byte_array(body)
+        check(refusal(w.into_bytes()), "the log has an invalid startup game port")
+    }
+}
+
+// `parallel-regions` is recorded only where it's on, and a replay goes by its recording, not by what
+// the setting says now (CAL-2804).
+fn startup_parallel_regions() {
+    let net = Net.new()!
+    var live = Link.live(net)
+    assert(live.parallel_regions(true) and not live.parallel_regions(false))
+    let old = header(9, game_version())
+    var off = Link.record(net)
+    assert(not off.parallel_regions(false))
+    assert(off.take_log() == old)
+    var legacy = Link.replay(old.copy())!
+    assert(not legacy.parallel_regions(true))
+
+    var on = Link.record(net)
+    assert(on.parallel_regions(true))
+    let log = on.take_log()
+    var replayed = Link.replay(log.copy())!
+    assert(replayed.parallel_regions(false) and replayed.parallel_regions(true))
+    var w = Writer.new()
+    w.raw(old)
+    w.u8(log[old.len()])
+    w.byte_array([1u8])
+    check(refusal(w.into_bytes()), "the log has an invalid parallel regions record")
+}
+
 // Exercise the server's plugin settings and both replay exits, not just Network.replay_all.
 fn replay_plugins(log: List<u8>) {
     let previous = current_dir()!
@@ -176,7 +243,179 @@ fn replay_plugins(log: List<u8>) {
     remove_dir_all(dir)!
 }
 
+fn timing_diagnostics() {
+    var record = Link.record(Net.new()!)
+    record.logged(Entry.info(String("before")))
+    record.logged(Entry.info(String("Locating element village took 125 ms")).diagnostic())
+    record.logged(Entry.warn(String("real warning")))
+    let bytes = record.take_log()
+
+    var same = Link.replay(bytes.copy())!
+    same.logged(Entry.info(String("before")))
+    same.logged(Entry.info(String("Locating element village took 7 ms")).diagnostic())
+    same.logged(Entry.warn(String("real warning")))
+    same.finish()
+    check(same.report().to_string(), "0 ticks, 2 packets and lines compared, 0 different")
+
+    var different = Link.replay(bytes)!
+    different.logged(Entry.info(String("before")))
+    different.logged(Entry.warn(String("different warning")))
+    different.finish()
+    let report = different.report()
+    assert(report.compared == 2 and report.differences == 1 and not report.same())
+    assert((report.first ?? String()).contains("different warning"))
+
+    var old = Writer.new()
+    old.raw(header(9, game_version()))
+    for message in ["Locating element village took 125 ms", "ordinary message"] {
+        var line = Writer.new()
+        line.u8(0)
+        line.bool(false)
+        line.byte_array(message.to_bytes())
+        old.u8(33)
+        old.byte_array(line.into_bytes())
+    }
+    let legacy_bytes = old.into_bytes()
+    var legacy = Link.replay(legacy_bytes.copy())!
+    legacy.logged(Entry.info(String("Locating element village took 125 ms")))
+    legacy.logged(Entry.info(String("ordinary message")))
+    legacy.finish()
+    check(legacy.report().to_string(), "0 ticks, 2 packets and lines compared, 0 different")
+
+    var changed_legacy = Link.replay(legacy_bytes.copy())!
+    changed_legacy.logged(Entry.info(String("Locating element village took 126 ms")))
+    changed_legacy.logged(Entry.info(String("ordinary message")))
+    changed_legacy.finish()
+    assert(changed_legacy.report().differences == 1)
+
+    var located = Link.replay(legacy_bytes)!
+    located.logged(Entry.info(String("Locating element village took 7 ms")).diagnostic())
+    located.logged(Entry.info(String("ordinary message")))
+    located.finish()
+    let legacy_report = located.report()
+    assert(legacy_report.compared == 2 and legacy_report.differences == 2)
+    assert((legacy_report.first ?? String()).contains("where the recording logged \"Locating element village took 125 ms\""))
+}
+
+fn locate_shaped_chat() {
+    let line = Entry.info(String("Locating element village took 125 ms")).calcite(Look.Chat { name: "Steve", words: "village", signed: true })
+    var record = Link.record(Net.new()!)
+    record.logged(line)
+    var replayed = Link.replay(record.take_log())!
+    replayed.logged(line)
+    replayed.finish()
+    check(replayed.report().to_string(), "0 ticks, 1 packets and lines compared, 0 different")
+
+    var with_locate = Link.record(Net.new()!)
+    with_locate.logged(Entry.info(String("Locating element village took 125 ms")).diagnostic())
+    with_locate.logged(line)
+    var replayed_locate = Link.replay(with_locate.take_log())!
+    replayed_locate.logged(Entry.info(String("Locating element village took 7 ms")).diagnostic())
+    replayed_locate.logged(line)
+    replayed_locate.finish()
+    check(replayed_locate.report().to_string(), "0 ticks, 1 packets and lines compared, 0 different")
+}
+
+fn deferred_locate_timing() {
+    let ordinary = Entry.info(String("ordinary message"))
+    var record = Link.record(Net.new()!)
+    record.tick(50000000)
+    record.logged(ordinary)
+    record.tick(100000000)
+    record.logged(Entry.info(String("Locating element village took 125 ms")).diagnostic())
+
+    let bytes = record.take_log()
+    var replayed = Link.replay(bytes.copy())!
+    let Input.Tick(first) = replayed.next_input()! else panic("expected first tick")
+    assert(first == 50000000)
+    replayed.logged(Entry.info(String("Locating element village took 7 ms")).diagnostic())
+    replayed.logged(ordinary)
+    let Input.Tick(second) = replayed.next_input()! else panic("expected second tick")
+    assert(second == 100000000)
+    replayed.finish()
+    check(replayed.report().to_string(), "2 ticks, 1 packets and lines compared, 0 different")
+
+    var changed = Link.replay(bytes)!
+    _ = changed.next_input()
+    changed.logged(Entry.info(String("Locating element village took 7 ms")).diagnostic())
+    changed.logged(Entry.info(String("changed message")))
+    _ = changed.next_input()
+    changed.finish()
+    let report = changed.report()
+    assert(report.compared == 1 and report.differences == 1)
+    assert((report.first ?? String()).contains("where the recording logged \"ordinary message\""))
+}
+
+fn timing_command_replies() {
+    var record = server(Link.record(Net.new()!), login(256, false))
+    record.set_clock(Timestamp { unix_ms: 1700000000000 })
+    record.tick(50000000)
+    record.tick_took(125000000)
+    record.command(String("tick query"))
+    record.command(String("tick freeze"))
+    record.tick(100000000)
+    let live = record.take_logs()
+    assert(live.any(|e| e.message == "System chat: commands.tick.status.lagging"))
+    assert(live.any(|e| e.message == "System chat: commands.tick.status.frozen"))
+    let bytes = record.take_log()
+
+    var replayed = server(Link.replay(bytes.copy())!, login(256, false))
+    var running = false
+    while replayed.replay_step() {
+        if replayed.take_logs().any(|e| e.message == "System chat: commands.tick.status.running") {
+            running = true
+        }
+    }
+    assert(running, "the replay must still emit the timing reply")
+    check(replayed.report().to_string(), "2 ticks, 1 packets and lines compared, 0 different")
+
+    var language = Language.empty()
+    language.add("commands.tick.status.frozen", "different freeze reply")
+    var changed = server_with_language(Link.replay(bytes)!, login(256, false), language)
+    let report = changed.replay_all()
+    assert(report.compared == 1 and report.differences == 1 and not report.same())
+    assert((report.first ?? String()).contains("different freeze reply"))
+}
+
+// Calcite's line in `/version` names the build, so a log with it replays on another one: here one
+// whose line is in another language (CAL-2679). Vanilla's ten lines are compared.
+fn version_on_another_build() {
+    var record = server(Link.record(Net.new()!), login(256, false))
+    record.set_locale(Locale.En, false)
+    record.command(String("version"))
+    record.tick(50000000)
+    let live = record.take_logs()
+    assert(live.any(|e| e.message.starts_with("System chat: Calcite ")), "the console isn't told Calcite's build")
+    var replayed = server(Link.replay(record.take_log())!, login(256, false))
+    replayed.set_locale(Locale.Nb, false)
+    check(replayed.replay_all().to_string(), "1 ticks, 10 packets and lines compared, 0 different")
+}
+
+// `/plugin` is refused while inputs are recorded, as what the store and the plugins folder answer
+// isn't in the log, and the same in its replay (CAL-2678).
+fn plugin_commands_refused() {
+    var record = server(Link.record(Net.new()!), login(256, false))
+    assert(record.taped(), "a recording server")
+    for c in ["plugin list", "plugin install atlas", "plugin rollback confirm"] {
+        record.command(String(c))
+        record.tick(50000000)
+        var said = List<String>()
+        for e in record.take_logs() { said.push(e.message.copy()) }
+        assert(said.any(|m| m.contains(cmd_plugin_recording(Locale.En))), "{c}: {said}")
+        assert(record.take_update() == none, "{c} was asked")
+    }
+    var replayed = server(Link.replay(record.take_log())!, login(256, false))
+    check(replayed.replay_all().to_string(), "3 ticks, 3 packets and lines compared, 0 different")
+    assert(replayed.take_update() == none, "a replay asks the store")
+}
+
 pub fn main() {
+    timing_diagnostics()
+    locate_shaped_chat()
+    deferred_locate_timing()
+    timing_command_replies()
+    version_on_another_build()
+    plugin_commands_refused()
     let log = session(256)
     replay_plugins(log)
 
@@ -210,6 +449,8 @@ pub fn main() {
     check(refusal(header(8, game_version())), "it's an input log of version 8, and this build reads version 9")
     check(refusal(header(9, "1.0")), "it was recorded with Minecraft 1.0, and this is {game_version()}")
     check(refusal(header(9, game_version())), "replayed")
+    startup_game_port()
+    startup_parallel_regions()
 
     // A log cut off in its last record, the close line logged as Steve left, replays up to it.
     var cut = log.copy()
@@ -294,9 +535,37 @@ pub fn main() {
     }
     check("{replaying.next_input() == none}", "true")
     passes()
+    gate_settlements()
     light_waits()
     drains()
     println("ok")
+}
+
+fn gate_settlements() {
+    var recording = Link.record(Net.new()!)
+    recording.gate_settle()
+    recording.gate_settle()
+    recording.light(1, 753)
+    var replaying = Link.replay(recording.take_log())!
+    for _ in 0..2 {
+        match replaying.next_input() {
+            some(Input.GateSettle) => {},
+            _ => panic("missing Rig gate settlement before the light answer"),
+        }
+    }
+    match replaying.next_input() {
+        some(Input.Light(dim, covered)) => check("{dim} {covered}", "1 753"),
+        _ => panic("missing light answer"),
+    }
+    check("{replaying.next_input() == none} {replaying.report().stopped == none}", "true true")
+
+    var damaged = Writer.new()
+    damaged.raw(header(9, game_version()))
+    damaged.u8(74)
+    damaged.byte_array([1u8])
+    var replayed = Link.replay(damaged.into_bytes())!
+    check("{replayed.next_input() == none}", "true")
+    check(replayed.report().stopped ?? String(), "at tick 0, the log is damaged: trailing Rig gate settlement bytes")
 }
 
 // A level closing its chunks as the server stops records whether it kept those held decorated and

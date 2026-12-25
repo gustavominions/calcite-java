@@ -15,7 +15,7 @@ description: calcite_v1 世界组中的函数。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 51 | 1.0 | region, global | 无 | `core` | 不绑定协议版本 |
+| 51 | 1.0 | region, global, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_by_name(uint64_t ctx, const uint8_t* name_ptr, size_t name_len, uint64_t* out);
@@ -33,7 +33,7 @@ int32_t calcite_v1_world_by_name(uint64_t ctx, const uint8_t* name_ptr, size_t n
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 52 | 1.0 | region, global, worldgen | 无 | `core` | 不绑定协议版本 |
+| 52 | 1.0 | region, global, worldgen, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_name(uint64_t ctx, uint64_t world, uint8_t* out_ptr, size_t out_cap);
@@ -51,7 +51,7 @@ int32_t calcite_v1_world_name(uint64_t ctx, uint64_t world, uint8_t* out_ptr, si
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 53 | 1.0 | global | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
+| 53 | 1.0 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_create(uint64_t ctx, const uint8_t* name_ptr, size_t name_len, const uint8_t* settings_ptr, size_t settings_len, uint64_t* out);
@@ -60,7 +60,7 @@ int32_t calcite_v1_world_create(uint64_t ctx, const uint8_t* name_ptr, size_t na
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `name` | `str` | 新维度的 ID，位于插件命名空间中。 |
-| `settings` | `bytes` | 一个 NBT 复合标签：字符串 `dimension_type` 和 `generator`（原版噪声设置 ID）、长整数 `seed`、可选字符串 `storage`（默认为 `anvil`）和可选字符串 `source`（目标不存在时使用的 Anvil 模板名称）。 |
+| `settings` | `bytes` | 一个 NBT 复合标签：字符串 `dimension_type` 和 `generator`（原版噪声设置 ID）、长整数 `seed`、可选字符串 `storage`（默认为 `anvil`，也可以是插件的 `storage_claim` 的名称）和可选字符串 `source`（Anvil 模板名称，仅在使用 `anvil` 且目标不存在时使用）。自 API 1.11 起，可以用字符串 `like` 指定一个已加载的世界，代替 `dimension_type`、`generator` 和 `seed`。新世界会按它的方式生成，但不会把种子告诉插件。 |
 
 结果： [`handle:world`](README.md#handles). 等待中的世界。
 
@@ -70,7 +70,7 @@ int32_t calcite_v1_world_create(uint64_t ctx, const uint8_t* name_ptr, size_t na
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 54 | 1.0 | global | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
+| 54 | 1.0 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_unload(uint64_t ctx, uint64_t world, uint32_t save);
@@ -89,7 +89,7 @@ int32_t calcite_v1_world_unload(uint64_t ctx, uint64_t world, uint32_t save);
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 55 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 55 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_top_y(uint64_t ctx, uint64_t world, int32_t x, int32_t z, uint32_t heightmap, int32_t* out);
@@ -110,7 +110,7 @@ int32_t calcite_v1_world_top_y(uint64_t ctx, uint64_t world, int32_t x, int32_t 
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 56 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 56 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_play_sound(uint64_t ctx, uint64_t world, uint64_t sound, const uint8_t* at_ptr, size_t at_len, float volume, float pitch);
@@ -128,11 +128,11 @@ int32_t calcite_v1_world_play_sound(uint64_t ctx, uint64_t world, uint64_t sound
 
 ## world_particles
 
-在原版通常的 32 格范围内显示粒子。位置必须在调用区域内。需要选项的粒子类型返回 `unsupported`。
+在原版通常的 32 格范围内显示粒子。位置必须在调用区域内。带选项的粒子类型返回 `unsupported`，请改用 `particle_show` 显示。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 57 | 1.0 | region | 无 | `core` | 不绑定协议版本 |
+| 57 | 1.0 | region, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_particles(uint64_t ctx, uint64_t world, uint64_t particle, const uint8_t* at_ptr, size_t at_len, const uint8_t* spread_ptr, size_t spread_len, int32_t count, float speed);
@@ -155,7 +155,7 @@ int32_t calcite_v1_world_particles(uint64_t ctx, uint64_t world, uint64_t partic
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 170 | 1.0 | global | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
+| 170 | 1.0 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_open_state(uint64_t ctx, uint64_t world, uint32_t* out);
@@ -173,7 +173,7 @@ int32_t calcite_v1_world_open_state(uint64_t ctx, uint64_t world, uint32_t* out)
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 190 | 1.1 | global | 无 | `core` | 不绑定协议版本 |
+| 190 | 1.1 | global, server, live | 无 | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_border(uint64_t ctx, uint64_t world, uint8_t* out_ptr, size_t out_cap);
@@ -191,7 +191,7 @@ int32_t calcite_v1_world_border(uint64_t ctx, uint64_t world, uint8_t* out_ptr, 
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 191 | 1.1 | global | `world_write` | `core` | 不绑定协议版本 |
+| 191 | 1.1 | global, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_set_border_size(uint64_t ctx, uint64_t world, double diameter, int32_t ticks);
@@ -211,7 +211,7 @@ int32_t calcite_v1_world_set_border_size(uint64_t ctx, uint64_t world, double di
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 192 | 1.1 | global | `world_write` | `core` | 不绑定协议版本 |
+| 192 | 1.1 | global, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_set_border_center(uint64_t ctx, uint64_t world, double x, double z);
@@ -231,7 +231,7 @@ int32_t calcite_v1_world_set_border_center(uint64_t ctx, uint64_t world, double 
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 193 | 1.1 | global | `world_write` | `core` | 不绑定协议版本 |
+| 193 | 1.1 | global, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_set_pvp(uint64_t ctx, uint64_t world, uint32_t enabled);
@@ -250,7 +250,7 @@ int32_t calcite_v1_world_set_pvp(uint64_t ctx, uint64_t world, uint32_t enabled)
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 194 | 1.1 | global | `world_write` | `core` | 不绑定协议版本 |
+| 194 | 1.1 | global, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_set_spawning(uint64_t ctx, uint64_t world, uint32_t enabled);
@@ -269,7 +269,7 @@ int32_t calcite_v1_world_set_spawning(uint64_t ctx, uint64_t world, uint32_t ena
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 195 | 1.1 | global | `world_write` | `core` | 不绑定协议版本 |
+| 195 | 1.1 | global, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_set_difficulty(uint64_t ctx, uint64_t world, int32_t difficulty);
@@ -288,7 +288,7 @@ int32_t calcite_v1_world_set_difficulty(uint64_t ctx, uint64_t world, int32_t di
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 196 | 1.1 | global | `world_write` | `core` | 不绑定协议版本 |
+| 196 | 1.1 | global, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_set_time(uint64_t ctx, uint64_t world, int32_t ticks);
@@ -307,7 +307,7 @@ int32_t calcite_v1_world_set_time(uint64_t ctx, uint64_t world, int32_t ticks);
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 197 | 1.1 | global | `world_write` | `core` | 不绑定协议版本 |
+| 197 | 1.1 | global, server, live | `world_write` | `core` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_set_weather(uint64_t ctx, uint64_t world, int32_t weather, int32_t ticks);
@@ -327,7 +327,7 @@ int32_t calcite_v1_world_set_weather(uint64_t ctx, uint64_t world, int32_t weath
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 199 | 1.1 | global | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
+| 199 | 1.1 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_snapshot(uint64_t ctx, uint64_t world);
@@ -341,11 +341,11 @@ int32_t calcite_v1_world_snapshot(uint64_t ctx, uint64_t world);
 
 ## world_rollback
 
-卸载空的动态 Anvil 世界，在 tick 线程之外恢复其快照。收到 `pending` 后重复调用查询结果。完成后按名称重新打开世界。
+卸载空的动态 Anvil 世界，在 tick 线程之外恢复其快照。收到 `pending` 后重复调用查询结果。完成后按名称重新打开世界。返回 `io_error` 后，世界的文件保持原样。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 200 | 1.1 | global | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
+| 200 | 1.1 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_rollback(uint64_t ctx, uint64_t world);
@@ -359,11 +359,11 @@ int32_t calcite_v1_world_rollback(uint64_t ctx, uint64_t world);
 
 ## world_delete
 
-卸载空的动态 Anvil 世界，在 tick 线程之外删除世界及其快照。收到 `pending` 后重复调用查询结果。模板保持不变。
+卸载空的动态 Anvil 世界，在 tick 线程之外删除世界及其快照。收到 `pending` 后重复调用查询结果。模板保持不变。返回 `io_error` 后，世界的文件保持原样。
 
 | ID | 引入版本 | 作用域 | 能力 | 特性 | API |
 | --- | --- | --- | --- | --- | --- |
-| 201 | 1.1 | global | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
+| 201 | 1.1 | global, server, live | `dynamic_worlds` | `dynamic_worlds` | 不绑定协议版本 |
 
 ```c
 int32_t calcite_v1_world_delete(uint64_t ctx, uint64_t world);
@@ -374,3 +374,348 @@ int32_t calcite_v1_world_delete(uint64_t ctx, uint64_t world);
 | `world` | [`handle:world`](README.md#handles) | 插件的动态 Anvil 世界。 |
 
 成功时返回 0。
+
+## terrain_top_y
+
+读取已发布世界中完整区块的一列高度图，即使目标不在调用者的区域内。区块尚不完整时返回 `pending`。不会加载地形，也不接受生成用高度图。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 225 | 1.5 | region, global, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_terrain_top_y(uint64_t ctx, uint64_t world, int32_t x, int32_t z, uint32_t heightmap, int32_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 目标世界。 |
+| `x` | `i32` | 世界边界内的方块 X 坐标。 |
+| `z` | `i32` | 世界边界内的方块 Z 坐标。 |
+| `heightmap` | [`enum:Heightmap`](types.md#heightmap) | 当前的高度图。 |
+
+结果： `i32`. 最高匹配方块上方的 Y 坐标。
+
+## terrain_request
+
+调用成功后，为一个目标区块排入临时加载票据。票据在之后的刻生效，不会移动玩家。用 `terrain_top_y` 或 `terrain_block_get` 查询区块是否就绪。当服务器上待处理和生效中的票据总数达到 `plugin-terrain-tickets` 设置的上限时，返回 `budget_exceeded`。默认上限为 16 张。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 226 | 1.5 | region, global, server, live | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_terrain_request(uint64_t ctx, uint64_t world, int32_t x, int32_t z);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 目标世界。 |
+| `x` | `i32` | 世界边界内的方块 X 坐标。 |
+| `z` | `i32` | 世界边界内的方块 Z 坐标。 |
+
+成功时返回 0。
+
+## world_restore
+
+将一组相关方块、掉落物和玩家物品栏槽位的有条件恢复加入队列。还需要 `action_audit` 并订阅 `world_restore_result`。下一个游戏刻开始时，服务器会把计划预期的每个方块、物品和槽位与世界逐一比较，然后要么全部更改，要么都不更改。计划会使某种物品比找到的更多时返回 `conflict`；计划格式错误或标志会让容器散落物品时返回 `bad_argument`；方块位于调用区域之外返回 `out_of_region`；单次调用超过 4,096 条或 1 MiB，或已有 256 个恢复在等待时返回 `budget_exceeded`；在 `block_set` 会返回 `wrong_phase` 的情况下同样返回 `wrong_phase`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 230 | 1.5 | region, server, live | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_restore(uint64_t ctx, uint64_t world, const uint8_t* plan_ptr, size_t plan_len, int64_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 调用区域所在的世界。 |
+| `plan` | `bytes` | 以 NBT 复合标签表示的计划。详见世界与方块指南。 |
+
+结果： `i64`. 插件内的请求编号。只有 `world_restore_result` 能说明是否有任何更改。
+
+## world_changes_watch
+
+设置本插件监视世界的哪些更改。只要有插件在监视，服务器就会按发生顺序保存每个方块更改，并可按要求保存容器和其他方块实体内容的更改以及每个掉落物的去向，无论由什么引起。从下一刻开始生效，替换本插件此前在该世界的设置，重新加载后保留，在插件卸载或停用时结束。用 `world_changes_read` 读取更改。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 258 | 1.11 | region, global, server, live | `action_audit` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_changes_watch(uint64_t ctx, uint64_t world, uint32_t kinds);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `kinds` | `u32` | 1 为方块；加 2 还包括容器槽位和方块实体数据，加 4 还包括掉落物，加 8 还包括物品展示框、画、盔甲架、船、矿车和末影水晶；0 为停止。 |
+
+成功时返回 0。
+
+## world_changes_read
+
+按从旧到新读取受监视世界中保存的一页更改，不会为其他插件消耗它们。从某个编号开始请求，表示本插件已处理完之前的更改；所有监视该世界的插件都处理完后，服务器才会丢弃它们。最多保存 262,144 个更改或 32 MiB 数据，超出时丢弃最旧的，并在页中计为遗漏。服务器启动、世界重新加载，以及某个插件开始监视一个此前没有插件监视的世界时，会开始新的记录。使用旧记录中的编号，会得到从保存的最旧更改开始的一页，遗漏数为 9,223,372,036,854,775,807，因为其间的更改没有计数。本插件尚未监视该世界时返回 `not_found`，在无法读取世界的调用中返回 `wrong_phase`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 259 | 1.11 | region, global, server, live | `action_audit` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_changes_read(uint64_t ctx, uint64_t world, int64_t from, int32_t most, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `from` | `i64` | 要读取的第一个更改的编号，取自上一页；0 表示保存的最旧更改，且不计任何遗漏。 |
+| `most` | `i32` | 最多读取的更改数，1 到 16,384。一页最多 1 MiB，更大的单个更改会单独成页。 |
+
+结果： `bytes`. 小端序：下次读取的编号 `i64`、本页第一个更改的编号 `i64`、遗漏数 `i64`、仍在等待的数量 `i64`，以及更改数和原因数（均为 `i32`）。每个更改 56 字节：游戏时间 `i64`，x、y、z `i32`，新旧方块状态 `u32`（先旧后新），槽位 `i32` 或 -1，种类 `i32`（0 为方块，1 为方块实体数据，2 为槽位，3 为物品掉落到世界中，4 为被玩家、生物或漏斗取走，5 为并入另一个掉落物，6 为丢失，7 放置了物品展示框、画、盔甲架、船、矿车或末影水晶，8 其中之一消失），原因的索引 `i32`，更改前后数据的长度 `i32`，以及 8 个零字节。每个原因包括原因 `i32`，标志 `i32`（1 表示有执行者，2 表示有位置），执行者 UUID 的两个 `i64`，来源的 x、y、z `i32`，然后是实体类型和插件 ID，各为长度 `i32` 加 UTF-8。最后依次是每个更改前后的数据，格式为 NBT。对于掉落物，更改前的数据改为两个 UUID，各为两个 `i64`，更改后的数据为物品堆。第一个是它自己的 UUID；第二个在种类 3 中是扔出它的玩家或生物的 UUID，在种类 5 中是所并入的掉落物的 UUID，没有则为零。原因除 `world_guards_set` 中的以外，还有 0 其他、1 玩家、2 插件、3 命令（执行它的玩家为行为者）、19 漏斗、28 红石、29 传送门和 30 掉落物存在过久。类别 7 和 8 的更改前数据是实体的 UUID，格式与掉落物相同，更改后数据是该实体的数据。
+
+## world_guards_set
+
+替换本插件在某个世界中保护的区域框。服务器会自行拒绝区域框禁止的内容，不调用插件，在处理该世界的每个线程上都有效；插件因错误或超出预算被停用后仍继续生效。区域框从下一刻起有效，直到被替换或插件卸载。重新加载和重启都会保留它们：它们随世界一起保存，在世界的第一刻之前就生效。插件不在时，其区域框会等它回来。同一插件的区域框中，由涉及该原因且优先级最高的决定，同级时拒绝优先；任何插件都不能允许其他插件拒绝的内容。可用的原因为：2 其他插件所做的更改，3 命令所做的更改，4 TNT，5 苦力怕，6 火球，7 凋灵，8 其他爆炸，9 火势蔓延，10 火烧毁方块，11 熔岩点火，12 闪电，13 水，14 熔岩，15 熔岩或水变成石头或冰，16 活塞，17 下落的方块，18 发射器，20 生物，21 生长（包括骨粉催生），22 草、蘑菇和幽匿蔓延，23 树叶、珊瑚、草和菌岩枯死，24 雪和冰形成，25 雪和冰融化，26 耕地干涸，27 铜氧化。另有四项不是方块更改：32 任意一方在框内时玩家伤害另一玩家，33 生物自然生成或由刷怪笼生成，34 玩家受到的任何伤害，35 物品展示框、画、盔甲架、载具和末影水晶受到弹射物、生物或爆炸的伤害。其余为玩家的行为，区域框会对成员以外的所有人拒绝：36 破坏方块、悬挂物、盔甲架和载具，37 放置或改动它们，38 使用门、按钮、拉杆、床和工作方块，39 打开存放物品的方块或实体（讲台上的书仍可阅读），40 使用生物和载具，41 伤害动物，42 伤害怪物，43 踩坏耕地、海龟蛋和冰，44 压力板、绊线和大型垂滴叶，45 进入区域框，46 离开区域框（步行、骑乘、经传送门或被其他插件移动），47 丢弃物品，48 拾取物品，49 从该处或向该处使用末影珍珠或紫颂果。53 是通过命令传送、加入服务器或重生到达框内。本应在该处加入或重生的玩家会改为前往世界出生点，即使那里也有区域框拒绝。玩家射向方块的弹射物算作该玩家的行为，即使其已离开；其坐骑或载具经过 44 所列方块也一样。发射器或生物射出的弹射物以及掉落的物品不算任何人的行为。成员同样不受 2 和 3 限制，任何区域框都不会阻止设置它的插件。最后几项为：50 玩家因摔落受伤，51 玩家被生物伤害，52 仅怪物的生成，54 靠食物或在和平难度下恢复生命，55 饥饿；后两项对成员同样有效。2 和 3 都包括添加、移动、伤害和移除玩家以外的实体，以及更改其数据和物品。被区域框拒绝的爆炸也不会损坏框内的物品展示框、画、盔甲架、载具和掉落物。区域框格式错误、消息过长而无法显示或使用其他原因时返回 `bad_argument`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 260 | 1.11 | region, global, server, live | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_guards_set(uint64_t ctx, uint64_t world, const uint8_t* boxes_ptr, size_t boxes_len);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `boxes` | `bytes` | 小端序，最多 65,536 个区域框、8 MiB；不保护任何内容时为空。首先是区域框、组、顶点和消息的数量（各为 `u32`），任何区域框都不拒绝的组 `u32`，以及生物列表的数量 `u32`。然后每个区域框 80 字节：最小 x、y、z `i32`，最大 x、y、z `i32`（两端都在框内），优先级 `i32`，成员所在的组 `u32`，将其裁剪成的多边形的第一个顶点的索引 `u32` 和顶点数 `u32`（3 到 1,024，0 表示整个框），向被拒绝的玩家显示的消息 `u32`，由 `player_boxes_changed` 告知的标签 `u32`（没有则为 0），然后是三个 `u64` 掩码，每个原因一位，即 `1 << 原因`：依次为禁止的、允许的，以及仅当来自框外时禁止的（不能是 2、3 或 36 及以上），再后是其 33 和 52 所针对的生物列表 `u32`（0 表示所有生物）和 4 个零字节。接着是每个组：数量 `u32`、4 个零字节和玩家的 UUID（各为两个 `i64`）；每个顶点：x、z `i32`；每条消息：长度 `u32` 和 UTF-8，按 Modified UTF-8 最多 65,535 字节；以及每个生物列表：数量 `u32` 和以与消息相同的格式写入的实体类型 ID。组、消息和列表从 1 开始编号，0 表示没有。 |
+
+成功时返回 0。
+
+## world_edit
+
+将一次编辑加入队列，可更改世界任意位置任意数量的方块、生物群系和实体。编辑从下一刻开始，按给定顺序更改方块，每刻最多 `rate` 个，到达时加载所需区块，即使插件卸载也会继续。被替换的方块无论装有什么都不会掉落物品。与预期不符的方块，以及被其他插件的区域框拒绝的方块，保持原样，并计为冲突。用 `world_edit_read` 查看进度并取得撤销所需的行。服务器记录的更改会把插件和 `actor` 作为原因。服务器停止时仍在进行的编辑之后不会继续。本插件在该世界中的编辑和撤销行已占用 64 MiB 时返回 `budget_exceeded`；行格式错误、方块状态未知或高度超出世界时返回 `bad_argument`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 261 | 1.11 | region, global, server, live | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_edit(uint64_t ctx, uint64_t world, uint32_t flags, int32_t rate, int64_t actor_most, int64_t actor_least, const uint8_t* rows_ptr, size_t rows_len, int64_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `flags` | `u32` | 每个方块的 `BLOCK_UPDATE_*` 标志，与 `block_set` 相同。第 31 位表示不保留撤销行。 |
+| `rate` | `i32` | 每刻最多更改的方块数，1 到 65,536。同一世界的编辑共用 65,536。 |
+| `actor_most` | `i64` | 编辑所属玩家 UUID 的高位一半，或 0。 |
+| `actor_least` | `i64` | 低位的一半，或 0。 |
+| `rows` | `bytes` | 方块数据，小端序：x、y、z `i32`，该处预期的状态 `u32`（0xFFFFFFFF 表示任意），要设置的状态 `u32`，然后是方块实体数据的长度 `i32` 和 NBT 复合标签形式的数据。长度为负表示其他种类的行：-1 设置一行方块，其后为向东的数量 `i32`；-2 设置生物群系，状态为其注册表 ID，其后的 `i32` 为向上的 4×4×4 单元数量；-3 添加实体，其后为其 NBT 的长度 `i32` 和 NBT；-4 移除实体以及骑乘它的一切（玩家除外），其后为其 UUID 的两个 `i64`。 |
+
+结果： `i64`. 编辑的编号。
+
+## world_edit_read
+
+返回本插件某次编辑的进度；结束后还返回撤销它的行，最后更改的方块在最前。将这些行交给 `world_edit` 即可撤销；每一行都预期编辑留下的方块，因此之后又变动的内容会保留。已结束的编辑保留 12,000 刻。其他编辑以及加入队列的当刻返回 `not_found`。对于 `world_copy` 的复制，返回所复制的内容。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 262 | 1.11 | region, global, server, live | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_edit_read(uint64_t ctx, uint64_t world, int64_t edit, int64_t from, int32_t most, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `edit` | `i64` | 编辑的编号。 |
+| `from` | `i64` | 要跳过的撤销行数，取自上一页，或 0。 |
+| `most` | `i32` | 最多读取的撤销行数，0 到 65,536。一页最多 1 MiB，更大的单行会单独成页。 |
+
+结果： `bytes`. 小端序：状态 `i32`（0 等待，1 进行中，2 完成，3 已停止），4 个零字节，然后以 `i64` 依次为已处理的方块数、方块总数、已更改数、冲突数、失败数、下次要跳过的撤销行数和撤销行总数。之后是 `world_edit` 可直接接受的撤销行。
+
+## world_edit_end
+
+在下一刻开始时停止本插件的一次编辑，并保留撤销已完成部分的行；若编辑已结束，则将其丢弃。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 263 | 1.11 | region, global, server, live | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_edit_end(uint64_t ctx, uint64_t world, int64_t edit);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `edit` | `i64` | 编辑的编号。 |
+
+成功时返回 0。
+
+## world_copy
+
+将世界任意位置的一个框复制为 `world_edit` 可接受的行，并加入队列。它从下一刻开始，每刻最多读取 `rate` 个方块，并在到达时依次加载所需的区块。用 `world_edit_read` 跟踪进度，完成后可从最先复制的内容开始读取各行，再用 `world_edit_end` 将其丢弃。复制过程中，已读过的位置之后发生的更改不会包含在内。给每一行的位置加上相同的偏移量，即可粘贴到别处。如果复制内容与本插件的编辑合计将超过 64 MiB，则在该处停止。超过 268,435,456 个方块或没有剩余空间时返回 `budget_exceeded`；框的两角颠倒或超出世界时返回 `bad_argument`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 264 | 1.11 | region, global, server, live | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_copy(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, uint32_t kinds, int32_t rate, int64_t* out);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `box` | [`layout:BlockBox`](types.md#blockbox) | 要复制的框，两角都在框内。 |
+| `kinds` | `u32` | 除方块和方块实体数据外还要复制的内容：1 为生物群系，2 为玩家以外的实体。 |
+| `rate` | `i32` | 每刻最多读取的方块数，1 到 65,536。一个世界的编辑和复制共用 65,536。 |
+
+结果： `i64`. 复制的编号，用法与编辑的编号相同。
+
+## particle_show
+
+显示任意原版类型的粒子，并可使用 `/particle` 接受的选项，例如 `minecraft:dust` 的颜色或 `minecraft:block` 的方块。除非指定了 `player`，否则位置必须在调用区域内。原版无法读取的类型或选项以及无法发送的物品返回 `bad_argument`，插件注册的粒子类型返回 `unsupported`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 276 | 1.18 | region, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_particle_show(uint64_t ctx, uint64_t world, const uint8_t* particle_ptr, size_t particle_len, const uint8_t* at_ptr, size_t at_len, const uint8_t* spread_ptr, size_t spread_len, int32_t count, float speed, uint32_t flags, uint64_t player);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `particle` | `bytes` | 一个无名的二进制 NBT compound：`type` 以及该类型的选项，写法与 `/particle` 相同。 |
+| `at` | [`layout:Vec3`](types.md#vec3) | 中心位置。 |
+| `spread` | [`layout:Vec3`](types.md#vec3) | 在各坐标轴上的散布范围。 |
+| `count` | `i32` | 粒子数量。为 0 时显示一个粒子，它以 `speed` 的速度沿 `spread` 方向移动。 |
+| `speed` | `f32` | 粒子速度。 |
+| `flags` | [`enum:ParticleFlag`](types.md#particleflag) | `ParticleFlag` 的位，或 0。其他位返回 `bad_argument`。 |
+| `player` | [`handle:player`](README.md#handles) | 唯一接收粒子的玩家，必须在本区域和 `world` 中。为空时发送给 32 格内的所有玩家，使用 `force` 时为 512 格内。 可以是空句柄。 |
+
+成功时返回 0。
+
+## chunk_loaded
+
+某个已加载世界中的区块是否已加载，即能否读取其中的方块。它不会加载任何区块：请用 `terrain_request` 请求区块。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 279 | 1.20 | region, global, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_chunk_loaded(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t chunk_z);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `chunk_x` | `i32` | 区块的 X。 |
+| `chunk_z` | `i32` | 区块的 Z。 |
+
+是则返回 1，否则返回 0。
+
+## chunk_load
+
+在返回之前加载一个区块，没有就生成，以便读取其中的方块。服务器会等待它，与 Paper 一样，这段时间不计入插件的预算。服务器无法等待时返回 0，例如实体刻进行到一半时或区块加载、卸载期间的事件，或某一刻已为插件的文件和区块等待了 15 秒（`crash-hang-seconds` 或 `max-tick-time` 低于 25 秒时更短）；该区块可能在之后的刻中加载好。区块不会被保留，几刻之后可能再次卸载。只有 WebAssembly 插件能够等待：原生插件请求未加载的区块时会得到 `unsupported`，应改用 `terrain_request` 请求。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 291 | 1.20 | server | `world_write` | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_chunk_load(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t chunk_z);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+| `chunk_x` | `i32` | 区块的 X。 |
+| `chunk_z` | `i32` | 区块的 Z。 |
+
+是则返回 1，否则返回 0。
+
+## world_uuid
+
+世界自己的 UUID，重启后不变：Bukkit 在世界文件夹的 `uid.dat` 中留下的那个，或由世界种子和维度生成的一个。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 295 | 1.20 | region, global, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_uuid(uint64_t ctx, uint64_t world, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界。 |
+
+结果： [`layout:Uuid`](types.md#uuid). UUID。
+
+## world_sound
+
+向所有近到能听见的玩家播放声音，名称写法与 `player_sound` 相同。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 298 | 1.20 | region, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_sound(uint64_t ctx, uint64_t world, const uint8_t* sound_ptr, size_t sound_len, uint32_t category, const uint8_t* at_ptr, size_t at_len, float volume, float pitch);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 世界，即此区域所在的世界。 |
+| `sound` | `str` | 声音的 ID。 |
+| `category` | [`enum:SoundCategory`](types.md#soundcategory) | 播放时使用的滑块。 |
+| `at` | [`layout:Vec3`](types.md#vec3) | 位置。 |
+| `volume` | `f32` | 音量，1 为正常。大于 1 时传得更远。 |
+| `pitch` | `f32` | 音高，1 为正常。 |
+
+成功时返回 0。
+
+## world_state
+
+读取已加载世界的时间、天气、难度和设置，并计入本次调用通过 `world_set_*` 设置的内容。月相在本次调用设置的时间应用之后才会随之变化。所有世界共用的游戏时间由 `server_tick` 给出。世界未加载时返回 `stale_handle`，世界仍在打开时返回 `pending`，世界未能打开时返回 `io_error`，句柄不是世界的句柄时返回 `bad_handle`，插件加载期间返回 `wrong_phase`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 422 | 1.23 | region, global, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_state(uint64_t ctx, uint64_t world, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 已加载的世界。 |
+
+结果： [`layout:WorldState`](types.md#worldstate). 世界的状态。
+
+## world_game_rule
+
+读取已加载世界中的一条游戏规则。各世界共用规则，但 `pvp` 和 `spawn_mobs` 返回 `world_set_pvp` 和 `world_set_spawning` 为该世界设置的值。服务器没有该规则，或其实验性内容未启用时，返回 `not_found`；世界未加载时返回 `stale_handle`，世界仍在打开时返回 `pending`，世界未能打开时返回 `io_error`，句柄不是世界的句柄时返回 `bad_handle`，插件加载期间返回 `wrong_phase`。
+
+| ID | 引入版本 | 作用域 | 能力 | 特性 | API |
+| --- | --- | --- | --- | --- | --- |
+| 423 | 1.23 | region, global, server, live | 无 | `core` | 不绑定协议版本 |
+
+```c
+int32_t calcite_v1_world_game_rule(uint64_t ctx, uint64_t world, const uint8_t* rule_ptr, size_t rule_len, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 已加载的世界。 |
+| `rule` | `str` | 规则的 ID，例如 `minecraft:keep_inventory`。可以省略 `minecraft:`。 |
+
+结果： `str`. `true`、`false` 或整数，与 `/gamerule` 显示的一致。

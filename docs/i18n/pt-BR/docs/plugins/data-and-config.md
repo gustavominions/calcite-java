@@ -5,7 +5,7 @@ description: Como guardar registros por jogador, entidade, chunk, mundo ou para 
 
 # Dados e configuração
 
-O host guarda os dados de um plugin para ele: registros NBT que pertencem a um jogador, uma entidade, um chunk, um mundo ou à instância global do plugin. Um registro acompanha seu dono de região em região, e os registros salvos são gravados ao lado do mundo junto com os salvamentos dele. Um plugin nativo não guarda estado próprio entre chamadas, então tudo de que ele precisa se lembrar fica aqui. As configurações dele ficam em `plugins/<id>/config.toml`, que o host lê e o plugin preenche com seus valores padrão.
+O host guarda os dados de um plugin para ele: registros NBT que pertencem a um jogador, uma entidade, um chunk, um mundo ou à instância global do plugin. Um registro acompanha seu dono de região em região, e os registros salvos são gravados ao lado do mundo junto com os salvamentos dele. Um plugin nativo não guarda estado próprio entre chamadas, exceto em uma [instância live](live-instance.md), então tudo de que ele precisa se lembrar fica aqui. As configurações dele ficam em `plugins/<id>/config.toml`, que o host lê e o plugin preenche com seus valores padrão.
 
 ## Exemplo {#example}
 
@@ -64,14 +64,14 @@ Um registro é encontrado pelo seu dono, seu tempo de vida e seu nome. O dono é
 | `chunk` | Um handle de chunk | O mundo e a posição do chunk. Ele acompanha o chunk quando as regiões se dividem e se juntam. |
 | `world` | Um handle de mundo | O nome do mundo. |
 
-Entidades e chunks ainda não são nomeados para as chamadas de dados, então uma chave `entity` ou `chunk` falha com `stale_handle`. Hoje só os registros `global`, `player` e `world` funcionam. A tabela diz como os registros de entidade e de chunk serão guardados.
+Uma chave `entity` é o handle de uma entidade de qualquer mundo, ou de uma que a mesma chamada acabou de gerar. A entidade de um jogador conta como o jogador, e uma parte de um dragão do End como o dragão. Os registros salvos de uma entidade são removidos quando ela deixa de existir de vez: morta, sumida por despawn ou descartada, esteja o plugin carregado nesse momento ou não. Se o mundo recusar uma entidade gerada por uma chamada, os registros salvos dela são removidos depois de 30 segundos. Eles ficam quando ela é descarregada com o chunk ou muda de dimensão. Um papagaio que pousa no ombro de um jogador é descartado, então os registros dele são removidos. Uma chave de chunk é um handle de [`chunk_at`](worlds-and-blocks.md#chunks) ou de um evento de chunk.
 
 O tempo de vida é um `Lifetime`:
 
 | Tempo de vida | Dura |
 | --- | --- |
 | `saved` | Até ser removido. Gravado ao lado do mundo a cada salvamento automático e no desligamento, e pelo diário de recuperação, então uma falha nunca o deixa fora de sincronia com o mundo. |
-| `session` | Na memória até seu dono deixar de existir (um jogador sai, uma entidade é removida, um chunk é descarregado) ou o servidor parar. Um reinício a quente o mantém. |
+| `session` | Na memória até seu dono deixar de existir (um jogador sai, uma entidade some ou é descarregada, ou um chunk ou mundo é descarregado) ou o servidor parar. Um reinício a quente o mantém. O de uma entidade ou de um chunk que não está carregado nesse momento some depois de 30 segundos se ainda não estiver. |
 
 Os registros salvos ficam em `plugins-data/<id>/` ao lado da pasta do mundo, nunca dentro dela, para que os arquivos do próprio mundo fiquem como o vanilla os grava.
 
@@ -81,7 +81,7 @@ As leituras de uma chamada veem as gravações dela na hora. Em uma região, as 
 
 ## Registros com @save e @session {#records-with-save-and-session}
 
-`@save(per: Owner.Player)` vai em uma struct e a torna um registro salvo, um por dono. `@session` cria um registro de sessão. `per` é `Owner.Global`, `Owner.Player`, `Owner.Entity`, `Owner.Chunk` ou `Owner.World`, embora os registros de entidade e de chunk ainda não funcionem. Todo campo precisa de um valor padrão, já que um registro que ainda não existe é lido como um registro em branco.
+`@save(per: Owner.Player)` vai em uma struct e a torna um registro salvo, um por dono. `@session` cria um registro de sessão. `per` é `Owner.Global`, `Owner.Player`, `Owner.Entity`, `Owner.Chunk` ou `Owner.World`. Todo campo precisa de um valor padrão, já que um registro que ainda não existe é lido como um registro em branco.
 
 A struct ganha três métodos. O parâmetro do dono é omitido para `Owner.Global`:
 
@@ -101,11 +101,11 @@ Estas funcionam em uma região e na instância global, e exigem `persistence`.
 
 | Chamada | Faz | Falha com |
 | --- | --- | --- |
-| `data_read(owner, key, lifetime, name)` | O registro como um compound NBT, ou bytes vazios se não houver nenhum. | `bad_argument` para um dono desconhecido, ou uma chave `global` diferente de 0. `bad_handle` para uma chave que não é o tipo de handle do dono. `stale_handle` para um jogador ou mundo que o servidor não conhece, e para toda entidade e todo chunk. |
+| `data_read(owner, key, lifetime, name)` | O registro como um compound NBT, ou bytes vazios se não houver nenhum. | `bad_argument` para um dono desconhecido, ou uma chave `global` diferente de 0. `bad_handle` para uma chave que não é o tipo de handle do dono. `stale_handle` para um jogador, uma entidade, um chunk ou um mundo que o servidor não conhece. |
 | `data_write(owner, key, lifetime, name, nbt)` | Guarda o registro. | Como `data_read`, e `bad_argument` para um nome vazio ou com mais de 256 bytes, um registro com mais de 1 MiB ou um tempo de vida desconhecido. `bad_layout` se `nbt` não for um único compound NBT, se ao ser escrito de novo uma chave ou string passar de 65535 bytes ou o registro de 1 MiB, ou se um registro salvo tiver aninhamento profundo demais para ser salvo. `io_error` se o arquivo salvo do dono existir mas não puder ser lido. |
 | `data_remove(owner, key, lifetime, name)` | Remove o registro. | Como `data_read`, e `bad_argument` para um tempo de vida desconhecido. `io_error` como em `data_write`. Na instância global, `not_found` se não houver registro. Em uma região, remover um registro inexistente dá certo. |
 
-Em um contexto global com `persistence`, `player_data_read(uuid, name)` e `player_data_write(uuid, name, nbt)` acessam os registros salvos do seu plugin pelo UUID, mesmo quando o jogador está offline. A leitura de um registro inexistente retorna bytes vazios. Gravar para um jogador que nunca entrou não cria um perfil nem uma sessão.
+`player_data_read(uuid, name)` e `player_data_write(uuid, name, nbt)` acessam os registros salvos de um jogador pelo UUID, mesmo quando ele está offline, só na instância global. São os mesmos registros que `Owner.Player` com `saved` dá, e falham como `data_read` e `data_write`. A leitura de um registro inexistente retorna bytes vazios. Gravar para um jogador que nunca entrou não cria um perfil nem uma sessão. Os registros de sessão exigem o jogador online.
 
 ## Configuração {#config}
 
@@ -120,6 +120,48 @@ O host lê o arquivo quando o plugin carrega, e de novo quando um [recarregament
 | `config_read()` | O texto de `config.toml` como está neste tick. Região ou instância global. | |
 | `config_write_default(toml)` | Grava `toml` como a configuração se ainda não houver arquivo, ou acrescenta as chaves dele que faltam no arquivo. O arquivo é gravado quando o carregamento dá certo. `@config` a chama. Instância global, só na fase de carregamento. | `bad_argument` se `toml` não for TOML. `io_error` se o arquivo existente não puder ser lido. Um arquivo que não pode ser gravado é registrado no log. `wrong_phase` depois do carregamento. |
 
-Os dados de plugin ficam separados de onde os chunks do mundo são guardados. Um plugin que quisesse guardar os chunks por conta própria seria um provedor de armazenamento de chunks, que está projetado no [contrato do provedor de armazenamento de mundos](../../../../../docs/plugins/STORAGE.md), mas não construído.
+## A pasta de dados {#the-data-folder}
 
-Referência (em inglês): [data](../../../../../docs/plugins/api/data.md), [config](../../../../../docs/plugins/api/config.md).
+Um plugin que era um plugin Java tem seus arquivos em `plugins/<Name>/`, e os lê e grava no meio do código. Ele pode continuar fazendo as duas coisas. `data_folder`, em `plugin.toml`, indica uma pasta em `plugins/`, e as chamadas abaixo trabalham nela e respondem na hora, inclusive em `on_load`:
+
+```toml
+id = "sethome"
+version = "1.0.0"
+api_version = "1.0"
+capabilities = ["data_folder"]
+data_folder = "SetHome"
+```
+
+Um plugin escrito para o Calcite fica melhor com os registros e a configuração acima, ou com [`async_file`](async-io.md), que não segura o tick.
+
+O nome tem de 1 a 64 letras, dígitos, `_`, `-` e `.`, escrito como a pasta. Um plugin não é carregado se a pasta dele for a de outro plugin ou a do código-fonte de algum plugin, sem diferenciar maiúsculas de minúsculas. Se dois plugins indicarem a mesma pasta, nenhum é carregado: remova um deles ou coloque `data_folder` em `deny` para um deles em `plugins/capabilities.toml`. Com `require-trusted-plugins=true`, o operador precisa conceder a capacidade ou confiar no plugin.
+
+| Chamada | O que faz |
+| --- | --- |
+| `data_folder_read(path)` | Lê um arquivo inteiro, de até 16 MiB. |
+| `data_folder_write(path, data)` | Substitui ou cria um arquivo, de até 16 MiB. O conteúdo é gravado ao lado do arquivo e renomeado sobre ele, então uma falha do servidor deixa o arquivo antigo ou o novo. |
+| `data_folder_append(path, data)` | Acrescenta dados ao fim de um arquivo, ou o cria. |
+| `data_folder_stat(path)` | Um `DataFolderStat`: arquivo ou pasta, tamanho e quando foi alterado pela última vez. |
+| `data_folder_list(path)` | Os nomes em uma pasta, ordenados e separados por um byte zero. |
+| `data_folder_make(path)` | Cria uma pasta e as que faltam no caminho. 1 se criou, 0 se já existia. |
+| `data_folder_remove(path)` | Remove um arquivo ou uma pasta vazia. |
+| `data_folder_rename(from, to)` | Move um arquivo ou uma pasta. Um arquivo substitui outro arquivo. |
+
+Elas funcionam em uma região, na instância global e em `NetCtx`. Um caminho é relativo à pasta, tem `/` entre os nomes e no máximo 512 bytes. Um caminho vazio é a própria pasta, para `stat`, `list` e `make`. `write`, `append` e `rename` não criam a pasta onde o arquivo vai ficar. Quando uma chamada falha, `last_error` diz o motivo, por exemplo `plugins/SetHome/homes.yml: not found`:
+
+| Status | Quando |
+| --- | --- |
+| `not_found` | O arquivo, ou uma pasta no caminho até ele, não existe. |
+| `denied` | O caminho sai da pasta ou passa por um link, o sistema recusa, o arquivo é somente leitura ou é `plugin.toml` diretamente na pasta. |
+| `io_error` | Qualquer outra coisa: disco cheio, uma pasta onde se espera um arquivo, uma pasta que não está vazia ou um arquivo com mais de 16 MiB. |
+| `budget_exceeded` | O plugin fez 4.096 chamadas ou moveu 64 MiB neste tick, ou este tick esperou 15 segundos pelos arquivos e [chunks](calling-the-host.md) dos plugins, todos juntos. É menos quando `crash-hang-seconds` ou `max-tick-time` equivale a menos de 25 segundos. Em `on_load` e `on_unload`, são 65.536 chamadas e 1 GiB, sem limite de tempo enquanto o servidor inicia e para. |
+
+O servidor espera pelo disco, como o Paper, então um disco lento deixa o tick lento. Esse tempo não é cobrado do plugin: não conta para os [orçamentos](capabilities-and-budgets.md#what-a-budget-measures) dele e não faz uma chamada falhar.
+
+O que uma chamada grava permanece mesmo que ela falhe depois. Enquanto uma [recarga](reloading.md) carrega uma nova versão, ou o novo processo de uma reinicialização a quente está em teste, as mudanças ficam na memória, onde as chamadas do próprio plugin as veem, e são gravadas quando ele assume. Uma gravação de entradas guarda o resultado de cada chamada, inclusive o conteúdo dos arquivos, e uma reprodução não lê nem grava nada.
+
+Se a pasta tiver o mesmo nome que o ID do plugin, sem diferenciar maiúsculas, nenhum pacote de dados é lido de `plugins/<id>/data/`.
+
+Os dados de plugin ficam separados de onde os chunks do mundo são guardados. Um plugin também pode guardar os chunks de mundos criados com `world_create`: veja [criar mundos](worlds-and-blocks.md#storage) e o [contrato do provedor de armazenamento de mundos](../../../../../docs/plugins/STORAGE.md).
+
+Referência (em inglês): [data](../../../../../docs/plugins/api/data.md), [config](../../../../../docs/plugins/api/config.md), [pasta de dados](../../../../../docs/plugins/api/data_folder.md).

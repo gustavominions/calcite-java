@@ -1,0 +1,563 @@
+---
+title: Händelser
+description: Hantera serverns händelser med @on, ändra och avbryta dem, och definiera en plugins egna händelser.
+---
+
+# Händelser
+
+En hanterare är en funktion med `@on` och händelsens namn. Den körs i händelsens omfång, i regionen där händelsen inträffade, i den globala instansen eller, för en anslutnings händelser, på nätverkstråden, och får händelsen som en `Event`: `e.get` och `e.player` läser dess fält, `ctx.event_set_field` ändrar ett föränderligt fält, och `Event.cancel` avbryter en händelse som går att avbryta. Värden skickar bara ut händelser som en aktiverad plugin hanterar: en oanvänd händelse kostar ett bittest.
+
+Den första parametern är kontexten för omfånget händelsen körs i, `RegionCtx`, `GlobalCtx` eller `NetCtx`, eller `u64`, den råa kontexttoken. Med kontexten för ett omfång som händelsen inte körs i byggs inte pluginen. Tre händelser körs i två omfång. En hanterare för `"tick_end"` eller `"resource_pack_status"` med en kontext får bara anropen i sitt eget omfång, och en med `u64` får alla. En hanterare för `"command_preprocess"` måste ta `u64`, så att en plugin som blockerar kommandon inte missar några. SDK:n tillämpar de här reglerna när pluginen byggs. I en plugin som byggts med en äldre SDK får en hanterare alla anrop oavsett kontext, så en hanterare för `"tick_end"` med `GlobalCtx` körs också en gång per aktiv region. När pluginen har byggts om körs den en gång per tick.
+
+## Exempel {#example}
+
+Spelare vars namn börjar med `A` ansluter och lämnar utan meddelande. Alla andra får pluginens eget.
+
+```calx
+import calcite.{AbiError, RegionCtx}
+import calcite.attrs.{on, plugin}
+import calcite.kit.{Event, Text}
+
+@plugin(id: "greeter", name: "Greeter", version: "0.1.0")
+pub struct Greeter {
+    join: Join
+    quit: Quit
+}
+
+@on("player_join")
+pub fn join(ctx: RegionCtx, e: Event) ! AbiError {
+    try announce(ctx, e, "arrived")
+}
+
+@on("player_quit")
+pub fn quit(ctx: RegionCtx, e: Event) ! AbiError {
+    try announce(ctx, e, "left")
+}
+
+fn announce(ctx: RegionCtx, e: Event, what: str) ! AbiError {
+    let player = e.player("player") else return
+    let name = try ctx.player_name(player)
+    if name.starts_with("A") {
+        try ctx.event_set_field(String("message"), [])
+    } else {
+        let message = try Text.plain("{name} {what}").component(ctx)
+        try ctx.event_set_field(String("message"), message)
+    }
+}
+```
+
+Pluginen begär behörigheten `events` i `plugin.toml`, som beviljas på begäran.
+
+## Ordning och avbrott {#order-and-cancelling}
+
+`@on` tar en prioritet: `Priority.Early`, `Priority.Normal` (standard), `Priority.Late` eller `Priority.Observe`. Hanterare körs i den ordningen; inom en prioritet körs pluginer i beroendeordning, sedan efter id. En avbruten händelse går vidare till de senare hanterarna, som kan häva avbrottet. `Observe`-hanterare ser utfallet och kan inte ändra det. Ett veto i `player_break_check` eller `block_break_check` kan inte återkallas.
+
+Det som en hanterare gör, som en teleport eller en ändring av inventariet, bekräftas när den returnerar, även om en senare hanterare avbryter händelsen. En plugin som bara får agera på det som verkligen hände gör det i en `Observe`-hanterare, som ser utfallet.
+
+`ctx.event_flags()` talar om för en hanterare vad den kan göra innan den gör något: `EVENT_FLAG_CANCELLABLE` om den kan avbryta händelsen, `EVENT_FLAG_WRITABLE` om den kan ändra ett fält och `EVENT_FLAG_CANCELLED` om händelsen hittills är avbruten. Läs det före en åtgärd som kräver att händelsen avbryts, eftersom vissa händelser inte alltid kan avbrytas, som en `"block_break"`.
+
+```calx
+import calcite.{AbiError, BlockPos, RegionCtx}
+import calcite.attrs.{Priority, on, plugin}
+import calcite.kit.{Event}
+
+@plugin(id: "floor", name: "Floor", version: "0.1.0")
+pub struct Floor {
+    guard: Guard
+}
+
+// Nobody walks down below y 0.
+@on("player_move_block", priority: Priority.Early)
+pub fn guard(ctx: RegionCtx, e: Event) ! AbiError {
+    let to = e.get<BlockPos>("to") else return
+    if to.y < 0 {
+        try Event.cancel(ctx, true)
+    }
+}
+```
+
+Att avbryta `"player_move"` eller `"player_move_block"` avvisar förflyttningen på samma sätt som servern själv avvisar en: spelaren sätts tillbaka där hen var och hastigheten nollställs. En avbruten `"player_move"` vänder också tillbaka hen åt det håll hen var vänd. Båda utlöses bara för en spelares egen förflyttning, så `cause` i `"player_move_block"` är alltid `MOVE_CAUSE_WALK` i dag. Det som förflyttningen orsakade före det, som stegljud eller en nollställning av fallet, finns kvar.
+
+## Flöden {#floods}
+
+En klient kan utlösa vissa händelser så ofta den vill: `"status_ping"`, `"pre_auth"`, `"player_login"` och `"configuration_start"` genom att ansluta, och `"player_move"`, `"player_move_block"`, `"tab_complete"` och `"block_break"` i spelet. Deras hanterare, en spelares pluginkommandon och deras förslag, och de råa nätverkskrokarna som en klients paket når körs på pluginens budget för klienter, skild från dess tickbudget, så en klient som skickar så fort den kan inaktiverar aldrig en plugin vars hanterare är snabba.
+
+- Varje anrop får hela tickbudgeten för sig självt, och är en krasch bara om det ensamt överskrider den. En hanterare som är långsam vid varje anrop inaktiveras ändå efter `plugin-fault-limit` krascher.
+- I en tick delar anropen utom de råa nätverkskrokarnas ytterligare en tickbudget, och en klients anrop tar högst en fjärdedel av den. En klient är en spelare när hens anslutning konfigureras, och före det adressen som dess anslutningar kommer från, som för inloggningar som väntar.
+- En händelsehanterares anrop som skulle starta efter dess klients fjärdedel, eller efter den delade budgeten, körs inte och är ingen krasch. En ping får serverns egen status, en inloggning väntar på en senare tick, förslag förblir som de var och ett kommando misslyckas. En förflyttning eller ett brytande avvisas, som om det avbrutits, där en hanterare som kunde avbryta det inte kördes, så ett flöde kan inte ta sig förbi en kontroll: en avvisad förflyttning skickar tillbaka spelaren.
+- Det som en klients anrop överskrider sin fjärdedel med dras från dess fjärdedelar i tickarna efteråt, så en klient vars enda anrop tar större delen av budgeten väntar flera tickar före sitt nästa. En spelares första anrop i en tick körs även när den delade budgeten är förbrukad, om hen inte fortfarande är skyldig tid på det sättet, så andras flöden kan inte hindra att en spelares första händelse i en tick blir hörd. En adress får inget sådant anrop.
+- En rå nätverkskroks anrop, för ett paket som en klient skickar, en konfigurationsuppgift, en egen payload eller ett inloggningssvar, körs alltid, eftersom att hoppa över det skulle neka klienten, få den att fastna eller släppa det den skickade förbi kroken okontrollerat. Dess tid räknas mot dess klients fjärdedel, så en klient som översvämmar en krok får sina egna händelsehanterares anrop överhoppade, men inte mot den delade budgeten, så den får ingen annan klients anrop överhoppade. När en kroks anrop tar en klient förbi dess fjärdedel hanterar servern inga av den klientens andra paket förrän nästa tick, och fortsätter sedan där den stannade: varje paket når fortfarande krokarna, i ordning, några tickar senare vid ett flöde, och ticken förblir begränsad. Det som klienten skickar under tiden väntar i serverns minne, så där obetrodda klienter kan nå en plugins kanal, sätt också `rate-limit` i `server.properties`.
+
+En hanterare som måste se varje händelse från en klient, som en anti-fusk-kontroll av förflyttningar, måste ta långt under en fjärdedel av tickbudgeten för alla den klientens händelser i en tick: efter det avvisas klientens förflyttningar till en senare tick. Servern besvarar en begäran om förslag per spelare och tick, som vanilla gör.
+
+## En plugins egna händelser {#a-plugins-own-events}
+
+En struct med `@event` och ett namn är en händelse som pluginen definierar när den laddas. Varje fält skickas till prenumeranter; ett med `@mutable` kan ändras av dem, och resten är skrivskyddade. Ett fält kan inte vara valfritt. `fire` kör prenumeranterna innan den returnerar, i ordningen och med avbrotten ovan, och ger tillbaka om händelsen slutade avbruten och dess fält som de lämnade dem.
+
+```calx
+import calcite.{AbiError, GlobalCtx}
+import calcite.attrs.{event, plugin}
+
+@plugin(id: "homes", name: "Homes", version: "1.0.0")
+pub struct Homes {
+    teleport: Teleport
+}
+
+@event("teleport")
+pub struct Teleport {
+    pub player: u64 = 0
+    pub home: String = ""
+    @mutable
+    pub delay: i32 = 0
+}
+
+// The ticks to wait before the teleport, or none where a subscriber cancelled it.
+pub fn delay(ctx: GlobalCtx, player: u64, home: own String) -> i32? ! AbiError {
+    let sent = Teleport { player: player, home: home, delay: 60 }
+    let fired = try sent.fire(ctx)
+    if fired.cancelled {
+        return none
+    }
+    return some(fired.event.delay)
+}
+```
+
+En annan plugin prenumererar med `@on` och händelsens plugin och namn, och beror på den pluginen så att den laddas först. Laddningen misslyckas om händelsen inte finns; med `optional: true` utelämnas hanteraren i stället.
+
+```calx
+import calcite.{AbiError, GlobalCtx}
+import calcite.attrs.{Priority, on, plugin}
+import calcite.kit.{Event, to_bytes}
+import std.nbt.{Tag}
+
+@plugin(id: "quick", name: "Quick", version: "1.0.0")
+pub struct Quick {
+    faster: Faster
+}
+
+// Nobody waits more than a second.
+@on("homes:teleport", priority: Priority.Early, optional: true)
+pub fn faster(ctx: GlobalCtx, e: Event) ! AbiError {
+    let delay: i32? = e.get("delay")
+    if (delay ?? 0) > 20 {
+        try ctx.event_set_field(String("delay"), to_bytes(Tag.Int(20)))
+    }
+}
+```
+
+Hanterare körs i utlösarens omfång, och bara de vars kontext passar det: `RegionCtx` i en region, `GlobalCtx` i den globala fasen och `u64` i båda. Var och en körs som ett tjänsteanrop gör, på det som utlösarens anrop har kvar, och tillsammans med tjänsterna som de anropar är de högst 4 anrop djupa. En hanterare som misslyckas ändrar ingenting, och nästa körs. En som stoppas för tid ändrar inte heller något, och som när ett tjänsteanrop förbrukar den dirigerade budgeten körs ingen senare hanterare i den utlösningen; dess nästa anrop körs som förut. En plugin hör inte sina egna händelser. Värden kontrollerar fältnamn och kända NBT-typer vid utlösning, även utan prenumeranter, och kontrollerar kända typer vid fältändringar. Typfel, även i listelement, returnerar `bad_argument`. Egna typnamn beskriver inte sin NBT-layout. Där ingen hanterare sätter ett fält får utlösaren tillbaka bytena den skickade.
+
+En live-omladdning behåller en händelses id och prenumeranter. Den nya versionen kan lägga till fält, men en som tar bort ett fält eller ändrar dess typ eller om det är föränderligt laddas inte om.
+
+## Anrop {#calls}
+
+Attributen gör de här anropen; en plugin utan SDK:n gör dem själv.
+
+| Anrop | Returnerar | Misslyckas med |
+| --- | --- | --- |
+| `event_subscribe` | Prenumererar på en händelse med en prioritet, vid laddningen. `@on` anropar det. | `missing_capability` för en händelse som [kräver en behörighet](#events-that-need-another-capability) som pluginen inte har, `conflict` för en andra prenumeration med samma prioritet, `denied` för pluginens egen händelse, `not_found` för en pluginhändelse som ingen har definierat, `unsupported` för en inbyggd händelse som den här servern inte har, `bad_argument` för en prioritet bortom `Observe`, `wrong_phase` efter laddningen. |
+| `event_cancel` | Avbryter eller häver avbrottet av den aktuella händelsen. | `denied` i en `Observe`-hanterare, för en händelse som inte kan avbrytas, eller för att ta tillbaka ett veto mot en `"player_break_check"` eller `"block_break_check"`, `wrong_phase` utanför en händelsehanterare. |
+| `event_cancelled` | Om den aktuella händelsen hittills är avbruten. | `wrong_phase` utanför en händelsehanterare. |
+| `event_flags` | Vad hanteraren kan göra med den aktuella händelsen, som `EVENT_FLAG_`-bitar: om den kan avbryta den eller ändra ett fält, och om den hittills är avbruten. | `wrong_phase` utanför en händelsehanterare. |
+| `event_set_field` | Ändrar ett av den aktuella händelsens föränderliga fält, som NBT. Tomma bytes utelämnar ett valfritt fält. | `not_found` för ett fält som händelsen inte har, `denied` för ett som inte är föränderligt eller inte längre kan ändras, eller i en `Observe`-hanterare, `bad_argument` för ett värde av fel typ eller utanför gränserna, eller för ett föremål som är ogiltigt eller inte kan sparas, till exempel ett okänt, `missing_capability` för kommandot i en `"command_preprocess"` från konsolen utan `console`. |
+| `event_define` | Definierar en händelse som pluginen själv har, vid laddningen, från en `@event`-struct, och ger dess id. | `bad_argument` för ett felaktigt namn eller schema, `conflict` för ett namn som definierats två gånger i en laddning, `budget_exceeded` efter 256 händelser. |
+| `event_lookup` | Hittar en annan plugins händelse via pluginens id och händelsens namn, vid laddningen. `@on` anropar det. | `not_found` där pluginen inte är laddad eller inte har någon sådan händelse. |
+| `event_fire` | Utlöser en av pluginens händelser, kör dess prenumeranter i det här omfånget, och ger tillbaka om den slutade avbruten och dess fält. | `denied` för en annan plugins händelse och i `on_unload`, en behörighetsleverantörs anrop eller ett `mob_ai`-anrop, `not_found` för en okänd, `bad_argument` för en payload utan exakt händelsens fält, med ett värde av fel typ, med ett fälts namn två gånger eller i en längre form än nödvändigt eller med en rå nollbyte i en sträng, eller för en över 1 MiB, oavsett om någon prenumererar, `wrong_phase` vid laddningen. |
+
+## Händelser som kräver en behörighet till {#events-that-need-another-capability}
+
+Varje hanterare kräver `events`. De här kräver en till, och att prenumerera utan den returnerar `missing_capability`:
+
+| Händelse | Kräver också |
+| --- | --- |
+| `"block_break_check"`, `"block_break_committed"`, `"item_pickup_committed"`, `"world_restore_result"` | `action_audit`, även för att observera |
+| `"player_break_check"`, utom med `Observe` | `protect_mining` |
+| `"player_mined"`, `"player_break_result"` | `mine_as_player` |
+| `"virtual_menu"` | `virtual` |
+
+Som standard beviljar servern det som manifestet ber om, såvida inte operatören nekar det. Med `require-trusted-plugins=true` behöver `action_audit`, `protect_mining`, `mining_observer`, `visibility_control`, `mine_as_player` och `mine_from_origin` var sin `grant` i `plugins/capabilities.toml`, även för en plugin i `trusted-plugins`. Se [behörigheter](capabilities-and-budgets.md#capabilities).
+
+## Händelser {#events}
+
+Varje fält är en NBT-tagg: ett handtag som `player` är en long, en position en int-array med 3. Ett fält markerat med `*` kan ändras. Ett markerat med `?` kan saknas, så läs det med ett reservvärde. Varje fält finns i [händelsereferensen](api/events.md).
+
+### Anslutningar {#connections}
+
+Dessa körs i nätomfånget, med en `NetCtx`, utom `"resource_pack_status"` i spelet.
+
+| Händelse | Kan avbrytas | Fält |
+| --- | --- | --- |
+| `"status_ping"` | nej | `connection`, `protocol`*, `motd`*, `online`*, `max_players`*, `version_name`* |
+| `"pre_auth"` | ja | `connection`, `name`, `address`, `reason`* |
+| `"configuration_start"` | nej | `connection`, `player` |
+| `"player_login"` | ja | `connection`, `player`, `address`, `transferred`, `reason`* |
+| `"resource_pack_status"` | nej | `connection`?, `player`?, `pack`, `action` |
+
+I `"status_ping"` börjar `protocol` som versionen som klienten sade att den talar. Att ändra det ändrar numret i svaret, som avgör om klienten visar servern som kompatibel.
+
+`"resource_pack_status"` rapporterar vad en klient säger att den gjorde med ett resurspaket: `pack` är paketets UUID och `action` statusen. Medan spelaren konfigureras har den `connection` och körs i nätomfånget. I spelet har den `player` och körs i spelarens region. En hanterare med `NetCtx` får bara det första fallet, och en med `RegionCtx` bara det andra. En med `u64` får båda och tittar på vilket fält som finns. Händelsen ändrar inte vad servern gör med ett obligatoriskt paket.
+
+`"player_login"` utlöses när servern har kontrollerat spelarens bannlysning, vitlistan och om det finns plats. Där servern nekar inloggningen startar händelsen avbruten med serverns orsak, och att häva avbrottet släpper spelaren förbi kontrollen som nekade hen, fast serverns andra kontroller fortfarande gäller. Att avbryta en inloggning som servern släppte in nekar den med `reason`.
+
+En tick utlöser högst 16 `"player_login"`-händelser, och en inloggning utöver det, eller en vars hanterare inte kördes, väntar på en senare tick som vid `"pre_auth"` nedan, en inloggning från en adress i taget.
+
+En tick utlöser högst 16 `"status_ping"`- och 16 `"pre_auth"`-händelser, så en motpart som öppnar anslutning efter anslutning kan inte få hanterarna anropade för var och en. Tickar som servern kör tidigt, som när den kommer ikapp, startar en ny räkning först en halv ticks tid eller mer efter att den förra gjorde det, så en ticks tid utlöser högst dubbelt så många. En ping utöver det får serverns egen status, som utan plugin. En inloggning utöver det väntar på en senare tick, i den ordning anslutningarna kom, och tillfrågas då. En inloggning vars hanterare inte kördes, som när pluginens budget för klienter eller dess adress andel av den är förbrukad, väntar också, och varje hanterare tillfrågas igen, så en `"pre_auth"`-hanterare kan se en inloggning mer än en gång. En inloggning från en adress väntar åt gången: en IPv4-adress, eller en IPv6-adress första 48 bitar, och bakom Velocity adressen som proxyn vidarebefordrar. En annan inloggning från den adressen medan en väntar nekas som ett försök för tidigt, utan att hanterarna tillfrågas. En motpart med många adresser kan ändå fördröja inloggningar på det här sättet: var och en väntar en tick för varje 16 före den, och en inloggning får tidsgräns efter 30 sekunder. Ingen inloggning går vidare innan varje aktiverad plugins hanterare har körts. En inaktiverad plugins hanterare körs inte längre, så när krascher inaktiverar en plugin, till exempel en `"status_ping"`-hanterare som överskrider sin budget vid varje anrop, kontrollerar dess `"pre_auth"`-hanterare inte längre inloggningar. Pingar ensamma, hur många som helst, inaktiverar inte en plugin vars hanterare är snabb: se [Flöden](#floods).
+
+### Spelare {#players}
+
+| Händelse | Kan avbrytas | Fält |
+| --- | --- | --- |
+| `"player_join"` | nej | `player`, `message`*? |
+| `"hot_restart_adopt"` | nej | `player`, `how` |
+| `"player_quit"` | nej | `player`, `message`*? |
+| `"player_kick"` | ja | `player`, `reason`* |
+| `"player_transfer"` | ja | `player`, `host`*, `port`* |
+| `"player_move"` | ja | `player`, `from`, `to`, `from_yaw`, `from_pitch`, `to_yaw`, `to_pitch` |
+| `"player_move_block"` | ja | `player`, `from`, `to`, `cause` |
+| `"tab_complete"` | nej | `player`, `command`, `suggestions`* |
+| `"player_teleport"` | ja | `player`, `from`, `to`*, `to_world`*, `cause` |
+| `"player_change_world"` | nej | `player`, `from`, `to` |
+| `"player_respawn"` | nej | `player`, `world`*, `at`* |
+| `"player_death"` | nej | `player`, `pos`, `drops`*, `xp`*, `source`?, `attacker`?, `direct`?, `killer`?, `weapon`? |
+| `"player_chat"` | ja | `player`, `message`, `filter_mask`*?, `excluded_recipients`*? |
+| `"command_preprocess"` | ja | `player`?, `command`* |
+| `"player_interact_block"` | ja | `player`, `pos`, `face`, `hand`, `item`? |
+| `"player_interact_entity"` | ja | `player`, `entity`, `hand` |
+| `"player_attack_entity"` | ja | `player`, `entity` |
+| `"player_boxes_changed"` | nej | `player`, `world`, `change` |
+| `"player_experience_gain"` | ja | `player`, `amount`*, `reason` |
+| `"player_level_change"` | nej | `player`, `old_level`, `new_level` |
+| `"player_use_item"` | ja | `player`, `hand`, `item`, `sneaking`, `handled`*, `cooldown_ticks`* |
+| `"player_swing"` | nej | `player`, `hand`, `item`?, `sneaking` |
+| `"player_slot_change"` | ja | `player`, `old_slot`, `new_slot` |
+| `"virtual_interact"` | nej | `player`, `object`, `action`, `hand`?, `hit`?, `secondary`? |
+
+En spelare som en hot restart förde vidare får `"hot_restart_adopt"` i stället för `"player_join"`, aldrig båda. `how` anger om hen hölls kvar i spelet, skickades genom konfigurationen igen, eller skickades bort med en överföring och kom tillbaka. Ingen får veta att hen anslöt, så det finns inget meddelande.
+
+Varje hanterare för `"player_join"`, `"player_kick"`, `"player_quit"`, `"player_transfer"` och `"hot_restart_adopt"` får sin egen hela tickbudget. Den debiteras bara den spelaren och hoppas inte över när spelarens andel är förbrukad. En hanterare som överskrider sin egen gräns kan ändå få pluginen att krascha.
+
+`"player_kick"` utlöses en gång per inloggat mål för `/kick` före frånkopplingen. Att avbryta håller den spelaren inloggad och utesluter hen från kommandots resultat. En redigerad `reason` visas både på frånkopplingsskärmen och i kommandots återkoppling. Bannlysningar, protokollfel, frånkopplingar via hantering och förlorade anslutningar utlöser inte den här händelsen.
+
+`"player_quit"` utlöses när en spelare lämnar servern. Ändringar som en hanterare gör på den spelaren, till exempel i inventariet eller hälsan, kanske sparas och kanske inte, så räkna inte med dem. Spara det som måste finnas kvar i pluginens egna data.
+
+`"player_transfer"` utlöses innan `/transfer` eller en plugins `player_transfer`-anrop skickar en spelare till en annan server. Att avbryta den håller kvar spelaren här, och `/transfer` räknar inte hen. En hanterare kan ändra `host` och `port`; en tom värd, eller en port utanför 1 till 65535, behåller den föregående. En hot restarts egna överföringar utlöser den inte.
+
+`"player_move"` utlöses för varje förflyttningspaket som ändrar var spelaren är eller åt vilket håll hen är vänd, när servern har tagit emot förflyttningen, och före `"player_move_block"`, som inte utlöses om den avbryts. `to_yaw` och `to_pitch` är som servern behåller dem, yaw från -180 till 180 och pitch från -90 till 90. Förflyttningar medan spelaren rider eller sover, eller medan servern väntar på svaret på en teleport, utlöser den inte.
+
+`"tab_complete"` utlöses när en spelare ber om ett kommandos förslag. En hanterare kan lägga till, ta bort eller ändra ordning på `suggestions`. Ett förslag som fanns där behåller sitt verktygstips; ett nytt har inget. Servern skickar sedan de första 1000, vart och ett ersätter samma del av kommandot.
+
+`"player_chat"` utlöses innan servern sänder vanlig spelarchatt, efter serverns textfilter, på klientens budget. Att avbryta kastar meddelandet för alla. En pluginmask når varje mottagare utom avsändaren, oavsett deras inställning för textfilter. Vanillas mask behåller sitt vanliga beteende där man väljer att delta om pluginen inte sätter en giltig mask. Den signerade texten ändras aldrig.
+
+Den valfria `filter_mask` är ett compound med en `type` som är `pass_through`, `fully_filtered` eller `partially_filtered`. För en partiell mask är `mask` en long-array vars bitar markerar UTF-16-kodenheter, minst signifikanta biten först. Servern ignorerar en ogiltig mask.
+
+För att dölja ett meddelande för vissa spelare sätter du `excluded_recipients` till en lista med spelarhandtag, till exempel alla som ignorerar avsändaren. Avsändaren kan också stå i den. En hanterare som sätter listan ersätter den föregående, så läs den först och lägg till i den. Handtag som är inaktuella, upprepade eller inte är en spelares gör ingenting.
+
+`"command_preprocess"` körs före en spelares kommando, i hens region. Den körs också i den globala instansen för konsolkommandon, där `player` saknas. Hanteraren tar `u64` och får båda. Skapa kontexten för anropen från den token: `RegionCtx { token: token }` när `player` finns och `GlobalCtx { token: token }` när den saknas. Att avbryta hoppar över kommandot. Att ändra `command` för konsolen kräver behörigheten `console`. Skriv det utan det `/` som en spelare skriver. Ett `command` som ändrats till att börja med `/` körs bara om en plugins kommando har det namnet, till exempel `//set`. Annars hoppas det över.
+
+Block-, föremåls- och entitetsinteraktioner körs på klientens budget. Att avbryta en block- eller entitetsinteraktion hoppar över dess vanliga åtgärd. I en hanterare för `"player_interact_entity"` läser `entity_snapshot` entiteten som spelaren klickade på.
+
+En klient kan skicka `"player_use_item"` för endera handen, även efter att en block- eller entitetsinteraktion passerar. Den garanterar inte att spelaren siktade på luft. Kontrollera `hand`, `item` och `sneaking`. För en egen åtgärd sätter du `handled` till true, vilket behåller stacken. Sätt `cooldown_ticks` (0 till 72000), med eller utan `handled`, för att starta en nedkylning för stackens vanliga grupp. Den startar när användningen startar och ersätter föremålets egen nedkylning. Avbrott har företräde och startar ingen nedkylning. En tom hand, en åskådare eller en stack som redan har nedkylning skickar ingen händelse. SDK:ns [föremålsförmågor](inventories.md#item-abilities) gör de här kontrollerna.
+
+`"player_swing"` ser en klients begäran om svingning innan servern hanterar den. Den rapporterar huvudhanden, dess föremål om ett hålls, och serverns smygtillstånd. Den kan inte avbrytas. `"player_slot_change"` kan avvisa en annan plats i snabbfältet; servern skickar om den gamla platsen och låter en pågående föremålsanvändning fortsätta. Platserna är 0 till 8.
+
+`"virtual_interact"` talar om för pluginen som spawnade en [entitet som bara finns i paket](virtual-objects.md) att en spelare attackerade eller använde den. `object` är det virtuella objektets handtag. `hand`, `hit` (relativt entiteten) och `secondary` (om spelaren smyger) saknas för en attack, och alla tre är vad klienten påstår, så kontrollera allt som spelar roll.
+
+`"player_respawn"` utlöses innan servern skickar återuppståndelsepaketet, även efter End-eftertexterna. En hanterare kan ändra `world` och `at` för den här återuppståndelsen utan att ändra den sparade spawnpunkten. `"player_change_world"` utlöses efter att spelaren gått in i en annan värld, även vid återuppståndelse.
+
+`"player_death"` utlöses när en spelare dör, i regionen där hen dog. `source` är skadetypen. `attacker` är den anslutna spelaren som orsakade den dödliga skadan, och `killer` den som servern tillskriver dödandet, vilket kan vara någon annan: en spelare som knuffas ned i lava har en dödare men ingen anfallare. `weapon` är en ögonblicksbild av dödarens vapen i det ögonblicket. `direct` anger om den som orsakade skadan också utdelade den, så det är false för en pil. Alla fem kan saknas.
+
+Den utlöses efter att föremål med Curse of Vanishing är borta och innan något släpps. `drops` är inventariets och utrustningens stackar som är på väg att falla, i platsordning, och `xp` är erfarenheten som är på väg att släppas; med `keepInventory` påslaget (eller för en åskådare) är `drops` tom och `xp` 0. Att ersätta `drops` ändrar vad som hamnar på marken: en tom lista släpper ingenting, vilket en gravplugin kan använda efter att ha lagrat föremålen. Föremål från separata loot-tabeller finns inte i `drops`. Dödsfallet kan inte avbrytas. Servern kan skicka sitt eget dödsmeddelande före eller efter den här händelsen, så räkna inte med ordningen.
+
+### Block, föremål och inventarier {#blocks-items-and-inventories}
+
+| Händelse | Kan avbrytas | Fält |
+| --- | --- | --- |
+| `"player_break_check"` | ja | `player`, `world`, `pos`, `state`, `op`, `origin`, `secondary`, `input_flags`? |
+| `"block_break"` | ja | `player`, `pos`, `state`, `drops`*, `xp`*, `input_flags`? |
+| `"player_mined"` | nej | `player`, `world`, `pos`, `state`, `op`, `origin`, `secondary`, `xp`, `instant_xp`*, `input_flags`? |
+| `"block_place"` | ja | `player`, `pos`, `state`*, `against` |
+| `"item_drop"` | ja | `player`, `item`* |
+| `"item_pickup"` | ja | `player`, `entity`, `item` |
+| `"block_break_check"` | ja | `player`, `record` |
+| `"block_break_committed"` | nej | `player`, `record` |
+| `"item_pickup_committed"` | nej | `player`, `record` |
+| `"world_restore_result"` | nej | `request`, `world`, `record` |
+| `"item_consumed"` | ja | `player`, `item` |
+| `"inventory_click"` | ja | `player`, `inventory`, `slot`, `button`, `action`, `carried`? |
+| `"virtual_menu"` | nej | `uuid`, `view`, `key`, `phase`, `size`, `player`?, `slot`?, `button`?, `action`?, `carried`?, `inventory`? |
+| `"container_open"` | ja | `player`, `pos`?, `inventory` |
+| `"container_close"` | nej | `player`, `inventory` |
+| `"craft_item"` | ja | `player`, `recipe`, `result`*, `grid`, `width`, `batch`, `action`, `button` |
+| `"player_crafted"` | nej | `player`, `recipe`, `result`, `grid`, `width`, `batch`, `batches`, `action`, `button` |
+| `"player_item_wear"` | nej | `player`, `changes` |
+
+`"player_break_check"`, `"block_break"` och `"player_mined"` innehåller `input_flags` när klienten har rapporterat sin rörelsestyrning. Värdet är det senaste som den rapporterade, läst i den tick då blocket går sönder (inklusive sekundära brytningar): framåt 1, bakåt 2, vänster 4, höger 8, hoppa 16, smyga 32, springa 64. Odefinierade högre bitar nollställs.
+
+`"player_item_wear"` talar om för en plugin vilka av en spelares föremål som förlorade hållbarhet under en tick. Den utlöses på spelarens nästa speltick, efter förtrollningar och reparationer under samma tick, som Mending, och utelämnar en plats utan nettoförlust. `changes` är en lista med ett compound per plats: `slot` (0 till 45 i spelarens egen meny, eller 46 för markören), `item` (stacken före tickens första ändring av den), `max` och `left` (hållbarhet kvar, 0 när föremålet gick sönder). Den här pluginen varnar när ett verktyg nästan är utslitet:
+
+```calx
+import calcite.{AbiError, RegionCtx}
+import calcite.attrs.{on, plugin}
+import calcite.kit.{Event, Text, compound, field, tell}
+import std.nbt.{Tag}
+
+@plugin(id: "lastuses", name: "Last uses", version: "0.1.0")
+pub struct LastUses {
+    warn: Warn
+}
+
+@on("player_item_wear")
+pub fn warn(ctx: RegionCtx, e: Event) ! AbiError {
+    let player = e.player("player") else return
+    let Tag.List(changes) = e.fields.find("changes") else return
+    for change in changes {
+        let ok(row) = compound(change) else continue
+        let ok(left) = field<i32>(row, ["left"]) else continue
+        let uses = left ?? 0
+        if uses > 0 and uses <= 10 {
+            try tell(ctx, player, Text.plain("{uses} uses left"))
+        }
+    }
+}
+```
+
+`"craft_item"` körs efter `"inventory_click"` när en spelare kan ta ett resultat från inventariets rutnät eller ett arbetsbord. En förhandsvisning eller ett klick som inte tar något utlöser ingen händelse. Ett shift-klick eller Ctrl+Q erbjuder varje omgång i ordning. `recipe` håller receptets id. Att redigera `result` ändrar vad spelaren får utan att ändra ingredienserna eller deras rester. Uttryckliga kast går sedan genom `"item_drop"`. Att avbryta en omgång eller ett kast, ersätta menyn eller skriva till spelarens inventarium kastar hela det förberedda klicket. Hanterarens egna skrivningar står kvar. Under ett shift-klick kontrollerar servern om det senast godkända resultatet fortfarande skulle få plats när den visade stacken inte längre får plats. Varje omgång kräver ändå ett eget beslut.
+
+Använd `"player_crafted"` för att räkna lyckade tillverkningar. Den rapporterar varje omgång i ordning efter att hela klicket har bekräftats, inklusive eventuella kontroller av släppta föremål. Om den andra omgången får veto rapporteras ingen av omgångarna. Fälten är skrivskyddade. `batch` börjar på 1 och `batches` är totalen för det här klicket. `result` innehåller ändringar från `"craft_item"` och kommer före kartbehandling och ändringar av släppta föremål. Den garanterar inte att stacken nådde inventariet.
+
+`"item_pickup"` körs när en spelare kan plocka upp minst ett föremål. `item` är hela stacken som erbjuds. Att avbryta lämnar den på marken för ett nytt försök. Ändringar av inventariet tillämpas före överföringen, så även ett tillåtet försök kan flytta färre föremål eller inga. Om en hanterare ställer en borttagning av entiteten i kö bör den också avbryta upplockningen.
+
+API 1.4 lägger till tre händelser för pluginer som behöver en åtgärdspost: `"block_break_check"`, `"block_break_committed"` och `"item_pickup_committed"`. De kräver `events` och `action_audit`. Poster kan avslöja behållares innehåll och privat inventariedata, så en operatör som inte litar på en plugin med det innehållet bör neka den `action_audit`.
+
+`"block_break_check"` följer på en tillåten `"player_break_check"` före simuleringen. Den täcker direkt brytning och brytning som begärts av en plugin. Ett veto eller en misslyckad kontroll förhindrar borttagning. Ett veto kan inte rensas. En inaktiverad vakt fortsätter att blockera brytning tills du åtgärdar eller tar bort den och startar om. Kontrollera startmeddelandena för att se till att vakten laddades. En lyssnare som saknas ger inget skydd.
+
+Alla tre händelserna har en `player` och ett oföränderligt NBT-compound `record`. Hanterare kan läsa anropets metadata, `event_flags`, `event_cancelled`, spelarens namn och UUID, konfiguration och sin egen data, och kan logga. Kontroller kan avbryta. För en bekräftad händelse returnerar `event_cancel` `denied`. Bara bekräftade händelser kan skriva plugindata, med `persistence`. Andra anrop returnerar `STATUS_WRONG_PHASE`.
+
+- Varje post innehåller `schema` (Int 1), sessionslokal `op` (Long), `actor` (UUID-sträng), `name`, `world` (dimensions-id), `tick` och `time` (Unix-millisekunder). Bara bekräftade poster har `sequence`, en sessionslokal räknare som delas av borttagningar och upplockningar. En överhoppad eller för stor notifiering kan lämna en lucka. En sekvens ensam kan inte bevisa fullständig historik.
+- Brytposter delar `op`, `origin` och `secondary` med den vanliga brytkontrollen. De inkluderar `pos` (tre heltal), `before` (blocktillstånd) och, om den finns, `before_entity`. En kontroll ser blocket innan loot packas upp. `"block_break_committed"` beskriver borttagningen, inklusive `after` och valfri `after_entity`. Dess `spills`-lista kopplar en behållares `slot` till ett spawnat föremåls `uuid` och `stack`. `complete` täcker bara det spårade behållarinnehållet vid spawn. Det utesluter blockets eget drop, grannblock och senare sammanslagningar.
+- `"item_pickup_committed"` utlöses bara när inventariet får föremål. Den inkluderar det släppta föremålets entitets-`uuid`, erbjuden `stack`, faktiskt antal `gained`, antal `remaining` på marken och ändrade `slots`. Varje rad har spelarmenyns `slot`, valfria `before` och `after`. Överflöd i kreativt läge kan ta bort ett drop utan att lägga till något.
+
+API 1.5 lägger till `"world_restore_result"`, utfallet av ett `world_restore`-anrop. Den utlöses i den globala instansen av pluginen som gjorde anropet, och bara där, med anropets `request`-nummer, handtaget `world` och ett NBT-compound `record`. Prenumeration kräver `action_audit`. [Återställa ändringar](worlds-and-blocks.md#restoring-changes) beskriver planen och posten.
+
+Använd `"player_break_check"` för att skydda ett block före borttagning, även ett brytande som begärts av en plugin. Det första slaget kan redan ha utlöst en blockeffekt. En hanterare kan fråga, logga eller avbryta. När en hanterare har lagt veto mot borttagningen kan en senare hanterare inte ångra det vetot.
+
+En observatör behöver bara `events`. En hanterare som kan lägga veto mot ett brytande behöver också `protect_mining`. Om den hanteraren misslyckas nekar servern brytandet. Om pluginen inaktiveras efter upprepade krascher förblir brytning blockerad tills du åtgärdar eller tar bort pluginen och startar om.
+
+Använd spelarens UUID och en lokal regel i kontrollen. Du kan läsa plugindata eller konfiguration, men du kan inte anropa `permission_check`, inventariefunktioner eller andra tjänster här.
+
+För att begära ett annat block, deklarera `events` och `mine_as_player` i ett manifest för API 1.2. Prenumerera på `"player_mined"` i regionen och `"player_break_result"` globalt.
+
+Sedan API 1.4, sätt `instant_xp` på varje `player_mined`-anrop för att leverera dess köade `xp` direkt. Varje ursprungligt klotvärde går genom Mending först. Andra klot stannar kvar i världen. Ett beslut som saknas, ett bytt verktyg eller en kö som inte är tillgänglig lämnar vanliga drops i fred. En vanlig reparation av samma hållna verktyg bevarar det ursprungliga begäransfönstret.
+
+Vänta på en lyckad skörd i överlevnadsläge med `secondary = false`. Anropa `try_break_as_player(player, world, pos, expected, origin)` i regionen med målets exakta blocktillstånd och det ursprungliga åtgärdsnumret. Bara den senaste direkta skörden kan godkänna begäranden, i upp till 200 tickar. Välj målen och takten i din plugin. Servern kontrollerar på nytt spelaren, världen, regionen, räckvidden, blocket och verktyget i en senare tick.
+
+Normal räckvidd gäller fortfarande när spelaren rör sig. För att avsluta en grupp utanför den räckvidden begär du `mine_as_player` och `mine_from_origin` tillsammans med `events` i ett manifest för API 1.6. Servern godtar då också mål upp till 16 block från det ursprungliga blocket, mätt mellan mittpunkterna i tre dimensioner. Serverägaren kan ändra avståndet för en plugin med `mining-origin-radius` (1 till 64) under `[plugins.<id>]` i `plugins/capabilities.toml`, till exempel `mining-origin-radius = 32`. Inställningen ger inga behörigheter. Andra värden loggas, och 16 används. Fler brytningar flyttar aldrig mittpunkten och förlänger inte de 200 tickarna. Teleportering avbryter serien. Kontroller för inläsning, region, verktyg och skydd gäller fortfarande.
+
+I API 1.6 betyder en `player_break_result` med `reason = "denied"` och `check_failed = true` att en obligatorisk `player_break_check`- eller `block_break_check`-hanterare misslyckades eller inte kunde köras. Ett vanligt veto ensamt lämnar fältet utelämnat. En överhoppad observatör kan inte sätta det. Fältet pekar inte ut en specifik budget.
+
+Skicka begäran från den direkta händelsen, ett regionkommando eller en schemalagd uppgift för den spelaren. Ett trasigt verktyg, ett utgånget ursprung eller ett ändrat mål kan returnera `STATUS_CONFLICT` direkt. Ett mål som ändras efter att det ställts i kö ger `stale`. Servern ställer upp till 256 begäranden i kö och behandlar upp till 16 per tick.
+
+Behåll det returnerade begäransnumret. Bara den begärande pluginen får resultatet. Räkna en skörd bara när `reason` är `mined`. Ett begärt brytande har sin egen `op` och samma `origin`. Ignorera händelser med `secondary = true` när du startar en serie. Kasta utestående id:n vid omladdning eller inaktivering. Om du får slut på budget för återanrop kan du missa ett resultat. Anta aldrig att ett resultat som saknas betyder att blocket fortfarande finns där.
+
+**Observationer av brytning (API 1.9).** Begär `mining_observer` i manifestet. Med `require-trusted-plugins=true` måste operatören uttryckligen tilldela den även till betrodda pluginer. Annars beviljas den om inte `deny` anger den. Behörigheten tillåter bara läsning. Servern sparar historik bara medan en plugin som körs har behörigheten, och glömmer den när ingen har det. Anropa `player_mining_views(player, after)` i spelarens region, först med noll och sedan med `next` för samma session och värld. Varje NBT-sida innehåller upp till 32 av de senaste 128 raderna. Sluta vid en tom sida. Kasta tidigare slutsatser efter en lucka, en ogiltigförklaring eller ett byte av session eller värld.
+
+En rad beskriver en brytning eller en uppdatering i närheten som ställts i kö, högst 6 block bort längs varje axel från där spelaren senast grävde och högst 3 tickar efter. Ett paket som en plugin har översatt, fångat upp eller lagt falska block över läses inte och ger en `invalidated`-rad. Ett paket bevisar varken mottagande, syn eller avsikt. Okända data förblir okända. Ett lockbete kan täcka äkta malm. Bara glesa lockbeten har ett lokalt grupp-id. Bortse från fullt läge, tvetydiga grupper och rättelser utan känd orsak. Läs `mining_visibility_settings()` och `mining_visibility_stats()` globalt eller i en region. Värdena uppdateras var 20:e tick. Statistiken är inte tillgänglig vid inspelning och uppspelning. Med anti-xray på ger även `player_mining_views` och båda profilanropen `not_found` då, eftersom det en spelare fick se beror på tidpunkter som en inspelning inte sparar. Ändrade inställningar kräver omstart.
+
+Fälten i en rad är `tick`, `type`, `pos`, `actor`, `op`, `prior`, `current`, `cause`, `cause_pos`, och varje fält finns bara när servern känner till värdet. `prior` och `current` beskriver en bild som `real`, `concealed`, `fake` eller `unknown`. `cause` är ett av `direct`, `other_player`, `secondary`, `explosion`, `piston`, `ray`, `proximity`, `refresh`, `unknown`. När ett lockbete tas bort ger `prior` dess `state`, ådrans `group`, `underlay = "ground_only"` när inget värdefullt fanns under, och den `tick` då dess chunk ställdes i kö. `kit.read_mining_views` avkodar en sida. `type` är en av `start`, `stop`, `abort`, `mined`, `update`, `invalidated`. Rader har också `seq`, `gamemode`, `secondary`, `origin` och `restored`, som är 1 när något dolt visas som det är. En bild har också `packet`, `tick` och `source`, som är `single`, `section`, `chunk` eller `chunk_repair`, och `chunk_packet` när chunkens paket noterades. En falsk bild har `mode`, `veins` eller `full`, och `underlay`, som är `mixed_or_unknown` när det inte är `ground_only`. Efter en ogiltigförklaring är både `kind` och radens `cause` satta till `invalidated`.
+
+**Strikt strålprofil (API 1.9).** Den separata behörigheten `visibility_control`, som tilldelas på samma sätt, ger tillgång till `player_visibility_profile(player)` och `player_set_visibility_profile(player, revision, profile, ticks)` i spelarens region. Använd den revision du just läst. När `strict_supported` är satt stänger `strict_rays` av förutsägelsen i 1 till 1200 tickar. Läs tillbaka efter nästa beräkning. Ägaren kan ta bort profilen med `ordinary` och noll tickar. Profilen upphör också när spelaren byter värld eller blir åskådare, när dess plugin stängs av eller förlorar behörigheten och när pluginer laddas om. Den delade kodningen av lockbeten ändras inte. Om ändringar överlappar eller underlaget är ofullständigt är `cause` okänd. Dra aldrig slutsatser om vem som gjorde det utifrån tidpunkten.
+
+**Ordnade omgångar (API 1.6).** Deklarera `events` och `mine_as_player`. Prenumerera på `player_mined` i regionen. Omgångar skickar inte `player_break_result`. Efter en direkt skörd använder du `queue_breaks(ctx, player, world, origin, targets, reserve)` från `calcite.kit` eller det råa anropet `break_blocks_as_player`. Spara den returnerade biljetten.
+
+Skicka in 1 till 1024 distinkta `BreakTarget`-poster med en position `pos` och exakt körtidstillstånd `expected`. Sätt `parent` till noll för ett oberoende mål eller till det ettbaserade indexet för en tidigare granne som nuddar via sida, kant eller hörn. Om den grannen misslyckas får barnet `blocked`. Använd `reserve` för att behålla en minsta mängd verktygshållbarhet. Noll tillåter vanligt slitage. En brytning som nekas för att skydda den gränsen får `tool_reserve`.
+
+Servern kan ställa totalt 4096 omgångsmål i kö. En ogiltig lista ställer ingenting i kö. En giltig lista kan ta flera tickar och lyckas bara delvis. Det ursprungliga fönstret på 200 tickar, inlästa chunkar, region, räckvidd, verktyg och skyddskontroller gäller fortfarande för varje mål.
+
+Omgångsplatser delas mellan pluginer. Varje spelare kan ställa upp till 2048 mål i kö åt gången. Servern roterar mellan spelare ett block i taget och håller varje spelares biljetter i ordning. Flera biljetter ger inga extra turer. Om kön är full väntar du innan du skickar en mindre lista. En avvisad inskickning returnerar `budget_exceeded` utan biljett. Att vänta förlänger inte den ursprungliga tidsfristen.
+
+Servern hanterar upp till 32 begärda brytningar per tick över alla spelare, inklusive upp till 16 enskilda begäranden. Dela upp större jobb över flera biljetter. Föräldraindex är lokala för en biljett, så vänta på ett bekräftat `mined`-resultat innan du fortsätter en gren på en annan biljett. Att skicka in mer arbete startar inte om fönstret på 200 tickar. Pluginer väljer vilka grannar som ska tas med.
+
+Med start nästa tick anropar du `poll_breaks(ctx, ticket, offset)` i en region eller globalt, eller läser `break_batch_result` direkt. Börja `offset` på noll. Varje sida har upp till 64 avgjorda `results` i inskickningsordning. Räkna bara `mined` som framgång, men gå framåt med `results.len()` inklusive misslyckanden. Vid en tom sida behåller du samma offset och väntar till nästa tick. Sluta när `complete()` är true, vilket betyder att sidan slutar vid `count`, det totala antalet som skickades in. Biljetter tillhör plugininstansen och går ut 200 tickar efter slutförandet. En omladdning eller en utgången biljett kan ge `not_found`. Försök aldrig bryta igen bara för att resultatet saknas.
+
+`"inventory_click"` körs på klientens budget. Att avbryta den skickar om menyn och markören utan att tillämpa klicket. Dess inventarium är en skrivskyddad ögonblicksbild i menyns platsordning, giltig bara i den hanteraren. `slot` är -999 för ett klick utanför fönstret, och `carried` är stacken på markören, som saknas när det inte finns någon.
+
+`"player_attack_entity"` utlöses före en spelares eget slag mot en entitet inom räckhåll, även spelare, ramar, rustningsställ och farkoster. Den utlöses inte för projektiler.
+
+`"player_boxes_changed"` utlöses när en spelare går in i eller ut ur en box som denna plugin har märkt i `set_guards`, hur det än sker, högst en gång per tick och efter förflyttningen. `BoxesChanged.of(e)` i `calcite.world_tools` läser märkena. Boxar med samma märke är en plats. Den kan inte avbrytas: neka `ACT_ENTER` eller `ACT_LEAVE` i boxen för det.
+
+`"player_experience_gain"` utlöses när en spelare plockar upp ett klot (`reason` är `orb`) eller får erfarenheten från en skörd med `instant_xp` (`mining`), efter att Lagning tagit sin del. Sätt `amount` till ett heltal på minst 0, till exempel det dubbla för en erfarenhetsbonus. Avbryts den får spelaren inget, men klotet förbrukas ändå. Ändringar en hanterare ber om sker efter det pågående steget. Erfarenhet från kommandon, framsteg och plugins utlöser den inte, så en hanterare kan ge erfarenhet utan att anropas igen.
+
+`"player_level_change"` utlöses när en spelares nivå ändras, oavsett orsak, vid nästa pluginbarriär. Flera ändringar däremellan kommer som en, från `old_level` till `new_level`, så nivåer kan hoppas över. Dör spelaren och förlorar nivåerna utlöses den vid återuppståndelsen. Att ansluta utlöser den inte.
+
+API 1.4 kan uppdatera knappar utan att öppna skärmen igen. Prenumerera på `"virtual_menu"` med `events` och `virtual`. I återanropet som anropar `inventory_open_virtual`, anropa `inventory_track_virtual(inventory, key)` en gång. Spara den returnerade `view` med spelarens UUID. Olika spelare kan använda samma `key`.
+
+Vänta på `opened`. Vid `click` förblir ögonblicksbilden skrivskyddad. I ett regionåteranrop för samma spelare, använd `inventory_edit_virtual(player, view)` och `inventory_set` med `world_write` för att bara ändra de översta `size` platserna. Servern tillämpar ändringarna tillsammans och behåller fönstret och markörens stack. En misslyckad skrivning eller ett misslyckat återanrop kastar ändringen. En avbruten `inventory_click` förhindrar ägarens klicknotifiering. I en meny där `inventory_set_virtual_interactive` låter spelare flytta föremål kommer `click` när de har flyttats, och `closed` har också ett `inventory`, med det som låg i menyns platser. Bara en ändring eller stängning kan vänta för en vy. Senare hanterare får `STATUS_CONFLICT` tills servern tillämpar den. Om en hanterare misslyckas eller dess ändring kastas kan nästa hanterare försöka igen.
+
+Använd `inventory_close_virtual(player, view)` för att stänga menyn. Glöm vyn vid `closed`, `rejected` eller omladdning. En frånkopplad spelare kan ha bara en `uuid`. Behåll aldrig inventariehandtag mellan återanrop. Kasta sparade vy-id:n när spelaren kopplar från eller du får `"hot_restart_adopt"`. Vy-id:n hör till en serverkörning.
+
+En `"block_break"` kan inte avbrytas när framstegsbelöningarna som den utlöser kör något som servern inte kan ta tillbaka, som ett pluginkommando eller en ändring av en annan spelare: då är blocket borta och belöningen har körts, så `Event.cancel` returnerar `denied`. Inte heller en vars brytande uppdaterar ett block som en plugin gör anspråk på med `"block_rules"`, eftersom servern inte kan fråga den pluginen före brytandet. Dess `drops` och `xp` kan fortfarande ändras, utom en sort som det redan spawnat något av, som en kistas innehåll eller en ugns XP. `ctx.event_flags()` talar om det för hanteraren i förväg.
+
+`"block_place"` utlöses efter interaktions- och placeringskontroller, innan servern skriver blocket eller förbrukar föremålet. `pos` är målet och `against` är blocket som spelaren klickade på eller siktade på i vatten. Att avbryta lämnar världen och den hållna stacken oförändrade av placeringen. Ett giltigt ersättnings-`state` placeras i stället för föremålets tillstånd; ogiltiga tillstånd och ändringar av placeringar med flera block som sängar och dörrar lämnar det ursprungliga tillståndet kvar.
+
+`"item_drop"` körs innan en spelare kastar en stack från en hand, en bunt, markören eller en menyplats, inklusive kast i kreativt läge. För klick körs den efter att `"inventory_click"` tillåtit klicket. Att avbryta håller källan intakt och skickar om menyn. Ett kast i kreativt läge skapar ett föremål, så att avbryta det lägger inte till något i inventariet. Att redigera `item` ändrar vad som hamnar på marken. Den ursprungliga mängden lämnar ändå källan. Drops vid död och föremål som returneras när en meny stängs använder separata vägar. Servern avvisar ett inaktuellt kast om en hanterare skriver om källplatsen, även med ett identiskt föremål. För ett menyklick inkluderar detta varje spelarplats som klicket skulle skriva tillbaka.
+
+`"container_open"` utlöses efter att en eventuell loot-tabell packats upp, innan menyn öppnas. `pos` saknas för en behållare som inte är ett block, som en gruvvagn med kista. Dess `inventory`-handtag är giltigt bara under den hanteraren. Använd `inventory_size` och `inventory_get` för att läsa det. För blockbehållare, enderkistor och behållarfordon kan hanterare som inte bara observerar också använda `inventory_set` när spelaren inte är åskådare. Senare hanterare ser förberedda skrivningar, men de tillämpas bara om öppningen lyckas. Att avbryta förhindrar att menyn öppnas och synkar om spelarens inventarium utan att ångra lootgenereringen.
+
+`"container_close"` utlöses en gång när en öppen meny stängs eller ersätts, även virtuella menyer. Vid frånkoppling körs den före `"player_quit"`. Den skrivskyddade ögonblicksbilden `inventory` innehåller bara behållarens platser som menyn stängdes. Den går ut när hanteraren returnerar. Du kan inte avbryta stängningen eller öppna en virtuell meny från den här hanteraren. En nekad öppning och att stänga spelarens eget inventarium utlöser den inte.
+
+### Entiteter {#entities}
+
+| Händelse | Kan avbrytas | Fält |
+| --- | --- | --- |
+| `"entity_spawn"` | ja | `entity`, `reason` |
+| `"entity_remove"` | nej | `entity`, `reason` |
+| `"entity_damage"` | ja | `entity`, `source`, `attacker`?, `amount`*, `knockback`* |
+| `"entity_death"` | nej | `entity`, `killer`?, `weapon`?, `drops`*, `xp`*, `source`?, `attacker`?, `direct`? |
+| `"entity_heal"` | ja | `entity`, `amount`*, `reason` |
+| `"effect_apply"` | ja | `entity`, `effect`, `duration`*, `amplifier`*, `cause`, `instant`, `player`?, `potion`?, `source_uuid`?, `flags`*, `current_duration`?, `current_amplifier`?, `current_flags`?, `cloud_uuid`? |
+| `"player_effect_removed"` | nej | `player`, `effect`, `active_again` |
+| `"player_action"` | nej | `player`, `world`, `tick`, `x`, `y`, `z`, `action`, `target`?, `item`?, `weapon`?, `slot`?, `amount`?, `block`? |
+| `"block_placed"` | nej | `player`, `world`, `tick`, `pos`, `against`, `state`, `hand`, `item` |
+| `"piston_committed"` | nej | `world`, `pos`, `extending`, `blocks`, `destinations`, `states`, `destroyed` |
+| `"player_equipment_changed"` | nej | `player`, `revision`, `initial`, `before`, `after`, `unavailable`? |
+| `"falling_block_land"` | nej | `entity`, `world`, `pos`, `state`, `dropped` |
+| `"projectile_hit"` | ja | `projectile`, `entity`?, `pos`? |
+| `"explosion"` | ja | `world`, `center`, `power`*, `blocks`*, `entities`, `cause`?, `source`?, `actor`? |
+| `"entity_target"` | ja | `entity`, `target`*? |
+| `"portal_use"` | ja | `entity`, `from`, `to` |
+
+Hanterare för `"entity_spawn"`, `"entity_remove"` och `"entity_target"` laddas, men händelserna utlöses aldrig ännu.
+
+`"entity_damage"` utlöses när en spelare eller en mobb just ska skadas. Den är inte immun mot träffen, och dess sköld, rustning och skadenedkylning har inte gjort något ännu. Om du avbryter är det som om träffen aldrig kom: ingen skada, knuff, inget ljud och ingen nedkylning. `amount` är skadan före sköld och rustning. `knockback` är knuffen som följer med skadan, 0.4 eller 0, utan den extra knuffen från en sprint, en förtrollning eller en explosion. Sätt dem till ett ändligt tal, minst 0. En träff som nedkylningen ignorerar utlöser den inte, så att stå i lava utlöser den inte varje tick. För en starkare träff under nedkylningen är `amount` bara det som går utöver den förra träffen. Senare träffar mäts mot träffen som den kom, vad en hanterare än gjorde av den. Skada som en plugin ger med `entity_damage` utlöser den också, och det gör även skada från en [liveinstans](live-instance.md), men inte hos instansens egen plugin. `/kill` och att falla ur världen utlöser den också, så en hanterare som avbryter alla träffar stoppar även dem. `attacker` är entiteten som orsakade träffen, till exempel skytten för en pil, och hanterare kan läsa den. En pil som ingen har skjutit är sin egen `attacker`. Fältet saknas när ingen orsakade träffen eller när den som gjorde det är borta. Om en plugin gör anspråk på `invulnerability` utlöser en träff på en spelare den även under nedkylningen, eftersom anspråket avgör senare. Rustningsställ, båtar, gruvvagnar, hängande entiteter, endkristaller, föremål och egna entitetstyper utlöser den inte. En egen entitetstyp har ett eget [återanrop `hurt`](registries.md). För att ändra rustning, sköldar eller nedkylningen gör du anspråk på [leverantören `"combat"`](providers.md#combat).
+
+`"entity_death"` utlöses när en mobb dör. `killer` är spelaren som skadade den under de senaste 100 tickarna, och `weapon` det som hen höll när den dog. `source`, `attacker` och `direct` läses som i `"player_death"`. Att ändra `drops` och `xp` ändrar vad som faller. Servern kan skicka sitt eget dödsmeddelande, till exempel det som ett husdjurs ägare får, före eller efter den här händelsen, så räkna inte med ordningen. En spelares död utlöser `"player_death"` i stället.
+
+`"explosion"` utlöses innan en explosion bryter block och skadar entiteter. Ta bort block ur `blocks` för att skona dem; de du lägger till ignoreras. Ändrar du `power` räknas blocken ut på nytt, och `blocks` ignoreras. Avbryter du den stoppas allt, även ljudet. `cause` följer numren i [`world_guards_set`](api/world.md#world_guards_set), som håller explosioner borta från en plats utan ett anrop.
+
+`"falling_block_land"` utlöses när ett fallande block lägger sig på plats, eller blir ett föremål, då `dropped` är true. `state` är blocket som föll. Den fallande entiteten kan fortfarande läsas i hanteraren. En landning som skjuts upp till en senare tick eller ett block som föll för länge utlöser den inte.
+
+Vid nästa spelarbarriär rapporterar `player_action` upp till 64 slutförda handlingar per spelare, i spelarens egen ordning. Ordningen mellan olika spelare är inte garanterad. Avbryt den ursprungliga interaktionen om du vill hindra handlingen. Ett mål-ID är tillfälligt och gäller bara i den världen. Omladdning, död, resor, frånkoppling och budgetgränser kan göra att observationer går förlorade, så se till att belöningar tål upprepning. Matcha nycklarna med `item_triggers.Filter.Action`. Varje projektil och varje stack med fiskefångst räknas för sig.
+
+- `sprint_start`, `sprint_stop`, `sneak_start`, `sneak_stop`, `swim_start`, `swim_stop`, `glide_start`, `glide_stop`, `jump`, `mount`, `dismount`
+- `projectile_release`, `riptide`, `shield_block`, `shield_push`, `shield_break`, `shield_disable`
+- `fishing_cast`, `fishing_empty`, `fishing_ground`, `fishing_hook_item`, `fishing_hook_entity`, `fishing_loot`, `fishing_no_loot`
+- `bucket_fill`, `bucket_empty`, `bucket_capture`, `bucket_milk`, `bucket_evaporate`, `plate_press`, `fertilize`, `brush_complete`, `mending`
+
+Använd `block_placed` för att hitta huvudblocket efter en lyckad placering. Tillståndet kan skilja sig från föremålet. `piston_committed` ger parallella listor med startpositioner, destinationer och tillstånds-ID:n när flytten börjar. Använd `block_instances.Blocks` för att flytta poster tillsammans och bekräfta dem när du har kontrollerat destinationen. Kasta poster vid borttagning, urladdning, överlämning eller luckor. Cachen kan inte bevisa ägarskap efter en ersättning med samma tillstånd.
+
+Använd `BlockIdentity` för ett serienummer som sparas i din egen blockentitet. Välj helst en typ utan synkronisering. Kontrollera med `read` i ett senare återanrop efter `initialize`. En vanlig ersättning saknar serienumret. En säkerhetskopia eller ett kommando kan återställa det, så kontrollera ägarskap separat.
+
+Ge `progression.Track` en stabil nyckel och stigande kumulativa trösklar för sparade framsteg. Anropa `read` och skicka sedan revisionen till `change`. En upprepad revision misslyckas, och saldot kan inte övertrasseras. `unlocked` visar bara nivåer som nås för första gången. Håll externa belöningar åtskilda och säkra att försöka igen.
+
+`"entity_heal"` utlöses när en skadad spelare eller mobb just ska läka. `reason` är `eating` för mat, mättnad och det en spelare ger en mobb, till exempel tackan till en järngolem, `peaceful` för svårighetsgraden Fridfull, `regen` för Regenerering och för en mobb som läker av sig själv, till exempel en wither, en allay, en häst eller en happy ghast, `magic` för omedelbar hälsa, eller `wither` när en witherskalle som den sköt dödar något. Sätt `amount` till ett ändligt antal hälsopoäng, minst 0. Hälsan stannar fortfarande vid det högsta värdet. Att avbryta stoppar bara läkningen: drycken eller maten förbrukas ändå och naturlig läkning kostar fortfarande mättnad eller mat. Ändringar som en hanterare begär görs efter det pågående steget. En plugins eget anrop till `entity_heal` och spelare och mobbar med full hälsa utlöser den inte. Det gör inte heller rustningsställ eller en enderdrake som läks av sina kristaller.
+
+`"projectile_hit"` utlöses när en pil, en treudd, ett kastat föremål, ett eldklot, en vindladdning, ett shulkerskott, lamaspott, ett flöte eller en fyrverkeriraket träffar en entitet eller ett block, innan träffen får någon verkan. `entity` är det som träffades och kan vara en spelare. För enderdraken är det själva draken, oavsett vilken del som träffas. Annars är `pos` blocket. Om du avbryter en träff på en entitet flyger projektilen vidare och träffar inte den entiteten igen. Om du avbryter en träff på ett block lämnas blocket som det är. Ett kastat föremål, ett eldklot, ett shulkerskott eller spott försvinner då utan verkan, en pil, treudd eller ett flöte stannar ändå där, och en raket flyger vidare. En pil som träffar flera entiteter utlöser händelsen för var och en. Ett flöte som ligger på ett block, eller en raket som trycks mot ett, utlöser den varje tick. Världsgränsen utlöser den inte. Det en hanterare ändrar i världen ändras efter träffen.
+
+`"portal_use"` utlöses en gång när en spelare eller en annan entitet just ska gå genom en Netherportal, en Endportal eller en Endport, eller när en spelare klickar på en som åskådare. Det sker innan utgången byggs, så om du avbryter skapas varken portal, plattform i End eller utgång från porten. Om du avbryter för en spelare som gick in i portalen måste spelaren gå ut och vänta 10 tick före nästa försök. Andra entiteter måste hålla sig utanför i 300 tick, båtar, gruvvagnar och mobbar som en spelare rider på i 10 och projektiler i 2. Det som rider på en entitet följer med utan en egen händelse, även spelare. Vill du skicka spelaren någon annanstans avbryter du och anropar `player_teleport`, som avslutar resan. För en annan entitet avbryter du och anropar `entity_teleport`. Använd `"player_teleport"` med orsaken `portal` när du behöver den exakta utgången. Eftertexterna och resor som spelregeln `allow_entering_nether_using_portals` stoppar utlöser den inte.
+
+Träffar, skador, läkningar och entiteters resor utlöses på serverns tråd, en i taget. Inom en region kommer de i den ordning entiteterna tickar. Förlita dig inte på ordningen mellan regioner.
+
+Hanterare för `"entity_damage"` och `"entity_heal"` körs mitt i ticken, så långsamma hanterare gör den längre. I en mobbs tur läser hanterare spelare som de var när ticken började, men deras inventarier och NBT och de andra entiteterna i världen som de är nu. Den NBT:n har inte med det en spelare rider på eller deras enderpärlor. Mobben är den enda vars NBT de kan läsa. Det en hanterare ändrar ändras efter turen. Fram till dess ser andra hanterare ändringen i en spelares inventarium, men inte i NBT:n. Spelaren som träffas har det en hanterare ger dem under resten av träffen, så en totem i handen räddar dem.
+
+`"effect_apply"` körs en gång per effekt och mål för förbrukade föremål, stänkbrygder, effektmoln (inklusive dröjande brygder) och doppade pilar som träffar spelare eller mobbar. `cause` är `drink`, `consume`, `splash`, `cloud` eller `arrow`. `potion` skiljer på `minecraft:swiftness`, `minecraft:long_swiftness` och `minecraft:strong_swiftness` även om alla ger snabbhet. En egen blandning kan sakna grundbrygd. För `cloud`-doser identifierar `cloud_uuid` molnet och `source_uuid` identifierar dess ägare när den är känd. Om en bonus bara ska gälla en gång per moln spårar du molnet, målet och effekten tillsammans. Två moln kan ha samma ägare.
+
+`"player_effect_removed"` utlöses när en spelares effekt tar slut: dess sista lager löpte ut, ett kommando rensade den eller ett föremål tog bort den. Den kommer fram vid nästa pluginbarriär, i paketordning, och kan inte avbrytas. Ett dolt lager som lyfts fram förblir aktivt. Tysta återställningar vid död och frånkopplingar skickar ingen borttagning. Kontrollera `active_again` innan du stoppar en timer om samma sort kan ha tillämpats igen.
+
+Vid `"player_equipment_changed"` bygger du om bonusarna från `after`, även vid ögonblicksbilder med `initial`. Utelämnade platser är tomma. Om `unavailable` är true kastar du dina cachade bonusar och väntar på en ny ögonblicksbild. Med `world_write` anropar du `ctx.player_equipment_effects(player, revision, rows)` i samma återanrop. För en godkänd hjälm i `head` kodar du `{"minecraft:night_vision":0}` som ett NBT-compound. Skicka hela uppsättningen på upp till åtta stödda effekter eller ett tomt compound för att rensa dem. Vanliga effekter av samma sort har företräde.
+
+Använd `calcite.item_stats` för att summera bidrag från upp till 64 källor per egenskap. Ge varje plats och setbonus en egen nyckel. Pluginer genomför själva det resulterande beteendet. De här egenskaperna skapar inga vanilla-attribut. För separata åtgärder returnerar `calcite.item_triggers.first_trigger` indexet för den första matchande regeln för en händelse. Den kör varken åtgärden eller slår ihop separata händelser.
+
+För rustningsnivåer använder du `calcite.equipment.set_count` med distinkta platser. Kombinera bonusar med `Bonuses.offer` och skicka in en gång med `apply`. Ett överhoppat återanrop kan orsaka ännu en ögonblicksbild med `initial`. Bygg om tillståndet utan att dela ut belöningar på ögonblicksbilder med `initial`. Det här återanropet har bara spelar- och platsdata för utrustningsbeslut. Schemalägg orelaterade frågor om mobbar separat. För delade laddningar sparar du en `calcite.item_cooldowns.Cooldowns` per spelare i spelarens ägande region. Varje tabell rymmer 64 återhämtande grupper. Kasta den vid utloggning eller när klockan återställs.
+
+`drink` identifierar effekter från `minecraft:potion_contents`. `consume` identifierar `minecraft:apply_effects`-poster i `minecraft:consumable.on_consume_effects` efter att gruppen passerat sin sannolikhetskontroll. Ett enskilt föremål kan utlösa båda. Att avbryta en effekt lämnar resten av gruppen orörd. Totemeffekter är separata. `consume` täcker också misstänksam gryta och olycksbådande flaskor. Att avbryta en effekt förbrukar fortfarande föremålet.
+
+`flags` har samma bitar som `entity_add_effect`: 1 för omgivningseffekt, 2 för partiklar och 4 för ikonen. För en omedelbar effekt kan det inte ändras.
+
+Innan du förlänger en dos läser du `current_duration`, `current_amplifier` och `current_flags`. Dessa tre skrivskyddade fält beskriver den aktiva effekten av samma sort, utan dolda lager. Alla tre saknas när målet inte har någon. En varaktighet på -1 är oändlig. Alla doser från en doppad pil ser samma starteffekter.
+
+Sätt `duration` efter vanillas skalning, i positiva tickar eller `-1` för oändligt. För `instant`-effekter kan bara `amplifier` ändras. Ett veto hoppar bara över den här dosen. Det lämnar flaskan, molnet och andra mål till vanilla. För att stoppa hela drycken avbryter du `"item_consumed"` först. Vanlig sammanslagning av effekter och immunitet gäller fortfarande. För pilar lämnar ett avbrott träffskada och knuff oförändrade. Kommandon och spektralpilar utlöser inte den här händelsen.
+
+### Värld {#world}
+
+| Händelse | Kan avbrytas | Fält |
+| --- | --- | --- |
+| `"chunk_load"` | nej | `world`, `chunk`, `generated` |
+| `"chunk_unload"` | nej | `world`, `chunk` |
+| `"brew_start"` | nej | `world`, `pos`, `ingredient`, `bottles`, `recipes`, `ticks`* |
+| `"brew"` | ja | `world`, `pos`, `ingredient`, `bottles`, `recipes`, `results`*, `ticks` |
+| `"block_physics"` | ja | `world`, `pos`, `state`, `source` |
+| `"redstone_change"` | nej | `world`, `pos`, `old_power`, `new_power`* |
+| `"piston_move"` | ja | `world`, `pos`, `extending`, `blocks`, `destroyed`, `affected` |
+| `"weather_change"` | ja | `world`, `raining`*, `thundering`* |
+| `"world_state_change"` | nej | `world`, `what`, `cause`, `before`, `after` |
+| `"game_rule_change"` | nej | `rule`, `cause`, `before`, `after` |
+
+`"brew_start"` utlöses en gång när ett bryggställ använder en bränsleladdning för en ny omgång. Det initiala `ticks` återspeglar bränslehastigheten. Sätt det till ett heltal från 1 till 32767 för att uppdatera bryggningen och förloppsindikatorn tillsammans. En sparad bryggning fortsätter utan en ny start. Bryggstället kontrollerar de faktiska recepten igen före `"brew"`.
+
+`"brew"` körs en gång i bryggställets region när en omgång är klar. Slå upp samma plats i `bottles`, `recipes` och `results`. Sätt hela `results`-compoundet i ett anrop. Tomma platser och flaskor utan resultat kan inte få utdata. En avvisad ändring lämnar de senast giltiga resultaten orörda.
+
+Att avbryta bevarar alla flaskor och ingrediensen och ger ingen restprodukt. Den ursprungliga bryggningen använde redan sitt bränsle. Ytterligare starter och påfyllningar väntar på en ändrad flaska eller ingrediens, en omladdning av recept, att bryggstället laddas om eller att den sista lyssnaren lämnar. Att bara byta bränsle startar inte om omgången.
+
+För en aktiverad native- eller Wasm-plugin med namnet `kettle` lägger du den här filen i `plugins/kettle/data/kettle/recipe/infusion.json` innan du startar servern. Receptet tar valfri `minecraft:potion` och en ametistskärva. En matchande flaska i plats 0 ger `recipes["0"]` id:t `kettle:infusion`.
+
+```json
+{
+  "type": "minecraft:brewing",
+  "input": { "item": "minecraft:potion" },
+  "reagent": { "item": "minecraft:amethyst_shard" },
+  "output": {
+    "id": "minecraft:potion",
+    "components": { "minecraft:potion_contents": { "potion": "minecraft:healing" } }
+  }
+}
+```
+
+Kör `/reload` efter att du redigerat filen. Vid en lyckad omladdning behåller en pågående bryggning sin timer och kontrollerar det aktuella receptet vid slutförandet. Ett pausat bryggställ kan starta en ny omgång om dess indata fortfarande matchar och det har bränsle. Omladdning skriver inte om färdiga flaskor.
+
+`"block_physics"` körs på tickbudgeten i det reagerande blockets region, före dess hanterare för grannändring. `source` är positionen som startade notifieringen, även när den vidarebefordrades. Avbrott hoppar över den reaktionen, inte källans ändring eller separata formuppdateringar.
+
+`"redstone_change"` körs på tickbudgeten i stoftets region, innan någon av trådutvärderarna skriver en strömändring. Ändringar av `new_power` begränsas till intervallet 0 till 15 och påverkar stoft längre fram. Andra redstonekomponenter utlöser inte den här händelsen.
+
+Ett plugin med `whole_world` når blocken och entiteterna i alla världar, och spelares NBT och inventarier, i båda. När en entitet utlöser en av dem på något annat sätt än med en tryckplatta eller snubbeltråd, till exempel en pil i en träknapp eller ett får som äter gräs, kan spelare vara de enda entiteter det kan läsa. Då ger `entities_in_box` `wrong_phase` och läsning med ett handtag `stale_handle`, och spelares NBT har inte med det de rider på eller deras enderpärlor.
+
+`"weather_change"` körs i den globala instansen på serverns tickbudget innan regn eller åska ändras, vare sig det kommer från vädercykeln, ett kommando, en plugins världsinställningar eller sömn. Att avbryta behåller de föregående flaggorna; den naturliga cykeln flyttar ändå fram sina timers och förbrukar samma slumpdragningar. Att redigera `raining` eller `thundering` ändrar flaggorna som tillämpas. Ändringar som bara gäller timers utlöser inte händelsen.
+
+`/weather` ändrar det delade vädret och rapporterar Övervärlden. Att avbryta det får kommandot att misslyckas utan meddelande om framgång, och `execute store success` lagrar `0`. Om en hanterare ändrar ett tidsbestämt uppehåll till regn eller åska använder det nya vädret den begärda varaktigheten.
+
+API 1.23 lägger till `"world_state_change"` och `"game_rule_change"`, som berättar för en plugin vad som har ändrats i stället för att fråga den först. `"world_state_change"` utlöses när en världs tid flyttas, dess klocka startar eller stannar, eller dess väder, svårighetsgrad, PvP eller mobbar som dyker upp ändras, oavsett anledning. `what` är en `WORLD_STATE_FIELD_`-konstant och säger hur `before` och `after` ska läsas. `cause` är en `STATE_CAUSE_`-konstant: ett kommando, sömn, vädercykeln, en plugin, en operatörs menyer, hanteringsservern eller ett speltest. Ett kommando som når flera världar ger en händelse för var och en av dem.
+
+Båda körs i den globala instansen vid nästa pluginbarriär, i den ordning saker ändrades. En plugin som har gjort slut på sin tickbudget får dem i en senare tick. Ändringar av samma sak däremellan kommer som en händelse, eller ingen om det slutar som det var. Att tiden går, att en regel sätts till värdet den redan har och att en värld läses in eller ut utlöser dem inte. `/gamerule pvp false` utlöser `"game_rule_change"` för regeln och `"world_state_change"` för varje värld utan en egen PvP-inställning. En hanterare kan sätta tillbaka ett värde, vilket kommer som en ny händelse en tick senare.
+
+Händelsen `"piston_move"` körs i kolvens region före en utskjutning eller indragning. `blocks` listar de ursprungliga positionerna för blocken som kolven skulle skjuta eller dra, inte block som den skulle bryta. API 1.5 lägger till `destroyed`, blocken som rörelsen skulle bryta, och `affected`, varje position som rörelsen skulle ändra: kolven, dess huvud, var varje flyttat block börjar och slutar, och varje brutet block, listade en gång. När en klibbig kolv dras in medan ett block två steg framför den fortfarande skjuts ut åt samma håll, av den eller av en annan kolv, har `affected` också den positionen, där blocket stannar. Om det som kolven skulle dra ändras mellan händelsen och rörelsen, så att rörelsen skulle ändra en position som `affected` inte listar, går bara huvudet in igen. Block som rörelsens blockuppdateringar ändrar efteråt, som en fackla den lämnar utan stöd, listas inte. En skyddsplugin kontrollerar `affected`, så att en kolv utanför ett skyddat område inte kan skjuta in ett block i det. Att avbryta stoppar rörelsen.
+
+### Server {#server}
+
+| Händelse | Kan avbrytas | Fält |
+| --- | --- | --- |
+| `"tick_start"` | nej | `tick` |
+| `"tick_end"` | nej | `tick` |
+| `"player_break_result"` | nej | `request`, `origin`, `op`, `pos`, `reason`, `check_failed`? |
+| `"datapack_reload"` | nej | |
+| `"server_started"` | nej | `game_port`? |
+| `"server_stopping"` | nej | |
+| `"autosave"` | nej | |
+| `"plugin_enabled"` | nej | `plugin` |
+| `"plugin_disabled"` | nej | `plugin`, `reason` |
+
+Dessa körs i den globala instansen. `"tick_end"` körs också i varje region: en hanterare med `GlobalCtx` får ett anrop per tick, en med `RegionCtx` ett per aktiv region och en med `u64` alla.
+
+Efter världsfasen och före barriären körs `"tick_end"` en gång per aktiv region i dimensionsordning och sedan efter region-id, följt av ett globalt anrop. Tickande biljetter kan hålla en region aktiv utan spelare. Utan regioner körs bara det globala anropet. En frusen tick kan upprepa samma speltid. Ingen sluthändelse körs under förberedelsen av nivån eller en paus när servern är tom. Alla anrop delar tickens återstående budget. En hanterare kan inte ändra `tick`, avbryta den här händelsen eller utlösa den rekursivt.
+
+`"server_started"` utlöses en gång efter att starten är klar. `"server_stopping"` utlöses innan pluginer laddas ur och före den sista sparningen vid stopp eller avstängning för överföring. En het överlämning utlöser inte `"server_stopping"` under sin reversibla frysning. `"player_quit"` utlöses inte för spelare som är anslutna när servern stoppas, med eller utan överföring, så spara det du har om dem även i `"server_stopping"` eller `on_unload`. Båda händelserna använder den globala instansen, och varje hanterare har samma 5 sekunder som `on_load`. `game_port` är porten som Java-klienter ansluter till, och finns bara när servern använder sin lokala identitetsleverantör och känner till porten.
+
+`"chunk_load"` utlöses när en chunk som ägs av en region först blir färdig. `generated` är true för ny terräng och false för en chunk som lästs från disk. `"chunk_unload"` utlöses innan servern släpper en tidigare färdig chunk under spelet, inte när den bara förlorar status som färdig eller när servern stängs av. Båda hanterarna får `world` och `chunk`, kan granska chunken under återanropet och körs på dess regions tickbudget. Chunkar som inte gjorts anspråk på (`GLOBAL`) utlöser ingen av händelserna. Utan lyssnare är chunkhanteringen oförändrad; inspelningar spelar upp återanropen i ordning.
+
+Chunkar som lästs in före den första ägarlayouten, även sparade tvångsinläsningar, utlöser inte `chunk_load`. Händelsens `chunk`-handtag är giltigt bara under dess återanrop; handtag som returneras av `chunk_at` förblir giltiga mellan anrop. Under `chunk_unload` kan den avgående chunken granskas, men skrivningar till den returnerar `not_found`.
+
+`"autosave"` utlöses före en schemalagd sparning och när servern pausar för att den är tom. Den utlöses inte för en manuell sparning eller avstängning. Sparade poster som skrivits med behörigheten `persistence` ingår i den sparningen. `"datapack_reload"` utlöses efter en lyckad `/reload` eller ändring av paketval. Båda är globala notifieringar med tom payload. De kan slå upp världar och spelare, delar den aktuella tickbudgeten och kan inte avbrytas.
+
+En plugin hör `"plugin_enabled"` för andra pluginer som laddats klart efter den. Den globala hanteraren får pluginens id i `plugin`. Den får inga tidigare notifieringar. Deklarera obligatoriska beroenden i manifestet. För ett beroende som exporterar en tjänst, använd [`service_lookup`](services.md) med `messaging` under laddningen för att kontrollera versionen du behöver.
+
+En bekräftad omladdning skickar `"plugin_disabled"` med `reason` satt till `reload`, sedan `"plugin_enabled"`. En nekad laddning eller ersättning ger ingen notifiering om aktivering eller omladdning. När ett fel inaktiverar en plugin hör observatörer `budget` för en gräns för tid eller bränsle och `faults` för en panik eller misslyckad status. Värden levererar dessa utanför det misslyckade anropet, vid nästa tick eller före en omladdning eller avstängning. Ett lyssnarfel väntar tills den aktuella notifieringen är klar. Den slutliga avstängningen körs i omvänd ordning och rapporterar `unload` bara till lyssnare som fortfarande körs. En reversibel överlämning skickar inga urladdningsnotifieringar.
+
+Utlöses i dag: `"autosave"`, `"block_break"`, `"block_break_check"`, `"block_break_committed"`, `"block_physics"`, `"block_place"`, `"block_placed"`, `"brew"`, `"brew_start"`, `"chunk_load"`, `"chunk_unload"`, `"command_preprocess"`, `"configuration_start"`, `"container_close"`, `"container_open"`, `"craft_item"`, `"datapack_reload"`, `"effect_apply"`, `"entity_damage"`, `"entity_death"`, `"entity_heal"`, `"explosion"`, `"falling_block_land"`, `"game_rule_change"`, `"hot_restart_adopt"`, `"inventory_click"`, `"item_consumed"`, `"item_drop"`, `"item_pickup"`, `"item_pickup_committed"`, `"piston_committed"`, `"piston_move"`, `"player_action"`, `"player_attack_entity"`, `"player_boxes_changed"`, `"player_break_check"`, `"player_break_result"`, `"player_change_world"`, `"player_chat"`, `"player_crafted"`, `"player_death"`, `"player_effect_removed"`, `"player_equipment_changed"`, `"player_experience_gain"`, `"player_interact_block"`, `"player_interact_entity"`, `"player_item_wear"`, `"player_join"`, `"player_kick"`, `"player_level_change"`, `"player_login"`, `"player_mined"`, `"player_move"`, `"player_move_block"`, `"player_quit"`, `"player_respawn"`, `"player_slot_change"`, `"player_swing"`, `"player_teleport"`, `"player_transfer"`, `"player_use_item"`, `"plugin_disabled"`, `"plugin_enabled"`, `"portal_use"`, `"pre_auth"`, `"projectile_hit"`, `"redstone_change"`, `"resource_pack_status"`, `"server_started"`, `"server_stopping"`, `"status_ping"`, `"tab_complete"`, `"tick_end"`, `"tick_start"`, `"virtual_interact"`, `"virtual_menu"`, `"weather_change"`, `"world_restore_result"`, `"world_state_change"`. Servern utlöser inte de andra händelserna ännu.

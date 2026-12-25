@@ -5,16 +5,19 @@
 import { LOCALE_LABELS, LOCALES } from '@/lib/i18n/config';
 import { fill, type StoreDict } from '@/lib/i18n/store-en';
 import type { Entry } from './directory';
-import { isDay, type Shelf, type StoreEvent, type Translations } from './listing';
+import { isDay, optionalTitle, type Shelf, type StoreEvent, type Translations } from './listing';
 import { httpsUrl } from './safe';
 
 export type Account = { provider: 'github'; account_id: string };
-export type Named = Account & { login?: string };
+export type Named = Account & { login?: string; verified?: boolean };
 
 export interface Session {
 	account: Account;
+	/** The GitHub login the account last signed in with, when the directory has one. */
+	login?: string | null;
 	form_token: string;
 	admin: boolean;
+	verified?: boolean;
 	expires: number;
 }
 
@@ -108,12 +111,16 @@ export interface Webhooks {
 	events: DirectoryEvent[];
 }
 
-/** A refusal from the service, with its message in the reader's language when it gave one. */
+/** A refusal from the service, with its message in the reader's language when it gave one. A
+ *  refused draft or profile also gives the field at fault, by its name in the API, and why in
+ *  English. */
 export class ApiError extends Error {
 	constructor(
 		readonly status: number,
 		readonly code: string,
 		message: string,
+		readonly field = '',
+		readonly reason = '',
 	) {
 		super(message);
 	}
@@ -128,6 +135,7 @@ export const signInTo = (returnTo: string) => `${SIGN_IN}?return_to=${encodeURIC
  *  TypeError. */
 export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, token?: string, body?: unknown): Promise<T> {
 	const headers: Record<string, string> = {};
+	if (typeof document !== 'undefined' && document.documentElement.lang) headers['Accept-Language'] = document.documentElement.lang;
 	const file = body instanceof Blob;
 	if (method !== 'GET') {
 		headers['Content-Type'] = file ? 'application/octet-stream' : 'application/json';
@@ -141,8 +149,9 @@ export async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: st
 	});
 	const value: unknown = await res.json().catch(() => null);
 	if (!res.ok) {
-		const e = (value ?? {}) as { error?: unknown; message?: unknown };
-		throw new ApiError(res.status, typeof e.error === 'string' ? e.error : '', typeof e.message === 'string' ? e.message : '');
+		const e = (value ?? {}) as Record<string, unknown>;
+		const text = (key: string) => (typeof e[key] === 'string' ? e[key] : '');
+		throw new ApiError(res.status, text('error'), text('message'), text('field'), text('reason'));
 	}
 	return value as T;
 }
@@ -183,6 +192,10 @@ export interface PendingMedia {
 	sha256: string;
 	kind: 'icon' | 'gallery' | 'trailer';
 	alt: string;
+	width: number;
+	height: number;
+	/** How wide it is in pixels of its own when it's pixel art. */
+	pixels?: number | null;
 	url: string | null;
 }
 
@@ -234,7 +247,9 @@ export function deliveryStatus(status: number | null, text: { failed: string; qu
 /** A Unix time in UTC, as "14 Dec 2026, 09:05 UTC" in the reader's language. */
 export function utc(intl: string, seconds: number): string {
 	const f = new Intl.DateTimeFormat(intl, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' });
-	return `${f.format(seconds * 1000)} UTC`;
+	// ICU versions disagree on the en-US separator (" at " or ", "). Keep the compact timestamp stable.
+	const stamp = f.format(seconds * 1000);
+	return `${intl === 'en-US' ? stamp.replace(' at ', ', ') : stamp} UTC`;
 }
 
 export const SHELVES_MAX = 12;
@@ -261,6 +276,7 @@ export function shelfProblems(shelves: Shelf[]): ShelfProblem[] {
 		else if (ids.has(s.id)) out.push({ kind: 'duplicateId', shelf, id: s.id });
 		ids.add(s.id);
 		for (const locale of LOCALES) {
+			if (optionalTitle(locale) && s.title[locale] === undefined) continue;
 			const n = [...(s.title[locale] ?? '')].length;
 			if (n < 1 || n > SHELF_TITLE_MAX) out.push({ kind: 'title', shelf, locale });
 		}
@@ -285,6 +301,7 @@ export type EventProblem =
 export function eventProblems(e: StoreEvent): EventProblem[] {
 	const out: EventProblem[] = [];
 	for (const locale of LOCALES) {
+		if (optionalTitle(locale) && e.title[locale] === undefined) continue;
 		const n = [...(e.title[locale] ?? '')].length;
 		if (n < 1 || n > SHELF_TITLE_MAX) out.push({ kind: 'title', locale });
 	}
@@ -350,3 +367,47 @@ export function problemLines(d: StoreDict, shelves: Shelf[], problems: ShelfProb
 		}
 	});
 }
+
+/** One of the signed-in admin's MCP keys. The token itself is only in the answer that issued it. */
+export interface AdminKey {
+	id: string;
+	created: number;
+	expires: number;
+}
+
+/** The most admin keys an account can hold. Each lasts 30 days. */
+export const ADMIN_KEYS_MAX = 3;
+
+export const adminKeys = () => api<{ keys: AdminKey[] }>('GET', '/admin/mcp-keys').then((r) => r.keys);
+export const issueAdminKey = (token: string) => api<{ key: AdminKey; token: string }>('POST', '/admin/mcp-keys', token);
+export const revokeAdminKey = (token: string, id: string) => api<null>('DELETE', `/admin/mcp-keys/${encodeURIComponent(id)}`, token);
+
+/** The admin MCP tools and the arguments each requires. */
+export const ADMIN_MCP_TOOLS: readonly { name: string; required: readonly string[] }[] = [
+	{ name: 'list_pending', required: [] },
+	{ name: 'list_decisions', required: [] },
+	{ name: 'approve_release', required: ['sha256'] },
+	{ name: 'reject_release', required: ['sha256'] },
+	{ name: 'publish_release', required: ['sha256'] },
+	{ name: 'revoke_release', required: ['sha256'] },
+	{ name: 'take_down_release', required: ['sha256', 'reason'] },
+	{ name: 'list_pending_media', required: [] },
+	{ name: 'approve_media', required: ['project', 'sha256'] },
+	{ name: 'reject_media', required: ['project', 'sha256', 'reason'] },
+	{ name: 'take_down_media', required: ['sha256', 'reason'] },
+	{ name: 'list_verified', required: [] },
+	{ name: 'verify_creator', required: ['account'] },
+	{ name: 'unverify_creator', required: ['account'] },
+];
+
+/** A creator whose releases and media skip review. */
+export interface VerifiedCreator {
+	account: Account;
+	login: string | null;
+	verified_by: Account;
+	verified_at: number;
+}
+
+export const verifiedCreators = () => api<{ verified: VerifiedCreator[] }>('GET', '/admin/verified').then((r) => r.verified);
+export const setVerified = (token: string, a: { provider: string; account_id: string }, verified: boolean) =>
+	api<{ verified: boolean; changed: boolean }>(verified ? 'PUT' : 'DELETE', `/admin/verified/${encodeURIComponent(a.provider)}/${encodeURIComponent(a.account_id)}`, token);

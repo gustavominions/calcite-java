@@ -6,7 +6,7 @@ module test.updater
 
 import command.dispatcher.{entity_types}
 import server.build_info.{current_target}
-import server.commands.{OWNERS, Parsed, UpdateAsk, UpgradeAsk, full_tree, parse_in}
+import server.commands.{OWNERS, Parsed, PluginAsk, UpdateAsk, UpgradeAsk, full_tree, parse_in}
 import server.config.{CalciteConfig, default_text}
 import plugin.wasm_sidecar.{library_name}
 import server.updater.{
@@ -18,7 +18,7 @@ import server.updater.{
 }
 import server.i18n.{Locale, updater_rollback_undone}
 import server.log.{Log}
-import server.plugin_set.{PluginPaths, RESTORE_PENDING, ROLLBACK_POINT, restore_pending, snapshot, unmark_restore}
+import server.plugin_set.{PluginPaths, RESTORE_PENDING, ROLLBACK_POINT, restore_pending, rollback_point, snapshot, update_rollback_point}
 import java.properties.{Properties}
 import std.bytes.{hex}
 import std.env.{os, variable}
@@ -29,6 +29,8 @@ import std.path
 import std.process.{Command, current_exe, exit}
 import std.tar.{Writer as TarWriter}
 import std.zip.{Writer as ZipWriter}
+import std.thread
+import std.time.{Instant}
 
 fn check(got: String, want: String) {
     if got != want {
@@ -122,6 +124,147 @@ fn check_boot_settle(root: String) {
     out.close()
 }
 
+// Settles `exe` as a cold start does.
+fn cold_start(exe: String) {
+    var out = Log.console()
+    out.hold()
+    check_bool(settle_update(exe, false, Locale.En, mut out), true, "a cold start")
+    out.discard()
+    out.close()
+}
+
+// A Windows release's PDB goes in at the start that runs its program, not before, as the server
+// running till then prints its traces from the one there. A rollback puts the old one back the same
+// way, and nothing about it stops either (CAL-2670). The files are named here as Windows looks for
+// them.
+fn check_symbols(root: String) {
+    let dir = path.join(root, "symbols")
+    make_dir_all(dir.copy())!
+    let exe = path.join(dir.copy(), if os() == "windows" { "calcite.exe" } else { "calcite" })
+    let lib = library_path(exe.copy())
+    let pdb = path.join(dir.copy(), "calcite.pdb")
+    let staged = "{pdb}.new"
+    let kept = "{pdb}.prev"
+
+    // Read from both kinds of archive, and one staged before is cleared by an archive without one.
+    var with_pdb = ZipWriter.new()
+    with_pdb.add(String("calcite/calcite.exe"), String("PROGRAM").to_bytes(), level: 6, mode: 0o755)
+    with_pdb.add(String("calcite/calcite.pdb"), String("ZIP_PDB").to_bytes(), level: 6, mode: 0o644)
+    check_bool(extract_release(with_pdb.finish(), true, exe.copy())!, false, "a zip without the library")
+    check_bool(is_file(staged.copy()), true, "the zip's PDB is staged")
+    check(text_of(staged.copy()), "ZIP_PDB")
+    var without = TarWriter.new()
+    without.add(String("calcite/calcite"), String("PROGRAM").to_bytes(), mode: 0o755)
+    check_bool(extract_release(without.finish_gz(6), false, exe.copy())!, false, "a tar.gz without the library")
+    check_bool(is_file(staged.copy()), false, "a PDB staged before is cleared")
+
+    // The next start after an update puts the new one in, and the next one after a rollback the old
+    // one, twice over.
+    write_text(exe.copy(), String("OLD"))!
+    write_text(lib.copy(), String("LIB_OLD"))!
+    write_text(pdb.copy(), String("PDB_OLD"))!
+    stage(exe.copy(), "NEW", some(String("LIB_NEW")))
+    write_text(staged.copy(), String("PDB_NEW"))!
+    _ = swap_in_release(exe.copy(), true)!
+    check(text_of(exe.copy()), "NEW")
+    check(text_of(pdb.copy()), "PDB_OLD")
+    check(text_of(staged.copy()), "PDB_NEW")
+    check_settled(exe.copy())
+    cold_start(exe.copy())
+    check(text_of(pdb.copy()), "PDB_NEW")
+    check(text_of(kept.copy()), "PDB_OLD")
+    check_bool(is_file(staged.copy()), false, "a start leaves the update's PDB staged")
+    for _ in 0..2 {
+        check_bool(rollback_binary(exe.copy())! == none, true, "a rollback that tidied up says so")
+        check(text_of(exe.copy()), "OLD")
+        check_settled(exe.copy())
+        cold_start(exe.copy())
+        check(text_of(pdb.copy()), "PDB_OLD")
+        check_bool(is_file(staged.copy()), false, "a start leaves the rollback's PDB staged")
+    }
+
+    // A rollback before the update's first start: the one of the program still running never leaves.
+    stage(exe.copy(), "NEW", none)
+    write_text(staged.copy(), String("PDB_NEW"))!
+    _ = swap_in_release(exe.copy(), false)!
+    _ = rollback_binary(exe.copy())!
+    check(text_of(pdb.copy()), "PDB_OLD")
+    cold_start(exe.copy())
+    check(text_of(exe.copy()), "OLD")
+    check(text_of(pdb.copy()), "PDB_OLD")
+
+    // Two updates with no start between them: a rollback goes back to the first one, with its PDB.
+    for build in ["ONE", "TWO"] {
+        var release = ZipWriter.new()
+        release.add(String("calcite/calcite.exe"), String(build).to_bytes(), level: 6, mode: 0o755)
+        release.add(String("calcite/calcite.pdb"), "PDB_{build}".to_bytes(), level: 6, mode: 0o644)
+        check_bool(extract_release(release.finish(), true, exe.copy())!, false, build)
+        _ = swap_in_release(exe.copy(), false)!
+    }
+    check(text_of(staged.copy()), "PDB_TWO")
+    check(text_of(kept.copy()), "PDB_ONE")
+    _ = rollback_binary(exe.copy())!
+    cold_start(exe.copy())
+    check(text_of(exe.copy()), "ONE")
+    check(text_of(pdb.copy()), "PDB_ONE")
+    write_text(exe.copy(), String("OLD"))!
+    write_text(pdb.copy(), String("PDB_OLD"))!
+
+    // A swap that fails leaves the old one, and nothing staged.
+    let blocker = path.join("{exe}.kept", "blocker")
+    make_dir_all(blocker)!
+    stage(exe.copy(), "NEW", some(String("LIB_NEW")))
+    write_text(staged.copy(), String("PDB_NEW"))!
+    if let ok(_) = swap_in_release(exe.copy(), true) { panic("a swap with its program blocked went through") }
+    check(text_of(exe.copy()), "OLD")
+    check(text_of(pdb.copy()), "PDB_OLD")
+    check_bool(is_file(staged.copy()), false, "a failed swap leaves its PDB staged")
+    remove_dir_all("{exe}.kept")!
+    check_settled(exe.copy())
+    cold_start(exe.copy())
+    check(text_of(pdb.copy()), "PDB_OLD")
+
+    // A release without one still goes in. The one there is the old program's, so a rollback leaves
+    // it too, and doesn't put back the one an earlier update kept.
+    write_text(kept.copy(), String("PDB_OLDER"))!
+    stage(exe.copy(), "NEW", none)
+    _ = swap_in_release(exe.copy(), false)!
+    cold_start(exe.copy())
+    check(text_of(exe.copy()), "NEW")
+    check(text_of(pdb.copy()), "PDB_OLD")
+    _ = rollback_binary(exe.copy())!
+    cold_start(exe.copy())
+    check(text_of(exe.copy()), "OLD")
+    check(text_of(pdb.copy()), "PDB_OLD")
+
+    // A swap cut short with its program in: the next start puts the PDB in too, and keeps the old one.
+    write_text(exe.copy(), String("NEW"))!
+    write_text("{exe}.kept", String("OLD"))!
+    write_text(staged.copy(), String("PDB_NEW"))!
+    write_text(swap_journal_path(exe.copy()), String("update leave\n"))!
+    cold_start(exe.copy())
+    check(text_of(pdb.copy()), "PDB_NEW")
+    check(text_of(kept.copy()), "PDB_OLD")
+    check_settled(exe.copy())
+
+    // One that can't be replaced now, as on Windows while a debugger has it open: the update and the
+    // start go through, and the start after that puts the new one in. Here a folder stands in its
+    // place.
+    remove_file(pdb.copy())!
+    make_dir_all(path.join(pdb.copy(), "blocker"))!
+    stage(exe.copy(), "NEWER", none)
+    write_text(staged.copy(), String("PDB_NEWER"))!
+    check_bool(swap_in_release(exe.copy(), false)!.unsettled == none, true, "an update whose PDB has to wait says nothing of it")
+    check(text_of(exe.copy()), "NEWER")
+    cold_start(exe.copy())
+    check(text_of(staged.copy()), "PDB_NEWER")
+    check_settled(exe.copy())
+    remove_dir_all(pdb.copy())!
+    cold_start(exe.copy())
+    check(text_of(pdb.copy()), "PDB_NEWER")
+    check_bool(is_file(staged), false, "the start after that leaves the PDB staged")
+}
+
 // Checks no swap is left under way beside `exe`.
 fn check_settled(exe: String) {
     check_bool(is_file(swap_journal_path(exe.copy())), false, "a swap left its journal")
@@ -163,22 +306,45 @@ fn check_commands() {
         ok(Parsed.Upgrade(UpgradeAsk.Apply(ver, bak, plugs, force))) => check("[{ver}] {bak} {plugs} {force}", "[26.5] false false false"),
         _ => panic("failed to parse `upgrade 26.5 --no-backup --no-plugins`"),
     }
-    match parse_in(t, String("plugin search Sample Tools"), OWNERS, types) {
-        ok(Parsed.Update(UpdateAsk.PluginSearch(query, 0))) => check(query, "Sample Tools"),
-        _ => panic("failed to parse plugin search"),
-    }
-    for release in ["sample", "sample@1.0.0"] {
-        let input = "plugin install {release}"
-        match parse_in(t, input.copy(), OWNERS, types) {
-            ok(Parsed.Update(UpdateAsk.PluginInstall(wanted, 0))) => check(wanted, String(release)),
-            _ => panic("failed to parse plugin install"),
+    for (input, want) in [
+        ("plugin", "list"), ("plugin list", "list"),
+        ("plugin browse", "browse 1"), ("plugin browse 3", "browse 3"),
+        ("plugin search Sample Tools", "search [Sample Tools] 1"), ("plugin search Sample Tools --page 2", "search [Sample Tools] 2"),
+        ("plugin search a --page 0", "search [a --page 0] 1"), ("plugin search --page 2", "search [--page 2] 1"),
+        ("plugin info sample", "info sample"),
+        ("plugin install sample", "install sample"), ("plugin install sample@1.0.0", "install sample@1.0.0"),
+        ("plugin update", "check"), ("plugin update check", "check"), ("plugin update all", "update all"), ("plugin update sample", "update sample"),
+        ("plugin remove sample", "remove sample false"), ("plugin remove sample --data", "remove sample true"),
+        ("plugin rollback", "rollback false"), ("plugin rollback confirm", "rollback true"),
+    ] {
+        match parse_in(t, String(input), OWNERS, types) {
+            ok(Parsed.Update(UpdateAsk.Plugin(ask))) => {
+                check(plugin_ask(ask), String(want))
+                let changes = want.starts_with("install") or want.starts_with("update") or want.starts_with("remove") or want == "rollback true"
+                if ask.changes() != changes { panic("`{input}` changes the server: {ask.changes()}") }
+            },
+            _ => panic("failed to parse `{input}`"),
         }
-        if let ok(_) = parse_in(t, input, OWNERS - 1, types) {
-            panic("non-owner could install a plugin")
+        if let ok(_) = parse_in(t, String(input), OWNERS - 1, types) {
+            panic("`{input}` ran for someone who isn't an owner")
         }
     }
-    if let ok(_) = parse_in(t, String("plugin search Sample"), OWNERS - 1, types) {
-        panic("non-owner could search the directory")
+    for input in ["plugin browse 0", "plugin search", "plugin info", "plugin install", "plugin remove", "plugin remove sample --all", "plugin remove a b", "plugin rollback now", "plugin nothing"] {
+        if let ok(_) = parse_in(t, String(input), OWNERS, types) { panic("`{input}` ran") }
+    }
+}
+
+fn plugin_ask(ask: PluginAsk) -> String {
+    return match ask {
+        PluginAsk.List => String("list"),
+        PluginAsk.Browse(page) => "browse {page}",
+        PluginAsk.Search(query, page) => "search [{query}] {page}",
+        PluginAsk.Info(id) => "info {id}",
+        PluginAsk.Install(release) => "install {release}",
+        PluginAsk.UpdateCheck => String("check"),
+        PluginAsk.Update(id) => "update {id.copy() ?? String("all")}",
+        PluginAsk.Remove(id, data) => "remove {id} {data}",
+        PluginAsk.Rollback(confirmed) => "rollback {confirmed}",
     }
 }
 
@@ -192,37 +358,39 @@ fn way_name(w: RestartWay) -> String {
 }
 
 // How a ready update restarts, for every mix of what it hangs on (CAL-1732): Windows always
-// cold, a plugin rollback cold everywhere, players waited for only where `empty` asks it, and
-// a restart under way waited for before any restart on Linux and macOS.
+// cold, a plugin rollback and a server that any restart stops first (D2645, D2655) cold everywhere,
+// players waited for only where `empty` asks it, and a restart under way waited for before any
+// restart on Linux and macOS.
 fn check_restart_ways() {
     for windows in [false, true] {
         for when_empty in [false, true] {
             for players in [false, true] {
                 for busy in [false, true] {
-                    for plugins in [false, true] {
+                    for (plugins, first) in [(false, false), (false, true), (true, false), (true, true)] {
                         let want = if when_empty and players {
                             "wait-empty"
                         } else if windows {
                             "cold"
                         } else if busy {
                             "wait-restart"
-                        } else if plugins {
+                        } else if plugins or first {
                             "cold"
                         } else {
                             "hot"
                         }
-                        let label = "windows {windows} empty {when_empty} players {players} busy {busy} plugins {plugins}"
-                        if way_name(restart_way(windows, when_empty, players, busy, plugins)) != want {
-                            panic("{label}: got {way_name(restart_way(windows, when_empty, players, busy, plugins))}, want {want}")
+                        let label = "windows {windows} empty {when_empty} players {players} busy {busy} plugins {plugins} stops first {first}"
+                        let got = way_name(restart_way(windows, when_empty, players, busy, plugins, first))
+                        if got != want {
+                            panic("{label}: got {got}, want {want}")
                         }
                     }
                 }
             }
         }
-        for plugins in [false, true] {
-            let after = restart_after_wait(windows, plugins)
-            check_bool(is_hot(after), not windows and not plugins, "after a wait")
-            check(way_name(after), String(if windows or plugins { "cold" } else { "hot" }))
+        for (plugins, first) in [(false, false), (false, true), (true, false), (true, true)] {
+            let after = restart_after_wait(windows, plugins, first)
+            check_bool(is_hot(after), not windows and not plugins and not first, "after a wait")
+            check(way_name(after), String(if windows or plugins or first { "cold" } else { "hot" }))
         }
     }
 }
@@ -254,28 +422,47 @@ fn check_windows_launcher() {
     remove_dir_all(root)!
 }
 
+// Waits till `u` isn't busy, which it is while an event of `what` hasn't been taken.
+fn quiet(u: mut Updater, what: str) {
+    let began = unsafe { Instant.now() }
+    var got = 0
+    while u.busy() {
+        assert(unsafe { Instant.now() }.secs_since(began) < 20.0, "{what}: the updater is busy for good")
+        while let _ = u.next_event() {
+            got += 1
+        }
+        unsafe { thread.sleep(1000000) }
+    }
+    check_bool(got > 0, true, what)
+}
+
 pub fn main() {
     if variable("CALCITE_TEST_WINDOWS_LAUNCHER") == some(String("1")) { exit(23) }
     if os() == "windows" { check_windows_launcher() }
     check_restart_ways()
     // 1. Config defaults and parsing
     let d = CalciteConfig.defaults()
-    check("{d.auto_update} {d.auto_update_when} {d.auto_upgrade}", "check anytime false")
+    check("{d.auto_update} {d.auto_update_when}", "check anytime")
     var props = Properties.new()
     props.set("auto-update", "apply")
     props.set("auto-update-when", "empty")
+    // A file from before the setting was taken out still has its line, which changes nothing
+    // (CAL-2711).
     props.set("auto-upgrade", "true")
     let c = CalciteConfig.from(props)
-    check("{c.auto_update} {c.auto_update_when} {c.auto_upgrade}", "apply empty true")
+    check("{c.auto_update} {c.auto_update_when} [{c.problem() ?? String()}]", "apply empty []")
     if default_text().find("auto-update=check") == none {
         panic("default_text missing auto-update=check")
     }
+    if default_text().find("auto-upgrade") != none {
+        panic("default_text still has auto-upgrade")
+    }
 
     // 2. Tag validation & version comparison
-    for good in ["nightly", "nightly-2026-12-10", "nightly-2026-12-10.2", "nightly-26.3", "26.3-2026-12-10", "26.3-2026-12-10.3"] {
+    for good in ["v1.0.0", "nightly", "nightly-2026-12-10", "nightly-2026-12-10.2", "nightly-26.3", "26.3-2026-12-10", "26.3-2026-12-10.3"] {
         check_bool(valid_release_tag(String(good)), true, good)
     }
-    for bad in ["", "../evil", "nightly-2026-12-10.", "nightly-2026-12-10.abc", "nightly-2026-12-10?x=1", "v1.0.0", "nightly/foo"] {
+    for bad in ["", "../evil", "nightly-2026-12-10.", "nightly-2026-12-10.abc", "nightly-2026-12-10?x=1", "v1.0", "v01.0.0", "v1.0.0-rc1", "nightly/foo"] {
         check_bool(valid_release_tag(String(bad)), false, bad)
     }
     check("{compare_mc_versions(String("26.4"), String("26.5"))}", "-1")
@@ -647,6 +834,7 @@ pub fn main() {
         var zl = ZipWriter.new()
         zl.add(String("calcite/calcite.exe"), String("NEW_ZIP_BINARY").to_bytes(), level: 6, mode: 0o755)
         zl.add("calcite/{library_name()}", String("NEW_ZIP_LIBRARY").to_bytes(), level: 6, mode: 0o644)
+        zl.add(String("calcite/calcite.pdb"), String("NEW_ZIP_PDB").to_bytes(), level: 6, mode: 0o644)
         zl.finish()
     } else {
         var tl = TarWriter.new()
@@ -670,7 +858,6 @@ pub fn main() {
         world_dir: world_dir.copy(),
         backups_dir: path.join(root.copy(), "upgrade-backups"),
         auto_update: String("off"),
-        auto_upgrade: false,
         initial_delay_ms: 60000,
         check_interval_ms: 60000,
         current_version: String("26.4"),
@@ -701,7 +888,7 @@ pub fn main() {
         }
         while let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _ } => restarted_after_undone = true,
+                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _, client: _ } => restarted_after_undone = true,
                 UpdateEvent.Log(_, msg) => {
                     if msg == undone_line {
                         said_undone = true
@@ -720,9 +907,76 @@ pub fn main() {
     check(text_of(fake_exe.copy()), "OLD_V1")
     check(text_of(lib.copy()), "LIB_V1")
 
-    // Serve requests until ReadyHotRestart arrives for `update`
+    // It's busy from when it's asked till what came of that was taken, so a server doesn't stop to
+    // sleep in between, and as it checks by itself (D2663).
+    var alone = Updater.start_with(UpdaterSetup {
+        manifest_url: "{base_url}api/releases.json",
+        release_base: "{base_url}releases/download",
+        exe_path: fake_exe.copy(),
+        world_dir: world_dir.copy(),
+        backups_dir: path.join(root.copy(), "upgrade-backups"),
+        auto_update: String("check"),
+        initial_delay_ms: 0,
+        check_interval_ms: 600000,
+        current_version: String("26.4"),
+        current_commit: String("0000000old"),
+        current_tag: String("nightly-2026-12-10"),
+        target: target.copy(),
+    })
+    let checked = srv.next(20000) ?? panic("the updater never checked by itself")
+    check_bool(alone.busy(), true, "it's busy checking by itself")
+    srv.respond(checked, Response.json(String(manifest_json)))
+    quiet(mut alone, "its own check")
+    alone.send(UpdateMsg.ReplyTo(42))
+    alone.send(UpdateMsg.CheckUpdate)
+    check_bool(alone.busy(), true, "it's busy as soon as it's asked")
+    let asked_for = srv.next(20000) ?? panic("the updater never checked as it was asked to")
+    check_bool(alone.busy(), true, "it's busy till it's answered")
+    srv.respond(asked_for, Response.json(String(manifest_json)))
+    quiet(mut alone, "a check it was asked for")
+    alone.stop()
+
+    // A check a player asked for from chat comes back as theirs, each line of it, and the check
+    // the console asks for after it comes back as the log's alone. Lines left of the checks before
+    // come first, as the log's.
+    updater.send(UpdateMsg.ReplyTo(42))
+    updater.send(UpdateMsg.CheckUpdate)
+    updater.send(UpdateMsg.CheckUpdate)
+    var theirs = 0
+    var others = 0
+    var log_after = 0
+    guard = 0
+    while log_after == 0 and guard < 200 {
+        if let req = srv.next(25) {
+            if req.path == "/api/releases.json" {
+                srv.respond(req, Response.json(String(manifest_json)))
+            } else {
+                srv.respond(req, Response.text(String("not found"), 404))
+            }
+        }
+        while let ev = updater.next_event() {
+            match ev {
+                UpdateEvent.PluginLog(_, _, client) => {
+                    check_bool(log_after == 0, true, "a line of the player's check came after the console's")
+                    if client == 42 { theirs += 1 } else { others += 1 }
+                },
+                UpdateEvent.Log(_, _) => {
+                    if theirs > 0 { log_after += 1 }
+                },
+                _ => {},
+            }
+        }
+        guard += 1
+    }
+    check_bool(theirs > 0, true, "the player who asked for a check was told what came of it")
+    check_bool(others == 0, true, "a player's check was told to someone else")
+    check_bool(log_after > 0, true, "the console's check after the player's was answered in the log")
+
+    // Serve requests until ReadyHotRestart arrives for `update`, checking client attribution
+    updater.send(UpdateMsg.ReplyTo(42))
     updater.send(UpdateMsg.ApplyUpdate { tag: String(), include_plugins: false, force: false })
     var got_hot_restart = false
+    var hot_restart_client: u64 = 0
     var said_library = false
     guard = 0
     while not got_hot_restart and guard < 200 {
@@ -739,11 +993,13 @@ pub fn main() {
         }
         while let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag, commit: _, auto: _ } => {
+                UpdateEvent.ReadyHotRestart { tag, commit: _, auto: _, client } => {
                     check(tag, "nightly-2026-12-11")
+                    hot_restart_client = client
                     got_hot_restart = true
                 },
-                UpdateEvent.Log(_, msg) => {
+                UpdateEvent.PluginLog(_, msg, client) => {
+                    check_bool(client == 42, true, "update log attributed to player 42")
                     if msg.contains("Wasmtime library at {lib}") {
                         said_library = true
                     }
@@ -754,11 +1010,13 @@ pub fn main() {
         guard += 1
     }
     check_bool(got_hot_restart, true, "received ReadyHotRestart")
+    check_bool(hot_restart_client == 42, true, "ReadyHotRestart carries the player who asked")
     let expected_bin = if arch_file.ends_with(".zip") { "NEW_ZIP_BINARY" } else { "NEW_TAR_BINARY" }
     check(read_text(fake_exe.copy())! ?? String(), expected_bin)
     let expected_lib = if arch_file.ends_with(".zip") { "NEW_ZIP_LIBRARY" } else { "NEW_TAR_LIBRARY" }
     check(text_of(lib.copy()), expected_lib)
     check(text_of(prev_library_path(fake_exe.copy())), "LIB_V1")
+    if arch_file.ends_with(".zip") { check(text_of(path.join(root.copy(), "calcite.pdb.new")), "NEW_ZIP_PDB") }
     check_bool(said_library, true, "the update says it put the library in")
     check_bool(update_undone(fake_exe.copy()), false, "the update that went in clears the undone mark")
 
@@ -803,8 +1061,9 @@ pub fn main() {
         _ = srv.next(25)
         while let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag, commit: _, auto: _ } => {
+                UpdateEvent.ReadyHotRestart { tag, commit: _, auto: _, client } => {
                     check(tag, "previous")
+                    check_bool(client == 0, true, "console rollback carries client 0")
                     rolled_back_staged = true
                 },
                 UpdateEvent.Log(_, msg) => check_bool(msg == updater_rollback_undone(Locale.En), false, "a staged update's rollback refused"),
@@ -818,8 +1077,9 @@ pub fn main() {
     check(text_of(lib.copy()), "LIB_V1")
     check_bool(update_undone(fake_exe.copy()), false, "a rollback that went in clears the mark")
 
-    // A binary update staged after a plugins-only rollback point still goes back with the plugins:
-    // the rollback doesn't leave the new program in place because the point says plugins-only.
+    // A binary update staged after a plugins-only rollback point goes back without the plugins:
+    // the point is an older change's, which the update isn't (D2520). `/plugin rollback` still
+    // has it.
     let rollback_backups = path.join(root.copy(), "upgrade-backups")
     make_dir_all(path.join(root.copy(), "plugins"))!
     make_dir_all(path.join(root.copy(), "plugins-data/p"))!
@@ -846,7 +1106,7 @@ pub fn main() {
         }
         while let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _ } => staged_binary = true,
+                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _, client: _ } => staged_binary = true,
                 _ => {},
             }
         }
@@ -861,8 +1121,8 @@ pub fn main() {
         _ = srv.next(25)
         while let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _ } => rolled_back_with_binary = true,
-                UpdateEvent.ReadyColdPluginUpdate { tag: _, commit: _, with_binary: _ } => rolled_back_with_binary = true,
+                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _, client: _ } => rolled_back_with_binary = true,
+                UpdateEvent.ReadyColdPluginUpdate { tag: _, commit: _, with_binary: _, client: _ } => rolled_back_with_binary = true,
                 _ => {},
             }
         }
@@ -870,10 +1130,12 @@ pub fn main() {
     }
     check_bool(rolled_back_with_binary, true, "the rollback answered")
     check(text_of(fake_exe.copy()), "OLD_V1")
-    check_bool(restore_pending(rollback_backups.copy()), true, "the plugin rollback is pending")
-    unmark_restore(rollback_backups.copy())!
+    check_bool(restore_pending(rollback_backups.copy()), false, "the plugins went back with the program")
+    check_bool(rollback_point(rollback_backups.copy()) == some(rollback_snap.dir.copy()), true, "the plugin change's rollback point is kept")
 
-    // Verify cross-version upgrade backs up world and emits ReadyColdUpgrade
+    // Verify cross-version upgrade backs up world and emits ReadyColdUpgrade. It's the last change
+    // too, so `/update rollback` leaves an older plugin change's plugins alone after it.
+    write_text(path.join(rollback_backups.copy(), String(ROLLBACK_POINT)), "plugins-only\n{rollback_snap.dir}\n")!
     var got_cold_upgrade = false
     updater.send(UpdateMsg.ApplyUpgrade { target_version: String("26.5"), backup: true, include_plugins: true, force: false })
     guard = 0
@@ -903,11 +1165,13 @@ pub fn main() {
         guard += 1
     }
     check_bool(got_cold_upgrade, true, "received ReadyColdUpgrade")
+    check_bool(rollback_point(rollback_backups.copy()) != none and update_rollback_point(rollback_backups.copy()) == none, true, "an upgrade is the last change")
 
     // Clean up any backups folder created in cwd by handle_apply_upgrade, and join worker cleanly.
     updater.stop()
     srv.shutdown(1000)
     check_boot_settle(root.copy())
+    check_symbols(root.copy())
     remove_dir_all(root)!
     println("ok")
 }

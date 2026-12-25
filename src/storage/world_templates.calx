@@ -1,10 +1,12 @@
 module storage.world_templates
 
+import nbt.tag.{Tag}
 import std.bytes.{hex}
 import std.fs.{Kind, copy, kind, list, make_dir, open, remove_dir_all, rename_synced, walk, write}
 import std.hash.{sha256}
-import std.path.{join}
+import std.path.{join, parent_dir}
 import storage.pin.{pin_read}
+import storage.world.{write_compressed}
 
 pub fn template_name(name: String) -> bool {
     if name.is_empty() or name.len() > 64 { return false }
@@ -89,6 +91,28 @@ pub fn stage_template(root: String, templates: String, name: String, pause: own 
     return stage
 }
 
+// What a new world's folder is called till it's moved in, and what's added to the name of its
+// settings till they are. No world can have a `~` in its name.
+const NEW: str = "~calcite-new"
+
+/// An empty folder to make the world at `folder` in, for `publish` to move in whole. It's beside it,
+/// as `folder` can be on another disk than `.calcite-world-ops`. Worlds are made one at a time, so
+/// what's there already is what a kill left.
+pub fn stage_new(folder: String) -> String ! String {
+    let stage = join(parent_dir(folder) ?? ".", NEW)
+    try clear_stage(stage.copy())
+    try directory(stage.copy())
+    return stage
+}
+
+/// Writes a world's settings to `file`, which isn't there yet. They're moved in whole, as
+/// `write_compressed` makes an empty file first, and a world that a kill leaves with one never opens.
+pub fn write_settings(file: String, settings: Tag) ! String {
+    let new = "{file}{NEW}"
+    if let err(e) = write_compressed(settings, new) { fail "{new}: {e}" }
+    try publish(new, file)
+}
+
 pub fn publish(stage: String, target: String) ! String {
     let ok(none) = kind(target.copy()) else fail "{target} already exists"
     if let err(e) = rename_synced(stage, target.copy()) { fail "{target}: {e}" }
@@ -112,9 +136,19 @@ fn recover(target: String, backup: String) ! String {
     }
     match kind(target.copy()) {
         ok(none) => try publish(backup, target),
-        ok(some(Kind.Dir)) => try clear_stage(backup),
+        ok(some(Kind.Dir)) => {
+            // One made since, as the folder a world inside it needs, isn't what the backup is of.
+            if not is_managed(target.copy()) { fail "{target} isn't the world whose older files are in {backup}" }
+            try clear_stage(backup)
+        },
         _ => fail "{target} is not a directory",
     }
+}
+
+// What's left of a deleted world. The folder set aside goes last, as it's how `recover_world`
+// knows that the snapshot is to go too.
+fn clear_deleted(root: String, name: String) ! String {
+    for slot in ["snapshot-previous", "snapshot", "deleted"] { try clear_stage(backup_for(root.copy(), name.copy(), slot)) }
 }
 
 pub fn recover_world(root: String, name: String, target: String) ! String {
@@ -125,12 +159,7 @@ pub fn recover_world(root: String, name: String, target: String) ! String {
         _ => fail "{work} is not a directory",
     }
     try clear_stage(join(work, "copy"))
-    let deleted = backup_for(root.copy(), name.copy(), "deleted")
-    if let ok(some(Kind.Dir)) = kind(deleted.copy()) {
-        try clear_stage(backup_for(root.copy(), name.copy(), "snapshot-previous"))
-        try clear_stage(backup_for(root.copy(), name.copy(), "snapshot"))
-        try clear_stage(deleted)
-    }
+    if let ok(some(Kind.Dir)) = kind(backup_for(root.copy(), name.copy(), "deleted")) { try clear_deleted(root.copy(), name.copy()) }
     try recover(target, backup_for(root, name, "previous"))
 }
 
@@ -194,10 +223,13 @@ fn replace_world(stage: String, target: String, backup: String) ! String {
         try recover(target, backup)
         fail why
     }
-    try clear_stage(backup)
+    // It's done, so what's left of the one before is only in the way: it goes as the name's used next.
+    if let err(_) = clear_stage(backup) {}
 }
 
-pub fn lifecycle(root: String, namespace: String, path: String, op: u8, gate: own Receiver<bool>?) ! String {
+/// The folder of the world `namespace:path`, ready for the operation `op`, with one a crash cut short
+/// put right first; or why it can't be done, with nothing of the world changed.
+pub fn ready(root: String, namespace: String, path: String, op: u8) -> String ! String {
     var target = root.copy()
     let parts = "dimensions/{namespace}/{path}".split("/")
     for i in 0..parts.len() {
@@ -210,25 +242,29 @@ pub fn lifecycle(root: String, namespace: String, path: String, op: u8, gate: ow
     let name = "{namespace}:{path}"
     try recover_world(root.copy(), name.copy(), target.copy())
     try check_managed(target.copy())
-    let work = join(root.copy(), ".calcite-world-ops")
-    try directory(work.copy())
+    try directory(join(root.copy(), ".calcite-world-ops"))
     let snapshot = backup_for(root.copy(), name.copy(), "snapshot")
-    let snapshot_backup = backup_for(root.copy(), name.copy(), "snapshot-previous")
-    try recover(snapshot.copy(), snapshot_backup.copy())
-    let stage = join(work.copy(), "copy")
+    try recover(snapshot.copy(), backup_for(root, name, "snapshot-previous"))
+    if op == ROLLBACK { try check_managed(snapshot) }
+    return target
+}
+
+pub fn lifecycle(root: String, namespace: String, path: String, op: u8, gate: own Receiver<bool>?) ! String {
+    let target = try ready(root.copy(), namespace.copy(), path.copy(), op)
+    let name = "{namespace}:{path}"
+    let snapshot = backup_for(root.copy(), name.copy(), "snapshot")
+    let stage = join(root.copy(), ".calcite-world-ops/copy")
     if op == DELETE {
-        let deleted = backup_for(root, name, "deleted")
-        try publish(target, deleted.copy())
-        try clear_stage(snapshot)
-        try clear_stage(deleted)
+        try publish(target, backup_for(root.copy(), name.copy(), "deleted"))
+        // It's gone from here on. What can't be removed yet goes as the name's used next.
+        if let err(_) = clear_deleted(root, name) {}
         return
     }
     if op == SNAPSHOT {
         try copy_world(target, stage.copy(), gate)
-        try replace_world(stage, snapshot, snapshot_backup)
+        try replace_world(stage, snapshot, backup_for(root, name, "snapshot-previous"))
     } else {
         assert(op == ROLLBACK)
-        try check_managed(snapshot.copy())
         try copy_world(snapshot, stage.copy(), gate)
         try replace_world(stage, target, backup_for(root, name, "previous"))
     }

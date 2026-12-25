@@ -11,11 +11,11 @@ Packet-only objects shown to chosen players.
 
 ## virtual_create
 
-Creates a packet-only object, shown to no one yet.
+Creates a packet-only object, shown to no one yet. Returns `not_found` for a world the server doesn't have, `wrong_phase` in a `mob_ai` call, and `denied` past the plugin's 4096 objects or the 128 MiB all plugins' objects share.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 110 | 1.0 | region, global | `virtual` | `virtual` | version-resilient |
+| 110 | 1.0 | region, global, server, live | `virtual` | `virtual` | version-resilient |
 
 ```c
 int32_t calcite_v1_virtual_create(uint64_t ctx, uint32_t kind, const uint8_t* spec_ptr, size_t spec_len, uint64_t* out);
@@ -30,11 +30,11 @@ Result: [`handle:virtual_object`](README.md#handles). The object.
 
 ## virtual_update
 
-Changes a packet-only object, resending it to the players who see it.
+Changes a packet-only object, resending it to the players who see it. Fields left out stay as they were, except for a dialog, whose whole spec is replaced.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 111 | 1.0 | region, global | `virtual` | `virtual` | version-resilient |
+| 111 | 1.0 | region, global, server, live | `virtual` | `virtual` | version-resilient |
 
 ```c
 int32_t calcite_v1_virtual_update(uint64_t ctx, uint64_t object, const uint8_t* spec_ptr, size_t spec_len);
@@ -49,11 +49,11 @@ Returns 0 on success.
 
 ## virtual_show
 
-Shows a packet-only object to a player.
+Shows a packet-only object to a player. Showing it again does nothing. Returns `denied` past what one player may see, or for a dialog another player is looking at.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 112 | 1.0 | region | `virtual` | `virtual` | version-resilient |
+| 112 | 1.0 | region, server, live | `virtual` | `virtual` | version-resilient |
 
 ```c
 int32_t calcite_v1_virtual_show(uint64_t ctx, uint64_t object, uint64_t player);
@@ -72,7 +72,7 @@ Hides a packet-only object from a player.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 113 | 1.0 | region | `virtual` | `virtual` | version-resilient |
+| 113 | 1.0 | region, server, live | `virtual` | `virtual` | version-resilient |
 
 ```c
 int32_t calcite_v1_virtual_hide(uint64_t ctx, uint64_t object, uint64_t player);
@@ -91,7 +91,7 @@ Destroys a packet-only object, removing it from every player who sees it.
 
 | ID | Since | Scopes | Capability | Feature | API |
 | --- | --- | --- | --- | --- | --- |
-| 114 | 1.0 | region, global | `virtual` | `virtual` | version-resilient |
+| 114 | 1.0 | region, global, server, live | `virtual` | `virtual` | version-resilient |
 
 ```c
 int32_t calcite_v1_virtual_destroy(uint64_t ctx, uint64_t object);

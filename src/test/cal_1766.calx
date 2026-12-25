@@ -16,6 +16,7 @@ import chat.language.{Language}
 import java.uuid.{Uuid}
 import nbt.tag.{Tag}
 import protocol.codec.{Codec}
+import protocol.common.{ClientboundKeepAlive, ServerboundKeepAlive}
 import protocol.configuration.{ClientboundFinishConfiguration, ClientboundSelectKnownPacks, ServerboundFinishConfiguration, ServerboundSelectKnownPacks}
 import protocol.handshake.{ClientIntent, ClientIntention}
 import protocol.ids.{PROTOCOL_VERSION}
@@ -171,7 +172,7 @@ fn test_saver_hot_flush_and_idle_trim() {
         saving.tick = 5
         saving.hold()
         for i in 0usize..40usize {
-            saving.save(Save.Player(Uuid.new(1, i64.wrap(i + 1)), "Bot{i}", dummy_player_tag(i)))
+            saving.save(Save.Player(Uuid.new(1, i64.wrap(i + 1)), "Bot{i}", Shared(dummy_player_tag(i))))
         }
         saving.release()
         saving.wait()
@@ -198,7 +199,7 @@ fn test_saver_hot_flush_and_idle_trim() {
         saving.tick = 6
         saving.hold()
         for i in 0usize..5usize {
-            saving.save(Save.Player(Uuid.new(3, i64.wrap(i + 1)), "Small{i}", dummy_player_tag(i)))
+            saving.save(Save.Player(Uuid.new(3, i64.wrap(i + 1)), "Small{i}", Shared(dummy_player_tag(i))))
         }
         saving.release()
         saving.wait()
@@ -212,7 +213,7 @@ fn test_saver_hot_flush_and_idle_trim() {
         saving.tick = 7
         saving.hold()
         for i in 0usize..40usize {
-            saving.save(Save.Player(Uuid.new(4, i64.wrap(i + 1)), "Due{i}", dummy_player_tag(i)))
+            saving.save(Save.Player(Uuid.new(4, i64.wrap(i + 1)), "Due{i}", Shared(dummy_player_tag(i))))
         }
         saving.release()
         saving.wait()
@@ -232,7 +233,7 @@ fn test_saver_hot_flush_and_idle_trim() {
     {
         var saving = Saving.start_with_idle_trim(PlayerFiles { folder: players_dir.copy() }, world_dir.copy(), waker, true, 0, some(idle_rx.sender()), long_ns, some(idle_exit.sender()))
         saving.tick = 10
-        saving.save(Save.Player(Uuid.new(2, 1), String("IdleOne"), dummy_player_tag(1)))
+        saving.save(Save.Player(Uuid.new(2, 1), String("IdleOne"), Shared(dummy_player_tag(1))))
         saving.wait()
         _ = saving.take_done()
         let t1 = unsafe { idle_rx.wait_for(5000000000) } ?? panic("Saver did not trim after first save")
@@ -240,7 +241,7 @@ fn test_saver_hot_flush_and_idle_trim() {
         check("{idle_rx.next() == none}", "true", "Saver must not spin-trim while idle")
 
         saving.tick = 20
-        saving.save(Save.Player(Uuid.new(2, 2), String("IdleTwo"), dummy_player_tag(2)))
+        saving.save(Save.Player(Uuid.new(2, 2), String("IdleTwo"), Shared(dummy_player_tag(2))))
         saving.wait()
         _ = saving.take_done()
         let t2 = unsafe { idle_rx.wait_for(5000000000) } ?? panic("Saver did not trim after second save")
@@ -396,6 +397,7 @@ fn test_alloc_trim_gate_and_network() {
         now += 50000000
     }
     check("{server.alloc_trim_count()}", "1", "clean idle server does not repeat trims")
+    server.halt()
 }
 
 fn test_pause_transition_trim_gate() {
@@ -431,6 +433,7 @@ fn test_pause_transition_trim_gate() {
     check("{paused_with_conn}", "true", "pause transition fired with Login client")
     check("{s_conn.alloc_trim_count()}", "0", "pause transition must not trim while player is connecting")
     net1.close(cli)
+    s_conn.halt()
 
     // 3b. Pause transition during replay must NOT trim.
     let net_rec = Net.new()!
@@ -452,6 +455,7 @@ fn test_pause_transition_trim_gate() {
     }
     check("{rep_paused}", "true", "replay reached pause transition")
     check("{s_rep.alloc_trim_count()}", "0", "replay pause transition must not trim")
+    s_rep.halt()
 
     // 3c. Pause transition with busy async saving (`autosave()` dispatches `Save.Level`) must
     //     defer trimming until IO finishes and ALLOC_IDLE_TICKS quiet ticks pass.
@@ -466,6 +470,8 @@ fn test_pause_transition_trim_gate() {
     var s_busy = make_server(Link.live(net_busy))
     s_busy.open_saving(PlayerFiles { folder: players_dir.copy() }, world_dir.copy(), true)
     s_busy.set_world_state(pause_state.copy())
+    // The saver keeps the autosave until it's let go, so it can't be done within a tick.
+    s_busy.hold_saves()
     var bnow: u64 = 4000000000
     var busy_paused = false
     for _ in 0..20 {
@@ -481,8 +487,16 @@ fn test_pause_transition_trim_gate() {
     }
     check("{busy_paused}", "true", "busy server reached pause transition")
     check("{s_busy.saves_away() > 0}", "true", "pause autosave leaves async saves in flight")
-    // Phase 1: wait for the async autosave's own completion (`saves_away() == 0`) with a
-    // generous wall-time guard, confirming paused ticks never trim while saves are in flight.
+    // Phase 1: paused ticks never trim while saves are in flight, however many there are.
+    for _ in 0u32..(ALLOC_IDLE_TICKS + 5) {
+        s_busy.tick(bnow)
+        bnow += 50000000
+    }
+    check("{s_busy.saves_away() > 0}", "true", "held saves stay in flight")
+    check("{s_busy.alloc_trim_count()}", "0", "paused tick while async autosave is in flight must not trim")
+    // Then the autosave's own completion, with a generous wall-time guard. No tick runs here: one
+    // in which the save completes is a quiet tick already.
+    s_busy.release_saves()
     var busy_events = List<Event>()
     let settle_start = unsafe { Instant.now() }
     let settle_deadline_ns: u64 = 30000000000
@@ -493,11 +507,6 @@ fn test_pause_transition_trim_gate() {
         net_busy.poll(50, mut busy_events)
         for e in busy_events {
             _ = s_busy.handle(e, bnow)
-        }
-        if s_busy.saves_away() > 0 {
-            s_busy.tick(bnow)
-            bnow += 50000000
-            check("{s_busy.alloc_trim_count()}", "0", "paused tick while async autosave is in flight must not trim")
         }
     }
     check("{s_busy.alloc_trim_count()}", "0", "deferred pause trim waits for ALLOC_IDLE_TICKS after async save settles")
@@ -538,6 +547,8 @@ fn test_pause_transition_trim_gate() {
         qnow += 50000000
     }
     check("{s_quiet.alloc_trim_count()}", "1", "quiet paused server does not repeat trim")
+    s_quiet.halt()
+    s_busy.halt()
 
     remove_dir_all(root)!
 }
@@ -655,10 +666,90 @@ fn test_codec_thread_idle_trim_and_shutdown() {
     await_worker_exits(mut exit_rx, 2, "CodecThread workers shutdown")
 }
 
+fn test_active_player_no_sync_trim_and_bg_trim_shutdown() {
+    let net = Net.new()!
+    let port = net.listen("127.0.0.1", 0)!
+    var server = make_server(Link.live(net))
+
+    let client = net.connect("127.0.0.1", port)!
+    var enc = Codec.new()
+    var dec = Codec.new()
+    net.write(client, enc.encode(packet_bytes(ClientIntention { protocol_version: PROTOCOL_VERSION, host_name: "localhost", port: port, intention: ClientIntent.Login }, State.Handshake))!)
+    net.write(client, enc.encode(packet_bytes(ServerboundHello { name: "Carol", profile_id: Uuid.new(3, 4) }, State.Login))!)
+
+    var now: u64 = 6000000000
+    var login_finished = false
+    for _ in 0..40 {
+        let pkts = pump_client_and_server(net, mut server, client, mut dec, mut now, 50)
+        for p in pkts {
+            if packet_id(p) == ClientboundLoginFinished.id(State.Login) {
+                login_finished = true
+            }
+        }
+        if login_finished {
+            break
+        }
+    }
+    check("{login_finished}", "true", "CAL-2598 client received LoginFinished")
+
+    net.write(client, enc.encode(packet_bytes(ServerboundLoginAcknowledged {}, State.Login))!)
+    var config_ready = false
+    for _ in 0..40 {
+        let pkts = pump_client_and_server(net, mut server, client, mut dec, mut now, 50)
+        for p in pkts {
+            let pid = packet_id(p)
+            if pid == ClientboundSelectKnownPacks.id(State.Configuration) {
+                net.write(client, enc.encode(packet_bytes(ServerboundSelectKnownPacks { packs: [] }, State.Configuration))!)
+            } else if pid == ClientboundFinishConfiguration.id(State.Configuration) {
+                config_ready = true
+            }
+        }
+        if config_ready {
+            break
+        }
+    }
+    check("{config_ready}", "true", "CAL-2598 client reached Configuration finish")
+
+    net.write(client, enc.encode(packet_bytes(ServerboundFinishConfiguration {}, State.Configuration))!)
+    for _ in 0..40 {
+        _ = pump_client_and_server(net, mut server, client, mut dec, mut now, 50)
+        if server.players_online() == 1 {
+            break
+        }
+    }
+    check("{server.players_online()}", "1", "CAL-2598 client entered Play")
+
+    // Advance 700 ticks (35 simulated seconds), crossing ticks % 20 == 0 35 times
+    // and crossing BgTrim's 30-second PERIODIC_COOLDOWN_NS while keeping the player online.
+    let ka_id = ClientboundKeepAlive.id(State.Play)
+    for t in 0u32..700u32 {
+        let poll_ms: i64 = if t % 20u32 == 0u32 { 1 } else { 0 }
+        let pkts = pump_client_and_server(net, mut server, client, mut dec, mut now, poll_ms)
+        for p in pkts {
+            var r = Reader.new(p.copy())
+            let pid = match r.varint() {
+                ok(v) => v,
+                err(_) => continue,
+            }
+            if pid == ka_id {
+                if let ok(challenge) = r.i64() {
+                    net.write(client, enc.encode(packet_bytes(ServerboundKeepAlive { challenge: challenge }, State.Play))!)
+                }
+            }
+        }
+    }
+    check("{server.players_online()}", "1", "CAL-2598 client remained in Play across 700 ticks")
+    check("{server.alloc_trim_count()}", "0", "CAL-2598 zero synchronous main-thread trims while player is online")
+
+    net.close(client)
+    server.halt()
+}
+
 pub fn main() {
     test_saver_hot_flush_and_idle_trim()
     test_alloc_trim_gate_and_network()
     test_pause_transition_trim_gate()
     test_codec_thread_idle_trim_and_shutdown()
+    test_active_player_no_sync_trim_and_bg_trim_shutdown()
     println("ok")
 }

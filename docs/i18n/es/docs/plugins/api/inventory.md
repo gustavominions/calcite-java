@@ -15,7 +15,7 @@ Obtiene el número de ranuras de un inventario.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 68 | 1.0 | region | ninguna | `core` | independiente de la versión del protocolo |
+| 68 | 1.0 | region, server, live | ninguna | `core` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_inventory_size(uint64_t ctx, uint64_t inventory);
@@ -33,7 +33,7 @@ La pila de objetos de una ranura.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 69 | 1.0 | region | ninguna | `core` | independiente de la versión del protocolo |
+| 69 | 1.0 | region, server, live | ninguna | `core` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_inventory_get(uint64_t ctx, uint64_t inventory, uint32_t slot, uint8_t* out_ptr, size_t out_cap);
@@ -48,11 +48,11 @@ Resultado: `bytes`. La pila de objetos como NBT, vacía si la ranura está vací
 
 ## inventory_set
 
-Coloca una pila de objetos en una ranura.
+Coloca una pila de objetos en una ranura. Devuelve `denied` para una instantánea de solo lectura, como la de `inventory_click`, y `conflict` para el inventario de un jugador después de `player_grant_items` en la misma llamada.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 70 | 1.0 | region | `world_write` | `core` | independiente de la versión del protocolo |
+| 70 | 1.0 | region, server, live | `world_write` | `core` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_inventory_set(uint64_t ctx, uint64_t inventory, uint32_t slot, const uint8_t* item_ptr, size_t item_len);
@@ -68,11 +68,11 @@ Devuelve 0 si la operación se completa correctamente.
 
 ## inventory_open_virtual
 
-Pone en cola una pantalla de cofre, yunque o tolva sin bloque asociado. Los clics emiten `inventory_click` sin mover objetos.
+Pone en cola una pantalla de cofre, yunque o tolva sin bloque asociado. Los clics emiten `inventory_click` sin mover objetos. Devuelve `unsupported` para otro tipo de menú, y `denied` en un manejador de `container_open` o `container_close`.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 71 | 1.0 | region | `virtual` | `virtual` | independiente de la versión del protocolo |
+| 71 | 1.0 | region, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_inventory_open_virtual(uint64_t ctx, uint64_t player, uint64_t menu, const uint8_t* title_ptr, size_t title_len, uint64_t* out);
@@ -92,7 +92,7 @@ Construye una pila de objetos y valida sus componentes de datos con sus códecs.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 72 | 1.0 | region, global, worldgen, net, storage | ninguna | `core` | independiente de la versión del protocolo |
+| 72 | 1.0 | region, global, worldgen, net, storage, server, live | ninguna | `core` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_item_make(uint64_t ctx, uint64_t item, int32_t count, const uint8_t* components_ptr, size_t components_len, uint8_t* out_ptr, size_t out_cap);
@@ -112,7 +112,7 @@ Obtiene un componente de datos de una pila. Si la pila no lo modifica, se usa el
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 73 | 1.0 | region, global, worldgen, net, storage | ninguna | `core` | independiente de la versión del protocolo |
+| 73 | 1.0 | region, global, worldgen, net, storage, server, live | ninguna | `core` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_item_component(uint64_t ctx, const uint8_t* stack_ptr, size_t stack_len, uint64_t component, uint8_t* out_ptr, size_t out_cap);
@@ -124,3 +124,156 @@ int32_t calcite_v1_item_component(uint64_t ctx, const uint8_t* stack_ptr, size_t
 | `component` | [`handle:registry_entry`](README.md#handles) | El tipo de componente de datos. |
 
 Resultado: `bytes`. El valor del componente como NBT, vacío si la pila no lo tiene.
+
+## inventory_track_virtual
+
+Inicia el seguimiento de un menú virtual pendiente una sola vez durante la llamada que lo abre. Solo el propietario recibe notificaciones de `virtual_menu`. Espera a `opened` antes de editar o cerrar la vista.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 221 | 1.4 | region, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_inventory_track_virtual(uint64_t ctx, uint64_t inventory, int64_t key, int64_t* out);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | El inventario devuelto por `inventory_open_virtual`. |
+| `key` | `i64` | Un número mayor o igual que cero elegido por el plugin. |
+
+Resultado: `i64`. Un número de vista positivo para este jugador, válido solo durante la ejecución actual del servidor.
+
+## inventory_edit_virtual
+
+Edita una copia de las ranuras visibles de tu menú abierto. Los cambios se aplican juntos si la llamada se completa correctamente y sigue abierta la misma vista.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 222 | 1.4 | region, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_inventory_edit_virtual(uint64_t ctx, uint64_t player, int64_t view, uint64_t* out);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | El jugador que está viendo el menú en esta región. |
+| `view` | `i64` | El número de vista que devolvió `inventory_track_virtual`. |
+
+Resultado: [`handle:inventory`](README.md#handles). Una copia editable válida solo durante esta llamada. Escribir con `inventory_set` requiere `world_write`.
+
+## inventory_close_virtual
+
+Solicita el cierre de tu menú abierto. Solo se cierra tras una llamada correcta si sigue abierta la misma vista.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 223 | 1.4 | region, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_inventory_close_virtual(uint64_t ctx, uint64_t player, int64_t view);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | El jugador que está viendo el menú en esta región. |
+| `view` | `i64` | El número de vista que devolvió `inventory_track_virtual`. |
+
+Devuelve 0 si la operación se completa correctamente.
+
+## inventory_set_virtual_title
+
+Cambia el título al editar un cofre virtual en seguimiento. El título y las ranuras se aplican juntos sin cerrar la vista. Si una escritura falla, se descarta la edición.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 231 | 1.6 | region, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_inventory_set_virtual_title(uint64_t ctx, uint64_t inventory, const uint8_t* title_ptr, size_t title_len);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | La edición devuelta por `inventory_edit_virtual` en esta llamada. |
+| `title` | `bytes` | El título como componente de texto NBT. |
+
+Devuelve 0 si la operación se completa correctamente.
+
+## player_grant_sequence
+
+Lee el último número de entrega confirmado para este complemento y el remitente de un comando de región. Verifica la entrega en un comando posterior. Aceptar la solicitud no confirma la entrega. Los números solo valen en la sesión y el proceso actuales.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 237 | 1.6 | region, server, live | `world_write` | `core` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_player_grant_sequence(uint64_t ctx, uint64_t player, int64_t* out);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | El jugador que envió el comando. |
+
+Resultado: `i64`. Cero antes de la primera entrega y después el último número confirmado.
+
+## player_grant_items
+
+Prepara una entrega indivisible en las 36 ranuras del inventario y la barra rápida. Sin espacio devuelve denied, incluso en creativo. Un número repetido o saltado o una edición incompatible devuelve conflict. No suelta objetos ni cambia el equipo. Tras ejecutar el comando y los demás cambios, solo entrega si la sesión, la posición, la selección y el inventario siguen iguales. Una respuesta de error anula la entrega. Comprueba player_grant_sequence después.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 238 | 1.6 | region, server, live | `world_write` | `core` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_player_grant_items(uint64_t ctx, uint64_t player, int64_t sequence, const uint8_t* items_ptr, size_t items_len);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | El jugador que envió el comando. |
+| `sequence` | `i64` | El número siguiente, a partir de uno. Para reintentar en la misma sesión usa el mismo número. |
+| `items` | `bytes` | Lista NBT sin nombre de 1 a 36 pilas válidas, hasta 262144 bytes. Cada pila debe respetar su límite. |
+
+Devuelve 0 si la operación se completa correctamente.
+
+## player_item_lore
+
+Sustituye las líneas descriptivas de este plugin en el inventario y el contenedor abierto de un jugador. Busca calcite:lore en custom_data o el ID del objeto en el espacio de nombres del plugin. No modifica la pila guardada. El modo creativo muestra el original. Caduca al recargar o desconectarse.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 246 | 1.7 | region, server, live | ninguna | `core` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_player_item_lore(uint64_t ctx, uint64_t player, const uint8_t* rows_ptr, size_t rows_len);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | El jugador de esta región. |
+| `rows` | `bytes` | Compuesto NBT con hasta 32 ID y 16 líneas por ID, 256 bytes UTF-8 por línea y 8192 bytes en total. Una lista vacía oculta la descripción. Envía cero bytes para borrar los cambios. |
+
+Devuelve 0 si la operación se completa correctamente.
+
+## inventory_set_virtual_interactive
+
+Permite a los jugadores mover objetos en un menú virtual en seguimiento, durante la llamada que lo abre. `put` y `take` tienen un bit por cada ranura, el más bajo para la ranura 0: una ranura puede aceptar objetos, darlos, hacer las dos cosas o quedar bloqueada como un botón, con cualquier clic que acepte un cofre. Sin ningún bit, es un menú de botones, como sin esta llamada. `inventory_click` sigue llegando antes de cada clic y puede cancelarlo. Después `virtual_menu` envía `click` cuando los objetos ya se han movido, también si el clic no movió nada, y `closed` con lo que había en las ranuras. Esos objetos son del plugin, así que debe guardarlos en cada clic: al cerrar el menú solo se devuelve lo que lleva el cursor. `conflict` para un menú sin seguimiento, `unsupported` para un yunque, `bad_argument` para un bit más allá de la última ranura y `denied` para el menú de otro plugin o uno que ya está abierto.
+
+| ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
+| --- | --- | --- | --- | --- | --- |
+| 425 | 1.25 | region, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
+
+```c
+int32_t calcite_v1_inventory_set_virtual_interactive(uint64_t ctx, uint64_t inventory, uint64_t put, uint64_t take);
+```
+
+| Parámetro | Tipo | Descripción |
+| --- | --- | --- |
+| `inventory` | [`handle:inventory`](README.md#handles) | El inventario devuelto por `inventory_open_virtual`. |
+| `put` | `u64` | Las ranuras en las que los jugadores pueden poner objetos. |
+| `take` | `u64` | Las ranuras de las que los jugadores pueden sacar objetos. |
+
+Devuelve 0 si la operación se completa correctamente.

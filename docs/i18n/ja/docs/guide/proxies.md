@@ -24,13 +24,21 @@ velocity-secret=the text of forwarding.secret
 
 その後、他のサーバーと同様に Velocity の `[servers]` にこのサーバーを追加します。Calcite のポートはプロキシ以外から接続できないように閉じておいてください。フォワーディング有効時はプロキシ経由のプレイヤーのみを受け入れます。
 
+プレイヤーは、プロキシ経由ではプラグインのリソースパックをダウンロードできません。リソースパックを持つプラグインがある場合は、プレイヤーが接続できるアドレスを `plugin-resource-pack-url` に設定してください。[プラグインのリソースパック](configuration.md#plugin-resource-packs)を参照してください。
+
 ## 動作の仕組み {#what-it-does}
 
 - プレイヤーのログイン開始後、Calcite は `velocity:player_info`（バージョン 4）でプロキシにプレイヤー情報を要求し、シークレットで署名を検証します。
 - プレイヤーにはプロキシから送られた IP アドレス、UUID、名前、スキンが割り当てられ、ログにもそのアドレスが記録されます。
 - アカウント認証はプロキシが行うため、`online-mode` は無視され、関連する警告ログも出力されません。
-- すべてのプレイヤーがプロキシのアドレスから接続するため、`login-throttle` も無視されます。
+- すべてのプレイヤーがプロキシのアドレスから接続するため、`login-throttle` と `pending-connections-per-address` も無視されます。
 
 プロキシを通さず直接サーバーに接続してきたクライアントには `This server only lets players in through its Velocity proxy` と表示して切断します。別のシークレットで署名されたデータや読み取れないデータは拒否され、理由がログに記録されます。
 
 `velocity-forwarding=true` で `velocity-secret` が空の場合、その旨をログに出力して起動時に停止します。
+
+## 古いバージョン {#older-versions}
+
+プロトコル変換プラグインを使うと、古いバージョンのプレイヤーも参加できます。Velocity の背後では、ほかのプレイヤーと同じ証明が必要です。Calcite 自身がプロキシにプレイヤー情報を要求し、シークレットで署名を検証します。プラグインが行うのはパケットの形式の変換だけです。
+
+Velocity のモダンフォワーディングと同じく、Minecraft 1.13 以降が必要です。それより古いバージョンには問い合わせに使えるパケットがないため、プレイヤーには `This server only lets players in through its Velocity proxy, and that needs Minecraft 1.13 or newer` と表示され、ログにも 1 行記録されます。Velocity の `legacy` と `bungeeguard` はこうした古いバージョンでも動きますが、Calcite は受け付けません。`legacy` には証明がまったくなく、`bungeeguard` はトークンを添えるだけで、プロキシが伝えるプレイヤー情報には署名しないためです。

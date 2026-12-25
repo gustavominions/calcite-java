@@ -59,14 +59,14 @@ fn test_hang_responder_waker_stop() {
 }
 
 fn test_updater_prompt_stop() {
-    let up = Updater.start(String("calcite"), String("world"), String("check"), false)
+    let up = Updater.start(String("calcite"), String("world"), String("check"))
     let before = unsafe { Instant.now() }
     up.stop()
     let elapsed_ms = unsafe { Instant.now() }.nanos_since(before) / 1000000
     check(elapsed_ms < 1000, "Updater stops promptly without waiting for long auto-check sleep")
 }
 
-fn main() {
+pub fn main() {
     test_watchdog_pause_and_resume()
     if os() != "windows" {
         test_hang_responder_waker_stop()

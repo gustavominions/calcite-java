@@ -11,11 +11,11 @@ tools/gen_plugin_abi.calx が plugins/api/v1/calcite_v1.toml から生成した�
 
 ## async_http
 
-ティック外で HTTP または HTTPS リクエストを開始します。net スコープでは、オフライン認証プロバイダーのログインコールバックからのみ開始できます。
+ティック外で HTTP または HTTPS リクエストを開始します。net スコープでは、認証プロバイダーのログインコールバックおよび変換プラグインのログイン `frame` 呼び出し（`closed` と `accepted` を除く）からのみ開始できます。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 115 | 1.0 | region, global, net | `net_http` | `async_io` | プロトコルバージョンに非依存 |
+| 115 | 1.0 | region, global, net, server, live | `net_http` | `async_io` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_async_http(uint64_t ctx, const uint8_t* request_ptr, size_t request_len, uint32_t callback, uint64_t* out);
@@ -34,7 +34,7 @@ int32_t calcite_v1_async_http(uint64_t ctx, const uint8_t* request_ptr, size_t r
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 116 | 1.0 | region, global | `files` | `async_io` | プロトコルバージョンに非依存 |
+| 116 | 1.0 | region, global, server, live | `files` | `async_io` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_async_file(uint64_t ctx, uint32_t op, const uint8_t* path_ptr, size_t path_len, const uint8_t* data_ptr, size_t data_len, uint32_t callback, uint64_t* out);
@@ -51,11 +51,11 @@ int32_t calcite_v1_async_file(uint64_t ctx, uint32_t op, const uint8_t* path_ptr
 
 ## async_sql
 
-ティック外でプラグイン自身の SQLite データベースに文を実行します。net スコープでは、オフライン認証プロバイダーのログインコールバックからのみ開始できます。
+ティック外でプラグイン自身の SQLite データベースに文を実行します。net スコープでは、認証プロバイダーのログインコールバックおよび変換プラグインのログイン `frame` 呼び出し（`closed` と `accepted` を除く）からのみ開始できます。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 117 | 1.0 | region, global, net | `sqlite` | `async_io` | プロトコルバージョンに非依存 |
+| 117 | 1.0 | region, global, net, server, live | `sqlite` | `async_io` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_async_sql(uint64_t ctx, const uint8_t* sql_ptr, size_t sql_len, const uint8_t* params_ptr, size_t params_len, uint32_t callback, uint64_t* out);
@@ -75,7 +75,7 @@ int32_t calcite_v1_async_sql(uint64_t ctx, const uint8_t* sql_ptr, size_t sql_le
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 118 | 1.0 | region, global | `sockets` | `async_io` | プロトコルバージョンに非依存 |
+| 118 | 1.0 | region, global, server, live | `sockets` | `async_io` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_async_socket(uint64_t ctx, uint32_t kind, const uint8_t* address_ptr, size_t address_len, uint32_t callback, uint64_t* out);
@@ -95,7 +95,7 @@ int32_t calcite_v1_async_socket(uint64_t ctx, uint32_t kind, const uint8_t* addr
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 119 | 1.0 | region, global | なし | `async_io` | プロトコルバージョンに非依存 |
+| 119 | 1.0 | region, global, server, live | なし | `async_io` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_async_send(uint64_t ctx, uint64_t op, const uint8_t* data_ptr, size_t data_len);
@@ -114,7 +114,7 @@ int32_t calcite_v1_async_send(uint64_t ctx, uint64_t op, const uint8_t* data_ptr
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 120 | 1.0 | region, global | なし | `async_io` | プロトコルバージョンに非依存 |
+| 120 | 1.0 | region, global, server, live | なし | `async_io` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_async_result(uint64_t ctx, uint64_t op, uint8_t* out_ptr, size_t out_cap);
@@ -132,7 +132,7 @@ int32_t calcite_v1_async_result(uint64_t ctx, uint64_t op, uint8_t* out_ptr, siz
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 121 | 1.0 | region, global | なし | `async_io` | プロトコルバージョンに非依存 |
+| 121 | 1.0 | region, global, server, live | なし | `async_io` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_async_cancel(uint64_t ctx, uint64_t op);
@@ -143,3 +143,22 @@ int32_t calcite_v1_async_cancel(uint64_t ctx, uint64_t op);
 | `op` | [`handle:async_op`](README.md#handles) | 操作。 |
 
 成功時は 0 を返します。
+
+## async_udp_listen
+
+ティック外で待ち受けます。最初の成功はバインドの完了を示し、以降のコールバックは kit.udp_messages 用のデータグラム群を渡します。記録中と再生中は使用できません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 232 | 1.6 | global, server, live | `udp_listen` | `async_io` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_async_udp_listen(uint64_t ctx, const uint8_t* address_ptr, size_t address_len, uint32_t callback, uint64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `address` | `str` | ローカル IP アドレスまたは localhost と、1024 から 65535 までのポート番号。 |
+| `callback` | `u32` | コールバック番号。 |
+
+結果: [`handle:async_op`](README.md#handles). 待ち受け用ソケット。返信には kit.udp_reply、終了には async_cancel を使います。

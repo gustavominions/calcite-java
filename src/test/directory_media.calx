@@ -8,10 +8,10 @@ module test.directory_media
 // Trailers (CAL-2108) go the same way through the catalog, and a format 10 catalog takes them once
 // it opens. Also covered: the API's and the media host's addresses for images.
 
-import directory.blob_cache.{CachedBlobs}
-import directory.blobs.{BlobError, DiskBlobs, MediaCopy, MediaType, media_key, media_path}
+import directory.blob_cache.{CachedBlobs, MediaFetcher}
+import directory.blobs.{BlobError, BlobNote, DiskBlobs, MediaCopy, MediaPlace, MediaType, media_key, media_path}
 import directory.limits.{Limits, Over, Usage}
-import directory.media.{Intake, JPEG_HUFFMAN_SEGMENTS_MAX, JPEG_SCANS_MAX, MediaKind, MediaLimits, MediaRefusal, alt_text, header_size, take_image, take_trailer}
+import directory.media.{Intake, JPEG_HUFFMAN_SEGMENTS_MAX, JPEG_SCANS_MAX, MediaKind, MediaLimits, MediaRefusal, alt_text, header_size, own_width, take_image, take_trailer}
 import directory.media_host.{ImageRequest, ImageRoute, image_headers, image_route, preview_headers, token_shaped}
 import directory.remote_blobs.{Credentials, RemoteBlobs}
 import directory.routes.{Route, focus_in, media_decision_in, media_page_of, order_in, reason_in, route}
@@ -20,17 +20,18 @@ import plugin.directory_review.{Decision}
 import plugin.directory_store.{CATALOG_FORMAT, DirectoryStore, MediaRow, MediaStaged, StoreError}
 import server.i18n.{Locale}
 import std.bytes.{hex}
-import std.fs.{exists, make_dir_all, read, remove_dir_all, temp_dir, write}
+import std.fs.{exists, list, make_dir_all, read, remove_dir, remove_dir_all, remove_file, temp_dir, write}
 import std.hash.{sha256}
 import std.http.{Header}
-import std.image.{Color, Image, Kind}
+import std.image.{Color, Filter, Image, Kind, Paint}
 import std.json
 import std.json.{Json}
 import std.sqlite.{Database, Value}
 import std.zlib.{crc32_range}
+import test.support.cached_media.{media_copy, noted}
 import test.support.directory_catalog_v2.{SCHEMA as CATALOG_V2}
 import test.support.directory_uploads.{NOW, account, admin, key_list, loaded, online, staged, upload}
-import test.support.fake_dav.{finish, start}
+import test.support.fake_dav.{finish, requests, start}
 import test.support.unchecked_media_origin.{UncheckedMediaOrigin}
 import test.support.webm_files.{trailer}
 
@@ -46,8 +47,42 @@ fn check(good: bool, what: String) {
 }
 
 // A `w` by `h` image of one colour, as a PNG or a JPEG.
+// A PNG with a color for each pixel, so it's never taken as pixel art.
 fn png(w: usize, h: usize, shade: u8) -> List<u8> {
-    return Image.new(w, h, Kind.Rgb, Color.rgb(shade, 120, 200)).encode_png()
+    var image = Image.new(w, h, Kind.Rgb, Color.rgb(shade, 120, 200))
+    for y in 0..h {
+        for x in 0..w {
+            image.set(x, y, Color.rgb(shade, u8.wrap(x), u8.wrap(y)))
+        }
+    }
+    return image.encode_png()
+}
+
+// Pixel art `w` by `h` from four colors, each pixel a `scale` by `scale` square.
+fn art(w: usize, h: usize, scale: usize) -> Image {
+    let colors = [Color.rgba(20, 20, 30, 255), Color.rgba(220, 60, 40, 255), Color.rgba(250, 210, 90, 255), Color.rgba(0, 0, 0, 0)]
+    var image = Image.new(w, h, Kind.Rgba, colors[0])
+    for y in 0..h {
+        for x in 0..w {
+            image.set(x, y, colors[(x * 7 + y * 13 + x * y) % 4])
+        }
+    }
+    return image.resize(w * scale, h * scale, Filter.Nearest)
+}
+
+// Whether `big` is `small` scaled up `times` times, each pixel a square of one color.
+fn scaled_from(big: Image, small: Image, times: usize) -> bool {
+    if big.width() != small.width() * times or big.height() != small.height() * times {
+        return false
+    }
+    for y in 0..big.height() {
+        for x in 0..big.width() {
+            if big.get(x, y) != small.get(x / times, y / times) {
+                return false
+            }
+        }
+    }
+    return true
 }
 
 fn jpeg(w: usize, h: usize, shade: u8) -> List<u8> {
@@ -161,7 +196,116 @@ fn intake() {
     let gray = Image.new(400, 400, Kind.Gray, Color.gray(90)).encode_png()
     let colour = taken(MediaKind.Gallery, gray)
     check(Image.decode(colour.bytes.copy())!.kind() == Kind.Rgb, "gray made colour")
+
+    // Pixel art is scaled up by whole numbers with each pixel kept square, never blurred.
+    let sprite = art(16, 16, 1)
+    let crisp = taken(MediaKind.Icon, sprite.encode_png())
+    check(crisp.ty == MediaType.Png and crisp.width == 512 and crisp.height == 512, "a 16 pixel icon scaled up to 512: {crisp.width}x{crisp.height}")
+    check(scaled_from(Image.decode(crisp.bytes.copy())!, sprite.copy(), 32), "each pixel a 32 pixel square")
+    let doubled = taken(MediaKind.Icon, art(16, 16, 3).encode_png())
+    check(doubled.sha256 == crisp.sha256, "art already scaled up is taken at its own pixels first")
+    let scene = art(64, 36, 2)
+    let wide_art = taken(MediaKind.Gallery, scene.encode_png())
+    check(wide_art.ty == MediaType.Png and wide_art.width == 1920 and wide_art.height == 1080, "gallery art fit to 1920 by 1080: {wide_art.width}x{wide_art.height}")
+    check(scaled_from(Image.decode(wide_art.bytes.copy())!, art(64, 36, 1), 30), "each pixel a 30 pixel square")
+    let odd = taken(MediaKind.Gallery, art(100, 70, 1).encode_png())
+    check(odd.width == 1500 and odd.height == 1050, "scaled by the largest whole number that fits: {odd.width}x{odd.height}")
+    let photo_small = taken(MediaKind.Gallery, png(300, 200, 7))
+    check(photo_small.width == 300 and photo_small.height == 200, "a small image that isn't pixel art is kept as it is")
+    let jpeg_art = taken(MediaKind.Icon, art(32, 32, 1).to(Kind.Rgb).encode_jpeg(95))
+    check(jpeg_art.width == 32, "a JPEG is never taken as pixel art")
+    let tiny = taken(MediaKind.Icon, png(16, 16, 8))
+    check(tiny.width == 512, "a small icon of few colors is taken as pixel art")
+    check(crisp.pixels == some(16) and wide_art.pixels == some(64) and odd.pixels == some(100), "each says how wide it is in its own pixels")
+    check(photo_small.pixels == none and wide.pixels == none and photo.pixels == none, "and other images say nothing: {photo_small.pixels} {wide.pixels} {photo.pixels}")
+    check(jpeg_art.pixels == some(32), "but a tiny icon of few colors is shown with hard edges whatever it was made from: {jpeg_art.pixels}")
     println("ok intake")
+}
+
+// `small` scaled up to `w` by `h` by a program that has pixel x of `w` show pixel x * width / w of
+// it, rather than the one under the middle of x.
+fn stretched(small: Image, w: usize, h: usize) -> Image {
+    var big = Image.new(w, h, small.kind(), Color.gray(0))
+    for y in 0..h {
+        for x in 0..w {
+            big.set(x, y, small.get(x * small.width() / w, y * small.height() / h))
+        }
+    }
+    return big
+}
+
+// A 640 by 360 picture of 4 pixel blocks and long bars, with a smooth disc over it, which has a
+// color of its own for every step of its edge. `slide` moves each bar off the blocks' grid by its
+// own number of pixels.
+fn mixed(slide: bool) -> Image {
+    var image = Image.new(640, 360, Kind.Rgb, Color.rgb(24, 56, 208))
+    for i in 0i64..60 {
+        let off = if slide { i * 7 % 4 } else { 0 }
+        let down = if slide { i * 5 % 4 } else { 0 }
+        image.fill_rect(i * 52 % 600 + off, i * 36 % 340 + down, 24 + usize.wrap(off), 8 + usize.wrap(down), Color.rgb(u8.wrap(i * 4), 240, 200))
+    }
+    var disc = Image.new(400, 400, Kind.Rgb, Color.rgb(24, 56, 208))
+    disc.circle(200, 200, 180, Paint.filled(Color.rgb(250, 250, 240)))
+    image.paste(disc.resize(80, 80, Filter.Lanczos), 280, 140)
+    return image
+}
+
+// What's taken as pixel art, and how wide it is in its own pixels (CAL-2699).
+fn own_pixels() {
+    // Scaled up by any number with nothing smoothed, by a program that rounds either way.
+    let sprite = art(24, 24, 1)
+    for side in [53usize, 100, 300, 333, 500, 731] {
+        check(own_width(sprite.resize(side, side, Filter.Nearest)) == some(24), "24 pixels across {side}")
+        check(own_width(stretched(sprite, side, side)) == some(24), "24 pixels across {side}, stretched")
+    }
+    let even = taken(MediaKind.Icon, sprite.encode_png())
+    let uneven = taken(MediaKind.Icon, sprite.resize(500, 500, Filter.Nearest).encode_png())
+    check(uneven.sha256 == even.sha256 and uneven.pixels == some(24), "art scaled up unevenly is taken as the art itself")
+    let scene = art(96, 54, 1)
+    let wide = taken(MediaKind.Gallery, scene.resize(1000, 563, Filter.Nearest).encode_png())
+    check(wide.sha256 == taken(MediaKind.Gallery, scene.encode_png()).sha256 and wide.pixels == some(96), "a wide one too")
+
+    // Art that repeats every 4 pixels, with a few lines off that grid, isn't art scaled up by 1.33.
+    var tiles = art(80, 45, 4).to(Kind.Rgb)
+    tiles.fill_rect(37, 21, 1, 130, Color.rgb(1, 2, 3))
+    tiles.fill_rect(90, 65, 200, 1, Color.rgb(1, 2, 3))
+    let tiled = taken(MediaKind.Gallery, tiles.encode_png())
+    check(Image.decode(tiled.bytes.copy())! == tiles, "repeating art is kept to the pixel")
+
+    // Nor are rings one and two pixels wide by turns art scaled up by 1.5.
+    var rings = Image.new(32, 32, Kind.Rgb, Color.rgb(250, 210, 90))
+    var at: i64 = 0
+    var step: i64 = 0
+    while at < 16 {
+        rings.fill_rect(at, at, 32 - usize.wrap(at) * 2, 32 - usize.wrap(at) * 2, if step % 2 == 0 { Color.rgb(24, 56, 208) } else { Color.rgb(250, 210, 90) })
+        at += 1 + step % 2
+        step += 1
+    }
+    let ringed = taken(MediaKind.Icon, rings.encode_png())
+    check(ringed.pixels == some(32) and scaled_from(Image.decode(ringed.bytes.copy())!, rings, 16), "rings are kept to the pixel: {ringed.pixels}")
+
+    // Art that fits its box only once has no blocks left, and is still known as art.
+    let once = taken(MediaKind.Icon, art(300, 300, 2).encode_png())
+    check(once.width == 300 and once.pixels == some(300), "art at one pixel a pixel: {once.width} {once.pixels}")
+    check(taken(MediaKind.Icon, art(300, 300, 1).encode_png()).pixels == none, "which nothing in the file itself tells")
+
+    // Pixel art with smooth parts keeps its size. Bars off any grid aren't pixel art.
+    check(own_width(mixed(false)) == some(640), "blocks beside a smooth disc")
+    check(own_width(mixed(true)) == none, "bars on no grid")
+
+    // What was smoothed, a photo, and noise in few colors stay what they are.
+    check(own_width(sprite.resize(500, 500, Filter.Bilinear)) == none, "smoothed art")
+    check(own_width(Image.decode(png(640, 360, 3))!) == none, "a color for each pixel")
+    var noise = Image.new(640, 360, Kind.Gray, Color.gray(0))
+    var seed: u32 = 1
+    for y in 0usize..360 {
+        for x in 0usize..640 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223)
+            noise.set(x, y, Color.gray(u8.wrap(seed >> 24) & 0xf0))
+        }
+    }
+    check(own_width(noise) == none, "16 grays")
+    println("ok own pixels")
 }
 
 // Each refusal, the hostile ones from their headers alone.
@@ -175,13 +319,13 @@ fn refusals() {
     check(refusal_of(MediaKind.Gallery, List<u8>(), std) == MediaRefusal.NotImage, "nothing")
 
     // Hostile headers: refused before a decoder sees them, so no pixels are ever allocated.
-    check(refusal_of(MediaKind.Gallery, png_header(100000, 100000, false), std) == MediaRefusal.Sides(320, 3840), "a PNG claiming 100000 by 100000")
+    check(refusal_of(MediaKind.Gallery, png_header(100000, 100000, false), std) == MediaRefusal.Sides(16, 3840), "a PNG claiming 100000 by 100000")
     check(refusal_of(MediaKind.Gallery, png_header(3840, 3840, false), std) == MediaRefusal.Pixels(8294400), "a PNG claiming too many pixels")
-    check(refusal_of(MediaKind.Icon, png_header(65535, 65535, false), std) == MediaRefusal.Sides(128, 2048), "an icon claiming 65535 square")
+    check(refusal_of(MediaKind.Icon, png_header(65535, 65535, false), std) == MediaRefusal.Sides(16, 2048), "an icon claiming 65535 square")
     check(unreadable(refusal_of(MediaKind.Gallery, png_header(640, 360, true), std), "CRC"), "a PNG whose IHDR CRC is wrong")
     check(unreadable(refusal_of(MediaKind.Gallery, png_header(0, 360, false), std), "can't be"), "a PNG with no width")
     check(unreadable(refusal_of(MediaKind.Gallery, png_header(640, 360, false)[..20].copy(), std), "ends"), "a PNG cut short")
-    check(refusal_of(MediaKind.Gallery, jpeg_header(0xC0, 60000, 60000), std) == MediaRefusal.Sides(320, 3840), "a JPEG claiming 60000 by 60000")
+    check(refusal_of(MediaKind.Gallery, jpeg_header(0xC0, 60000, 60000), std) == MediaRefusal.Sides(16, 3840), "a JPEG claiming 60000 by 60000")
     check(unreadable(refusal_of(MediaKind.Gallery, jpeg_header(0xC9, 640, 360), std), "arithmetic"), "an arithmetic-coded JPEG")
     check(unreadable(refusal_of(MediaKind.Gallery, jpeg_header(0xC3, 640, 360), std), "lossless"), "a lossless JPEG")
     let scan_first: List<u8> = [0xFF, 0xD8, 0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0]
@@ -200,8 +344,8 @@ fn refusals() {
     check(padded.width == 640 and padded.height == 616, "a JPEG taller than its scan is its header's size: {padded.width}x{padded.height}")
 
     check(refusal_of(MediaKind.Icon, png(256, 200, 1), std) == MediaRefusal.NotSquare, "an icon not square")
-    check(refusal_of(MediaKind.Icon, png(64, 64, 1), std) == MediaRefusal.Sides(128, 2048), "an icon too small")
-    check(refusal_of(MediaKind.Gallery, png(300, 300, 1), std) == MediaRefusal.Sides(320, 3840), "a gallery image too small")
+    check(refusal_of(MediaKind.Icon, png(8, 8, 1), std) == MediaRefusal.Sides(16, 2048), "an icon too small")
+    check(refusal_of(MediaKind.Gallery, png(12, 12, 1), std) == MediaRefusal.Sides(16, 3840), "a gallery image too small")
     check(refusal_of(MediaKind.Gallery, png(1000, 350, 1), std) == MediaRefusal.Aspect, "too wide")
     check(refusal_of(MediaKind.Gallery, png(400, 900, 1), std) == MediaRefusal.Aspect, "too tall")
     check(refusal_of(MediaKind.Gallery, png(400, 400, 1), MediaLimits { output_bytes: 10 }) == MediaRefusal.Output(10), "too large once encoded")
@@ -222,6 +366,12 @@ fn refusals() {
     let gaps: List<List<u8>> = [[0xFF, 0xD0, 0xFF, 0x00, 0, 6, 0xFF, 0xD9, 0, 0], [0xFF, 0xFF, 0x00, 0, 6, 0xFF, 0xD9, 0, 0]]
     for gap in gaps {
         check(unreadable(refusal_of(MediaKind.Gallery, scanned(JPEG_SCANS_MAX + 1, gap), std), "scan markers"), "scans after a skipped end of image")
+    }
+    // A second frame header is found where the decoder skips it too, of any kind.
+    for sof in [0xC0u8, 0xC2, 0xC3, 0xC9] {
+        var hidden: List<u8> = [0xFF, 0xD0, 0xFF, 0x00, 0, 15]
+        hidden.extend(jpeg_header(sof, 640, 360)[8..])
+        check(unreadable(refusal_of(MediaKind.Gallery, scanned(2, hidden), std), "two frames"), "a second frame header, {sof}, in a skipped segment")
     }
     var tables = List<u8>()
     for _ in 1usize..JPEG_HUFFMAN_SEGMENTS_MAX {
@@ -263,7 +413,7 @@ fn refusals() {
     for x in jpeg_header(0xC0, 640, 360)[2..] {
         two_frames.push(x)
     }
-    check(unreadable(refusal_of(MediaKind.Gallery, two_frames, std), "two frame headers"), "a second frame header")
+    check(unreadable(refusal_of(MediaKind.Gallery, two_frames, std), "two frames"), "a second frame header")
     println("ok refusals")
 }
 
@@ -365,8 +515,8 @@ fn alt() {
 }
 
 // The copy `cache` serves of the image, which must be a file.
-fn cached_file(cache: CachedBlobs<DiskBlobs>, d: String) -> String {
-    return match cache.media_copy(d, MediaType.Png, LIMIT)! {
+fn cached_file(cache: CachedBlobs<DiskBlobs>, fetcher: MediaFetcher<DiskBlobs>, d: String) -> String {
+    return match media_copy(cache, fetcher, d, MediaType.Png, LIMIT)! {
         some(MediaCopy.File(path)) => path,
         _ => panic("not a cached file"),
     }
@@ -387,7 +537,7 @@ fn backends() {
 
     let disk = DiskBlobs.open("{dir}/disk")!
     write("{dir}/in", image.copy())!
-    disk.take_media(d.copy(), MediaType.Png, "{dir}/in")!
+    check(disk.take_media(d.copy(), MediaType.Png, "{dir}/in")!, "taken")
     check(not exists("{dir}/in"), "taken by moving")
     check(disk.media_file(d.copy(), MediaType.Png)! == some("{dir}/disk/media/{d}.png"), "its file")
     check(disk.get_media(d.copy(), MediaType.Png, LIMIT)! == some(image.copy()), "its bytes")
@@ -397,40 +547,64 @@ fn backends() {
     // The cache fills from the origin, checks a file's length on each serve, and refills one cut
     // short.
     let cache = CachedBlobs.open("{dir}/cache", 1 << 20, disk)!
-    let path = cached_file(cache, d.copy())
+    let fetcher = MediaFetcher.new("{dir}/cache", 1 << 20, DiskBlobs.open("{dir}/disk")!)
+    let path = cached_file(cache, fetcher, d.copy())
     check(path.starts_with("{dir}/cache/") and read(path.copy())! == image, "filled from the origin")
     write(path.copy(), image[..10].copy())!
-    check(read(cached_file(cache, d.copy()))! == image, "a file cut short is filled again")
+    check(read(cached_file(cache, fetcher, d.copy()))! == image, "a file cut short is filled again")
     // A removal evicts the cached copy and removes the origin's.
     cache.remove_media(d.copy(), MediaType.Png)!
-    check(cache.media_copy(d.copy(), MediaType.Png, LIMIT)! == none and not exists(path), "removed everywhere")
+    check(media_copy(cache, fetcher, d.copy(), MediaType.Png, LIMIT)! == none and not exists(path), "removed everywhere")
     cache.close()!
 
     // A cache too small to keep the image hands its checked bytes over instead.
     let origin = DiskBlobs.open("{dir}/disk")!
     write("{dir}/in", image.copy())!
-    origin.take_media(d.copy(), MediaType.Png, "{dir}/in")!
-    let small = CachedBlobs.open("{dir}/small", 10, origin)!
-    check(match small.media_copy(d.copy(), MediaType.Png, LIMIT)! { some(MediaCopy.Bytes(b)) => b == image, _ => false }, "the bytes when nothing's kept")
+    check(origin.take_media(d.copy(), MediaType.Png, "{dir}/in")!, "taken")
+    var notes = Receiver<BlobNote>()
+    var small = CachedBlobs.open("{dir}/small", 10, origin)!
+    small.notes = some(notes.sender())
+    let for_small = MediaFetcher.new("{dir}/small", 10, DiskBlobs.open("{dir}/disk")!)
+    check(match media_copy(small, for_small, d.copy(), MediaType.Png, LIMIT)! { some(MediaCopy.Bytes(b)) => b == image, _ => false }, "the bytes when nothing's kept")
+    check(noted(mut notes) == "", "which is as the operator set it")
     small.close()!
 
-    let unchecked = CachedBlobs.open("{dir}/unchecked", 1 << 20, UncheckedMediaOrigin { bytes: other })!
-    check(match unchecked.media_copy(d.copy(), MediaType.Png, LIMIT) { err(BlobError.Mismatch) => true, _ => false }, "the cache refuses mismatched bytes itself")
+    let unchecked = CachedBlobs.open("{dir}/unchecked", 1 << 20, UncheckedMediaOrigin { bytes: other.copy() })!
+    let for_unchecked = MediaFetcher.new("{dir}/unchecked", 1 << 20, UncheckedMediaOrigin { bytes: other })
+    check(match media_copy(unchecked, for_unchecked, d.copy(), MediaType.Png, LIMIT) { err(BlobError.Mismatch) => true, _ => false }, "the cache refuses mismatched bytes itself")
     check(unchecked.usage()!.entries == 0 and not exists("{dir}/unchecked/media/{d}.png"), "the mismatched image was not cached")
     unchecked.close()!
 
-    let checked_fill = CachedBlobs.open("{dir}/checked-fill", 1 << 20, UncheckedMediaOrigin { bytes: image.copy() })!
+    var checked_fill = CachedBlobs.open("{dir}/checked-fill", 1 << 20, UncheckedMediaOrigin { bytes: image.copy() })!
+    checked_fill.notes = some(notes.sender())
+    let for_fill = MediaFetcher.new("{dir}/checked-fill", 1 << 20, UncheckedMediaOrigin { bytes: image.copy() })
     let key = "{d}.png"
     let destination = "{dir}/checked-fill/media/{key}"
     let size = u64(image.len())
-    check(match checked_fill.media_copy(d.copy(), MediaType.Png, size - 1) { err(BlobError.TooLarge) => true, _ => false }, "the cache enforces the limit even when the origin does not")
+    check(match media_copy(checked_fill, for_fill, d.copy(), MediaType.Png, size - 1) { err(BlobError.TooLarge) => true, _ => false }, "the cache enforces the limit even when the origin does not")
     check(not checked_fill.holds(key.copy())! and not exists(destination.copy()), "the oversized response leaves no entry or file")
 
     make_dir_all("{destination}/occupied")!
-    check(match checked_fill.media_copy(d.copy(), MediaType.Png, size)! { some(MediaCopy.Bytes(b)) => b == image, _ => false }, "a failed fill returns the verified image at the exact size limit")
+    check(match media_copy(checked_fill, for_fill, d.copy(), MediaType.Png, size)! { some(MediaCopy.Bytes(b)) => b == image, _ => false }, "a failed fill returns the verified image at the exact size limit")
     check(not checked_fill.holds(key.copy())! and checked_fill.usage()!.entries == 0, "a failed fill leaves no indexed entry")
+    let unplaced = noted(mut notes)
+    check(unplaced.starts_with("unkept media/{key}: files: ") and list("{dir}/checked-fill/incoming")!.is_empty(), "it's noted, and leaves no file: {unplaced}")
     remove_dir_all(destination.copy())!
-    check(match checked_fill.media_copy(d.copy(), MediaType.Png, size)! { some(MediaCopy.File(filled)) => filled == destination, _ => false }, "the next read fills the cache once the destination is available")
+    // Nothing can be written for the cache while a file has its folder's name.
+    let incoming = "{dir}/checked-fill/incoming"
+    remove_dir(incoming)!
+    write(incoming, [1])!
+    check(match media_copy(checked_fill, for_fill, d.copy(), MediaType.Png, size)! { some(MediaCopy.Bytes(b)) => b == image, _ => false }, "served when it can't be written")
+    let unwritten = noted(mut notes)
+    check(unwritten.starts_with("unkept media/{key}: ") and not unwritten.contains(", ") and checked_fill.usage()!.entries == 0, "noted too, once: {unwritten}")
+    // One the fetcher couldn't write, as on a full disk, is written once the cache has made room.
+    let unfiled = for_fill.fetch(d.copy(), MediaType.Png, size)!!
+    remove_file(incoming)!
+    make_dir_all(incoming)!
+    check(match checked_fill.keep_media(d, MediaType.Png, unfiled) { MediaCopy.File(filled) => filled == destination, _ => false }, "kept after all")
+    check(read(destination.copy())! == image and noted(mut notes) == "" and list(incoming)!.is_empty(), "whole, with nothing to note")
+    remove_file(destination.copy())!
+    check(match media_copy(checked_fill, for_fill, d.copy(), MediaType.Png, size)! { some(MediaCopy.File(filled)) => filled == destination, _ => false }, "the next read fills the cache once the destination is available")
     check(read(destination.copy())! == image, "the retried fill writes the verified bytes")
     check(checked_fill.holds(key)! and checked_fill.usage()!.bytes == i64.wrap(size), "the retried fill indexes the verified bytes")
     checked_fill.close()!
@@ -440,7 +614,7 @@ fn backends() {
     let fake = start("", String())
     let remote = RemoteBlobs.new(fake.base.copy(), Credentials.Anonymous)!
     write("{dir}/in", image.copy())!
-    remote.take_media(d.copy(), MediaType.Png, "{dir}/in")!
+    check(remote.take_media(d.copy(), MediaType.Png, "{dir}/in")!, "taken")
     check(read("{fake.root}/media/{d}.png")! == image and not exists("{dir}/in"), "stored on WebDAV")
     check(remote.get_media(d.copy(), MediaType.Png, LIMIT)! == some(image.copy()), "read back")
     remote.remove_media(d.copy(), MediaType.Png)!
@@ -451,12 +625,45 @@ fn backends() {
     make_dir_all("{wrong.root}/media")!
     write("{wrong.root}/media/{d}.png", image.copy())!
     let lying = CachedBlobs.open("{dir}/lying", 1 << 20, RemoteBlobs.new(wrong.base.copy(), Credentials.Anonymous)!)!
-    check(match lying.media_copy(d.copy(), MediaType.Png, LIMIT) { err(_) => true, ok(_) => false }, "other bytes from the store are refused")
+    let for_lying = MediaFetcher.new("{dir}/lying", 1 << 20, RemoteBlobs.new(wrong.base.copy(), Credentials.Anonymous)!)
+    check(match media_copy(lying, for_lying, d.copy(), MediaType.Png, LIMIT) { err(_) => true, ok(_) => false }, "other bytes from the store are refused")
     check(not exists("{dir}/lying/media/{d}.png"), "and not cached")
     lying.close()!
     _ = finish(wrong)
     remove_dir_all(dir)!
     println("ok backends")
+}
+
+fn retry_remote_removal() {
+    let dir = temp_dir()!
+    var fake = start("fail-delete", String())
+    let image = png(200, 200, 9)
+    let d = digest(image.copy())
+    let key = "{d}.png"
+    let origin = "{fake.root}/media/{key}"
+    let path = "{dir}/cache/media/{key}"
+    make_dir_all("{fake.root}/media")!
+    write(origin.copy(), image.copy())!
+    let cache = CachedBlobs.open("{dir}/cache", 1 << 20, RemoteBlobs.new(fake.base.copy(), Credentials.Anonymous)!)!
+    let fetcher = MediaFetcher.new("{dir}/cache", 1 << 20, RemoteBlobs.new(fake.base.copy(), Credentials.Anonymous)!)
+    check(match media_copy(cache, fetcher, d.copy(), MediaType.Png, LIMIT)! { some(MediaCopy.File(filled)) => filled == path, _ => false }, "the image is cached before removal")
+    check(read(path.copy())! == image and cache.holds(key.copy())!, "the cache holds the verified image")
+    _ = requests(mut fake)
+
+    let failure = "{fake.root}/fail-delete"
+    write(failure.copy(), [1u8].to_list())!
+    check(match cache.remove_media(d.copy(), MediaType.Png) { err(BlobError.Status(503)) => true, _ => false }, "the remote removal failure is returned")
+    check(not exists(path.copy()) and not cache.holds(key.copy())!, "failed remote removal still evicts the local file and entry")
+    check(read(origin.copy())! == image, "the remote image survives a failed DELETE")
+
+    remove_file(failure)!
+    cache.remove_media(d.copy(), MediaType.Png)!
+    check(not exists(origin) and not exists(path) and not cache.holds(key)!, "retry removes the remote file even without a cache entry")
+    cache.remove_media(d.copy(), MediaType.Png)!
+    let delete = "DELETE /dav/media/{d}.png anonymous"
+    check(finish(fake) == [delete.copy(), delete.copy(), delete], "each removal attempt reaches the origin, including one after it is gone")
+    cache.close()!
+    remove_dir_all(dir)!
 }
 
 fn stage(store: DirectoryStore, what: MediaKind, image: Intake, text: str, who: Owner, max: usize, token: String) -> MediaStaged {
@@ -512,9 +719,9 @@ fn owned_media(store: DirectoryStore) -> List<String> {
 }
 
 fn public_file(store: DirectoryStore, d: String, ty: MediaType) -> String? {
-    return match store.public_media(d, ty, LIMIT)! {
-        some(MediaCopy.File(p)) => some(p),
-        some(MediaCopy.Bytes(_)) => panic("bytes from disk"),
+    return match store.public_media(d, ty)! {
+        some(MediaPlace.File(p)) => some(p),
+        some(MediaPlace.Away) => panic("away from the disk"),
         none => none,
     }
 }
@@ -557,7 +764,7 @@ fn from_format_2() {
 fn catalog() {
     let dir = temp_dir()!
     let root = "{dir}/store"
-    let store = DirectoryStore.open(root.copy())!
+    var store = DirectoryStore.open(root.copy())!
     let alice = account("70000001")
     let bob = account("70000002")
     let first = staged(store, upload("sample", "1.0.0", "media"), alice.copy())
@@ -658,16 +865,23 @@ fn catalog() {
     check(shown(store) == ["icon {icon3.sha256}", "gallery {g1}"], "the new icon shown: {shown(store)}")
     check(not exists("{root}/media/{icon2.sha256}.png") and public_file(store, icon2.sha256.copy(), MediaType.Png) == none, "the old icon's file goes")
 
-    // Taken down: out of every listing and storage, and blocked, with the file it came from.
+    // Taken down: out of every listing and storage, and blocked, with the file it came from. The
+    // operator is told what caches may still have, which is only what was public.
+    var notes = Receiver<BlobNote>()
+    store.notes = some(notes.sender())
     check(store.takedown_media(g1.copy(), String("not theirs to post"), admin(), NOW)!, "taken down")
+    check(noted(mut notes) == "hidden media/{g1}.jpg", "noted once")
     check(not store.takedown_media(g1.copy(), String("again"), admin(), NOW)!, "once")
+    let waiting = taken(MediaKind.Gallery, png(500, 400, 23))
+    _ = accepted(stage(store, MediaKind.Gallery, waiting.copy(), "Waiting", alice.copy(), 8, fresh(waiting)))
+    check(store.takedown_media(waiting.sha256.copy(), String("not theirs to post"), admin(), NOW)! and noted(mut notes) == "", "one that was never public has no address to purge")
     check(shown(store) == ["icon {icon3.sha256}"] and not exists("{root}/media/{g1}.jpg"), "gone: {shown(store)}")
     check(outcome(stage(store, MediaKind.Gallery, gallery[1].copy(), "Back", alice.copy(), 8, String(OTHER_TOKEN))) == "blocked", "its bytes blocked")
     let again = taken_with(MediaKind.Gallery, jpeg(640, 360, 31), MediaLimits { gallery_long: 600, gallery_short: 400 })
     check(again.sha256 != g1 and outcome(stage(store, MediaKind.Gallery, again, "Back", alice.copy(), 8, String(OTHER_TOKEN))) == "blocked", "the file it was made from blocked")
 
     // A revoked release shows nothing.
-    check(store.revoke(first.sha256.copy(), admin(), none, NOW)!, "revoked")
+    check(store.revoke(first.sha256.copy(), admin(), none, NOW)! and noted(mut notes) == "hidden media/{icon3.sha256}.png", "revoked")
     check(public_file(store, icon3.sha256.copy(), MediaType.Png) == none, "not served once revoked")
     store.close()!
 
@@ -710,6 +924,86 @@ fn catalog() {
     migrated.close()!
     remove_dir_all(dir)!
     println("ok catalog")
+}
+
+// How wide each of `sample`'s images is in its own pixels, as `kind state pixels`, one after another.
+fn own_sizes(store: DirectoryStore) -> String {
+    var out: List<String> = []
+    for r in store.media_of(String("sample"), account("70000001"))! ?? panic("not the owner") {
+        out.push("{r.kind.name()} {r.state} {r.pixels}")
+    }
+    return out.join(", ")
+}
+
+// Images a store from before CAL-2699 took have no own size in the catalog. They're looked at when
+// it's opened, pending and approved ones alike, from their files as they are. One whose file is
+// missing or damaged waits, and the store opens and looks at the rest all the same.
+fn looked_at() {
+    let dir = temp_dir()!
+    let root = "{dir}/store"
+    let store = DirectoryStore.open(root.copy())!
+    let alice = account("70000001")
+    let first = staged(store, upload("sample", "1.0.0", "media"), alice.copy())
+    check(store.decide(first, Decision.ManuallyApproved, false, admin(), NOW)!, "sample owned")
+    let icon = taken(MediaKind.Icon, art(16, 16, 1).encode_png())
+    let scene = taken(MediaKind.Gallery, art(64, 36, 1).encode_png())
+    let photo = taken(MediaKind.Gallery, png(640, 360, 9))
+    let jpg = taken(MediaKind.Gallery, jpeg(640, 360, 9))
+    let row = accepted(stage(store, MediaKind.Icon, icon.copy(), "", alice.copy(), 8, fresh(icon)))
+    check(row.pixels == some(16), "staged with its own size: {row.pixels}")
+    for image in [scene.copy(), photo.copy(), jpg.copy()] {
+        _ = accepted(stage(store, MediaKind.Gallery, image.copy(), "A view", alice.copy(), 8, fresh(image)))
+    }
+    check(store.decide_media(String("sample"), icon.sha256.copy(), true, none, admin(), NOW)!, "icon approved")
+    let all = "icon approved some(16), gallery pending some(64), gallery pending none, gallery pending none"
+    check(own_sizes(store) == all, "sizes: {own_sizes(store)}")
+    store.close()!
+
+    // The table as an older store leaves it: not there.
+    let path = "{root}/catalog.sqlite"
+    let db = Database.open(path.copy())!
+    db.execute_script("DROP TABLE media_pixels;")!
+    db.close()!
+    let public = "{root}/media/{icon.sha256}.png"
+    remove_file(public.copy())!
+    let without = DirectoryStore.open(root.copy())!
+    check(own_sizes(without) == "icon approved none, gallery pending some(64), gallery pending none, gallery pending none", "all but the missing file's: {own_sizes(without)}")
+    without.close()!
+
+    // Damaged files, one public and one staged.
+    let fresh_db = Database.open(path.copy())!
+    fresh_db.execute_script("DROP TABLE media_pixels;")!
+    fresh_db.close()!
+    let waiting = "{root}/staging/media/{scene.sha256}.png"
+    write(public.copy(), String("not the icon").to_bytes())!
+    write(waiting.copy(), String("not the scene").to_bytes())!
+    let damaged = DirectoryStore.open(root.copy())!
+    check(own_sizes(damaged) == "icon approved none, gallery pending none, gallery pending none, gallery pending none", "opened with damaged files: {own_sizes(damaged)}")
+    damaged.close()!
+    let rest = Database.open(path.copy())!
+    check(rest.query_one("SELECT count(*) FROM media_pixels WHERE image=?", [Value.Text(photo.sha256.copy())])!![0].as_int() == some(1), "the image that isn't damaged is looked at")
+    rest.close()!
+
+    write(public, icon.bytes.copy())!
+    write(waiting, scene.bytes.copy())!
+    let again = DirectoryStore.open(root.copy())!
+    check(own_sizes(again) == all, "looked at once their files are back: {own_sizes(again)}")
+
+    // The same file, known as art only from the art scaled up. Uploading that again is enough.
+    let once = taken(MediaKind.Icon, art(300, 300, 2).encode_png())
+    let plain = taken(MediaKind.Icon, art(300, 300, 1).encode_png())
+    check(once.sha256 == plain.sha256 and once.pixels == some(300) and plain.pixels == none, "one file, two uploads")
+    for (image, says) in [(plain.copy(), "none"), (once.copy(), "some(300)"), (plain.copy(), "some(300)")] {
+        let uploaded = accepted(stage(again, MediaKind.Icon, image.copy(), "", alice.copy(), 8, fresh(once)))
+        check("{uploaded.pixels}" == says, "known as art: {uploaded.pixels}, not {says}")
+    }
+    again.close()!
+    let kept = Database.open(path)!
+    check(kept.query_one("PRAGMA user_version")!![0].as_int() == some(CATALOG_FORMAT), "in the same format")
+    check(kept.query_one("SELECT count(*) FROM media_pixels")!![0].as_int() == some(4), "each PNG once")
+    kept.close()!
+    remove_dir_all(dir)!
+    println("ok looked at")
 }
 
 // A trailer's way through the catalog (CAL-2108): one pending and one approved per ID, previewed
@@ -933,6 +1227,61 @@ fn derived_from_taken() {
     println("ok derived_from_taken")
 }
 
+// Images stop being public with the last release their plugin shows, revoked or taken down, and the
+// operator is told which addresses to purge: only those no other plugin's listing still shows.
+fn hidden_with_its_release() {
+    let dir = temp_dir()!
+    var store = DirectoryStore.open("{dir}/store")!
+    let alice = account("70000001")
+    let keys = "{dir}/keys"
+    make_dir_all(keys.copy())!
+    let signer = loaded(keys, 7, "online-1", key_list(1, 1, NOW - 100, 90, [online(7, "online-1", NOW + MONTH)]), NOW)
+    var releases: List<String> = []
+    for (id, version) in [("sample", "1.0.0"), ("sample", "1.1.0"), ("other", "1.0.0")] {
+        let r = staged(store, upload(id, version, version), alice.copy())
+        check(store.decide(r.copy(), Decision.ManuallyApproved, false, admin(), NOW)! and store.publish(r.sha256.copy(), signer, NOW)!, "{id} {version} published")
+        releases.push(r.sha256.copy())
+    }
+    let icon = taken(MediaKind.Icon, png(256, 256, 40))
+    let both = taken(MediaKind.Gallery, jpeg(640, 360, 41))
+    let waiting = taken(MediaKind.Gallery, jpeg(640, 360, 42))
+    let refused = taken(MediaKind.Gallery, jpeg(640, 360, 43))
+    for (id, what, image) in [("sample", MediaKind.Icon, icon.copy()), ("sample", MediaKind.Gallery, both.copy()), ("other", MediaKind.Gallery, both.copy()), ("sample", MediaKind.Gallery, waiting), ("sample", MediaKind.Gallery, refused.copy())] {
+        let text = if what == MediaKind.Icon { "" } else { "A view" }
+        _ = accepted(store.stage_media(String(id), what, image, String(text), alice.copy(), 8, digest("{id} {image.sha256}".to_bytes())[..32].copy(), NOW)!)
+    }
+    for (id, image) in [("sample", icon.copy()), ("sample", both.copy()), ("other", both.copy())] {
+        check(store.decide_media(String(id), image.sha256.copy(), true, none, admin(), NOW)!, "an image of {id} approved")
+    }
+    check(store.decide_media(String("sample"), refused.sha256, false, some(String("blurry")), admin(), NOW)!, "one rejected")
+    var notes = Receiver<BlobNote>()
+    store.notes = some(notes.sender())
+    check(store.revoke(releases[0].copy(), admin(), none, NOW)! and noted(mut notes) == "", "the other release still shows them all")
+    check(store.take_down(releases[1].copy(), admin(), String("Malware"), NOW)!, "the last release taken down")
+    let gone = noted(mut notes)
+    check(gone == "hidden media/{icon.sha256}.png", "the icon to purge, not the image the other plugin shows: {gone}")
+    check(store.take_down(releases[0].copy(), admin(), String("Malware too"), NOW)! and noted(mut notes) == "", "nothing was public any more")
+    check(store.revoke(releases[2].copy(), admin(), none, NOW)!, "the other plugin's only release revoked")
+    let shared = noted(mut notes)
+    check(shared == "hidden media/{both.sha256}.jpg", "now the image they shared too: {shared}")
+    check(store.take_down(releases[2].copy(), admin(), String("Malware"), NOW)! and noted(mut notes) == "", "noted by the revoke before")
+
+    // Images that can't be looked up don't keep a release from being withdrawn.
+    for (version, takes_down) in [("2.0.0", false), ("2.1.0", true)] {
+        let r = staged(store, upload("other", version, version), alice.copy())
+        check(store.decide(r.copy(), Decision.ManuallyApproved, false, admin(), NOW)! and store.publish(r.sha256.copy(), signer, NOW)!, "other {version} published")
+        let db = Database.open("{dir}/store/catalog.sqlite")!
+        db.execute_script("ALTER TABLE listing_media RENAME TO away;")!
+        let done = if takes_down { store.take_down(r.sha256.copy(), admin(), String("Malware"), NOW)! } else { store.revoke(r.sha256.copy(), admin(), none, NOW)! }
+        db.execute_script("ALTER TABLE away RENAME TO listing_media;")!
+        db.close()!
+        check(done and store.published_blob(r.sha256)! == none, "other {version} withdrawn without its images")
+    }
+    store.close()!
+    remove_dir_all(dir)!
+    println("ok hidden_with_its_release")
+}
+
 // A former owner's pending listing image belongs to the old owner and must not be approved onto
 // the new owner's listing after a hand-over. The new owner can stage the same bytes again.
 fn handover_media() {
@@ -1138,11 +1487,14 @@ fn staged_orphans() {
 
 pub fn main() {
     intake()
+    own_pixels()
     refusals()
     hostile()
     alt()
     backends()
+    retry_remote_removal()
     catalog()
+    looked_at()
     from_format_2()
     staged_orphans()
     trailers()
@@ -1150,6 +1502,7 @@ pub fn main() {
     same_input()
     derived_from_taken()
     handover_media()
+    hidden_with_its_release()
     addresses()
     println("ok")
 }

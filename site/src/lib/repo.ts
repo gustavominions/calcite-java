@@ -24,6 +24,19 @@ export function localizedPath(path: string, locale: Locale = DEFAULT_LOCALE): st
 
 export const readLocalized = (path: string, locale: Locale = DEFAULT_LOCALE) => read(localizedPath(path, locale));
 
+/** The guide's pictures, each a PNG, served at `/docs-media/<name>`. */
+const PICTURES = 'docs/guide/images';
+export const pictureNames = () => readdirSync(join(ROOT, PICTURES)).filter((f) => f.endsWith('.png'));
+export const readPicture = (name: string) => readFileSync(join(ROOT, PICTURES, name));
+
+/** The address of the picture at `path` in the repo, and its size in pixels, from the PNG's header. */
+export function pictureAt(path: string): { src: string; width: number; height: number } {
+	const name = posix.basename(path);
+	if (posix.dirname(path) !== PICTURES || !pictureNames().includes(name)) throw new Error(`${path}: the guide's pictures are PNG files in ${PICTURES}/`);
+	const png = readPicture(name);
+	return { src: `/docs-media/${name}`, width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
 export interface Doc {
 	slug: string;
 	/** Canonical repo path (used for link resolution and git metadata). */
@@ -61,10 +74,27 @@ function doc(slug: string, path: string, group: string, locale: Locale = DEFAULT
 	return { slug, path, sourcePath, group, title: meta.title ?? h1, description: first, body: `# ${h1}\n\n${cut < 0 ? '' : rest.slice(cut + 2)}` };
 }
 
-// When a file last changed, from git, as an ISO date. Nothing in a shallow clone, where a file
-// untouched since the clone's oldest commit would look as new as that commit, or without git.
+/** The dates of the pages in site/changed.json, which deploy/store/store.calx writes as it builds
+ *  the image, since that has no git history. None without the file, or for what isn't a date. */
+export function writtenDates(text: string): Map<string, string> {
+	let all: unknown;
+	try {
+		all = JSON.parse(text);
+	} catch {
+		return new Map();
+	}
+	if (typeof all !== 'object' || all === null || Array.isArray(all)) return new Map();
+	return new Map(
+		Object.entries(all).filter((e): e is [string, string] => typeof e[1] === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)$/.test(e[1]) && !Number.isNaN(Date.parse(e[1]))),
+	);
+}
+
+// When a file last changed, from git, as an ISO date. In a shallow clone, where a file untouched
+// since the clone's oldest commit would look as new as that commit, or without git, it's the date
+// site/changed.json gives, or none.
 const changes = new Map<string, string | undefined>();
 let shallow: boolean | undefined;
+let written: Map<string, string> | undefined;
 export function changed(path: string): string | undefined {
 	if (changes.has(path)) return changes.get(path);
 	let at: string | undefined;
@@ -74,6 +104,11 @@ export function changed(path: string): string | undefined {
 		if (!shallow) at = git('log', '-1', '--format=%cI', '--', path) || undefined;
 	} catch {
 		shallow = true;
+	}
+	if (shallow) {
+		const file = join(process.cwd(), 'changed.json');
+		written ??= writtenDates(existsSync(file) ? readFileSync(file, 'utf8') : '');
+		at = written.get(path);
 	}
 	changes.set(path, at);
 	return at;
@@ -157,14 +192,38 @@ export function differences(): Difference[] {
 		});
 }
 
-let DECISIONS: Map<string, string> | undefined;
+export interface Decision {
+	/** What's shown when its id is pointed at. */
+	said: string;
+	/** The file in the repo that has it. */
+	path: string;
+}
 
-/** The decision log's entries by id, as "Topic: the decision", for the pages that cite them. */
-export function decisions(): Map<string, string> {
-	if (!DECISIONS) {
-		DECISIONS = new Map();
-		for (const m of read('docs/decisions.md').matchAll(/^\| (D\d+) \| [^|]+ \| ([^|]+) \| ([^|]+) \|/gm)) DECISIONS.set(m[1], `${m[2].trim()}: ${m[3].trim()}`);
-	}
+/** The decisions that are rows of docs/decisions.md, by id. A long one is told by its topic alone,
+ *  which then says what was decided. */
+export function decisionRows(text: string): [string, Decision][] {
+	return [...text.matchAll(/^\| (D\d+) \| [^|]+ \| ([^|]+) \| ([^|]+) \|/gm)].map((m) => {
+		const [topic, choice] = [m[2].trim(), m[3].trim()];
+		return [m[1], { said: choice.length > 300 ? topic : `${topic}: ${choice}`, path: 'docs/decisions.md' }];
+	});
+}
+
+/** The decision in a file of its own in docs/decisions/, by its heading: "# D2560: What was decided". */
+export function decisionFile(text: string, path: string): [string, Decision][] {
+	const m = /^# (D\d+): (.+)/.exec(text);
+	return m ? [[m[1], { said: m[2].trim(), path }]] : [];
+}
+
+let DECISIONS: Map<string, Decision> | undefined;
+
+/** Every decision by id, for the pages that cite them. */
+export function decisions(): Map<string, Decision> {
+	DECISIONS ??= new Map([
+		...decisionRows(read('docs/decisions.md')),
+		...readdirSync(join(ROOT, 'docs/decisions'))
+			.filter((f) => /^D\d+\.md$/.test(f))
+			.flatMap((f) => decisionFile(read(`docs/decisions/${f}`), `docs/decisions/${f}`)),
+	]);
 	return DECISIONS;
 }
 
@@ -211,30 +270,30 @@ export interface Phase {
 	gates: { id: string; text: string; done: boolean }[];
 }
 
-/** The plan's ten phases, from docs/PLAN.md's table and sections, and which have passed their gates,
- *  from the README's status line. */
-export function phases(): { phases: Phase[]; passed: number } {
-	const plan = read('docs/PLAN.md');
-	const passed = Number(/Phases 0 to (\d+) have passed their gates/.exec(read('README.md'))?.[1] ?? -1);
+/** The plan's phases, from docs/PLAN.md's table and sections. A phase has passed once every gate in
+ *  its section is ticked, and `passed` is the last of them with every phase before it passed too. */
+export function phases(plan = read('docs/PLAN.md')): { phases: Phase[]; passed: number } {
 	const rows = [...plan.matchAll(/^\| (\d) \| ([^|]+) \| ([^|]+) \|$/gm)];
-	return {
-		passed,
-		phases: rows.map((r) => {
-			const n = +r[1];
-			const at = plan.search(new RegExp(`^## Phase ${n}:`, 'm'));
-			const next = plan.slice(at + 1).search(/^## /m);
-			const sec = at < 0 ? '' : plan.slice(at, next < 0 ? undefined : at + 1 + next);
-			const plain = (t: string) => t.replace(/\*\*/g, '').trim();
-			return {
-				n,
-				builds: r[2].trim(),
-				gate: r[3].trim(),
-				state: n <= passed ? 'done' : n === passed + 1 ? 'now' : 'next',
-				tasks: [...sec.matchAll(/^- \*\*(P\d+\.\d+)\*\* (.+)$/gm)].map((m) => ({ id: m[1], text: plain(m[2]) })),
-				gates: [...sec.matchAll(/^- \[( |x)\] \*\*(G\d+\.\d+)\*\* (.+)$/gm)].map((m) => ({ id: m[2], text: plain(m[3]), done: m[1] === 'x' || n <= passed })),
-			};
-		}),
-	};
+	if (!rows.length) throw new Error('docs/PLAN.md: no table of phases ("| 0 | what it builds | its gate |"); fix it, or phases() in site/src/lib/repo.ts');
+	const plain = (t: string) => t.replace(/\*\*/g, '').trim();
+	const list = rows.map((r) => {
+		const n = +r[1];
+		const at = plan.search(new RegExp(`^## Phase ${n}:`, 'm'));
+		const next = plan.slice(at + 1).search(/^## /m);
+		const sec = at < 0 ? '' : plan.slice(at, next < 0 ? undefined : at + 1 + next);
+		const gates = [...sec.matchAll(/^- \[( |x)\] \*\*(G\d+\.\d+)\*\* (.+)$/gm)].map((m) => ({ id: m[2], text: plain(m[3]), done: m[1] === 'x' }));
+		if (!gates.length) throw new Error(`docs/PLAN.md: no gates under "## Phase ${n}:", as "- [x] **G${n}.1** ..."; fix it, or phases() in site/src/lib/repo.ts`);
+		return {
+			n,
+			builds: r[2].trim(),
+			gate: r[3].trim(),
+			tasks: [...sec.matchAll(/^- \*\*(P\d+\.\d+)\*\* (.+)$/gm)].map((m) => ({ id: m[1], text: plain(m[2]) })),
+			gates,
+		};
+	});
+	const open = list.findIndex((p) => p.gates.some((g) => !g.done));
+	const passed = (open < 0 ? list.length : open) - 1;
+	return { passed, phases: list.map((p, i) => ({ ...p, state: i <= passed ? 'done' : i === passed + 1 ? 'now' : 'next' })) };
 }
 
 /** A section of a Markdown file: from its heading to the next heading as high or higher, without
@@ -276,8 +335,9 @@ export interface Sample {
 export function samples(locale: Locale = DEFAULT_LOCALE): Sample[] {
 	const index = readLocalized('plugins/samples/README.md', locale);
 	return [...index.matchAll(/^\| ([^|]+) \| ([^|]+) \| \[`([^`]+)`\]\(([^)]+)\) \|$/gm)].map((m) => {
-		const path = posix.join('plugins/samples', m[4]);
-		return { id: posix.basename(m[4], '.calx'), name: m[1].trim(), stresses: m[2].trim(), path, code: read(path) };
+		// The label is relative to plugins/samples. The link can be relative to a translated README.
+		const path = posix.join('plugins/samples', m[3]);
+		return { id: posix.basename(path, '.calx'), name: m[1].trim(), stresses: m[2].trim(), path, code: read(path) };
 	});
 }
 

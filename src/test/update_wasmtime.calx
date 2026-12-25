@@ -98,7 +98,7 @@ fn serve_update(srv: mut Server, updater: mut Updater, tag: str, archive_file: S
         }
         while let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _ } => return,
+                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _, client: _ } => return,
                 UpdateEvent.Log(_, msg) => {
                     if msg.contains("failed") {
                         failed = some(msg)
@@ -194,7 +194,6 @@ pub fn main() {
         world_dir: path.join(dir.copy(), "world"),
         backups_dir: path.join(dir.copy(), "backups"),
         auto_update: String("off"),
-        auto_upgrade: false,
         initial_delay_ms: 60000,
         check_interval_ms: 60000,
         current_version: String("26.4"),
@@ -249,7 +248,7 @@ pub fn main() {
         check(unsafe { Instant.now() }.nanos_since(started) < 60000000000, String("no rollback within a minute"))
         if let ev = updater.next_event() {
             match ev {
-                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _ } => rolled_back = true,
+                UpdateEvent.ReadyHotRestart { tag: _, commit: _, auto: _, client: _ } => rolled_back = true,
                 _ => {},
             }
         } else {

@@ -11,11 +11,11 @@ Objetos que solo se representan mediante paquetes y se muestran a jugadores sele
 
 ## virtual_create
 
-Crea un objeto que solo se representa mediante paquetes. Aún no se muestra a nadie.
+Crea un objeto que solo se representa mediante paquetes. Aún no se muestra a nadie. Devuelve `not_found` para un mundo que el servidor no tiene, `wrong_phase` en una llamada `mob_ai` y `denied` al pasar de los 4096 objetos del plugin o de los 128 MiB que comparten los objetos de todos los plugins.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 110 | 1.0 | region, global | `virtual` | `virtual` | independiente de la versión del protocolo |
+| 110 | 1.0 | region, global, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_virtual_create(uint64_t ctx, uint32_t kind, const uint8_t* spec_ptr, size_t spec_len, uint64_t* out);
@@ -30,11 +30,11 @@ Resultado: [`handle:virtual_object`](README.md#handles). El objeto.
 
 ## virtual_update
 
-Modifica un objeto representado solo mediante paquetes y lo reenvía a los jugadores que lo ven.
+Modifica un objeto representado solo mediante paquetes y lo reenvía a los jugadores que lo ven. Los campos omitidos se quedan como estaban, salvo en un diálogo, cuya especificación se reemplaza entera.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 111 | 1.0 | region, global | `virtual` | `virtual` | independiente de la versión del protocolo |
+| 111 | 1.0 | region, global, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_virtual_update(uint64_t ctx, uint64_t object, const uint8_t* spec_ptr, size_t spec_len);
@@ -49,11 +49,11 @@ Devuelve 0 si la operación se completa correctamente.
 
 ## virtual_show
 
-Muestra a un jugador un objeto representado solo mediante paquetes.
+Muestra a un jugador un objeto representado solo mediante paquetes. Volver a mostrarlo no hace nada. Devuelve `denied` al pasar de lo que puede ver un jugador, o para un diálogo que otro jugador está viendo.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 112 | 1.0 | region | `virtual` | `virtual` | independiente de la versión del protocolo |
+| 112 | 1.0 | region, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_virtual_show(uint64_t ctx, uint64_t object, uint64_t player);
@@ -72,7 +72,7 @@ Oculta a un jugador un objeto representado solo mediante paquetes.
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 113 | 1.0 | region | `virtual` | `virtual` | independiente de la versión del protocolo |
+| 113 | 1.0 | region, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_virtual_hide(uint64_t ctx, uint64_t object, uint64_t player);
@@ -91,7 +91,7 @@ Destruye un objeto representado solo mediante paquetes y lo retira para todos lo
 
 | ID | Desde | Ámbitos | Capacidad | Funcionalidad | API |
 | --- | --- | --- | --- | --- | --- |
-| 114 | 1.0 | region, global | `virtual` | `virtual` | independiente de la versión del protocolo |
+| 114 | 1.0 | region, global, server, live | `virtual` | `virtual` | independiente de la versión del protocolo |
 
 ```c
 int32_t calcite_v1_virtual_destroy(uint64_t ctx, uint64_t object);

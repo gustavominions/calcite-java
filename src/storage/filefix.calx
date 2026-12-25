@@ -60,6 +60,11 @@ pub fn needs_file_fixing(data: JavaHashMap<String, Tag>) -> bool {
     return requires_file_fixing(version_of(data))
 }
 
+/// Whether the level data `data` is this version's, so `fix_world` changes nothing of the world.
+pub fn is_current(data: JavaHashMap<String, Tag>) -> bool {
+    return version_of(data) == DATA_VERSION
+}
+
 /// What `fix_world` tells the management server's clients as it goes,
 /// `UpgradeProgress.notifications()` (CAL-1170): `world/upgrade_started`, `upgrade_progress`
 /// with how far it's got, `upgrade_finished` and `upgrade_failed` with why.
@@ -865,14 +870,15 @@ fn store_structures(tree: mut Tree, folder: List<String>, structures: List<Legac
                     var fixed: JavaHashMap<String, Tag>? = none
                     var said: String? = none
                     match upgrade_chunk_to(chunk, from, ChunkContext { dimension: context.dimension.copy(), generator: context.generator.copy() }, 1493, mut warned) {
-                        Upgrade.Fixed(c) => fixed = some(c),
-                        Upgrade.Threw(first, _) => said = first,
+                        ok(Upgrade.Fixed(c)) => fixed = some(c),
+                        ok(Upgrade.Threw(first, _)) => said = first,
                         // What `DataFixerUpper.update` logged at ERROR, the chunk as it was (CAL-836).
-                        Upgrade.Logged(error, Tag.Compound(f)) => {
+                        ok(Upgrade.Logged(error, Tag.Compound(f))) => {
                             said = some(error)
                             fixed = some(f)
                         },
-                        _ => {},
+                        ok(_) => {},
+                        err(why) => said = some(why),
                     }
                     for w in warned {
                         lines.push(Entry.warn(w.copy()))

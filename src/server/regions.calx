@@ -32,7 +32,8 @@
 module server.regions
 
 import std.mail.{Inbox, Mail, Outbox}
-import server.layout.{Layout, Placed, TicketAnchor, normalize_tickets, same_tickets}
+import server.hot_cuts.{HotCuts}
+import server.layout.{Layout, Placed, Region, TicketAnchor, normalize_tickets, same_tickets}
 import server.log.{Entry}
 import server.counters.{Seeds}
 import server.lent.{Common, Lent, Places, Retired, SpawnTo}
@@ -41,6 +42,10 @@ import world.spawners.{SpawnerView}
 
 /// The global actor's ID: the global phase runs as it, and it owns what no region does.
 pub const GLOBAL: u32 = 0
+
+// The first ID `Owners.lend` gives. An actor's ID is never this high: they count up from 1 as
+// regions form.
+const LENT: u32 = 0x4000_0000
 
 /// The ID of the one region that holds every chunk of every dimension in `Regions.whole`.
 pub const WHOLE: u32 = 1
@@ -150,6 +155,8 @@ pub struct LiveActors {
     retired: usize = 0
     peak: usize = 0
     ticks: u64 = 0
+    // How many ticks a dimension went by region.
+    apart_ticks: u64 = 0
     turns: u64 = 0
     packet_ns: u64 = 0
     global_ns: u64 = 0
@@ -217,8 +224,12 @@ impl LiveActors {
         return self.turns
     }
 
-    pub fn tally(mut self, packet: u64, global: u64, world: u64, barrier: u64) {
+    /// Counts a tick and how long its phases took, and if a dimension went by region in it, `apart`.
+    pub fn tally(mut self, packet: u64, global: u64, world: u64, barrier: u64, apart: bool) {
         self.ticks += 1
+        if apart {
+            self.apart_ticks += 1
+        }
         self.packet_ns += packet
         self.global_ns += global
         self.world_ns += world
@@ -226,7 +237,7 @@ impl LiveActors {
     }
 
     pub fn report(self) -> String {
-        return "live regions: ticks={self.ticks}, peak-actors={self.peak}, created={self.created}, retired={self.retired}, entity-turns={self.turns}, packet-ns={self.packet_ns}, global-ns={self.global_ns}, world-ns={self.world_ns}, barrier-ns={self.barrier_ns}"
+        return "live regions: ticks={self.ticks}, peak-actors={self.peak}, created={self.created}, retired={self.retired}, entity-turns={self.turns}, packet-ns={self.packet_ns}, global-ns={self.global_ns}, world-ns={self.world_ns}, barrier-ns={self.barrier_ns}, apart-ticks={self.apart_ticks}"
     }
 }
 
@@ -245,7 +256,8 @@ struct Claim {
 /// none, the global actor. The simulation footprints of two regions' players are always more than
 /// `MERGE_DISTANCE` chunks apart (D47, D2272), so no chunk is claimed twice; were it, the smaller
 /// ID would have it. Their views can overlap past those footprints, on chunks that don't tick.
-/// In `Regions.whole`, one region owns every chunk of every dimension.
+/// In `Regions.whole`, one region owns every chunk of every dimension. The chunk ticking wave's
+/// owners, `of_cuts`, give a hot region's chunks to its cells, which abut (CAL-2454).
 pub struct Owners {
     // Each dimension's regions, by ID, ascending.
     dims: List<List<u32>> = List<List<u32>>()
@@ -256,11 +268,36 @@ pub struct Owners {
     dim_claims: List<List<Claim>> = List<List<Claim>>()
     // The one region that owns every chunk of every dimension, if one does.
     all: u32? = none
+    // Chunks of the global actor's that `lend` gave a region, with its ID.
+    lent: List<(usize, i32, i32, u32)> = List<(usize, i32, i32, u32)>()
 }
 
 impl Owners {
     pub fn copy(self) -> Owners {
-        return Owners { dims: self.dims.copy(), cells: self.cells.copy(), dim_claims: self.dim_claims.copy(), all: self.all }
+        return Owners { dims: self.dims.copy(), cells: self.cells.copy(), dim_claims: self.dim_claims.copy(), all: self.all, lent: self.lent.copy() }
+    }
+
+    /// Gives the chunk `x`, `z` of the dimension `dim` a region of its own where no region owns it,
+    /// so a plugin's message or task for it, or for an entity in it, has one to run in (CAL-2712).
+    /// Only for the owners a plugin phase is lent: no actor has the region's ID, and every other
+    /// region keeps its chunks and its place in the order.
+    pub fn lend(mut self, dim: usize, x: i32, z: i32) {
+        let id = LENT + u32.wrap(self.lent.len())
+        self.lend_to(dim, x, z, id)
+    }
+
+    /// Gives the chunk `x`, `z` of the dimension `dim` to the region `id` where no region owns it,
+    /// as `lend` does, so what's in both can be read together (CAL-2763).
+    pub fn lend_to(mut self, dim: usize, x: i32, z: i32, id: u32) {
+        if self.of(dim, x, z) == GLOBAL { self.lent.push((dim, x, z, id)) }
+    }
+
+    // The region `lend` gave the chunk, the global actor for none.
+    fn lent_of(self, dim: usize, x: i32, z: i32) -> u32 {
+        for (d, cx, cz, id) in self.lent {
+            if d == dim and cx == x and cz == z { return id }
+        }
+        return GLOBAL
     }
 
     /// Every chunk of every dimension owned by the region `id`.
@@ -273,30 +310,100 @@ impl Owners {
     /// anchors on each region claim chunks out to `TicketAnchor.radius` (D47, D2272).
     pub fn of_layout(layout: Layout, placed: List<Placed>) -> Owners {
         var o = Owners()
-        var at = Map<i32, usize>()
-        for i in 0..placed.len() {
-            at.insert(placed[i].player, i)
-        }
+        let at = places_of(placed)
         for r in layout.regions {
             o.grow(r.dim)
             o.dims[r.dim].push(r.id)
         }
         for r in layout.regions {
-            if o.dims[r.dim].len() < 2 {
-                continue
-            }
-            for player in r.players {
-                let i = at.get(player) else continue
-                let p = placed[i]
-                let sim = p.simulation.max(0)
-                o.add_claim(r.dim, Claim { id: r.id, x0: p.x - sim, z0: p.z - sim, x1: p.x + sim, z1: p.z + sim })
-            }
-            for t in r.tickets {
-                let rad = t.radius.max(0)
-                o.add_claim(r.dim, Claim { id: r.id, x0: t.x - rad, z0: t.z - rad, x1: t.x + rad, z1: t.z + rad })
+            if o.dims[r.dim].len() >= 2 {
+                o.claim_region(r, at, placed)
             }
         }
         return o
+    }
+
+    /// The owners of the chunk ticking wave (CAL-2454): those of the layout `layout`, whose players
+    /// are `placed`, in any order, but a region `cuts` cut owns none of its chunks, each of its
+    /// cells owning those inside it instead. A cell's ID is above any region's, so a dimension's
+    /// regions come first, then its cells.
+    pub fn of_cuts(layout: Layout, placed: List<Placed>, cuts: HotCuts) -> Owners {
+        if cuts.cuts.is_empty() {
+            return Owners.of_layout(layout, placed)
+        }
+        var o = Owners()
+        let at = places_of(placed)
+        for r in layout.regions {
+            o.grow(r.dim)
+            if not cuts.is_cut(r.id) {
+                o.dims[r.dim].push(r.id)
+            }
+        }
+        // Each cell, by ID, with its cut's place in `cuts.cuts` and its own in the cut's cells.
+        var cells = List<(u32, usize, usize)>()
+        for c in 0..cuts.cuts.len() {
+            o.grow(cuts.cuts[c].dim)
+            for k in 0..cuts.cuts[c].cells.len() {
+                cells.push((cuts.cuts[c].cells[k].id, c, k))
+            }
+        }
+        cells.sort()
+        for (id, c, _) in cells {
+            o.dims[cuts.cuts[c].dim].push(id)
+        }
+        for r in layout.regions {
+            if not cuts.is_cut(r.id) and o.dims[r.dim].len() >= 2 {
+                o.claim_region(r, at, placed)
+            }
+        }
+        for (id, c, k) in cells {
+            let dim = cuts.cuts[c].dim
+            for rect in cuts.cuts[c].cells[k].rects {
+                o.add_claim(dim, Claim { id: id, x0: rect.x0, z0: rect.z0, x1: rect.x1, z1: rect.z1 })
+            }
+        }
+        return o
+    }
+
+    // Whether `other` has the same regions and claims, in the same order, so gives each chunk the
+    // same owner.
+    fn same_claims(self, other: Owners) -> bool {
+        if self.all != other.all or self.dims.len() != other.dims.len() or self.dim_claims.len() != other.dim_claims.len() {
+            return false
+        }
+        for d in 0..self.dims.len() {
+            if self.dims[d] != other.dims[d] {
+                return false
+            }
+        }
+        for d in 0..self.dim_claims.len() {
+            if self.dim_claims[d].len() != other.dim_claims[d].len() {
+                return false
+            }
+            for i in 0..self.dim_claims[d].len() {
+                let a = self.dim_claims[d][i]
+                let b = other.dim_claims[d][i]
+                if a.id != b.id or a.x0 != b.x0 or a.z0 != b.z0 or a.x1 != b.x1 or a.z1 != b.z1 {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    // The claims of the region `r`'s players, from where `at` says `placed` has them, and of its
+    // ticket anchors.
+    fn claim_region(mut self, r: Region, at: Map<i32, usize>, placed: List<Placed>) {
+        for player in r.players {
+            let i = at.get(player) else continue
+            let p = placed[i]
+            let sim = p.simulation.max(0)
+            self.add_claim(r.dim, Claim { id: r.id, x0: p.x - sim, z0: p.z - sim, x1: p.x + sim, z1: p.z + sim })
+        }
+        for t in r.tickets {
+            let rad = t.radius.max(0)
+            self.add_claim(r.dim, Claim { id: r.id, x0: t.x - rad, z0: t.z - rad, x1: t.x + rad, z1: t.z + rad })
+        }
     }
 
     fn add_claim(mut self, dim: usize, claim: Claim) {
@@ -326,7 +433,7 @@ impl Owners {
             return a
         }
         if dim >= self.dims.len() or self.dims[dim].is_empty() {
-            return GLOBAL
+            return self.lent_of(dim, x, z)
         }
         if self.dims[dim].len() == 1 {
             return self.dims[dim][0]
@@ -338,7 +445,7 @@ impl Owners {
                 }
             }
         }
-        return GLOBAL
+        return self.lent_of(dim, x, z)
     }
 
     /// The regions in the dimension `dim`, by ID, ascending.
@@ -350,6 +457,14 @@ impl Owners {
             return List<u32>()
         }
         return self.dims[dim].copy()
+    }
+
+    /// Whether the dimension `dim` has more than one region, without allocating.
+    pub fn has_multiple_regions_in(self, dim: usize) -> bool {
+        if self.all != none {
+            return false
+        }
+        return dim < self.dims.len() and self.dims[dim].len() > 1
     }
 
     /// The one region that has the dimension `dim` to itself, if it does: it runs the dimension's
@@ -421,8 +536,9 @@ impl Owners {
         if self.dims[dim].len() == 1 {
             return actor == self.dims[dim][0]
         }
+        let near = self.claims_meeting(dim, x0, z0, x1, z1)
         if actor == GLOBAL {
-            for c in self.dim_claims[dim] {
+            for c in near {
                 if c.x0 <= x1 and c.x1 >= x0 and c.z0 <= z1 and c.z1 >= z0 {
                     return false
                 }
@@ -430,7 +546,7 @@ impl Owners {
             return true
         }
         var mine = List<Claim>()
-        for c in self.dim_claims[dim] {
+        for c in near {
             if c.id == actor and c.x0 <= x1 and c.x1 >= x0 and c.z0 <= z1 and c.z1 >= z0 {
                 if c.x0 <= x0 and c.x1 >= x1 and c.z0 <= z0 and c.z1 >= z1 {
                     return true
@@ -442,6 +558,27 @@ impl Owners {
             return false
         }
         return box_covered(mine, i64(x0), i64(z0), i64(x1), i64(z1))
+    }
+
+    // The claims of the dimension `dim`, one of several regions, that might meet the chunks from
+    // `x0`, `z0` to `x1`, `z1`: those of the squares the box meets, a claim once for each square
+    // it's in, while there are fewer squares than claims; else every claim.
+    fn claims_meeting(self, dim: usize, x0: i32, z0: i32, x1: i32, z1: i32) -> List<Claim> {
+        let squares = (i64(cell(x1)) - i64(cell(x0)) + 1) * (i64(cell(z1)) - i64(cell(z0)) + 1)
+        if squares >= i64.wrap(self.dim_claims[dim].len()) {
+            return self.dim_claims[dim].copy()
+        }
+        var near = List<Claim>()
+        for cx in cell(x0)..=cell(x1) {
+            for cz in cell(z0)..=cell(z1) {
+                if let claims = self.cells[dim].find(pack(cx, cz)) {
+                    for c in claims {
+                        near.push(c)
+                    }
+                }
+            }
+        }
+        return near
     }
 
     /// Minimum squared horizontal distance (in blocks^2) from world point `(x, z)` to any chunk
@@ -546,6 +683,15 @@ impl Owners {
     }
 }
 
+// Each player's place in `placed`, by entity ID.
+fn places_of(placed: List<Placed>) -> Map<i32, usize> {
+    var at = Map<i32, usize>()
+    for i in 0..placed.len() {
+        at.insert(placed[i].player, i)
+    }
+    return at
+}
+
 fn unique_sorted_i64(values: List<i64>) -> List<i64> {
     var s = values.copy()
     s.sort()
@@ -635,9 +781,17 @@ fn pack(x: i32, z: i32) -> i64 {
 /// or, `whole`, the global one and `WHOLE`.
 pub struct Regions<C: Contents, M: Send> {
     pub layout: Layout = Layout()
-    /// Claims for entity work while WHOLE still runs the level and connections.
+    /// The layout's claims while WHOLE still runs the level and connections. Plugins' calls go by
+    /// them, and entity work only under live region actors.
     pub entity_owners: Owners = Owners()
     owner_revision: u64 = 0
+    /// The hot regions cut for chunk ticking (CAL-2454), cut again at each barrier of `whole`, the
+    /// layout live region actors run by.
+    pub cuts: HotCuts = HotCuts()
+    // The chunk ticking wave's owners while a region is cut, and their revision: new with every
+    // change of the entity owners while none is cut, and with every change of these while one is.
+    cut_owners: Owners? = none
+    work_revision: u64 = 0
     pub view: View = View()
     pub actors: List<Actor<C, M>>
     mail: Mail<u32, Msg<C.Item, M>>
@@ -654,6 +808,73 @@ pub struct Regions<C: Contents, M: Send> {
 impl<C: Contents, M: Send> Regions<C, M> {
     pub fn entity_owners_revision(self) -> u64 {
         return self.owner_revision
+    }
+
+    /// The revision of the chunk ticking wave's owners: a new one whenever they might have changed.
+    pub fn work_owners_revision(self) -> u64 {
+        return self.work_revision
+    }
+
+    /// The chunk ticking wave's owners: the entity owners, but with each cut region's chunks its
+    /// cells' (CAL-2454).
+    pub fn work_owners(self) -> Owners {
+        if let o = self.cut_owners {
+            return o.copy()
+        }
+        return self.entity_owners.copy()
+    }
+
+    /// The chunk ticking wave's owners in the dimension `dim`, by ID, ascending.
+    pub fn work_regions_in(self, dim: usize) -> List<u32> {
+        if let o = self.cut_owners {
+            return o.regions_in(dim)
+        }
+        return self.entity_owners.regions_in(dim)
+    }
+
+    /// Whether the chunk ticking wave has more than one owner in the dimension `dim`, without allocating.
+    pub fn has_multiple_work_regions(self, dim: usize) -> bool {
+        if let o = self.cut_owners {
+            return o.has_multiple_regions_in(dim)
+        }
+        return self.entity_owners.has_multiple_regions_in(dim)
+    }
+
+    /// Weighs each region's load for chunk ticking, `loads`, as its ID, dimension and load, by
+    /// region ID, ascending: a hot one is cut on the grid, and a cut one that's cooled joins again
+    /// (CAL-2454). Gives whether the wave's owners changed.
+    pub fn weigh(mut self, loads: List<(u32, usize, u64)>) -> bool {
+        self.cuts.weigh(loads)
+        if not self.cuts.cut(self.layout, self.placed) {
+            return false
+        }
+        self.rework()
+        return true
+    }
+
+    // The chunk ticking wave's owners worked out again from the layout and its cuts. Uncut, they're
+    // the entity owners, with a new revision whenever those might have changed. Cut, the revision
+    // stays when they come out the same, so the wave keeps its workers' views while players move
+    // about inside a hot region's cells.
+    fn rework(mut self) {
+        if self.cuts.cuts.is_empty() {
+            self.cut_owners = none
+            self.work_revision += 1
+            return
+        }
+        let next = Owners.of_cuts(self.layout, self.placed, self.cuts)
+        if let now = self.cut_owners {
+            if now.same_claims(next) {
+                return
+            }
+        }
+        self.cut_owners = some(next)
+        self.work_revision += 1
+    }
+
+    /// Whether the region `id` is cut for the chunk ticking wave.
+    pub fn is_cut(self, id: u32) -> bool {
+        return self.cuts.is_cut(id)
     }
 
     /// The global actor alone, holding the lent state `common`, as before anyone's joined.
@@ -805,13 +1026,19 @@ impl<C: Contents, M: Send> Regions<C, M> {
     /// As `barrier`, with non-player ticking chunk ticket anchors `tickets` participating in the
     /// layout alongside `placed` (D47).
     pub fn barrier_with_tickets(mut self, placed: List<Placed>, tickets: List<TicketAnchor>) -> bool {
+        let (changed, _) = self.barrier_with_tickets_checked(placed, tickets)
+        return changed
+    }
+
+    /// As `barrier_with_tickets`, also reporting whether chunk ownership claims or active regions changed.
+    pub fn barrier_with_tickets_checked(mut self, placed: List<Placed>, tickets: List<TicketAnchor>) -> (bool, bool) {
         for k in 0..self.actors.len() {
             self.mail.collect(self.actors[k].id, mut self.actors[k].outbox)
         }
         self.deliver()
-        let (changed, retired) = self.lay_out(placed, tickets)
+        let (changed, claims_changed, retired) = self.lay_out_checked(placed, tickets)
         self.relend(true, retired)
-        return changed
+        return (changed, claims_changed)
     }
 
     // Each letter of the mail to its actor, in delivery order: a handoff adopted, a note put in
@@ -830,21 +1057,26 @@ impl<C: Contents, M: Send> Regions<C, M> {
 
     // The layout worked out again from `placed` and `tickets`, if they've changed, with the actors
     // to match and what's now in another actor's chunks moved there. Gives whether the regions
-    // changed and the lent shares of any actors that went away, in ascending actor ID order.
-    fn lay_out(mut self, placed: List<Placed>, tickets: List<TicketAnchor>) -> (bool, List<Retired>) {
+    // changed, whether ownership claims changed, and the lent shares of any actors that went away,
+    // in ascending actor ID order.
+    fn lay_out_checked(mut self, placed: List<Placed>, tickets: List<TicketAnchor>) -> (bool, bool, List<Retired>) {
         var now = placed.copy()
         now.sort()
         let now_tickets = normalize_tickets(tickets)
         if self.laid and same(now, self.placed) and same_tickets(now_tickets, self.tickets) {
-            return (false, List<Retired>())
+            return (false, false, List<Retired>())
         }
         self.laid = true
         let changed = self.layout.update_normalized(now.copy(), now_tickets.copy())
         if self.one_region {
-            self.hold_all(now, now_tickets)
-            return (changed, List<Retired>())
+            let next_owners = Owners.of_layout(self.layout, now)
+            let claims_changed = changed or not self.entity_owners.same_claims(next_owners)
+            self.hold_all_with(now, now_tickets, next_owners)
+            return (changed, claims_changed, List<Retired>())
         }
-        self.view.owners = Owners.of_layout(self.layout, now)
+        let next_owners = Owners.of_layout(self.layout, now)
+        let claims_changed = changed or not self.view.owners.same_claims(next_owners)
+        self.view.owners = next_owners
         self.placed = now
         self.tickets = now_tickets
         // The actors, by ID: the global one, those whose regions are still there, and new ones;
@@ -946,7 +1178,7 @@ impl<C: Contents, M: Send> Regions<C, M> {
             }
         }
         self.deliver()
-        return (changed, retired)
+        return (changed, claims_changed, retired)
     }
 
     // The place of the one actor with anything to tick: the one region, if the global actor has
@@ -963,8 +1195,8 @@ impl<C: Contents, M: Send> Regions<C, M> {
 
     // Every player placed `now`, by entity ID, and every ticket anchor `tickets` in `WHOLE`, which
     // owns every chunk, and what the global actor holds handed to it.
-    fn hold_all(mut self, now: own List<Placed>, tickets: own List<TicketAnchor>) {
-        self.entity_owners = Owners.of_layout(self.layout, now)
+    fn hold_all_with(mut self, now: own List<Placed>, tickets: own List<TicketAnchor>, next_owners: own Owners) {
+        self.entity_owners = next_owners
         self.owner_revision += 1
         var players = List<i32>()
         var slots = List<usize>()
@@ -977,6 +1209,8 @@ impl<C: Contents, M: Send> Regions<C, M> {
         self.actors[1].tickets = tickets.copy()
         self.placed = now
         self.tickets = tickets
+        _ = self.cuts.cut(self.layout, self.placed)
+        self.rework()
         var strays = self.actors[0].contents.strays(GLOBAL, self.view.owners)
         strays.reverse()
         while let (to, item) = strays.pop() {
@@ -1072,4 +1306,94 @@ fn same(a: List<Placed>, b: List<Placed>) -> bool {
         }
     }
     return true
+}
+
+@test
+fn cut_owners_give_a_hot_regions_chunks_to_its_cells() {
+    // A crowd around the corner of four cells, and a player far off.
+    let placed: List<Placed> = [
+        Placed { player: 1, dim: 0, x: 13, z: 13, simulation: 2 },
+        Placed { player: 2, dim: 0, x: 18, z: 13, simulation: 2 },
+        Placed { player: 3, dim: 0, x: 13, z: 18, simulation: 2 },
+        Placed { player: 4, dim: 0, x: 18, z: 18, simulation: 2 },
+        Placed { player: 5, dim: 0, x: 200, z: 0, simulation: 2 },
+    ]
+    var layout = Layout.new()
+    _ = layout.update(placed.copy())
+    assert(layout.regions.len() == 2)
+    let crowd = layout.regions[0].id
+    let lone = layout.regions[1].id
+    var cuts = HotCuts()
+    cuts.limits.split = 10
+    cuts.limits.keep = 5
+    cuts.weigh([(crowd, 0, 11u64), (lone, 0, 3u64)])
+    assert(cuts.cut(layout, placed))
+    let owners = Owners.of_cuts(layout, placed, cuts)
+    let cells = cuts.cells_in(0)
+    assert(owners.regions_in(0) == [lone, cells[0], cells[1], cells[2], cells[3]])
+    // Each chunk of the crowd's footprints is one cell's; the far player's are its region's.
+    assert(owners.of(0, 15, 15) == cells[0] and owners.of(0, 15, 16) == cells[1] and owners.of(0, 16, 15) == cells[2] and owners.of(0, 16, 16) == cells[3])
+    assert(owners.of(0, 200, 0) == lone and owners.of(0, 40, 40) == GLOBAL and owners.of(0, 10, 10) == GLOBAL)
+    assert(owners.owns_chunk_box(0, cells[0], 12, 12, 14, 14))
+    assert(not owners.owns_chunk_box(0, cells[0], 14, 14, 16, 16))
+    assert(not owners.owns_chunk_box(0, GLOBAL, 14, 14, 16, 16))
+    assert(owners.owns_chunk_box(0, GLOBAL, 30, 30, 40, 40))
+    // Each box's owner is the owner of every chunk in it, whichever way its claims are found.
+    var ids = owners.regions_in(0)
+    ids.push(GLOBAL)
+    var z0 = 6
+    while z0 < 26 {
+        var x0 = 6
+        while x0 < 26 {
+            for side in 0..4 {
+                for id in ids {
+                    var all = true
+                    for x in x0..=x0 + side {
+                        for z in z0..=z0 + side {
+                            all = all and owners.of(0, x, z) == id
+                        }
+                    }
+                    assert(owners.owns_chunk_box(0, id, x0, z0, x0 + side, z0 + side) == all)
+                }
+            }
+            x0 += 3
+        }
+        z0 += 3
+    }
+    // Nothing cut, the layout's own.
+    let plain = Owners.of_cuts(layout, placed, HotCuts())
+    assert(plain.regions_in(0) == [crowd, lone] and plain.of(0, 16, 16) == crowd and plain.of(0, 15, 15) == crowd)
+}
+
+@test
+fn lent_chunks_leave_every_other_owner_alone() {
+    let placed: List<Placed> = [Placed { player: 1, dim: 0, x: 0, z: 0, simulation: 2 }, Placed { player: 2, dim: 0, x: 200, z: 0, simulation: 2 }]
+    var layout = Layout.new()
+    _ = layout.update(placed.copy())
+    let owners = Owners.of_cuts(layout, placed, HotCuts())
+    var lent = owners.copy()
+    // One that's owned stays its region's. The others, one in a dimension with no regions, each get
+    // their own, once.
+    for (dim, x, z) in [(0usize, 0, 0), (0usize, 90, 90), (0usize, 91, 90), (0usize, 90, 90), (2usize, 5, 5)] { lent.lend(dim, x, z) }
+    let a = lent.of(0, 90, 90)
+    let b = lent.of(0, 91, 90)
+    let c = lent.of(2, 5, 5)
+    assert(a > owners.of(0, 200, 0) and b > a and c > b and owners.of(0, 90, 90) == GLOBAL)
+    for x in -10..=210 {
+        for z in -4..=4 { assert(lent.of(0, x, z) == owners.of(0, x, z), "{x} {z}") }
+    }
+    assert(lent.of(0, 92, 90) == GLOBAL and lent.of(1, 90, 90) == GLOBAL)
+    assert(lent.regions_in(0) == owners.regions_in(0) and lent.regions_in(2).is_empty())
+    assert(lent.copy().of(0, 91, 90) == b)
+    lent.lend_to(0, 92, 90, b)
+    lent.lend_to(0, 90, 90, b)
+    lent.lend_to(0, 0, 0, b)
+    assert(lent.of(0, 92, 90) == b and lent.of(0, 90, 90) == a and lent.of(0, 0, 0) == owners.of(0, 0, 0))
+    lent.lend(0, 93, 90)
+    let after = lent.of(0, 93, 90)
+    assert(after != a and after != b and after != c and after != GLOBAL)
+    // Nothing is left to lend where one region owns everything.
+    var whole = Owners.whole(WHOLE)
+    whole.lend(0, 90, 90)
+    assert(whole.of(0, 90, 90) == WHOLE)
 }

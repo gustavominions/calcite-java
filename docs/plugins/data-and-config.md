@@ -5,7 +5,7 @@ description: Keeping records per player, entity, chunk, world or the plugin with
 
 # Data and config
 
-The host keeps a plugin's data for it: NBT records that belong to a player, an entity, a chunk, a world or the plugin's global instance. A record moves with its owner from region to region, and saved records are written beside the world with its saves. A native plugin keeps no state of its own between calls, so anything it must remember goes here. Its settings go in `plugins/<id>/config.toml`, which the host reads and the plugin fills with its defaults.
+The host keeps a plugin's data for it: NBT records that belong to a player, an entity, a chunk, a world or the plugin's global instance. A record moves with its owner from region to region, and saved records are written beside the world with its saves. A native plugin keeps no state of its own between calls, except in a [live instance](live-instance.md), so anything it must remember goes here. Its settings go in `plugins/<id>/config.toml`, which the host reads and the plugin fills with its defaults.
 
 ## Example
 
@@ -64,14 +64,14 @@ A record is found by its owner, its lifetime and its name. The owner is a `DataO
 | `chunk` | A chunk handle | The chunk's world and position. It moves with the chunk when regions split and merge. |
 | `world` | A world handle | The world's name. |
 
-Entities and chunks aren't named to the data calls yet, so an `entity` or `chunk` key fails with `stale_handle`. Only `global`, `player` and `world` records work today. The table says how entity and chunk records will be kept.
+An `entity` key is the handle of an entity in any world, or of one the same call has just spawned. A player's entity counts as the player, and a part of an ender dragon as the dragon. An entity's saved records are removed when it's gone for good: killed, despawned or discarded, whether or not the plugin is loaded at the time. If the world refuses an entity a call spawned, its saved records are removed after 30 seconds. They stay when it unloads with its chunk or changes dimension. A parrot that lands on a player's shoulder is discarded, so its records are removed. A chunk key is a handle from [`chunk_at`](worlds-and-blocks.md#chunks) or a chunk event.
 
 The lifetime is a `Lifetime`:
 
 | Lifetime | Lasts |
 | --- | --- |
 | `saved` | Until removed. Written beside the world with each autosave and at shutdown, and through the rescue journal, so a crash never leaves it out of step with the world. |
-| `session` | In memory until its owner goes away (a player logs out, an entity is removed, a chunk unloads) or the server stops. A hot restart carries it over. |
+| `session` | In memory until its owner goes away (a player logs out, an entity is gone or unloads, or a chunk or world unloads) or the server stops. A hot restart carries it over. One for an entity or a chunk that isn't loaded at the time goes after 30 seconds if the entity or chunk still isn't. |
 
 Saved records are in `plugins-data/<id>/` beside the world's folder, never inside it, so the world's own files stay as vanilla writes them.
 
@@ -81,7 +81,7 @@ A call's own reads see its writes at once. In a region, later calls in that regi
 
 ## Records with @save and @session
 
-`@save(per: Owner.Player)` goes on a struct and makes it a saved record, one per owner. `@session` makes a session record. `per` is `Owner.Global`, `Owner.Player`, `Owner.Entity`, `Owner.Chunk` or `Owner.World`, though entity and chunk records don't work yet. Every field needs a default, since a record that isn't there yet is read as a blank one.
+`@save(per: Owner.Player)` goes on a struct and makes it a saved record, one per owner. `@session` makes a session record. `per` is `Owner.Global`, `Owner.Player`, `Owner.Entity`, `Owner.Chunk` or `Owner.World`. Every field needs a default, since a record that isn't there yet is read as a blank one.
 
 The struct gets three methods. The owner parameter is left out for `Owner.Global`:
 
@@ -101,11 +101,11 @@ These work in a region and the global instance, and need `persistence`.
 
 | Call | Does | Fails with |
 | --- | --- | --- |
-| `data_read(owner, key, lifetime, name)` | The record as an NBT compound, or empty bytes if there's none. | `bad_argument` for an unknown owner, or a `global` key other than 0. `bad_handle` for a key that isn't the owner's kind of handle. `stale_handle` for a player or world the server doesn't know, and for every entity and chunk. |
+| `data_read(owner, key, lifetime, name)` | The record as an NBT compound, or empty bytes if there's none. | `bad_argument` for an unknown owner, or a `global` key other than 0. `bad_handle` for a key that isn't the owner's kind of handle. `stale_handle` for a player, entity, chunk or world the server doesn't know. |
 | `data_write(owner, key, lifetime, name, nbt)` | Stores the record. | As `data_read`, and `bad_argument` for a name that's empty or over 256 bytes, a record over 1 MiB or an unknown lifetime. `bad_layout` if `nbt` isn't one NBT compound, if writing it out again would make a key or string over 65535 bytes or the record over 1 MiB, or if a saved one nests too deep to save. `io_error` if the owner's saved file is there but can't be read. |
 | `data_remove(owner, key, lifetime, name)` | Removes the record. | As `data_read`, and `bad_argument` for an unknown lifetime. `io_error` as for `data_write`. From the global instance, `not_found` if there's no record. In a region, removing a missing record succeeds. |
 
-In a global context with `persistence`, `player_data_read(uuid, name)` and `player_data_write(uuid, name, nbt)` access your plugin's saved records by UUID, even while the player is offline. An absent record reads as empty bytes. Writing for a player who has never joined does not create a profile or session.
+`player_data_read(uuid, name)` and `player_data_write(uuid, name, nbt)` reach a player's saved records by UUID, even while they're offline, from the global instance only. They're the same records `Owner.Player` with `saved` gives, and fail as `data_read` and `data_write` do. An absent record reads as empty bytes. Writing for a player who has never joined does not create a profile or session. Session records need the player online.
 
 ## Config
 
@@ -120,6 +120,48 @@ The host reads the file when the plugin loads, and again when a [live reload](re
 | `config_read()` | The text of `config.toml` as of this tick. Region or global instance. | |
 | `config_write_default(toml)` | Writes `toml` as the config if there's no file yet, or adds the keys from it that the file lacks. The file is written when the load succeeds. `@config` calls it. Global instance, load phase only. | `bad_argument` if `toml` isn't TOML. `io_error` if the existing file can't be read. A file that can't be written is logged. `wrong_phase` after load. |
 
-Plugin data is separate from where the world's chunks are kept. A plugin that wanted to store chunks itself would be a chunk storage provider, which is designed in the [world storage provider contract](STORAGE.md) but not built.
+## The data folder
 
-Reference: [data](api/data.md), [config](api/config.md).
+A plugin that was a Java plugin has its files in `plugins/<Name>/`, and reads and writes them in the middle of its code. It can keep doing both. `data_folder` in `plugin.toml` names one folder in `plugins/`, and the calls below work in it and answer at once, `on_load` included:
+
+```toml
+id = "sethome"
+version = "1.0.0"
+api_version = "1.0"
+capabilities = ["data_folder"]
+data_folder = "SetHome"
+```
+
+A plugin written for Calcite does better with the records and config above, or with [`async_file`](async-io.md), which doesn't hold up the tick.
+
+The name is 1 to 64 letters, digits, `_`, `-` and `.`, spelled as the folder is. A plugin isn't loaded if its folder is the folder of another plugin or of a plugin's sources, whatever the case of the letters. If two plugins name one folder, neither is loaded: remove one, or put `data_folder` under `deny` for one in `plugins/capabilities.toml`. With `require-trusted-plugins=true`, the operator has to grant the capability or trust the plugin.
+
+| Call | Does |
+| --- | --- |
+| `data_folder_read(path)` | Reads a whole file, up to 16 MiB. |
+| `data_folder_write(path, data)` | Replaces or makes a file, up to 16 MiB. It's written beside the file and renamed over it, so a crash of the server leaves the old file or the new one. |
+| `data_folder_append(path, data)` | Adds to the end of a file, or makes it. |
+| `data_folder_stat(path)` | A `DataFolderStat`: file or folder, size, and when it was last changed. |
+| `data_folder_list(path)` | The names in a folder, sorted, with a zero byte between them. |
+| `data_folder_make(path)` | Makes a folder and those missing on the way. 1 if it made it, 0 if it was there. |
+| `data_folder_remove(path)` | Removes a file or an empty folder. |
+| `data_folder_rename(from, to)` | Moves a file or folder. A file replaces a file. |
+
+They work in a region, the global instance and `NetCtx`. A path is relative to the folder, has `/` between names and is at most 512 bytes. An empty path is the folder itself, for `stat`, `list` and `make`. `write`, `append` and `rename` don't make the folder a file goes in. A failed call says why in `last_error`, such as `plugins/SetHome/homes.yml: not found`:
+
+| Status | When |
+| --- | --- |
+| `not_found` | The file, or a folder on the way to it, isn't there. |
+| `denied` | The path leaves the folder or passes through a link, the system refuses it, the file is read-only, or it's `plugin.toml` right in the folder. |
+| `io_error` | Anything else: a full disk, a folder where a file is wanted, a folder that isn't empty, or a file over 16 MiB. |
+| `budget_exceeded` | The plugin has made 4,096 calls or moved 64 MiB in this tick, or this tick has waited 15 seconds for plugins' files and [chunks](calling-the-host.md), all plugins together. That's less where `crash-hang-seconds` or `max-tick-time` comes to under 25 seconds. In `on_load` and `on_unload` it's 65,536 calls and 1 GiB, with no time limit as the server starts and stops. |
+
+The server waits for the disk, as Paper does, so a slow disk makes a slow tick. That time isn't charged to the plugin: it doesn't count toward its [budgets](capabilities-and-budgets.md#what-a-budget-measures), and can't make a call fault.
+
+What a call writes stays, even if the call then fails. While a [reload](reloading.md) loads a new version, or a hot restart's new process is on trial, changes are kept in memory, where the plugin's own calls see them, and are written once it takes over. A recording keeps what every call came to, file contents included, and a replay reads and writes nothing.
+
+If the folder's name is the plugin's own ID, whatever the case, no data pack is read from `plugins/<id>/data/`.
+
+Plugin data is separate from where the world's chunks are kept. A plugin can also store the chunks of worlds made with `world_create`: see [creating worlds](worlds-and-blocks.md#storage) and the [world storage provider contract](STORAGE.md).
+
+Reference: [data](api/data.md), [config](api/config.md), [data folder](api/data_folder.md).

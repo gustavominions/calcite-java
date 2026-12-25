@@ -11,13 +11,14 @@ module world.inside
 
 import java.long_set.{LongOpenHashSet}
 import nbt.tag.{Tag}
+import world.callbacks.{BLOCK_INSIDE}
 import world.event_source.{EventSource}
 import world.collision.{Aabb, CollisionBlocks}
 import world.currents.{height}
 import world.flowing.{liquid_of}
 import world.pos.{BlockPos}
 import world.sources.{arrows_press}
-import worldgen.facts.{EMPTY_FLUID, Facts, LAVA_FLUID}
+import worldgen.facts.{EMPTY_FLUID, Facts, LAVA_FLUID, WATER_FLUID}
 
 /// A move an entity made in its tick, `Entity.Movement`: from where to where, and the move it was
 /// asked to make, which says the order the axes are gone along in, where there was one.
@@ -25,6 +26,16 @@ pub struct Movement {
     pub from: (f64, f64, f64)
     pub to: (f64, f64, f64)
     pub asked: (f64, f64, f64)? = none
+}
+
+/// How far `moves` took it up, less how far down, added move by move as 26.4's
+/// `applyEffectsFromBlocks` adds them for its fall (CAL-3046).
+pub fn risen(moves: List<Movement>) -> f64 {
+    var y = 0.0
+    for mv in moves {
+        y = y + (mv.to.1 - mv.from.1)
+    }
+    return y
 }
 
 /// A block a move went into: where it is, its state, the step of the move it was met at, whether
@@ -146,9 +157,14 @@ impl InsideFacts {
         for s in 0u32..f.codec.total() {
             let b = usize(f.block(s))
             let none_kind = b >= kinds.len() or kinds[b] == KIND_NONE
-            plain.push(f.is_air(s) or (none_kind and f.fluid(s) == EMPTY_FLUID))
+            plain.push(f.is_air(s) or (none_kind and f.fluid(s) == EMPTY_FLUID and not f.calls_back(s, BLOCK_INSIDE)))
         }
         return InsideFacts { kinds: Shared(kinds), plain: Shared(plain) }
+    }
+
+    pub fn is_portal(self, block: u32) -> bool {
+        let k = self.kind(block)
+        return k == KIND_NETHER_PORTAL or k == KIND_END_PORTAL or k == KIND_GATEWAY
     }
 
     pub fn kind(self, block: u32) -> u8 {
@@ -698,12 +714,14 @@ fn walk<B: CollisionBlocks>(f: Facts, facts: InsideFacts?, filter_plain: bool, b
     var seen_grid = SeenGrid.for_boxes(bx0, by0, bz0, bx1, by1, bz1, tx0, ty0, tz0, tx1, ty1, tz1)
     var last = 0
     walk_box(f, facts, filter_plain, blocks, bx0, by0, bz0, bx1, by1, bz1, 0, false, mut seen_grid, mut last, from, to, start, target, dx, dy, dz, far, fall, mut visited, mut skipped, mut out, debug, mut seen)
-    // `addCollisionsAlongTravel`: stream DDA steps directly while steps < most.
+    // `addCollisionsAlongTravel`: stream DDA steps directly while steps < most; none on a line
+    // with no finite way, `on_line`.
     var bx = floor(from_x)
     var by = floor(from_y)
     var bz = floor(from_z)
     var steps = 0
-    while t_x <= 1.0 or t_y <= 1.0 or t_z <= 1.0 {
+    let along = on_line(from_x, from_y, from_z, dx, dy, dz)
+    while along and (t_x <= 1.0 or t_y <= 1.0 or t_z <= 1.0) {
         if t_x < t_y {
             if t_x < t_z {
                 bx += gx
@@ -804,6 +822,76 @@ pub fn intersected(from: (f64, f64, f64), to: (f64, f64, f64), target: Aabb) -> 
 // into, where the line meets it, and the corner opposite, as far back as the box is across, in
 // the move's direction, an iterator each; how many steps there were.
 fn along_travel(seen: mut LongOpenHashSet, dx: f64, dy: f64, dz: f64, target: Aabb, out: mut Walked) -> i32 {
+    var steps = 0
+    var boxes = List<SweptBox>()
+    travel_boxes(dx, dy, dz, target, mut boxes)
+    for b in boxes {
+        steps += 1
+        let between = corners_toward(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, dx, dy, dz)
+        let group = out.ends.len()
+        for (x, y, z) in between {
+            if seen.add(key(x, y, z)) {
+                out.met.push(Met { x: x, y: y, z: z, step: steps, group: group })
+            }
+        }
+        out.ends.push(between[between.len() - 1])
+    }
+    return steps
+}
+
+/// A box of blocks, between two of its corners, both in it.
+pub struct SweptBox {
+    x0: i32
+    y0: i32
+    z0: i32
+    x1: i32
+    y1: i32
+    z1: i32
+}
+
+impl SweptBox {
+    /// The box from its least corner to its greatest.
+    pub fn of(x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) -> SweptBox {
+        return SweptBox { x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1 }
+    }
+
+    pub fn holds(self, x: i32, y: i32, z: i32) -> bool {
+        return x >= self.x0 and x <= self.x1 and y >= self.y0 and y <= self.y1 and z >= self.z0 and z <= self.z1
+    }
+
+    /// Its least corner and its greatest.
+    pub fn span(self) -> (i32, i32, i32, i32, i32, i32) {
+        return (self.x0, self.y0, self.z0, self.x1, self.y1, self.z1)
+    }
+
+    fn sorted(self) -> SweptBox {
+        return SweptBox { x0: self.x0.min(self.x1), y0: self.y0.min(self.y1), z0: self.z0.min(self.z1), x1: self.x0.max(self.x1), y1: self.y0.max(self.y1), z1: self.z0.max(self.z1) }
+    }
+}
+
+fn blocks_of(b: Aabb) -> SweptBox {
+    return SweptBox { x0: floor(b.min_x), y0: floor(b.min_y), z0: floor(b.min_z), x1: floor(b.max_x), y1: floor(b.max_y), z1: floor(b.max_z) }
+}
+
+/// The boxes whose blocks `intersected` meets, each block of it in one at least and no other in
+/// any, for what asks something of all of them in whatever order: each overlaps the one before,
+/// so a look that passes over those of the last goes over few twice (CAL-2665).
+pub fn swept_boxes(from: (f64, f64, f64), to: (f64, f64, f64), target: Aabb) -> List<SweptBox> {
+    let (fx, fy, fz) = from
+    let (tx, ty, tz) = to
+    let (dx, dy, dz) = (tx - fx, ty - fy, tz - fz)
+    var out = List<SweptBox>()
+    let still = dx * dx + dy * dy + dz * dz < f64(1.0e-5f32 * 1.0e-5f32)
+    if not still {
+        out.push(blocks_of(Aabb { min_x: target.min_x - dx, min_y: target.min_y - dy, min_z: target.min_z - dz, max_x: target.max_x - dx, max_y: target.max_y - dy, max_z: target.max_z - dz }))
+        travel_boxes(dx, dy, dz, target, mut out)
+    }
+    out.push(blocks_of(target))
+    return out.map(|b| b.sorted())
+}
+
+// The box of blocks at each step of the corner's walk, from the block it's in to its far side's.
+fn travel_boxes(dx: f64, dy: f64, dz: f64, target: Aabb, out: mut List<SweptBox>) {
     let (sx, sy, sz) = (target.max_x - target.min_x, target.max_y - target.min_y, target.max_z - target.min_z)
     // Its middle, `getCenter`, `Mth.lerp` (CAL-1078).
     let (cx, cy, cz) = target.center()
@@ -822,8 +910,8 @@ fn along_travel(seen: mut LongOpenHashSet, dx: f64, dy: f64, dz: f64, target: Aa
     var t_x = delta_x * (if gx > 0 { 1.0 - frac(from_x) } else { frac(from_x) })
     var t_y = delta_y * (if gy > 0 { 1.0 - frac(from_y) } else { frac(from_y) })
     var t_z = delta_z * (if gz > 0 { 1.0 - frac(from_z) } else { frac(from_z) })
-    var steps = 0
-    while t_x <= 1.0 or t_y <= 1.0 or t_z <= 1.0 {
+    let along = on_line(from_x, from_y, from_z, dx, dy, dz)
+    while along and (t_x <= 1.0 or t_y <= 1.0 or t_z <= 1.0) {
         if t_x < t_y {
             if t_x < t_z {
                 bx += gx
@@ -840,7 +928,6 @@ fn along_travel(seen: mut LongOpenHashSet, dx: f64, dy: f64, dz: f64, target: Aa
             t_z += delta_z
         }
         let hit = box_clip(f64(bx), f64(by), f64(bz), f64(bx + 1), f64(by + 1), f64(bz + 1), (from_x, from_y, from_z), (to_x, to_y, to_z)) else continue
-        steps += 1
         let (hx, hy, hz) = hit
         // The bounds are a float's nudge in, and a double's out, as vanilla's sums are.
         let px = clamp(hx, f64(f32.nearest(bx) + 1.0e-5f32), f64(bx) + 1.0 - f64(1.0e-5f32))
@@ -849,16 +936,8 @@ fn along_travel(seen: mut LongOpenHashSet, dx: f64, dy: f64, dz: f64, target: Aa
         let ox = floor(px - sx * f64(kx))
         let oy = floor(py - sy * f64(ky))
         let oz = floor(pz - sz * f64(kz))
-        let between = corners_toward(bx, by, bz, ox, oy, oz, dx, dy, dz)
-        let group = out.ends.len()
-        for (x, y, z) in between {
-            if seen.add(key(x, y, z)) {
-                out.met.push(Met { x: x, y: y, z: z, step: steps, group: group })
-            }
-        }
-        out.ends.push(between[between.len() - 1])
+        out.push(SweptBox { x0: bx, y0: by, z0: bz, x1: ox, y1: oy, z1: oz })
     }
-    return steps
 }
 
 // `getFurthestCorner` of the direction dx, dy, dz, as vanilla picks it from the axis it goes
@@ -1123,6 +1202,14 @@ fn floor(v: f64) -> i32 {
     return i32.saturate(v.floor())
 }
 
+// Whether the line from x, y, z along dx, dy, dz has a way through the blocks: not where any of
+// them is an infinity or NaN, as on a move from or to one, where vanilla's steps along it go on
+// forever once it crosses a block's edge across, its `tY` NaN, and else meet nothing, its clips
+// of a NaN line empty (CAL-2618).
+fn on_line(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64) -> bool {
+    return x.is_finite() and y.is_finite() and z.is_finite() and dx.is_finite() and dy.is_finite() and dz.is_finite()
+}
+
 // `Mth.sign`.
 fn sign(v: f64) -> i32 {
     if v == 0.0 {
@@ -1172,6 +1259,8 @@ pub struct Collector {
     around: List<(i32, bool, BlockEffect)> = List<(i32, bool, BlockEffect)>()
     pub effects: List<BlockEffect> = List<BlockEffect>()
     last_step: i32 = -1
+    /// The plugins' blocks it went into that handle `entityInside`, in order (CAL-2676).
+    pub asks: List<Inside> = List<Inside>()
 }
 
 impl Collector {
@@ -1231,6 +1320,18 @@ impl Collector {
 pub interface Rain {
     /// `isRainingAt`: raining, the block open to the sky, and its biome rainy there.
     fn rains_on(self, x: i32, y: i32, z: i32) -> bool
+    /// Whether it's raining in the level at all, `isRaining`. Where it isn't, `rains_on` is false
+    /// everywhere and asks the chunk cache for nothing. True where a level can't tell.
+    fn rains_at_all(self) -> bool {
+        return true
+    }
+    /// Asks the chunk cache for what `isInRain` reads of something at the block x, y, z with its box's
+    /// top in the block `top`, for something the rain changes nothing of (CAL-3053).
+    fn ask_rain(self, x: i32, y: i32, z: i32, top: i32) {
+        if not self.rains_on(x, y, z) {
+            _ = self.rains_on(x, top, z)
+        }
+    }
     /// `precipitationAt` not `NONE` (CAL-488): raining, the block open to the sky, and its biome
     /// with precipitation, rain or snow, there.
     fn precipitates_on(self, x: i32, y: i32, z: i32) -> bool
@@ -1461,8 +1562,9 @@ pub enum Acted {
     Event(i8)
     /// Its game event, at where it was, of the block state where it's a block's, made by the
     /// source it gives, `level.gameEvent`, as a projectile lent out of its level's entities gives
-    /// itself or its owner (CAL-275, CAL-710).
-    GameEventBy((String, (f64, f64, f64), u32?, EventSource))
+    /// itself or its owner (CAL-275, CAL-710); and whether it asked for the chunks it reaches as it
+    /// was made, `Body.ask_event`, so posting it asks for none (CAL-3053).
+    GameEventBy((String, (f64, f64, f64), u32?, EventSource, bool))
     /// Its game event made by what steers it, `getControllingPassenger`, as a boat's splash over a
     /// bubble column is (CAL-424).
     GameEventByRider((String, (f64, f64, f64)))
@@ -1533,6 +1635,9 @@ pub enum Acted {
     /// Powder snow it moved in, at its place across and the snow's top, where a snowflake may
     /// come, drawn from its level's random (D698).
     Snow((f64, f64, f64))
+    /// Farmland it landed on from so far up, `FarmlandBlock.fallOn`, which draws from its level's
+    /// random and does nothing more to it, as only what's alive tramples it (CAL-3046).
+    FarmlandFall(f64)
     /// Powder snow at a place it burnt in, which its level melts where it may (D698).
     Melted((i32, i32, i32))
     /// Blocks its walk met, as its level sends the debug view `entity_block_intersections` them,
@@ -1587,6 +1692,7 @@ pub enum Acted {
 /// frogspawn a falling block breaks, `Frogspawn`, and eyeblossoms that poison bees, `Eyeblossom`,
 /// are their callers' to do as their kinds have it (CAL-503).
 pub fn touch_block(f: Facts, i: Inside, c: mut Collector, alive: bool, item: bool, on_ground: bool, y: f64) -> Touched {
+    if f.calls_back(i.state, BLOCK_INSIDE) { c.asks.push(i) }
     let block = f.block(i.state)
     let name = f.codec.blocks.name(block)
     if f.is_a_str(block, "BaseFireBlock") {
@@ -1691,6 +1797,7 @@ pub fn touch_block(f: Facts, i: Inside, c: mut Collector, alive: bool, item: boo
 }
 
 pub fn touch_block_with(f: Facts, facts: InsideFacts, i: Inside, c: mut Collector, alive: bool, item: bool, on_ground: bool, y: f64) -> Touched {
+    if f.calls_back(i.state, BLOCK_INSIDE) { c.asks.push(i) }
     let kind = facts.kind(f.block(i.state))
     if kind == KIND_NONE {
         return Touched.Nothing
@@ -1804,12 +1911,13 @@ pub fn bubble_open_above<B: CollisionBlocks>(f: Facts, blocks: B, x: i32, y: i32
 }
 
 /// What the fluid of the block `i` an entity went into does to it, `FluidState.entityInside`,
-/// gathered in `c` (D434): water puts it out, lava as `lava_effects` has it.
+/// gathered in `c` (D434): water puts it out, lava as `lava_effects` has it, and a plugin's fluid
+/// does nothing.
 pub fn fluid_effects(f: Facts, i: Inside, c: mut Collector) {
     let l = liquid_of(f, i.state)
     if l.fluid == LAVA_FLUID {
         lava_effects(mut c)
-    } else if l.fluid != EMPTY_FLUID {
+    } else if l.fluid == WATER_FLUID {
         c.apply(EXTINGUISH)
     }
 }

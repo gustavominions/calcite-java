@@ -7,24 +7,26 @@ module registry.components
 import chat.component.{Component, HeldJson}
 import chat.language.{Language}
 import hash.ops.{hash_tag}
+import java.number.{parse_int}
 import json.gson.{JsonWriter}
 import json.tree.{Json, Member, parse}
 import nbt.snbt.{units_of}
 import nbt.tag.{Accounter, FLIGHT, MAX_DEPTH, Tag, calcite_mark, copied_map, flight_duration, read_any}
+import plugin.value_codec.{Codec as Shape, FieldPredicate}
 import protocol.wire.{DecodeError, Reader}
 import registry.builtin.{builtin_entries, builtin_names}
-import registry.codec.{Codec, Codecs, Dispatched, Field, FloatRange, HolderCodec, HolderKind, IntRange, Kinds, Many, MapOf, Need, Read, Refs, Then, same}
-import registry.codecs.{bool_codec, by_name, def, dispense_behavior_list, f32_codec, f64_codec, field, fixed_floats, i32_codec, i64_codec, id, inline, int_interval, int_tag, item_stack_template, non_negative_int, not_air, opt, particle, positive_float, positive_int, profile, read_compound_tag, registry_codec, req, rgb_int, sound, string, string_within, style_record, text, text_raw, uuid, vec3i}
+import registry.codec.{Codec, Codecs, Dispatched, Field, FloatRange, HolderCodec, HolderKind, IntRange, Kinds, Many, MapOf, Need, OwnDefaults, Read, Refs, Then, same}
+import registry.codecs.{block_state, bool_codec, by_name, def, dispense_behavior_list, f32_codec, f64_codec, field, fixed_floats, i32_codec, i64_codec, id, inline, int_interval, int_tag, item_stack_template, non_negative_int, not_air, opt, particle, positive_float, positive_int, profile, read_compound_tag, registry_codec, req, rgb_int, sound, string, string_within, style_record, text, text_raw, uuid, vec3, vec3i}
+import registry.craft_answers.{CraftAnswers}
 import registry.item_views.{has_views, make_view, view_of}
 import registry.predicates.{block, holder_set, item, predicate_types, snbt_compound}
-import registry.registries.{Registries}
+import registry.registries.{ItemExtensions, Registries, block_states}
 import registry.registry.{Registry}
 import registry.songs.{JukeboxSong, Songs}
 import registry.streams.{Decoded, Streams, WirePart, WireStack, bounded_nbt, filter_wire, for_wire, has_filters, restored_fields, shown_in, uncreative_stack}
 import resources.identifier.{Identifier}
 import world.blocks.{block_properties, property_names, property_starts}
 import world.item_defaults.{block_named_items, item_patches, shared_components}
-import world.states.{StateCodec}
 
 /// `DataComponentPatch.CODEC`, made in `c`: an object whose keys are component types, each the
 /// component's value, or with `!` before it, `{}`, the component taken away. Written with each
@@ -57,7 +59,9 @@ fn make_patch(c: mut Codecs) -> Codec {
                     c.name("transient component {name}", removed)
                     continue
                 }
-                let at = c.add(Codec.NamedCustom(name.copy(), component_value))
+                let shape = shape_codec(mut c, part.codec)
+                c.name("component shape {name}", shape)
+                let at = c.add(Codec.NamedCustom(name.copy(), component_value, shape))
                 c.name("component {name}", at)
                 values.push(("!{name}", removed))
                 values.push((name.copy(), at))
@@ -68,16 +72,174 @@ fn make_patch(c: mut Codecs) -> Codec {
     let map_key = c.add(Codec.Custom(read_map_key))
     let map = c.add(Codec.Dispatched(Dispatched { key: map_key, values: exact }))
     c.name(String("component map"), map)
-    let raw = c.add(Codec.Dispatched(Dispatched { key: key, values: values }))
+    let raw = c.add(Codec.Dispatched(Dispatched { key: key, values: values, patch_key: true }))
     c.name(String("component patch record"), raw)
     return Codec.Nested(read_patch)
 }
 
-fn component_value(c: Codecs, input: Json, name: String) -> Read {
+// The codec of a plugin's value of `shape`, as the Java that shape stands for reads it, which
+// `component_value` reads one with where its tags alone don't say what it is, and which hashes and
+// writes every one, so a boolean in it is one for `HashOps` and in JSON.
+fn shape_codec(c: mut Codecs, shape: Shape) -> usize {
+    match shape {
+        Shape.Bool => return bool_codec(mut c),
+        Shape.Byte => return narrow(mut c, "plugin byte", -128, 127, to_byte),
+        Shape.Short => return narrow(mut c, "plugin short", -32768, 32767, to_short),
+        Shape.Int | Shape.VarInt => return i32_codec(mut c),
+        Shape.Long | Shape.VarLong => return i64_codec(mut c),
+        Shape.Float => return f32_codec(mut c),
+        Shape.Double => return f64_codec(mut c),
+        Shape.Str => return string(mut c),
+        Shape.Id => return id(mut c),
+        Shape.Uuid => return uuid(mut c),
+        Shape.BlockPos | Shape.Vec3i => return vec3i(mut c),
+        Shape.Unit => return unit(mut c),
+        Shape.Nbt => return c.shared("plugin nbt", Codec.Custom(read_any_nbt)),
+        Shape.Raw => return c.shared("plugin raw", Codec.Custom(read_raw)),
+        Shape.Text => return text(mut c),
+        Shape.Item => {
+            _ = item_stack(mut c)
+            return c.shared("optional item stack", Codec.Nested(read_optional_stack))
+        },
+        // Made with vanilla's, before the plugins'.
+        Shape.Items => return c.find("component minecraft:container")!,
+        Shape.Components => return component_patch(mut c),
+        Shape.State => return block_state(mut c),
+        Shape.Vec3 => return vec3(mut c),
+        Shape.Names(values) => return c.add(Codec.Names(values.copy())),
+        Shape.Entry(of) => {
+            // `byNameCodec` for a built-in registry, `RegistryFixedCodec` for a data pack's.
+            var packed = false
+            if let regs = c.registries {
+                packed = regs.value.find(of) != none or regs.value.find_world(of) != none
+            }
+            if packed {
+                return c.add(Codec.Holder(HolderCodec { registry: of.copy(), inline: none, kind: HolderKind.Fixed }))
+            }
+            return by_name(mut c, of)
+        },
+        Shape.TagOf(_) => {
+            let name = string(mut c)
+            return c.shared("plugin tag", Codec.Then(Then { of: name, then: to_tag, with: Tag.End }))
+        },
+        Shape.List(of) => {
+            let each = shape_codec(mut c, of.value)
+            return c.add(Codec.ListOf(Many { of: each }))
+        },
+        Shape.IntMap(of) => {
+            let key = c.shared("plugin int key", Codec.Custom(read_int_key))
+            let each = shape_codec(mut c, of.value)
+            return c.add(Codec.MapOf(MapOf { key: key, value: each }))
+        },
+        Shape.Record(fields) => return shape_record(mut c, fields),
+        Shape.Dispatch(key, kinds) => {
+            var names = List<String>()
+            var records = List<(String, usize)>()
+            for (name, fields) in kinds {
+                names.push(name.copy())
+                records.push((name.copy(), shape_record(mut c, fields)))
+            }
+            let by = c.add(Codec.Names(names))
+            return c.add(Codec.Dispatch(Kinds { key: key.copy(), by: by, kinds: records }))
+        },
+        // Only a record's field leaves one out.
+        Shape.Optional(of) => return shape_codec(mut c, of.value),
+        Shape.Default(of, _) => return shape_codec(mut c, of.value),
+    }
+}
+
+fn shape_record(c: mut Codecs, given: List<(String, Shape)>) -> usize {
+    var fields = List<Field>()
+    for (name, shape) in given {
+        let of = shape_codec(mut c, shape)
+        let need = match shape {
+            Shape.Optional(_) => Need.Optional,
+            Shape.Default(_, value) => Need.Default(value.copy()),
+            _ => Need.Required,
+        }
+        fields.push(Field { name: name.copy(), of: of, need: need })
+    }
+    return c.add(Codec.Record(fields))
+}
+
+fn narrow(c: mut Codecs, name: str, min: i32, max: i32, then: fn(Codecs, Tag, Tag) -> Read) -> usize {
+    let whole = c.add(Codec.Int(IntRange { min: min, max: max, before: String("Value "), after: " outside of range [{min}:{max}]" }))
+    return c.shared(String(name), Codec.Then(Then { of: whole, then: then, with: Tag.End }))
+}
+
+fn to_byte(_c: Codecs, value: Tag, _with: Tag) -> Read {
+    return Read.ok(Tag.Byte(i8.wrap(value.int_value() ?? 0)))
+}
+
+fn to_short(_c: Codecs, value: Tag, _with: Tag) -> Read {
+    return Read.ok(Tag.Short(i16.wrap(value.int_value() ?? 0)))
+}
+
+// `TagKey.hashedCodec`: `#` and the tag's ID.
+fn to_tag(_c: Codecs, value: Tag, _with: Tag) -> Read {
+    let Tag.Str(name) = value else return Read.bad("Not a string")
+    if not name.starts_with("#") {
+        return Read.bad("Not a tag id")
+    }
+    return match Identifier.read_codec(name[1..].copy()) {
+        ok(i) => Read.ok(Tag.Str("#{i.to_string()}")),
+        err(e) => Read.bad(e),
+    }
+}
+
+fn read_int_key(c: Codecs, value: Json, _r: Registries) -> Read {
+    let Json.Str(key) = value else return Read.bad(c.not_string(value))
+    return match parse_int(key, 10) {
+        ok(n) => Read.ok(Tag.Str("{n}")),
+        err(e) => Read.bad(e),
+    }
+}
+
+fn read_any_nbt(c: Codecs, value: Json, _r: Registries) -> Read {
+    return Read.ok(c.as_tag(value))
+}
+
+// `Codec.BYTE_BUFFER` into a byte array.
+fn read_raw(c: Codecs, value: Json, _r: Registries) -> Read {
+    let tag = c.as_tag(value)
+    if let Tag.ByteArray(_) = tag {
+        return Read.ok(tag)
+    }
+    let ints = tag.int_stream() else return Read.bad("Not a byte array: {c.shown(value)}")
+    var bytes = List<i8>()
+    for n in ints {
+        bytes.push(i8.wrap(n))
+    }
+    return Read.ok(Tag.ByteArray(bytes))
+}
+
+// `ItemStack.OPTIONAL_CODEC`: an empty compound for no stack.
+fn read_optional_stack(c: Codecs, value: Json, r: Registries, refs: mut Refs) -> Read {
+    let empty = match value {
+        Json.Object(members) => members.is_empty(),
+        _ => false,
+    }
+    if empty {
+        return Read.ok(Tag.Compound(JavaHashMap<String, Tag>()))
+    }
+    return read_item_stack(c, value, r, mut refs)
+}
+
+fn component_value(c: Codecs, input: Json, name: String, r: Registries, refs: mut Refs) -> Read {
     let regs = c.registries else return Read.bad("missing registries")
     let ext = regs.value.item_extensions else return Read.bad("missing component definitions")
     let part = ext.value.components.find(name.copy()) else return Read.bad("missing component {name}")
-    let value = if c.nbt {
+    let value = if part.codec.is_held() {
+        let shape = c.find("component shape {name}") else return Read.bad("missing component {name}")
+        var got = c.read(shape, input, r, mut refs)
+        if got.threw() {
+            return got
+        }
+        if let e = got.error.take() {
+            return Read.bad("Component {name}: {e}")
+        }
+        got.value.take() ?? Tag.End
+    } else if c.nbt {
         c.as_tag(input)
     } else {
         match part.codec.from_json(input) {
@@ -279,6 +441,13 @@ fn read_slotted_stack(c: Codecs, value: Json, r: Registries, refs: mut Refs) -> 
     return finish_stack(c, c.read(at, value, r, mut refs), r)
 }
 
+impl ItemCodecs {
+    /// A value of the shape `shape` a plugin's definition gives, read off the wire (CAL-2676).
+    pub fn read_shape(self, shape: Shape, rd: mut Reader, streams: Streams) -> Tag ! DecodeError {
+        return try shape.read_with(mut rd, streams, self.codecs, self.registries.value)
+    }
+}
+
 /// Items as a save's NBT has them, read with vanilla's codecs against the registries, complete,
 /// with the items' default components bound, as a server has them once its packs have loaded,
 /// and written back: what block entities read their items with (CAL-77, D367). What's read
@@ -295,6 +464,7 @@ pub struct ItemCodecs {
     profile_at: usize
     identifier_at: usize
     offers_at: usize
+    particle_at: usize
     effects_at: usize
     format_at: usize
     // The effect components each enchantment has effects of, by its ID in the `enchantment`
@@ -302,6 +472,15 @@ pub struct ItemCodecs {
     // stays O(1).
     enchantment_effects: Shared<List<List<String>>> = Shared(List<List<String>>())
     default_max_stacks: Shared<Map<String, i32>> = Shared(Map<String, i32>())
+    // Precomputed 64-bit masks of built-in `minecraft:game_event` entry IDs (0..60) for the five
+    // vibration tags checked on every `game_events.post`.
+    pub ge_vib_mask: u64 = 0u64
+    pub ge_sneak_mask: u64 = 0u64
+    pub ge_shrieker_mask: u64 = 0u64
+    pub ge_warden_mask: u64 = 0u64
+    pub ge_allay_mask: u64 = 0u64
+    /// What the plugins made of the crafting grids they were asked about, where they were.
+    pub crafts: Shared<CraftAnswers>? = none
 }
 
 /// An item's components and a dialog in a text component's JSON written as their codecs write
@@ -351,9 +530,7 @@ impl ItemCodecs {
     /// The codecs, against `registries`.
     pub fn new(registries: own Shared<Registries>) -> ItemCodecs {
         var c = Codecs.new()
-        if let b = registries.value.find_builtin(String("block")) {
-            c.states = some(StateCodec.new(registries.value.builtin[b]))
-        }
+        c.states = block_states(registries.value)
         c.frozen = true
         c.nbt = true
         c.defaults_bound = true
@@ -369,6 +546,7 @@ impl ItemCodecs {
         let owner = profile(mut c)
         let ident = id(mut c)
         let offers = merchant_offers(mut c)
+        let shown = particle(mut c)
         let effect = effect_instance(mut c)
         let effects = c.add(Codec.ListOf(Many { of: effect }))
         let format = number_format(mut c)
@@ -378,7 +556,7 @@ impl ItemCodecs {
         c.share_defs()
         let enchantment_effects = Shared(effect_components(registries.value))
         let default_max_stacks = Shared(default_max_stacks_of(registries.value))
-        return ItemCodecs {
+        var made = ItemCodecs {
             codecs: c,
             registries: registries,
             stack_at: stack,
@@ -389,52 +567,109 @@ impl ItemCodecs {
             profile_at: owner,
             identifier_at: ident,
             offers_at: offers,
+            particle_at: shown,
             effects_at: effects,
             format_at: format,
             enchantment_effects: enchantment_effects,
             default_max_stacks: default_max_stacks,
         }
+        made.ge_vib_mask = made.game_event_tag_mask("minecraft:vibrations")
+        made.ge_sneak_mask = made.game_event_tag_mask("minecraft:ignore_vibrations_sneaking")
+        made.ge_shrieker_mask = made.game_event_tag_mask("minecraft:shrieker_can_listen")
+        made.ge_warden_mask = made.game_event_tag_mask("minecraft:warden_can_listen")
+        made.ge_allay_mask = made.game_event_tag_mask("minecraft:allay_can_listen")
+        return made
+    }
+
+    /// What one of the plugin's item `item` leaves as it's used up, or none, as for any of
+    /// vanilla's.
+    pub fn custom_remainder(self, name: String) -> String? {
+        let ext = self.registries.value.item_extensions else return none
+        if ext.value.remainders.is_empty() { return none }
+        let left = ext.value.remainders.find(name) else return none
+        return if self.builtin_id("item", left.copy()) == none { none } else { some(left.copy()) }
+    }
+
+    /// The component a plugin's item predicate `name` tests a field of, and which.
+    pub fn custom_predicate(self, name: String) -> (String, FieldPredicate)? {
+        let ext = self.registries.value.item_extensions else return none
+        return ext.value.predicate(name)
+    }
+
+    /// Whether `stack` is of a plugin's item that dispensers ask it about.
+    pub fn custom_dispensed(self, stack: Tag) -> bool {
+        let ext = self.registries.value.item_extensions else return false
+        if ext.value.dispensed.is_empty() { return false }
+        let Tag.Compound(m) = stack else return false
+        let named = m.find("id") else return false
+        let Tag.Str(name) = named else return false
+        return ext.value.dispensed.contains(name)
+    }
+
+    /// The plugins' items that place a block, each with that block, both by whole ID.
+    pub fn custom_placed(self) -> List<(String, String)> {
+        var out = List<(String, String)>()
+        let ext = self.registries.value.item_extensions else return out
+        for (placer, placed) in ext.value.placed { out.push((placer.copy(), placed.copy())) }
+        return out
+    }
+
+    /// Whether the item `name` is one of the plugins' that places a block.
+    pub fn custom_places(self, name: String) -> bool {
+        let ext = self.registries.value.item_extensions else return false
+        return ext.value.placed.contains(name)
+    }
+
+    /// The item the plugins' block `name` is, both a whole ID, or none for a block without one.
+    pub fn custom_block_item(self, name: String) -> String? {
+        let ext = self.registries.value.item_extensions else return none
+        let found = ext.value.block_items.find(name) else return none
+        return some(found.copy())
     }
 
     /// Every item's default components read now, as `read_item_defaults` reads them, so a
     /// component a stack's patch doesn't set is looked up in them, not read from the defaults' JSON
-    /// again each time it's asked for, as a mob's tick asks for its held items' (CAL-570). Left as
-    /// it was where they don't read.
+    /// again each time it's asked for, as a mob's tick asks for its held items' (CAL-570). The ones
+    /// every item shares are kept once, and past them only what each item's own patch says (#32,
+    /// CAL-2683).
     pub fn bind_defaults(mut self) {
-        var defaults = read_item_defaults_best_effort(self.codecs, self.registries.value)
-        if let ext = self.registries.value.item_extensions {
-            for (name, value) in ext.value.defaults {
-                defaults.insert(name.copy(), value.copy())
-            }
-        }
-        self.codecs.item_defaults = Shared(defaults)
-        // And the components every item shares, with what each item's own patch names, so a
-        // default the patch leaves as it's shared, as every item's `enchantments` is, is found
-        // without reading the item's defaults' JSON again each time a tick asks for it (#32).
         self.codecs.shared_defaults = some(Shared(read_shared_defaults(self.codecs, self.registries.value)))
-        self.codecs.patch_keys = Shared(read_patch_keys(self.registries.value))
+        self.codecs.own_defaults = Shared(read_own_defaults(self.codecs, self.registries.value))
     }
 
-    // The default component `name` of the item `item_id`, both whole IDs, where `bind_defaults`
-    // has read the shared ones and what each item's patch names, and the item's patch neither
-    // names it nor takes it away: the shared one, or none where none is shared, as
-    // `defaults_at` would read it from the item's defaults' JSON, which leaves it as it's shared
-    // (#32). Whether that could be said, with it; not for `item_model` and `item_name`, which
-    // each item's defaults set by its name, nor for an item that isn't known.
-    fn shared_default(self, item_id: String, name: String) -> (bool, Tag?) {
-        if name == "minecraft:item_model" or name == "minecraft:item_name" {
-            return (false, none)
-        }
-        let read = self.codecs.shared_defaults else return (false, none)
-        let Tag.Compound(shared) = read.value else return (false, none)
-        let keys = self.codecs.patch_keys.value.find(item_id) else return (false, none)
-        for k in keys {
-            if k == name {
-                return (false, none)
+    /// For tests: how many items' own default components `bind_defaults` has read.
+    pub fn own_defaults_for_test(self) -> usize {
+        var read = 0usize
+        for (_, one) in self.codecs.own_defaults.value {
+            if one.reads {
+                read += 1
             }
         }
-        if shared.contains(name.copy()) {
-            return (true, some(shared[name].copy()))
+        return read
+    }
+
+    // The default component `name` of the item `item_id`, both whole IDs, from what `bind_defaults`
+    // read, and whether it could be said: not before it has, nor for an item that isn't known.
+    fn bound_default(self, item_id: String, name: String) -> (bool, Tag?) {
+        let read = self.codecs.shared_defaults else return (false, none)
+        let Tag.Compound(shared) = read.value else return (false, none)
+        let mine = self.codecs.own_defaults.value.find(item_id) else return (false, none)
+        for (k, v) in mine.patch.value {
+            if k == name {
+                return (mine.reads, v.copy())
+            }
+        }
+        if not mine.reads and (name == "minecraft:item_model" or name == "minecraft:item_name") {
+            return (false, none)
+        }
+        if name == "minecraft:item_model" {
+            return (true, some(Tag.Str(item_id.copy())))
+        }
+        if name == "minecraft:item_name" {
+            return (true, some(default_name(item_id, mine.block_named)))
+        }
+        if let v = shared.find(name) {
+            return (true, some(v.copy()))
         }
         return (true, none)
     }
@@ -536,6 +771,12 @@ impl ItemCodecs {
             }
         }
         return none
+    }
+
+    /// `ParticleTypes.CODEC` of `t`, a particle's `type` and that type's options, written back, or
+    /// `none` where it doesn't read in full.
+    pub fn particle(self, t: Tag) -> Tag? {
+        return self.parsed(self.particle_at, t, false)
     }
 
     /// `ItemStackTemplate.CODEC` of `t`, written back, or `none` where nothing reads.
@@ -792,7 +1033,20 @@ impl ItemCodecs {
     /// writes, or `none` for nothing (D372).
     pub fn read_untrusted(mut self, rd: mut Reader, streams: Streams) -> Tag? ! DecodeError {
         let r = self.registries.copy()
-        let s = match streams.read_untrusted_stack(mut rd, self.codecs, r.value) {
+        let got = streams.read_untrusted_stack(mut rd, self.codecs, r.value)
+        return try self.stack_read(got)
+    }
+
+    /// A stack as `ItemStack.OPTIONAL_STREAM_CODEC` reads it, else as `read_untrusted` (CAL-2676).
+    pub fn read_trusted(mut self, rd: mut Reader, streams: Streams) -> Tag? ! DecodeError {
+        let r = self.registries.copy()
+        let got = streams.read_stack(mut rd, self.codecs, r.value)
+        return try self.stack_read(got)
+    }
+
+    fn stack_read(mut self, read: own Decoded) -> Tag? ! DecodeError {
+        let r = self.registries.copy()
+        let s = match read {
             Decoded.Empty => return none,
             Decoded.Bad(message) => fail DecodeError { message: message },
             Decoded.Missing(name) => fail DecodeError { message: "Calcite reads the stream of {name} not yet" },
@@ -888,6 +1142,16 @@ impl ItemCodecs {
         return false
     }
 
+    /// The names of the tags of the built-in registry `registry`, without their `#`.
+    pub fn tag_names_of(self, registry: str) -> List<Identifier> {
+        var out = List<Identifier>()
+        let b = self.registries.value.find_builtin(String(registry)) else return out
+        for tag in self.registries.value.builtin[b].tags {
+            out.push(tag.name.copy())
+        }
+        return out
+    }
+
     /// The whole ID of the entry with the network ID `id` in the built-in registry `registry`,
     /// or `none` where there's none.
     pub fn builtin_name(self, registry: str, n: i32) -> String? {
@@ -963,6 +1227,45 @@ impl ItemCodecs {
         return out
     }
 
+    /// Bitmask of built-in `minecraft:game_event` entry IDs (0..60) contained in `tag_name`
+    /// (without `#`), for O(1) tag membership checks in `game_events.post`.
+    pub fn game_event_tag_mask(self, tag_name: str) -> u64 {
+        var bi = 0usize
+        if self.registries.value.builtin.len() == 0 or self.registries.value.builtin[0].name.path != "game_event" {
+            let found = self.registries.value.find_builtin(String("game_event")) else return 0u64
+            bi = found
+        }
+        let name = String(tag_name)
+        var mask = 0u64
+        for tag in self.registries.value.builtin[bi].tags {
+            if tag.name.is_named(name) {
+                for v in tag.values {
+                    if v >= 0 and v < 64 {
+                        mask = mask | (1u64 << u64.wrap(v))
+                    }
+                }
+                return mask
+            }
+        }
+        return 0u64
+    }
+
+    /// Whether the entry named `name` in the built-in registry `registry` is in `set` (either a
+    /// tag starting with `#` or an entry name), without allocating a `Tag`.
+    pub fn builtin_in_set(self, registry: str, name: String, set: str) -> bool {
+        var bi = 0usize
+        if self.registries.value.builtin.len() == 0 or self.registries.value.builtin[0].name.path != registry {
+            let found = self.registries.value.find_builtin(String(registry)) else return false
+            bi = found
+        }
+        let entry = self.registries.value.builtin[bi].id_named(name) else return false
+        if set.starts_with("#") {
+            let tag_name = String(set)
+            return self.registries.value.builtin[bi].tag_has(tag_name[1..], entry)
+        }
+        return self.registries.value.builtin[bi].id_named(String(set)) == some(entry)
+    }
+
     /// Whether the entry `entry` of the built-in registry `registry` is in `set`, a `HolderSet` as
     /// its codec writes it: an ID, a list of them, or a tag, `#` and its name, as
     /// `HolderSet.contains` finds it (D376).
@@ -973,7 +1276,14 @@ impl ItemCodecs {
                     let b = self.registries.value.find_builtin(String(registry)) else return false
                     return self.registries.value.builtin[b].tag_has(s[1..], entry)
                 }
-                return self.builtin_id(registry, s.copy()) == some(entry)
+                if let has = self.builtin_id(registry, s.copy()) { return has == entry }
+                // A plugin's own block, which only its tags' lookup has (CAL-2676).
+                let b = self.registries.value.find_builtin(String(registry)) else return false
+                let named = match Identifier.parse(s.copy()) {
+                    ok(n) => n,
+                    err(_) => return false,
+                }
+                return self.registries.value.builtin[b].tagged_id(named) == some(entry)
             },
             Tag.List(entries) => {
                 for each in entries {
@@ -1297,6 +1607,9 @@ impl ItemCodecs {
     /// wears. Unlike `has_enchantment_effect`, this returns `false` for unit or non-list
     /// components such as `minecraft:prevent_armor_change`.
     pub fn has_enchantment_effects(self, stack: Tag, component: str) -> bool {
+        if self.plainly_unenchanted(stack) {
+            return false
+        }
         let found = self.component(stack, String("minecraft:enchantments")) else return false
         let Tag.Compound(levels) = found else return false
         if levels.is_empty() {
@@ -1320,6 +1633,36 @@ impl ItemCodecs {
             }
         }
         return false
+    }
+
+    // Whether `stack` has no enchantments, told where neither it nor its item says anything of
+    // them, as most of what a mob holds, without copying any of it (CAL-2665); false where that
+    // doesn't tell.
+    fn plainly_unenchanted(self, stack: Tag) -> bool {
+        let Tag.Compound(m) = stack else return true
+        if let given = m.find("components") {
+            if let Tag.Compound(patch) = given {
+                if patch.contains("minecraft:enchantments") {
+                    return false
+                }
+            }
+        }
+        let named = m.find("id") else return true
+        let Tag.Str(name) = named else return true
+        if self.codecs.item_defaults.value.contains(name) {
+            return false
+        }
+        let read = self.codecs.shared_defaults else return false
+        let Tag.Compound(shared) = read.value else return false
+        let mine = self.codecs.own_defaults.value.find(name) else return false
+        for (k, _) in mine.patch.value {
+            if k == "minecraft:enchantments" {
+                return false
+            }
+        }
+        let all = shared.find("minecraft:enchantments") else return true
+        let Tag.Compound(levels) = all else return true
+        return levels.is_empty()
     }
 
     /// The world's jukebox songs, `JukeboxSong` (CAL-143): each in the `jukebox_song` registry,
@@ -1399,9 +1742,9 @@ impl ItemCodecs {
                 _ => none,
             }
         }
-        let (known, shared) = self.shared_default(item_id, name)
+        let (known, bound) = self.bound_default(item_id, name)
         if known {
-            return shared
+            return bound
         }
         if not item_may_have_default(self.registries.value, item_id.copy(), name.copy()) {
             return none
@@ -1430,37 +1773,28 @@ impl ItemCodecs {
     /// none where its patch takes it away, or else its item's.
     pub fn component(self, stack: Tag, name: String) -> Tag? {
         let Tag.Compound(m) = stack else return none
-        if m.contains(String("components")) {
-            match m[String("components")] {
-                Tag.Compound(patch) => {
-                    if patch.contains(name.copy()) {
-                        return some(patch[name.copy()].copy())
-                    }
-                    if patch.contains("!{name}") {
-                        return none
-                    }
-                },
-                _ => {},
+        if let held = m.find("components") {
+            if let Tag.Compound(patch) = held {
+                if let own_one = patch.find(name) {
+                    return some(own_one.copy())
+                }
+                if not patch.is_empty() and patch.contains("!{name}") {
+                    return none
+                }
             }
         }
         // A stack with no item, `ItemStack.EMPTY`, as a piglin throws, has none (CAL-752).
-        if not m.contains(String("id")) {
-            return none
-        }
-        let given = match m[String("id")] {
-            Tag.Str(s) => s.copy(),
-            _ => return none,
-        }
+        let named = m.find("id") else return none
+        let Tag.Str(given) = named else return none
         // Read where `bind_defaults` keeps them, not copied whole (CAL-570).
-        if self.codecs.item_defaults.value.contains(given.copy()) {
-            return match self.codecs.item_defaults.value[given] {
-                Tag.Compound(d) => if d.contains(name.copy()) { some(d[name].copy()) } else { none },
-                _ => none,
-            }
+        if let kept = self.codecs.item_defaults.value.find(given) {
+            let Tag.Compound(d) = kept else return none
+            let one = d.find(name) else return none
+            return some(one.copy())
         }
-        let (known, shared) = self.shared_default(given, name)
+        let (known, bound) = self.bound_default(given, name)
         if known {
-            return shared
+            return bound
         }
         if not item_may_have_default(self.registries.value, given.copy(), name.copy()) {
             return none
@@ -1493,14 +1827,19 @@ impl ItemCodecs {
         self.codecs.every_tag = true
     }
 
-    /// The message of the first error of `value` as the data component predicate type `name`'s
-    /// codec reads it, `DataComponentPredicate.Type.codec`, or none where it reads (CAL-471).
-    pub fn predicate_error(self, name: String, value: Tag) -> String? {
+    /// What the data component predicate type `name`'s codec, `DataComponentPredicate.Type.codec`,
+    /// reads of `value`, as it writes it, each ID whole, or the message of its first error
+    /// (CAL-471).
+    pub fn read_predicate(self, name: String, value: Tag) -> Tag ! String {
         let bare = name.trim_prefix("minecraft:")
-        let at = self.codecs.find("predicate type {bare}") else return some("Unknown predicate type: {name}")
+        let at = self.codecs.find("predicate type {bare}") else fail "Unknown predicate type: {name}"
         var refs = Refs.new()
         var got = self.codecs.read(at, value.to_typed_json(), self.registries.value, mut refs)
-        return got.error.take()
+        if let e = got.error {
+            fail e.copy()
+        }
+        let read = got.value.take() else fail "Unknown predicate type: {name}"
+        return read
     }
 
     pub fn read_component(self, name: String, value: Tag) -> Tag ! String {
@@ -1732,24 +2071,62 @@ fn field_of(value: Json, name: str) -> Json? {
     return none
 }
 
-/// `r` with a view for each custom item that has a base, read with codecs over `r`: the base's
-/// default components and the ones every item shares (CAL-2079). `r` as it was where no custom
-/// item has a base, so a server without one writes nothing differently.
-pub fn bind_item_views(r: own Registries) -> Registries ! String {
-    let ext = r.item_extensions.copy() else return r
-    if ext.value.bases.is_empty() {
-        return r
-    }
-    var codecs = ItemCodecs.new(Shared(r.copy()))
-    codecs.bind_defaults()
-    let shared = match codecs.codecs.shared_defaults {
-        some(s) => match s.value {
-            Tag.Compound(m) => m.copy(),
-            _ => fail String("the components every item shares don't read"),
-        },
-        none => fail String("the components every item shares don't read"),
+// `r` with no `minecraft:dispense_behavior` of `minecraft:default` on its custom items where it hasn't
+// got that behavior, as when a pack's filter hides vanilla's. `extend_items` gives it to every item
+// that names none, and a missing one mustn't keep the server from loading.
+fn without_lost_dispensing(r: own Registries, ext: Shared<ItemExtensions>) -> Registries {
+    if let at = r.find("dispense_behavior") {
+        if r.synced[at].id_named("minecraft:default") != none { return r }
     }
     var next = ext.value.copy()
+    for (name, value) in ext.value.defaults {
+        let Tag.Compound(m) = value else continue
+        let Tag.Str(named) = m.find("minecraft:dispense_behavior") else continue
+        if named != "minecraft:default" { continue }
+        var kept = m.copy()
+        _ = kept.remove("minecraft:dispense_behavior")
+        next.defaults.insert(name.copy(), Tag.Compound(kept))
+    }
+    var out = r
+    out.item_extensions = some(Shared(next))
+    return out
+}
+
+/// `loaded` with each custom item's default components checked by the component map codec, and a view
+/// for each custom item that has a base, read with codecs over it: the base's default components
+/// and the ones every item shares (CAL-2079). Each custom item has the shared ones too, where its
+/// own don't say otherwise, as `Item.Properties` starts with them. `loaded` as it was where no custom
+/// item has a base and no plugin item defaults were installed, so a server without one writes nothing
+/// differently.
+pub fn bind_item_views(loaded: own Registries) -> Registries ! String {
+    let given = loaded.item_extensions.copy() else return loaded
+    if given.value.bases.is_empty() and given.value.defaults.is_empty() {
+        return loaded
+    }
+    let r = without_lost_dispensing(loaded, given)
+    let ext = r.item_extensions.copy() else return r
+    var codecs = ItemCodecs.new(Shared(r.copy()))
+    for (entry_name, defaults_map) in ext.value.defaults {
+        let (_, problem) = codecs.component_map_reporting(defaults_map.copy())
+        if let message = problem {
+            fail "{entry_name}'s default components don't read: {message}"
+        }
+    }
+    var next = ext.value.copy()
+    var shared = JavaHashMap<String, Tag>()
+    if let Tag.Compound(m) = read_shared_defaults(codecs.codecs, r) {
+        shared = m.copy()
+        for (custom, theirs) in ext.value.defaults {
+            var all = shared.copy()
+            if let Tag.Compound(item_own) = theirs {
+                for (k, value) in item_own { all.insert(k.copy(), value.copy()) }
+            }
+            next.defaults.insert(custom.copy(), Tag.Compound(all))
+        }
+    } else if not ext.value.bases.is_empty() {
+        fail String("the components every item shares don't read")
+    }
+    if not ext.value.bases.is_empty() { codecs.bind_defaults() }
     for (custom, base) in ext.value.bases {
         let base_defaults = defaults_of(codecs.codecs, base.copy(), r) else fail "{custom}'s base {base} has no default components"
         var item_own = JavaHashMap<String, Tag>()
@@ -1775,6 +2152,9 @@ pub fn defaults_of(c: Codecs, item_id: String, r: Registries) -> JavaHashMap<Str
     if not c.defaults_bound {
         return none
     }
+    if let all = bound_defaults_of(c, item_id) {
+        return some(all)
+    }
     let at = c.find(String("component map")) else return none
     let b = r.find_builtin(String("item")) else return none
     let name = match Identifier.parse(item_id) {
@@ -1795,6 +2175,44 @@ pub fn defaults_of(c: Codecs, item_id: String, r: Registries) -> JavaHashMap<Str
         ok(Tag.Compound(m)) => some(m),
         _ => none,
     }
+}
+
+// The default components of the item `item_id` put together from what `bind_defaults` read, in the
+// order `defaults_at` would have them, or none where it hasn't or the item isn't known.
+fn bound_defaults_of(c: Codecs, item_id: String) -> JavaHashMap<String, Tag>? {
+    let read = c.shared_defaults else return none
+    let Tag.Compound(shared) = read.value else return none
+    let mine = c.own_defaults.value.find(item_id) else return none
+    if not mine.reads {
+        return none
+    }
+    let patch = mine.patch.copy()
+    var out = JavaHashMap<String, Tag>()
+    for (k, v) in shared {
+        if not patch.value.any(|p| p.0 == k) {
+            out.insert(k.copy(), v.copy())
+        }
+    }
+    if not patch.value.any(|p| p.0 == "minecraft:item_model") {
+        out.insert(String("minecraft:item_model"), Tag.Str(item_id.copy()))
+    }
+    if not patch.value.any(|p| p.0 == "minecraft:item_name") {
+        out.insert(String("minecraft:item_name"), default_name(item_id, mine.block_named))
+    }
+    for (k, value) in patch.value {
+        if let v = value {
+            out.insert(k.copy(), v.copy())
+        }
+    }
+    return some(out)
+}
+
+// The `item_name` the item `item_id` has by default, as its codec writes it.
+fn default_name(item_id: String, block_named: bool) -> Tag {
+    let path = item_id.trim_prefix("minecraft:")
+    var name = JavaHashMap<String, Tag>()
+    name.insert(String("translate"), Tag.Str(if block_named { "block.minecraft.{path}" } else { "item.minecraft.{path}" }))
+    return Tag.Compound(name)
 }
 
 // The default components of the item `name`, whose patch of the shared ones `shared` is
@@ -1881,23 +2299,65 @@ fn read_shared_defaults(c: Codecs, r: Registries) -> Tag {
     return got.value.take() ?? Tag.End
 }
 
-// The components each item's own patch of the shared ones names, by the item's ID, with any
-// leading `!` stripped (#32). An item whose patch doesn't read as a JSON object isn't there.
-fn read_patch_keys(r: Registries) -> Map<String, List<String>> {
-    var out = Map<String, List<String>>()
+// What each item's own patch of the shared default components says, by the item's ID, its values read
+// with the component map as `defaults_at` reads them, each patch once (#32, CAL-2683).
+fn read_own_defaults(c: Codecs, r: Registries) -> Map<String, OwnDefaults> {
+    var out = Map<String, OwnDefaults>()
+    let at = c.find(String("component map")) else return out
     let b = r.find_builtin(String("item")) else return out
-    let names = r.builtin[b].entries.copy()
     let patches = item_patches()
-    for i in 0..names.len().min(patches.len()) {
-        let Json.Object(members) = parse(String(patches[i])) ?? Json.Null else continue
-        var keys = List<String>()
-        for m in members {
-            let key = if m.key.starts_with("!") { m.key[1..].copy() } else { m.key.copy() }
-            keys.push(key)
+    let blocks = block_named_items()
+    var next_block: usize = 0
+    var seen = Map<String, (Shared<List<(String, Tag?)>>, bool)?>()
+    for i in 0..r.builtin[b].entries.len().min(patches.len()) {
+        let block_named = next_block < blocks.len() and usize(blocks[next_block]) == i
+        if block_named {
+            next_block += 1
         }
-        out.insert(names[i].to_string(), keys)
+        let raw = String(patches[i])
+        if not seen.contains(raw) {
+            let read: (Shared<List<(String, Tag?)>>, bool)? = if let (one, reads) = read_own_patch(c, at, r, raw) { some((Shared(one), reads)) } else { none }
+            seen.insert(raw.copy(), read)
+        }
+        if let (patch, reads) = seen[raw] {
+            out.insert(r.builtin[b].entries[i].to_string(), OwnDefaults { block_named: block_named, patch: patch.copy(), reads: reads })
+        }
     }
     return out
+}
+
+// The patch `raw` of the shared default components, each component it names with its value, none for
+// one it takes away, and whether it reads: where it doesn't, as where it names a tag that isn't there,
+// only the names. None where it's no JSON object.
+fn read_own_patch(c: Codecs, at: usize, r: Registries, raw: String) -> (List<(String, Tag?)>, bool)? {
+    let Json.Object(members) = parse(raw.copy()) ?? Json.Null else return none
+    var given = List<Member>()
+    for m in members {
+        if not m.key.starts_with("!") {
+            given.push(Member { key: m.key.copy(), value: m.value.copy() })
+        }
+    }
+    let input = if c.nbt { Tag.from_json(Json.Object(given)).to_typed_json() } else { Json.Object(given) }
+    var refs = Refs.new()
+    var got = c.read(at, input, r, mut refs)
+    let reads = got.error == none
+    let values = match got.value.take() {
+        some(Tag.Compound(one)) => one,
+        _ => JavaHashMap<String, Tag>(),
+    }
+    var out = List<(String, Tag?)>()
+    for m in members {
+        if m.key.starts_with("!") {
+            out.push((m.key[1..].copy(), none))
+            continue
+        }
+        let value: Tag? = if let v = values.find(m.key) { some(v.copy()) } else { none }
+        if reads and value == none {
+            return none
+        }
+        out.push((m.key.copy(), if reads { value } else { none }))
+    }
+    return some((out, reads))
 }
 
 fn patch_max_stack(patch: str) -> i32? {
@@ -1946,7 +2406,7 @@ fn default_max_stacks_of(r: Registries) -> Map<String, i32> {
 
 // Reads `minecraft:max_stack_size` straight out of `item_patches()[i]` without parsing full
 // item default JSON: shared default is 64 unless overridden or removed (`!minecraft:max_stack_size`).
-fn fast_default_max_stack(r: Registries, item_id: String) -> i32? {
+pub fn fast_default_max_stack(r: Registries, item_id: String) -> i32? {
     let b = r.find_builtin(String("item")) else return none
     let ident = match Identifier.parse(item_id) {
         ok(n) => n,
@@ -1982,38 +2442,6 @@ fn item_may_have_default(r: Registries, item_id: String, name: String) -> bool {
         return false
     }
     return String(patches[usize.wrap(i)]).contains(quoted)
-}
-
-// Pre-caches only the small set of hot default-component items (e.g. mob heads with
-// `minecraft:mob_visibility`) in <1 ms instead of parsing all 1,400+ item patches on join;
-// all other items use `item_may_have_default` fast negative filtering + `defaults_of`.
-fn read_item_defaults_best_effort(c: Codecs, r: Registries) -> Map<String, Tag> {
-    var out = Map<String, Tag>()
-    let at = c.find(String("component map")) else return out
-    let b = r.find_builtin(String("item")) else return out
-    let names = r.builtin[b].entries.copy()
-    let patches = item_patches()
-    let count = names.len().min(patches.len())
-    let shared = match parse(String(shared_components())) {
-        some(Json.Object(m)) => m,
-        _ => return out,
-    }
-    let blocks = block_named_items()
-    var next_block: usize = 0
-    for i in 0..count {
-        var block_named = false
-        if next_block < blocks.len() and usize(blocks[next_block]) == i {
-            block_named = true
-            next_block += 1
-        }
-        let p = String(patches[i])
-        if p.contains("mob_visibility") {
-            if let ok(defaults) = defaults_at(c, at, r, names[i].copy(), patches[i], shared, block_named) {
-                out.insert(names[i].to_string(), defaults)
-            }
-        }
-    }
-    return out
 }
 
 // `PatchKey.CODEC`: a type's ID, with `!` before it for one taken away, which must be a type that's
@@ -2791,6 +3219,36 @@ fn player_fields(c: mut Codecs) {
 // Codec.INT)`; a test instance's `data`, `TestInstanceBlockEntity.Data.CODEC`, and `errors`,
 // `ErrorMarker.LIST_CODEC`.
 fn block_entity_fields(c: mut Codecs) {
+    let spawn = spawn_data_codec(mut c)
+    c.name(String("block entity field SpawnData"), spawn)
+    // `Weighted.codec`: each entry's data and its weight, `NON_NEGATIVE_INT`, in a list that may
+    // be empty, `entryToListCodec`.
+    let weighted = weighted_list_codec(mut c, spawn)
+    block_entity_field(mut c, "SpawnPotentials", weighted)
+    let recipe = id(mut c)
+    let count = i32_codec(mut c)
+    block_entity_field(mut c, "RecipesUsed", Codec.MapOf(MapOf { key: recipe, value: count, before: "ResourceKey[minecraft:recipe / ", after: "]" }))
+    let place = vec3i(mut c)
+    let message = text(mut c)
+    let rotations = c.add(Codec.Names(["none", "clockwise_90", "180", "counterclockwise_90"]))
+    let statuses = c.add(Codec.Names(["cleared", "running", "finished"]))
+    let data_fields: List<Field> = [
+        opt("test", id(mut c)),
+        req("size", place),
+        req("rotation", rotations),
+        req("ignore_entities", bool_codec(mut c)),
+        req("status", statuses),
+        opt("error_message", message),
+    ]
+    block_entity_field(mut c, "data", Codec.Record(data_fields))
+    let marker_fields: List<Field> = [req("pos", place), req("text", message)]
+    let marker = c.add(Codec.Record(marker_fields))
+    block_entity_field(mut c, "errors", Codec.ListOf(Many { of: marker }))
+}
+
+// `SpawnData.CODEC`: its entity's data, a compound, then its custom spawn rules, `CustomSpawnRules.CODEC`,
+// and its equipment, `EquipmentTable.CODEC`, each an optional field.
+fn spawn_data_codec(c: mut Codecs) -> usize {
     // `CustomSpawnRules.CODEC`: each light limit `InclusiveRange.INT`, `lenientOptionalFieldOf`
     // with [0, 15], then `validate`d within it.
     let range = int_interval(mut c, i32.MIN, i32.MAX)
@@ -2814,32 +3272,62 @@ fn block_entity_fields(c: mut Codecs) {
     let table = c.add(Codec.Record(table_fields))
     let compound = c.add(Codec.Custom(read_compound_tag))
     let spawn_fields: List<Field> = [req("entity", compound), opt("custom_spawn_rules", rules), opt("equipment", table)]
-    let spawn = c.add(Codec.Record(spawn_fields))
-    c.name(String("block entity field SpawnData"), spawn)
-    // `Weighted.codec`: each entry's data and its weight, `NON_NEGATIVE_INT`, in a list that may
-    // be empty, `entryToListCodec`.
-    let weighted_fields: List<Field> = [req("data", spawn), req("weight", non_negative_int(mut c))]
+    return c.add(Codec.Record(spawn_fields))
+}
+
+// `WeightedList.codec` of `of`: entries `{data, weight}`, a list that may be empty.
+fn weighted_list_codec(c: mut Codecs, of: usize) -> Codec {
+    let weighted_fields: List<Field> = [req("data", of), req("weight", non_negative_int(mut c))]
     let weighted = c.add(Codec.Record(weighted_fields))
-    block_entity_field(mut c, "SpawnPotentials", Codec.ListOf(Many { of: weighted }))
-    let recipe = id(mut c)
-    let count = i32_codec(mut c)
-    block_entity_field(mut c, "RecipesUsed", Codec.MapOf(MapOf { key: recipe, value: count }))
-    let place = vec3i(mut c)
-    let message = text(mut c)
-    let rotations = c.add(Codec.Names(["none", "clockwise_90", "180", "counterclockwise_90"]))
-    let statuses = c.add(Codec.Names(["cleared", "running", "finished"]))
-    let data_fields: List<Field> = [
-        opt("test", id(mut c)),
-        req("size", place),
-        req("rotation", rotations),
-        req("ignore_entities", bool_codec(mut c)),
-        req("status", statuses),
-        opt("error_message", message),
+    return Codec.ListOf(Many { of: weighted })
+}
+
+/// The message `TrialSpawnerConfig.DIRECT_CODEC` reads `t`, a config given in full, with, as
+/// `TagValueInput` reports it, or none where it reads whole: each field's failure in the record's
+/// order, later fields first, joined by `; `.
+pub fn trial_spawner_config_error(t: Tag) -> String? {
+    var c = Codecs.new()
+    c.nbt = true
+    c.frozen = true
+    let at = trial_spawner_config_codec(mut c)
+    var refs = Refs.new()
+    let got = c.read(at, t.to_typed_json(), Registries { synced: [], builtin: [] }, mut refs)
+    return got.error
+}
+
+// `TrialSpawnerConfig.DIRECT_CODEC`: each field left out at its default, `optionalFieldOf`, the
+// spawn range from 1 to 128, the mob counts `floatRange` from 0 to `Float.MAX_VALUE`, the ticks
+// between spawns from 0 to `Integer.MAX_VALUE`, the spawns `SpawnData.LIST_CODEC`, the loot
+// tables to eject `WeightedList.codec(LootTable.KEY_CODEC)`, and the ominous drop's table an ID.
+fn trial_spawner_config_codec(c: mut Codecs) -> usize {
+    let mobs = c.add(Codec.Float(FloatRange { min: 0.0f32, max: f32.MAX, checked: true, before: "Value ", after: " outside of range [0.0:3.4028235E38]" }))
+    let range = c.add(Codec.Int(IntRange { min: 1, max: 128, before: "Value ", after: " outside of range [1:128]" }))
+    let ticks = c.add(Codec.Int(IntRange { min: 0, max: i32.MAX, before: "Value ", after: " outside of range [0:2147483647]" }))
+    let key = id(mut c)
+    let spawn = spawn_data_codec(mut c)
+    let potentials_codec = weighted_list_codec(mut c, spawn)
+    let potentials = c.add(potentials_codec)
+    let tables_codec = weighted_list_codec(mut c, key)
+    let tables = c.add(tables_codec)
+    var default_tables = List<Tag>()
+    for name in ["minecraft:spawners/trial_chamber/consumables", "minecraft:spawners/trial_chamber/key"] {
+        var entry = JavaHashMap<String, Tag>()
+        entry.insert(String("data"), Tag.Str(String(name)))
+        entry.insert(String("weight"), Tag.Int(1))
+        default_tables.push(Tag.Compound(entry))
+    }
+    let fields: List<Field> = [
+        def("spawn_range", range, Tag.Int(4)),
+        def("total_mobs", mobs, Tag.Float(6.0f32)),
+        def("simultaneous_mobs", mobs, Tag.Float(2.0f32)),
+        def("total_mobs_added_per_player", mobs, Tag.Float(2.0f32)),
+        def("simultaneous_mobs_added_per_player", mobs, Tag.Float(1.0f32)),
+        def("ticks_between_spawn", ticks, Tag.Int(40)),
+        def("spawn_potentials", potentials, Tag.List([])),
+        def("loot_tables_to_eject", tables, Tag.List(default_tables)),
+        def("items_to_drop_when_ominous", key, Tag.Str(String("minecraft:spawners/trial_chamber/items_to_drop_when_ominous"))),
     ]
-    block_entity_field(mut c, "data", Codec.Record(data_fields))
-    let marker_fields: List<Field> = [req("pos", place), req("text", message)]
-    let marker = c.add(Codec.Record(marker_fields))
-    block_entity_field(mut c, "errors", Codec.ListOf(Many { of: marker }))
+    return c.add(Codec.Record(fields))
 }
 
 // `CustomSpawnRules.checkLightBoundaries` on each limit, a `validate` after its lenient field:

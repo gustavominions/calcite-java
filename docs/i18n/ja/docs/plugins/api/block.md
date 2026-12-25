@@ -15,7 +15,7 @@ tools/gen_plugin_abi.calx が plugins/api/v1/calcite_v1.toml から生成した�
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 58 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 58 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t* out);
@@ -30,11 +30,11 @@ int32_t calcite_v1_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_pt
 
 ## block_set
 
-バニラの `setBlock` と同様に `flags` を使って位置のブロック状態を設定します。呼び出したステップの終わりに、呼び出しが成功した場合だけ反映されます。エラー、障害、時間切れでは何も設定しません。同じステップでは呼び出し順に書き込むため、呼び出し元も後続のハンドラーも変更を読み出せません。他ワールドやリージョン外は `out_of_region`、ワールドの上下範囲外や不正な状態、未知のフラグは `bad_argument`、完全にロードされていないチャンクは `not_found`。サービスを含む一度の呼び出しで 32,768 ブロックを超えると `budget_exceeded`、`mob_ai`、`combat`、`block_rules`、権限プロバイダーの呼び出し中は `wrong_phase` です。
+バニラの `setBlock` と同様に `flags` を使って位置のブロック状態を設定します。呼び出したステップの終わりに、呼び出しが成功した場合だけ反映されます。エラー、障害、時間切れでは何も設定しません。同じステップでは呼び出し順に書き込むため、呼び出し元も後続のハンドラーも変更を読み出せません。他ワールドやリージョン外は `out_of_region`、ワールドの上下範囲外や不正な状態、未知のフラグは `bad_argument`、完全にロードされていないチャンクは `not_found`。サービスを含む一度の呼び出しで 32,768 ブロックを超えると `budget_exceeded`、`mob_ai`、`combat`、`block_rules`、権限プロバイダーの呼び出し中は `wrong_phase` です。ほかのプラグインの範囲（`world_guards_set`）が変更を拒否する場所では、ブロックはそのままです。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 59 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 59 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_block_set(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t state, uint32_t flags);
@@ -55,7 +55,7 @@ int32_t calcite_v1_block_set(uint64_t ctx, uint64_t world, const uint8_t* pos_pt
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 60 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 60 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_blocks_read(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, uint8_t* out_ptr, size_t out_cap);
@@ -74,7 +74,7 @@ int32_t calcite_v1_blocks_read(uint64_t ctx, uint64_t world, const uint8_t* box_
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 61 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 61 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_blocks_write(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, const uint8_t* states_ptr, size_t states_len, uint32_t flags);
@@ -95,7 +95,7 @@ int32_t calcite_v1_blocks_write(uint64_t ctx, uint64_t world, const uint8_t* box
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 62 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 62 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_block_entity_nbt_read(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint8_t* out_ptr, size_t out_cap);
@@ -110,11 +110,11 @@ int32_t calcite_v1_block_entity_nbt_read(uint64_t ctx, uint64_t world, const uin
 
 ## block_entity_nbt_merge
 
-`/data merge block` と同様にブロックエンティティに NBT をマージし、クライアントに同期します。
+`/data merge block` と同様にブロックエンティティに NBT をマージし、クライアントに同期します。`console` がない場合、コマンドブロック、書見台、看板、吊り看板、スポナー、トライアルスポナーには `denied` を返します。これらのデータは、バニラではオペレーターしか設定できません。1 MiB を超えると `budget_exceeded` を返します。
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 63 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 63 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_block_entity_nbt_merge(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* nbt_ptr, size_t nbt_len);
@@ -134,7 +134,7 @@ int32_t calcite_v1_block_entity_nbt_merge(uint64_t ctx, uint64_t world, const ui
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 64 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 64 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_chunk_section_read(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t section_y, int32_t chunk_z, uint8_t* out_ptr, size_t out_cap);
@@ -155,7 +155,7 @@ int32_t calcite_v1_chunk_section_read(uint64_t ctx, uint64_t world, int32_t chun
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 65 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 65 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_chunk_section_write(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t section_y, int32_t chunk_z, const uint8_t* section_ptr, size_t section_len, uint32_t flags);
@@ -178,7 +178,7 @@ int32_t calcite_v1_chunk_section_write(uint64_t ctx, uint64_t world, int32_t chu
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 66 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 66 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_chunk_at(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t chunk_z, uint64_t* out);
@@ -198,7 +198,7 @@ int32_t calcite_v1_chunk_at(uint64_t ctx, uint64_t world, int32_t chunk_x, int32
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 67 | 1.0 | region | なし | `core` | プロトコルバージョンに非依存 |
+| 67 | 1.0 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_chunk_nbt_read(uint64_t ctx, uint64_t chunk, uint64_t* out);
@@ -216,7 +216,7 @@ int32_t calcite_v1_chunk_nbt_read(uint64_t ctx, uint64_t chunk, uint64_t* out);
 
 | ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
 | --- | --- | --- | --- | --- | --- |
-| 165 | 1.0 | region | `world_write` | `core` | プロトコルバージョンに非依存 |
+| 165 | 1.0 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
 
 ```c
 int32_t calcite_v1_container_set_loot_table(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* table_ptr, size_t table_len, int64_t seed);
@@ -228,5 +228,128 @@ int32_t calcite_v1_container_set_loot_table(uint64_t ctx, uint64_t world, const 
 | `pos` | [`layout:BlockPos`](types.md#blockpos) | 戦利品を生成できるコンテナブロックの座標。 |
 | `table` | `str` | 戦利品テーブルのリソース ID。名前空間を省略すると `minecraft` になります。 |
 | `seed` | `i64` | シード。0 の場合は通常の乱数源を使います。 |
+
+成功時は 0 を返します。
+
+## try_break_as_player
+
+ブロック 1 個を後続のティックで処理するキューに入れます。先に `player_mined` と `player_break_result` を購読してください。サバイバルでプレイヤーが最後に直接採掘に成功してから最大 200 ティックの間、要求を送れます。採掘前にサーバーがプレイヤーの現在の状態、ワールド、リージョン、リーチ、ブロック、道具を再確認します。拒否された要求でブロックを採掘することはありません。`mine_from_origin` があれば、通常のリーチ外でも最初に採掘したブロックからの三次元距離が 16 ブロック以内、または管理者がそのプラグインに設定した距離以内なら対象にできます。追加の採掘で中心や期限は変わりません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 205 | 1.2 | region, server, live | `mine_as_player` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_try_break_as_player(uint64_t ctx, uint64_t player, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t expected, int64_t origin, int64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | 元のブロックを採掘したプレイヤー。 |
+| `world` | [`handle:world`](README.md#handles) | そのプレイヤーのワールド。 |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | このリージョン内の対象位置。 |
+| `expected` | `u32` | 対象位置で期待する正確な実行時のブロック状態。 |
+| `origin` | `i64` | 直接の採掘による `player_mined` イベントの元の操作番号。 |
+
+結果: `i64`. プラグイン内の要求番号。ブロックが実際に採掘されたかどうかは `player_break_result` でのみ確認できます。
+
+## terrain_block_get
+
+公開済みのワールドで、完全に読み込まれたチャンクのブロックを1つ読み取ります。呼び出し元リージョン外も対象です。未準備なら `pending` を返し、地形は読み込みません。X と Z はワールドの範囲内、Y は建築可能な高さの範囲内でなければなりません。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 224 | 1.5 | region, global, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_terrain_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | 移動先のワールド。 |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | ブロックの座標。 |
+
+結果: `u32`. ブロック状態のランタイム ID。
+
+## blocks_transform
+
+ブロック状態の直方体を反転し、次に回転します。位置と状態はバニラの構造物の配置に従います。プラグインのブロックは定義のとおりに回転するか、そのままです。ブロックの読み書きは行いません。バッファーにはブロックエンティティのデータもエンティティも含みません。リージョンの有効なレジストリがなければ `wrong_phase` を、直方体、バッファーの長さ、状態 ID、反転、回転が無効なら `bad_argument` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 239 | 1.6 | region, server, live | なし | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_blocks_transform(uint64_t ctx, const uint8_t* box_ptr, size_t box_len, const uint8_t* states_ptr, size_t states_len, uint32_t mirror, uint32_t rotation, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `box` | [`layout:BlockBox`](types.md#blockbox) | 両端を含めた各辺の長さだけを使います。最大 4,096 ブロックです。 |
+| `states` | `bytes` | `blocks_read` のバイト列。Y、Z、X の順にブロックごとにリトルエンディアンの `u32` を 1 つ格納します。 |
+| `mirror` | [`enum:BlockMirror`](types.md#blockmirror) | 最初に適用する反転。 |
+| `rotation` | [`enum:BlockRotation`](types.md#blockrotation) | 反転後に適用する回転。 |
+
+結果: `bytes`. 変換後の各座標が最小の角を起点とする `blocks_write` と同じ形式です。90° 回すと X と Z の長さが入れ替わります。Y は変わりません。
+
+## break_blocks_as_player
+
+サバイバルでプレイヤーが直接採掘した後、異なるブロックを 1～1024 個、指定順にキューに入れます。`player_mined` を購読してください。サーバーは受理前にリスト全体を検証し、実行時に各ブロックを再確認します。親の採掘に失敗すると、その子孫も処理しません。`player_break_result` を待たずに `break_batch_result` を確認してください。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 244 | 1.6 | region, server, live | `mine_as_player` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_break_blocks_as_player(uint64_t ctx, uint64_t player, uint64_t world, int64_t origin, const uint8_t* targets_ptr, size_t targets_len, int32_t reserve, int64_t* out);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | 元のブロックを採掘したプレイヤー。 |
+| `world` | [`handle:world`](README.md#handles) | そのプレイヤーのワールド。 |
+| `origin` | `i64` | 直接の採掘による `player_mined` イベントの元の操作番号。 |
+| `targets` | `bytes` | `x:i32`、`y:i32`、`z:i32`、`expected:u32`（実行時の正確な状態）、`parent:u32` の順に並べたリトルエンディアンの 20 バイトのレコードを連結します。独立した対象なら 0、依存する場合は面、辺、頂点のいずれかで接する先行ブロックの番号（1 始まり）を指定します。 |
+| `reserve` | `i32` | ツールに残す耐久値の下限です。0 なら通常どおり消耗します。負の値は無効です。 |
+
+結果: `i64`. このプラグインインスタンス用のチケットです。キューへの登録だけでは採掘成功を意味しません。
+
+## break_batch_result
+
+次のティックから、確定済みの結果を順に最大 64 件取得できます。合計 `count` に達するまで、取得した件数だけ進めます。チケットは完了後 200 ティック有効です。未知、期限切れ、他のインスタンスのもの、再読み込み前のものは `not_found` を返します。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 245 | 1.6 | region, global, server, live | `mine_as_player` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_break_batch_result(uint64_t ctx, int64_t ticket, int32_t offset, uint8_t* out_ptr, size_t out_cap);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `ticket` | `i64` | `break_blocks_as_player` が返したチケットです。 |
+| `offset` | `i32` | 0 始まりの開始位置です。負の値または `count` を超える値は `bad_argument` を返します。確定済みの件数以上の有効な位置を指定すると空のページになります。 |
+
+結果: `bytes`. `origin:Long`、`count:Int`、`offset:Int`、`results:List<Compound>` を含む無名の NBT コンパウンドです。各項目には `pos:IntArray`、`op:Long`、`reason:String` が入ります。`player_break_result` の理由に加え、親の失敗は `blocked`、耐久値の下限による中止は `tool_reserve` です。
+
+## block_decay_leaves
+
+距離 7 の永続化されていない葉に自然なティックを予約します。検査、上限、順序は block_set と同じです。成功は予約のみを示します。実行時に状態が変わっていた場合、他のブロック、支えのある葉、永続化された葉、保護された位置は対象外です。通常のティックとドロップの規則に従います。
+
+| ID | 導入バージョン | スコープ | ケイパビリティ | 機能 | API |
+| --- | --- | --- | --- | --- | --- |
+| 277 | 1.19 | region, server, live | `world_write` | `core` | プロトコルバージョンに非依存 |
+
+```c
+int32_t calcite_v1_block_decay_leaves(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t state);
+```
+
+| 引数 | 型 | 説明 |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | ワールド。 |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | このリージョン内の位置。 |
+| `state` | `u32` | 実行時のブロック状態 ID。 |
 
 成功時は 0 を返します。

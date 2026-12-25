@@ -5,16 +5,16 @@
 // as it gives it.
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { LOCALES, LOCALE_LABELS, type Locale } from '@/lib/i18n/config';
+import { LOCALES, LOCALE_LABELS } from '@/lib/i18n/config';
 import { fill } from '@/lib/i18n/store-en';
 import { eventLines, eventProblems, featured as loadFeatured, move, problemLines, saveFeatured, SHELF_ID_BYTES, SHELF_ITEMS_MAX, SHELF_TITLE_MAX, SHELVES_MAX, shelfProblems } from '@/lib/store/admin';
-import type { Shelf, StoreEvent } from '@/lib/store/listing';
+import { optionalTitle, type Shelf, type StoreEvent } from '@/lib/store/listing';
 import { useStore } from '../context';
 import { Icon } from '../icons';
 import { Problems, Requirement, useAdmin } from './shell';
 
 type Row = { key: number; shelf: Shelf };
-type Titles = Record<Locale, string>;
+type Titles = Shelf['title'];
 
 const TABS = ['plugins', 'ports'] as const;
 const PLACEMENTS = ['feature', 'strip'] as const;
@@ -25,8 +25,14 @@ function TitleFields({ title, onChange }: { title: Titles; onChange: (t: Titles)
 		<div className="titles">
 			{LOCALES.map((l) => (
 				<label key={l}>
-					{LOCALE_LABELS[l].native} <Requirement required />
-					<input lang={l} value={title[l] ?? ''} required maxLength={SHELF_TITLE_MAX} onChange={(e) => onChange({ ...title, [l]: e.target.value })} />
+					{LOCALE_LABELS[l].native} <Requirement required={!optionalTitle(l)} />
+					<input
+						lang={l}
+						value={title[l] ?? ''}
+						required={!optionalTitle(l)}
+						maxLength={SHELF_TITLE_MAX}
+						onChange={(e) => onChange({ ...title, [l]: optionalTitle(l) && !e.target.value ? undefined : e.target.value })}
+					/>
 				</label>
 			))}
 		</div>
@@ -217,7 +223,7 @@ export function Featured() {
 				void save();
 			}}
 		>
-			<div className="admin-columns">
+			<div className="work-columns">
 				{TABS.map((tab) => {
 					const own = rows.filter((r) => r.shelf.tab === tab);
 					return (

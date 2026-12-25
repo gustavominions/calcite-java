@@ -1,11 +1,11 @@
 ---
 title: Registros do jogo
-description: Como adicionar blocos, itens, tipos de entidade e outras entradas de registro enquanto um plugin carrega, e como os clientes as veem.
+description: Como adicionar blocos, itens, tipos de entidade, receitas e outras entradas de registro enquanto um plugin carrega, e como os clientes as veem.
 ---
 
 # Registros do jogo
 
-Um plugin adiciona entradas aos registros do jogo enquanto carrega, antes de o mundo carregar: blocos com seus estados, itens, tipos de entidade e o resto. Os registros só aceitam acréscimos. O ID numérico de uma entrada personalizada vem depois de todas as entradas do vanilla no seu registro, então nenhum ID do vanilla muda, e os salvamentos nomeiam as entradas pelo ID com namespace, então um mundo mantém seus blocos e itens personalizados quando uma atualização do plugin os numera de outro jeito. Depois que os plugins carregam, os registros ficam congelados.
+Um plugin adiciona entradas aos registros do jogo enquanto carrega, antes de o mundo carregar: blocos com seus estados, itens, tipos de entidade e o resto. Os registros só aceitam acréscimos. O ID numérico de uma entrada personalizada vem depois de todas as entradas do vanilla no seu registro, então nenhum ID do vanilla muda, e os salvamentos nomeiam as entradas pelo ID com namespace, então um mundo mantém seus blocos e itens personalizados quando uma atualização do plugin os numera de outro jeito. Depois que os plugins carregam, os registros ficam congelados, exceto que uma [recarga ao vivo](reloading.md) pode adicionar entradas que não sejam receitas se o operador definiu `plugin-reload-registry-policy=reconfigure`.
 
 ## Exemplo {#example}
 
@@ -34,8 +34,8 @@ pub struct LampItem {
 | Atributo | Registra |
 | --- | --- |
 | `@block(id, template:)` | Um bloco que se comporta como `template` (padrão `minecraft:stone`). Cada campo é uma das suas propriedades: um `bool` tem os valores `false` e `true`, um inteiro os de `@range(min, max)`, que cabem no seu tipo e, se começam dentro de um `i32`, não passam de 2.147.483.647, e uma `String` os de `@values("a", "b")`, escritos com letras minúsculas, dígitos e `_`. O valor padrão de cada campo é um literal, e esses valores formam o seu estado padrão. Um bloco tem no máximo 65.536 estados. |
-| `@item(id, base:)` | Um item cujas chaves de definição são os seus campos com os valores padrão: `max_stack` (`i32`), `components` (uma `String` com o SNBT de um compound, como `#"{'minecraft:rarity': 'rare'}"#`), `block` e `base` (`String`) e `creative` (`bool`). `base` pode ser o argumento em vez de um campo. Um campo com outro nome ou outro tipo, ou um valor que o servidor recusa, como um `max_stack` fora de 1 a 99 ou um `block` ou `base` que não é um ID, faz o build falhar. |
-| `@entity(id)` | Um tipo de entidade, do mesmo jeito, com `width`, `height` e `eye_height` (`f32`), `category` (`String`), `tracking_range` e `update_interval` (`i32`), `fire_immune` e `summonable` (`bool`), `data` (uma `String` com o SNBT de uma lista de compounds de slots) e `callbacks` (`List<String>`). O servidor verifica o `codec` de um slot de `data`, e se o seu `default` cabe nele, ao carregar o plugin. |
+| `@item(id, base:)` | Um item cujas chaves de definição são os seus campos com os valores padrão: `max_stack` (`i32`), `components` (uma `String` com o SNBT de um compound, como `#"{'minecraft:rarity': 'rare'}"#`), `block`, `base` e `crafting_remainder` (`String`), `creative`, `swings` e `breaks_blocks` (`bool`), `use_duration` (`i32`) e `callbacks` (uma `List<String>` de literais). `base` pode ser o argumento em vez de um campo. Um campo com outro nome ou outro tipo, ou um valor que o servidor recusa, como um `max_stack` fora de 1 a 99 ou um `block` ou `base` que não é um ID, faz o build falhar. |
+| `@entity(id)` | Um tipo de entidade, do mesmo jeito, com `template` e `display` (`String`), `width`, `height` e `eye_height` (`f32`), `category` (`String`), `tracking_range` e `update_interval` (`i32`), `fire_immune`, `summonable`, `sync_velocity`, `no_gravity`, `no_physics`, `saved`, `solo_rider`, `attached`, `pickable` e `ignore_rider_moves` (`bool`), `pick_item` (`String`), `held` (uma `String` com o SNBT de uma lista de 3 números), `data` (uma `String` com o SNBT de uma lista de compounds de slots) e `callbacks` (`List<String>`). O servidor verifica o `codec` de um slot de `data`, e se o seu `default` cabe nele, ao carregar o plugin. |
 
 As chaves que um campo não consegue dar, como a `resistance` de um bloco ou o sinal de redstone dele em alguns estados, são registradas com `registry_register` e `block_states_register` numa parte própria. A mesma lâmpada, tão resistente a explosões quanto a pedra e dando um sinal de redstone de 15 quando acesa:
 
@@ -66,7 +66,7 @@ fn nbt(snbt: str) -> List<u8> ! AbiError {
 }
 ```
 
-Registrar exige a capacidade `registries`, que só o operador concede:
+Registrar exige a capacidade `registries`, que o servidor concede quando o `plugin.toml` a pede, a menos que o operador a negue. Com `require-trusted-plugins=true`, o operador precisa adicionar o plugin a `trusted-plugins` ou conceder a capacidade ([capacidades](capabilities-and-budgets.md#capabilities)):
 
 ```toml
 # plugins/capabilities.toml
@@ -76,7 +76,7 @@ grant = ["registries"]
 
 ## Chamadas {#calls}
 
-As duas chamadas só funcionam na instância global enquanto o plugin carrega.
+Estas chamadas só funcionam na instância global enquanto o plugin carrega. `recipe_register` tem uma [seção própria](#recipes).
 
 | Chamada | Faz | Falha com |
 | --- | --- | --- |
@@ -91,20 +91,39 @@ As duas chamadas só funcionam na instância global enquanto o plugin carrega.
 
 | Registro | Chaves da definição |
 | --- | --- |
-| `REGISTRY_BLOCK` | `template`, o bloco do vanilla cujo comportamento ele tem (padrão `minecraft:stone`); `shown`, o estado do vanilla que os clientes vanilla veem no lugar dele, como `minecraft:oak_slab[type=top]`; `hardness`, `resistance`, `sound`; `light` e `opacity`, de 0 a 15; `collision` e `outline`, listas de caixas `[x0, y0, z0, x1, y1, z1]` em dezesseis avos de bloco; `weak`, `strong` e `conductor`, seu sinal de redstone; `replaceable`, `random_ticks`; `block_entity`; `item`; e seus estados. |
-| `REGISTRY_ITEM` | `max_stack`, de 1 a 99 (padrão 64); `components`, os componentes de dados que toda pilha tem, a menos que ela diga outra coisa; `block`, o bloco que ele coloca; `base`, o item do vanilla que os clientes vanilla veem no lugar dele; `creative`, se um jogador no criativo pode criá-lo (padrão true). |
-| `REGISTRY_DATA_COMPONENT_TYPE` | `codec`, `persistent`, `synced`. |
+| `REGISTRY_BLOCK` | `template`, o bloco do vanilla cujo comportamento ele tem (padrão `minecraft:stone`); `shown`, o estado do vanilla que os clientes vanilla veem no lugar dele, como `minecraft:oak_slab[type=top]`; `hardness`, `resistance`, `sound`; `light` e `opacity`, de 0 a 15; `collision` e `outline`, listas de caixas `[x0, y0, z0, x1, y1, z1]` em dezesseis avos de bloco; `support`, também caixas, a forma pela qual se guia o que fica em cima dele ou pendurado nele (padrão: a da colisão dele); `ignite` e `burn`, de 0 a 255, a chance de o fogo ao lado atingi-lo e de queimá-lo por completo (padrão: a do template); `weak`, `strong` e `conductor`, seu sinal de redstone; `analog`, se um comparador o lê (padrão: o do template); `loot_table`, o que ele solta (padrão: a do seu próprio ID, `<namespace>:blocks/<path>`, onde o data pack do plugin ou o de um mundo a tem, e senão a do template; `minecraft:empty` para nada), e `tool`, se ele só solta algo com a ferramenta certa; `push`, o que um pistão faz com ele: `push_pull`, `push`, `popped`, `immoveable` ou `ignore_entity`; `bounce`, quanto de uma queda ele devolve, de 0 a 1; `replaceable`, `random_ticks`; `solid`, se ele impede o movimento, de modo que a chuva para nele e as criaturas o contam como o topo de uma coluna (padrão: se ele tem uma `collision`); `suffocates`, se quem está com a cabeça nele sufoca, `burns`, se a lava o incendeia, e `map_color`, o número da cor dele nos mapas (cada um, por padrão, o do template); `skylight`, se a luz do céu o atravessa inteira, `occludes`, `shape_occludes` e `occlusion`, as faces que ele cobre como bits na ordem das direções, que são como ele esconde a luz e os vizinhos (padrão: o do template); `fluid`, o fluido nele, e `fluid_level`, 0 para uma fonte, de 1 a 7 cada vez menos e 8 para o que cai; `air`; `fall_damage`, a parte de uma queda sobre ele que resta para ferir, de 0 a 1; `landing_particles`, se o que cai nele levanta a poeira dele (padrão true); `friction`, o quanto ele escorrega; `passes_power`, se ele passa adiante a energia ao redor onde é um `conductor` (padrão true); `wire`, os lados pelos quais o fio de redstone se conecta a ele, 1 deslocado pela direção do fio até ele (0 baixo, 1 cima, 2 norte, 3 sul, 4 oeste, 5 leste) e 64 para o fio um bloco acima ou abaixo; `pathfindable`, se os caminhos das criaturas passam por ele; `picked`, o item que se obtém ao selecioná-lo; `absorbs`, os tipos de itens arremessados, como `minecraft:egg`, que somem ao atingi-lo sem que mais nada aconteça; `no_flow`, o eixo, `x` ou `z`, ao longo do qual um fluido em cima dele não corre, ou três passos de -1 a 1 até o bloco cujo `no_flow` ele usa; `plain_rail`, se é um trilho que faz só o que todo trilho faz, seja o que for que o template faça a mais; `door`, se ele é uma porta `wooden`, uma `iron` ou um `trapdoor` para criaturas, cargas de vento e escadas de mão, que se guiam por `open`, `half`, `facing` e `powered` dele e fazem o plugin abri-lo, com o callback `open`; `collision_for`, um compound com a colisão dele para um `player`, um `item` e um `minecart`, onde ela é outra para eles; `scaffold`, se a colisão dele é só para o que está acima e não está descendo, como a do andaime, onde se agachar serve para descer; `counts_as`, a chave, nos dados salvos da entidade de bloco dele, do estado de bloco (`{id, properties}`) que vale no lugar dele para o quanto ele escorrega, a dureza, o som e a resistência a explosões, o que o escava, como ele amortece uma queda, o que os chefes quebram e se ele fortalece uma mesa de encantamentos; `turned`, `left_right` e `front_back`, [no que os estados dele se transformam](#blocks-that-turn) quando uma estrutura os gira ou espelha; `own_shape`, se o plugin dá a alguns deles caixas próprias com `live_block_boxes` (padrão false), que são só o contorno onde `collision` está vazia; `weathers`, o bloco em que ele se transforma ao acaso com o tempo, como o cobre, `age`, o quanto está desgastado, de 0 a 3, e `waxed`, o bloco em que um favo de mel o transforma; `block_entity`, e `has_block_entity`, false para estados sem ela; `container`, se funis, liberadores e fabricadores colocam pilhas nele e as tiram, conforme a instância live do plugin responde a `container_read`; `item`, o item que ele é, que um jogador que o seleciona recebe e que duplica uma laje dele (padrão: o primeiro item personalizado cujo `block` ele é; sem um, ele não tem nenhum); e seus estados. |
+| `REGISTRY_ITEM` | `max_stack`, de 1 a 99 (padrão 64); `components`, os componentes de dados que toda pilha tem, a menos que ela diga outra coisa; `block`, o bloco que ele coloca quando o plugin não fica com o uso, pelas regras do `template` desse bloco: uma laje se duplica, escadas giram, um muro se conecta e uma porta ganha a metade de cima; `base`, o item do vanilla que os clientes vanilla veem no lugar dele; `creative`, se um jogador no criativo pode criá-lo (padrão true); `use_duration`, quantos ticks dura um uso dele, pelo menos 1 (padrão: o que os componentes dizem); `crafting_remainder`, o item que cada um deixa ao fabricar, ao preparar poções ou como combustível; `swings`, false se o braço do jogador que o segura fica parado; `breaks_blocks`, false se um jogador não quebra nenhum bloco com ele na mão principal; `callbacks`, uma lista de `use_tick`, `finish`, `release`, `stacked_on`, `stacked_on_me` e `dispense`. |
+| `REGISTRY_DATA_COMPONENT_TYPE` | `codec`, `persistent`, `synced`; `predicate`, um predicado de item que vem com ele, para comandos e packs: `id`, o nome dele em `minecraft:data_component_predicate_type`, `field`, o campo do registro do codec que ele compara com o valor recebido, e `default`, o valor desse campo para uma pilha sem o componente. |
 | `REGISTRY_BLOCK_ENTITY_TYPE` | `blocks`, os blocos em que ela pode estar; `ticks`; `sync`, se as alterações são enviadas aos jogadores do chunk. |
-| `REGISTRY_ENTITY_TYPE` | `template`, o tipo do vanilla mostrado a clientes sem o tipo personalizado; `width` e `height`, cada um finito e de 0 ou mais (0 por 0 como o `marker` do vanilla), e `eye_height`; `category`; `tracking_range` em chunks e `update_interval` em ticks; `fire_immune`, `summonable`; `data`, seus próprios slots de dados sincronizados. |
-| `REGISTRY_FLUID` | `block`, `bucket`, `tick_rate`, `spread` (de 1 a 8), `source_conversion`. |
+| `REGISTRY_ENTITY_TYPE` | `template`, o tipo do vanilla mostrado a clientes sem o tipo personalizado; `width` e `height`, cada um finito e de 0 ou mais (0 por 0 como o `marker` do vanilla), e `eye_height`; `category`; `tracking_range` em chunks e `update_interval` em ticks; `fire_immune`, `summonable`; `sync_velocity`, se o movimento dele é enviado quando muda (padrão true); `no_gravity`; `no_physics`, se ele atravessa blocos quando o plugin o move; `held`, `[x, y, z]`, onde aquilo em que ele está montado o segura, a partir dos pés; `saved`, se ele é salvo com o chunk, junto com o que o monta (padrão true); `solo_rider`, se um jogador sozinho nele o leva junto ao sair, como com um cavalo, em vez de deixá-lo no chunk (padrão true); `attached`, se ele fica preso a um bloco como uma pintura: um pistão, um shulker ou qualquer outra coisa que o mova ou empurre chama o `hurt` dele com `minecraft:generic_kill` em vez de movê-lo, e uma explosão que não mexe nos blocos ou que vem de algo na água não o alcança (padrão false); `pickable`, se flechas e outros projéteis, anzóis e lanças o atingem, pela caixa dele, e chamam o `hurt` dele quando causam dano (padrão false); `ignore_rider_moves`, se não tem efeito o que o cliente de um jogador montado nele diz sobre onde ele está, para um veículo que cada cliente move por conta própria enquanto é o plugin que decide onde ele está: sem isso, uma posição a mais de um bloco é registrada no log e a correta é enviada de volta. Com isso, uma posição diferente da do servidor só conta como atividade do jogador, para o tempo limite de inatividade (padrão false); `pick_item`, o item que recebe um jogador que o seleciona com o botão do meio do mouse; `data`, seus próprios slots de dados sincronizados. |
+| `REGISTRY_FLUID` | `block`, seu bloco de fluido, cuja propriedade `level` diz quanto dele há, 0 para uma fonte, de 1 a 7 cada vez menos e 8 para o que cai (sem ela, ele não corre); `bucket`, seu balde, que jogadores e ejetores esvaziam e enchem; `tick_rate`, os ticks entre os passos dele (padrão 5); `spread`, até onde ele corre em terreno plano, de 1 a 8 (padrão 4; as regras do vanilla não têm nenhuma das distâncias de 4 a 6, então elas dão 3; a da água é 7); `slope_distance`, até onde ele procura uma descida, de 1 a 8 (padrão 4); `source_conversion`, se duas fontes formam uma terceira (padrão true); `turns_lava`, dois estados de bloco, como `minecraft:oak_log[axis=x]`, em que uma fonte de lava e a lava corrente ao lado dele se transformam; `physics`, como se move o que está nele: `none`, como no ar (padrão), `water`, para que nade, flutue e se afogue como na água, ou `lava`, para que fique lento como em lava rasa e não queime, e os itens afundem; e `fall_distance`, a parte de uma queda que resta depois de cada movimento nele, de 0 a 1 (padrão 0 para `water`, 0.5 para `lava`, 1 para `none`). Outro fluido só toma o lugar dele se o bloco dele está na tag de blocos `minecraft:washed_away_by_fluids`, como a água e a lava, que o data pack do plugin adiciona. Há espaço para 29 fluidos, somando todos os plugins. |
 | `REGISTRY_MENU` | `slots`, `screen`. |
 | `REGISTRY_PARTICLE_TYPE` | `always_show`, `codec`. |
 | `REGISTRY_SOUND_EVENT` | `range`, a distância fixa em que é ouvido. |
 | `REGISTRY_RECIPE_SERIALIZER` | `codec`. |
 | `REGISTRY_COMMAND_ARGUMENT_TYPE` | `codec`; `fallback`, um tipo de argumento do vanilla (padrão `brigadier:string`). |
 | `REGISTRY_MOB_EFFECT` | `category`, `beneficial`, `harmful` ou `neutral`; `color`, `0xRRGGBB`; `instant`. |
+| `REGISTRY_MAP_DECORATION_TYPE` | `asset_id`, o sprite dele no atlas `map_decorations` do cliente (padrão: o próprio ID); `show_on_item_frame`, se ele é desenhado em um mapa numa moldura (padrão false); `track_count`, se ele conta para as 256 decorações acima das quais um mapa não aceita mais estandartes (padrão false). As marcas dele são colocadas nos mapas com [`live_map_mark`](live-instance.md#marks-on-maps). Um cliente sem ele não as recebe. |
 
 As chaves que uma entrada não tem ficam com o padrão, e as chaves que o host não conhece são mantidas. Blocos e tipos de entidade também aceitam `callbacks`, os métodos que o plugin trata por eles, abaixo. Todos os outros registros, como biomas, encantamentos e tipos de dano, mantêm a definição como foi dada, que é o conteúdo de data pack da entrada; o host não a verifica.
+
+### Blocos que giram {#blocks-that-turn}
+
+Uma estrutura colocada girada ou espelhada, por `/place`, um bloco de estrutura, um bloco de encaixe ou a geração do mundo, e `blocks_transform` giram e espelham os estados dos blocos do vanilla. O bloco de um plugin fica como está, a menos que a definição dele diga em qual dos seus estados cada um se transforma:
+
+| Chave | Depois de |
+| --- | --- |
+| `turned` | Um quarto de volta no sentido horário. Meia volta são duas, e um quarto de volta no sentido anti-horário, três. |
+| `left_right` | Um espelhamento da esquerda para a direita: norte e sul trocam de lugar. |
+| `front_back` | Um espelhamento da frente para trás: leste e oeste trocam de lugar. |
+
+Cada uma é um array de inteiros com um número para cada estado do bloco, na ordem em que `block_states_register` os dá, 0 para o primeiro. Um bloco virado para `north`, `east`, `south` ou `west`, nessa ordem:
+
+```
+{properties: {facing: ["north", "east", "south", "west"]}, turned: [I; 1, 2, 3, 0], left_right: [I; 2, 1, 0, 3], front_back: [I; 0, 3, 2, 1]}
+```
+
+Uma lista de outro tamanho, ou com um número que não é um dos estados do bloco, é recusada com `bad_argument`: por `registry_register` onde a definição tem as `properties`, e senão por `block_states_register`. Um bloco que nunca recebe estados não gira.
 
 ## Callbacks {#callbacks}
 
@@ -119,13 +138,33 @@ O host chama o plugin que registrou um bloco ou tipo de entidade personalizado p
 | `use` de bloco | Antes do do template, quando um jogador o usa. | 1 quando o plugin tratou o uso, e então o uso do template não roda, ou nada. |
 | `break` de bloco | Depois do do template, quando um jogador o quebra fora do modo criativo com algo que o coleta, onde o `playerDestroy` do vanilla roda. | Nada. |
 | `tick` de entidade | Depois do próprio tick, quando o turno dela termina. | Nada. |
+| `physics` de entidade | Depois de `tick`, com a posição e o movimento da entidade. | Um `Vec3`, o movimento a aplicar nela, com cada eixo finito e de no máximo 10 blocos. O servidor a para nos blocos. Não retornar nada a deixa parada. |
 | `interact` de entidade | Antes do padrão, quando um jogador a usa. | 1 quando o plugin tratou o uso, e então o padrão não roda, ou nada. |
-
-`physics`: Roda depois de `tick`; retorna um `Vec3` para mover a entidade com colisões, ou nada para deixá-la no lugar. `collide`: Só informa sobreposições; não empurra. `hurt`: Roda após a cadeia de combate; 1 aceita o golpe e 0 ou nenhuma resposta o ignora.
+| `collide` de entidade | Quando outra entidade se sobrepõe a ela. Nenhuma das duas é empurrada. | Nada. |
+| `hurt` de entidade | Quando ela é atingida, depois de qualquer provedor de combate, com o tipo de dano, o atacante e a quantidade. | 1 para receber o golpe. 0 ou nada o ignora, então um tipo sem este callback não pode ser ferido. |
+| `remove` de bloco | Quando outro bloco toma o lugar dele. | Nada. |
+| `shape` de bloco | Depois do do template, quando um bloco vizinho muda de forma. | Nada. |
+| `inside` de bloco | Quando a caixa de uma entidade está no espaço do bloco, uma vez por tick. | Nada. |
+| `land` de bloco | Para cada movimento que uma entidade faz enquanto está de pé nele. | Nada. |
+| `step_on` de bloco | A cada tick em que uma entidade está no chão em cima dele. | Nada. |
+| `fall_on` de bloco | Quando uma entidade cai nele, antes que a queda a machuque ou, no caso de um carrinho, quem está nele. | 1 para que não machuque, ou nada, o que deixa isso para o `fall_damage` do bloco ou para o que ele indica em `counts_as`. Não muda nada para um bloco que cai nem para um carrinho com TNT que explode. |
+| `projectile` de bloco | Quando um projétil o atinge. | Nada. |
+| `minecart` de bloco | Quando um carrinho passa por ele, se ele é um trilho. | Nada. |
+| `neighbor_changed_entity` de bloco | Quando muda o que um comparador lê do bloco ao lado, como as pilhas de um contêiner. | Nada. |
+| `before_break` de bloco | Antes de um jogador quebrá-lo, também no modo criativo. O bloco e a entidade de bloco dele ainda estão lá. | 1 para que o bloco fique, ou nada. |
+| `pick` de bloco | Quando um jogador o seleciona, no lugar do item `picked` dele. | A pilha obtida, com o comprimento antes dela como `u32` little-endian, ou nada para nenhuma. |
+| `drops` de bloco | No lugar da tabela de saque dele, antes de soltar. Quando um jogador o quebra, o bloco e a entidade de bloco dele ainda estão lá. | As pilhas a soltar, cada uma com o comprimento antes dela como `u32` little-endian. |
+| `use_tick` de item | A cada tick em que um jogador continua a usá-lo. | Nada. |
+| `finish` de item | Quando o uso dele durou todos os ticks. | 1 quando o plugin fez o que ele faz, ou nada para consumi-lo como o `minecraft:consumable` dele diz. |
+| `release` de item | Quando o jogador o solta antes disso. | 1 se isso fez algo, ou nada. |
+| `stacked_on` de item | Quando um jogador clica em um slot com ele no cursor. Os cliques de jogadores no criativo no próprio inventário acontecem no cliente. | O que o slot e depois o cursor passam a conter, cada pilha com o comprimento antes dela como `u32` little-endian, ou nada para o efeito do próprio clique. |
+| `stacked_on_me` de item | Quando um jogador clica no slot em que ele está, e a pilha do cursor não ficou com o clique. | Como `stacked_on`. |
 
 Um atraso é um `u32` little-endian de 1 a 72000 ticks, depois dos quais o bloco recebe outro tick, se ainda estiver no mesmo estado. Qualquer outra resposta faz a chamada falhar, e uma chamada que falha não muda nada.
 
-As chamadas rodam na thread de ticks, na região do bloco ou da entidade, com o orçamento de tick, e podem ler os blocos da região com `block_get`, `blocks_read` e `world_top_y`. `use`, `break` e `interact` rodam quando o jogador age. Os outros callbacks de um bloco entram na fila do nível dele e são chamados quando termina o passo que os causou, como um tick agendado ou um pacote de um jogador, na ordem em que vieram, e as chamadas que eles causam entram na fila atrás deles. Uma cadeia com mais de 512 chamadas para ali, e o servidor registra no log o que pulou.
+As chamadas rodam na thread de ticks, na região do bloco ou da entidade, com o orçamento de tick, e podem ler os blocos da região com `block_get`, `blocks_read` e `world_top_y`, defini-los com `block_set` e `blocks_write`, e usar as [chamadas de entidade](entities.md#calls) no que está ali. O que elas definem entra na fila atrás das chamadas que já esperam. `use`, `before_break`, `break`, `interact`, e `fall_on` e `drops` quando um jogador cai e escava, rodam quando o jogador age. O que uma entidade faz com um bloco no tick dela, `inside`, `land`, `step_on`, `fall_on` e `minecart`, é chamado depois dos ticks das entidades do mundo dela, na ordem em que os tiveram. Os outros callbacks de um bloco entram na fila do nível dele e são chamados quando termina o passo que os causou, como um tick agendado ou um pacote de um jogador, na ordem em que vieram, e as chamadas que eles causam entram na fila atrás deles. Uma cadeia com mais de 512 chamadas para ali, e o servidor registra no log o que pulou.
+
+Em um plugin com a capacidade `live`, essas chamadas vão para a [instância live](live-instance.md#what-a-change-sets-off) dele, podem usar as funções `live_*` e não contam no orçamento de tick.
 
 Com o SDK, `@block` e `@entity` aceitam um argumento `on_` para cada callback, com o nome da função que ele chama, e adicionam o callback a `callbacks`:
 
@@ -158,7 +197,36 @@ fn lamp_tick(ctx: RegionCtx, call: BlockTickCall) -> u32 ! AbiError {
 }
 ```
 
-As funções `on_neighbor`, `on_tick`, `on_random_tick` e `on_place` de um bloco retornam um atraso, 0 para nenhum; `on_use` e o `on_interact` de uma entidade retornam se trataram o uso; `on_break` e o `on_tick` de uma entidade não retornam nada.
+As funções `on_neighbor`, `on_tick`, `on_random_tick` e `on_place` de um bloco retornam um atraso, 0 para nenhum; `on_use` e o `on_interact` de uma entidade retornam se trataram o uso; `on_break`, e o `on_tick` e o `on_collide` de uma entidade, não retornam nada. O `on_physics` de uma entidade retorna um `Vec3?`, e o `on_hurt` dela, se ela recebe o golpe.
+
+Um fogo-fátuo que sobe 0,02 bloco por tick e ignora tudo que não seja magia:
+
+```calx
+import calcite.{EntityHurtCall, EntityPhysicsCall, RegionCtx, RegistryEntry, Vec3}
+import calcite.attrs.{entity, plugin}
+
+@plugin(id: "wisps", name: "Wisps", version: "0.1.0")
+pub struct Wisps {
+    wisp: Wisp
+}
+
+@entity("wisps:wisp", on_physics: "wisp_move", on_hurt: "wisp_hurt")
+pub struct Wisp {
+    pub template: String = "minecraft:interaction"
+    pub width: f32 = 1.0f32
+    pub height: f32 = 1.0f32
+    pub eye_height: f32 = 0.85f32
+    pub summonable: bool = true
+}
+
+fn wisp_move(_ctx: RegionCtx, call: EntityPhysicsCall) -> Vec3? ! AbiError {
+    return some(Vec3 { x: call.vx, y: 0.02, z: call.vz })
+}
+
+fn wisp_hurt(ctx: RegionCtx, call: EntityHurtCall) -> bool ! AbiError {
+    return (try ctx.id_name(RegistryEntry { raw: call.damage_type })) == "minecraft:magic"
+}
+```
 
 Um bloco personalizado indica o tipo de entidade de bloco em `block_entity`. Com `ticks: 1b` nesse tipo, o plugin que o registrou recebe uma chamada a cada tick em que a entidade pode ser atualizada, na ordem das entidades de bloco. O alvo é o identificador da entrada do tipo; a entrada é `BLOCK_CALLBACK_TICK` seguido de `BlockTickCall`, e a resposta deve estar vazia. Use `block_entity_nbt_read` e `block_entity_nbt_merge` para os dados salvos. Com `sync: 1b` (o padrão), as alterações e os dados iniciais do chunk são enviados aos clientes com um remapeamento ou uma visualização vanilla do tipo.
 
@@ -186,8 +254,87 @@ A `base` de um item é um item do vanilla que não é ar, e todo cliente recebe 
 
 O servidor recusa um item sem `base`, a menos que o plugin tenha a capacidade `modded_clients`, já que só um cliente com um mod que adicione o item consegue mostrá-lo.
 
+Um item cujos `components` o tornam `enchantable` aceita os encantamentos que a `base` dele aceita: na mesa de encantamentos e na bigorna, com `/enchant` e em saques. Com `base: "minecraft:mace"` e `enchantable: {value: 15}` ele aceita `minecraft:density`, mas não `minecraft:sharpness`. Um pacote de dados que muda o que a base aceita muda isso também para o item. Um item sem `enchantable`, como o botão de um menu que parece uma espada, não aceita nada pela base. Um encantamento cujo `supported_items` cita um item, ou uma tag em que ele está, pode ser posto nele seja qual for a base. Só uma `minecraft:mace` faz o ataque esmagador da maça, então Densidade, que o reforça, não faz nada em um item que só tem a aparência de uma. Alcance (Sweeping Edge) só funciona em um item que está na tag de itens `minecraft:swords`, pois só esses fazem o ataque de varredura.
+
+Um item com `max_damage` e um `max_stack` de 1 começa com um `damage` de 0, como no vanilla, a menos que os `components` dele deem outro. Assim ele pode se desgastar e quebrar, dois dele se juntam em uma bigorna, um rebolo ou uma grade de criação, e Inquebrável e Remendo funcionam nele. O que o desgasta está nos próprios `components`, não nos da base: com `weapon`, cada golpe o desgasta. Dê a ele `unbreakable: {}` se nunca deve se desgastar.
+
+Um ejetor solta o item de um plugin, seja o que for que faça com a `base`, a menos que os `components` dele deem um `dispense_behavior`.
+
 No modo criativo quem escreve `custom_data` é o cliente, como no vanilla, então um jogador no criativo pode criar uma pilha de qualquer item personalizado dando a marca a uma pilha da base dele. O servidor a transforma no item personalizado, sem os componentes do próprio plugin, que nunca são enviados ao cliente. Um item com `creative` em false (padrão true) não pode ser criado assim. O servidor ignora um slot do criativo que ele preencheria, e no criativo uma pilha que é ou contém um desses itens não pode ser movida nem removida: o cliente recebe o slot de novo.
 
 `"calcite:item"` em `custom_data` é do servidor: `registry_register` recusa uma definição de item cujos componentes o definem, e `item_make` recusa componentes que o definem.
+
+## Receitas {#recipes}
+
+`recipe_register(name, definition)` adiciona uma receita enquanto o plugin carrega. `definition` é um texto JSON na forma que uma receita de data pack tem, com um `type` completo. A chamada exige `registries`.
+
+```calx
+import calcite.{AbiError, GlobalCtx}
+import calcite.attrs.{plugin}
+import calcite.kit.{Part}
+
+@plugin(id: "forge", name: "Forge", version: "0.1.0")
+pub struct Forge {
+    recipes: Recipes
+}
+
+pub struct Recipes {}
+
+impl Part for Recipes {
+    fn part_load(ctx: GlobalCtx) ! AbiError {
+        // Eight sticks around a coal block make 16 torches. Only players can craft it.
+        try ctx.recipe_register(String("torches"), String(#"
+            {
+              "type": "minecraft:crafting_shaped",
+              "pattern": ["///", "/C/", "///"],
+              "key": { "/": "minecraft:stick", "C": "minecraft:coal_block" },
+              "result": { "id": "minecraft:torch", "count": 16 },
+              "player_only": true
+            }
+        "#))
+        try ctx.recipe_register(String("glass_pane"), String(#"
+            {
+              "type": "minecraft:stonecutting",
+              "ingredient": "minecraft:glass",
+              "result": { "id": "minecraft:glass_pane", "count": 2 }
+            }
+        "#))
+    }
+}
+```
+
+| Tipo | Observações |
+| --- | --- |
+| `crafting_shaped`, `crafting_shapeless` | Um ingrediente pode ser `{"item": ..., "components": {...}}`, que precisa corresponder por inteiro a cada componente listado. Essas receitas não aparecem no livro de receitas. |
+| `crafting_transmute` | Copia os componentes do item de `input` para um único `result`. `material_count` vai de 1 a 8. |
+| `smelting`, `blasting`, `smoking`, `campfire_cooking` | Um `ingredient` e um `cookingtime` de 1 a 32767 ticks. |
+| `brewing` | `input`, `reagent` e um `output` para cada garrafa. [`"brew"`](events.md#world) tem um exemplo. |
+| `stonecutting` | Um `ingredient`. |
+| `smithing_transform` | `base`, e `template` e `addition` opcionais. |
+| `smithing_trim` | Um `pattern` em vez de um `result`. É ignorada se o servidor não tiver o padrão. |
+
+Cada tipo começa com `minecraft:`. Nos tipos de crafting, `"player_only": true` deixa a receita só para os jogadores: as bancadas automáticas a ignoram. Para uma receita depender de quem a fabrica, verifique em [`"craft_item"`](events.md#blocks-items-and-inventories). Ingredientes fora da grade de criação são itens do vanilla. Um resultado pode ser um dos itens do próprio plugin, se ele já estiver registrado e tiver uma `base`.
+
+Uma receita de data pack com o mesmo nome prevalece. Uma receita alterada ou nova exige reiniciar o servidor: uma recarga ao vivo é recusada.
+
+A chamada falha com `bad_argument` para uma definição que não pode ser lida ou passa de 8192 bytes, ou um nome com mais de 256 bytes ou em outro namespace, `conflict` para um nome já usado, `budget_exceeded` acima de 256 receitas para o plugin ou 1024 para todos os plugins, e `wrong_phase` depois do carregamento.
+
+## Em um data pack {#in-a-data-pack}
+
+Os arquivos no `data/` de um plugin, e em qualquer outro data pack, podem citar pelo ID os blocos, itens, componentes, fluidos e tipos de entidade do plugin, em receitas, tags, tabelas de saque, progressos, encantamentos e transformadores de blocos.
+
+O data pack de um plugin carrega depois dos packs do mundo, então os arquivos dele vencem os deles. Para deixar os packs de um mundo mudarem ou removerem o que o plugin traz, como com um mod do Fabric, coloque ao lado do `data/` dele, em `plugins/<id>/` ou na raiz do pacote `.calcite`, um `pack.mcmeta` com `"calcite": {"below_world": true}` junto de `pack`. O pack então carrega logo depois do do vanilla.
+
+O `type` de uma receita pode ser um `recipe_serializer` que um plugin registrou. O servidor só verifica se o arquivo é um objeto com um tipo que ele conhece. Nenhum livro de receitas mostra a receita, mas progressos e tags de receitas podem citá-la. O próprio plugin lê o arquivo com `live_resource`, na [instância live](live-instance.md#data-packs) dele.
+
+O servidor nunca faz uma receita dessas em uma fornalha ou em um cortador de pedras. Ele a faz em uma bancada de trabalho, na grade do próprio jogador e em um fabricador se a definição do serializador tem `crafting: 1b`, como com o `CustomRecipe` do Java. A instância live do plugin diz então o que uma grade produz, na chamada live `craft`:
+
+- A entrada é a largura e a altura da grade como `u32` little-endian, sem as linhas e colunas vazias em volta do que há nela, depois o ID da receita e depois a pilha de cada slot, linha por linha, todas com quantidade 1. O ID e cada pilha têm o comprimento antes deles como `u32` little-endian.
+- A resposta é a pilha que a grade produz, ou nada se ela não corresponde. Aí é a vez das receitas seguintes.
+- Cada slot fica com o `crafting_remainder` do seu item.
+
+O servidor guarda cada resposta e só pergunta de novo para outra grade, depois de `/reload` ou quando a instância live começou de novo, então uma resposta só pode depender da entrada. As chamadas vêm sem jogador, e um plugin que falha não produz nada. `live_craft` passa por cima dessas receitas para grades sobre as quais o servidor ainda não perguntou.
+
+Blocos e entidades que guardam o estado na memória e agem a cada tick estão em [Instâncias live](live-instance.md).
 
 Referência (em inglês): [registry](../../../../../docs/plugins/api/registry.md).

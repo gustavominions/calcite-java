@@ -249,9 +249,18 @@ pub fn block_entity_infos(map: OpenHashMap<BlockPos, Tag>, active: Set<i64>, hit
     return out
 }
 
+/// The key a custom block entity keeps what clients get of it under, where that isn't what it
+/// saves, as `live_block_entity_write` sets it.
+pub const CLIENT_DATA: str = "calcite:client"
+
+/// The key in a plugin's block entity's data that says a structure put it there,
+/// `StructureTemplate.placeInWorld`, till its plugin writes it (CAL-2676).
+pub const PLACED: str = "calcite:placed"
+
 pub fn custom_update_tag(saved: JavaHashMap<String, Tag>) -> Tag {
+    if let client = saved.find(CLIENT_DATA) { return client.copy() }
     var update = saved.copy()
-    for key in ["id", "x", "y", "z", "keepPacked"] {
+    for key in ["id", "x", "y", "z", "keepPacked", PLACED] {
         _ = update.remove(String(key))
     }
     return Tag.Compound(update)
@@ -600,13 +609,12 @@ pub fn pos_from_tag(saved: Tag, cx: i32, cz: i32, lines: mut List<Entry>) -> (Bl
     return (pos, Tag.Compound(out))
 }
 
-/// A saved block entity's place, from its `x`, `y` and `z`.
+/// A saved block entity's place, from its `x`, `y` and `z` read as `getPosFromTag` reads them,
+/// `getIntOr`: a number of any type, and 0 where one is missing or isn't a number. Relocation to a
+/// chunk is `pos_from_tag`'s.
 pub fn place_of(saved: Tag) -> BlockPos? {
     let tags = compound_of(saved) else return none
-    let x = int_at(tags, "x") else return none
-    let y = int_at(tags, "y") else return none
-    let z = int_at(tags, "z") else return none
-    return some(BlockPos { x: x, y: y, z: z })
+    return some(BlockPos { x: int_or_zero(tags, "x"), y: int_or_zero(tags, "y"), z: int_or_zero(tags, "z") })
 }
 
 /// `CrafterBlockEntity.loadAdditional`'s disabled slots (CAL-747): of the slots `listed`, each of
@@ -687,7 +695,8 @@ fn compound_of(t: Tag) -> JavaHashMap<String, Tag>? {
     }
 }
 
-// The number at `key` as `getIntOr(key, 0)` reads it, `NumericTag.intValue` (CAL-817).
+// The number at `key` as `getIntOr(key, 0)` reads it, `NumericTag.intValue`, 0 where it's missing or
+// not a number; shared by `pos_from_tag` and `place_of` (CAL-817).
 fn int_or_zero(tags: JavaHashMap<String, Tag>, key: str) -> i32 {
     if not tags.contains(key) {
         return 0

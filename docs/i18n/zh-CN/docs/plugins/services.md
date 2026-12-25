@@ -142,6 +142,10 @@ pub fn sell(ctx: GlobalCtx, src: Source) -> Text ! Text {
 
 任何已加载的插件都可以查找并调用服务。`caller` 由主机设置，因此插件无法冒充另一个插件调用。代表调用方行事、或信任收到内容的服务，要先检查 `caller`，并拒绝它不认识的插件。
 
+如果服务需要未录制的输入，请使用 `@export_service("live:bank", version: "1.2.0")`，或向 `service_export` 传入 `live:bank`。只有导出时才加 `live:`。在 `@service_fn` 和 `service_lookup` 中使用 `bank`。在同一个插件中同时导出 `bank` 和 `live:bank` 会返回 `conflict`。查找 `live:bank` 会返回 `bad_argument`。启用 `record-inputs` 或正在回放时，服务器会拒绝此类导出。
+
+每个插件最多可导出 256 个服务。公开名称长度为 1–128 字节，不计 `live:`。用句点分隔非空的名称段，每段只允许小写字母 `a-z`、`0-9`、`_` 和 `-`。导出的版本号最多 128 字节，查找时的版本要求最多 256 字节。
+
 下面的银行记录金币总数，并导出一个只供商店使用的存款服务：它把金币加到总数上，并以文本形式返回新的总数：
 
 ```calx
@@ -207,7 +211,7 @@ pub fn sell(ctx: GlobalCtx, src: Source) -> Text ! Text {
 
 在 `plugin.toml` 的 `service_undo = ["bank"]` 中列出导出的名称，便可在每次调用被撤销时收到一次 `CALL_KIND_SERVICE_UNDO`。最外层调用结束后，主机在同一作用域中传入原句柄和输入。通知不能调用其他服务。
 
-失败或出错的服务会撤销它自己的工作以及它调用的一切，它的调用方得到状态码后继续运行。出错记在出错的服务名下，从不记在调用方名下；出错次数足够多时，服务所在的插件会像其他插件一样被禁用。陷入 trap 的 WebAssembly 服务会一直处于损坏状态：之后对它的每次调用都得到 `service_failed`，并再记一次出错，直到出错次数足够多、它的插件被禁用，此后调用得到 `stale_handle`。
+失败或出错的服务会撤销它自己的工作以及它调用的一切，它的调用方得到状态码后继续运行。出错记在出错的服务名下，从不记在调用方名下；出错次数足够多时，服务所在的插件会像其他插件一样被禁用。陷入 trap 的 WebAssembly 服务，下一次调用会使用[新的实例](capabilities-and-budgets.md#faults)，除非它的插件请求 `hold_tick`。它的插件被禁用后，调用得到 `stale_handle`。
 
 服务对玩家所做的更改（例如前缀）属于服务所在的插件，而不属于调用方：该插件可以撤销它，并且该插件被禁用时它也随之消失。
 
@@ -215,7 +219,11 @@ pub fn sell(ctx: GlobalCtx, src: Source) -> Text ! Text {
 
 服务所在的插件[热重载](reloading.md#services)时，如果新版本以满足所有调用方查找要求的版本重新导出该服务，句柄保持不变，调用方继续调用新版本。否则句柄失效。
 
-在 `plugin.toml` 的 `query_services = ["lookup"]` 中列出允许 `mob_ai` 的 `sense` 和 `act` 调用的服务。其他服务返回 `denied`。查询可以读取并返回字节；修改主机状态、抽取随机数、嵌套调用和生物指令返回 `wrong_phase`。WASM 使用带有加载注册信息的一次性实例，而非正在使用的插件内存。受信任的原生代码不得在主机 ABI 之外修改持久状态。重放不执行服务，直接返回记录的状态和字节，包括预算拒绝或超时结果。
+如果插件在进程存续期间一直持有某项资源，请在 `plugin.toml` 顶层设置 `reloadable = false`。默认值为 `true`。新旧版本中只要有一个设为 `false`，就必须重启才能替换插件。替换当前的[本地身份提供者](providers.md#authentication)始终需要重启。
+
+在 `plugin.toml` 的 `query_services = ["lookup"]` 中列出允许 `mob_ai` 的 `sense` 和 `act` 调用的服务。查询可以读取并返回字节；修改主机状态、抽取随机数、嵌套调用和生物指令返回 `wrong_phase`。WASM 使用带有加载注册信息的一次性实例，而非正在使用的插件内存。受信任的原生代码不得在主机 ABI 之外修改持久状态。重放不执行服务，直接返回记录的状态和字节，包括预算拒绝或超时结果。
+
+列在 `act_services = ["write"]` 中的导出服务可由 `mob_ai` 的 `act` 调用，但不可由 `sense` 调用。服务可以使用查询 API、写入或删除自身插件的记录，并为正在行动的生物排入指令。服务不能直接修改世界、调用其他服务、抽取随机数或执行外部 I/O。只有 `act` 成功时才提交记录和指令，发生故障或耗尽预算时则回滚。重放直接返回记录的状态和字节，并按记录暂存效果，不会再次运行服务。客体的全局变量和堆内存不属于事务。
 
 ## 时间 {#time}
 
@@ -233,7 +241,7 @@ pub fn sell(ctx: GlobalCtx, src: Source) -> Text ! Text {
 
 ## 管理 RPC 方法 {#management-rpc-methods}
 
-插件还可以向管理服务器的 JSON-RPC API 添加方法，管理服务器的客户端凭管理密钥调用它们。每个方法都以插件 ID 命名为 `plugin:<id>/<name>`，因此不会占用其他插件或原版的名称。注册方法需要 `management_rpc` 功能和能力。该能力从不在申请后授予：由服务器管理员授予，方法是在 `trusted-plugins` 中信任该插件，或在 `plugins/capabilities.toml` 中授予：
+插件还可以向管理服务器的 JSON-RPC API 添加方法，管理服务器的客户端凭管理密钥调用它们。每个方法都以插件 ID 命名为 `plugin:<id>/<name>`，因此不会占用其他插件或原版的名称。注册方法需要 `management_rpc` 功能和能力。设为 `require-trusted-plugins=true` 时，该能力不会在申请后授予：由服务器管理员授予，方法是在 `trusted-plugins` 中信任该插件，或在 `plugins/capabilities.toml` 中授予：
 
 ```toml
 [plugins.clock]
@@ -273,7 +281,7 @@ panic、预算停止、被跳过的调用或不是 JSON 的结果返回 -32603�
 
 | 调用 | 作用 | 失败情况 |
 | --- | --- | --- |
-| `service_export(name, version)` | 导出一个服务并返回其句柄。全局实例，仅在插件加载期间。 | 名称或版本无效时返回 `bad_argument`，插件已导出该名称时返回 `conflict`。 |
+| `service_export(name, version)` | 导出一个服务并返回其句柄。全局实例，仅在插件加载期间。 | 名称或版本无效时返回 `bad_argument`，插件已导出该名称时返回 `conflict`。录制或回放时导出实时服务会返回 `denied`，达到服务或句柄数量上限时返回 `budget_exceeded`。 |
 | `service_lookup(plugin, name, version)` | 查找另一个插件中版本满足某个要求（如 `^1.2`）的服务，并返回其句柄。区域、全局实例和网络线程。 | 插件未加载或没有导出这样的服务时返回 `not_found`，ID、名称或要求格式错误时返回 `bad_argument`。 |
 | `service_call(service, function, input)` | 按索引调用服务的某个函数，在调用方的作用域中运行，并返回其结果。`input` 和结果的内容由服务定义。区域、全局实例和网络线程。 | 见下表中的状态码。 |
 | `rpc_register(name, description)` | 注册一个管理 RPC 方法 `plugin:<id>/<name>` 并返回其句柄。全局实例，仅在插件加载期间。 | 名称不是由 `a-z`、`0-9`、`_`、`-`、`.` 和 `/` 组成的 1 到 64 个字符，或以 `/` 开头或结尾，或描述超过 256 字节时返回 `bad_argument`；插件已注册该名称时返回 `conflict`；没有 `management_rpc` 时返回 `missing_capability`。 |

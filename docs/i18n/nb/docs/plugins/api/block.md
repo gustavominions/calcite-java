@@ -1,0 +1,355 @@
+---
+title: Blokker og chunker
+description: Funksjonene i gruppen block i calcite_v1.
+---
+
+# Blokker og chunker
+
+Generert av tools/gen_plugin_abi.calx fra plugins/api/v1/calcite_v1.toml. Ikke rediger filen for hånd.
+
+Blokktilstander enkeltvis eller i hele områder og chunkseksjoner, samt NBT for blokkentiteter.
+
+## block_get
+
+Blokktilstanden på en posisjon slik verdenen er under kallet. I `sense` for `mob_ai` er det før noen entiteter flytter seg i denne ticken. I `act` er det når moben får sin tur, med endringene fra tidligere turer. I `goal` er det på det aktuelle tidspunktet i mobens tur, og i `combat` er det i trefføyeblikket. Endringer fra `block_set` og `blocks_write` trer først i kraft når steget som utførte kallet, er over. Over og under verdenen får du `minecraft:void_air` som i vanilla. En annen verden eller en posisjon utenfor den kallende regionen gir `out_of_region`. En chunk som ikke er ferdig lastet, gir `not_found`. Kall fra en tilgangsleverandør gir `wrong_phase`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 58 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | Posisjonen i denne regionen. |
+
+Resultat: `u32`. Blokktilstandens kjøretids-ID.
+
+## block_set
+
+Setter blokktilstanden på en posisjon slik vanillas `setBlock` gjør med `flags`, når steget som utførte kallet, er over. Bare vellykkede kall endrer blokker. Feil eller tidsavbrudd forkaster endringene. Hvert steg utfører endringene i kallrekkefølge, så verken kallet selv eller senere håndterere i samme steg kan lese dem ennå. En annen verden eller en posisjon utenfor den kallende regionen gir `out_of_region`. Posisjoner over eller under verdenen, ugyldige tilstander og ukjente flagg gir `bad_argument`. En chunk som ikke er ferdig lastet, gir `not_found`. Mer enn 32 768 blokker i ett kall, inkludert tjenestekallene, gir `budget_exceeded`. Kall fra `mob_ai`, `combat`, `block_rules` eller en tilgangsleverandør gir `wrong_phase`. Der en annen plugins boks avviser endringen (`world_guards_set`), blir blokken stående.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 59 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_block_set(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t state, uint32_t flags);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | Posisjonen i denne regionen. |
+| `state` | `u32` | Blokktilstandens kjøretids-ID. |
+| `flags` | [`enum:BlockUpdate`](types.md#blockupdate) | Hvordan endringen skal utføres. |
+
+Returnerer 0 når kallet lykkes.
+
+## blocks_read
+
+Leser alle blokktilstandene i et område med ett kall, slik `block_get` leser hver blokk. Området kan inneholde opptil 4 096 blokker, for eksempel en kube på 16 × 16 × 16. Et større område eller en akse med omvendt rekkefølge gir `bad_argument`. En annen verden eller en chunk utenfor den kallende regionen gir `out_of_region`. Hvis en chunk ikke er ferdig lastet, får du `not_found` og ingen blokker leses. Kall fra en tilgangsleverandør gir `wrong_phase`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 60 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_blocks_read(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `box` | [`layout:BlockBox`](types.md#blockbox) | Området i denne regionen. |
+
+Resultat: `bytes`. Én `u32` i little-endian-format per blokktilstand, ordnet etter Y, deretter Z og så X.
+
+## blocks_write
+
+Setter alle blokktilstandene i et område med ett kall, slik `block_set` setter hver blokk, i rekkefølgen Y, Z, X. Grensen er 4 096 blokker, som for `blocks_read`. Større områder, akser i omvendt rekkefølge eller tilstander som ikke bruker 4 byte per blokk, gir `bad_argument`. Avviser `block_set` én blokk, avvises hele området og ingen blokker endres.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 61 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_blocks_write(uint64_t ctx, uint64_t world, const uint8_t* box_ptr, size_t box_len, const uint8_t* states_ptr, size_t states_len, uint32_t flags);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `box` | [`layout:BlockBox`](types.md#blockbox) | Området i denne regionen. |
+| `states` | `bytes` | Én `u32` i little-endian-format per blokktilstand, ordnet etter Y, deretter Z og så X. |
+| `flags` | [`enum:BlockUpdate`](types.md#blockupdate) | Hvordan endringene skal utføres. |
+
+Returnerer 0 når kallet lykkes.
+
+## block_entity_nbt_read
+
+Blokkentitetens NBT slik `/data get block` viser den.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 62 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_block_entity_nbt_read(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | Posisjonen i denne regionen. |
+
+Resultat: `bytes`. NBT-compounden.
+
+## block_entity_nbt_merge
+
+Fletter NBT inn i en blokkentitet slik `/data merge block` gjør, og synkroniserer den med klientene. Uten `console` får du `denied` for kommandoblokker, lesepulter, skilt, hengende skilt, spawnere og trial spawnere, siden bare operatører kan sette dataene deres i vanilla. Gir `budget_exceeded` over 1 MiB.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 63 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_block_entity_nbt_merge(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* nbt_ptr, size_t nbt_len);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | Posisjonen i denne regionen. |
+| `nbt` | `bytes` | NBT-compounden som skal flettes inn. |
+
+Returnerer 0 når kallet lykkes.
+
+## chunk_section_read
+
+Blokktilstander og biomer i en hel chunkseksjon.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 64 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_chunk_section_read(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t section_y, int32_t chunk_z, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `chunk_x` | `i32` | Chunkens X-koordinat i denne regionen. |
+| `section_y` | `i32` | Seksjonens Y-indeks. |
+| `chunk_z` | `i32` | Chunkens Z-koordinat i denne regionen. |
+
+Resultat: [`layout:ChunkSection`](types.md#chunksection). Seksjonen.
+
+## chunk_section_write
+
+Erstatter blokktilstandene og biomene i en hel chunkseksjon, beregner lyset på nytt og sender seksjonen til klientene igjen.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 65 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_chunk_section_write(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t section_y, int32_t chunk_z, const uint8_t* section_ptr, size_t section_len, uint32_t flags);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `chunk_x` | `i32` | Chunkens X-koordinat i denne regionen. |
+| `section_y` | `i32` | Seksjonens Y-indeks. |
+| `chunk_z` | `i32` | Chunkens Z-koordinat i denne regionen. |
+| `section` | [`layout:ChunkSection`](types.md#chunksection) | Det nye innholdet. |
+| `flags` | [`enum:BlockUpdate`](types.md#blockupdate) | Hvordan endringen skal utføres. |
+
+Returnerer 0 når kallet lykkes.
+
+## chunk_at
+
+Chunken på de angitte chunkkoordinatene, for chunkdata og oppgaver knyttet til chunken.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 66 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_chunk_at(uint64_t ctx, uint64_t world, int32_t chunk_x, int32_t chunk_z, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `chunk_x` | `i32` | Chunkens X-koordinat i denne regionen. |
+| `chunk_z` | `i32` | Chunkens Z-koordinat i denne regionen. |
+
+Resultat: [`handle:chunk`](README.md#handles). Chunken.
+
+## chunk_nbt_read
+
+Chunkens ukomprimerte Anvil-NBT i filformat, i en midlertidig buffer.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 67 | 1.0 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_chunk_nbt_read(uint64_t ctx, uint64_t chunk, uint64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `chunk` | [`handle:chunk`](README.md#handles) | Chunken i denne regionen. |
+
+Resultat: [`handle:scratch`](README.md#handles). Bufferen med NBT-compounden.
+
+## container_set_loot_table
+
+Angir loot table og seed for en innlastet blokkbeholder i regionen, uten å trekke loot ennå. Når kallet lykkes, erstattes lagrede items som en endring av blokkentitetens data i samme rekkefølge som blokkene skrives. Loot trekkes som vanlig ved første tilgang. Samme kall kan først plassere beholderen med block_set.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 165 | 1.0 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_container_set_loot_table(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, const uint8_t* table_ptr, size_t table_len, int64_t seed);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen denne regionen tilhører. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | Posisjonen til blokkbeholderen med loot. |
+| `table` | `str` | Ressurs-ID for en loot table. Utelatt navnerom betyr minecraft. |
+| `seed` | `i64` | Seed, eller null for å bruke den vanlige tilfeldighetskilden. |
+
+Returnerer 0 når kallet lykkes.
+
+## try_break_as_player
+
+Legger én blokk i kø til en senere tick. Abonner først på `player_mined` og `player_break_result`. Den siste blokken spilleren selv utvant i survival, gir adgang til å sende forespørsler i opptil 200 tick. Før blokken utvinnes, kontrollerer serveren spilleren, verdenen, regionen, rekkevidden, blokken og verktøyet på nytt. En avvist forespørsel kan ikke ødelegge blokken. Med `mine_from_origin` godtas også mål utenfor vanlig rekkevidde inntil 16 blokker fra den opprinnelige blokken målt i tre dimensjoner, eller så langt servereieren har satt for pluginen. Flere brudd flytter ikke sentrum eller forlenger fristen.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 205 | 1.2 | region, server, live | `mine_as_player` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_try_break_as_player(uint64_t ctx, uint64_t player, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t expected, int64_t origin, int64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren som utvant den opprinnelige blokken. |
+| `world` | [`handle:world`](README.md#handles) | Verdenen spilleren er i. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | Målposisjonen i denne regionen. |
+| `expected` | `u32` | Den nøyaktige blokktilstanden som forventes på målposisjonen ved kjøring. |
+| `origin` | `i64` | Den opprinnelige operasjonen fra en `player_mined`-hendelse utløst direkte av spilleren. |
+
+Resultat: `i64`. Et forespørselsnummer som gjelder for denne pluginen. Bare `player_break_result` bekrefter om blokken ble utvunnet.
+
+## terrain_block_get
+
+Leser en blokk i en ferdig chunk i en publisert verden, også utenfor regionen til kallet. Returnerer `pending` hvis chunken ikke er ferdig. Laster ikke terreng. X og Z må være innenfor verdensgrensene, og Y innenfor byggehøyden.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 224 | 1.5 | region, global, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_terrain_block_get(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Målverdenen. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | Blokkposisjonen. |
+
+Resultat: `u32`. Blokktilstandens ID ved kjøring.
+
+## blocks_transform
+
+Speil en boks med blokktilstander, og roter den deretter. Posisjoner og tilstander følger strukturplasseringen i vanilla. Blokkene til en plugin roteres slik definisjonene deres sier, eller blir som de er. Ingen blokker leses eller skrives. Bufferen inneholder verken data for blokkentiteter eller entiteter. Gir `wrong_phase` uten regionens aktive register og `bad_argument` for en ugyldig boks, bufferlengde, tilstands-ID, speiling eller rotasjon.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 239 | 1.6 | region, server, live | ingen | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_blocks_transform(uint64_t ctx, const uint8_t* box_ptr, size_t box_len, const uint8_t* states_ptr, size_t states_len, uint32_t mirror, uint32_t rotation, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `box` | [`layout:BlockBox`](types.md#blockbox) | Bare målene teller, med begge endepunktene inkludert. Grensen er 4 096 blokker. |
+| `states` | `bytes` | Bytene fra `blocks_read`, én `u32` i little-endian-format per blokk i rekkefølgen Y, Z, X. |
+| `mirror` | [`enum:BlockMirror`](types.md#blockmirror) | Speilvendingen som utføres først. |
+| `rotation` | [`enum:BlockRotation`](types.md#blockrotation) | Rotasjonen etter speilvendingen. |
+
+Resultat: `bytes`. Samme format for `blocks_write`, fra det nye hjørnet med lavest koordinater. En kvart omdreining bytter lengdene langs X og Z. Y er uendret.
+
+## break_blocks_as_player
+
+Legg 1 til 1024 ulike blokker i kø i angitt rekkefølge etter at spilleren selv har utvunnet en blokk i survival. Abonner på `player_mined`. Serveren sjekker hele listen før den godtas, og kontrollerer hver blokk på nytt underveis. Hvis en overordnet blokk mislykkes, blokkeres alle som avhenger av den. Les `break_batch_result` i stedet for å vente på `player_break_result`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 244 | 1.6 | region, server, live | `mine_as_player` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_break_blocks_as_player(uint64_t ctx, uint64_t player, uint64_t world, int64_t origin, const uint8_t* targets_ptr, size_t targets_len, int32_t reserve, int64_t* out);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `player` | [`handle:player`](README.md#handles) | Spilleren som utvant den opprinnelige blokken. |
+| `world` | [`handle:world`](README.md#handles) | Verdenen spilleren er i. |
+| `origin` | `i64` | Den opprinnelige operasjonen fra en `player_mined`-hendelse utløst direkte av spilleren. |
+| `targets` | `bytes` | Fortløpende poster på 20 byte i little-endian-format med `x:i32`, `y:i32`, `z:i32`, `expected:u32` (nøyaktig tilstand ved kjøring) og `parent:u32`. Bruk null for en uavhengig blokk eller indeksen, regnet fra én, til en tidligere blokk som deler en flate, kant eller et hjørne. |
+| `reserve` | `i32` | Minste gjenværende holdbarhet for verktøyet. Null gir vanlig slitasje. Negative verdier er ugyldige. |
+
+Resultat: `i64`. En ID for denne plugininstansen. En plass i køen bekrefter ikke at blokken er utvunnet.
+
+## break_batch_result
+
+Fra neste tick kan du lese opptil 64 ferdige resultater i rekkefølge. Gå fram like mange plasser som du fikk resultater, til du når det totale antallet `count`. ID-en er gyldig i 200 tick etter at serien er ferdig. Ukjente eller utløpte ID-er, ID-er fra en annen instans og ID-er fra før en ny innlasting gir `not_found`.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 245 | 1.6 | region, global, server, live | `mine_as_player` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_break_batch_result(uint64_t ctx, int64_t ticket, int32_t offset, uint8_t* out_ptr, size_t out_cap);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `ticket` | `i64` | ID-en fra `break_blocks_as_player`. |
+| `offset` | `i32` | Startindeks regnet fra null. Negative verdier eller verdier over `count` gir `bad_argument`. Siden er tom ved eller forbi slutten av de ferdige resultatene. |
+
+Resultat: `bytes`. En navnløs NBT-forbindelse med `origin:Long`, `count:Int`, `offset:Int` og `results:List<Compound>`. Hver post har `pos:IntArray`, `op:Long` og `reason:String`. I tillegg til årsakene fra `player_break_result` brukes `blocked` når en overordnet blokk mislyktes, og `tool_reserve` for å bevare minste holdbarhet.
+
+## block_decay_leaves
+
+Ber om et naturlig tikk for løv med persistent=false og avstand 7. Samme sjekker, budsjett og rekkefølge som block_set. En vellykket forespørsel legges i kø. Endret tilstand, andre blokker, støttet eller permanent løv og beskyttede posisjoner hoppes over ved utføring. Vanlige tikkregler og gjenstandsslipp gjelder.
+
+| ID | Siden | Kontekster | Rettighet | Funksjon | API |
+| --- | --- | --- | --- | --- | --- |
+| 277 | 1.19 | region, server, live | `world_write` | `core` | versjonsuavhengig |
+
+```c
+int32_t calcite_v1_block_decay_leaves(uint64_t ctx, uint64_t world, const uint8_t* pos_ptr, size_t pos_len, uint32_t state);
+```
+
+| Parameter | Type | Beskrivelse |
+| --- | --- | --- |
+| `world` | [`handle:world`](README.md#handles) | Verdenen. |
+| `pos` | [`layout:BlockPos`](types.md#blockpos) | Posisjonen i denne regionen. |
+| `state` | `u32` | Blokktilstandens kjøretids-ID. |
+
+Returnerer 0 når kallet lykkes.

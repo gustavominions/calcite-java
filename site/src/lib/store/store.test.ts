@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { hasLocalMatch } from 'next/dist/shared/lib/match-local-pattern';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StoreProvider } from '@/components/store/context';
 import { CreatorList, CreatorPage } from '@/components/store/creators';
-import { StoreAccountActions } from '@/components/store/header';
+import { listAt, StoreAccountActions, StoreTabs } from '@/components/store/header';
 import { SaveButton } from '@/components/store/parts';
 import { StoreImage } from '@/components/store/store-image';
 import { Rich } from '@/components/store/rich';
@@ -12,19 +13,34 @@ import { projectMetadata } from '@/components/store/routes';
 import { Shop } from '@/components/store/shop';
 import { IssuedKey } from '@/components/store/studio/publishing';
 import { StudioNav } from '@/components/store/studio/shell';
+import { LOCALES } from '@/lib/i18n/config';
+import { getStoreDict } from '@/lib/i18n/store';
 import { STORE_EN } from '@/lib/i18n/store-en';
 import { session } from '@/lib/store/admin';
 import { catalogue, currentEvent, directory, featured, findProject, readEvent, readListings, readPublisher, readReleases, readShelves, type Get } from '@/lib/store/api';
 import { bundleUrl, catalogueOf, projectOf, ymd, type Project } from '@/lib/store/catalogue';
 import { avatarOf, creatorsOf, displayName, githubAvatar, publisherOf } from '@/lib/store/creators';
-import { buildFor, loadedBadges, runsOn, weakestBadge, type Entry } from '@/lib/store/directory';
+import { buildFor, listedCapabilities, loadedBadges, runsOn, weakestBadge, type Entry } from '@/lib/store/directory';
 import { INDEX } from '@/lib/store/fixtures/index';
 import { AS_OF, MEDIA_HOST, NEWEST, RELEASES, releasesOf, SHELVES } from '@/lib/store/fixtures/listings';
 import { apiListingOf, eventOf, imageOf, listingOf, objectPosition, shelfOf } from '@/lib/store/listing';
 import { hostOf, httpsUrl, imageSrc } from '@/lib/store/safe';
 import { matches, rank, tagsOf, withEvent } from '@/lib/store/search';
 import { dayRange, tagLabel } from '@/lib/store/format';
+import nextConfig from '../../../next.config';
 
+test('the image optimizer takes no page of this site, which could be behind the staging password', () => {
+	const { images } = nextConfig('phase-production-server');
+	assert.equal(hasLocalMatch(images?.localPatterns, '/plugins/sample/opengraph-image'), false);
+});
+
+test('lists owner-granted capabilities from the optional directory extension', () => {
+	assert.deepEqual(listedCapabilities({ capabilities: ['events'] }), ['events']);
+	assert.deepEqual(
+		listedCapabilities({ capabilities: ['events'], owner_granted_capabilities: ['session_op', 'management_rpc'] }),
+		['events', 'session_op', 'management_rpc'],
+	);
+});
 const entry = (id: string, version: string, targets: Entry['targets']): Entry => ({
 	...INDEX.releases[0].entry,
 	approval: { decision: 'manually_approved', id, version, sha256: `${id}@${version}`.padEnd(64, '0'), size: 1 },
@@ -55,6 +71,23 @@ test('Store images size original off-host assets and only eagerly load priority 
 	assert.match(render(false), /src="https:\/\/media\.example\.invalid\/media\/still\.png"/);
 	assert.match(render(true), /<img [^>]*loading="eager"/);
 	assert.match(render(true), /<img [^>]*fetchPriority="high"/i);
+});
+
+test('Store images skip the image optimizer when they are pixel art, and start with hard edges when stored scaled up', () => {
+	const url = `https://calcite-media.aaen.studio/media/${'a'.repeat(64)}.png`;
+	const render = (pixels?: number, sizes = '33vw') =>
+		renderToStaticMarkup(createElement(StoreImage, { image: { url, alt: '', width: 512, height: 512, pixels }, alt: '', sizes, style: { objectPosition: '30% 30%' } }));
+	assert.match(render(), /src="\/_next\/image\?/);
+	assert.match(render(), /srcSet="/i);
+	assert.doesNotMatch(render(), /image-rendering/);
+	for (const pixels of [16, 512]) {
+		assert.ok(render(pixels).includes(`src="${url}"`), render(pixels));
+		assert.doesNotMatch(render(pixels), /_next\/image|srcSet/i);
+	}
+	assert.match(render(16), /object-position:30% 30%;[^"]*image-rendering:pixelated/);
+	assert.doesNotMatch(render(512), /image-rendering/, 'art at its own size waits until its box is measured');
+	assert.ok(render(256, '115px').includes(`src="${url}"`), 'a fixed box that a 3x screen shows it larger in');
+	assert.match(render(512, '115px'), /src="\/_next\/image\?/, 'and one too small for that on any screen');
 });
 
 test('the project save control labels both states and exposes its pressed state', () => {
@@ -350,6 +383,8 @@ test('what the directory sends is checked before a page shows it', () => {
 	assert.equal(imageOf({ url: '/media/x.png', alt: 7, width: 2, height: 2 })?.alt, '');
 	assert.equal(imageOf({ url: '/media/x.png', alt: '', width: 2, height: 2, focus: 30 })?.focus, 30);
 	for (const bad of [101, -1, 50.5, '50', null]) assert.equal(imageOf({ url: '/media/x.png', alt: '', width: 2, height: 2, focus: bad })?.focus, undefined, String(bad));
+	assert.equal(imageOf({ url: '/media/x.png', alt: '', width: 2, height: 2, pixels: 1 })?.pixels, 1);
+	for (const none of [undefined, null, 0, -1, 1.5, '1']) assert.equal(imageOf({ url: '/media/x.png', alt: '', width: 2, height: 2, pixels: none })?.pixels, undefined, String(none));
 	assert.equal(objectPosition(0), '0% 0%');
 	assert.equal(objectPosition(), '50% 50%');
 	assert.equal(imageSrc('/media/x.png'), '/media/x.png');
@@ -380,6 +415,16 @@ const JAM = {
 	entries: ['pillowferry'],
 	placement: 'strip',
 };
+
+test('shelves and events accept older titles and preserve Norwegian titles when supplied', () => {
+	for (const title of [JAM.title, { ...JAM.title, nb: 'Vinterens pluginkonkurranse' }]) {
+		assert.deepEqual(shelfOf({ ...SHELVES[0], title })?.title, title);
+		assert.deepEqual(eventOf({ ...JAM, title })?.title, title);
+	}
+	const invalid = { ...JAM.title, nb: 42 };
+	assert.equal(shelfOf({ ...SHELVES[0], title: invalid }), null);
+	assert.equal(eventOf({ ...JAM, title: invalid }), null);
+});
 
 test('the event comes from the directory, on its tab, from its first day to its last', async () => {
 	const get: Get = async () => ({ shelves: [], event: JAM });
@@ -498,9 +543,11 @@ const RECORD = {
 };
 
 test('a publisher record keeps only what the pages can show safely', () => {
-	assert.deepEqual(publisherOf(RECORD), { account: RECORD.publisher, login: 'some-one', profile: RECORD.profile });
+	assert.deepEqual(publisherOf(RECORD), { account: RECORD.publisher, login: 'some-one', profile: RECORD.profile, verified: false });
+	assert.equal(publisherOf({ ...RECORD, verified: true })?.verified, true);
+	assert.equal(publisherOf({ ...RECORD, verified: 'yes' })?.verified, false);
 	const bare = publisherOf({ ...RECORD, login: '-lead', profile: { name: ' ', bio: '', website: 'http://plain.invalid', discord: 'javascript:alert(1)', x: 'not a handle' } });
-	assert.deepEqual(bare, { account: RECORD.publisher, profile: { name: '', bio: '' } });
+	assert.deepEqual(bare, { account: RECORD.publisher, profile: { name: '', bio: '' }, verified: false });
 	for (const account_id of ['0042', '', 'x', '1'.repeat(21)]) assert.equal(publisherOf({ ...RECORD, publisher: { provider: 'github', account_id } }), null, account_id);
 	assert.equal(publisherOf({ ...RECORD, publisher: { provider: 'gitlab', account_id: '4242' } }), null);
 	assert.equal(displayName(STORE_EN, bare), 'Creator');
@@ -540,7 +587,7 @@ test('creators group the catalogue by publisher, most downloaded first', () => {
 	assert.ok(creators.every((c, i) => i === 0 || creators[i - 1].downloads >= c.downloads));
 	const a = avatarOf(RECORD.publisher);
 	assert.deepEqual(avatarOf(RECORD.publisher), a);
-	assert.ok(a.hue >= 0 && a.hue < 360 && a.cells.every(([x, y]) => x >= 1 && x <= 3 && y >= 1 && y <= 5));
+	assert.ok(a.every(([x, y]) => x >= 1 && x <= 3 && y >= 1 && y <= 5));
 	assert.notDeepEqual(avatarOf({ provider: 'github', account_id: '4243' }), a);
 });
 
@@ -564,15 +611,50 @@ test('plugins, mod ports and creators have the same browse tabs without counts',
 	const store = { d: STORE_EN, asOf: ymd(AS_OF), categories: [], names: {} };
 	const render = (content: React.ReactNode) => renderToStaticMarkup(createElement(StoreProvider, store, content));
 	for (const tab of ['plugins', 'ports', 'creators'] as const) {
-		const html = render(tab === 'creators' ? createElement(CreatorList, { creators: [] }) :
-			createElement(Shop, { tab, projects: [], shelves: [], event: null }));
-		const nav = html.match(/<nav class="tabs"[^>]*>.*?<\/nav>/)?.[0] ?? '';
-		const active = tab === 'plugins' ? '/store' : `/store/${tab}`;
+		const nav = render(createElement(StoreTabs, { current: tab }));
+		const active = tab === 'plugins' ? '/plugins' : `/plugins/${tab}`;
+		assert.match(nav, /^<nav class="tabs"/);
 		assert.match(nav, new RegExp(`<a(?=[^>]*aria-current="page")(?=[^>]*href="${active}")[^>]*>`));
+		assert.equal(nav.match(/aria-current/g)?.length, 1);
 		assert.match(nav, />Plugins<\/a>.*>Mod Ports<\/a>.*>Creators<\/a>/);
 		assert.doesNotMatch(nav, /<small|target="_blank"/);
-		assert.doesNotMatch(html, /<h1>Browse.*?<small|class="btn saved-filter"[^>]*>.*?<small/);
+		// a page inside a list marks the list, not itself
+		assert.match(render(createElement(StoreTabs, { current: tab, inside: true })), new RegExp(`<a(?=[^>]*aria-current="true")(?=[^>]*href="${active}")[^>]*>`));
+		// the bar over the page has the tabs, so the page has none of its own
+		const html = render(tab === 'creators' ? createElement(CreatorList, { creators: [] }) :
+			createElement(Shop, { tab, projects: [], shelves: [], event: null }));
+		assert.doesNotMatch(html, /<nav class="tabs"/);
 	}
+	const catalogued = catalogueOf(NEWEST);
+	for (const tab of ['plugins', 'ports'] as const) {
+		const html = render(createElement(Shop, { tab, projects: catalogued[tab], shelves: [], event: null }));
+		const tools = html.match(/<div class="tools">.*?<div class="layouts"/)?.[0] ?? '';
+		assert.match(tools, /<h2>Browse<\/h2>/);
+		assert.match(tools, /class="toggle saved-filter"/);
+		assert.doesNotMatch(tools.replace(/<[^>]*>/g, ' '), /\d/);
+		// the Filters button comes before the filters it opens
+		assert.ok(html.indexOf('class="toggle filters"') < html.indexOf('id="store-filters"'), html);
+	}
+});
+
+test('a store page marks the list it is, or the one it belongs to', () => {
+	const at = (path: string) => {
+		const { current, inside } = listAt(path);
+		return [current, inside];
+	};
+	assert.deepEqual(at('/plugins'), ['plugins', false]);
+	assert.deepEqual(at('/plugins/teacup'), ['plugins', true]);
+	assert.deepEqual(at('/plugins/ports'), ['ports', false]);
+	assert.deepEqual(at('/plugins/ports/teacup'), ['ports', true]);
+	assert.deepEqual(at('/plugins/creators'), ['creators', false]);
+	assert.deepEqual(at('/plugins/creators/github/4242'), ['creators', true]);
+	assert.deepEqual(at('/plugins/studio'), [undefined, false]);
+	assert.deepEqual(at('/plugins/studio/new'), [undefined, false]);
+	assert.deepEqual(at('/plugins/admin'), [undefined, false]);
+	assert.deepEqual(at('/plugins/admin/webhooks'), [undefined, false]);
+	// a plugin whose ID only starts like a store page's name is still a plugin
+	assert.deepEqual(at('/plugins/studio-lights'), ['plugins', true]);
+	assert.deepEqual(at('/plugins/portstone'), ['plugins', true]);
 });
 
 test('the Store account menu and Studio link to Admin only for an admin session', () => {
@@ -580,10 +662,10 @@ test('the Store account menu and Studio link to Admin only for an admin session'
 	for (const admin of [false, true]) {
 		const current = { account: { provider: 'github' as const, account_id: '4242' }, admin, form_token: '', expires: 0 };
 		const account = renderToStaticMarkup(createElement(StoreProvider, store, createElement(StoreAccountActions, { current })));
-		const studio = renderToStaticMarkup(createElement(StoreProvider, store, createElement(StudioNav, { current: '/store/studio', admin })));
-		assert.ok(account.includes('href="/store/studio"'));
+		const studio = renderToStaticMarkup(createElement(StoreProvider, store, createElement(StudioNav, { current: '/plugins/studio', admin })));
+		assert.ok(account.includes('href="/plugins/studio"'));
 		assert.equal(account.includes('<details'), admin);
-		for (const html of [account, studio]) assert.equal(html.includes('href="/store/admin"'), admin);
+		for (const html of [account, studio]) assert.equal(html.includes('href="/plugins/admin"'), admin);
 	}
 });
 
@@ -609,4 +691,24 @@ test('a creator page shows the profile as text, with tabs only when there are bo
 	assert.match(empty, /0 downloads/);
 	assert.match(empty, /No published plugins yet/);
 	assert.doesNotMatch(empty, /class="portfolio"/);
+	assert.doesNotMatch(empty, /class="verified"/);
+	const verified = render([], { ...RECORD, verified: true });
+	assert.match(verified, /<h1>Thimble Tram <svg class="verified" role="img"[^>]*><title>Verified<\/title>.*<\/h1>/);
+	assert.equal(verified.match(/Verified/g)?.length, 1, 'said once');
+	assert.doesNotMatch(verified, /Remove verification|>Verify</, 'no admin button before the session says admin');
+});
+
+test('the creators list marks who is verified, in every language', () => {
+	const { plugins, ports } = catalogueOf(NEWEST);
+	const creators = creatorsOf([...plugins, ...ports]);
+	assert.ok(creators.length > 1);
+	for (const locale of LOCALES) {
+		const d = getStoreDict(locale);
+		const store = { d, asOf: ymd(AS_OF), categories: [], names: {} };
+		const listed = creators.map((c, i) => ({ ...c, publisher: publisherOf({ ...RECORD, publisher: c.account, verified: i === 1 }) }));
+		const html = renderToStaticMarkup(createElement(StoreProvider, store, createElement(CreatorList, { creators: listed })));
+		const names = html.split('<h2>').slice(1);
+		assert.equal(names.length, creators.length);
+		names.forEach((name, i) => assert.equal(name.includes(`<title>${d.creators.verified}</title>`), i === 1, `${locale} ${i}`));
+	}
 });

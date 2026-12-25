@@ -11,8 +11,8 @@
 /// `calcite_v1_bind`, `calcite_v1_on_load` and `calcite_v1_on_call`.
 module plugin.native
 
-import plugin.abi_v1.{ABI_MAJOR, ABI_MINOR, CtxToken}
-import plugin.host.{Bindings, HostBox, LogLine}
+import plugin.abi_v1.{ABI_MAJOR, ABI_MINOR, CtxToken, FEATURE_FEATURE_TYPES, FEATURE_WORLDGEN, PluginLimits}
+import plugin.host.{AheadRun, Bindings, HostBox, LogLine, MineUpdate, WorldRow}
 import plugin.isolation.{FUEL_PER_MS, native_heap, set_table}
 import plugin.native_descriptor
 import plugin.native_v1.{table}
@@ -96,11 +96,15 @@ pub struct NativeLib {
     pub descriptor: Descriptor?
     /// The ABI version it was built against, as `major << 16 | minor`.
     pub abi: u32
+    /// Whether it was opened in the sandbox, not as trusted, which only a `--safe-only` build that
+    /// counts its fuel is: its calls can run on a worker (CAL-1801).
+    pub sandboxed: bool
     // The host state its table points at, and the table, kept as long as it's loaded.
     host: HostBox
     pub features: u64
     table: List<u64>
     on_load: u64
+    pub frame_root: u64
     on_call: u64
     on_unload: u64
 }
@@ -244,8 +248,11 @@ fn inspect(file: String, trusted: bool) -> Descriptor? ! String {
 }
 
 impl MappedLib {
-    pub fn supports_terrain(self) -> bool {
-        return not self.trusted and self.lib.has("calcite_sdk_worker_table")
+    /// The features `worldgen` and `feature_types`, where chunk workers can call it, each with a host
+    /// table of its own. A trusted library may place features there, but generate no terrain.
+    pub fn worker_features(self) -> u64 {
+        if not self.lib.has("calcite_sdk_worker_table") { return 0 }
+        return (1u64 << FEATURE_FEATURE_TYPES) | if self.trusted { 0u64 } else { 1u64 << FEATURE_WORLDGEN }
     }
 
     pub fn open(input: NativeInput, id: String, trusted: bool, trusted_source: bool = false) -> MappedLib ! OpenError {
@@ -275,9 +282,9 @@ impl MappedLib {
         return self.bind_entry
     }
 
-    pub fn start(own self, granted: u64, features: u64) -> NativeLib ! OpenError {
+    pub fn start(own self, granted: u64, features: u64, limits: PluginLimits = PluginLimits { memory_bytes: 0, stack_bytes: 0 }) -> NativeLib ! OpenError {
         push_plugin_context(self.id, "open")
-        let result = match self.start_inner(granted, features) {
+        let result = match self.start_inner(granted, features, limits) {
             ok(lib) => lib,
             err(e) => {
                 pop_context()
@@ -288,7 +295,7 @@ impl MappedLib {
         return result
     }
 
-    fn start_inner(own self, granted: u64, features: u64) -> NativeLib ! OpenError {
+    fn start_inner(own self, granted: u64, features: u64, limits: PluginLimits) -> NativeLib ! OpenError {
         let open_heap = native_heap(1048576) else fail OpenError.HeapUnavailable
         let lib = self.lib
         let trusted = self.trusted
@@ -336,7 +343,8 @@ impl MappedLib {
                 fail OpenError.Failed("it has no {name}")
             }
         }
-        let host = HostBox.new(self.id, granted, features)
+        var host = HostBox.new(self.id, granted, features, limits)
+        host.is_native()
         let t = table(host.addr(), features)
         let bind_entry = self.bind_entry
         let table_addr = unsafe { u64(t.as_ptr().addr()) }
@@ -348,6 +356,7 @@ impl MappedLib {
             fail OpenError.Failed(String("it refused the host table at calcite_v1_bind"))
         }
         let on_load = symbol_addr(lib, "calcite_v1_on_load")
+        let frame_root = symbol_addr(lib, "calcite_sdk_frame_root")
         let on_call = symbol_addr(lib, "calcite_v1_on_call")
         let on_unload = symbol_addr(lib, "calcite_v1_on_unload")
         return NativeLib {
@@ -355,11 +364,13 @@ impl MappedLib {
             path: self.path,
             descriptor: descriptor,
             abi: abi,
+            sandboxed: not trusted,
             host: host,
             features: features,
             table: t,
             on_load: on_load,
             on_call: on_call,
+            frame_root: frame_root,
             on_unload: on_unload,
         }
     }
@@ -374,8 +385,28 @@ impl NativeLib {
         return symbol_addr(self.lib, "calcite_sdk_worker_table")
     }
 
-    pub fn attach(mut self, bindings: Bindings) -> u64 {
-        return self.host.attach(bindings)
+    pub fn attach(mut self, bindings: Bindings, epoch: u64 = 0) -> u64 {
+        return self.host.attach(bindings, epoch)
+    }
+
+    /// `HostBox.lend`.
+    pub fn lend(mut self, bindings: mut Bindings, epoch: u64) -> u64 {
+        return self.host.lend(mut bindings, epoch)
+    }
+
+    /// `HostBox.end_lent`.
+    pub fn end_lent(mut self, bindings: mut Bindings) {
+        self.host.end_lent(mut bindings)
+    }
+
+    /// `HostBox.swap_lent`.
+    pub fn swap_lent(mut self, bindings: mut Bindings) {
+        self.host.swap_lent(mut bindings)
+    }
+
+    /// `HostBox.show_worlds`.
+    pub fn show_worlds(mut self, rows: Shared<List<WorldRow>>?, rules: Shared<Map<String, String>>?) {
+        self.host.show_worlds(rows, rules)
     }
 
     /// Opens a single library outside the loader's batch, ready for `on_load`.
@@ -415,9 +446,18 @@ impl NativeLib {
         return self.host.take_logs()
     }
 
+    pub fn update_batch(mut self, ticket: i64, update: own MineUpdate) -> bool {
+        return self.host.update_batch(ticket, update)
+    }
+
     /// What its last call set as its output.
     pub fn output(self) -> List<u8> {
         return self.host.output()
+    }
+
+    /// Takes `run`, a `sense` call a worker ran ahead, as the call it's in now (CAL-1801).
+    pub fn put_ahead(mut self, run: AheadRun) {
+        self.host.put_ahead(run)
     }
 
     /// How many words its host table has, which it keeps while it's loaded.

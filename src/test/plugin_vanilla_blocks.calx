@@ -54,15 +54,18 @@ import world.pos.{BlockPos}
 import world.states.{StateCodec}
 
 const GLOW: str = #"
-import calcite.{AbiError, BlockPos, GlobalCtx, LOG_LEVEL_INFO, REGISTRY_BLOCK, REGISTRY_ENTITY_TYPE, RegionCtx, World}
+import calcite.{EVENT_BLOCK_PLACED, EVENT_PISTON_COMMITTED, EVENT_PISTON_MOVE}
+import calcite.block_instances.{Blocks}
+import calcite.{AbiError, BlockPos, GlobalCtx, HEIGHTMAP_WORLD_SURFACE, LOG_LEVEL_INFO, REGISTRY_BLOCK, REGISTRY_ENTITY_TYPE, RegionCtx, STATUS_CONFLICT, World}
 import calcite.attrs.{on, plugin}
 import calcite.kit.{Event, Part}
 import std.nbt.{Tag, encode_any, parse_snbt}
 
-@plugin(id: "glow")
+@plugin(id: "glow", api: "1.10")
 pub struct Glow {
     content: Content
     piston: Piston
+    movement: Movement
     physics: Physics
     protect: Protect
 }
@@ -73,11 +76,121 @@ pub fn piston(ctx: RegionCtx, e: Event) ! AbiError {
     let Tag.IntArray(p) = e.fields["pos"] else fail AbiError { code: -1 }
     let Tag.Byte(extending) = e.fields["extending"] else fail AbiError { code: -1 }
     let Tag.List(blocks) = e.fields["blocks"] else fail AbiError { code: -1 }
+    let Tag.List(destroyed) = e.fields["destroyed"] else fail AbiError { code: -1 }
+    let Tag.List(affected) = e.fields["affected"] else fail AbiError { code: -1 }
     if world == 0 or p[1] != 200 or p[2] != 8 { return }
-    if blocks.is_empty() { fail AbiError { code: -1 } }
-    let Tag.IntArray(first) = blocks[0] else fail AbiError { code: -1 }
-    if p[0] == 2 or extending == 0 { try Event.cancel(ctx, true) }
-    try ctx.log(LOG_LEVEL_INFO, "piston {p[0]} {extending} {blocks.len()} {first[0]} {first[1]} {first[2]}")
+    var first = String("-")
+    if not blocks.is_empty() {
+        let Tag.IntArray(q) = blocks[0] else fail AbiError { code: -1 }
+        first = "{q[0]} {q[1]} {q[2]}"
+    }
+    if p[0] == 2 or (extending == 0 and p[0] != 11) { try Event.cancel(ctx, true) }
+    let broken = try along(destroyed, p[0])
+    let changed = try along(affected, p[0])
+    try ctx.log(LOG_LEVEL_INFO, "piston {p[0]} {extending} {blocks.len()} {first} destroyed [{broken}] affected [{changed}]")
+}
+
+// The z of each position, all on the piston's line at `x`, y 200.
+fn along(list: List<Tag>, x: i32) -> String ! AbiError {
+    var out = List<String>()
+    for t in list {
+        let Tag.IntArray(q) = t else fail AbiError { code: -1 }
+        if q[0] != x or q[1] != 200 { fail AbiError { code: -1 } }
+        out.push("{q[2]}")
+    }
+    return out.join(",")
+}
+
+@on("piston_committed")
+pub fn movement(ctx: RegionCtx, e: Event) ! AbiError {
+    let bad = AbiError { code: -1 }
+    let Tag.IntArray(p) = e.fields["pos"] else fail bad
+    if p[1] != 200 or p[2] != 8 { return }
+    let Tag.IntArray(states) = e.fields["states"] else fail bad
+    let Tag.List(blocks) = e.fields["blocks"] else fail bad
+    let Tag.List(destinations) = e.fields["destinations"] else fail bad
+    let Tag.List(broken) = e.fields["destroyed"] else fail bad
+    if states.len() != 1 or states[0] <= 0 { fail bad }
+    let raw = e.get<u64>("world") else fail bad
+    var table = Blocks.new(World { raw: raw })
+    var place = LinkedMap<String, Tag>()
+    place.insert(String("world"), Tag.Long(i64.wrap(raw)))
+    place.insert(String("state"), Tag.Int(states[0]))
+    place.insert(String("pos"), blocks[0].copy())
+    let first = Event { id: EVENT_BLOCK_PLACED, fields: place.copy() }
+    let old = try table.placed(first, 1) else fail bad
+    place.insert(String("pos"), destinations[0].copy())
+    let next = Event { id: EVENT_BLOCK_PLACED, fields: place }
+    let replaced = try table.placed(next, 2) else fail bad
+    let moved = try table.piston(e)
+    assert(moved.len() == 1 and moved[0].serial == 1 and moved[0].moving)
+    assert(not table.current(old) and not table.retire(replaced) and table.current(moved[0]))
+    assert(table.at(old.pos) == none)
+    let fresh = try table.placed(next, 3) else fail bad
+    assert((try table.settle(ctx, moved[0])) == none and table.current(fresh))
+    _ = try table.placed(next, 0)
+    assert(table.at(fresh.pos) == none)
+    if p[0] == 5 {
+        try block_chain()
+        try settled(ctx, World { raw: raw }, BlockPos { x: p[0], y: p[1], z: p[2] })
+    }
+    let from_z = try along(blocks, p[0])
+    let to_z = try along(destinations, p[0])
+    let gone = try along(broken, p[0])
+    try ctx.log(LOG_LEVEL_INFO, "moved {p[0]} [{from_z}] to [{to_z}] destroyed [{gone}]")
+}
+
+// A block that moved to `at` and is there as it was once it has come to rest.
+fn settled(ctx: RegionCtx, world: World, at: BlockPos) ! AbiError {
+    let bad = AbiError { code: -1 }
+    let live = try ctx.block_get(world, at)
+    var place = LinkedMap<String, Tag>()
+    place.insert(String("world"), Tag.Long(i64.wrap(world.raw)))
+    place.insert(String("state"), Tag.Int(i32.wrap(live)))
+    place.insert(String("pos"), Tag.IntArray([at.x, at.y, at.z - 1]))
+    var table = Blocks.new(world)
+    assert((try table.placed(Event { id: EVENT_BLOCK_PLACED, fields: place.copy() }, 4)) != none)
+    var twin = place.copy()
+    twin.insert(String("pos"), Tag.IntArray([at.x, at.y, at.z - 2]))
+    let err(taken) = table.placed(Event { id: EVENT_BLOCK_PLACED, fields: twin }, 4) else fail bad
+    assert(taken.code == STATUS_CONFLICT)
+    place.insert(String("blocks"), Tag.List([Tag.IntArray([at.x, at.y, at.z - 1])]))
+    place.insert(String("destinations"), Tag.List([Tag.IntArray([at.x, at.y, at.z])]))
+    place.insert(String("destroyed"), Tag.List(List<Tag>()))
+    place.insert(String("states"), Tag.IntArray([i32.wrap(live)]))
+    let moved = try table.piston(Event { id: EVENT_PISTON_COMMITTED, fields: place })
+    assert(moved.len() == 1 and table.current(moved[0]))
+    let ready = try table.settle(ctx, moved[0]) else fail bad
+    assert(ready.serial == 4 and not ready.moving and table.current(ready) and not table.current(moved[0]))
+    assert((try table.settle(ctx, ready)) == none)
+}
+
+// Move two adjacent entries across a negative chunk boundary. One
+// destination is itself a source. A preflight never advances either.
+fn block_chain() ! AbiError {
+    let bad = AbiError { code: -1 }
+    var table = Blocks.new(World { raw: 1 })
+    let Tag.Compound(a) = parse_snbt("\{world:1L,pos:[I;-2,0,0],state:12\}")! else fail bad
+    let Tag.Compound(b) = parse_snbt("\{world:1L,pos:[I;-1,0,0],state:12\}")! else fail bad
+    let first = try table.placed(Event { id: EVENT_BLOCK_PLACED, fields: a }, 5) else fail bad
+    let second = try table.placed(Event { id: EVENT_BLOCK_PLACED, fields: b }, 6) else fail bad
+    let Tag.Compound(data) = parse_snbt("\{world:1L,blocks:[[I;-2,0,0],[I;-1,0,0]],destinations:[[I;-1,0,0],[I;0,0,0]],states:[I;12,12],destroyed:[]\}")! else fail bad
+    if let ok(_) = table.piston(Event { id: EVENT_PISTON_MOVE, fields: data.copy() }) { fail bad }
+    var wrong = data.copy()
+    wrong.insert(String("world"), Tag.Long(2))
+    if let ok(_) = table.piston(Event { id: EVENT_PISTON_COMMITTED, fields: wrong }) { fail bad }
+    var partial = data.copy()
+    partial.insert(String("states"), Tag.IntArray([12]))
+    if let ok(_) = table.piston(Event { id: EVENT_PISTON_COMMITTED, fields: partial }) { fail bad }
+    assert(table.current(first) and table.current(second))
+    let moved = try table.piston(Event { id: EVENT_PISTON_COMMITTED, fields: data })
+    assert(moved.len() == 2 and moved[0].serial == 5 and moved[1].serial == 6)
+    assert(moved[0].pos.x == -1 and moved[1].pos.x == 0)
+    assert(not table.retire(second) and table.current(moved[0]))
+    table.unload(-1, 0)
+    assert(not table.current(moved[0]) and table.current(moved[1]))
+    table.clear()
+    assert(not table.current(moved[1]))
 }
 
 @on("block_physics")
@@ -89,6 +202,10 @@ pub fn physics(ctx: RegionCtx, e: Event) ! AbiError {
     let Tag.IntArray(source) = e.fields["source"] else fail AbiError { code: -1 }
     let live = try ctx.block_get(World { raw: u64.wrap(world) }, BlockPos { x: p[0], y: p[1], z: p[2] })
     if live != u32.wrap(state) { fail AbiError { code: -1 } }
+    let other = try ctx.world_by_name(String("minecraft:the_nether"))
+    let destination = try ctx.terrain_block_get(other, BlockPos { x: 2, y: 80, z: 2 })
+    let top = try ctx.terrain_top_y(other, 2, 2, HEIGHTMAP_WORLD_SURFACE)
+    if destination == 0 or top <= 80 { fail AbiError { code: -1 } }
     if p[0] == 5 { try Event.cancel(ctx, true) }
     try ctx.log(LOG_LEVEL_INFO, "physics {p[0]} {state} {source[0]} {source[1]} {source[2]}")
 }
@@ -136,7 +253,7 @@ impl Part for Content {
 "#
 
 const DUST: str = #"
-import calcite.{AbiError, BlockPos, LOG_LEVEL_INFO, RegionCtx, World}
+import calcite.{AbiError, BlockPos, HEIGHTMAP_WORLD_SURFACE, LOG_LEVEL_INFO, RegionCtx, World}
 import calcite.attrs.{on, plugin}
 import calcite.kit.{Event}
 import std.nbt.{Tag}
@@ -159,6 +276,10 @@ pub fn redstone(ctx: RegionCtx, e: Event) ! AbiError {
     let old = e.get<i32>("old_power") else fail AbiError { code: -1 }
     let proposed = e.get<i32>("new_power") else fail AbiError { code: -1 }
     let state = try ctx.block_get(World { raw: u64.wrap(world) }, BlockPos { x: p[0], y: p[1], z: p[2] })
+    let other = try ctx.world_by_name(String("minecraft:the_nether"))
+    let destination = try ctx.terrain_block_get(other, BlockPos { x: 2, y: 80, z: 2 })
+    let top = try ctx.terrain_top_y(other, 2, 2, HEIGHTMAP_WORLD_SURFACE)
+    if destination == 0 or top <= 80 { fail AbiError { code: -1 } }
     if p[0] == 5 and proposed == 15 {
         var edited = e.copy()
         try edited.set(ctx, "new_power", 6i32)
@@ -319,7 +440,7 @@ fn entity_views(dir: String, runtime: String) {
     let id = zone_packets(rig, viewer, since, kind)
     let display = rig.server.entity_type_for_test("minecraft:item_display")
     assert(display_ids(rig, viewer, 0, display).is_empty(), "display before the viewer loaded its pack")
-    let offer = display_offer(rig, viewer)
+    let offer = display_offer(mut rig, viewer)
     rig.send(viewer, packet(ServerboundResourcePack { pack: offer, action: ResourcePackAction.Accepted }, State.Play))
     rig.tick()
     assert(display_ids(rig, viewer, 0, display).is_empty(), "accepted isn't loaded")
@@ -340,7 +461,7 @@ fn entity_views(dir: String, runtime: String) {
     let replay_host = load_host(boot, dir.copy(), runtime.copy(), "entity-replay-{workers}", true)
     var replay = open_server_on(plugin_data(boot, replay_host.bindings.custom.copy()), Link.replay(tape)!, join(dir.copy(), "entity-replay-{workers}"), true, false)
     replay.install_plugins(replay_host)
-    replay.start_plugin_resource_pack(pack.copy())
+    replay.start_plugin_resource_pack(pack)
     let report = replay.replay_all()
     assert(report.same(), report.to_string())
     println("{runtime} entity display on {workers} workers: {report.to_string()}")
@@ -352,7 +473,8 @@ fn entity_views(dir: String, runtime: String) {
     var resumed = open_server_on(plugin_data(boot, resumed_host.bindings.custom.copy()), Link.live(resumed_net), world.copy(), false)
     resumed.install_plugins(resumed_host)
     let resumed_port = resumed.listen("127.0.0.1", 0)!
-    resumed.start_plugin_resource_pack(pack)
+    // On a port of its own: another test may have the first server's by now.
+    resumed.start_plugin_resource_pack(local_pack())
     var again = Rig { net: resumed_net, server: resumed, port: resumed_port, clients: [], now: 0, loud: false }
     let who = again.configure("Steve")
     again.clients[who].play_bytes = some([])
@@ -360,7 +482,7 @@ fn entity_views(dir: String, runtime: String) {
     again.tick()
     _ = zone_packets(again, who, 0, kind)
     assert(display_ids(again, who, 0, display).is_empty(), "display was saved with the zone")
-    let renewed = display_offer(again, who)
+    let renewed = display_offer(mut again, who)
     again.send(who, packet(ServerboundResourcePack { pack: renewed, action: ResourcePackAction.SuccessfullyLoaded }, State.Play))
     again.tick()
     assert(display_ids(again, who, 0, display).len() == 1, "loading the pack didn't restore the zone's display")
@@ -370,7 +492,7 @@ fn entity_views(dir: String, runtime: String) {
     assert(again.server.remap_entity_types(String("Alex"), [u8.wrap(custom_type), u8.wrap(custom_type >> 8), u8.wrap(custom_type >> 16), u8.wrap(custom_type >> 24), mapped, 0, 0, 0]) == 0, "Alex's entity remap failed")
     again.finish_join(modded)
     _ = zone_packets(again, modded, 0, i32(mapped), true)
-    let modded_offer = display_offer(again, modded)
+    let modded_offer = display_offer(mut again, modded)
     again.send(modded, packet(ServerboundResourcePack { pack: modded_offer, action: ResourcePackAction.SuccessfullyLoaded }, State.Play))
     again.tick()
     assert(display_ids(again, modded, 0, display).is_empty(), "a remapped client was sent the zone's display")
@@ -389,14 +511,14 @@ fn entity_views(dir: String, runtime: String) {
     stopped(mut bare)
 }
 
-fn display_offer(rig: Rig, at: usize) -> Uuid {
+fn display_offer(rig: mut Rig, at: usize) -> Uuid {
     for (pid, bytes) in rig.clients[at].play_bytes! {
         if pid == ClientboundResourcePackPush.id(State.Play) {
             var r = Reader.new(bytes.copy())
             return ClientboundResourcePackPush.read(mut r)!.pack
         }
     }
-    panic("no plugin pack offered")
+    panic("no plugin pack offered: {rig.server.take_logs()}")
 }
 
 fn display_ids(rig: Rig, at: usize, since: usize, kind: i32) -> List<i32> {
@@ -505,6 +627,13 @@ fn vanilla(codec: StateCodec, name: str, values: str) -> u32 {
 }
 
 fn block_physics(rig: mut Rig, codec: StateCodec, runtime: String) {
+    rig.console("execute in minecraft:the_nether run forceload add 0 0")
+    for _ in 0..100 {
+        if rig.server.chunk_full_for_test(1, 0, 0) { break }
+        rig.tick()
+    }
+    assert(rig.server.chunk_full_for_test(1, 0, 0), "{runtime}: the destination chunk did not load")
+    rig.console("execute in minecraft:the_nether run setblock 2 80 2 minecraft:stone")
     let dark = vanilla(codec, "minecraft:redstone_lamp", "lit: \"false\"")
     let lit = vanilla(codec, "minecraft:redstone_lamp", "lit: \"true\"")
     rig.console("setblock 3 210 12 minecraft:redstone_lamp")
@@ -833,7 +962,9 @@ fn exercise(dir: String, runtime: String, observe: bool) {
     rig.clients[first].play_bytes = some([])
     rig.finish_join(first)
     rig.tick()
-    piston_checks(mut rig, codec, runtime)
+    piston_checks(mut rig, codec, runtime.copy())
+    quick_retraction(mut rig, runtime.copy())
+    sticky_pull(mut rig, codec, runtime.copy())
     let from = kept_count(rig, first)
     let lit_lamp = vanilla(codec, "minecraft:redstone_lamp", "lit: \"true\"")
     let top_slab = vanilla(codec, "minecraft:oak_slab", "type: \"top\", waterlogged: \"false\"")
@@ -899,7 +1030,7 @@ fn exercise(dir: String, runtime: String, observe: bool) {
     assert(sections[16].contains(lit_lamp) and sections[16].contains(top_slab) and sections[16].contains(door), "{runtime}: the blocks are sent in the chunk as {sections[16]}")
     assert(block_light(p, 1, 200, 1) == 15 and block_light(p, 9, 200, 9) == 12, "{runtime}: the lamps' light is {block_light(p, 1, 200, 1)} {block_light(p, 9, 200, 9)}")
     let display = rig.server.entity_type_for_test("minecraft:item_display")
-    let second_offer = display_offer(rig, second)
+    let second_offer = display_offer(mut rig, second)
     rig.send(second, packet(ServerboundResourcePack { pack: second_offer, action: ResourcePackAction.SuccessfullyLoaded }, State.Play))
     rig.tick()
     let lamps = display_ids(rig, second, 0, display)
@@ -1062,7 +1193,7 @@ fn exercise(dir: String, runtime: String, observe: bool) {
     again.tick()
     assert(again.server.block_state_for_test(0, 6, 200, 6) == unlit, "{runtime}: saving changed the custom lamp's state")
     assert(display_ids(again, who, 0, display).is_empty(), "{runtime}: displays were saved with the blocks")
-    let offer = display_offer(again, who)
+    let offer = display_offer(mut again, who)
     again.send(who, packet(ServerboundResourcePack { pack: offer, action: ResourcePackAction.SuccessfullyLoaded }, State.Play))
     again.tick()
     assert(display_ids(again, who, 0, display).len() == 2, "{runtime}: loading the pack didn't restore the block displays")
@@ -1077,6 +1208,8 @@ fn piston_checks(rig: mut Rig, codec: StateCodec, runtime: String) {
         rig.console("setblock {x} 200 9 minecraft:stone")
         rig.console("setblock {x} 200 7 minecraft:redstone_block")
     }
+    // The stone the piston at 5 pushes breaks a structure void, which drops nothing.
+    rig.console("setblock 5 200 10 minecraft:structure_void")
     for _ in 0..5 { rig.tick() }
     let stone = vanilla(codec, "minecraft:stone", "")
     let extended = vanilla(codec, "minecraft:sticky_piston", "facing: \"south\", extended: \"true\"")
@@ -1093,7 +1226,43 @@ fn piston_checks(rig: mut Rig, codec: StateCodec, runtime: String) {
     let glow = d.host.find("glow")!
     assert(d.host.plugins[glow].guard.client == 0 and d.host.client == 0, "{runtime}: piston event used the client budget")
     let notices = texts(d.host.take_notices())
-    assert(notices == ["piston 2 1 1 2 200 9", "piston 5 1 1 5 200 9", "piston 5 0 1 5 200 10"], "{runtime}: {notices}")
+    let want: List<String> = ["piston 2 1 1 2 200 9 destroyed [] affected [8,9,10]", "piston 5 1 1 5 200 9 destroyed [10] affected [8,9,10]", "moved 5 [9] to [10] destroyed [10]", "piston 5 0 1 5 200 10 destroyed [] affected [8,9,10]"]
+    assert(notices == want, "{runtime}: {notices}")
+}
+
+// A sticky piston unpowered the tick after it pushed, while its stone is still moving out, would
+// finish that move as it goes back in, which sets the stone in place: its check is told of that
+// place too.
+fn quick_retraction(rig: mut Rig, runtime: String) {
+    rig.console("setblock 8 200 8 minecraft:sticky_piston[facing=south]")
+    rig.console("setblock 8 200 9 minecraft:stone")
+    rig.tick()
+    rig.console("setblock 8 200 7 minecraft:redstone_block")
+    rig.tick()
+    rig.console("setblock 8 200 7 minecraft:air")
+    for _ in 0..3 { rig.tick() }
+    let d = mut rig.server.driver.value else panic("no plugin driver")
+    let notices = texts(d.host.take_notices())
+    let want: List<String> = ["piston 8 1 1 8 200 9 destroyed [] affected [8,9,10]", "moved 8 [9] to [10] destroyed []", "piston 8 0 0 - destroyed [] affected [8,9,10]", "piston 8 0 1 8 200 10 destroyed [] affected [8,9,10]"]
+    assert(notices == want, "{runtime}: quick retraction: {notices}")
+}
+
+// A sticky piston whose retraction goes ahead pulls its stone back next to it.
+fn sticky_pull(rig: mut Rig, codec: StateCodec, runtime: String) {
+    rig.console("setblock 11 200 8 minecraft:sticky_piston[facing=south]")
+    rig.console("setblock 11 200 9 minecraft:stone")
+    rig.console("setblock 11 200 7 minecraft:redstone_block")
+    for _ in 0..5 { rig.tick() }
+    rig.console("setblock 11 200 7 minecraft:air")
+    for _ in 0..5 { rig.tick() }
+    let retracted = vanilla(codec, "minecraft:sticky_piston", "facing: \"south\", extended: \"false\"")
+    assert(rig.server.block_state_for_test(0, 11, 200, 8) == retracted, "{runtime}: retraction did not run")
+    assert(rig.server.block_state_for_test(0, 11, 200, 9) == vanilla(codec, "minecraft:stone", ""), "{runtime}: retraction did not pull stone")
+    assert(rig.server.block_state_for_test(0, 11, 200, 10) == vanilla(codec, "minecraft:air", ""), "{runtime}: retraction left stone out")
+    let d = mut rig.server.driver.value else panic("no plugin driver")
+    let notices = texts(d.host.take_notices())
+    let want: List<String> = ["piston 11 1 1 11 200 9 destroyed [] affected [8,9,10]", "moved 11 [9] to [10] destroyed []", "piston 11 0 1 11 200 10 destroyed [] affected [8,9,10]", "moved 11 [10] to [9] destroyed []"]
+    assert(notices == want, "{runtime}: sticky pull: {notices}")
 }
 
 fn mixed_updates(rig: mut Rig, vanilla_clients: List<usize>, lit: u32, shown: u32, mapped_lit: u32, names: List<String>) {
@@ -1259,7 +1428,7 @@ fn block_suggestions(rig: mut Rig, at: usize, command: String) -> List<String> {
 }
 
 fn build(dir: String, wasm: bool) {
-    assert(build_plugin(dir.copy(), "glow", String(GLOW), "\"registries\", \"events\"", wasm), "glow: building the fixture needs calx")
+    assert(build_plugin(dir.copy(), "glow", String(GLOW), "\"registries\", \"events\"", wasm, "1.10"), "glow: building the fixture needs calx")
     assert(build_plugin(dir.copy(), "dust", String(DUST), "\"events\"", wasm), "dust: building the fixture needs calx")
     assert(build_plugin(dir, "bright", String(BRIGHT), "\"registries\", \"modded_clients\", \"raw_packets\"", wasm), "bright: building the fixture needs calx")
 }
