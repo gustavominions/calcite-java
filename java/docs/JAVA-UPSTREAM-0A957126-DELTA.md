@@ -498,3 +498,25 @@ supervisor support is claimed beyond the tested owner slices.
   Selected retained keys are persisted before mutation, resumed exact
   after interruption. Timed/mixed/empty/unsupported and changed-selection
   guards hold. No full written-past or provider recovery equivalence.
+
+## Twenty-fourth implementation slices
+
+- #1787 bounded stock team command owner: 78 actual native command
+  outcomes, 154 exact packet bodies, 70 durable journal batches and exact
+  loaded canonical state. Initial scoreboard/team snapshot now gets
+  current owner state once before first Play input; later only delta.
+  The implemented visual/default policy subset retains current operator
+  scope; complex gameplay policies remain refused.
+- #1771 held opt-in child's actual explicit local console stop/restart
+  path with bounded ASCII parsing and safe one-shot refusal, normal mode
+  unchanged. Two physical child PIDs and saved-world reopen, stop wins
+  pending restart even while actual save owner blocked. Native external
+  process-wide gate, Windows behavior and deep sleep still pending.
+- CAL-2676 actual PlayerSaveFiles shared immutable inventory holder,
+  stock default and explicit typed detached capture/prepare/rebind.
+  Physical compressed stock bytes exact, stale/read-only/recovered and
+  wrong holder refusals. No live custom item or guest approval.
+- #1806 explicit ordered sendable-list natural consumer with exact
+  unconditional native shuffle and subsequent execution eligibility
+  (320 source-derived tapes); not bound into live phase until actual
+  candidate table order and level stream prerequisites are verified.

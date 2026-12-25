@@ -1,0 +1,103 @@
+# bounded stock team owner and first Play scoreboard state
+
+Source-parity slice of original Calcite #1787 at
+`0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`, compiler
+`ff3db0faa92327a95489169732761d34c24ce9a7`. It covers the
+previously absent live team membership and visual-color owner, not
+the original large-scoreboard performance optimization.
+
+The existing exclusive StockScoreboardCommands owner now admits
+`team list`, `team list <name>`, `team add <name>`,
+`team remove <name>`, `team empty <name>`, `team join <name> [holder]`,
+`team leave <holder>` and `team modify <name> color <color|reset>`
+at the existing stock operator permission 2–4 only. Its advertised
+operator tree has only these branches, no dynamic display or
+gameplay-policy branches. Existing live player target selection and
+tracked-holder wildcard order are reused; resident entity/UUID
+targets, quoted holder forms and unavailable selectors are refused.
+Named admitted player holders use the existing display context.
+No new command authority or changes to the player directory.
+
+Team order follows the original OpenHashMap(16, .75) reverse scan
+for wire/list, forward scan for packed teams; plain members follow
+native JavaHashSet bucket order. Moving a member, even to the same
+team, emits the original per-member RemovePlayers then AddPlayers.
+Native Add and subsequent Update, Remove, Empty, color changes,
+unchanged/error behavior, team/member order and exact packet bodies
+are preserved in the supported scope. The existing locator RGB
+and live chat-data projections reflect the committed team state.
+Edits stage a copy, build packet bodies, then pass through the
+same scoreboard save/journal owner before publishing any packet.
+Refused/no-op writes preserve the existing file and no uncertain
+save is bypassed. Recognized plain/default Team rows canonicalize
+to native default omission when a team edit is committed. Other
+raw rows are preserved, and malformed/duplicate membership cannot
+be edited through the team owner. Non-default policy rows and
+unsupported custom component rows are read-only, and are not
+advertised in team join packets. A team mutation cannot move a
+member out of or into an unsupported policy.
+
+The former bootstrap-time scoreboard capture was not delivered by
+the normal acknowledged Play path. The stock cohort now binds a
+narrow current scoreboard join supplier on its existing owner.
+The active Session takes that current committed snapshot on its
+first owner turn, before input/chunks and subsequent deltas, with
+team Add packets ordered before tracked objective/display/score
+packets. The ordinary score mutation snapshot is separate: it
+never re-adds teams. The session validates only the existing typed
+team Add / scoreboard Add/display/score packets, known references,
+unique names/slots/rows and existing egress budget. It rejects
+duplicates, wrong-phase methods or unrelated packets, publishes
+the snapshot once, and leaves the normal eligibility and auth
+paths untouched. The existing plugin callback wrappers delegate
+the same supplier; private replay uses the same first-owner state
+callback for new recordings. Legacy recordings/registry resume,
+deltas to players outside the current active recipient cut
+(including during pending realm acknowledgement), full native
+formatted command feedback, waypoint packet timing, gameplay
+team restrictions (PvP/friendly fire, collision, death message,
+visibility), custom component resolution, nonplayer targets,
+and complete #1787 are not claimed. No new ABI or optimization.
+
+## verification
+
+`tools/reference/stock_team_fixture.calx` uses the original
+Scoreboard team mutation/pack/load APIs and original
+ClientboundSetPlayerTeam writer; the private network.team_command
+per-method packet sequence is driven against those APIs. Build
+by copying the fixture to
+`src/rig/port_stock_team_witness.calx` in the exact original
+checkout, running `calx build --release src/rig/port_stock_team_witness.calx -o team-witness`
+with the pinned compiler, and removing the copied source.
+
+Native TSV SHA-256:
+`57bd9ac5f9ddffcda6fa536f38652590919d386704efd6147b105e453c6d2e2f`.
+Native binary SHA-256:
+`32519f9f6a5ac6c379eeafefaa0749d201b35f07927e1195bec52e1b18239b36`.
+
+StockTeamOwnerTest executes 78 native-reference command outcomes
+through the real exclusive local scoreboard owner, checks
+translation keys, ordered full team NBT after every command and
+154 exact original protocol packet bodies including join snapshots,
+all five methods, repeated membership, collision-key ordering,
+table growth to 31 teams and shrink, remove, empty, color and
+reopen. It checks actual list name order and locator colors, 70
+byte-equal rescue batches plus a separately loaded canonical
+default row, no speculative packet publication on refused writes,
+exact cold recovery, unchanged ordinary score mutation packets,
+policy refusal and serialized tree/permission checks for levels
+0–4. Unsupported loaded policy data remains unchanged.
+
+StockScoreboardJoinStateTest drives the existing first-owner
+BoundedPlayTranscript path with a transport-free local fixture:
+a stale bootstrap view is superseded by the current committed
+board, exact initial bodies appear once in order before the first
+input call, and later color mutation sends Update only. Duplicate,
+wrong-phase and wrong-order packets are refused locally. The
+existing StockScoreboardOwnerTest, StockTriggerSuggestionOrderTest,
+StockScoreboardHoldersOwnerTest, PlayTeamPacketsTest,
+PlayScoreboardPacketsTest, StockChatNamesContextTest,
+StockParticleCommandTest, TicketedStockWithdrawalTest and
+StockSelectorOrderOwnerTest also pass with assertions enabled.
+No native/full server session, external network or official client
+is claimed; there is no speedup or TPS measurement.

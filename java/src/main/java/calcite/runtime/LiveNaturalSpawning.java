@@ -57,54 +57,90 @@ final class LiveNaturalSpawning {
 
     private record Eligible(String category,int cap,int[] local) {}
 
-    /** Source-ordered attempts with a caller-owned stream (not a claim of the full level phase). */
+    /** Legacy caller while the exact candidate owner and earlier level phase are separate. */
     void tick(Set<ChunkPos> ticking,long time,int difficulty,LiveExperienceOrbs.Activate activate,
               ToLongFunction<String> untouched,RandomGenerator random)throws IOException{
         Objects.requireNonNull(random);
         var players=mobs.playerPositions();
         if(!spawnMobs.getAsBoolean()||players.isEmpty()||ticking.isEmpty())return;
-        int darkening=levelDarkening(time);
-        // The natural-spawn ticket tracker covers eight chunks around each player.
         var playerIndex=new SpawnPlayerIndex(players);
         var tracked=playerIndex.tracked();
         var chunks=new ArrayList<ChunkPos>();
         for(var chunk:ticking){
-            if(!tracked.contains(chunk)||!world.available(chunk))continue;
-            int bx=chunk.x()*16,bz=chunk.z()*16;
-            if(!border.test(new BlockPos(bx,0,bz))||!border.test(new BlockPos(bx+15,0,bz+15)))continue;
+            if(!tracked.contains(chunk)||!world.available(chunk)||!wholeChunkInsideBorder(chunk))continue;
             if(playerIndex.nearChunk(chunk))chunks.add(chunk);
         }
+        tickChunkOrder(tracked.size(),chunks,ticking,time,difficulty,activate,untouched,
+                random,players.size(),playerIndex,true,false);
+    }
+
+    /** Ordered sendable candidates, already filtered by the authoritative
+     * natural-spawn tracker and actual horizontal player proximity.
+     * The list includes non-entity-ticking and outside-border candidates: the
+     * native level shuffles every such candidate before its spawn eligibility
+     * checks, even with natural spawning disabled. This is the ordinary
+     * non-thunder consumer, not yet the complete level phase/stream binding. */
+    void tickCandidates(int tracked,List<ChunkPos> ordered,Set<ChunkPos> ticking,long time,int difficulty,
+                        LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator random)throws IOException{
+        Objects.requireNonNull(ordered);Objects.requireNonNull(ticking);Objects.requireNonNull(random);
+        if(tracked<0)throw new IllegalArgumentException("negative natural spawn tracker count");
+        if(thundering.getAsBoolean())throw new IllegalStateException("ordinary spawn candidate phase does not own thunder draws");
+        var players=mobs.playerPositions();
+        // Never reconstruct or refilter the supplied ordered candidate list
+        // from this entity owner's (possibly narrower) player observations.
+        tickChunkOrder(tracked,new ArrayList<>(ordered),ticking,time,difficulty,activate,untouched,
+                random,players.size(),new SpawnPlayerIndex(players),spawnMobs.getAsBoolean(),true);
+    }
+
+    private boolean wholeChunkInsideBorder(ChunkPos chunk){
+        int bx=chunk.x()*16,bz=chunk.z()*16;
+        return border.test(new BlockPos(bx,0,bz))&&border.test(new BlockPos(bx+15,0,bz+15));
+    }
+
+    private void tickChunkOrder(int tracked,List<ChunkPos> chunks,Set<ChunkPos> ticking,long time,int difficulty,
+                       LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator random,
+                       int playerCount,SpawnPlayerIndex playerIndex,boolean enabled,boolean ownerOrdered)throws IOException{
         if(chunks.isEmpty())return;
         charges.clear();
-        for(var resident:mobs.spawnDensity()){
-            var position=resident.position();
-            var pos=new BlockPos((int)Math.floor(position.x()),(int)Math.floor(position.y()),(int)Math.floor(position.z()));
-            var cost=world.biome(pos).map(biome->settings.cost(biome,resident.type())).orElse(null);
-            if(cost!=null&&cost.charge()!=0)charges.add(new Charge(pos,cost.charge()));
-        }
         // ServerLevel.tickChunks filters globally once, before the shuffle.
         // NaturalSpawner.spawnForChunk then visits eligible categories for each
         // shuffled chunk, rechecking each relevant player's *local* cap after
         // earlier admissions. The global threshold is not a per-chunk stop.
         var eligible=new ArrayList<Eligible>();
-        for(var category:List.of("monster","creature")){
-            if(category.equals("monster")&&(difficulty==0||!spawnMonsters.getAsBoolean())
-                    ||category.equals("creature")&&time%400!=0)continue;
-            int cap=category.equals("monster")?70:10;
-            var population=mobs.population(category,settings);
-            long count=population.size()+untouched.applyAsLong(category);
-            int limit=cap*tracked.size()/289;
-            if(count>=limit)continue;
-            int[] local=new int[players.size()];
-            for(var mob:population)
-                playerIndex.charge(local,ChunkPos.containing(mob.x(),mob.z()));
-            eligible.add(new Eligible(category,cap,local));
+        int darkening=0;
+        if(enabled){
+            darkening=levelDarkening(time);
+            for(var resident:mobs.spawnDensity()){
+                var position=resident.position();
+                var pos=new BlockPos((int)Math.floor(position.x()),(int)Math.floor(position.y()),(int)Math.floor(position.z()));
+                var cost=world.biome(pos).map(biome->settings.cost(biome,resident.type())).orElse(null);
+                if(cost!=null&&cost.charge()!=0)charges.add(new Charge(pos,cost.charge()));
+            }
+            for(var category:List.of("monster","creature")){
+                if(category.equals("monster")&&(difficulty==0||!spawnMonsters.getAsBoolean())
+                        ||category.equals("creature")&&time%400!=0)continue;
+                int cap=category.equals("monster")?70:10;
+                var population=mobs.population(category,settings);
+                long count=population.size()+untouched.applyAsLong(category);
+                int limit=cap*tracked/289;
+                if(count>=limit)continue;
+                int[] local=new int[playerCount];
+                for(var mob:population)
+                    playerIndex.charge(local,ChunkPos.containing(mob.x(),mob.z()));
+                eligible.add(new Eligible(category,cap,local));
+            }
         }
         // Native random.source.shuffle: one descending bounded draw per swap.
+        // No category, gamerule, border or entity-ticking check may remove an
+        // authoritative ordered candidate before that draw.
         for(int i=chunks.size();i>1;i--)Collections.swap(chunks,i-1,random.nextInt(i));
-        for(var chunk:chunks)for(var category:eligible){
-            if(playerIndex.allowed(chunk,category.local(),category.cap()))
-                attempt(chunk,category.category(),playerIndex,ticking,darkening,difficulty,random,activate,category.local());
+        if(eligible.isEmpty())return;
+        for(var chunk:chunks){
+            if(ownerOrdered&&(!ticking.contains(chunk)||!world.available(chunk)||!wholeChunkInsideBorder(chunk)))continue;
+            for(var category:eligible){
+                if(playerIndex.allowed(chunk,category.local(),category.cap()))
+                    attempt(chunk,category.category(),playerIndex,ticking,darkening,difficulty,random,activate,category.local());
+            }
         }
     }
 
@@ -162,6 +198,7 @@ final class LiveNaturalSpawning {
     private int attemptFrom(int x,int y,int z,String category,SpawnPlayerIndex players,Set<ChunkPos> ticking,
                         int darkening,int difficulty,RandomGenerator random,LiveExperienceOrbs.Activate activate,int[] local,RegionalSpawnDraws.Slot draws)throws IOException{
         int made=0;
+        var origin=new ChunkPos(x>>4,z>>4);
         for(int pack=0;pack<3;pack++){
             int px=x,pz=z,steps=(int)Math.ceil(random.nextFloat()*4);
             int groupSize=0;Boolean packBaby=null;
@@ -181,6 +218,9 @@ final class LiveNaturalSpawning {
                 if(distance==SpawnPlayerIndex.SpawnBand.BLOCKED)continue;
                 var column=ChunkPos.containing(at.x(),at.z());
                 if(!ticking.contains(column)||!world.available(column))continue;
+                // Native spawns_in tests both corners of a newly crossed
+                // chunk, not merely this candidate block within the border.
+                if(!column.equals(origin)&&!wholeChunkInsideBorder(column))continue;
                 // An already-picked pack can reject its distance before
                 // further spawn facts. A new pack must consume its spawner
                 // and size draws first, even if its selected type is too far.

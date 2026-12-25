@@ -1,0 +1,159 @@
+package calcite.runtime;
+
+import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayTeamPackets;
+import calcite.wire.PlayTeamPackets.*;
+import java.io.IOException;
+import java.util.*;
+
+/** Staged presentation/team membership for the existing exclusive scoreboard owner.
+ * Unsupported saved policy data stays read-only; it is never silently normalized. */
+final class StockTeamBoard {
+    static final List<String> COLORS=List.of("black","dark_blue","dark_green","dark_aqua","dark_red","dark_purple",
+            "gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
+    private static final List<String> VIS=List.of("always","never","hideForOtherTeams","hideForOwnTeam");
+    private static final List<String> COLL=List.of("always","never","pushOtherTeams","pushOwnTeam");
+    private static final Set<String> FIELDS=Set.of("Name","DisplayName","TeamColor","AllowFriendlyFire","SeeFriendlyInvisibles",
+            "MemberNamePrefix","MemberNameSuffix","NameTagVisibility","DeathMessageVisibility","CollisionRule","Players");
+
+    // Native JavaHashSet<String> scans its default .75 table in bucket order,
+    // preserving insertion order within each bucket. Removing doesn't shrink it.
+    static final class Members {
+        final ArrayList<String> inserted;
+        int capacity;
+        Members(){inserted=new ArrayList<>();capacity=16;}
+        Members(Members old){inserted=new ArrayList<>(old.inserted);capacity=old.capacity;}
+        boolean contains(String name){return inserted.contains(name);}
+        void add(String name){if(!contains(name)){inserted.add(name);if(inserted.size()>capacity*3L/4)capacity=Math.multiplyExact(capacity,2);}}
+        void remove(String name){inserted.remove(name);}
+        List<String> names(){
+            var list=new ArrayList<>(inserted);
+            list.sort(Comparator.comparingInt(n->(n.hashCode()^(n.hashCode()>>>16))&(capacity-1)));
+            return list;
+        }
+    }
+
+    record Team(String name,CompoundTag raw,Members members,boolean mutable) {
+        String color(){return string(raw,"TeamColor",null);}
+        Tag display(){return raw.children().getOrDefault("DisplayName",new StringTag(name));}
+        Parameters params(){
+            var color=Optional.ofNullable(color()).map(n->Color.values()[COLORS.indexOf(n)]);
+            int options=(flag(raw,"AllowFriendlyFire")?1:0)|(flag(raw,"SeeFriendlyInvisibles")?2:0);
+            return new Parameters(display(),component(raw,"MemberNamePrefix",""),component(raw,"MemberNameSuffix",""),
+                    Visibility.values()[VIS.indexOf(string(raw,"NameTagVisibility","always"))],
+                    Collision.values()[COLL.indexOf(string(raw,"CollisionRule","always"))],color,options);
+        }
+        CompoundTag saved(){
+            // Canonicalize only recognized plain/default teams on a team
+            // mutation. Native's codec always emits Name and DisplayName,
+            // and omits empty/default fields. Unknown policy rows stay raw.
+            if(!mutable)return raw;
+            var fields=new LinkedHashMap<String,Tag>();
+            fields.put("Name",new StringTag(name));fields.put("DisplayName",display());
+            if(color()!=null)fields.put("TeamColor",new StringTag(color()));
+            for(String field:List.of("MemberNamePrefix","MemberNameSuffix")){
+                Tag value=component(raw,field,"");
+                if(!new StringTag("").equals(value))fields.put(field,value);
+            }
+            if(!members.inserted.isEmpty())fields.put("Players",new ListTag(8,members.names().stream().map(n->(Tag)new StringTag(n)).toList()));
+            return new CompoundTag(fields);
+        }
+        Team changedMembers(Members next){
+            var fields=new LinkedHashMap<>(raw.children());
+            // Native emits the nonempty player list only.
+            if(next.inserted.isEmpty())fields.remove("Players");
+            else fields.put("Players",new ListTag(8,next.names().stream().map(n->(Tag)new StringTag(n)).toList()));
+            return new Team(name,new CompoundTag(fields),next,mutable);
+        }
+        Team changedColor(String next){
+            var fields=new LinkedHashMap<>(raw.children());
+            if(next==null)fields.remove("TeamColor");else fields.put("TeamColor",new StringTag(next));
+            return new Team(name,new CompoundTag(fields),members,mutable);
+        }
+    }
+    private final LinkedHashMap<String,Team> teams;
+    private ObjectiveSuggestionNames order;
+
+    private StockTeamBoard(){teams=new LinkedHashMap<>();order=ObjectiveSuggestionNames.fromTeams(List.of());}
+    StockTeamBoard(StockTeamBoard old){teams=new LinkedHashMap<>(old.teams);order=old.order;}
+    static StockTeamBoard load(Tag raw){
+        var out=new StockTeamBoard();
+        if(raw==null)return out;
+        if(!(raw instanceof ListTag list)||!list.elements().isEmpty()&&list.elementType()!=10)throw new IllegalArgumentException("invalid teams");
+        var members=new HashSet<String>();
+        for(Tag row:list.elements()){
+            if(!(row instanceof CompoundTag c))throw new IllegalArgumentException("invalid team");
+            String name=string(c,"Name",null);
+            if(name==null||name.isEmpty()||out.teams.containsKey(name))throw new IllegalArgumentException("invalid team name");
+            String color=string(c,"TeamColor",null);
+            if(color!=null&&!COLORS.contains(color))throw new IllegalArgumentException("invalid team color");
+            Tag display=component(c,"DisplayName",name),prefix=component(c,"MemberNamePrefix",""),suffix=component(c,"MemberNameSuffix","");
+            boolean plain=display instanceof StringTag&&prefix instanceof StringTag&&suffix instanceof StringTag;
+            String visibility=string(c,"NameTagVisibility","always"),death=string(c,"DeathMessageVisibility","always"),
+                    collision=string(c,"CollisionRule","always");
+            if(!VIS.contains(visibility)||!VIS.contains(death)||!COLL.contains(collision))throw new IllegalArgumentException("invalid team policy");
+            boolean friendly=flag(c,"AllowFriendlyFire"),invisible=flag(c,"SeeFriendlyInvisibles");
+            boolean mutable=plain&&friendly&&invisible&&visibility.equals("always")
+                    &&death.equals("always")&&collision.equals("always")&&FIELDS.containsAll(c.children().keySet());
+            var set=new Members();Tag names=c.children().get("Players");
+            if(names!=null){
+                if(!(names instanceof ListTag pl)||!pl.elements().isEmpty()&&pl.elementType()!=8)throw new IllegalArgumentException("invalid team members");
+                for(var value:pl.elements()){
+                    if(!(value instanceof StringTag n)||!members.add(n.value()))throw new IllegalArgumentException("duplicate team member");
+                    set.add(n.value());
+                }
+            }
+            out.teams.put(name,new Team(name,c,set,mutable));out.order=out.order.added(name);
+        }
+        return out;
+    }
+    private static String string(CompoundTag raw,String key,String fallback){
+        var t=raw.children().get(key);
+        if(t==null)return fallback;
+        if(t instanceof StringTag v)return v.value();
+        throw new IllegalArgumentException("invalid team string");
+    }
+    private static boolean flag(CompoundTag raw,String key){
+        var t=raw.children().get(key);
+        if(t==null)return true;
+        if(t instanceof ByteTag n&&(n.value()==0||n.value()==1))return n.value()!=0;
+        throw new IllegalArgumentException("invalid team flag");
+    }
+    private static Tag component(CompoundTag raw,String key,String fallback){
+        var t=raw.children().getOrDefault(key,new StringTag(fallback));
+        if(t instanceof StringTag||t instanceof CompoundTag)return t;
+        throw new IllegalArgumentException("unsupported team component");
+    }
+    Team team(String name){return teams.get(name);}
+    List<String> names(){return order.names();}
+    Team membership(String member){
+        for(var team:teams.values())if(team.members.contains(member))return team;
+        return null;
+    }
+    Team create(String name){
+        var raw=new CompoundTag(Map.of("Name",new StringTag(name),"DisplayName",new StringTag(name)));
+        var t=new Team(name,raw,new Members(),true);
+        teams.put(name,t);order=order.added(name);return t;
+    }
+    void remove(String name){teams.remove(name);order=order.removed(name);}
+    void color(String name,String color){teams.put(name,team(name).changedColor(color));}
+    void addMember(String name,String member){
+        var old=team(name);var set=new Members(old.members);set.add(member);teams.put(name,old.changedMembers(set));
+    }
+    void removeMember(String name,String member){
+        var old=team(name);var set=new Members(old.members);set.remove(member);teams.put(name,old.changedMembers(set));
+    }
+    Tag packed(){
+        if(teams.isEmpty())return null;
+        return new ListTag(10,order.ascending().stream().map(n->(Tag)teams.get(n).saved()).toList());
+    }
+    List<byte[]> snapshot()throws IOException{
+        var packets=new ArrayList<byte[]>();
+        for(String name:names()){
+            var t=team(name);
+            // Do not advertise saved gameplay policies we don't yet enforce.
+            if(t.mutable)packets.add(new PlayTeamPackets.Team(name,new Add(t.params(),t.members.names())).encode());
+        }
+        return packets;
+    }
+}

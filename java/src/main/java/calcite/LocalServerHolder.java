@@ -1,6 +1,7 @@
 package calcite;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -32,6 +33,9 @@ final class LocalServerHolder {
         private final String nonce;
         private final ProcessHandle parent;
         private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
+        private final AtomicBoolean consoleRestart=new AtomicBoolean();
+        private Thread console;
+        private IOException consoleStopFailure;
         private final WatchService watch;
         private final Thread listener;
 
@@ -63,19 +67,83 @@ final class LocalServerHolder {
         }
         boolean shouldStop(){return stopped.get()||restart.get();}
         boolean stopRequested(){return stopped.get();}
+        /** Only the held child reads local stdin. No command dispatcher or guest ABI
+         * is involved; a restart is accepted later on the actual owner boundary. */
+        synchronized void openConsole(InputStream input,boolean canRestart){
+            if(console!=null||closed.get())throw new IllegalStateException("local console already opened");
+            Objects.requireNonNull(input);
+            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart));
+        }
+        private void readConsole(InputStream input,boolean canRestart){
+            byte[] line=new byte[64];
+            int length=0;
+            boolean over=false;
+            try{
+                for(int b;!closed.get()&&(b=input.read())>=0;){
+                    if(closed.get())return;
+                    if(b=='\n'){
+                        if(over)System.err.println("Local console line exceeds 64 bytes and was ignored.");
+                        else{
+                            String command=new String(line,0,length,StandardCharsets.US_ASCII).strip();
+                            if(command.equals("stop")){
+                                stopFromConsole();
+                                return;
+                            }
+                            if(command.equals("restart")){
+                                if(canRestart&&!stopped.get())consoleRestart.set(true);
+                                else if(!canRestart)System.err.println("Local restart unavailable with one-shot world creation or recording; stop and start again.");
+                            }else if(!command.isEmpty())System.err.println("Only stop and restart are supported by the local holder console.");
+                        }
+                        length=0;over=false;
+                    }else if(length<line.length)line[length++]=(byte)b;
+                    else over=true;
+                }
+                // EOF is neither a stop nor an accepted incomplete command.
+            }catch(IOException failure){
+                if(!closed.get())System.err.println("Local console unavailable: "+failure.getMessage());
+            }
+        }
+        private synchronized void stopFromConsole(){
+            if(closed.get())return;
+            stopped.set(true);
+            consoleRestart.set(false);
+            // A stop may arrive while the world is saving for a restart.
+            // Publish the stop interlock even if the owner already completed.
+            try{
+                if(!Files.exists(dir.resolve("stop"),LinkOption.NOFOLLOW_LINKS))writeMarker(dir.resolve("stop"),nonce);
+            }catch(FileAlreadyExistsException raced){}
+            catch(IOException failure){
+                try{Files.deleteIfExists(dir.resolve("restart"));}
+                catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                consoleStopFailure=failure;
+                System.err.println("Could not publish local console stop: "+failure.getMessage());
+            }
+        }
+        /** Called only by the actual owner at an accepted tick boundary. */
+        boolean acceptConsole(){
+            if(consoleRestart.getAndSet(false)&&requestRestart())
+                System.out.println("Local restart requested; stopping after saves.");
+            return shouldStop();
+        }
         /** Only the trusted owner can call this, after preparing an ordinary stop. */
         boolean requestRestart(){
             if(stopped.get()||closed.get())return false;
             restart.set(true);return !stopped.get();
         }
-        private void completed(int status)throws IOException {
+        private synchronized void completed(int status)throws IOException {
             refreshStop();
             if(status==0&&restart.get()&&!stopped.get())writeMarker(dir.resolve("restart"),nonce);
         }
-        @Override public void close()throws IOException{
+        @Override public synchronized void close()throws IOException{
             closed.set(true);
-            watch.close();
-            listener.interrupt();
+            try{watch.close();}
+            finally{
+                listener.interrupt();
+                if(console!=null)console.interrupt();
+            }
+            // A refused stop interlock must not be mistaken for permission to
+            // restart. Nonzero child status wins even over an existing marker.
+            if(consoleStopFailure!=null)throw consoleStopFailure;
         }
     }
 
@@ -137,7 +205,7 @@ final class LocalServerHolder {
                     // A clean exit alone isn't a restart order. A fresh marker from
                     // this exact child is required and a requested stop takes precedence.
                     try{
-                        if(!stopping.get()&&result==0){
+                        if(!stopping.get()&&result==0&&!Files.exists(now.directory.resolve("stop"),LinkOption.NOFOLLOW_LINKS)){
                             Path request=now.directory.resolve("restart");
                             if(Files.exists(request,LinkOption.NOFOLLOW_LINKS)){
                                 if(!matches(request,now.nonce))throw new IOException("invalid local holder restart request");

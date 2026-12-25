@@ -36,6 +36,7 @@ public final class PlayerSaveFiles {
     private final Path folder;
     private final Clock time;
     private final boolean readOnly;
+    private final PlayerInventoryStorage<calcite.wire.ScalarItemStacks.Stack> stockInventory;
 
     public enum From { CURRENT, PREVIOUS }
     public record Loaded(CompoundTag data,From from,Optional<IOException> currentWarning){}
@@ -54,6 +55,7 @@ public final class PlayerSaveFiles {
     private PlayerSaveFiles(Path folder,Clock time,boolean readOnly)throws IOException {
         this.folder=Objects.requireNonNull(folder).toAbsolutePath().normalize();
         this.time=Objects.requireNonNull(time);this.readOnly=readOnly;
+        this.stockInventory=PlayerInventoryStorage.stock(this);
         if(!readOnly)createDirectoriesDurably(this.folder);
         try {
             if(!Files.readAttributes(this.folder,BasicFileAttributes.class,NOFOLLOW_LINKS).isDirectory())
@@ -62,6 +64,17 @@ public final class PlayerSaveFiles {
             if(!readOnly)throw missing;
         }
     }
+    /** The ordinary stock persistence owner is fixed for this store, including
+     * the pure snapshot encoder used by SavedWorldStart. */
+    public PlayerInventoryStorage<calcite.wire.ScalarItemStacks.Stack> stockInventory(){return stockInventory;}
+
+    /** Explicit detached named storage for an immutable typed registry. It is
+     * not the live admission path; ordinary stock remains the store default. */
+    public PlayerInventoryStorage<calcite.world.DeclaredItemSave.NamedStack> declaredInventory(
+            calcite.plugin.TypedItemEntityRegistry registry){
+        return PlayerInventoryStorage.declared(this,registry);
+    }
+
     /** Fresh player folders must be durable before acknowledging the first player rename. */
     private static void createDirectoriesDurably(Path folder)throws IOException{
         var missing=new ArrayList<Path>();

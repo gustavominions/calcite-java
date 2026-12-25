@@ -140,6 +140,8 @@ public final class StockCommandTree {
         addSelected(nodes,children,1648,id->id>=1649&&id<=1750);
         var clear=java.util.Set.of(379,380,381);
         addSelected(nodes,children,378,clear::contains);
+        // Only the actual stock presentation/membership team routes; no gameplay-policy or dynamic display commands.
+        addSelected(nodes,children,2214,id->id>=2215&&id<=2235&&id!=2219&&id!=2231&&id!=2232);
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
                 children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,base.root());
@@ -215,6 +217,9 @@ public final class StockCommandTree {
             case "resource" -> 43;
             case "resource_location" -> 44;
             case "rotation" -> 47;
+            case "score_holder" -> 48;
+            case "team" -> 54;
+            case "word" -> 62;
             case "swizzle" -> 53;
             case "team_color" -> 55;
             case "vec3" -> 61;

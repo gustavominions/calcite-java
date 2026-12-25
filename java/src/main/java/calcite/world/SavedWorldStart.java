@@ -22,7 +22,6 @@ import calcite.runtime.PreparedFreshRecipeBook;
 import calcite.runtime.PreparedSavedRecipeBook;
 import calcite.runtime.SavedPlayerPosition;
 import calcite.runtime.SavedDistanceOwner;
-import calcite.runtime.StockPlayerSlots;
 import calcite.runtime.PlayerProgressFiles;
 import calcite.runtime.PlayerStatisticsFiles;
 import calcite.wire.ScalarItemStacks.Stack;
@@ -3145,7 +3144,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     throw new IOException("saved stock requires an empty cursor");
                 if(stock.vitals()==null&&close.snapshot().profile().mode()!=AuthoritativeMovement.Mode.SURVIVAL)
                     throw new IOException("ordinary edited stock requires survival");
-                retained=StockPlayerSlots.write(data,stock.inventory(),selected);
+                retained=players.stockInventory().write(data,stock.inventory(),selected);
                 if(stock.vitals()!=null)retained=calcite.runtime.StockPlayVitals.merge(retained,stock.vitals());
             }
             if(book!=null){

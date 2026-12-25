@@ -1,0 +1,139 @@
+module rig.port_stock_team_witness
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import protocol.play.{ClientboundSetPlayerTeam,TeamBody,TeamParams}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import world.scoreboard.{Scoreboard,Team}
+import server.log.{Entry}
+
+fn hex(bytes: List<u8>)->String {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn packet(name: String,body: TeamBody)->String {
+    var w=Writer.new()
+    write_packet(ClientboundSetPlayerTeam{name:name.copy(),body:body.copy()},State.Play,mut w)
+    assert(w.problem()==none,"team packet")
+    return hex(w.into_bytes())
+}
+fn params(t: Team)->TeamParams{
+    return TeamParams{display_name:t.display_name.copy(),prefix:t.prefix.copy(),suffix:t.suffix.copy(),
+        name_tags:t.name_tags,collision:t.collision,color:t.color,options:t.options()}
+}
+fn joined(values: List<String>)->String {
+    var out=String()
+    for s in values{if not out.is_empty(){out.push_str(",")};out.push_str(s)}
+    return out
+}
+fn rows(b: Scoreboard)->String {
+    let Tag.Compound(data)=b.pack() else panic("pack")
+    if data.contains("Teams"){return data[String("Teams")].to_snbt()}
+    return String("[]")
+}
+fn show(b: Scoreboard,label: str,command: String,feedback: str,packets: List<String>){
+    println("{label}\t{command}\t{feedback}\t{joined(packets)}\t{rows(b)}\t{joined(b.team_names())}")
+}
+fn add(b: mut Scoreboard,name: String){
+    b.add_team(name.copy())
+    let t=b.teams[name].copy()
+    let one=packet(name.copy(),TeamBody{method:0,params:some(params(t))})
+    b.change_team(t.copy())
+    let two=packet(name.copy(),TeamBody{method:2,params:some(params(t))})
+    show(b,"add","team add {name}","commands.team.add.success",[one,two])
+}
+fn join(b: mut Scoreboard,name: String,member: String){
+    var packets=List<String>()
+    if let left=b.join_team(member.copy(),name.copy()){
+        packets.push(packet(left,TeamBody{method:4,players:[member.copy()]}))
+    }
+    packets.push(packet(name.copy(),TeamBody{method:3,players:[member.copy()]}))
+    show(b,"join","team join {name} {member}","commands.team.join.success.single",packets)
+}
+fn leave(b: mut Scoreboard,member: String){
+    var packets=List<String>()
+    var feedback="commands.team.leave.success.multiple"
+    if let left=b.leave_team(member.copy()){
+        packets.push(packet(left,TeamBody{method:4,players:[member.copy()]}))
+        feedback="commands.team.leave.success.single"
+    }
+    show(b,"leave","team leave {member}",feedback,packets)
+}
+fn color(b: mut Scoreboard,name: String,c: i32?){
+    var t=b.teams[name].copy()
+    let word=if c==none{String("reset")}else if c==some(1){String("dark_blue")}else{String("red")}
+    if t.color==c{show(b,"color","team modify {name} color {word}","commands.team.option.color.unchanged",[]);return}
+    t.color=c
+    b.change_team(t.copy())
+    let reply=if c==none{"commands.team.option.color.clear.success"}else{"commands.team.option.color.success"}
+    show(b,"color","team modify {name} color {word}",reply,[packet(name.copy(),TeamBody{method:2,params:some(params(t))})])
+}
+fn empty(b: mut Scoreboard,name: String){
+    let t=b.teams[name].copy()
+    var packets=List<String>()
+    for p in t.players{
+        _=b.leave_team(p.copy())
+        packets.push(packet(name.copy(),TeamBody{method:4,players:[p.copy()]}))
+    }
+    let reply=if packets.is_empty(){"commands.team.empty.unchanged"}else{"commands.team.empty.success"}
+    show(b,"empty","team empty {name}",reply,packets)
+}
+fn remove(b: mut Scoreboard,name: String){
+    b.remove_team(name.copy())
+    show(b,"remove","team remove {name}","commands.team.remove.success",[packet(name.copy(),TeamBody{method:1})])
+}
+fn snapshot(b: Scoreboard,label: str){
+    var packets=List<String>()
+    for (name,t) in b.teams{
+        var players=List<String>()
+        for p in t.players{players.push(p.copy())}
+        packets.push(packet(name.copy(),TeamBody{method:0,params:some(params(t)),players:players}))
+    }
+    show(b,label,String(""),"",packets)
+}
+pub fn main(){
+    var b=Scoreboard.fresh()
+    show(b,"list",String("team list"),"commands.team.list.teams.empty",[])
+    add(mut b,String("red"))
+    add(mut b,String("blue"))
+    add(mut b,String("empty"))
+    show(b,"duplicate",String("team add red"),"commands.team.add.duplicate",[])
+    join(mut b,String("red"),String("Alice"))
+    join(mut b,String("red"),String("bob"))
+    join(mut b,String("red"),String("#Aa"))
+    join(mut b,String("red"),String("#BB"))
+    join(mut b,String("blue"),String("bob"))
+    join(mut b,String("blue"),String("bob"))
+    color(mut b,String("blue"),some(1))
+    color(mut b,String("blue"),some(1))
+    color(mut b,String("red"),some(12))
+    snapshot(b,"initial-snapshot")
+    show(b,"list",String("team list red"),"commands.team.list.members.success",[])
+    color(mut b,String("blue"),none)
+    leave(mut b,String("bob"))
+    leave(mut b,String("bob"))
+    empty(mut b,String("red"))
+    empty(mut b,String("red"))
+    for i in 0..28 {add(mut b,"t{i}")}
+    snapshot(b,"grown")
+    for i in 0..26 {remove(mut b,"t{i}")}
+    snapshot(b,"shrunk")
+    remove(mut b,String("blue"))
+    join(mut b,String("red"),String("Alice"))
+    color(mut b,String("red"),none)
+    snapshot(b,"before-reopen")
+    var root=JavaHashMap<String,Tag>()
+    root.insert(String("data"),b.pack())
+    var lines=List<Entry>()
+    let loaded=Scoreboard.load(root,mut lines)
+    assert(lines.is_empty(),"reload diagnostics")
+    snapshot(loaded,"reopen")
+    var legacyRoot=JavaHashMap<String,Tag>()
+    legacyRoot.insert(String("data"),parse(String("\{Teams:[\{Name:\"loaded\",AllowFriendlyFire:1b,SeeFriendlyInvisibles:1b,NameTagVisibility:\"always\",DeathMessageVisibility:\"always\",CollisionRule:\"always\",Players:[\"Alice\"]\}]\}"))!)
+    var legacyLines=List<Entry>()
+    var legacy=Scoreboard.load(legacyRoot,mut legacyLines)
+    assert(legacyLines.is_empty(),"legacy read")
+    join(mut legacy,String("loaded"),String("Bob"))
+}

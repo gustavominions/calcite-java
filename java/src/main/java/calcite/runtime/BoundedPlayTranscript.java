@@ -169,6 +169,48 @@ public final class BoundedPlayTranscript {
             selectorEntered=next;
         }
         long selectorEntryOrder(){return selectorEntered;}
+        private List<byte[]> scoreboardJoin=List.of();
+        private boolean scoreboardJoinBound;
+        Session withScoreboardJoin(List<byte[]> packets)throws IOException{
+            if(scoreboardJoinBound)throw new IllegalStateException("scoreboard join already bound");
+            var teams=new java.util.HashSet<String>();
+            var objectives=new java.util.HashSet<String>();
+            var slots=new java.util.HashSet<calcite.wire.PlayScoreboardPackets.DisplaySlot>();
+            var scores=new java.util.HashSet<List<String>>();
+            var bounded=new ArrayList<byte[]>(packets.size());
+            long bytes=0;boolean scoreboard=false;
+            int teamId=PacketRegistry.id(PLAY,PacketRegistry.Direction.CLIENTBOUND,"set_player_team");
+            for(byte[] raw:packets){
+                bytes+=raw.length;if(bytes>EGRESS_BYTE_LIMIT)throw new ProtocolException("scoreboard join exceeds egress budget");
+                if(new PacketReader(raw).varInt()==teamId){
+                    var team=calcite.wire.PlayTeamPackets.decode(raw);
+                    if(scoreboard||!(team.action() instanceof calcite.wire.PlayTeamPackets.Add)||!teams.add(team.name()))
+                        throw new ProtocolException("invalid scoreboard join team");
+                }else{
+                    scoreboard=true;
+                    switch(calcite.wire.PlayScoreboardPackets.decode(raw)){
+                        case calcite.wire.PlayScoreboardPackets.SetObjective o -> {
+                            if(!(o.action() instanceof calcite.wire.PlayScoreboardPackets.Add)||!objectives.add(o.objective()))
+                                throw new ProtocolException("invalid scoreboard join objective");
+                        }
+                        case calcite.wire.PlayScoreboardPackets.SetDisplayObjective display -> {
+                            if(!slots.add(display.slot())||display.objective().isEmpty()||!objectives.contains(display.objective().orElseThrow()))
+                                throw new ProtocolException("invalid scoreboard join display");
+                        }
+                        case calcite.wire.PlayScoreboardPackets.SetScore score -> {
+                            if(!objectives.contains(score.objective())||!scores.add(List.of(score.holder(),score.objective())))
+                                throw new ProtocolException("invalid scoreboard join score");
+                        }
+                        default -> throw new ProtocolException("invalid scoreboard join packet");
+                    }
+                }
+                bounded.add(raw.clone());
+            }
+            scoreboardJoin=List.copyOf(bounded);scoreboardJoinBound=true;return this;
+        }
+        private List<byte[]> takeScoreboardJoin(){
+            var ready=scoreboardJoin;scoreboardJoin=List.of();return ready;
+        }
         private StockPlayInventoryOwner stockOwner;
         private StockPlayInventoryOwner.HeldSelection heldSelection;
         private LivePlayerPunch punch;
@@ -1074,6 +1116,10 @@ public final class BoundedPlayTranscript {
                 if(e.session.distance!=null)e.session.distance.enterInitial(e.latest,e.session.realm);
                 e.viewer=new SwingViewer(e,Thread.currentThread());
                 e.liveness=new ConnectionKeepAlive(now,e.authenticated.latencyMillis());
+                // Capture and send the current committed board exactly once,
+                // before any input, chunk publication or peer deltas.
+                var scoreboardInitial=e.session.takeScoreboardJoin();
+                if(!scoreboardInitial.isEmpty())e.emit(scoreboardInitial);
                 // The pre-chunk tail already emitted the initial center field.
                 e.session.view.track(new PlayerChunkView.View(chunk(e.session.initial),e.session.radius),e.session.initial.profile().body().alive());
                 installClientOptions(e);

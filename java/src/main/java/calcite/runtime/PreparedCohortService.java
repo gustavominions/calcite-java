@@ -281,6 +281,8 @@ public final class PreparedCohortService {
         default LiveItemEntities.HealDecision playerHeal(Player player,float amount,String reason)throws IOException {
             return new LiveItemEntities.HealDecision(false,amount);
         }
+        /** Current committed stock scoreboard/team join packets, captured at first owner Play tick. */
+        default List<byte[]> scoreboardJoinState()throws IOException {return List.of();}
         /** The saved/live scoreboard's RGB fallback for player locator icons, or -1. */
         default int locatorTeamColor(String profile){return -1;}
         /** Resolve stock player display names once for the ordered shutdown list. */
@@ -736,6 +738,7 @@ public final class PreparedCohortService {
                                 var owner=PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
                                         ids,packets);
                                 owner.withSelectorEntryClock(selectorEntries::incrementAndGet);
+                                owner.withScoreboardJoin(afterTick::scoreboardJoinState);
                                 var playPeer=slot.directPeer(policy.compressionThreshold()).inPlay();
                                 owner.withCohortConnection(playPeer);
                                 owner.withLocatorTeamColors(afterTick::locatorTeamColor);

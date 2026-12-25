@@ -27,7 +27,8 @@ public final class StockScoreboardCommands {
             "gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
     private static final int[] LOCATOR_COLORS={0x303030,0x0000aa,0x00aa00,0x00aaaa,0xaa0000,0xaa00aa,
             0xffaa00,0xaaaaaa,0x555555,0x5555ff,0x55ff55,0x55ffff,0xff5555,0xff55ff,0xffff55,0xffffff};
-    private final Map<String,Integer> locatorColors;
+    private volatile Map<String,Integer> locatorColors;
+    private StockTeamBoard teams;
     @FunctionalInterface private interface Writer { void write(CompoundTag before,CompoundTag next)throws IOException; }
     private final Writer writer;
     private CompoundTag durable,committed;
@@ -62,8 +63,10 @@ public final class StockScoreboardCommands {
         holderNames=ObjectiveSuggestionNames.from(scores.keySet().stream().map(ScoreKey::holder).toList());
         committedHolderNames=holderNames;
         durable=data;committed=packed();
-        // The stock scoreboard currently retains saved Teams without mutating team membership.
-        // Parse once when the owner opens it; no NBT copy or linear team scan on a locator tick.
+        // Do not normalize malformed/unfamiliar team records over their file.
+        // The existing display-name/color readers remain independent of this owner.
+        try{teams=StockTeamBoard.load(other.get("Teams"));}
+        catch(IllegalArgumentException unsupported){teams=null;}
         locatorColors=locatorColors(other.get("Teams"));
     }
     private void restore(CompoundTag data){
@@ -154,6 +157,13 @@ public final class StockScoreboardCommands {
             packets.add(new SetScore(e.getKey().holder,e.getKey().objective,value(e.getValue()),
                     Optional.ofNullable(e.getValue().children().get("display")),formatOnWire(e.getValue().children().get("format"))).encode());
         return List.copyOf(packets);
+    }
+    /** Join-time snapshot only: teams arrive before tracked objective data.
+     * Scoreboard mutations must not resend a team's Add packet. */
+    public synchronized List<byte[]> joinSnapshot()throws IOException{
+        var packets=new ArrayList<byte[]>();
+        if(teams!=null)packets.addAll(teams.snapshot());
+        packets.addAll(snapshot());return List.copyOf(packets);
     }
     private CompoundTag packed(){
         var fields=new LinkedHashMap<>(other);
@@ -303,12 +313,165 @@ public final class StockScoreboardCommands {
         return action.equals("simple")?reply(feedback,false,"commands.trigger.simple.success",formatted):
                 reply(feedback,false,"commands.trigger."+action+".success",formatted,number(amount));
     }
+    private static TranslatableText.Text teamShown(StockTeamBoard.Team t){
+        var fields=new LinkedHashMap<String,Tag>();
+        if(t.display() instanceof CompoundTag c)fields.putAll(c.children());else fields.put("text",t.display());
+        fields.put("insertion",new StringTag(t.name()));
+        fields.put("hover_event",new CompoundTag(Map.of("action",new StringTag("show_text"),"value",new StringTag(t.name()))));
+        var out=new LinkedHashMap<String,Tag>();
+        out.put("translate",new StringTag("chat.square_brackets"));
+        out.put("with",new ListTag(10,List.of(new CompoundTag(fields))));
+        if(t.color()!=null)out.put("color",new StringTag(t.color()));
+        return new TranslatableText.Text(new CompoundTag(out));
+    }
+    private static Tag formattedList(List<Tag> values){
+        if(values.isEmpty())return new StringTag("");
+        if(values.size()==1)return values.getFirst();
+        var parts=new ArrayList<Tag>();
+        for(Tag value:values){
+            if(!parts.isEmpty())parts.add(new CompoundTag(Map.of("text",new StringTag(", "),"color",new StringTag("gray"))));
+            parts.add(value instanceof StringTag?new CompoundTag(Map.of("text",value)):value);
+        }
+        return new CompoundTag(Map.of("text",new StringTag(""),"extra",new ListTag(10,parts)));
+    }
+    private List<String> teamHolders(String token,PreparedCohortService.Player source,List<PreparedCohortService.Player> players){
+        if(token.startsWith("@")){
+            if(source==null||token.length()<2||token.charAt(1)=='e'||token.charAt(1)=='n')
+                throw new StockPlayerSelectors.UnsupportedOption("team entity target");
+            return StockPlayerSelectors.select(token,source,players).stream().map(PreparedCohortService.Player::name).toList();
+        }
+        if(token.equals("*"))return holderNames.ascending();
+        if(token.startsWith("\"")||token.startsWith("'"))throw new StockPlayerSelectors.UnsupportedOption("quoted team holder");
+        // UUID holder resolution needs native resident-owner lookup. Do not
+        // silently treat a potential resident as an offline name.
+        try{java.util.UUID.fromString(token);throw new StockPlayerSelectors.UnsupportedOption("team UUID holder");}
+        catch(IllegalArgumentException notUuid){}
+        if(!token.startsWith("#"))for(var p:players)if(p.name().equalsIgnoreCase(token))return List.of(p.name());
+        return List.of(token);
+    }
+    private TranslatableText.Text teamHolderShown(String holder,List<PreparedCohortService.Player> players){
+        for(var p:players)if(p.name().equals(holder)){
+            var names=StockChatNames.context(chatData(),players,ignored->Optional.empty());
+            return new TranslatableText.Text(names.player(p).orElseGet(()->new StringTag(holder)));
+        }
+        return text(holder);
+    }
+    private static byte[] teamPacket(String name,calcite.wire.PlayTeamPackets.Action action)throws IOException{
+        return new calcite.wire.PlayTeamPackets.Team(name,action).encode();
+    }
+    private void commitTeams(StockTeamBoard next,List<byte[]> packets,PreparedCohortService.CommandAccess access)throws IOException{
+        Tag packed=next.packed();
+        var colors=locatorColors(packed);
+        if(packed==null)other.remove("Teams");else other.put("Teams",packed);
+        save(); // if refused, restore() reinstalls the prior raw saved data
+        teams=next;
+        locatorColors=colors;
+        if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
+    }
+    private Optional<List<byte[]>> executeTeam(String command,boolean feedback,PreparedCohortService.Player source,
+            List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException{
+        if(teams==null)return Optional.empty();
+        var in=new StockCommandInput(command);in.take();String verb=in.take();
+        try{
+            if(verb.equals("list")&&!in.more()){
+                var names=teams.names();
+                if(names.isEmpty())return reply(feedback,false,"commands.team.list.teams.empty");
+                var shown=names.stream().map(n->teamShown(teams.team(n)).value()).toList();
+                return reply(feedback,false,"commands.team.list.teams.success",number(names.size()),new TranslatableText.Text(formattedList(shown)));
+            }
+            var next=new StockTeamBoard(teams);
+            var packets=new ArrayList<byte[]>();
+            if(verb.equals("leave")){
+                String token=in.take();var holders=teamHolders(token,source,players);
+                if(holders.isEmpty())return reply(true,true,token.equals("*")?"argument.scoreHolder.empty":"argument.entity.notfound.entity");
+                // Preflight every old team before any staged edits.
+                for(String member:holders){var t=teams.membership(member);if(t!=null&&!t.mutable())return Optional.empty();}
+                var left=new ArrayList<String>();
+                for(String member:holders){
+                    var old=next.membership(member);if(old==null)continue;
+                    next.removeMember(old.name(),member);left.add(member);
+                    packets.add(teamPacket(old.name(),new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(member))));
+                }
+                if(!left.isEmpty())commitTeams(next,packets,access);
+                return left.size()==1?reply(feedback,false,"commands.team.leave.success.single",teamHolderShown(left.getFirst(),players)):
+                        reply(feedback,false,"commands.team.leave.success.multiple",number(left.size()));
+            }
+            String name=in.take();var t=teams.team(name);
+            if(verb.equals("add")){
+                if(in.more())return Optional.empty(); // dynamic/custom component resolution not installed
+                if(t!=null)return reply(true,true,"commands.team.add.duplicate");
+                var made=next.create(name);
+                packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.Add(made.params(),List.of())));
+                // Native add always also sends the display-name update, even without an explicit name.
+                packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.Update(made.params())));
+                commitTeams(next,packets,access);
+                return reply(feedback,false,"commands.team.add.success",teamShown(made));
+            }
+            if(t==null)return reply(true,true,"team.notFound",text(name));
+            if(verb.equals("list")){
+                var members=t.members().names();members.sort(String::compareTo);
+                if(members.isEmpty())return reply(feedback,false,"commands.team.list.members.empty",teamShown(t));
+                var components=members.stream().map(n->(Tag)new CompoundTag(Map.of("text",new StringTag(n),"color",new StringTag("green")))).toList();
+                return reply(feedback,false,"commands.team.list.members.success",teamShown(t),number(members.size()),new TranslatableText.Text(formattedList(components)));
+            }
+            if(!t.mutable())return Optional.empty();
+            switch(verb){
+                case "remove" -> {
+                    next.remove(name);packets.add(teamPacket(name,calcite.wire.PlayTeamPackets.Remove.INSTANCE));
+                    commitTeams(next,packets,access);
+                    return reply(feedback,false,"commands.team.remove.success",teamShown(t));
+                }
+                case "empty" -> {
+                    var members=t.members().names();
+                    if(members.isEmpty())return reply(true,true,"commands.team.empty.unchanged");
+                    for(String member:members){
+                        next.removeMember(name,member);packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(member))));
+                    }
+                    commitTeams(next,packets,access);
+                    return reply(feedback,false,"commands.team.empty.success",number(members.size()),teamShown(t));
+                }
+                case "join" -> {
+                    List<String> holders;String token=null;
+                    if(in.more()){
+                        token=in.take();holders=teamHolders(token,source,players);
+                    }else{
+                        if(source==null||players.stream().noneMatch(p->p.id().equals(source.id())))
+                            return reply(true,true,"permissions.requires.entity");
+                        holders=List.of(source.name());
+                    }
+                    if(holders.isEmpty())return reply(true,true,"*".equals(token)?"argument.scoreHolder.empty":"argument.entity.notfound.entity");
+                    for(String member:holders){var old=teams.membership(member);if(old!=null&&!old.mutable())return Optional.empty();}
+                    for(String member:holders){
+                        var old=next.membership(member);
+                        if(old!=null){next.removeMember(old.name(),member);packets.add(teamPacket(old.name(),new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(member))));}
+                        next.addMember(name,member);packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.AddPlayers(List.of(member))));
+                    }
+                    commitTeams(next,packets,access);
+                    return holders.size()==1?reply(feedback,false,"commands.team.join.success.single",teamHolderShown(holders.getFirst(),players),teamShown(t)):
+                            reply(feedback,false,"commands.team.join.success.multiple",number(holders.size()),teamShown(t));
+                }
+                case "modify" -> {
+                    if(!in.take().equals("color"))return Optional.empty();
+                    String color=in.take();if(color.equals("reset"))color=null;
+                    else if(!StockTeamBoard.COLORS.contains(color))return Optional.empty();
+                    if(java.util.Objects.equals(color,t.color()))return reply(true,true,"commands.team.option.color.unchanged");
+                    next.color(name,color);var updated=next.team(name);
+                    packets.add(teamPacket(name,new calcite.wire.PlayTeamPackets.Update(updated.params())));
+                    commitTeams(next,packets,access);
+                    return color==null?reply(feedback,false,"commands.team.option.color.clear.success",teamShown(updated)):
+                            reply(feedback,false,"commands.team.option.color.success",teamShown(updated),text(color));
+                }
+                default -> {return Optional.empty();}
+            }
+        }catch(IllegalArgumentException|StockPlayerSelectors.UnsupportedOption unsupported){return Optional.empty();}
+    }
     public synchronized Optional<List<byte[]>> execute(String command,int permission,boolean feedback,PreparedCohortService.Player source,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
         if(permission<0||permission>4)return Optional.empty();
         if(command.startsWith("trigger "))return trigger(command,permission,feedback,source,players,access);
-        if(permission<2||!command.startsWith("scoreboard "))return Optional.empty();
+        if(permission<2||(!command.startsWith("scoreboard ")&&!command.startsWith("team ")))return Optional.empty();
         if(!StockCommandInput.valid(command,permission))return Optional.empty();
+        if(command.startsWith("team "))return executeTeam(command,feedback,source,players,access);
         var in=new StockCommandInput(command);in.take();
         String group=in.take(),verb=in.take();
         var previous=tracked();

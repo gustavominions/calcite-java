@@ -777,6 +777,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return true;
     }
 
+    @FunctionalInterface interface ScoreboardJoinSource {List<byte[]> snapshot()throws IOException;}
+    private ScoreboardJoinSource scoreboardJoin;
+    void withScoreboardJoin(ScoreboardJoinSource source){
+        if(peerUsed.get()||scoreboardJoin!=null)throw new IllegalStateException("scoreboard join source already bound");
+        scoreboardJoin=Objects.requireNonNull(source);
+    }
+
     private java.util.function.LongSupplier selectorEntryClock;
     void withSelectorEntryClock(java.util.function.LongSupplier clock){
         if(peerUsed.get()||selectorEntryClock!=null)throw new IllegalStateException("selector entry clock already bound");
@@ -873,6 +880,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }
             if (localPresence != null) localPresence.arm(source, joined, anchor);
             if(ticketLevel==null)session.stampSelectorEntry();
+            if(scoreboardJoin!=null)session.withScoreboardJoin(scoreboardJoin.snapshot());
             return session;
         } catch (IOException | RuntimeException e) {
             if (session == null) chunks.close(); else session.close();

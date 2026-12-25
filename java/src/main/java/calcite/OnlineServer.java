@@ -200,7 +200,10 @@ final class OnlineServer {
         });
         Runtime.getRuntime().addShutdownHook(shutdown);
         try {
-            if(holder!=null&&holder.shouldStop())return 0;
+            if(holder!=null){
+                holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&options.recordReplay==null);
+                if(holder.shouldStop())return 0;
+            }
             serve(options, stopping,status,holder);
             return 0;
         } catch (InterruptedException interrupted) {
@@ -411,7 +414,10 @@ final class OnlineServer {
                                 System.err.println("Plugin data checkpoint failed: " + failure.getMessage());
                             }
                         }
-                        return !stopping.get() && (holder==null||!holder.shouldStop()) && tick < opts.ticks;
+                        return !stopping.get() && (holder==null||!holder.acceptConsole()) && tick < opts.ticks;
+                    }
+                    public List<byte[]> scoreboardJoinState()throws IOException{
+                        return java.util.Objects.requireNonNull(scoreboard.get()).joinSnapshot();
                     }
                     public int locatorTeamColor(String profile){
                         var scores=scoreboard.get();return scores==null?-1:scores.locatorTeamColor(profile);
@@ -596,7 +602,7 @@ final class OnlineServer {
                 }
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(roster.get(), rate, update,
                         catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),
-                        java.util.Objects.requireNonNull(scoreboard.get()).snapshot());
+                        List.of());
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
                         presentation, callbacks, save->{

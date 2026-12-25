@@ -112,7 +112,8 @@ final class ReplayCommand {
                     @Override public PreparedJoinPresentation presentation(PinnedVanillaRegistrySnapshot registries,
                             PreparedCohortService.TicketedWorld world){return new PreparedJoinPresentation(registries,
                                     (ack,placed)->OnlineServer.view(advertised,rate,update,catalog,placed,
-                                            operatorLevel(ack.profile().id()),scoreboard.snapshot()));}
+                                            operatorLevel(ack.profile().id()),java.util.List.of()));}
+                    @Override public java.util.List<byte[]> scoreboardJoinState()throws IOException{return scoreboard.joinSnapshot();}
                     @Override public int operatorLevel(UUID player){return opts.operators().getOrDefault(player,0);}
                     @Override public java.util.Optional<LiveBlockPublications> publications(){return java.util.Optional.of(publications);}
                     @Override public java.util.Optional<TickRate> rate(){return java.util.Optional.of(rate);}

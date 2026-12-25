@@ -11,17 +11,24 @@ final class ObjectiveSuggestionNames {
     private static final int MIN=32; // expected 16 at load factor .5
     private String[] keys;
     private int size;
+    private final int loadNumerator;
 
-    private ObjectiveSuggestionNames() {keys=new String[MIN];}
+    private ObjectiveSuggestionNames(int loadNumerator) {keys=new String[MIN];this.loadNumerator=loadNumerator;}
     private ObjectiveSuggestionNames(ObjectiveSuggestionNames previous) {
         keys=previous.keys.clone();
-        size=previous.size;
+        size=previous.size;loadNumerator=previous.loadNumerator;
     }
     static ObjectiveSuggestionNames from(Iterable<String> names) {
-        var out=new ObjectiveSuggestionNames();
+        var out=new ObjectiveSuggestionNames(2);
         for(String name:names)out.put(name);
         return out;
     }
+    static ObjectiveSuggestionNames fromTeams(Iterable<String> names) {
+        var out=new ObjectiveSuggestionNames(3);
+        for(String name:names)out.put(name);
+        return out;
+    }
+    private int maxFill(){return keys.length/4*loadNumerator;}
     ObjectiveSuggestionNames added(String name) {
         var next=new ObjectiveSuggestionNames(this);
         next.put(name);
@@ -33,7 +40,7 @@ final class ObjectiveSuggestionNames {
         if(at<0)throw new IllegalStateException("missing scoreboard order key");
         next.shift(at);
         next.size--;
-        if(next.keys.length>MIN&&next.size<next.keys.length/8)next.rehash(next.keys.length/2);
+        if(next.keys.length>MIN&&next.size<next.maxFill()/4)next.rehash(next.keys.length/2);
         return next;
     }
     boolean contains(String name){return find(name)>=0;}
@@ -63,9 +70,9 @@ final class ObjectiveSuggestionNames {
         int at=find(name);
         if(at>=0)return;
         keys[~at]=name;
-        if(size++>=keys.length/2){
-            // Fit size+1 at .5, as native rehash on insert.
-            int required=Math.multiplyExact(size+1,2);
+        if(size++>=maxFill()){
+            // Fit size+1 at the native map's .5 or .75 load factor.
+            int required=Math.toIntExact(((long)(size+1)*4+loadNumerator-1)/loadNumerator);
             rehash(Math.max(MIN,Integer.highestOneBit(required-1)<<1));
         }
     }

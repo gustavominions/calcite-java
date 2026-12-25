@@ -18,6 +18,7 @@ public final class ReplayDriver {
         PreparedCohortService.TicketedWorld openWorld(SavedWorldStart save)throws IOException;
         PreparedWorldPlay.JoinPackets presentation(PinnedVanillaRegistrySnapshot registries,
                 PreparedCohortService.TicketedWorld world)throws IOException;
+        default List<byte[]> scoreboardJoinState()throws IOException{return List.of();}
         /** Install the same gameplay callbacks used by the recording owner. */
         default void configure(PreparedWorldPlay peer)throws IOException {}
         default int operatorLevel(java.util.UUID player){return 0;}
@@ -84,6 +85,7 @@ public final class ReplayDriver {
                                         ids,packets);
                                 try {
                                     peer.withTicketedWorld(world,registries);
+                                    peer.withScoreboardJoin(env::scoreboardJoinState);
                                     peer.withCohortHat(body->peers.values().forEach(viewer->tracking.sendHat(peer.peerId(),viewer,body)));
                                     peer.withCohortCollision(box->{
                                         var actor=peer.peerState().orElse(null);

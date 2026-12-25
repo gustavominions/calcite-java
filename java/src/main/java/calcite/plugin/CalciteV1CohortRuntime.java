@@ -805,6 +805,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         return host.commandTree(projected,CalciteV1Commands.Source.player(handle(player.id())),stockRoots);
     }
 
+    @Override public List<byte[]> scoreboardJoinState()throws IOException{return next.scoreboardJoinState();}
     @Override public int locatorTeamColor(String profile){return next.locatorTeamColor(profile);}
     @Override public calcite.runtime.StockSignedMessageCommands.Names shutdownNames(List<PreparedCohortService.Player> players) {
         return next.shutdownNames(players);

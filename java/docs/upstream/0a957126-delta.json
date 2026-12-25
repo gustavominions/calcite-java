@@ -1435,7 +1435,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Typed state/item/entity/block declaration and wider feature filters, named block persistence, explicit approved shown and entity projection; production stock shared strict player slot layout plus explicit detached typed named custom item save/rebind with actually persisted NBT, exact stock legacy NBT and retained backup. No custom wire/live guest item/entity admission or full mod ABI."
+      "java_evidence": "Typed declaration facts, actual wider selected feature predicates/approved shown+block entity recipient projections, exact generated order, named typed item save/rebind and actual immutable per-file inventory holder with same stock compressed bytes. Live custom wire/inventory/guest admission and complete ABI still missing."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1516,7 +1516,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Actual first opt-in local process holder for same JVM/application only, private parent-controlled stop/restart, successful clean child save/exit before restart, failure/abrupt exit not retried, stop wins. Two child PIDs and actual world lease/persistence verified on Linux. No public native restart dispatcher, port adoption, Windows proof or complete deep sleep."
+      "java_evidence": "Actual opt-in same-JVM application supervisor, explicit private owner markers and held child console-only bounded stop/restart. Successful save/exit before two distinct PID reopens, stop wins, one-shot/EOF controls. No full native Windows/process group/port transfer/deep sleep/general command claim."
     },
     {
       "commit": "6736137a6e2f167a15d862e0b30bcbb90bec1424",
@@ -1902,7 +1902,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Actual native holder membership+order across growth/shrink/removal and retained empty holders, wildcard order/owner rollback, 202 exact journal batches, native 12 lists, 64 wildcard scores. Native team/packet/format/perf remain separate."
+      "java_evidence": "Actual player scoreboard holder membership/order incl native wildcard and rollback; current stock team owner limited supported add/list/remove/empty/join/leave and visual color, 78 native outcomes/154 packet bodies/70 durable batches. First owner Play snapshot before input, later delta only. No unsupported gameplay teams policy/resident UUID/perf authority change."
     },
     {
       "commit": "6ef0c3732f1eec3e38e0ed2cdea62e939de44eb2",
@@ -2461,7 +2461,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Supported FAR distance and native post-selection rejection RNG; chunk-major category scan and initial global category-cap snapshot now verified 64 closed traces,96 mixed owner sequences/1359 residents plus16 cap boundary cases. Native sendable candidate shuffle/shared stream phase and complete per-cell/region spawn machinery remains absent."
+      "java_evidence": "FAR supported animals/native rejected-monster RNG, chunk-category order and initial global cap; explicit native candidate consumer shuffles all ordered sendables including disabled/no-player/cap before eligibility, 320 exact source-derived tapes. Actual production candidate list/phase/stream binding awaits owner proof."
     },
     {
       "commit": "89ba09234298348691e65f050aefb3bc9375b794",
