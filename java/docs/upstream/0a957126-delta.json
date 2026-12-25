@@ -774,7 +774,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Saved and stock generator 3D camera/material filters and actual structure start/ref overlays incl external owner and selected bbox. Mixed binary palette renderer decoder fix: 11520/11520 exact native image pixels, and 4/4 native dense raw centers exact 393216 block/biome IDs and 4096 height cells. 3/4 canonical metadata exact; owner block entity order differs, values exact. Other custom generator/3D concerns open."
+      "java_evidence": "Saved and stock generator scene/overlay/filter, exact 11520 native pixels after mixed palette decoder fix. Four seed42 raw centers dense and canonical metadata now exact (393216 block+biome IDs,4096 heights, ordered block entities/structures/ticks); separate owner fix. Other custom generator scope open."
     },
     {
       "commit": "782e520a882843871e76ece0a0de0a05bcc86b02",
@@ -1421,7 +1421,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Detached custom state codec/template facts, client block entity projection, custom feature callback/site and selected pack binding, detached datafix.given, typed item/entity and ordered block declarations. Live mod/ABI remains unsupported."
+      "java_evidence": "Detached custom state codec/template facts, client projection, selected-pack feature callback/site, detached migration, item/entity/block declarations; actual generated block entity owner real/pending native order now verified. Live mod ABI still missing."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -3534,7 +3534,8 @@
         "src/test/storage_refused.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Actual provider-ended lifecycle absent. Existing ordinary preflight independence tested: rejected terrain/player A preflight has no healthy mutations; peer B/world/terrain writes recover exactly. Not native provider failure/global fence parity."
     },
     {
       "commit": "2e04345ed5d02034a1af7b3d550996766a734800",

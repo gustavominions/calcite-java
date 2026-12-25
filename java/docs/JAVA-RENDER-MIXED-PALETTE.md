@@ -72,3 +72,9 @@ sealed native receipt: generated outside-owner overlay and selected-bounds
 CLI match independent ordinary generated Java saves in all 11,520 pixels,
 and independently reconstructed native raw terrain and actual structure
 metadata in all 11,520 pixels (0/5,760 differences in each image).
+
+The list-order difference recorded above was independently fixed in the
+subsequent [generated block entity owner change](JAVA-GENERATED-BLOCK-ENTITY-ORDER.md).
+Repeating the same four-center native witness produced 4/4 exact canonical
+metadata receipts, including ordered block entities. The historical
+pre-fix measurement remains shown for provenance.

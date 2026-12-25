@@ -27,8 +27,16 @@ public final class SculkPendingHandoffTest {
         var chest=new FeatureRegion.Pos(0,10,0);
         region.set(chest,SurfaceAssets.state("minecraft:chest"),2);
         region.lootChest(chest,"minecraft:chests/spawn_bonus_chest",1L);
-        try{FeatureRegion.blockEntityTags(chunks.get(4));throw new AssertionError("unsupported mixed marker order accepted");}
-        catch(UnsupportedOperationException expectedFailure){}
+        var mixed=HashSet.<FeatureRegion.Pos>newHashSet(Math.max(12,copy.size()));
+        mixed.addAll(copy.keySet());mixed.add(chest);
+        var mixedTags=FeatureRegion.blockEntityTags(chunks.get(4));
+        assert mixedTags.stream().map(m->new FeatureRegion.Pos(((IntTag)m.children().get("x")).value(),
+                ((IntTag)m.children().get("y")).value(),((IntTag)m.children().get("z")).value())).toList().equals(List.copyOf(mixed));
+        for(var tag:mixedTags){
+            var m=tag.children();
+            boolean real=new StringTag("minecraft:chest").equals(m.get("id"));
+            assert new ByteTag((byte)(real?0:1)).equals(m.get("keepPacked"));
+        }
         region.set(chest,air,2);
         assert markers.equals(FeatureRegion.blockEntityTags(chunks.get(4)));
     }

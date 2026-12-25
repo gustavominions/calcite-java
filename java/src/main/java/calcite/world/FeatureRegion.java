@@ -103,12 +103,23 @@ final class FeatureRegion {
         List<RuntimePalette> savedBiomes;
         boolean savedHeights;
         final Map<Pos,BlockEntity> blockEntities=new HashMap<>();
+        // Track the actual real-map transitions. The native replay of put/remove
+        // operations cannot be reconstructed from surviving tags or coordinates.
+        private GeneratedBlockEntityOrder.RealPositions realOrder;
+        void putReal(Pos at){
+            if(realOrder==null)realOrder=new GeneratedBlockEntityOrder.RealPositions();
+            realOrder.put(at);
+        }
+        void removeReal(Pos at){
+            if(realOrder==null||!realOrder.contains(at))throw new IllegalStateException("untracked generated real block entity "+at);
+            realOrder.remove(at);
+        }
         // ProtoChunk's pending map is distinct from its real block-entity map.
         // Allocate only for a column that actually receives a marker.
-        Map<Pos,Boolean> pending;
+        GeneratedBlockEntityOrder.PendingPositions pending;
         void putPending(Pos at){
-            if(pending==null)pending=new HashMap<>();
-            pending.put(at,true);
+            if(pending==null)pending=new GeneratedBlockEntityOrder.PendingPositions();
+            pending.put(at);
         }
         void removePending(Pos at){if(pending!=null)pending.remove(at);}
         boolean hasRealBlockEntities(){return blockEntities.values().stream().anyMatch(BlockEntity::real);}
@@ -461,7 +472,8 @@ final class FeatureRegion {
                 c.putPending(at);
             }
         } else if(facts.blockEntity(before)) {
-            c.blockEntities.remove(at);
+            var removed=c.blockEntities.remove(at);
+            if(removed!=null&&removed.real)c.removeReal(at);
             c.removePending(at);
         }
         if((flags&UPDATE_KNOWN_SHAPE)==0) switch(FeatureFacts.block(state)) {
@@ -502,7 +514,7 @@ final class FeatureRegion {
         fields.put("id",new StringTag(kind));
         fields.put("x",new IntTag(p.x)); fields.put("y",new IntTag(p.y)); fields.put("z",new IntTag(p.z));
         c.blockEntities.put(p,new BlockEntity(new CompoundTag(fields),true));
-        c.removePending(p);
+        c.putReal(p);c.removePending(p);
     }
 
     void resetSulfurCountdown(Pos p) {
@@ -596,28 +608,48 @@ final class FeatureRegion {
         setBlockEntity(p,"minecraft:brushable_block",fields);
     }
 
-    /** Saved real or pending-only generated block entities. Mixed ordering still requires
-     * the native real-entity map log; reject it rather than inventing a combined order. */
+    /** Native full save map/key order for actual generated real and pending
+     * block entities. Preserve the existing state/type validation and tags. */
     static List<CompoundTag> blockEntityTags(Chunk chunk) {
-        if(!chunk.hasRealBlockEntities())return pendingTags(chunk);
-        var result=new ArrayList<CompoundTag>();
-        var entries=chunk.blockEntities.entrySet().stream().sorted(Map.Entry.comparingByKey(
-                Comparator.comparingInt(Pos::y).thenComparingInt(Pos::z).thenComparingInt(Pos::x))).toList();
-        for(var entry:entries) {
-            var at=entry.getKey();
-            var blockEntity=entry.getValue();
-            if(!blockEntity.real)throw new UnsupportedOperationException("unresolved generated block entity at "+at);
+        if(!chunk.hasRealBlockEntities()){
+            if(chunk.realOrder!=null&&chunk.realOrder.size()!=0)
+                throw new IllegalStateException("generated real entity map retained an absent tag");
+            return pendingTags(chunk);
+        }
+        var kept=new HashMap<Pos,CompoundTag>();
+        var markers=new HashMap<Pos,CompoundTag>();
+        if(chunk.realOrder==null)throw new IllegalStateException("generated real block entity map missing");
+        int reals=0;
+        for(var entry:chunk.blockEntities.entrySet()){
+            var at=entry.getKey();var entity=entry.getValue();
+            if(!entity.real){
+                if(chunk.pending==null||!chunk.pending.contains(at)
+                        ||!(entity.data instanceof CompoundTag marker)
+                        ||!new StringTag("DUMMY").equals(marker.children().get("id")))
+                    throw new UnsupportedOperationException("unresolved generated block entity at "+at);
+                var saved=new LinkedHashMap<>(marker.children());
+                saved.put("keepPacked",new ByteTag((byte)1));markers.put(at,new CompoundTag(saved));continue;
+            }
+            reals++;
+            if(!chunk.realOrder.contains(at))throw new IllegalStateException("untracked generated real block entity at "+at);
             if(at.y<chunk.level.minY()||at.y>=chunk.level.topExclusive())continue;
-            var data=(CompoundTag)blockEntity.data;
+            var data=(CompoundTag)entity.data;
             if(!(data.children().get("id") instanceof StringTag id))continue;
             // Bulk section writes can replace the block without updating the proto entity.
             String kind;
-            try { kind=StockTemplateBlockEntities.kind(chunk.state(at),data); }
-            catch(UnsupportedOperationException noBlockEntity) { continue; }
+            try {kind=StockTemplateBlockEntities.kind(chunk.state(at),data);}
+            catch(UnsupportedOperationException noBlockEntity){continue;}
             if(!kind.equals(id.value()))continue;
             var saved=new LinkedHashMap<>(data.children());
-            saved.put("keepPacked",new ByteTag((byte)0));
-            result.add(new CompoundTag(saved));
+            saved.put("keepPacked",new ByteTag((byte)0));kept.put(at,new CompoundTag(saved));
+        }
+        if(reals!=chunk.realOrder.size()||(chunk.pending==null?0:chunk.pending.size())!=markers.size())
+            throw new IllegalStateException("generated entity owner map disagrees with tags");
+        var result=new ArrayList<CompoundTag>();
+        for(var at:GeneratedBlockEntityOrder.save(chunk.realOrder,chunk.pending,kept.keySet())){
+            var tag=kept.get(at);if(tag==null)tag=markers.get(at);
+            if(tag==null)throw new IllegalStateException("saved block entity order has no tag at "+at);
+            result.add(tag);
         }
         return List.copyOf(result);
     }
@@ -725,11 +757,9 @@ final class FeatureRegion {
      * map to LevelChunk's reserved map, then to getBlockEntitiesPos's HashSet. */
     private static List<CompoundTag> pendingTags(Chunk chunk) {
         if(chunk.blockEntities.isEmpty())return List.of();
-        if(chunk.pending==null||!chunk.pending.keySet().equals(chunk.blockEntities.keySet()))
+        if(chunk.pending==null||!new java.util.HashSet<>(chunk.pending.order()).equals(chunk.blockEntities.keySet()))
             throw new UnsupportedOperationException("unresolved mixed generated block entities");
-        var waiting=HashMap.<Pos,Boolean>newHashMap(chunk.pending.size());
-        for(var at:chunk.pending.keySet())waiting.put(at,true);
-        var set=java.util.HashSet.<Pos>newHashSet(Math.max(12,waiting.size()));set.addAll(waiting.keySet());
+        var set=GeneratedBlockEntityOrder.save(null,chunk.pending,Set.of());
         var markers=new ArrayList<CompoundTag>();
         for(var at:set){
             var entity=chunk.blockEntities.get(at);

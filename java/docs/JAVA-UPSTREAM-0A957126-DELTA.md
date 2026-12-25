@@ -270,3 +270,20 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   calf and chicken owner turns keep age/egg timer unchanged while living
   controls proceed; Anvil reopen verified. No generalized dead-travel
   implementation claimed.
+
+## Thirteenth validated slices
+
+- The separate ordered block-entity owner discrepancy in the shipwreck
+  fixture is fixed, using stateful native map/set insertion/removal
+  semantics for real and pending generated entries, not sorted NBT
+  output. Native 18/18 collection rows, 9/9 actual FeatureRegion rows
+  and actual four-center witness now 4/4 strict canonical metadata and
+  dense frames. No terrain or RNG change asserted.
+- #1844 external provider-ended owner remains absent. Existing ordinary
+  preflight refusal isolation verified at real saved owner: rejected
+  terrain/player data leaves three healthy journal batches untouched;
+  healthy peer/world/terrain bytes exactly recovered after cold open.
+- The preceding twelve batches' 1,096 production source files and
+  885 test source files plus the ordinary isolation test compiled in
+  the integrated JDK21 checkout; new entity order classes compiled and
+  focused feature/sculk/pack regressions passed.

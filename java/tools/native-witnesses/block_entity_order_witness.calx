@@ -1,0 +1,69 @@
+module rig.block_entity_order_witness
+import world.pos.{BlockPos}
+
+fn position(i: i32) -> BlockPos {
+    return BlockPos { x: -736 + i % 16, y: 40 + i / 16, z: 448 + (i * 7) % 16 }
+}
+
+// Same hash within a single in-bounds 16 x384 x16 column.
+fn collided(i: i32) -> BlockPos {
+    return BlockPos { x: -730, y: 300 - i * 31, z: 448 + i }
+}
+
+fn row(label: String, reals: OpenHashMap<BlockPos, bool>, pending: JavaHashMap<BlockPos, bool>) {
+    var names = List<String>()
+    for (p, _) in reals { names.push("{p.x},{p.y},{p.z}") }
+    println("{label}:proto={names.join(";")}")
+    var held = OpenHashMap<BlockPos, bool>()
+    for (p, _) in reals { held.insert(p,true) }
+    var waiting = JavaHashMap<BlockPos, bool>()
+    waiting.reserve(pending.len())
+    for (p, _) in pending { waiting.insert(p,true) }
+    var set = JavaHashSet<BlockPos>()
+    set.reserve(if waiting.len() > 12 { waiting.len() } else { 12 })
+    for (p, _) in waiting { set.insert(p) }
+    for (p, _) in held { set.insert(p) }
+    var out = List<String>()
+    for p in set { out.push("{p.x},{p.y},{p.z}") }
+    println("{label}:save={out.join(";")}")
+}
+
+pub fn main() {
+    var real = OpenHashMap<BlockPos, bool>()
+    var pending = JavaHashMap<BlockPos, bool>()
+    for i in 0..96 { real.insert(position(i),true) }
+    row(String("grow"),real.copy(),pending.copy())
+    for i in 0..83 { _ = real.remove(position(i)) }
+    row(String("shrink"),real.copy(),pending.copy())
+    for i in 0..13 { real.insert(position(i * 3),true) }
+    real.insert(position(0),true)
+    row(String("reinsert"),real.copy(),pending.copy())
+    for i in 100..148 { pending.insert(position(i),true) }
+    for i in 100..118 { _ = pending.remove(position(i)) }
+    for i in 103..112 { let p=position(i); _ = pending.remove(p); real.insert(p,true) }
+    row(String("mixed"),real.copy(),pending.copy())
+    var collisions = OpenHashMap<BlockPos, bool>()
+    var wait = JavaHashMap<BlockPos, bool>()
+    for i in 0..12 { collisions.insert(collided(i), true) }
+    row(String("real_collision"),collisions.copy(),wait.copy())
+    for i in 0..12 { wait.insert(collided(i),true) }
+    let empty = OpenHashMap<BlockPos,bool>()
+    row(String("pending_collision"),empty.copy(),wait.copy())
+    for i in 0..3 { _ = wait.remove(collided(i)) }
+    row(String("pending_remove"),empty.copy(),wait.copy())
+    let scramble: List<i32> = [6,1,9,0,11,5,2,4,10,7,3,8]
+    var mixed = OpenHashMap<BlockPos,bool>()
+    var half = JavaHashMap<BlockPos,bool>()
+    for i in 0..scramble.len() {
+        let p = collided(scramble[i])
+        if i % 2 == 0 { mixed.insert(p,true) } else { half.insert(p,true) }
+    }
+    row(String("mixed_collision"),mixed.copy(),half.copy())
+    for i in 0..scramble.len() {
+        let p = collided(scramble[i])
+        _ = mixed.remove(p)
+        _ = half.remove(p)
+        if i % 3 == 0 { half.insert(p,true) } else { mixed.insert(p,true) }
+    }
+    row(String("transfer_collision"),mixed.copy(),half.copy())
+}
