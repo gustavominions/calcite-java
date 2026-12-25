@@ -60,9 +60,10 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
                                 StockStructureTemplates featureTemplates) {
         this.center=Objects.requireNonNull(center); this.seed=seed; this.level=Objects.requireNonNull(level);
         this.settings=Objects.requireNonNull(settings); this.surfaces=Objects.requireNonNull(surfaces); this.facts=facts;
-        var completePasses=FeatureDependencyPlan.passes(center,1);
+        var dependencyPlan=FeatureDependencyPlan.cohort(center);
+        var completePasses=dependencyPlan.passes();
         int limit=30_000_000>>4;
-        var required=FeatureDependencyPlan.terrainFor(completePasses);
+        var required=dependencyPlan.terrain();
         for(var pos:required) {
             if(pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)
                 throw new IllegalArgumentException("flat feature cohort crosses the world boundary");
@@ -73,13 +74,14 @@ public final class FreshFlatDecoration implements StockWorldGeneration.Cohort {
             // and its air check stay in the pass's own column.
             var outputs=FeatureDependencyPlan.window(center,1);
             passes=decorator.hasFillLayers()?completePasses.stream().filter(outputs::contains).toList():List.of();
-            required=passes.isEmpty()?java.util.Set.copyOf(outputs):FeatureDependencyPlan.terrainFor(passes);
+            var local=passes.isEmpty()?java.util.Set.copyOf(outputs):FeatureDependencyPlan.terrainFor(passes);
+            var ordered=new ArrayList<>(local);
+            ordered.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
+            required=List.copyOf(ordered);
         } else {
             passes=completePasses;
         }
-        var ordered=new ArrayList<>(required);
-        ordered.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
-        terrainPlan=List.copyOf(ordered);
+        terrainPlan=required;
         var registry=VanillaWorldRegistries.v26_4_1().biomes();
         int id=registry.decode(new StringTag(settings.biome()));
         biomeSections=java.util.stream.IntStream.range(0,level.height()>>4)

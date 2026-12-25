@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -149,17 +148,16 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers),name,seed,source,null,null);
         decorator=new StockDecorator(facts,source,router,new CarverProviders.Bounds(settings.minY(),settings.height(),settings.sea()),templates);
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
-        decorationPlan=FeatureDependencyPlan.passes(center,1);
-        var required=FeatureDependencyPlan.terrainFor(decorationPlan);
+        var dependencyPlan=FeatureDependencyPlan.cohort(center);
+        decorationPlan=dependencyPlan.passes();
+        var required=dependencyPlan.terrain();
         int limit=30_000_000>>4;
         for(var pos:required) if(pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)
             throw new IllegalArgumentException("feature cohort crosses the world boundary");
         if(structureCheck!=null) for(var pos:required)
             if(pos.x() < -limit+8 || pos.x() >= limit-8 || pos.z() < -limit+8 || pos.z() >= limit-8)
                 throw new IllegalArgumentException("structure neighborhood crosses the world boundary");
-        var ordered=new ArrayList<>(required);
-        ordered.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
-        terrainPlan=List.copyOf(ordered);
+        terrainPlan=required;
     }
 
     FreshStockDecoration withStockTerrainMemo(StockTerrainMemo memo) {

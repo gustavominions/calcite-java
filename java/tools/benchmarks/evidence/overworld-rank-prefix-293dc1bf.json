@@ -1,0 +1,71 @@
+{
+  "baseline": "cd06c130ec563885fd075a5215f26348d994973b",
+  "candidate": "293dc1bf56ff2d88b1f9a5d0e463d157b2764303",
+  "scope": "detached experimental rank-prefix batch, stock fresh Overworld, 25 adjacent centers, seed 42, structures disabled; generation, light, packets, Anvil save and reopen; not live server throughput",
+  "profile": "independent cold JVMs, Java 21, pinned CPU 8, Serial GC, fixed 1 GiB heap, ext4, A/B/B/A",
+  "canonical_bytes_per_run": 5474142,
+  "canonical_witnesses_exact_all_runs": true,
+  "raw_field_note": "NBT compound ordering can vary across fresh JVM processes. One B fork has raw terrain document order differences; all packet, frame and reopen bytes match, all canonical bytes match.",
+  "runs": [
+    {
+      "name": "a1",
+      "mode": "baseline",
+      "first_seconds": 8.449707,
+      "result": "result mode=baseline centers=25 wall_s=28.307944 proc_cpu_s=28.280000 generation_light_s=27.590769 centers_per_s=0.883144 allocated_main_B_per_center=289865674.9 gc_count=27 gc_collection_ms=1917 ready_p50_s=20.916398 ready_p95_s=27.870187 ready_p99_s=28.307935 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=Snapshot[hits=5225, misses=400, entries=400, bytes=80980992, limit=129744896] batch_plan=n/a history=n/a residency=n/a",
+      "canonical_exact": 25,
+      "raw_field_mismatches": {
+        "packet": 0,
+        "frame": 0,
+        "terrain document": 0,
+        "entity sidecar": 0,
+        "poi sidecar": 0,
+        "reload packet": 0
+      }
+    },
+    {
+      "name": "b1",
+      "mode": "batch",
+      "first_seconds": 12.162996,
+      "result": "result mode=batch centers=25 wall_s=12.676592 proc_cpu_s=12.680000 generation_light_s=12.070103 centers_per_s=1.972139 allocated_main_B_per_center=41397257.3 gc_count=4 gc_collection_ms=204 ready_p50_s=12.464665 ready_p95_s=12.662227 ready_p99_s=12.676585 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=n/a batch_plan=Jobs[terrain=378, decoration=190, snapshots=87] history=Stats[terrainVariants=400, quartVariants=389, terrainRefusals=0, quartRefusals=0, fallbacks=0] residency=Residency[peakBodies=378, liveAfterLastPass=0, sumBodiesAfterPasses=42597, passes=190, retired=378]",
+      "canonical_exact": 25,
+      "raw_field_mismatches": {
+        "packet": 0,
+        "frame": 0,
+        "terrain document": 0,
+        "entity sidecar": 0,
+        "poi sidecar": 0,
+        "reload packet": 0
+      }
+    },
+    {
+      "name": "b2",
+      "mode": "batch",
+      "first_seconds": 12.402535,
+      "result": "result mode=batch centers=25 wall_s=13.188457 proc_cpu_s=13.180000 generation_light_s=12.278999 centers_per_s=1.895597 allocated_main_B_per_center=41490201.6 gc_count=4 gc_collection_ms=511 ready_p50_s=12.853659 ready_p95_s=13.164349 ready_p99_s=13.188447 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=n/a batch_plan=Jobs[terrain=378, decoration=190, snapshots=87] history=Stats[terrainVariants=400, quartVariants=389, terrainRefusals=0, quartRefusals=0, fallbacks=0] residency=Residency[peakBodies=378, liveAfterLastPass=0, sumBodiesAfterPasses=42597, passes=190, retired=378]",
+      "canonical_exact": 25,
+      "raw_field_mismatches": {
+        "packet": 0,
+        "frame": 0,
+        "terrain document": 25,
+        "entity sidecar": 0,
+        "poi sidecar": 0,
+        "reload packet": 0
+      }
+    },
+    {
+      "name": "a2",
+      "mode": "baseline",
+      "first_seconds": 8.850166999999999,
+      "result": "result mode=baseline centers=25 wall_s=28.089701 proc_cpu_s=28.060000 generation_light_s=27.324428 centers_per_s=0.890006 allocated_main_B_per_center=290292734.7 gc_count=27 gc_collection_ms=1310 ready_p50_s=21.243991 ready_p95_s=27.645026 ready_p99_s=28.089690 witness=b41fcb8c7e5b5fd184420508bbccf6cc58379c6c8570943097857a60c9b724a5 baseline_plan=[5625, 2350, 225] memo=Snapshot[hits=5225, misses=400, entries=400, bytes=80980992, limit=129744896] batch_plan=n/a history=n/a residency=n/a",
+      "canonical_exact": 25,
+      "raw_field_mismatches": {
+        "packet": 0,
+        "frame": 0,
+        "terrain document": 0,
+        "entity sidecar": 0,
+        "poi sidecar": 0,
+        "reload packet": 0
+      }
+    }
+  ]
+}
