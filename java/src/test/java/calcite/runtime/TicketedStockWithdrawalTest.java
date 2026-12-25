@@ -202,8 +202,10 @@ public final class TicketedStockWithdrawalTest {
             var view=new PlayerChunkView(source,PlayerChunkView.Rate.vanilla(),1024);
             var departed=new ArrayList<Integer>();
             level.onPlayerLeave(departed::add);
+            var selectorEntries=new java.util.concurrent.atomic.AtomicLong();
             try(var session=new BoundedPlayTranscript.Session(motion,view,source,2,1,motion.snapshot(),(who,step)->{})
-                    .withTicketedPlayer(level,42)) {
+                    .withSelectorEntryClock(selectorEntries::incrementAndGet).withTicketedPlayer(level,42)) {
+                assert session.selectorEntryOrder()==1;
                 level.settleBetweenTicks();
                 assert level.fullDemand().contains(TARGET)&&!level.fullDemand().contains(INDEPENDENT);
                 var beside=new ChunkPos(TARGET.x()+1,TARGET.z());
@@ -264,6 +266,19 @@ public final class TicketedStockWithdrawalTest {
                         session.arriveTicketed(level,motion.snapshot());
                         throw new AssertionError("dead player reacquired destination tickets");
                     }catch(IllegalStateException expected){assert expected.getMessage().contains("requires a live player");}
+                    assert session.selectorEntryOrder()==1&&selectorEntries.get()==1;
+                    // The other actual level owner uses the same entry clock.
+                    try(var other=markerLevel(jobs,(byte)9)){
+                        var secondMotion=new PlayMotionBinding(new AuthoritativeMovement(collision,center(INDEPENDENT),facing),
+                                ()->AuthoritativeMovement.Rules.DEFAULT,()->true);
+                        var secondSource=other.view();
+                        var secondView=new PlayerChunkView(secondSource,PlayerChunkView.Rate.vanilla(),1024);
+                        try(var second=new BoundedPlayTranscript.Session(secondMotion,secondView,secondSource,2,1,
+                                secondMotion.snapshot(),(who,step)->{}).withSelectorEntryClock(selectorEntries::incrementAndGet)
+                                .withTicketedPlayer(other,46)){
+                            assert second.selectorEntryOrder()==2&&session.selectorEntryOrder()==1;
+                        }
+                    }
                     assert level.startWork(INDEPENDENT,true);
                     jobs.take().run();
                     assert !level.startWork(INDEPENDENT,false)&&level.available(INDEPENDENT);
@@ -276,6 +291,7 @@ public final class TicketedStockWithdrawalTest {
                         assert vitals.deathTime()==0;
                         assert teleport.id()>0&&motion.snapshot().awaitingTeleport();
                         session.arriveTicketed(level,motion.snapshot());
+                        assert session.selectorEntryOrder()==3;
                         tracking.update(watchers,DEATH_VIEW);
                         assert !tracking.paired(43,42)&&!tracking.paired(44,42);
                         var spot=center(INDEPENDENT);
@@ -302,6 +318,7 @@ public final class TicketedStockWithdrawalTest {
                     assert !session.tickTicketedDeath(vitals.tickDeath(),()->{throw new AssertionError("early event after new life");});
                 // Completing the respawn early uses removal, not event 60.
                 session.retireTicketedDeathView();
+                assert session.selectorEntryOrder()==3&&selectorEntries.get()==3;
                 assert !session.tickTicketedDeath(vitals.tickDeath(),()->{throw new AssertionError("early respawn emitted event 60");});
             }
             level.settleBetweenTicks();
@@ -439,8 +456,10 @@ public final class TicketedStockWithdrawalTest {
             var offside=from.holdSpawn(TARGET);var landing=to.holdSpawn(TARGET)){
             var oldSource=from.view();
             var oldView=new PlayerChunkView(oldSource,PlayerChunkView.Rate.vanilla(),1024);
+            var selectorEntries=new java.util.concurrent.atomic.AtomicLong();
             try(var session=new BoundedPlayTranscript.Session(motion,oldView,oldSource,2,1,motion.snapshot(),(who,step)->{})
-                    .withTicketedPlayer(from,45)){
+                    .withSelectorEntryClock(selectorEntries::incrementAndGet).withTicketedPlayer(from,45)){
+                assert session.selectorEntryOrder()==1;
                 for(var level:List.of(from,to)){
                     level.settleBetweenTicks();
                     assert level.startWork(TARGET,true);
@@ -462,6 +481,7 @@ public final class TicketedStockWithdrawalTest {
                 int warp=motion.changeRealm(collision,origin,angle).id();
                 var destination=to.view();
                 var carried=session.carryTicketedView(to,destination,motion.snapshot(),2,1,1024);
+                assert session.selectorEntryOrder()==2;
                 session.beginRealmWait(warp,true);
                 assert carried.unacknowledged()==2&&carried.desiredPerTick()==5.5f;
                 assert !session.openChunkView()&&carried.pending(TARGET)&&!carried.sent(TARGET)&&!carried.pending(oldOnly);
@@ -476,6 +496,7 @@ public final class TicketedStockWithdrawalTest {
                 var accepted=waiting(session,acknowledge(warp,origin),true);
                 assert accepted!=null&&!accepted.snapshot().awaitingTeleport();
                 session.finishRealmWait(accepted.snapshot());
+                assert session.selectorEntryOrder()==2;
                 assert session.openChunkView();
                 destination.takeStockReady(carried);
                 assert marker(carried.next(TARGET,false))==22; // inherited window admits more than a single outstanding batch
@@ -484,6 +505,7 @@ public final class TicketedStockWithdrawalTest {
                 int back=motion.changeRealm(collision,origin,angle).id();
                 var returning=from.view();
                 var next=session.carryTicketedView(from,returning,motion.snapshot(),2,1,1024);
+                assert session.selectorEntryOrder()==3;
                 session.beginRealmWait(back,true);
                 assert next.unacknowledged()==3&&!session.openChunkView()&&!next.sent(TARGET);
                 assert waiting(session,PlayWorldPackets.writeBatchAcknowledged(6.5f),true)==null;
@@ -494,6 +516,7 @@ public final class TicketedStockWithdrawalTest {
                 var returned=waiting(session,acknowledge(back,origin),true);
                 assert returned!=null;
                 session.finishRealmWait(returned.snapshot());
+                assert session.selectorEntryOrder()==3&&selectorEntries.get()==3;
                 assert session.openChunkView();
                 returning.takeStockReady(next);
                 assert marker(next.next(TARGET,false))==11;

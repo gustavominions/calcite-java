@@ -1,0 +1,103 @@
+module rig.port_player_selector_order_witness
+import command.reader.{Reader}
+import command.selector.{Sorting,read_selector}
+import registry.builtin.{builtin_names}
+import registry.registries.{builtin_registries}
+import registry.registry.{Registry}
+
+// Synthetic player directory in deliberately different socket order. Only
+// player positions, world, join and entry stamps used by the owner are given.
+struct Peer {
+    name: String
+    joined: u64
+    entered: u64
+    dim: i32
+    x: f64
+}
+
+// The private network.players_found / level_order / by_joining / by_distance
+// order and limit algorithm for a directory containing only the stock players.
+// Use the original public parser, distance and area helpers rather than another
+// parser. No networking or new entity kinds in this reference fixture.
+fn show(label: str,text: str,peers: List<Peer>,types: Registry){
+    var reader=Reader.new(String(text))
+    let s=read_selector(mut reader,types)!
+    var order=List<(u64,usize)>()
+    for i in 0..peers.len(){
+        let p=peers[i].copy()
+        if s.world_limited and p.dim!=0{continue}
+        let n=if s.world_limited{p.entered}else{p.joined}
+        order.push((n,i))
+    }
+    order.sort()
+    var found=List<(f64,usize)>()
+    let most=usize.wrap(s.most)
+    let limit=if s.order==Sorting.Arbitrary{most}else{usize.wrap(2147483647)}
+    let x=s.x??0.0
+    let y=s.y??64.0
+    let z=s.z??0.0
+    for (_,i) in order{
+        let p=peers[i].copy()
+        let dx=p.x-x
+        let dy=64.0-y
+        let dz=0.0-z
+        let dist=dx*dx+dy*dy+dz*dz
+        if let (x0,y0,z0,x1,y1,z1)=s.area(){
+            if not(p.x-0.3<x+x1 and p.x+0.3>x+x0 and
+                64.0<y+y1 and 65.8>y+y0 and -0.3<z+z1 and 0.3>z+z0){continue}
+        }
+        if let distance=s.distance {if not distance.matches_sqr(dist){continue}}
+        found.push((dist,i))
+        if found.len()>=limit{break}
+    }
+    if s.order==Sorting.Nearest or s.order==Sorting.Furthest{
+        for i in 1..found.len(){
+            var j=i
+            while j>0{
+                let (after,_)=found[j]
+                let (before,_)=found[j-1]
+                let moves=if s.order==Sorting.Furthest{after>before}else{after<before}
+                if not moves{break}
+                let t=found[j]
+                found[j]=found[j-1]
+                found[j-1]=t
+                j-=1
+            }
+        }
+    }
+    var names=String()
+    var count:usize=0
+    for (_,i) in found{
+        if count>=most{break}
+        if count!=0{names.push_str(",")}
+        names.push_str(peers[i].name)
+        count+=1
+    }
+    println("{label}\t{text}\t{names}")
+}
+pub fn main(){
+    let names=builtin_names()
+    var all=builtin_registries()
+    var at:usize=0
+    while names[at]!="entity_type"{at+=1}
+    let types=all.swap_remove(at)
+    var peers: List<Peer>=[
+        Peer{name:String("D"),joined:4,entered:1,dim:0,x:1.0},
+        Peer{name:String("F"),joined:6,entered:5,dim:0,x:2.0},
+        Peer{name:String("B"),joined:2,entered:4,dim:0,x:1.0},
+        Peer{name:String("A"),joined:1,entered:2,dim:0,x:3.0},
+        Peer{name:String("E"),joined:5,entered:3,dim:1,x:3.0},
+        Peer{name:String("C"),joined:3,entered:6,dim:0,x:2.0},
+    ]
+    for text in ["@a","@a[limit=2]","@p","@p[limit=3]","@a[sort=nearest]","@a[sort=furthest]","@a[sort=furthest,limit=3]","@a[x=0]","@a[x=0,limit=3]","@a[distance=0..]","@a[distance=0..2,sort=nearest]","@a[distance=0..3,sort=furthest,limit=3]","@a[dx=2,sort=nearest,limit=2]","@p[x=0]","@a[distance=0..0]"]{
+        show("initial",text,peers,types)
+    }
+    peers[2].dim=1
+    peers[2].entered=7
+    for text in ["@a","@a[x=0]","@a[distance=0..2,sort=nearest]"]{show("away",text,peers,types)}
+    peers[2].dim=0
+    peers[2].entered=8
+    for text in ["@a","@a[x=0]","@a[distance=0..2,sort=nearest]","@a[x=0,limit=2]"]{show("return",text,peers,types)}
+    peers[0].entered=9
+    for text in ["@a","@p","@a[x=0]","@p[x=0]","@a[distance=0..2,sort=nearest]","@a[x=0,limit=2]","@a[x=0,sort=furthest,limit=3]"]{show("respawn",text,peers,types)}
+}

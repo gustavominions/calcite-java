@@ -77,6 +77,42 @@ public final class CustomFeatureHook {
         return new PackResourceStacks.Id(key.substring(0,colon),key.substring(colon+1));
     }
 
+    /** Typed placement modifiers must never evaluate another generation's IDs,
+     * even before the callback is invoked. Preserve the original stock entry. */
+    boolean supportsDeclaredPlacement(FeatureRegion region) {
+        return declaredTags==null||region.supportsDetachedCustomFeature(registry.properties());
+    }
+
+    /** Native read_blocks/read_ids on the exact registered block and tag snapshot.
+     * Only the typed entry replaces the ordinary stock predicate binder. */
+    java.util.function.IntPredicate declaredBlockMatcher(Object value,boolean tagOnly) {
+        if(declaredTags==null)return null;
+        var types=new BitSet(codec.blockTypeCount());
+        if(tagOnly) {
+            // TagKey allows an absent tag: the predicate then matches no block.
+            String name=ClimateRouter.qualified(SurfaceAssets.text(value));
+            for(int id:declaredTags.getOrDefault(name,Set.of()))types.set(id);
+        }else if(value instanceof String text) {
+            if(text.startsWith("#")){
+                String name=ClimateRouter.qualified(text.substring(1));
+                var ids=declaredTags.get(name);
+                if(ids==null)throw new IllegalArgumentException("missing block tag "+name);
+                for(int id:ids)types.set(id);
+            }else types.set(declaredBlock(text));
+        }else {
+            // A holder set list contains registry names, not nested tags or JSON
+            // objects. Optional references belong to tag declarations, already bound.
+            for(Object entry:ClimateRouter.list(value))types.set(declaredBlock(SurfaceAssets.text(entry)));
+        }
+        return state->state>=0&&state<codec.size()&&types.get(codec.blockType(state));
+    }
+
+    private int declaredBlock(String name) {
+        int type=codec.blockType(name);
+        if(type<0)throw new IllegalArgumentException("unknown block "+name);
+        return type;
+    }
+
     public static boolean isStockType(String kind){return kind.startsWith("minecraft:")&&STOCK.contains(kind.substring(10));}
     public boolean has(String kind){return selected.containsKey(kind);}
     Optional<Map<?,?>> definition(String registry,String name){

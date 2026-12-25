@@ -27,8 +27,12 @@ final class FeaturePredicates {
     private static final int[][] STEPS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
     private final FeatureFacts facts;
     private final CarverProviders.Bounds gen;
+    private final CustomFeatureHook declared;
 
-    FeaturePredicates(FeatureFacts facts,CarverProviders.Bounds gen) { this.facts=facts; this.gen=gen; }
+    FeaturePredicates(FeatureFacts facts,CarverProviders.Bounds gen) { this(facts,gen,null); }
+    FeaturePredicates(FeatureFacts facts,CarverProviders.Bounds gen,CustomFeatureHook declared) {
+        this.facts=facts;this.gen=gen;this.declared=declared;
+    }
     Test read(Object definition) { return read(definition,0); }
 
     private Test read(Object definition,int depth) {
@@ -39,7 +43,11 @@ final class FeaturePredicates {
         return switch(type) {
             case "minecraft:true","minecraft:unobstructed" -> TRUE;
             case "minecraft:matching_blocks","minecraft:matching_block_tag" -> {
-                Object key=type.endsWith("_tag")?"#"+SurfaceAssets.text(m.get("tag")):m.get("blocks");
+                boolean tagOnly=type.endsWith("_tag");
+                Object holder=tagOnly?m.get("tag"):m.get("blocks");
+                var selected=declared==null?null:declared.declaredBlockMatcher(holder,tagOnly);
+                if(selected!=null)yield stateTest(offset,selected);
+                Object key=tagOnly?"#"+SurfaceAssets.text(holder):holder;
                 var states=Set.copyOf(facts.resolve("block",key));
                 for(var block:states) SurfaceAssets.state(block);
                 yield stateTest(offset,s->states.contains(FeatureFacts.block(s)));

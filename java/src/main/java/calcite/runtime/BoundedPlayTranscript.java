@@ -156,6 +156,19 @@ public final class BoundedPlayTranscript {
         private TicketedStockLevel ticketLevel;
         private int ticketEntity;
         private boolean ticketPlaced;
+        private java.util.function.LongSupplier selectorEntryClock;
+        private long selectorEntered;
+        Session withSelectorEntryClock(java.util.function.LongSupplier clock){
+            if(ticketLevel!=null||selectorEntryClock!=null)throw new IllegalStateException("selector entry clock already bound");
+            selectorEntryClock=Objects.requireNonNull(clock);return this;
+        }
+        void stampSelectorEntry(){
+            if(selectorEntryClock==null)return;
+            long next=selectorEntryClock.getAsLong();
+            if(next<=selectorEntered)throw new IllegalStateException("selector entry order did not advance");
+            selectorEntered=next;
+        }
+        long selectorEntryOrder(){return selectorEntered;}
         private StockPlayInventoryOwner stockOwner;
         private StockPlayInventoryOwner.HeldSelection heldSelection;
         private LivePlayerPunch punch;
@@ -168,7 +181,8 @@ public final class BoundedPlayTranscript {
         public Session withTicketedPlayer(TicketedStockLevel level,int entity)throws ProtocolException{
             if(view.layout().isPresent()||!view.uses(saved)||ticketLevel!=null||distance!=null||localEdit!=null||respawn!=null||
                     !Objects.requireNonNull(level).owns(saved))throw new ProtocolException("ticket level does not own this view");
-            level.enter(entity,initial);ticketLevel=level;ticketEntity=entity;ticketPlaced=true;return this;
+            level.enter(entity,initial);ticketLevel=level;ticketEntity=entity;ticketPlaced=true;
+            stampSelectorEntry();return this;
         }
 
         boolean tickTicketedDeath(int deathTime,Runnable removalEvent) {
@@ -204,6 +218,9 @@ public final class BoundedPlayTranscript {
                 if(ticketPlaced)ticketLevel.leave(ticketEntity);
             }
             ticketLevel=target;ticketPlaced=true;
+            // Level transfer and respawn both call this owner arrival. Death
+            // retirement, movement and acknowledgement do not create entries.
+            stampSelectorEntry();
         }
 
         PlayerChunkView carryTicketedView(TicketedStockLevel target,SavedChunkViewSource source,
@@ -702,6 +719,11 @@ public final class BoundedPlayTranscript {
     void tickPreparedDeath(int deathTime,Runnable removalEvent){
         var e=activePreparedPlay();
         if(e!=null&&e.session.sharedChunkBarrier())e.session.tickTicketedDeath(deathTime,removalEvent);
+    }
+
+    long selectorEntryOrder(){
+        var e=activePreparedPlay();
+        return e==null?0:e.session.selectorEntryOrder();
     }
 
     boolean preparedEntityInLevel(){

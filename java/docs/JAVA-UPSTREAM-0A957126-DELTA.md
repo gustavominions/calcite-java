@@ -428,3 +428,33 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   establishes the focused stock selection behavior, not equivalence
   of native per-cell TickBits lifecycle, parallel cache performance,
   full plugin callbacks or other gameplay.
+
+## Twenty-first validated slices
+
+- CAL-2676 typed selected feature placement filters now resolve actual
+  registered block names, required holder/tag lists and tag snapshots.
+  Same-template unrelated blocks refuse, required missing tags fail,
+  empty tag match refuses without advancing placement RNG. Nine actual
+  callbacks with independent exact RNG and no-write controls.
+- #1739 focused stock tracking and scheduled queue behavior: actual
+  native player_steps full 35,880-row trace, 578,322 bytes exact against
+  production Java tracker, plus six restored scheduled ticks with exactly
+  the same native capped drain (291 bytes). Native movable cache/idle
+  trim/split scheduler and other hot actor implementations still separate.
+- #1789 actual stock player owner uses committed joining and dimension
+  enter/re-entry order, including cancellation, respawn and transfer.
+  All 29 native-derived selection rows and 57 journal batches exact.
+  No extra selection authority or unsupported entity types.
+- #1806 functional distance gate for five supported natural FAR animal
+  types; non-FAR monster rejection consumes native selection/pack draw
+  order before rejecting. 256 paired owner attempts, 502 identical
+  saved residents per side, 12 physical admissions and 32 monster RNG
+  tapes. Native per-cell optimization and parallel spawn order remain.
+
+All 112 original commits now have an explicit audit disposition. The
+current 44 functional-review rows contain 35 partial, eight focused,
+and one existing behavior witness. The other rows have substantial
+absent runtime owners, native-only QA/build or deferred performance
+work. Classification is not implementation, and the broad source-port
+goal is not finished. In particular no live plugin registry or external
+supervisor support is claimed beyond the tested owner slices.

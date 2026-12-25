@@ -15,7 +15,7 @@ final class SpawnPlayerIndex {
     SpawnPlayerIndex(List<Vec3> players){
         this.players=players;
         boolean valid=players.size()>8;
-        if(valid)for(var p:players)if(!gridCoord(p.x())||!gridCoord(p.z())||!Double.isFinite(p.y())){valid=false;break;}
+        if(valid)for(var p:players)if(!gridCoord(p.x())||!gridCoord(p.z())||!gridCoord(p.y())){valid=false;break;}
         if(!valid){grid=null;return;}
         grid=new Cells<>(players.size());
         for(int i=0;i<players.size();i++){
@@ -33,12 +33,19 @@ final class SpawnPlayerIndex {
         double dx=p.x()-x,dz=p.z()-z;return dx*dx+dz*dz;
     }
 
-    boolean canSpawn(Vec3 at){
+    enum SpawnBand { BLOCKED, WITHIN, FAR }
+
+    boolean canSpawn(Vec3 at){return spawnBand(at)==SpawnBand.WITHIN;}
+
+    // Native nearest_player_dist rejects only the 24-block exclusion (or
+    // no player). The 128-block check belongs to the selected entity type.
+    SpawnBand spawnBand(Vec3 at){
         double x=at.x(),y=at.y(),z=at.z();
-        if(!usable(x,z)||!Double.isFinite(y)){
+        if(!usable(x,z)||!gridCoord(y)){
             double nearest=Double.POSITIVE_INFINITY;
             for(var p:players)nearest=Math.min(nearest,NaturalMobDistance.squared(p,x,y,z));
-            return NaturalMobDistance.canSpawn(nearest);
+            if(!Double.isFinite(nearest)||nearest<=NEAR_SQ)return SpawnBand.BLOCKED;
+            return nearest<=FAR_SQ?SpawnBand.WITHIN:SpawnBand.FAR;
         }
         boolean inRange=false;
         int x0=low(x),x1=high(x),z0=low(z),z1=high(z);
@@ -47,11 +54,13 @@ final class SpawnPlayerIndex {
             if(group==null)continue;
             for(int n=0;n<group.size;n++){
                 double d=NaturalMobDistance.squared(players.get(group.ids[n]),x,y,z);
-                if(d<=NEAR_SQ)return false;
+                if(d<=NEAR_SQ)return SpawnBand.BLOCKED;
                 if(d<=FAR_SQ)inRange=true;
             }
         }
-        return inRange;
+        // A grid is built only for nonempty finite player coordinates: all
+        // remaining players are beyond its queried horizontal 128-block box.
+        return inRange?SpawnBand.WITHIN:SpawnBand.FAR;
     }
 
     boolean nearChunk(ChunkPos pos){return allowed(pos,null,0);}

@@ -73,7 +73,16 @@ public final class StockPlayerSelectors {
             if(option.key.equals("limit"))limit=Integer.parseInt(option.value);
         }
         var result=new ArrayList<Player>();
-        for(var p:kind=='s'?List.of(executor):players) {
+        List<Player> candidates=kind=='s'?List.of(executor):players;
+        if(kind!='s'&&candidates.stream().allMatch(p->p.selectorJoined()>0&&p.selectorEntered()>0)){
+            // The native player-only scan starts in join order or, for a
+            // level-limited selector, entry order. Java's stable distance
+            // sort then preserves this order on ties and arbitrary limits.
+            var ordered=new ArrayList<>(candidates);
+            ordered.sort(Comparator.comparingLong(local?Player::selectorEntered:Player::selectorJoined));
+            candidates=ordered;
+        }
+        for(var p:candidates) {
             if(local&&!p.dimension().equals(source.dimension()))continue;
             if(box!=null&&!box.intersects(p.motion().box()))continue;
             var pos=p.motion().position();

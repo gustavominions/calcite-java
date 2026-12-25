@@ -70,10 +70,22 @@ public final class PreparedCohortService {
     }
     public record Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level,
                          int food,float saturation,int selectedSlot,float health,calcite.plugin.CalciteV1AdmissionView.Net connection,
-                         double commandLocalAnchorLift) {
+                         double commandLocalAnchorLift,long selectorJoined,long selectorEntered) {
         public Player {
             if(!Double.isFinite(commandLocalAnchorLift)||commandLocalAnchorLift<0)
                 throw new IllegalArgumentException("invalid command-local anchor");
+            if(selectorJoined<0||selectorEntered<0||(selectorJoined==0)!=(selectorEntered==0))
+                throw new IllegalArgumentException("invalid selector order");
+        }
+        public Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level,
+                      int food,float saturation,int selectedSlot,float health,calcite.plugin.CalciteV1AdmissionView.Net connection,
+                      double commandLocalAnchorLift){
+            this(id,name,entity,dimension,motion,level,food,saturation,selectedSlot,health,connection,
+                    commandLocalAnchorLift,0,0);
+        }
+        public Player withSelectorOrder(long joined,long entered){
+            return new Player(id,name,entity,dimension,motion,level,food,saturation,selectedSlot,health,connection,
+                    commandLocalAnchorLift,joined,entered);
         }
         public Player(UUID id,String name,int entity,String dimension,AuthoritativeMovement.Snapshot motion,int level,
                       int food,float saturation,int selectedSlot,float health,calcite.plugin.CalciteV1AdmissionView.Net connection){
@@ -630,6 +642,7 @@ public final class PreparedCohortService {
         var gates=new Gates();
         var permits=new Semaphore(policy.capacity());
         var ids=new StockEntityIds();
+        var selectorEntries=new java.util.concurrent.atomic.AtomicLong();
         var acceptFailure=new AtomicReference<IOException>();
         var tickFailure=new AtomicReference<IOException>();
         var loop=new AtomicReference<TickLoop>();
@@ -659,7 +672,7 @@ public final class PreparedCohortService {
                     System::currentTimeMillis,tracking::knowsTab,message->{
                         var present=new ArrayList<Player>();
                         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished)
-                            slot.owner.peerState().ifPresent(state->present.add(player(state)));
+                            slot.owner.peerState().ifPresent(state->present.add(selectorPlayer(state,slot.owner)));
                         var sender=present.stream().filter(p->p.id().equals(message.profile().id())).findFirst();
                         return sender.isEmpty()?Optional.empty():afterTick.moderateChat(sender.orElseThrow(),message,List.copyOf(present));
                     },chat.chatSeconds(),
@@ -722,6 +735,7 @@ public final class PreparedCohortService {
                                 if(worldFactory!=null)storageResult(ticketed);
                                 var owner=PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
                                         ids,packets);
+                                owner.withSelectorEntryClock(selectorEntries::incrementAndGet);
                                 var playPeer=slot.directPeer(policy.compressionThreshold()).inPlay();
                                 owner.withCohortConnection(playPeer);
                                 owner.withLocatorTeamColors(afterTick::locatorTeamColor);
@@ -878,7 +892,7 @@ public final class PreparedCohortService {
                                     var owners=new LinkedHashMap<UUID,PreparedWorldPlay>();
                                     for(var candidate:gates.snapshot())if(candidate.owner!=null&&!candidate.closed&&!candidate.finished)
                                         candidate.owner.peerState().ifPresent(state->{
-                                            var p=player(state);present.add(p);owners.put(p.id(),candidate.owner);
+                                            var p=selectorPlayer(state,candidate.owner);present.add(p);owners.put(p.id(),candidate.owner);
                                         });
                                     boolean[] active={true};
                                     Thread caller=Thread.currentThread();
@@ -1066,8 +1080,8 @@ public final class PreparedCohortService {
                                             sendGroup(owners.values(),packet);
                                         }
                                     };
-                                    try{return validated==null?afterTick.command(player(source),command,List.copyOf(present),access)
-                                            :afterTick.signedCommand(player(source),validated,List.copyOf(present),access);}
+                                    try{return validated==null?afterTick.command(selectorPlayer(source,owner),command,List.copyOf(present),access)
+                                            :afterTick.signedCommand(selectorPlayer(source,owner),validated,List.copyOf(present),access);}
                                     finally{active[0]=false;}
                                   }
                                 });
@@ -1730,6 +1744,13 @@ public final class PreparedCohortService {
     private static Player player(PreparedWorldPlay.PeerState state){
         return new Player(state.tab().id(),state.tab().name(),state.entity(),state.dimension(),state.motion(),state.level(),
                 state.food(),state.saturation(),state.selectedSlot(),state.health(),state.connection());
+    }
+
+    private static Player selectorPlayer(PreparedWorldPlay.PeerState state,PreparedWorldPlay owner){
+        var p=player(state);long entered=owner.selectorEntryOrder();
+        // ConfigSpawnBridge allocates entity IDs monotonically at the committed
+        // join on the same tick owner; socket acceptance order is not join order.
+        return entered>0?p.withSelectorOrder(state.entity(),entered):p;
     }
 
     /** Called on the world owner, using only authoritative player boxes in the same dimension. */

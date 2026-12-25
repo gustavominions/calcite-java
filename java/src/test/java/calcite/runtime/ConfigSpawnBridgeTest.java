@@ -21,6 +21,8 @@ public final class ConfigSpawnBridgeTest {
         Thread owner;
         int allocations,checks,requests;
         boolean allow=true,differentPosition;
+        java.util.function.IntSupplier sharedIds;
+        Result expectedFinal=FINAL_OPTIONS;
         PlayerPlacement last;
         void requireOwner() {
             if(owner==null)owner=Thread.currentThread();
@@ -34,9 +36,12 @@ public final class ConfigSpawnBridgeTest {
         public void recheckAdmission(Result finale)throws IOException {
             requireOwner();checks++;
             if(!allow)throw new IOException("world admission refused at configuration acknowledgement");
-            if(!finale.equals(FINAL_OPTIONS))throw new AssertionError("ack's options were not passed through");
+            if(!finale.equals(expectedFinal))throw new AssertionError("ack's options were not passed through");
         }
-        public int nextEntityId(){requireOwner();return 77+allocations++;}
+        public int nextEntityId(){
+            requireOwner();int previous=allocations++;
+            return sharedIds==null?77+previous:sharedIds.getAsInt();
+        }
         public PlayJoinBootstrap.Bootstrap bootstrap(Result finale,PlayerPlacement.Join placed){
             requireOwner();
             var prefix=JoinWirePrefix.of(placed,List.of(new JoinWirePrefix.Dimension("overworld",0,63,Difficulty.NORMAL,false,false)),
@@ -119,9 +124,35 @@ public final class ConfigSpawnBridgeTest {
             check(bridge.pending()==0,"shutdown drained waiters");
         }
     }
+    private static void reorderedAck()throws Exception{
+        var a=new RealOwner();var b=new RealOwner();var ids=new StockEntityIds();
+        a.sharedIds=ids;b.sharedIds=ids;b.expectedFinal=OTHER;
+        try(var owner=Executors.newSingleThreadExecutor();var net=Executors.newVirtualThreadPerTaskExecutor()){
+            var first=new ConfigSpawnBridge(a,1,Duration.ofSeconds(8));
+            var later=new ConfigSpawnBridge(b,1,Duration.ofSeconds(8));
+            owner.submit(()->{a.world.full=a.world.entities=b.world.full=b.world.entities=true;}).get();
+            var firstPrepare=net.submit(()->first.prepare(CLIENT));
+            until(()->first.pending()==1);
+            var firstLease=pump(firstPrepare,owner,first);
+            var laterPrepare=net.submit(()->later.prepare(OTHER));
+            until(()->later.pending()==1);
+            var laterLease=pump(laterPrepare,owner,later);
+            check(a.allocations==0&&b.allocations==0,"preparation must not allocate a join ID");
+            // A accepted/ready first, but B acknowledges and commits first.
+            var bAck=net.submit(()->laterLease.admit(OTHER));
+            var bJoined=pump(bAck,owner,later);
+            check(bJoined.prefix().login().entityId()==1&&a.allocations==0,"later socket committed first");
+            var aAck=net.submit(()->firstLease.admit(FINAL_OPTIONS));
+            var aJoined=pump(aAck,owner,first);
+            check(aJoined.prefix().login().entityId()==2,"join ID must follow commit, not socket order");
+            firstLease.close();laterLease.close();
+            owner.submit(first::shutdownOnCoordinator).get();
+            owner.submit(later::shutdownOnCoordinator).get();
+        }
+    }
     public static void main(String[] args)throws Exception{
         scenario(true,true,false);scenario(false,true,false);scenario(true,false,false);scenario(true,true,true);
-        timeoutAndClose();
+        timeoutAndClose();reorderedAck();
         System.out.println("Spawn bridge: real owner thread, bounded reservations, late recheck, ACK ordering, validation, cancellation and shutdown passed");
     }
 }

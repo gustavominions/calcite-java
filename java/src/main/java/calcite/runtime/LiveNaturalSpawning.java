@@ -160,9 +160,14 @@ final class LiveNaturalSpawning {
                     double dx=at.x()-respawn.x()-.5,dy=y-respawn.y()-.5,dz=at.z()-respawn.z()-.5;
                     if(dx*dx+dy*dy+dz*dz<24*24)continue;
                 }
-                if(!players.canSpawn(at))continue;
+                var distance=players.spawnBand(at);
+                if(distance==SpawnPlayerIndex.SpawnBand.BLOCKED)continue;
                 var column=ChunkPos.containing(at.x(),at.z());
                 if(!ticking.contains(column)||!world.available(column))continue;
+                // An already-picked pack can reject its distance before
+                // further spawn facts. A new pack must consume its spawner
+                // and size draws first, even if its selected type is too far.
+                if(selected!=null&&distance==SpawnPlayerIndex.SpawnBand.FAR&&!spawnsFar(selected.type()))continue;
                 String biome=world.biome(pos).orElse(null);
                 if(biome==null)continue;
                 var entries=spawnEntries(biome,category,pos);
@@ -176,6 +181,7 @@ final class LiveNaturalSpawning {
                     type=LiveResidentMobs.type(selected.type());
                     if(type==null)break;
                     steps=selected.sample(random);
+                    if(distance==SpawnPlayerIndex.SpawnBand.FAR&&!spawnsFar(selected.type()))continue;
                 }else if(entries.stream().noneMatch(selected::same))continue;
                 if(!world.spawnPosition(selected.type(),pos))continue;
                 if(!spawnLightAndGround(selected.type(),pos,difficulty,thundering.getAsBoolean()?10:darkening,random))continue;
@@ -215,6 +221,15 @@ final class LiveNaturalSpawning {
             }
         }
         return made;
+    }
+
+    // Native entity_facts.types flags (FAR=4): the five currently supported
+    // farm species have flags=13. Zombie (1) and blaze (3) do not.
+    private static boolean spawnsFar(String type){
+        return switch(type){
+            case "minecraft:cow","minecraft:mooshroom","minecraft:pig","minecraft:sheep","minecraft:chicken"->true;
+            default->false;
+        };
     }
 
     private boolean canCharge(BlockPos pos,StockSpawnSettings.SpawnCost cost){

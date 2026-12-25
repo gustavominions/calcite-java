@@ -1435,7 +1435,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Detached typed state/item/entity/block declarations, real selected wider feature facts+tags and named storage, native block entity order, approved recipient full default and declared shown overrides, typed block entity refs/sync with actual FULL; no expanded live mod ABI/guest."
+      "java_evidence": "Typed declaration codecs/facts and selected wider feature callback+tag predicates, full explicit shown and block entity ref/sync recipient projection, named wide persistence, exact real/pending order. Matching blocks/tag holders, selected pack, environment scan and exact callback RNG tested. Live custom item/entity admission and complete mod ABI still missing."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1927,7 +1927,8 @@
         "src/world/ticks.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "Actual current native levels fixture all 35880 rows and 578322 bytes exact through production Java ChunkLevelTracker; six saved scheduled ticks restore, capped drain, 291 bytes exact. Native movable cache, idle trim/split and other hot actor optimization not implemented."
     },
     {
       "commit": "a8986f0579d577add500db58fc9671e95df15d08",
@@ -2001,7 +2002,8 @@
         "src/world/entities.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Existing stock player selector owner now preserves committed join and dimension entry/re-entry order. Actual admission ACK ordering, retirement/arrival transfer/respawn hooks, 29 native selector lists and 57 exact durable scoreboard command batches. Non-player/native regional map optimization and missing scopes remain."
     },
     {
       "commit": "41ceaa0e2fb8a7e11d91eb9d553bd5121e420943",
@@ -2458,7 +2460,8 @@
         "src/world/chunk.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Supported FAR natural animals accepted beyond 128 after exclusion radius, non-FAR invalid monsters reject only after selection+size draw. 256 owner attempt pairs, 502 exact near/far residents, 12 physical admissions and 32 monster RNG controls. Native per-cell conductor/cache and full species/region actor remain."
     },
     {
       "commit": "89ba09234298348691e65f050aefb3bc9375b794",

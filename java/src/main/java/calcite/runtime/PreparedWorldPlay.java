@@ -777,6 +777,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return true;
     }
 
+    private java.util.function.LongSupplier selectorEntryClock;
+    void withSelectorEntryClock(java.util.function.LongSupplier clock){
+        if(peerUsed.get()||selectorEntryClock!=null)throw new IllegalStateException("selector entry clock already bound");
+        selectorEntryClock=Objects.requireNonNull(clock);
+    }
+    long selectorEntryOrder(){bindOwner();return play.selectorEntryOrder();}
+
     private BoundedPlayTranscript.Session openPlay(Result source) throws IOException {
         var joined = entry.join();
         var motion = entry.motion();
@@ -794,6 +801,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     : editable.movement();
             session = new BoundedPlayTranscript.Session(binding, view, chunks, VIEW_RADIUS, 1, motion.snapshot(),
                     (ignored, reply) -> {}, null, null, null, null, anchor);
+            if(selectorEntryClock!=null)session.withSelectorEntryClock(selectorEntryClock);
             session.playChannels=playChannels;
             if(tabHatAudience!=null){
                 clientAppearance=source.clientInformation();
@@ -864,6 +872,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 prepared.activatePreparedRegeneration(source,joined,stagedRegeneration);
             }
             if (localPresence != null) localPresence.arm(source, joined, anchor);
+            if(ticketLevel==null)session.stampSelectorEntry();
             return session;
         } catch (IOException | RuntimeException e) {
             if (session == null) chunks.close(); else session.close();

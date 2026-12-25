@@ -1,0 +1,52 @@
+module java1739_ticks
+import server.region_ticks.{TickQueues}
+import server.regions.{Owners}
+import storage.chunk.{SavedTick}
+import world.pos.{ChunkPos}
+import world.ticks.{ChunkTicks,ScheduledTick}
+pub fn main() {
+    for regional in [false, true] {
+        var expected = List<(i64, ScheduledTick)>()
+        for trim in [false, true] {
+            var queues = TickQueues()
+            var ticking = OpenHashSet<i64>()
+            for x in [0, -64, 63, 64, -65, 2] {
+                let k = ChunkPos { x: x, z: 0 }.pack()
+                queues.add_container(k, ChunkTicks.new())
+                ticking.insert(k)
+            }
+            if regional { queues.reconcile(0, Owners.whole(7)) }
+            for k in ticking {
+                _ = queues.remove_container(k)!
+            }
+            if trim {
+                queues.shrink_idle()
+                queues.shrink_idle()
+            }
+            println("regional={regional},trim={trim}")
+            for k in ticking {
+                let t = SavedTick { kind: 1, x: i32.wrap(k) * 16, y: 64, z: 0, delay: 1, priority: 0 }
+                println("input,{k}")
+                queues.add_container(k, ChunkTicks.saved([t]))
+                queues.unpack(k, 10)
+            }
+            if regional { queues.reconcile(0, Owners.whole(8)) }
+            var actual = List<(i64, ScheduledTick)>()
+            for turn in 0..3 {
+                _ = queues.due_fast(11, true)
+                if trim { queues.shrink_idle() }
+                let group = queues.collect_fast_with_owner(11, 2, ticking)
+                for (key,t) in group {
+                    println("drain,{turn},{key},{t.kind},{t.x},{t.y},{t.z},{t.trigger},{t.priority},{t.sub}")
+                }
+                actual.extend(group)
+            }
+            assert(actual.len() == ticking.len() and queues.count() == 0 and queues.next_ticks().is_empty())
+            if trim {
+                assert(actual == expected)
+            } else {
+                expected = actual
+            }
+        }
+    }
+}

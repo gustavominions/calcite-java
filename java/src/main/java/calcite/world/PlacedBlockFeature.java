@@ -49,7 +49,7 @@ final class PlacedBlockFeature {
                                Supplier<StockStructureTemplates> templates,int nesting,CustomFeatureHook customFeatures) {
         if(nesting>48) throw new IllegalArgumentException("placed feature nesting exceeded");
         this.bounds=bounds; this.facts=facts; this.templates=templates;this.customFeatures=customFeatures;
-        predicates=new FeaturePredicates(facts,bounds); providers=new FeatureProviders(facts,predicates);
+        predicates=new FeaturePredicates(facts,bounds,customFeatures); providers=new FeatureProviders(facts,predicates);
         var selected=raw instanceof String name&&customFeatures!=null
                 ?customFeatures.definition("placed_feature",name):java.util.Optional.<Map<?,?>>empty();
         var m=selected.isPresent()?selected.orElseThrow():SurfaceAssets.map(raw instanceof String name?facts.definition("placed_feature",name):raw);
@@ -70,8 +70,12 @@ final class PlacedBlockFeature {
         }else builder=readFeature(m.get("feature"),nesting);
     }
 
-    boolean place(FeatureRegion world,WorldgenRandom r,Pos at) { return world.whilePlacing(null,null,()->visit(world,r,at,0)); }
+    boolean place(FeatureRegion world,WorldgenRandom r,Pos at) {
+        if(customFeatures!=null&&!customFeatures.supportsDeclaredPlacement(world))return false;
+        return world.whilePlacing(null,null,()->visit(world,r,at,0));
+    }
     boolean registered(FeatureRegion world,WorldgenRandom r,Pos at,FeatureSchedule schedule,String name) {
+        if(customFeatures!=null&&!customFeatures.supportsDeclaredPlacement(world))return false;
         return world.whilePlacing(schedule,name,()->visit(world,r,at,0));
     }
     private boolean visit(FeatureRegion world,WorldgenRandom r,Pos at,int index) {
