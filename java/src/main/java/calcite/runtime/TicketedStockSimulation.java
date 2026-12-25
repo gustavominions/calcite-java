@@ -69,6 +69,8 @@ public final class TicketedStockSimulation implements AutoCloseable {
     /** Sheep color fallback draws from the existing owner stream, not the parent's body RNG. */
     boolean nextSheepColor(){check();return levelRandom.nextBoolean();}
     float nextSunWearFloat(){check();return levelRandom.nextFloat();}
+    // Entity fallOn consumes this draw even when a nonliving body cannot trample.
+    void drawFarmlandFall(){check();levelRandom.nextFloat();}
     public void bindRandomTicks(IntSupplier speed,RandomGenerator random){
         check();randomTickSpeed=Objects.requireNonNull(speed);levelRandom=Objects.requireNonNull(random);
         blockRandom=levelRandom.nextInt();

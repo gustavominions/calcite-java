@@ -75,15 +75,19 @@ public final class OfflineWorldRecovery {
                         report.batches(), Long.toUnsignedString(report.tick()), report.tornBytes());
                 out.printf("Would write %d files and update %d chunk records, and create %d regions in a copy.%n",
                         report.files(), report.records(), report.newRegions());
+                for(var row:report.oversized())out.println("Would omit oversized newest terrain: "+row.key()+
+                        (row.restoredOlder()?"; use the latest readable journal record":"; leave as saved"));
                 return 0;
             }
             Path source = Path.of(args[0]).toAbsolutePath().normalize();
             Path journal = Path.of(args[1]).toAbsolutePath().normalize();
             Path copy = Path.of(args[2]).toAbsolutePath().normalize();
             String level = args.length == 4 ? args[3] : leaf(source);
-            var applied = recover(source, journal, copy, level, (int) Instant.now().getEpochSecond());
+            var report = recoverReport(source,journal,copy,level,(int)Instant.now().getEpochSecond());
+            var applied=report.applied();
             out.printf("Recovered %s: %d files and %d changed chunk records.%n",
                     copy, applied.files(), applied.records());
+            for(var row:report.oversized())err.println(row.notice()+"; original journal retained at "+journal);
             return 0;
         } catch (IOException | InvalidPathException | UnsupportedOperationException failed) {
             err.println("Offline recovery failed: " + failed.getMessage());
@@ -140,6 +144,11 @@ public final class OfflineWorldRecovery {
 
     static StockRescueReplay.Applied recover(Path source, Path journal, Path copy, String level, int timestamp)
             throws IOException {
+        return recoverReport(source,journal,copy,level,timestamp).applied();
+    }
+
+    private static StockRescueReplay.Report recoverReport(Path source,Path journal,Path copy,String level,int timestamp)
+            throws IOException {
         source = source.toAbsolutePath().normalize();
         journal = journal.toAbsolutePath().normalize();
         copy = copy.toAbsolutePath().normalize();
@@ -165,9 +174,9 @@ public final class OfflineWorldRecovery {
                 // Closing a second descriptor to the source lock can drop the process's POSIX lock.
                 Files.createFile(copy.resolve("session.lock"));
                 copyWorld(source, copy, sourceLock);
-                StockRescueReplay.Applied applied;
+                StockRescueReplay.Report applied;
                 try (var replay = StockRescueReplay.lockPrivateCopy(copy)) {
-                    applied = replay.apply(level, logs, timestamp);
+                    applied = replay.applyReport(level,logs,timestamp);
                 }
                 Files.delete(incomplete);
                 return applied;

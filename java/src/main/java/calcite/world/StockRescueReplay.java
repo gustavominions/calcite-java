@@ -32,7 +32,17 @@ final class StockRescueReplay implements AutoCloseable {
     private boolean uncertain;
 
     record Applied(int files, int records) {}
-    record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions) {}
+    record LargeTerrain(String key,boolean restoredOlder) {
+        String notice(){return "Rescue terrain exceeds inflated size limit: "+key+
+                (restoredOlder?"; restored the latest readable journal record":"; left as saved");}
+    }
+    record Report(Applied applied,List<LargeTerrain> oversized) {
+        Report { oversized=List.copyOf(oversized); }
+    }
+    record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions,
+                   List<LargeTerrain> oversized) {
+        Preview { oversized=List.copyOf(oversized); }
+    }
     private record FileTarget(Path path, byte[] bytes, boolean changed) {}
     private record RegionTarget(Path folder, int x, int z) {
         Path path() { return folder.resolve("r." + x + "." + z + ".mca"); }
@@ -51,7 +61,8 @@ final class StockRescueReplay implements AutoCloseable {
     private record RegionPlan(boolean missing, List<ChunkTarget> chunks) {
         boolean needsWrite() { return missing || chunks.stream().anyMatch(ChunkTarget::changed); }
     }
-    private record Prepared(RescueJournalPlan.Plan plan, List<FileTarget> files, Map<RegionTarget,RegionPlan> regions) {}
+    private record Prepared(RescueJournalPlan.Plan plan, List<FileTarget> files, Map<RegionTarget,RegionPlan> regions,
+                            List<LargeTerrain> oversized) {}
     @FunctionalInterface interface AfterWrite { void applied(String key) throws IOException; }
     @FunctionalInterface interface BeforeWrite { void keep(Path target) throws IOException; }
 
@@ -86,15 +97,23 @@ final class StockRescueReplay implements AutoCloseable {
     static Applied applyOwned(Path world,FileLock lease,String level,Map<String,byte[]> journals,
                               int timestamp,BeforeWrite before)throws IOException {
         if (!lease.isValid() || lease.isShared()) throw new IOException("recovery requires an exclusive world lease");
-        return new StockRescueReplay(world, null, lease).apply(level, journals, timestamp, key -> {}, true,before);
+        return applyOwnedReport(world,lease,level,journals,timestamp,before).applied();
+    }
+
+    static Report applyOwnedReport(Path world,FileLock lease,String level,Map<String,byte[]> journals,
+                                   int timestamp,BeforeWrite before)throws IOException {
+        if (!lease.isValid() || lease.isShared()) throw new IOException("recovery requires an exclusive world lease");
+        return new StockRescueReplay(world,null,lease).replay(level,journals,timestamp,key->{},true,before);
     }
 
     /** Validate the ordinary replay strictly before creating an attempt marker. */
     static RescueJournalPlan.Plan attemptPlan(Path world,FileLock lease,String level,Map<String,byte[]> journals)throws IOException {
         if(!lease.isValid()||lease.isShared())throw new IOException("attempt requires an exclusive world lease");
         var ready=prepare(world,level,journals,true,false,true);
-        return ready.files.stream().anyMatch(FileTarget::changed)||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite)
-                ? ready.plan:null;
+        // A no-op with omitted data must still archive its complete original journal;
+        // the ordinary no-op retirement deletes logs and cannot be used here.
+        return !ready.oversized.isEmpty()||ready.files.stream().anyMatch(FileTarget::changed)
+                ||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite)?ready.plan:null;
     }
 
     /** Observe and force an already published snapshot. A mismatch is not a request to repair live storage. */
@@ -102,6 +121,7 @@ final class StockRescueReplay implements AutoCloseable {
         if(!lease.isValid()||lease.isShared())throw new IOException("checkpoint requires an exclusive world lease");
         var ready=prepare(world,level,journals,true);
         if(ready.plan.tornBytes()!=0)throw new IOException("journal is torn at the full-save barrier");
+        if(!ready.oversized.isEmpty())return false; // Never retire omitted data at a save barrier.
         if(ready.files.stream().anyMatch(FileTarget::changed)||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite))
             return false;
         new StockRescueReplay(world,null,lease).syncBeforeRetirement(ready);
@@ -114,14 +134,20 @@ final class StockRescueReplay implements AutoCloseable {
 
     synchronized Applied apply(String level, Map<String, byte[]> journals, int timestamp, AfterWrite witness)
             throws IOException {
-        return apply(level,journals,timestamp,witness,false,null);
+        return replay(level,journals,timestamp,witness,false,null).applied();
     }
 
-    private Applied apply(String level,Map<String,byte[]> journals,int timestamp,AfterWrite witness,boolean retiring,BeforeWrite before)
+    synchronized Report applyReport(String level,Map<String,byte[]> journals,int timestamp)throws IOException {
+        return replay(level,journals,timestamp,key->{},false,null);
+    }
+
+    private Report replay(String level,Map<String,byte[]> journals,int timestamp,AfterWrite witness,boolean retiring,BeforeWrite before)
             throws IOException {
         if (!lease.isValid()) throw new IOException("offline replay requires a held session.lock");
         if (uncertain) throw new IOException("replay interrupted: close and inspect the copy before applying again");
         var ready = prepare(world, level, journals, true,before!=null);
+        if(retiring&&before==null&&!ready.oversized.isEmpty())
+            throw new IOException("oversized terrain requires a marked recovery that archives its journal");
         var files = ready.files;
         var regions = ready.regions;
 
@@ -180,7 +206,7 @@ final class StockRescueReplay implements AutoCloseable {
         }
         if(retiring)syncBeforeRetirement(ready);
         uncertain = false;
-        return new Applied(fileWrites, recordWrites);
+        return new Report(new Applied(fileWrites,recordWrites),ready.oversized);
     }
 
     /** Read-back can hit the page cache after a failed Anvil sync. Don't retire the last journal on that evidence. */
@@ -215,7 +241,7 @@ final class StockRescueReplay implements AutoCloseable {
             for (var chunk : region.chunks) if (chunk.changed()) records++;
         }
         var plan = ready.plan;
-        return new Preview(plan.batches(), plan.tick(), plan.tornBytes(), files, records, newRegions);
+        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized);
     }
 
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
@@ -241,14 +267,19 @@ final class StockRescueReplay implements AutoCloseable {
             files.add(new FileTarget(path, bytes, !Arrays.equals(bytes, prior)));
         }
         var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
+        var oversized=new LinkedHashMap<String,Boolean>();
         var checkedDimensions = new java.util.HashSet<Path>();
+        for(String key:plan.oversizedTerrain()){
+            // Omitted-only slots still name ordinary Anvil stores, never a pinned provider.
+            String name=key.substring(0,key.lastIndexOf('/'));
+            Path folder=resolveTarget(world,name);
+            requireAnvilFolder(world,name,folder,checkedDimensions);
+            replayDirectories(world,folder,false);
+            oversized.put(key,false);
+        }
         for (var batch : plan.regions()) {
             Path folder = resolveTarget(world, batch.folder());
-            if (batch.folder().startsWith("dimensions/") && checkedDimensions.add(folder.getParent())) {
-                var storage = folder.getParent().resolve("storage");
-                if (replayDirectories(world, storage, false) && attributesIfPresent(storage.resolve("pin.txt")) != null)
-                    throw new IOException("the journal has Anvil records for pinned world " + world.relativize(folder.getParent()));
-            }
+            requireAnvilFolder(world,batch.folder(),folder,checkedDimensions);
             boolean folderExists = replayDirectories(world, folder, false);
             // Open each affected region read-only before any writes, including after later folders.
             var entries = new LinkedHashMap<RegionTarget, List<RescueJournalPlan.RegionEdit>>();
@@ -271,6 +302,13 @@ final class StockRescueReplay implements AutoCloseable {
                         var record = edit.delete() ? null : edit.payload();
                         if (folderExists) checkSidecar(key, edit.position(), privateCopy, record,verifiedAttempt);
                         var before=readBefore(region,key.folder,edit.position(),verifiedAttempt);
+                        if(edit.newestOversized()){
+                            String journalKey=batch.folder()+"/c."+edit.position().x()+"."+edit.position().z()+".chunk";
+                            boolean keep=newerSavedTerrain(edit.position(),before.record(),record);
+                            oversized.put(journalKey,!keep);
+                            // Keep the exact original slot witness and assert it again at read-back.
+                            if(keep)record=before.record();
+                        }
                         var codec = record == null ? null : AnvilCompression.fromId(Byte.toUnsignedInt(record[4]));
                         // A marked attempt keeps the old stream and can repeat either publication cut.
                         // The ordinary unmarked writer still cannot change an external codec.
@@ -287,7 +325,42 @@ final class StockRescueReplay implements AutoCloseable {
                 regions.put(key, new RegionPlan(missing, chunks));
             }
         }
-        return new Prepared(plan, files, regions);
+        return new Prepared(plan,files,regions,oversized.entrySet().stream()
+                .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList());
+    }
+
+    private static void requireAnvilFolder(Path world,String name,Path folder,java.util.Set<Path> checkedDimensions)
+            throws IOException {
+        if(name.startsWith("dimensions/")&&checkedDimensions.add(folder.getParent())){
+            var storage=folder.getParent().resolve("storage");
+            if(replayDirectories(world,storage,false)&&attributesIfPresent(storage.resolve("pin.txt"))!=null)
+                throw new IOException("the journal has Anvil records for pinned world "+world.relativize(folder.getParent()));
+        }
+    }
+
+    private static boolean newerSavedTerrain(ChunkPos position,byte[] saved,byte[] fallback)throws IOException {
+        if(saved==null||fallback==null)return false;
+        Long recorded=terrainSaveTime(position,fallback);
+        if(recorded==null)throw new IOException("oversized fallback lacks validated terrain time at "+position);
+        Long held;
+        try { held=terrainSaveTime(position,saved); }
+        catch(java.util.zip.ZipException|java.io.EOFException corrupt){
+            // This is a damaged in-memory stream, not a failed filesystem read.
+            return false;
+        }
+        // An unknown decoder/budget failure is not a damaged old save; let it stop this recovery.
+        return held!=null&&held>recorded;
+    }
+
+    private static Long terrainSaveTime(ChunkPos position,byte[] record)throws IOException {
+        byte[] raw=AnvilCompression.fromId(Byte.toUnsignedInt(record[4]))
+                .decompress(Arrays.copyOfRange(record,5,record.length));
+        var doc=calcite.wire.NbtCodec.readNamed(raw,calcite.wire.NbtCodec.DEFAULT_LIMITS);
+        if(!(doc.tag() instanceof calcite.wire.NbtCodec.CompoundTag root))return null;
+        var fields=root.children();
+        if(!new calcite.wire.NbtCodec.IntTag(position.x()).equals(fields.get("xPos"))||
+                !new calcite.wire.NbtCodec.IntTag(position.z()).equals(fields.get("zPos")))return null;
+        return fields.get("LastUpdate") instanceof calcite.wire.NbtCodec.LongTag time?time.value():null;
     }
 
     private static BeforeSlot readBefore(AnvilRegionFile region,Path folder,ChunkPos position,boolean verifiedAttempt)throws IOException {

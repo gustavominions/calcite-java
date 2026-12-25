@@ -767,7 +767,8 @@
         "src/test/render_scene.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Saved-world 3D perspective: 37840 outline state IDs, 2434 native boxes, 96 camera fits, 100000 pixel and 3000 independent ray checks. Deterministic read-only Anvil PNG. Generator scenes/filter/structure overlay remaining."
     },
     {
       "commit": "782e520a882843871e76ece0a0de0a05bcc86b02",
@@ -832,7 +833,8 @@
         "src/test/world_folder.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Parent-directory durability for level/player/clock/checkpoint metadata; real denied fences, up to ten retries on same published identity, exact backup retained. Native move-order differs deliberately with conservative copy-first Java owner."
     },
     {
       "commit": "fb3ffea7ff521e2671430e2fb8a177b9141d4248",
@@ -1747,7 +1749,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "CAL-3059 native >4 collider lookup bounds ported into BodyKinematics, movement and orb queries. Boundary and native motion checks passed. Other CAL-3051/3171 ticket and mob mechanics remain outstanding."
+      "java_evidence": "Oversize collider native section bounds into active movement/orb; 68/68 stock LOCATION conditions owner checks actual biome/structure-piece/equipment, saved 20-tick cadence; dropped-item stationary landing and exact level RNG farmland. Other native multiplayer tickets/mob behaviors remain outstanding."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -2663,7 +2665,8 @@
         "src/test/cal_3208.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Oversized terrain recovery retains latest valid prior journal entry and prefers saved strict newer LastUpdate; 9 positions and original marked archive verified. Plugin file deletions and unsupported codecs/provider journal remain outstanding."
     },
     {
       "commit": "9a62ff66742cf642085687c65a2fed7848f6cfe9",
@@ -2715,7 +2718,8 @@
         "src/world/scoreboard.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "39 native scalar suggestions game mode, anchor and time units exact, permission tree bytes unchanged. Remaining custom/resource selectors and typed completion categories not yet supported."
     },
     {
       "commit": "9495f84bcc55e6a0f546dd34ed26ed221a910326",

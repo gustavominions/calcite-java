@@ -121,3 +121,24 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
 - CAL-3047 (#1797): one client brand per local configuration/play epoch,
   duplicate rejection and fresh reentry. No authentication, external
   network, or native tick-side mod-list batching changes.
+
+## Sixth validated slices
+
+- #1785: actual player advancement owner calls location checks every 20
+  player ticks (all 68 stock criteria), and resting dropped-item landing
+  settles exactly once with the owning level's RNG on farmland. Existing
+  physics, structure-piece/biome, equipment/ground-support and persisted
+  claims tested on real Anvil.
+- CAL-3142 (#1764): metadata durability retries directory sync only,
+  without rotating or renaming a second time, and refuses an uncertain
+  publication. Actual denied directory fence, ten attempts and exact
+  backup/primary preservation.
+- #1808: 39 scalar completion native witnesses, for game mode, anchor
+  and time units. Existing command-tree permission bytes stay unchanged.
+- CAL-3208 (#1814): bounded valid oversized terrain fallback, strict
+  saved-newer comparison and durable marked archive. Plugin deletions
+  remain outside current Java owner.
+- CAL-2498 (#1767): 3D saved world camera/outline/ray sampling, 37,840
+  stock state IDs, 2,434 boxes, 100,000 pixels and 3,000 independent rays.
+  The actual saved Anvil test emits repeatable PNG bytes and never writes
+  source data; generator scenes, block filters and overlays remain open.

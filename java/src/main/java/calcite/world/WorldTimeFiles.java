@@ -313,7 +313,11 @@ final class WorldTimeFiles {
             notifyStaged(observer,staged);
             begins.run();
             verifySavedTargets(staged);
-            for(var stage:staged)stage.publish(witness);
+            for(var stage:staged){
+                if(stage.target().equals(source.global.level.path())||stage.target().equals(source.global.backup.path()))
+                    stage.publishMetadata(witness);
+                else stage.publish(witness);
+            }
             return expected;
         }finally {
             IOException failure=null;
@@ -357,8 +361,8 @@ final class WorldTimeFiles {
             notifyStaged(observer,stages);
             begins.run();
             verifySavedTargets(stages);
-            backup.publish(witness);
-            level.publish(witness);
+            backup.publishMetadata(witness);
+            level.publishMetadata(witness);
             if (clock != null) clock.publish(witness);
         }
     }
@@ -387,8 +391,8 @@ final class WorldTimeFiles {
             level.verify();backup.verify();
             notifyStaged(observer,List.of(prior,next));
             begins.run();
-            prior.publish(ignored->{});
-            next.publish(ignored->{});
+            prior.publishMetadata(ignored->{});
+            next.publishMetadata(ignored->{});
         }
     }
 
@@ -539,9 +543,18 @@ final class WorldTimeFiles {
         }
 
         void publish(Witness witness) throws IOException {
+            publish(witness,false);
+        }
+
+        void publishMetadata(Witness witness)throws IOException{
+            publish(witness,true);
+        }
+
+        private void publish(Witness witness,boolean metadata)throws IOException{
             verifySavedSource();
             Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-            RescueFilesystem.syncDirectory(target.getParent());
+            if(metadata)MetadataPublication.syncMoved(target);
+            else RescueFilesystem.syncDirectory(target.getParent());
             witness.published(target);
         }
 

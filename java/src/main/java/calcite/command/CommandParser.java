@@ -133,6 +133,43 @@ public final class CommandParser {
         return first==null?OptionalInt.empty():OptionalInt.of(first.span.node());
     }
 
+    /** The native suggestion context at the end of an input and already-read path.
+     *  Separate from execution: a complete argument is still the argument being edited
+     *  until the cursor passes its end. Redirects start a new parse context.
+     */
+    record CompletionCursor(int parent,int start,List<Integer> path) {}
+
+    static CompletionCursor completionCursor(String text,int level,
+            Function<String,Set<String>> snapshotNames) {
+        var parser=checked(text,level,snapshotNames);
+        int cursor=text.length(), root=0, start=text.startsWith("/")?1:0;
+        var contexts=parser.nodes(root,start,ROOT).contexts.list();
+        var path=new ArrayList<Integer>();
+        for(int n=0;n<contexts.size();n++) {
+            var spans=contexts.get(n).nodes();
+            int end=spans.isEmpty()?start:spans.getLast().to();
+            if(end<cursor) {
+                for(var span:spans)path.add(span.node());
+                if(n+1<contexts.size()) {
+                    root=parser.grammar.nodes.get(spans.getLast().node()).redirect();
+                    start=end+1;
+                    continue;
+                }
+                return new CompletionCursor(spans.isEmpty()?root:spans.getLast().node(),
+                        spans.isEmpty()?start:end+1,List.copyOf(path));
+            }
+            int before=root;
+            for(var span:spans) {
+                if(span.from()<=cursor&&cursor<=span.to())
+                    return new CompletionCursor(before,span.from(),List.copyOf(path));
+                path.add(span.node());
+                before=span.node();
+            }
+            return new CompletionCursor(before,start,List.copyOf(path));
+        }
+        return new CompletionCursor(0,0,List.of());
+    }
+
     private static CommandParser checked(String text,int level,Function<String,Set<String>> snapshotNames) {
         if (level<0 || level>4) throw new IllegalArgumentException("permission level must be 0 through 4");
         if (text.length()>MAX_INPUT) throw new UnsupportedArgument("input length budget");

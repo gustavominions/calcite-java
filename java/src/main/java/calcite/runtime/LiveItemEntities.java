@@ -1064,19 +1064,16 @@ public final class LiveItemEntities {
             var destination=from;
             if(i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0){
                 i.velocity=v;
+                // 26.4 applyEffectsFromBlocksForLastMovements runs even on the rest turn.
+                // Pending fall state may have been saved while already on the ground.
+                if(i.fallDistance!=0)settleItemFall(i,old,v,old,true);
             }else{
                 Move moved=escape==null?world.moveItem(old,v,i.noGravity):new Move(new Vec3(old.x()+v.x(),old.y()+v.y(),old.z()+v.z()),v,i.ground);
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
                 if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from; }
                 else if(escape==null&&(i.fallDistance!=0||moved.position().y()<old.y())){
-                    var delta=new Vec3(moved.position().x()-old.x(),moved.position().y()-old.y(),moved.position().z()-old.z());
-                    var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
-                    var fall=world.residentFall(body,v,delta,i.fallDistance,moved.onGround());
-                    i.fallDistance=fall.pendingDistance();
-                    if(fall.landedDistance().isPresent()
-                            &&world.itemLanded(moved.position(),delta,EntityNumbers.intOr(i.original.children().get("Silent"),0)!=0))
-                        i.honeyLandings++;
+                    settleItemFall(i,old,v,moved.position(),moved.onGround());
                 }
                 if (!destination.equals(from)) activate(destination);
                 i.position=moved.position(); i.ground=moved.onGround();
@@ -1103,6 +1100,15 @@ public final class LiveItemEntities {
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this);
         snowballs.tick(ticking,relisted,this::activate,this);
         projectilePlayers.clear();
+    }
+    private void settleItemFall(Item item,Vec3 old,Vec3 requested,Vec3 feet,boolean grounded){
+        var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
+        var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
+        var fall=world.residentFall(body,requested,delta,item.fallDistance,grounded);
+        item.fallDistance=fall.pendingDistance();
+        if(fall.landedDistance().isPresent()
+                &&world.itemLanded(feet,delta,EntityNumbers.intOr(item.original.children().get("Silent"),0)!=0))
+            item.honeyLandings++;
     }
     private long untouchedCount(String category){
         long count=0;

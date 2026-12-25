@@ -49,12 +49,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return StockLanding.damage(level.block(on).orElse(0),shapes,distance,safe,multiplier,effective);
     }
     private static final int HONEY=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:honey_block"));
+    private static final int FARMLAND=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:farmland");
+    private Runnable farmlandDraw=()->{};
+    void farmlandDraw(Runnable draw){farmlandDraw=Objects.requireNonNull(draw);}
     private java.util.function.Consumer<Vec3> honeySound=at->{};
     void honeySound(java.util.function.Consumer<Vec3> sink){honeySound=Objects.requireNonNull(sink);}
     @Override public boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){
         var support=calcite.game.BodyKinematics.support(this::blocks,box(feet),feet,moved.x(),moved.z(),false).orElse(null);
         var on=StockLanding.onBlock(level,feet,support);
-        if(level.block(on).orElse(0)!=HONEY)return false;
+        int state=level.block(on).orElse(0);
+        // Nonliving fallOn draws once from the level stream, but never tramples
+        // farmland. Keep the draw even for a small positive fall (CAL-3046).
+        if(registry.blockType(state)==FARMLAND){farmlandDraw.run();return false;}
+        if(state!=HONEY)return false;
         if(!silent)honeySound.accept(feet);
         return true;
     }

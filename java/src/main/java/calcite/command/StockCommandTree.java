@@ -190,6 +190,9 @@ public final class StockCommandTree {
             51,52,53,54,55,89,90,108,109,110,111,112,124,125,126,127,161,162,180,181,182,183,184,
             196,197,198,199,307,308,309,310,313,314,315,316,322,323,324,325,326,327);
 
+    /** Completion traversal follows only the modifiers projected by the stock owner. */
+    static boolean supportedExecuteNode(int id) {return id==50||EXECUTE_NODES.contains(id);}
+
     private static CommandTreePacket.Kind projectedKind(CommandGrammar.Node spec) {
         if(spec.kind()==1)return new CommandTreePacket.Literal(spec.name());
         int parser=switch(spec.parser()) {

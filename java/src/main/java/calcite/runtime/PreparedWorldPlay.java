@@ -1065,6 +1065,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 if(vitals.health()<=0&&!deathSettled)try{finishDeath(true);}
                 catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
             }
+            if(advancementLedger!=null&&ticketLevel!=null&&entry!=null&&stockInventory!=null&&playerTicks%20==0) {
+                var physics=entry.motion().snapshot().physics();
+                applyAdvancementRewards(advancementLedger.location(playerTicks,currentDimension(entry.join().dimension()),
+                        physics,stockInventory.inventory(),ticketLevel,advancementTime));
+            }
         }
         play.tick(now);
         if(deathSettled&&play.hasActivePreparedPlay()){

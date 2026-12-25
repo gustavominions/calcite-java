@@ -70,11 +70,13 @@ public final class SavedMapRenderer {
             return !readable||(i+3<header.length&&(header[i]|header[i+1]|header[i+2]|header[i+3])!=0);
         }
     }
-    private record Look(int rgb,int kind){
-        static final Look CLEAR=new Look(0,0);
+    record Look(int rgb,int kind,int shape,boolean through,boolean wet){
+        Look(int rgb,int kind){this(rgb,kind,kind==0?0:1,false,false);}
+        static final Look CLEAR=new Look(0,0,0,false,false);
+        boolean nothing(){return shape==0&&!wet;}
     }
-    private static final int SOLID=1,WATER=2,ROOF=3;
-    private record Grid<T>(List<T> values,BitStorage which,int each){
+    static final int SOLID=1,WATER=2,ROOF=3;
+    record Grid<T>(List<T> values,BitStorage which,int each){
         T at(int x,int y,int z,T fallback){
             int n=16/each,i=which==null?0:which.get(((y/each)*n+z/each)*n+x/each);
             return i<values.size()?values.get(i):fallback;
@@ -89,9 +91,9 @@ public final class SavedMapRenderer {
             return new Grid<>(values,new BitStorage(bits,n*n*n,data.value()),each);
         }
     }
-    private record Layer(Grid<Look> blocks,Grid<Integer> biomes,boolean clear){}
+    record Layer(Grid<Look> blocks,Grid<Integer> biomes,boolean clear){}
     private record Top(int y,int color,int depth){}
-    private record Cells(int bottom,Layer[] layers){
+    record Cells(int bottom,Layer[] layers){
         Look at(int x,int y,int z){
             int i=(y>>4)-bottom;return i<0||i>=layers.length||layers[i]==null?Look.CLEAR:layers[i].blocks.at(x,y&15,z,Look.CLEAR);
         }
@@ -150,7 +152,8 @@ public final class SavedMapRenderer {
         if(n==null)return null;
         return tag instanceof DoubleTag||tag instanceof FloatTag?(int)Math.floor(n.doubleValue()):n.intValue();
     }
-    private static Cells cells(ChunkNbtDocument doc){
+    private static Cells cells(ChunkNbtDocument doc){return cells(doc,false);}
+    private static Cells cells(ChunkNbtDocument doc,boolean scene){
         var sections=doc.tag().children().get("sections");
         if(!(sections instanceof ListTag list))throw new IllegalArgumentException("missing render sections");
         Layer[] all=new Layer[256];int bottom=256,top=-1;
@@ -161,14 +164,14 @@ public final class SavedMapRenderer {
             Tag blocks=sec.children().get("block_states");
             if(blocks==null)continue;
             int y=byteValue(sec.children().get("Y"))+128;
-            Grid<Look> b=Grid.read(blocks,4,1,SavedMapRenderer::block);
+            Grid<Look> b=Grid.read(blocks,4,1,scene?ScenePalette::block:SavedMapRenderer::block);
             Tag biomes=sec.children().get("biomes");int each=1;
             if(biomes==null){biomes=sec.children().get("noise_biomes");each=4;}
             Grid<Integer> bi=biomes==null?null:Grid.read(biomes,1,each,t->{
                 if(!(t instanceof StringTag name))throw new IllegalArgumentException("invalid biome name");
                 return SavedMapColors.biome(name.value());
             });
-            all[y]=new Layer(b,bi,b.values.stream().allMatch(look->look.kind==0));
+            all[y]=new Layer(b,bi,b.values.stream().allMatch(look->scene?look.nothing():look.kind==0));
             bottom=Math.min(bottom,y);top=Math.max(top,y);
         }
         return bottom>top?null:new Cells(bottom-128,Arrays.copyOfRange(all,bottom,top+1));
@@ -310,7 +313,8 @@ public final class SavedMapRenderer {
             this.folder=folder;this.dimension=dimension;regions=new HashSet<>();
             for(Region r:available)regions.add(new ChunkPos(r.x,r.z));
         }
-        SliceTile read(ChunkPos pos)throws IOException {
+        SliceTile read(ChunkPos pos)throws IOException {return read(pos,false);}
+        SliceTile read(ChunkPos pos,boolean scene)throws IOException {
             var region=new ChunkPos(pos.regionX(),pos.regionZ());
             if(!region.equals(current)){
                 close();current=region;unreadable=false;
@@ -331,7 +335,7 @@ public final class SavedMapRenderer {
                         ||!Objects.equals(intValue(doc.tag().children().get("zPos")),pos.z()))
                     return SliceTile.UNREADABLE;
                 if(!finished(doc,version))return SliceTile.MISSING;
-                var cell=cells(doc);
+                var cell=cells(doc,scene);
                 return cell==null?SliceTile.MISSING:new SliceTile(cell,0,0);
             }catch(IOException|RuntimeException invalid){return SliceTile.UNREADABLE;}
         }
@@ -407,6 +411,27 @@ public final class SavedMapRenderer {
             return true;
         });
         return new SliceDrawn(image,cut,counts[0],counts[1],counts[2],Optional.ofNullable(first[0]));
+    }
+
+    /** Shared read-only Anvil/history loader for the distinct 3D palette. */
+    record SceneInput(Area area,Map<ChunkPos,Cells> chunks,int unreadable,int newer){}
+    static SceneInput sceneInput(Path folder,String dimension,Area requested)throws IOException{
+        var regions=regions(folder);var saved=bounds(regions);var area=requested==null?saved:requested;
+        long n=((long)(area.x2>>4)-(area.x1>>4)+1)*((long)(area.z2>>4)-(area.z1>>4)+1);
+        if(n>4096)throw new IllegalArgumentException("3D area takes "+n+" chunks; maximum is 4096");
+        var chunks=new LinkedHashMap<ChunkPos,Cells>();int unreadable=0,newer=0;
+        try(var disk=new SliceReader(folder,dimension,regions)){
+            for(var region:regions){
+                int x1=Math.max(area.x1>>4,region.x*32),x2=Math.min(area.x2>>4,region.x*32+31);
+                int z1=Math.max(area.z1>>4,region.z*32),z2=Math.min(area.z2>>4,region.z*32+31);
+                for(int z=z1;z<=z2;z++)for(int x=x1;x<=x2;x++){
+                    var at=new ChunkPos(x,z);var tile=disk.read(at,true);
+                    unreadable+=tile.unreadable;newer+=tile.newer;
+                    if(tile.cells!=null)chunks.put(at,tile.cells);
+                }
+            }
+        }
+        return new SceneInput(area,Map.copyOf(chunks),unreadable,newer);
     }
 
 }

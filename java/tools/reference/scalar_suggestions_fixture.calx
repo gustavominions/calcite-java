@@ -1,0 +1,46 @@
+module rig.port_scalar_witness
+
+import command.dispatcher.{Builder, Known, ResourceNames, Suggestions, create, merge, entity_types, parse_from, suggest_node, suggestion_context}
+import nbt.snbt.{units_of}
+import resources.identifier.{Identifier}
+import server.commands.{full_tree}
+
+fn listed(input: str) -> String {
+    var t=full_tree()
+    t.resources=[ResourceNames { registry:String("minecraft:world_clock"), names:[
+        Identifier {namespace:"minecraft",path:String("overworld")},
+        Identifier {namespace:"minecraft",path:String("the_end")}]}]
+    let command=String(input)
+    let types=entity_types()
+    let p=parse_from(t,command.copy(),if command.starts_with("/") {1} else {0},2,types,true)
+    let units=units_of(command).len()
+    let (parent,from)=suggestion_context(p,units)
+    let start=from.min(units)
+    let known=Known {players:[],level:2,selectors:true,objectives:[],types:types.copy()}
+    var parts=List<Suggestions>()
+    for child in t.nodes[parent].children {
+        var b=Builder.new(command.copy(),start)
+        // This fixture isolates #1808's argument-owned choices, not the world's
+        // time-marker/custom-registry/provider suggestions.
+        if t.nodes[child].suggestions == none {
+            suggest_node(t,child,mut b,known)
+        }
+        parts.push(create(command.copy(),b.list.copy()))
+    }
+    let found=merge(command,parts)
+    let choices=found.list.map(|x|x.text.copy()).join("|")
+    return "{found.start}\t{found.end}\t{choices}"
+}
+
+pub fn main() {
+    for input in ["/gamemode ","/gamemode c","/gamemode C","/gamemode s","/gamemode survival","/gamemode SURVIVAL",
+                  "/gamemode r","gamemode ","/execute anchored ","/execute anchored e","/execute anchored EYES","/execute anchored feet",
+                  "/execute positioned 1 2 3 anchored ","/execute in the_end anchored f","/execute anchored feet positioned 1 2 3 anchored e",
+                  "/execute anchored eyes run gamemode C","/execute run execute anchored ",
+                  "/time add ","/time add 1","/time add -2","/time add 0.5","/time add .","/time add -","/time add 23s","/time add 23S",
+                  "/time add 2x","/time add 1.2.3","/time add +2","/time set 0","/time set -1","/time set 1d",
+                  "/time of overworld add 0.25","/time of minecraft:the_end set 1","/weather clear 12","/weather rain 0.5","/weather thunder 5T",
+                  "/execute anchored eyes run time add -2","/execute run weather rain 1","/execute as \"あ\" anchored e"] {
+        println("{input}\t{listed(input)}")
+    }
+}

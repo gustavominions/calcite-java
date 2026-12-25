@@ -17,6 +17,11 @@ public enum AnvilCompression {
     public static final int MAX_INFLATED_BYTES = 32 * 1024 * 1024;
     static final int MAX_COMPRESSED_BYTES = 40 * 1024 * 1024;
 
+    /** A bounded stream exceeded its byte quota, rather than a generic I/O or format failure. */
+    static final class SizeLimit extends IOException {
+        SizeLimit(String message){super(message);}
+    }
+
     private final int id;
     AnvilCompression(int id) { this.id = id; }
     public int id() { return id; }
@@ -101,7 +106,7 @@ public enum AnvilCompression {
         byte[] block = new byte[8192];
         int length;
         while ((length = source.read(block)) != -1) {
-            if (length > limit - out.size()) throw new IOException("chunk stream exceeds size limit");
+            if (length > limit - out.size()) throw new SizeLimit("chunk stream exceeds size limit");
             out.write(block, 0, length);
         }
         return out.toByteArray();

@@ -94,6 +94,10 @@ public final class ResidentWaterFallTest {
     }
     private static LiveItemEntities residents(TicketedStockLevel level,ItemEntityAnvil store,boolean drops,
                                              java.util.function.Consumer<Vec3> honey)throws Exception{
+        return residents(level,store,drops,honey,()->{});
+    }
+    private static LiveItemEntities residents(TicketedStockLevel level,ItemEntityAnvil store,boolean drops,
+                                             java.util.function.Consumer<Vec3> honey,Runnable farmlandDraw)throws Exception{
         var shapes=MovementShapeCatalog.builtin();var play=new LivePlayWorld(level,true,e->{});
         var fluids=new LiveFluidWorld(play,shapes,new LiveFluidWorld.Effects(){
             public void destroyWithDrops(calcite.game.BlockPos p,int limit){throw new AssertionError();}
@@ -103,6 +107,7 @@ public final class ResidentWaterFallTest {
         },new Random(1),1,2,false,true,true);
         var physics=new LiveItemPhysics(level,shapes,-64,320,play,true,drops);physics.residentFluids(new LiveFluidCurrents(play,fluids));
         physics.honeySound(honey);
+        physics.farmlandDraw(farmlandDraw);
         var owner=new LiveItemEntities(physics,store,new AtomicInteger()::incrementAndGet,UUID::randomUUID);
         owner.activate(COLUMN);return owner;
     }
@@ -191,10 +196,77 @@ public final class ResidentWaterFallTest {
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
+    private static final class Draws extends Random{
+        int floats;
+        Draws(long seed){super(seed);}
+        @Override public float nextFloat(){floats++;return super.nextFloat();}
+    }
+    /** CAL-3046: the nonliving body's fall is settled even when its own movement is skipped. */
+    private static void landingDraw(String name,int moisture,double pending,boolean resting,boolean wet)throws Exception{
+        var root=Files.createTempDirectory("resident-land-draw");
+        try{
+            int state=name.equals("farmland")?REG.blockStates().decode(new CompoundTag(Map.of(
+                    "id",new StringTag("minecraft:farmland"),"properties",new CompoundTag(Map.of(
+                    "moisture",new StringTag(""+moisture)))))):REG.blockStates().decode(new StringTag("minecraft:"+name));
+            int water=REG.blockStates().decode(new StringTag("minecraft:water"));
+            double at=name.equals("stone")?64:63.9375;
+            var row=new CompoundTag(Map.of("id",new StringTag("minecraft:item"),"UUID",LiveItemEntities.uuidTag(new UUID(0,3046)),
+                    "Item",new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),"count",new IntTag(1))),
+                    "Pos",vector(8.5,at+(resting?0:.125),8.5),"Motion",vector(0,resting?0:-.5,0),
+                    "NoGravity",new ByteTag((byte)1),"OnGround",new ByteTag((byte)(resting?1:0)),
+                    "fall_distance",new DoubleTag(pending)));
+            var store=new ItemEntityAnvil(root);store.initializeIfAbsent(COLUMN,List.of(row),0,()->{});
+            var random=new Draws(3046);
+            var expected=new Random(3046);expected.nextInt(); // bindRandomTicks reserves blockRandom.
+            var effects=new AtomicInteger();
+            try(var level=level(wet?water:0,state);var hold=level.holdSpawn(COLUMN);
+                var simulation=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),
+                         SavedWorldClocks.load(Optional.empty()),new TicketedStockSimulation.Hooks(){
+                    public void block(ScheduledBlockTicks.Owned tick){throw new AssertionError(tick);}
+                    public void fluid(ScheduledBlockTicks.Owned tick){throw new AssertionError(tick);}
+                    public void save(calcite.game.BlockPos.ChunkPos chunk,SavedChunkTicks.Queues queues,long time){throw new AssertionError(chunk);}
+                })){
+                level.settleBetweenTicks();level.startWork(COLUMN,true);level.startWork(COLUMN,false);
+                simulation.bindRandomTicks(()->0,random);
+                var owner=residents(level,store,true,p->effects.incrementAndGet(),simulation::drawFarmlandFall);
+                if(owner.views().getFirst().entity()!=1)throw new AssertionError("first resting turn not selected");
+                owner.tick(List.of(COLUMN),1,2);owner.flush(1,()->{});
+                var view=owner.views().getFirst();
+                same(savedFall(store),0);
+                same(view.position().y(),at);
+                if(!view.onGround())throw new AssertionError("did not land "+name);
+                boolean landed=!wet&&(!resting||pending>0);
+                int count=landed&&name.equals("farmland")?1:0;
+                int honey=landed&&name.equals("honey_block")?1:0;
+                if(random.floats!=count||effects.get()!=honey||view.honeyLandings()!=honey)
+                    throw new AssertionError(name+" resting="+resting+" wet="+wet+" pending="+pending+
+                        " draws "+random.floats+" honey "+effects+" expected "+count+"/"+honey);
+                if(level.block(new calcite.game.BlockPos(8,63,8)).orElseThrow()!=state)throw new AssertionError("nonliving trampled");
+                for(int tick=2;tick<=5;tick++)owner.tick(List.of(COLUMN),tick,2);
+                owner.flush(5,()->{});owner.unload(COLUMN);owner.activate(COLUMN);
+                owner.tick(List.of(COLUMN),6,2);owner.flush(6,()->{});
+                same(savedFall(store),0);
+                if(random.floats!=count||effects.get()!=honey)throw new AssertionError("duplicated settled landing");
+                if(count==1)expected.nextFloat();
+                if(random.nextLong()!=expected.nextLong())throw new AssertionError("level RNG diverged");
+            }
+        }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+    }
     public static void main(String[] args)throws Exception{
         nativeVectors();stock();
         for(var floor:List.of("stone","honey_block"))for(boolean wet:List.of(false,true))for(boolean silent:List.of(false,true))
             looseItem(wet,silent,floor);
+        for(int moisture=0;moisture<=7;moisture++){
+            landingDraw("farmland",moisture,4.25,true,false);
+            landingDraw("farmland",moisture,.1,false,false);
+        }
+        landingDraw("farmland",7,0,true,false);
+        landingDraw("farmland",0,4.25,true,true);
+        landingDraw("stone",0,4.25,true,false);
+        landingDraw("stone",0,4.25,false,false);
+        landingDraw("honey_block",0,4.25,true,false);
+        landingDraw("honey_block",0,4.25,false,false);
         System.out.println("8 saved item falls across reopen: shallow water, dry honey, stone, silent and paired event 54");
+        System.out.println("22 CAL-3046 item landings: all moisture states, positive small fall, zero and water reset, stone/honey, same level RNG, Anvil reopen and one-shot settlement");
     }
 }

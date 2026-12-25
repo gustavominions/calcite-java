@@ -130,7 +130,7 @@ final class NativeRecoveryAttempt {
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
         if(attributes(destination)!=null)throw new IOException("attempt archive already exists: "+destination);
         Path active=attempt;
-        StockRescueReplay.applyOwned(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
+        var recovered=StockRescueReplay.applyOwnedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
                 target->keep(world,replaced,target));
         // Move the exact logs into the attempt before archiving it. A cut during these
         // renames is recoverable from the union of the two folders.
@@ -144,6 +144,7 @@ final class NativeRecoveryAttempt {
         }
         moveRecovery(active,destination,20);
         RescueFilesystem.syncDirectory(rescue);
+        for(var row:recovered.oversized())System.err.println(row.notice()+"; journal kept at "+destination);
     }
 
     @FunctionalInterface interface RecoveryMove { void run()throws IOException; }

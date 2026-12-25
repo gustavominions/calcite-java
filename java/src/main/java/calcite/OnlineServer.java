@@ -452,6 +452,8 @@ final class OnlineServer {
                         }
                         var coordinates=calcite.command.StockCoordinateSuggestions.suggestions(request,operatorLevel(player.id()));
                         if(coordinates.isPresent())return coordinates.orElseThrow();
+                        var scalar=calcite.command.StockScalarSuggestions.suggestions(request,operatorLevel(player.id()));
+                        if(scalar.isPresent())return scalar.orElseThrow();
                         return java.util.Objects.requireNonNull(scoreboard.get()).triggerSuggestions(player,request);
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,

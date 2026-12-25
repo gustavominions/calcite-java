@@ -126,6 +126,7 @@ public final class LevelDatFile {
         Stage(Path dir) throws IOException { path = Files.createTempFile(dir, "level-", ".pending"); }
         void publish(Path target) throws IOException {
             Files.move(path, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            MetadataPublication.syncMoved(target);
         }
         @Override public void close() throws IOException { Files.deleteIfExists(path); }
     }

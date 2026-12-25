@@ -37,7 +37,7 @@ final class RescueJournalPlan {
         @Override public byte[] payload() { return payload.clone(); }
     }
 
-    record RegionEdit(ChunkPos position, byte[] payload) {
+    record RegionEdit(ChunkPos position, byte[] payload, boolean newestOversized) {
         RegionEdit { payload = payload.clone(); }
         @Override public byte[] payload() { return payload.clone(); }
         boolean delete() { return payload.length == 0; }
@@ -48,8 +48,8 @@ final class RescueJournalPlan {
     }
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
-                String fingerprint) {
-        Plan { files = List.copyOf(files); regions = List.copyOf(regions); }
+                String fingerprint,List<String> oversizedTerrain) {
+        Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain); }
     }
 
     private record Log(String name, String prefix, long number, byte[] bytes) {
@@ -98,6 +98,7 @@ final class RescueJournalPlan {
         var known = new HashSet<String>();
         var saverKnown = new HashSet<String>();
         var latest = new LinkedHashMap<String,Seen>();
+        var oversized=new LinkedHashMap<String,Long>();
         Log previous = null;
         long tick = 0, batches = 0, torn = 0;
         for (var log : logs) {
@@ -130,13 +131,27 @@ final class RescueJournalPlan {
                         if (record.kind() != FILE_RECORD) throw new IOException("non-file record past the header");
                         Target target = target(key);
                         byte[] payload = record.payload();
-                        validate(target,payload);
+                        try { validate(target,payload); }
+                        catch(AnvilCompression.SizeLimit quota){
+                            // CAL-3208: only the explicit gzip/deflate inflated stream limit of terrain.
+                            // Framing/CRC, target, journal kind and compressed-size cap passed.
+                            // Other validation, including independent NBT limits and pre-limit stream errors, is unchanged.
+                            if(target.kind!=Kind.TERRAIN)throw quota;
+                            Seen prior=latest.get(key);
+                            Long large=oversized.get(key);
+                            if((prior==null||Long.compareUnsigned(prior.tick,record.tick())<=0)&&
+                                    (large==null||Long.compareUnsigned(large,record.tick())<=0))
+                                oversized.put(key,record.tick());
+                            continue;
+                        }
                         if (target.kind == Kind.LEVEL) saverKnown.add(digest(payload));
                         if (target.position == null && !log.saver())
                             throw new IOException("an entity thread's log holds a file");
                         Seen old = latest.get(key);
                         if (old != null && target.position != null &&
                                 Long.compareUnsigned(old.tick,record.tick()) > 0) continue;
+                        Long large=oversized.get(key);
+                        if(large!=null&&Long.compareUnsigned(large,record.tick())<=0)oversized.remove(key);
                         latest.put(key,new Seen(target,record.tick(),payload));
                     } catch (IOException problem) {
                         throw new IOException(log.name + ": " + key + ": " + problem.getMessage(),problem);
@@ -159,11 +174,12 @@ final class RescueJournalPlan {
                 throw new IOException("cannot delete Anvil POI record: " + entry.getKey());
             else if (target.kind == Kind.ENTITIES || value.payload.length != 0)
                 grouped.computeIfAbsent(target.folder, ignored -> new ArrayList<>())
-                        .add(new RegionEdit(target.position,value.payload));
+                        .add(new RegionEdit(target.position,value.payload,oversized.containsKey(entry.getKey())));
         }
         var regions = grouped.entrySet().stream().map(row -> new RegionWrites(row.getKey(),
                 row.getKey().equals("entities") || row.getKey().endsWith("/entities"),row.getValue())).toList();
-        return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null);
+        return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
+                oversized.keySet().stream().sorted().toList());
     }
 
     private static Target target(String key) throws IOException {

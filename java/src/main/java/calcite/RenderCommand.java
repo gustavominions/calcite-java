@@ -1,6 +1,8 @@
 package calcite;
 
 import calcite.world.SavedMapRenderer;
+import calcite.world.SavedSceneRenderer;
+import calcite.world.SceneCamera.*;
 import calcite.world.SavedMapRenderer.*;
 import java.io.IOException;
 import java.nio.file.*;
@@ -9,9 +11,9 @@ import javax.imageio.ImageIO;
 
 /** Standalone map rendering; deliberately bypass the server and all writable world owners. */
 final class RenderCommand {
-    private record Job(Path world,View view,Area area,Line line,HeightRange heights,String dimension,int scale,Path out){}
+    private record Job(Path world,View view,Area area,Line line,HeightRange heights,String dimension,int scale,Path out,Camera camera,int width,int height){}
     private static Job parse(String[] args){
-        Path world=null,out=null; View view=View.BLOCKS;Area area=null;String dimension="minecraft:overworld";int scale=1;Line line=null;HeightRange heights=null;
+        Path world=null,out=null; View view=View.BLOCKS;Area area=null;String dimension="minecraft:overworld";int scale=1;Line line=null;HeightRange heights=null;double[] look=null;Double fov=null;Point from=null;int width=1280,height=960;boolean sight=false;
         for(int i=0;i<args.length;i++){
             String option=args[i];
             if(i+1>=args.length)throw new IllegalArgumentException("missing value for "+option);
@@ -41,14 +43,33 @@ final class RenderCommand {
                     if(a==Integer.MIN_VALUE||b==Integer.MIN_VALUE)throw new IllegalArgumentException("height out of range");
                     heights=new HeightRange(Math.min(a,b),Math.max(a,b));
                 }
+                case "--look"->look=decimals(value,2);
+                case "--fov"->{fov=Double.parseDouble(value);sight=true;}
+                case "--from"->{double[] n=decimals(value,3);from=new Point(n[0],n[1],n[2]);sight=true;}
+                case "--size"->{
+                    String[] f=value.split(",",-1);
+                    if(f.length!=2)throw new IllegalArgumentException("expected width,height");
+                    width=Integer.parseInt(f[0].trim());height=Integer.parseInt(f[1].trim());
+                    SavedSceneRenderer.size(width,height);sight=true;
+                }
                 default->throw new IllegalArgumentException("unknown render option "+option);
             }
         }
         if(world==null)throw new IllegalArgumentException("expected --render WORLD");
-        if(line==null&&heights!=null)throw new IllegalArgumentException("--y only goes with --slice");
+        if(line==null&&look==null&&heights!=null)throw new IllegalArgumentException("--y only goes with --slice or --look");
+        if(look==null&&sight)throw new IllegalArgumentException("--fov, --from and --size only go with --look");
+        if(look!=null&&(line!=null||scale!=1))throw new IllegalArgumentException("--look can't be used with --slice or a nonunit --scale");
         if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
         if(line!=null&&view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
-        return new Job(world,view,area,line,heights,dimension,scale,out);
+        var camera=look==null?null:new Camera(look[0],look[1],fov,from);
+        return new Job(world,view,area,line,heights,dimension,scale,out,camera,width,height);
+    }
+    private static double[] decimals(String text,int count){
+        String[] f=text.split(",",-1);
+        if(f.length!=count)throw new IllegalArgumentException("expected "+count+" coordinates");
+        double[] values=new double[count];
+        for(int i=0;i<count;i++){values[i]=Double.parseDouble(f[i].trim());if(!Double.isFinite(values[i]))throw new IllegalArgumentException("nonfinite camera coordinate");}
+        return values;
     }
     private static void checkDimension(String dimension){
         if(!dimension.matches("[a-z0-9_.-]+:[a-z0-9/._-]+"))throw new IllegalArgumentException("invalid dimension");
@@ -68,6 +89,7 @@ final class RenderCommand {
         if(!job.dimension.equals("minecraft:overworld"))base+="-"+job.dimension.split(":",2)[1].replace('/','_');
         base+="-"+job.view.name().toLowerCase(Locale.ROOT);
         if(job.line!=null)base+="-slice";
+        if(job.camera!=null)base+="-3d";
         Path p=Path.of(base+".png");
         for(int n=2;Files.exists(p,LinkOption.NOFOLLOW_LINKS);n++)p=Path.of(base+"-"+n+".png");
         return p;
@@ -83,8 +105,15 @@ final class RenderCommand {
                 System.out.println("A rescue journal contains map chunks; the saved files may not include recent changes.");
             final java.awt.image.BufferedImage image;
             final int chunks,newer,unreadable;
-            Cut cut=null;
-            if(job.line!=null){
+            Cut cut=null;Area sceneArea=null;
+            if(job.camera!=null){
+                var scene=SavedSceneRenderer.draw(inside,job.dimension,job.view,job.area,job.heights,job.camera,job.width,job.height);
+                image=scene.image();chunks=scene.chunks();newer=scene.newer();unreadable=scene.unreadable();sceneArea=scene.area();
+                if(job.camera.fov()!=null&&job.camera.from()==null){
+                    var at=scene.lens().from();
+                    System.out.printf(Locale.ROOT,"The camera is at %.1f, %.1f, %.1f%n",at.x(),at.y(),at.z());
+                }
+            }else if(job.line!=null){
                 var slice=SavedMapRenderer.drawSlice(inside,job.dimension,job.view,job.line,job.heights,job.scale);
                 image=slice.image();chunks=slice.chunks();newer=slice.newer();unreadable=slice.unreadable();cut=slice.cut();
                 if(chunks==0&&slice.firstSavedHeights().isPresent()&&!cut.heights().meets(slice.firstSavedHeights().orElseThrow())){
@@ -107,6 +136,8 @@ final class RenderCommand {
             if(cut!=null)System.out.printf("Drew a slice through %d chunks of %s, from %d, %d to %d, %d and height %d to %d, into %s (%d × %d pixels)%n",
                     chunks,job.dimension,cut.line().x1(),cut.line().z1(),cut.line().x2(),cut.line().z2(),
                     cut.heights().low(),cut.heights().high(),output,image.getWidth(),image.getHeight());
+            else if(sceneArea!=null)System.out.printf("Drew %d %s of %s, from %d, %d to %d, %d, into %s (%d × %d pixels)%n",
+                    chunks,chunks==1?"chunk":"chunks",job.dimension,sceneArea.x1(),sceneArea.z1(),sceneArea.x2(),sceneArea.z2(),output,image.getWidth(),image.getHeight());
             else System.out.printf("Rendered %d chunks in %s to %s (%d × %d). Only saved region data was read; rescue journals were not replayed.%n",
                     chunks,job.dimension,output,image.getWidth(),image.getHeight());
             return 0;

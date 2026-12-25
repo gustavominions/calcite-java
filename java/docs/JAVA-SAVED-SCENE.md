@@ -1,0 +1,74 @@
+# Saved-world 3D pictures (CAL-2498)
+
+Ported the unfiltered saved-world camera, shape and ray portions of native
+`f1d87082ffd0b58d79f211140ca115226d289bf3` (`#1767`) after the saved slice
+and stock-generator-picture ports on base `05356a51`.
+
+```sh
+java -jar calcite-java.jar --render WORLD --look 45,35 --size 800,600 --out scene.png
+java -jar calcite-java.jar --render WORLD --look 20,35 --fov 50 --from 0,150,-20 \
+    --area -32,-32,31,31 --y 40,100 --view biomes --out scene-biomes.png
+```
+
+Minecraft yaw and pitch, quarter-turn directions with exactly zero transverse
+components, orthographic fit, perspective FOV, optional explicit camera
+position and near-plane line clipping follow `render/camera.calx`. An
+explicit camera position without FOV uses 70 degrees. The default image is
+1,280×960; the maximum is 16,384 per axis and 67,108,864 pixels, and the
+requested area is capped at 4,096 chunks, including missing ones. A slice or a
+nonunit map scale cannot also be requested with `--look`.
+
+The saved-world reader reuses the historical map decoder and its read-only
+Anvil access. The 3D palette is separate: native outline boxes (not collision
+shapes), thin-plant clamp, water/lava handling, translucent glass, ice,
+waterlogged partial shapes, named unknown-block fallback, and native colors
+of blocks normally clear in a 2D map. Block, biome and height views use the
+same native scene shading (top 1.0, z 0.8, x 0.6, bottom 0.5).
+The scene finds the exact visible-block bounds clipped by area and height;
+traverses empty sections and blocks with native ray hit/axis ordering; and
+mixes translucent consecutive equal colors once (60% coverage) as native
+does. Four rays per pixel, premultiplied accumulation and native integer
+rounding produce RGBA. No GPU, gameplay light, textures or shadows.
+No world is started or modified; output PNG follows the existing atomic
+render output path.
+
+The bundled text resource `outline-scene-26.4.1.b64` contains exactly 37,840
+state shape/fluid entries, 866 distinct shape IDs and 2,434 boxes (2,396
+quantized + 38 exact), in native order after native unit conversion and
+clamping. The compiled reader verifies the payload SHA-256
+`f54315c8a5d0a26cbfad087f0a7784e0b2951c9e64d97b921a5adb20e6eadaed`.
+Regenerate deterministically from a local pinned native checkout:
+
+```sh
+python3 java/tools/export-scene-outline.py /path/to/calcite \
+    java/src/main/resources/calcite/world/outline-scene-26.4.1.b64
+```
+
+The exporter verifies `0a95712650` native `outline_shapes.calx` and
+`block_facts.calx` source digests; no game download is needed. A repeat export
+was byte-identical.
+
+Validation on JDK 21, actual read-only Anvil fixtures:
+- 96 literal native camera fit combinations and 768 corner rays, plus eight
+  exact axis directions.
+- Every 1,311 default block type matches native 2D clear/visible conditions,
+  including the native unseen outline set. The entire pinned 37,840 state
+  table and 2,434 shape boxes load from their checked digest.
+- 100,000 literal native face-shading and perspective-silhouette pixel
+  comparisons, exact.
+- Native transparent-water, multiple glass layers, wet top/bottom slabs,
+  dry half-slab and camera-inside cases, including exact ray-depth checks.
+- 3,000 seeded rays compared against independent brute-force nearest-shape
+  search (678 hits, no divergence, native shape intersection kernel shared
+  exactly as in native test). This is not a separate native binary pixel
+  benchmark.
+- Area, vertical and biome cuts; repeated identical perspective PNG bytes;
+  invalid camera, dimensions, height and option combinations leave the PNG
+  unchanged, and source-world bytes remain unchanged.
+- Previous `SavedMapRendererTest` and `SavedTerrainSliceTest` pass, including
+  20,348 slice pixel comparisons.
+
+Still pending in CAL-2498: structure start/reference collection, `--structures`
+box overlays and `--structure` selection, `--only`/`--without` registry/tag
+filters across all views, and connecting the detached generator command to the
+3D scene. No parity or performance claim is made for these pending surfaces.

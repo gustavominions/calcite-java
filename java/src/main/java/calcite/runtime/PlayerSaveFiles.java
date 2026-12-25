@@ -4,6 +4,7 @@ import calcite.wire.MinecraftProtocol;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import calcite.world.HistoricalModernData;
+import calcite.world.MetadataPublication;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -241,10 +242,10 @@ public final class PlayerSaveFiles {
             begins.begin();
             if(old!=null){
                 old.publish();
-                PlayerProgressFiles.syncDirectory(folder);
+                MetadataPublication.syncMoved(previous);
             }
             next.publish();
-            PlayerProgressFiles.syncDirectory(folder);
+            MetadataPublication.syncMoved(primary);
             return new CheckpointSource(folder,before.player,fingerprint(ready.save.compressed),before.primary,before.rootName);
         }
     }
@@ -344,9 +345,9 @@ public final class PlayerSaveFiles {
             // Snapshot the existing primary first, leaving it visible until replacement completes.
             boolean backup=false;
             try{preserve(primary,old);backup=true;}catch(NoSuchFileException fresh){}
-            if(backup)PlayerProgressFiles.syncDirectory(folder);
+            if(backup)MetadataPublication.syncMoved(old);
             Files.move(replacement,primary,ATOMIC_MOVE,REPLACE_EXISTING);
-            PlayerProgressFiles.syncDirectory(folder);
+            MetadataPublication.syncMoved(primary);
         }finally{Files.deleteIfExists(replacement);}
     }
 
