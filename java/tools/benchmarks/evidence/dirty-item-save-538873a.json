@@ -1,0 +1,601 @@
+{
+  "baseline": "538873a424f9cd0be4ee16de1bcaf44055b58b22",
+  "profile": "Java21 CPU1 pinned, ActiveProcessorCount=1, 384MiB fixed heap, tmpfs, A/B/B/A independent JVMs, 8192 preexisting clean entities in 128 columns, three drops per dirty column per round; setup and readback outside timed flush",
+  "tests": [
+    "DirtyItemSaveOrderTest (both variants)",
+    "ResidentItemMergeTest",
+    "ResidentItemBodyTimersTest",
+    "ResidentItemInertiaTest",
+    "ResidentItemRestTest"
+  ],
+  "runs": [
+    {
+      "run": "1-a1",
+      "warm": false,
+      "dirty": 1,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 536576,
+      "measurement": {
+        "dirty": "1",
+        "clean": "8192",
+        "wall_ms": "30.377",
+        "cpu_ms": "13.992",
+        "alloc": "621952",
+        "body_bytes": "1000",
+        "sha": "fd4f17efb57388c6cd3e6fade06978367e73ec06e727b2cb1be38aaeaff3ca2c"
+      },
+      "per_round": []
+    },
+    {
+      "run": "1-b1",
+      "warm": false,
+      "dirty": 1,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 536576,
+      "measurement": {
+        "dirty": "1",
+        "clean": "8192",
+        "wall_ms": "36.858",
+        "cpu_ms": "14.729",
+        "alloc": "629464",
+        "body_bytes": "1000",
+        "sha": "fd4f17efb57388c6cd3e6fade06978367e73ec06e727b2cb1be38aaeaff3ca2c"
+      },
+      "per_round": []
+    },
+    {
+      "run": "1-b2",
+      "warm": false,
+      "dirty": 1,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 536576,
+      "measurement": {
+        "dirty": "1",
+        "clean": "8192",
+        "wall_ms": "41.735",
+        "cpu_ms": "15.555",
+        "alloc": "626368",
+        "body_bytes": "1000",
+        "sha": "fd4f17efb57388c6cd3e6fade06978367e73ec06e727b2cb1be38aaeaff3ca2c"
+      },
+      "per_round": []
+    },
+    {
+      "run": "1-a2",
+      "warm": false,
+      "dirty": 1,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 536576,
+      "measurement": {
+        "dirty": "1",
+        "clean": "8192",
+        "wall_ms": "31.266",
+        "cpu_ms": "14.479",
+        "alloc": "621904",
+        "body_bytes": "1000",
+        "sha": "fd4f17efb57388c6cd3e6fade06978367e73ec06e727b2cb1be38aaeaff3ca2c"
+      },
+      "per_round": []
+    },
+    {
+      "run": "8-a1",
+      "warm": false,
+      "dirty": 8,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 565248,
+      "measurement": {
+        "dirty": "8",
+        "clean": "8192",
+        "wall_ms": "103.079",
+        "cpu_ms": "39.732",
+        "alloc": "2369208",
+        "body_bytes": "8000",
+        "sha": "ac2bdfa44ed779da8af3bde9f99589e6b5313e438bfc82cd81e5cfa9882fa0e3"
+      },
+      "per_round": []
+    },
+    {
+      "run": "8-b1",
+      "warm": false,
+      "dirty": 8,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 565248,
+      "measurement": {
+        "dirty": "8",
+        "clean": "8192",
+        "wall_ms": "59.103",
+        "cpu_ms": "23.668",
+        "alloc": "998512",
+        "body_bytes": "8000",
+        "sha": "ac2bdfa44ed779da8af3bde9f99589e6b5313e438bfc82cd81e5cfa9882fa0e3"
+      },
+      "per_round": []
+    },
+    {
+      "run": "8-b2",
+      "warm": false,
+      "dirty": 8,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 565248,
+      "measurement": {
+        "dirty": "8",
+        "clean": "8192",
+        "wall_ms": "64.548",
+        "cpu_ms": "23.105",
+        "alloc": "1000688",
+        "body_bytes": "8000",
+        "sha": "ac2bdfa44ed779da8af3bde9f99589e6b5313e438bfc82cd81e5cfa9882fa0e3"
+      },
+      "per_round": []
+    },
+    {
+      "run": "8-a2",
+      "warm": false,
+      "dirty": 8,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 565248,
+      "measurement": {
+        "dirty": "8",
+        "clean": "8192",
+        "wall_ms": "101.945",
+        "cpu_ms": "38.114",
+        "alloc": "2377624",
+        "body_bytes": "8000",
+        "sha": "ac2bdfa44ed779da8af3bde9f99589e6b5313e438bfc82cd81e5cfa9882fa0e3"
+      },
+      "per_round": []
+    },
+    {
+      "run": "64-a1",
+      "warm": false,
+      "dirty": 64,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 794624,
+      "measurement": {
+        "dirty": "64",
+        "clean": "8192",
+        "wall_ms": "252.687",
+        "cpu_ms": "106.688",
+        "alloc": "16565016",
+        "body_bytes": "64000",
+        "sha": "e99d91a88ed56a495d4843208f5e8d2502f126ff8662047cd415932ac1b059df"
+      },
+      "per_round": []
+    },
+    {
+      "run": "64-b1",
+      "warm": false,
+      "dirty": 64,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 794624,
+      "measurement": {
+        "dirty": "64",
+        "clean": "8192",
+        "wall_ms": "152.749",
+        "cpu_ms": "58.297",
+        "alloc": "3924872",
+        "body_bytes": "64000",
+        "sha": "e99d91a88ed56a495d4843208f5e8d2502f126ff8662047cd415932ac1b059df"
+      },
+      "per_round": []
+    },
+    {
+      "run": "64-b2",
+      "warm": false,
+      "dirty": 64,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 794624,
+      "measurement": {
+        "dirty": "64",
+        "clean": "8192",
+        "wall_ms": "181.693",
+        "cpu_ms": "68.904",
+        "alloc": "3927648",
+        "body_bytes": "64000",
+        "sha": "e99d91a88ed56a495d4843208f5e8d2502f126ff8662047cd415932ac1b059df"
+      },
+      "per_round": []
+    },
+    {
+      "run": "64-a2",
+      "warm": false,
+      "dirty": 64,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 794624,
+      "measurement": {
+        "dirty": "64",
+        "clean": "8192",
+        "wall_ms": "317.825",
+        "cpu_ms": "141.572",
+        "alloc": "16564664",
+        "body_bytes": "64000",
+        "sha": "e99d91a88ed56a495d4843208f5e8d2502f126ff8662047cd415932ac1b059df"
+      },
+      "per_round": []
+    },
+    {
+      "run": "warm-1-a1",
+      "warm": true,
+      "dirty": 1,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 540672,
+      "measurement": {
+        "dirty": "1",
+        "clean": "8192",
+        "wall_ms": "99.124",
+        "cpu_ms": "44.988",
+        "alloc": "4958384",
+        "body_bytes": "11329",
+        "sha": "8966b6dec054050545048ea2787d58e7e1ab1f39b81b14e53009f9c9f6c0ec7b"
+      },
+      "per_round": [
+        "round=0 wall_ms=44.432 cpu_ms=20.184 alloc=621640",
+        "round=1 wall_ms=4.793 cpu_ms=4.790 alloc=339360",
+        "round=2 wall_ms=15.690 cpu_ms=6.161 alloc=381576",
+        "round=3 wall_ms=7.090 cpu_ms=4.885 alloc=419704",
+        "round=4 wall_ms=13.503 cpu_ms=5.505 alloc=466152",
+        "round=5 wall_ms=16.111 cpu_ms=5.363 alloc=504272",
+        "round=6 wall_ms=14.190 cpu_ms=5.312 alloc=542560",
+        "round=7 wall_ms=9.226 cpu_ms=5.223 alloc=580744",
+        "round=8 wall_ms=12.469 cpu_ms=5.726 alloc=635432",
+        "round=9 wall_ms=12.441 cpu_ms=6.230 alloc=706824",
+        "round=10 wall_ms=10.562 cpu_ms=5.784 alloc=743024",
+        "round=11 wall_ms=10.622 cpu_ms=5.845 alloc=779376"
+      ]
+    },
+    {
+      "run": "warm-1-b1",
+      "warm": true,
+      "dirty": 1,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 540672,
+      "measurement": {
+        "dirty": "1",
+        "clean": "8192",
+        "wall_ms": "57.255",
+        "cpu_ms": "32.367",
+        "alloc": "4958336",
+        "body_bytes": "11329",
+        "sha": "8966b6dec054050545048ea2787d58e7e1ab1f39b81b14e53009f9c9f6c0ec7b"
+      },
+      "per_round": [
+        "round=0 wall_ms=44.976 cpu_ms=18.398 alloc=626104",
+        "round=1 wall_ms=15.097 cpu_ms=5.143 alloc=339408",
+        "round=2 wall_ms=4.298 cpu_ms=4.298 alloc=381576",
+        "round=3 wall_ms=4.415 cpu_ms=4.414 alloc=419704",
+        "round=4 wall_ms=4.106 cpu_ms=4.107 alloc=466152",
+        "round=5 wall_ms=4.114 cpu_ms=4.114 alloc=504272",
+        "round=6 wall_ms=8.777 cpu_ms=3.862 alloc=542560",
+        "round=7 wall_ms=14.886 cpu_ms=2.903 alloc=580744",
+        "round=8 wall_ms=7.315 cpu_ms=3.320 alloc=635384",
+        "round=9 wall_ms=3.219 cpu_ms=3.220 alloc=706824",
+        "round=10 wall_ms=4.945 cpu_ms=4.946 alloc=743024",
+        "round=11 wall_ms=9.893 cpu_ms=5.894 alloc=779376"
+      ]
+    },
+    {
+      "run": "warm-1-b2",
+      "warm": true,
+      "dirty": 1,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 540672,
+      "measurement": {
+        "dirty": "1",
+        "clean": "8192",
+        "wall_ms": "94.635",
+        "cpu_ms": "42.313",
+        "alloc": "4958688",
+        "body_bytes": "11329",
+        "sha": "8966b6dec054050545048ea2787d58e7e1ab1f39b81b14e53009f9c9f6c0ec7b"
+      },
+      "per_round": [
+        "round=0 wall_ms=46.310 cpu_ms=19.588 alloc=628656",
+        "round=1 wall_ms=11.840 cpu_ms=5.699 alloc=339360",
+        "round=2 wall_ms=13.861 cpu_ms=5.544 alloc=381576",
+        "round=3 wall_ms=11.829 cpu_ms=5.508 alloc=419704",
+        "round=4 wall_ms=4.801 cpu_ms=4.801 alloc=466152",
+        "round=5 wall_ms=12.796 cpu_ms=5.855 alloc=504272",
+        "round=6 wall_ms=15.743 cpu_ms=4.796 alloc=542560",
+        "round=7 wall_ms=5.901 cpu_ms=4.561 alloc=580744",
+        "round=8 wall_ms=21.235 cpu_ms=5.666 alloc=635688",
+        "round=9 wall_ms=9.704 cpu_ms=5.694 alloc=706824",
+        "round=10 wall_ms=9.204 cpu_ms=5.179 alloc=743024",
+        "round=11 wall_ms=15.250 cpu_ms=5.761 alloc=779424"
+      ]
+    },
+    {
+      "run": "warm-1-a2",
+      "warm": true,
+      "dirty": 1,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 540672,
+      "measurement": {
+        "dirty": "1",
+        "clean": "8192",
+        "wall_ms": "69.762",
+        "cpu_ms": "38.662",
+        "alloc": "4948752",
+        "body_bytes": "11329",
+        "sha": "8966b6dec054050545048ea2787d58e7e1ab1f39b81b14e53009f9c9f6c0ec7b"
+      },
+      "per_round": [
+        "round=0 wall_ms=37.067 cpu_ms=16.647 alloc=621912",
+        "round=1 wall_ms=8.681 cpu_ms=3.914 alloc=340176",
+        "round=2 wall_ms=8.674 cpu_ms=3.074 alloc=382392",
+        "round=3 wall_ms=6.817 cpu_ms=4.161 alloc=420520",
+        "round=4 wall_ms=4.274 cpu_ms=4.275 alloc=466968",
+        "round=5 wall_ms=4.288 cpu_ms=4.287 alloc=505088",
+        "round=6 wall_ms=10.552 cpu_ms=4.565 alloc=543376",
+        "round=7 wall_ms=6.991 cpu_ms=4.358 alloc=581560",
+        "round=8 wall_ms=4.820 cpu_ms=4.821 alloc=636200",
+        "round=9 wall_ms=9.719 cpu_ms=5.698 alloc=702752",
+        "round=10 wall_ms=15.904 cpu_ms=5.445 alloc=738432",
+        "round=11 wall_ms=13.213 cpu_ms=5.213 alloc=774376"
+      ]
+    },
+    {
+      "run": "warm-8-a1",
+      "warm": true,
+      "dirty": 8,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 598016,
+      "measurement": {
+        "dirty": "8",
+        "clean": "8192",
+        "wall_ms": "438.187",
+        "cpu_ms": "150.753",
+        "alloc": "30988800",
+        "body_bytes": "90632",
+        "sha": "fa32d26825967e43ed0c02b1e8d1e1ad8294d7605e1c9f2fd3cf8400ee93b4ef"
+      },
+      "per_round": [
+        "round=0 wall_ms=99.414 cpu_ms=42.745 alloc=2363816",
+        "round=1 wall_ms=84.603 cpu_ms=33.849 alloc=2515904",
+        "round=2 wall_ms=63.737 cpu_ms=27.859 alloc=2858144",
+        "round=3 wall_ms=65.621 cpu_ms=29.452 alloc=3167736",
+        "round=4 wall_ms=62.253 cpu_ms=28.865 alloc=3543824",
+        "round=5 wall_ms=63.897 cpu_ms=30.029 alloc=3852768",
+        "round=6 wall_ms=170.923 cpu_ms=31.093 alloc=4163472",
+        "round=7 wall_ms=24.768 cpu_ms=9.499 alloc=3002032",
+        "round=8 wall_ms=40.840 cpu_ms=18.012 alloc=3474568",
+        "round=9 wall_ms=34.463 cpu_ms=14.453 alloc=4033504",
+        "round=10 wall_ms=18.439 cpu_ms=9.078 alloc=4317032",
+        "round=11 wall_ms=22.604 cpu_ms=9.725 alloc=4601600"
+      ]
+    },
+    {
+      "run": "warm-8-b1",
+      "warm": true,
+      "dirty": 8,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 598016,
+      "measurement": {
+        "dirty": "8",
+        "clean": "8192",
+        "wall_ms": "492.358",
+        "cpu_ms": "153.572",
+        "alloc": "27091064",
+        "body_bytes": "90632",
+        "sha": "fa32d26825967e43ed0c02b1e8d1e1ad8294d7605e1c9f2fd3cf8400ee93b4ef"
+      },
+      "per_round": [
+        "round=0 wall_ms=54.060 cpu_ms=21.598 alloc=1000840",
+        "round=1 wall_ms=77.551 cpu_ms=36.280 alloc=1139168",
+        "round=2 wall_ms=33.390 cpu_ms=13.505 alloc=1477376",
+        "round=3 wall_ms=32.857 cpu_ms=13.414 alloc=1783576",
+        "round=4 wall_ms=31.233 cpu_ms=14.533 alloc=2155520",
+        "round=5 wall_ms=36.294 cpu_ms=16.592 alloc=2461376",
+        "round=6 wall_ms=40.980 cpu_ms=18.782 alloc=2768048",
+        "round=7 wall_ms=47.713 cpu_ms=19.143 alloc=3075112",
+        "round=8 wall_ms=46.242 cpu_ms=20.889 alloc=3519424",
+        "round=9 wall_ms=201.529 cpu_ms=22.778 alloc=4082200",
+        "round=10 wall_ms=40.809 cpu_ms=19.473 alloc=4369568",
+        "round=11 wall_ms=47.558 cpu_ms=21.383 alloc=4659816"
+      ]
+    },
+    {
+      "run": "warm-8-b2",
+      "warm": true,
+      "dirty": 8,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 598016,
+      "measurement": {
+        "dirty": "8",
+        "clean": "8192",
+        "wall_ms": "265.347",
+        "cpu_ms": "85.088",
+        "alloc": "27038840",
+        "body_bytes": "90632",
+        "sha": "fa32d26825967e43ed0c02b1e8d1e1ad8294d7605e1c9f2fd3cf8400ee93b4ef"
+      },
+      "per_round": [
+        "round=0 wall_ms=60.330 cpu_ms=24.793 alloc=1000792",
+        "round=1 wall_ms=21.950 cpu_ms=9.986 alloc=1139168",
+        "round=2 wall_ms=62.826 cpu_ms=22.135 alloc=1477376",
+        "round=3 wall_ms=26.193 cpu_ms=13.137 alloc=1783576",
+        "round=4 wall_ms=24.069 cpu_ms=9.368 alloc=2148992",
+        "round=5 wall_ms=28.473 cpu_ms=10.479 alloc=2454960",
+        "round=6 wall_ms=21.476 cpu_ms=9.485 alloc=2761520",
+        "round=7 wall_ms=15.341 cpu_ms=9.771 alloc=3068584",
+        "round=8 wall_ms=25.101 cpu_ms=10.184 alloc=3512896",
+        "round=9 wall_ms=94.260 cpu_ms=11.097 alloc=4075672",
+        "round=10 wall_ms=31.936 cpu_ms=13.968 alloc=4363040",
+        "round=11 wall_ms=24.691 cpu_ms=10.736 alloc=4653176"
+      ]
+    },
+    {
+      "run": "warm-8-a2",
+      "warm": true,
+      "dirty": 8,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 598016,
+      "measurement": {
+        "dirty": "8",
+        "clean": "8192",
+        "wall_ms": "624.121",
+        "cpu_ms": "227.968",
+        "alloc": "38348088",
+        "body_bytes": "90632",
+        "sha": "fa32d26825967e43ed0c02b1e8d1e1ad8294d7605e1c9f2fd3cf8400ee93b4ef"
+      },
+      "per_round": [
+        "round=0 wall_ms=77.600 cpu_ms=33.806 alloc=2366328",
+        "round=1 wall_ms=51.597 cpu_ms=20.535 alloc=2522432",
+        "round=2 wall_ms=54.999 cpu_ms=21.330 alloc=2864864",
+        "round=3 wall_ms=45.868 cpu_ms=22.295 alloc=3174264",
+        "round=4 wall_ms=49.210 cpu_ms=22.914 alloc=3550240",
+        "round=5 wall_ms=53.150 cpu_ms=24.568 alloc=3859296",
+        "round=6 wall_ms=136.671 cpu_ms=59.606 alloc=4170000",
+        "round=7 wall_ms=177.433 cpu_ms=24.572 alloc=4479880",
+        "round=8 wall_ms=49.363 cpu_ms=22.846 alloc=4928224",
+        "round=9 wall_ms=50.371 cpu_ms=23.821 alloc=5495032",
+        "round=10 wall_ms=49.094 cpu_ms=24.084 alloc=5786432",
+        "round=11 wall_ms=58.829 cpu_ms=25.557 alloc=6078984"
+      ]
+    },
+    {
+      "run": "warm-64-a1",
+      "warm": true,
+      "dirty": 64,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 1056768,
+      "measurement": {
+        "dirty": "64",
+        "clean": "8192",
+        "wall_ms": "950.845",
+        "cpu_ms": "400.173",
+        "alloc": "205926264",
+        "body_bytes": "725056",
+        "sha": "5274f4054438b22b8eb08a69eba6a0f37df07bad57708c6c61c55ccac2fa2833"
+      },
+      "per_round": [
+        "round=0 wall_ms=223.687 cpu_ms=92.121 alloc=16582344",
+        "round=1 wall_ms=318.286 cpu_ms=81.439 alloc=20464336",
+        "round=2 wall_ms=151.510 cpu_ms=68.247 alloc=23498688",
+        "round=3 wall_ms=161.500 cpu_ms=71.713 alloc=26229240",
+        "round=4 wall_ms=179.259 cpu_ms=81.360 alloc=29501120",
+        "round=5 wall_ms=152.582 cpu_ms=53.006 alloc=17679240",
+        "round=6 wall_ms=120.379 cpu_ms=51.871 alloc=19698992",
+        "round=7 wall_ms=140.101 cpu_ms=64.818 alloc=21739560",
+        "round=8 wall_ms=111.542 cpu_ms=52.983 alloc=25087552",
+        "round=9 wall_ms=98.669 cpu_ms=32.614 alloc=28656288",
+        "round=10 wall_ms=77.069 cpu_ms=30.759 alloc=30735192",
+        "round=11 wall_ms=71.243 cpu_ms=32.761 alloc=32828320"
+      ]
+    },
+    {
+      "run": "warm-64-b1",
+      "warm": true,
+      "dirty": 64,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 1056768,
+      "measurement": {
+        "dirty": "64",
+        "clean": "8192",
+        "wall_ms": "647.155",
+        "cpu_ms": "250.352",
+        "alloc": "194015936",
+        "body_bytes": "725056",
+        "sha": "5274f4054438b22b8eb08a69eba6a0f37df07bad57708c6c61c55ccac2fa2833"
+      },
+      "per_round": [
+        "round=0 wall_ms=113.924 cpu_ms=43.438 alloc=3924912",
+        "round=1 wall_ms=91.777 cpu_ms=37.302 alloc=7537080",
+        "round=2 wall_ms=153.701 cpu_ms=36.507 alloc=10249632",
+        "round=3 wall_ms=81.115 cpu_ms=35.002 alloc=12695112",
+        "round=4 wall_ms=75.275 cpu_ms=33.257 alloc=15452912",
+        "round=5 wall_ms=77.336 cpu_ms=37.327 alloc=17704480",
+        "round=6 wall_ms=91.616 cpu_ms=40.971 alloc=20088984",
+        "round=7 wall_ms=72.308 cpu_ms=28.448 alloc=21877128",
+        "round=8 wall_ms=108.302 cpu_ms=27.732 alloc=25289048",
+        "round=9 wall_ms=61.294 cpu_ms=26.508 alloc=29364088",
+        "round=10 wall_ms=54.363 cpu_ms=26.021 alloc=31061352",
+        "round=11 wall_ms=106.659 cpu_ms=30.087 alloc=33177944"
+      ]
+    },
+    {
+      "run": "warm-64-b2",
+      "warm": true,
+      "dirty": 64,
+      "variant": "gather",
+      "raw_region_exact": true,
+      "raw_region_bytes": 1056768,
+      "measurement": {
+        "dirty": "64",
+        "clean": "8192",
+        "wall_ms": "819.949",
+        "cpu_ms": "260.430",
+        "alloc": "196299688",
+        "body_bytes": "725056",
+        "sha": "5274f4054438b22b8eb08a69eba6a0f37df07bad57708c6c61c55ccac2fa2833"
+      },
+      "per_round": [
+        "round=0 wall_ms=117.273 cpu_ms=45.001 alloc=3927560",
+        "round=1 wall_ms=84.628 cpu_ms=35.440 alloc=7537272",
+        "round=2 wall_ms=167.589 cpu_ms=35.286 alloc=10249632",
+        "round=3 wall_ms=84.740 cpu_ms=35.464 alloc=12671568",
+        "round=4 wall_ms=109.231 cpu_ms=47.464 alloc=15463184",
+        "round=5 wall_ms=73.556 cpu_ms=35.140 alloc=17859544",
+        "round=6 wall_ms=89.367 cpu_ms=38.315 alloc=20085296",
+        "round=7 wall_ms=62.906 cpu_ms=26.241 alloc=22087264",
+        "round=8 wall_ms=247.073 cpu_ms=28.500 alloc=25527424",
+        "round=9 wall_ms=61.443 cpu_ms=29.203 alloc=29781176",
+        "round=10 wall_ms=57.704 cpu_ms=27.091 alloc=31661928",
+        "round=11 wall_ms=118.668 cpu_ms=28.475 alloc=33833872"
+      ]
+    },
+    {
+      "run": "warm-64-a2",
+      "warm": true,
+      "dirty": 64,
+      "variant": "reference",
+      "raw_region_exact": true,
+      "raw_region_bytes": 1056768,
+      "measurement": {
+        "dirty": "64",
+        "clean": "8192",
+        "wall_ms": "836.638",
+        "cpu_ms": "305.378",
+        "alloc": "190380528",
+        "body_bytes": "725056",
+        "sha": "5274f4054438b22b8eb08a69eba6a0f37df07bad57708c6c61c55ccac2fa2833"
+      },
+      "per_round": [
+        "round=0 wall_ms=245.322 cpu_ms=100.391 alloc=16582296",
+        "round=1 wall_ms=421.039 cpu_ms=159.008 alloc=20371912",
+        "round=2 wall_ms=150.742 cpu_ms=69.807 alloc=23498688",
+        "round=3 wall_ms=94.343 cpu_ms=39.641 alloc=12360184",
+        "round=4 wall_ms=115.457 cpu_ms=51.676 alloc=15311040",
+        "round=5 wall_ms=94.242 cpu_ms=43.567 alloc=17506464",
+        "round=6 wall_ms=220.411 cpu_ms=41.787 alloc=19472528",
+        "round=7 wall_ms=70.040 cpu_ms=32.646 alloc=21300264",
+        "round=8 wall_ms=74.347 cpu_ms=34.171 alloc=24658648",
+        "round=9 wall_ms=66.417 cpu_ms=32.557 alloc=28783192",
+        "round=10 wall_ms=130.317 cpu_ms=35.655 alloc=30632728",
+        "round=11 wall_ms=65.409 cpu_ms=33.319 alloc=32715664"
+      ]
+    }
+  ]
+}

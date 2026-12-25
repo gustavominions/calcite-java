@@ -815,12 +815,27 @@ public final class LiveItemEntities {
         if (dirty.isEmpty()) return;
         var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
         var after=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
+        // The owner is exclusive during flush. Index only requested columns,
+        // in item insertion order; serialize lazily in the original column loop.
+        Map<ChunkPos,List<Item>> dirtyItems=null;
+        if(dirty.size()>1) {
+            dirtyItems=new HashMap<>();
+            for(var item:items.values()) if(!item.data.removed()) {
+                var pos=item.column();
+                if(dirty.contains(pos))dirtyItems.computeIfAbsent(pos,ignored->new ArrayList<>()).add(item);
+            }
+        }
         for (var pos : dirty) {
             var col=columns.get(pos);
             if (col==null) throw new IOException("dirty item column is not held");
             before.put(pos,col.saved);
             var rows=new ArrayList<>(col.untouched);
-            for (var item : items.values()) if (!item.data.removed() && item.column().equals(pos)) rows.add(item.save());
+            if(dirtyItems==null) {
+                for(var item:items.values()) if(!item.data.removed()&&item.column().equals(pos))rows.add(item.save());
+            } else {
+                var selected=dirtyItems.get(pos);
+                if(selected!=null)for(var item:selected)rows.add(item.save());
+            }
             rows.addAll(orbs.save(pos));
             rows.addAll(fireworks.save(pos));
             rows.addAll(snowballs.save(pos));
