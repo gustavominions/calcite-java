@@ -1,5 +1,7 @@
 package calcite.world;
 
+import calcite.plugin.TypedItemEntityRegistry;
+import calcite.runtime.DeclaredEntityStorage;
 import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.ListTag;
@@ -43,6 +45,14 @@ public final class ItemEntityAnvil {
     ItemEntityAnvil(Path directory,Journal journal) {
         this.directory=Objects.requireNonNull(directory).toAbsolutePath().normalize();
         this.journal=journal;
+    }
+
+    /**
+     * Explicit named-only sidecar view retaining this region/journal owner and
+     * an immutable declaration registry. The normal stock saver is unchanged.
+     */
+    public DeclaredEntityStorage declaredStorage(TypedItemEntityRegistry registry) {
+        return new DeclaredEntityStorage(this,registry);
     }
 
     public synchronized Snapshot read(ChunkPos pos) throws IOException {

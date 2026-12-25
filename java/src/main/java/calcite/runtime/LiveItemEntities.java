@@ -1044,21 +1044,84 @@ public final class LiveItemEntities {
             throw new IllegalStateException("invalid resident item stack");
         return decoded.stack();
     }
+    /**
+     * One owner-local admission cut, before resident movement. Listing order
+     * and ticking membership are borrowed as immutable values, not mutable
+     * containers. Storage admission happens at the cut; no entity turn or
+     * listing acknowledgement happens until the corresponding receipt runs.
+     */
+    static final class PreparedResidents {
+        private final List<ChunkPos> ticking,relisted;
+        private final Set<ChunkPos> active,listed;
+        private final Map<ChunkPos,Long> listing;
+        private boolean consumed;
+        private PreparedResidents(Collection<ChunkPos> ticking,List<ChunkPos> relisted,Map<ChunkPos,Long> listing){
+            this.ticking=List.copyOf(ticking);
+            this.relisted=List.copyOf(relisted);
+            this.active=java.util.Collections.unmodifiableSet(new LinkedHashSet<>(this.ticking));
+            this.listing=listing==null?null:java.util.Collections.unmodifiableMap(new LinkedHashMap<>(listing));
+            this.listed=this.listing==null?Set.of():this.listing.keySet();
+        }
+        Set<ChunkPos> active(){return active;}
+        private boolean matches(Collection<ChunkPos> current,Map<ChunkPos,Long> currentListing){
+            if(!ticking.equals(List.copyOf(current)))return false;
+            if(listing==null||currentListing==null)return listing==currentListing;
+            // Relisting's iteration order is observable even with equal map keys/values.
+            return List.copyOf(listing.entrySet()).equals(List.copyOf(currentListing.entrySet()));
+        }
+    }
+    private PreparedResidents preparedResidents;
+
+    PreparedResidents prepareResidents(Collection<ChunkPos> ticking,Map<ChunkPos,Long> listing)throws IOException{
+        check();
+        if(preparedResidents!=null)throw new IllegalStateException("resident turn already prepared");
+        var relisted=listing==null?List.<ChunkPos>of():listing.entrySet().stream()
+                .filter(e->!e.getValue().equals(previousListing.get(e.getKey())))
+                .map(Map.Entry::getKey).toList();
+        var cut=new PreparedResidents(ticking,relisted,listing);
+        preparedResidents=cut;
+        try{
+            for(var pos:cut.active)if(world.available(pos))activate(pos);
+            return cut;
+        }catch(IOException|RuntimeException|Error failure){
+            preparedResidents=null;
+            throw failure;
+        }
+    }
+
+    /**
+     * The caller supplies the current owner listing again, e.g. after a
+     * preceding chunk phase. A stale cut never moves entities or advances
+     * the listing cursor. Admissions already done are ordinary held resident
+     * loads, not speculative spawns. Re-capture the new cut before ticking.
+     */
+    boolean tickPrepared(PreparedResidents cut,Collection<ChunkPos> current,Map<ChunkPos,Long> listing,long gameTime,int difficulty)throws IOException{
+        check();
+        if(cut==null||preparedResidents!=cut||cut.consumed)throw new IllegalStateException("stale or foreign resident turn");
+        cut.consumed=true;
+        try{
+            if(!cut.matches(current,listing))return false;
+            tickResidents(cut,gameTime,difficulty);
+            if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
+            return true;
+        }finally{preparedResidents=null;}
+    }
+
     /** Tick only the owner's entity-ticking columns. */
     public void tick(Collection<ChunkPos> ticking,long gameTime,int difficulty) throws IOException {
-        tickResidents(ticking,List.of(),Set.of(),gameTime,difficulty);
+        var cut=prepareResidents(ticking,null);
+        if(!tickPrepared(cut,ticking,null,gameTime,difficulty))throw new IllegalStateException("resident cut changed in its owner turn");
     }
     void tick(Collection<ChunkPos> ticking,Map<ChunkPos,Long> listing,long gameTime,int difficulty)throws IOException {
-        check();
-        var relisted=listing.entrySet().stream().filter(e->!e.getValue().equals(previousListing.get(e.getKey())))
-                .map(Map.Entry::getKey).toList();
-        tickResidents(ticking,relisted,listing.keySet(),gameTime,difficulty);
-        previousListing=Map.copyOf(listing);
+        var cut=prepareResidents(ticking,Objects.requireNonNull(listing));
+        if(!tickPrepared(cut,ticking,listing,gameTime,difficulty))throw new IllegalStateException("resident cut changed in its owner turn");
     }
-    private void tickResidents(Collection<ChunkPos> ticking,List<ChunkPos> relisted,Set<ChunkPos> listed,long gameTime,int difficulty)throws IOException {
+    private void tickResidents(PreparedResidents cut,long gameTime,int difficulty)throws IOException{
         check();
-        var active=new LinkedHashSet<>(ticking);
-        for (var pos : active) if (world.available(pos)) activate(pos);
+        var ticking=cut.ticking;
+        var relisted=cut.relisted;
+        var listed=cut.listed;
+        var active=cut.active;
         var turn=turns.snapshot(items,relisted,Item::column,i->ResidentTurns.section(i.position.y()));
         for (var i : turn) {
             if (i.data.removed() || !active.contains(i.column()) || !i.data.beginTick()) continue;

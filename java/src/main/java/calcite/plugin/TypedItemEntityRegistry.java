@@ -46,7 +46,7 @@ public final class TypedItemEntityRegistry {
 
     private final GeneratedStateCodec states;
     private final List<Item> items;
-    private final List<String> customItemNames;
+    private final List<String> customItemNames,customEntityNames;
     private final List<Entity> entities;
     private final Map<String,Integer> itemIds,entityIds;
     private final Map<String,String> blockItems;
@@ -79,6 +79,7 @@ public final class TypedItemEntityRegistry {
             mobs.add(readEntity(row.definition(),moddedClients));
         }
         items=List.copyOf(definitions);customItemNames=List.copyOf(itemNames.keySet());entities=List.copyOf(mobs);
+        customEntityNames=List.copyOf(entityNames.keySet());
         itemIds=Map.copyOf(itemNames);entityIds=Map.copyOf(entityNames);
         blockItems=Map.copyOf(placements);bare=unshown;
     }
@@ -93,6 +94,14 @@ public final class TypedItemEntityRegistry {
     public int itemId(String name){
         String canonical=identifier(name);int id=STOCK.builtinId(ITEM,canonical);
         return id>=0?id:itemIds.getOrDefault(canonical,-1);
+    }
+    /** Durable entity type name; a declared type ID is only local to this registry. */
+    public String entityName(int id){
+        Objects.checkIndex(id,entityCount());
+        return id<STOCK_ENTITIES?STOCK.builtinName(ENTITY_TYPE,id).orElseThrow():customEntityNames.get(id-STOCK_ENTITIES);
+    }
+    public boolean declaredEntity(int id){
+        Objects.checkIndex(id,entityCount());return id>=STOCK_ENTITIES;
     }
     public int entityId(String name){
         String canonical=identifier(name);int id=STOCK.builtinId(ENTITY_TYPE,canonical);

@@ -569,3 +569,17 @@ supervisor support is claimed beyond the tested owner slices.
   stale/premature exits refused, stop precedence and unavailable sleep
   fails closed. The persistent listener/status/wake gate is still
   entirely absent; no deep sleep feature or external listener claim.
+
+## Twenty-seventh implementation prerequisites
+
+- Native regional owner: actual resident load/admission now separates the
+  one-use ordered listing/ticking receipt from the movement/turn stage,
+  validates still-current owner topology and rejects stale/reused receipts.
+  Current production tick delegates in the exact prior order. Physical
+  Anvil reopen digest of movement, IDs and ordered save remains exact.
+  Shared spawn/phase binding and regional workers are not yet enabled.
+- CAL-2676 explicit typed entity named-only storage holder consumes actual
+  ItemEntityAnvil persistence, stable UUID/type names and common body
+  fields. Physical mixed stock/declared sidecar and reordered registry
+  reopen, stock and neighboring frame exact; stale/foreign/unknown/rider
+  paths rejected. No live custom simulation or wire admission.
