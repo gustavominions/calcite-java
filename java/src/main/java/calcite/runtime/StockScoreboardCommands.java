@@ -207,7 +207,11 @@ public final class StockScoreboardCommands {
         var parsed=CommandSnbtPrefix.read(input,0);
         if(parsed.isEmpty()||parsed.orElseThrow().translation()!=null||parsed.orElseThrow().end()!=input.length())
             throw new IllegalArgumentException("invalid component");
-        return parsed.orElseThrow().value();
+        Tag raw=parsed.orElseThrow().value();
+        // Keep the prior component route for other preexisting scoreboard
+        // commands; static literal text uses the native canonical codec.
+        try{return StockTeamText.canonical(raw);}
+        catch(IllegalArgumentException unsupported){return raw;}
     }
     private static boolean criterion(String s) {
         if(CUSTOM.contains(s))return true;
@@ -251,6 +255,16 @@ public final class StockScoreboardCommands {
     private static CompoundTag newScore(String holder,String objective) {
         return new CompoundTag(Map.of("Name",new StringTag(holder),"Objective",new StringTag(objective),
                 "Score",new IntTag(0),"Locked",new ByteTag((byte)1)));
+    }
+    private static boolean autoUpdate(CompoundTag objective){
+        return switch(objective.children().get("display_auto_update")){
+            case null->false;
+            case ByteTag n->n.value()!=0;
+            case ShortTag n->n.value()!=0;
+            case IntTag n->n.value()!=0;
+            case LongTag n->n.value()!=0;
+            default->false;
+        };
     }
     private static boolean locked(CompoundTag score) {
         return switch(score.children().get("Locked")) {
@@ -298,7 +312,7 @@ public final class StockScoreboardCommands {
         int before=value(score);
         int after=action.equals("set")?amount:before+amount;
         var updated=with(with(score,"Locked",new ByteTag((byte)1)),"Score",new IntTag(after));
-        boolean autoUpdate=objective.children().get("display_auto_update") instanceof ByteTag flag&&flag.value()!=0;
+        boolean autoUpdate=autoUpdate(objective);
         if(autoUpdate) {
             var shown=StockChatNames.context(chatData(),players,p->Optional.empty()).player(source);
             if(shown.isPresent())updated=with(updated,"display",shown.orElseThrow());
@@ -484,6 +498,42 @@ public final class StockScoreboardCommands {
             }
         }catch(IllegalArgumentException|StockPlayerSelectors.UnsupportedOption unsupported){return Optional.empty();}
     }
+    private Optional<List<byte[]>> scoreVisual(StockCommandInput in,boolean feedback,PreparedCohortService.Player source,
+            List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException{
+        String field=in.take(),target=in.take(),name=in.take();
+        boolean isName=field.equals("name");
+        if(!isName&&!field.equals("numberformat"))return Optional.empty();
+        Tag visual=isName?(in.more()?StockTeamText.read(in.take()):null):StockScoreVisual.format(in);
+        if(in.more())return Optional.empty();
+        var who=holders(target,source,players);
+        if(who.isEmpty())return reply(true,true,target.equals("*")?"argument.scoreHolder.empty":"argument.entity.notfound.entity");
+        var obj=objectives.get(name);
+        if(obj==null)return reply(true,true,"arguments.objective.notFound",text(name));
+        String key=isName?"display":"format";
+        var edits=new LinkedHashMap<ScoreKey,CompoundTag>();
+        var packets=new ArrayList<byte[]>();
+        boolean tracked=tracked().contains(name);
+        for(String h:who){
+            var scoreKey=new ScoreKey(h,name);
+            var before=edits.getOrDefault(scoreKey,scores.get(scoreKey));
+            boolean fresh=before==null;
+            if(fresh)before=with(newScore(h,name),"Score",null);
+            if(isName&&!fresh&&java.util.Objects.equals(before.children().get(key),visual))continue;
+            var next=with(before,key,visual);
+            edits.put(scoreKey,next);
+            if(tracked)packets.add(new SetScore(h,name,value(next),Optional.ofNullable(next.children().get("display")),
+                    formatOnWire(next.children().get("format"))).encode());
+        }
+        edits.forEach(this::putScore);
+        save();
+        if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
+        String message="commands.scoreboard.players.display."+(isName?"name":"numberFormat")+
+                (visual==null?".clear":".set")+".success."+(who.size()==1?"single":"multiple");
+        TranslatableText.Argument holder=who.size()==1?text(who.getFirst()):number(who.size());
+        var shown=new TranslatableText.Text(title(obj,name));
+        return isName&&visual!=null?reply(feedback,false,message,new TranslatableText.Text(visual),holder,shown):
+                reply(feedback,false,message,holder,shown);
+    }
     public synchronized Optional<List<byte[]>> execute(String command,int permission,boolean feedback,PreparedCohortService.Player source,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
         if(permission<0||permission>4)return Optional.empty();
@@ -531,16 +581,34 @@ public final class StockScoreboardCommands {
                     return reply(feedback,false,"commands.scoreboard.objectives.remove.success",new TranslatableText.Text(title(obj,name)));
                 }
                 if(verb.equals("modify")) {
-                    String field=in.take();String arg=in.take();
-                    if(field.equals("displayname"))obj=with(obj,"DisplayName",component(arg));
-                    else if(field.equals("rendertype")&&(arg.equals("hearts")||arg.equals("integer")))
-                        obj=with(obj,"RenderType",new StringTag(arg));
-                    else if(field.equals("displayautoupdate"))obj=with(obj,"display_auto_update",new ByteTag((byte)(arg.equals("true")?1:0)));
-                    else return Optional.empty();
-                    objectives.put(name,obj);publish(previous,access);
-                    if(field.equals("displayname"))return reply(feedback,false,"commands.scoreboard.objectives.modify.displayname",text(name),new TranslatableText.Text(title(obj,name)));
-                    if(field.equals("rendertype"))return reply(feedback,false,"commands.scoreboard.objectives.modify.rendertype",new TranslatableText.Text(title(obj,name)));
-                    return reply(feedback,false,"commands.scoreboard.objectives.modify.displayAutoUpdate."+(arg.equals("true")?"enable":"disable"),text(name),new TranslatableText.Text(title(obj,name)));
+                    String field=in.take();
+                    String arg=field.equals("numberformat")?null:in.take();
+                    CompoundTag next;
+                    if(field.equals("displayname")){
+                        Tag shown=component(arg);
+                        if(shown.equals(title(obj,name)))return Optional.of(List.of());
+                        next=with(obj,"DisplayName",shown);
+                    }else if(field.equals("rendertype")&&(arg.equals("hearts")||arg.equals("integer"))){
+                        boolean hearts=arg.equals("hearts");
+                        if(hearts==str(obj,"RenderType","").equals("hearts"))return Optional.of(List.of());
+                        next=with(obj,"RenderType",hearts?new StringTag("hearts"):null);
+                    }else if(field.equals("displayautoupdate")){
+                        boolean enabled=arg.equals("true");
+                        if(enabled==autoUpdate(obj))return Optional.of(List.of());
+                        next=with(obj,"display_auto_update",enabled?new ByteTag((byte)1):null);
+                    }else if(field.equals("numberformat")){
+                        next=with(obj,"format",StockScoreVisual.format(in));
+                    }else return Optional.empty();
+                    if(in.more())return Optional.empty();
+                    // Native onObjectiveChanged sends one Update only to tracked
+                    // objectives, even if a number format is unchanged.
+                    byte[] packet=previous.contains(name)?new SetObjective(name,new Update(view(name,next))).encode():null;
+                    objectives.put(name,next);save();
+                    if(packet!=null)access.broadcast(List.of(packet));
+                    if(field.equals("displayname"))return reply(feedback,false,"commands.scoreboard.objectives.modify.displayname",text(name),formattedObjective(name,next));
+                    if(field.equals("rendertype"))return reply(feedback,false,"commands.scoreboard.objectives.modify.rendertype",formattedObjective(name,next));
+                    if(field.equals("numberformat"))return reply(feedback,false,"commands.scoreboard.objectives.modify.objectiveFormat."+(next.children().containsKey("format")?"set":"clear"),text(name));
+                    return reply(feedback,false,"commands.scoreboard.objectives.modify.displayAutoUpdate."+(arg.equals("true")?"enable":"disable"),text(name),new TranslatableText.Text(title(next,name)));
                 }
                 return Optional.empty();
             }
@@ -550,6 +618,7 @@ public final class StockScoreboardCommands {
                 return names.isEmpty()?reply(feedback,false,"commands.scoreboard.players.list.empty"):
                         reply(feedback,false,"commands.scoreboard.players.list.success",number(names.size()),text(String.join(", ",names)));
             }
+            if(verb.equals("display"))return scoreVisual(in,feedback,source,players,access);
             String target=in.take();
             if(target.equals("*")&&(verb.equals("list")||verb.equals("get")))
                 return reply(true,true,"argument.scoreHolder.empty");

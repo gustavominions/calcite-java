@@ -583,3 +583,12 @@ supervisor support is claimed beyond the tested owner slices.
   fields. Physical mixed stock/declared sidecar and reordered registry
   reopen, stock and neighboring frame exact; stale/foreign/unknown/rider
   paths rejected. No live custom simulation or wire admission.
+
+## Twenty-eighth implementation slice
+
+- #1787 static objective render/name/number formats and score visual
+  metadata now use tracked incremental packets and the existing durable
+  scoreboard owner. Native model witness: 28 commands, 21 exact raw bodies,
+  21 physical journal batches and cold replay/rollback. Dynamic components,
+  holder auto-update sources, gameplay team policy and complete native
+  scoreboard performance remain unsupported.

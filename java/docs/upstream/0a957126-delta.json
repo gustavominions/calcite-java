@@ -1902,7 +1902,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Actual stock holder membership, supported default team commands, initial owner scoreboard snapshot, literal static team display/prefix/suffix with native exact component order. Native 78+14 command outcome,154+21 packets,70+11 batches. Dynamic/gameplay team policy and performance remain unsupported."
+      "java_evidence": "Actual stock holder membership, supported default team commands, initial owner scoreboard snapshot, literal static team display/prefix/suffix with native exact component order. Native 78+14 command outcome,154+21 packets,70+11 batches. Objective/score static visual formats and incremental tracked deltas: 28 native model command outcomes, 21 raw wire packets, 21 physical journal batches, cold replay and rollback. Dynamic/gameplay team policy and performance remain unsupported."
     },
     {
       "commit": "6ef0c3732f1eec3e38e0ed2cdea62e939de44eb2",

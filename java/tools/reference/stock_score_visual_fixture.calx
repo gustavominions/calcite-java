@@ -1,0 +1,131 @@
+module rig.port_stock_score_visual_witness
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import chat.component.{Component,Style}
+import protocol.play.{ClientboundSetObjective,ObjectiveBody,ClientboundSetScore,ScoreValue,NumberFormat}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+import world.scoreboard.{Scoreboard,Objective,Change,format_on_wire}
+
+fn hex(bytes: List<u8>)->String {
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn wire(saved: Tag?)->NumberFormat?{
+    let (kind,payload)=format_on_wire(saved) else return none
+    return some(NumberFormat{kind:kind,payload:payload})
+}
+fn packets(changes: List<Change>)->String{
+    var result=String()
+    for c in changes{
+        var w=Writer.new()
+        match c {
+            Change.Objective(o,method)=>write_packet(ClientboundSetObjective{name:o.name.copy(),body:ObjectiveBody{method:method,display_name:o.display_name.copy(),hearts:o.hearts,format:wire(o.format.copy())}},State.Play,mut w),
+            Change.Score(s)=>write_packet(ClientboundSetScore{owner:s.owner.copy(),objective:s.objective.copy(),value:ScoreValue{value:s.value,display:s.display.copy(),format:wire(s.format.copy())}},State.Play,mut w),
+            _=>panic("unexpected visual change")
+        }
+        assert(w.problem()==none,"score visual packet")
+        if not result.is_empty(){result.push_str(",")}
+        result.push_str(hex(w.into_bytes()))
+    }
+    return result
+}
+fn show(b: Scoreboard,cmd: String,key: str,changes: List<Change>){
+    println("{cmd}\t{key}\t{packets(changes)}\t{b.pack().to_snbt()}")
+}
+fn component(raw: String)->Tag {return Component.from_nbt(parse(raw)!)!.to_nbt()}
+fn format(kind:str,raw:String)->Tag?{
+    if kind==""{return none}
+    var m=JavaHashMap<String,Tag>()
+    if kind=="fixed"{m.insert(String("value"),component(raw))}
+    if kind=="styled"{
+        let Tag.Compound(fields)=parse(raw)! else panic("style")
+        let st=Style.from_nbt(fields)!
+        st.write_nbt(mut m)
+    }
+    m.insert(String("type"),Tag.Str("minecraft:{kind}"))
+    return some(Tag.Compound(m))
+}
+fn modifier(b:mut Scoreboard,name:String,field:str,arg:String){
+    let old=b.objective(name.copy()) else panic("objective")
+    let base="scoreboard objectives modify {name} {field} {arg}"
+    if field=="displayname"{
+        let shown=component(arg)
+        if old.display_name==shown {show(b,base,"-",[]);return}
+        let changes=b.set_display_name(name,shown)
+        show(b,base,"commands.scoreboard.objectives.modify.displayname",changes)
+    }else if field=="rendertype"{
+        let hearts=arg=="hearts"
+        if old.hearts==hearts {show(b,base,"-",[]);return}
+        let changes=b.set_hearts(name,hearts)
+        show(b,base,"commands.scoreboard.objectives.modify.rendertype",changes)
+    }else{
+        let on=arg=="true"
+        if old.auto_update==on {show(b,base,"-",[]);return}
+        let changes=b.set_auto_update(name,on)
+        let key=if on{"commands.scoreboard.objectives.modify.displayAutoUpdate.enable"}else{"commands.scoreboard.objectives.modify.displayAutoUpdate.disable"}
+        show(b,base,key,changes)
+    }
+}
+fn objective_format(b:mut Scoreboard,name:String,kind:str,raw:String){
+    let f=format(kind,raw.copy())
+    let suffix=if kind==""{String()}else if raw.is_empty(){" {kind}"}else{" {kind} {raw}"}
+    let changes=b.set_format(name.copy(),f)
+    let key=if kind==""{"commands.scoreboard.objectives.modify.objectiveFormat.clear"}else{"commands.scoreboard.objectives.modify.objectiveFormat.set"}
+    show(b,"scoreboard objectives modify {name} numberformat{suffix}",key,changes)
+}
+fn score_format(b:mut Scoreboard,holder:String,obj:String,kind:str,raw:String){
+    let f=format(kind,raw.copy())
+    let suffix=if kind==""{String()}else if raw.is_empty(){" {kind}"}else{" {kind} {raw}"}
+    _=b.touch(holder.copy(),obj.copy())
+    let changes=b.set_score_format(holder.copy(),obj.copy(),f)
+    let key=if kind==""{"commands.scoreboard.players.display.numberFormat.clear.success.single"}else{"commands.scoreboard.players.display.numberFormat.set.success.single"}
+    show(b,"scoreboard players display numberformat {holder} {obj}{suffix}",key,changes)
+}
+fn score_name(b:mut Scoreboard,holder:String,obj:String,raw:String){
+    let d:Tag?=if raw.is_empty(){none}else{some(component(raw.copy()))}
+    let suffix=if raw.is_empty(){String()}else{" {raw}"}
+    let fresh=b.touch(holder.copy(),obj.copy())
+    let (changes,_)=b.set_score_display(holder.copy(),obj.copy(),d,fresh)
+    let key=if raw.is_empty(){"commands.scoreboard.players.display.name.clear.success.single"}else{"commands.scoreboard.players.display.name.set.success.single"}
+    show(b,"scoreboard players display name {holder} {obj}{suffix}",key,changes)
+}
+pub fn main(){
+    var b=Scoreboard.fresh()
+    b.create(Objective{name:String("points"),criteria:String("dummy"),display_name:Tag.Str(String("Points"))})
+    b.create(Objective{name:String("hidden"),criteria:String("dummy"),display_name:Tag.Str(String("Hidden"))})
+    _=b.set_display(1,some(String("points")))
+    let fresh=b.touch(String("Alice"),String("points"))
+    _=b.set_value(String("Alice"),String("points"),7,none,fresh)
+    show(b,String("initial"),"-",[])
+    modifier(mut b,String("points"),"rendertype",String("hearts"))
+    modifier(mut b,String("points"),"rendertype",String("hearts"))
+    modifier(mut b,String("points"),"rendertype",String("integer"))
+    modifier(mut b,String("hidden"),"rendertype",String("hearts"))
+    modifier(mut b,String("points"),"displayname",String("\{text:\"Equipe 🌊\",color:\"#a0b1c2\",italic:0b\}"))
+    modifier(mut b,String("points"),"displayname",String("\{text:\"Equipe 🌊\",color:\"#A0B1C2\",italic:0b\}"))
+    modifier(mut b,String("points"),"displayautoupdate",String("true"))
+    modifier(mut b,String("points"),"displayautoupdate",String("true"))
+    modifier(mut b,String("points"),"displayautoupdate",String("false"))
+    objective_format(mut b,String("points"),"blank",String())
+    objective_format(mut b,String("points"),"blank",String())
+    objective_format(mut b,String("points"),"fixed",String("\{text:\"★\",color:\"gold\",bold:1b\}"))
+    objective_format(mut b,String("hidden"),"styled",String("\{italic:0b,obfuscated:1b\}"))
+    objective_format(mut b,String("points"),"styled",String("\{color:\"#a1b2c3\",bold:1b,italic:0b,underlined:1b,strikethrough:0b,obfuscated:1b\}"))
+    objective_format(mut b,String("points"),"",String())
+    objective_format(mut b,String("points"),"",String())
+    score_name(mut b,String("Alice"),String("points"),String("\{text:\"Champion\",color:\"gold\",bold:1b\}"))
+    score_name(mut b,String("Alice"),String("points"),String("\{text:\"Champion\",color:\"gold\",bold:1b\}"))
+    score_format(mut b,String("Alice"),String("points"),"blank",String())
+    score_format(mut b,String("Alice"),String("points"),"blank",String())
+    score_format(mut b,String("Alice"),String("points"),"fixed",String("\"winner\""))
+    score_format(mut b,String("Bob"),String("points"),"styled",String("\{color:\"red\",italic:0b\}"))
+    score_format(mut b,String("Alice"),String("points"),"",String())
+    score_name(mut b,String("Alice"),String("points"),String())
+    score_name(mut b,String("Bob"),String("hidden"),String())
+    score_name(mut b,String("Bob"),String("points"),String("\"new\""))
+    score_format(mut b,String("Bob"),String("points"),"",String())
+    score_name(mut b,String("Bob"),String("points"),String())
+}
