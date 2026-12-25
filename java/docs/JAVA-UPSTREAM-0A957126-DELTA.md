@@ -644,3 +644,14 @@ supervisor support is claimed beyond the tested owner slices.
   game ticks, validated in 67 real block collisions and physical reopen.
   This is not a complete vibration listener, arrow attribution or warden
   warning owner.
+
+## Thirty-third implementation slice
+
+- #1791 actual world map owner retains raster and decorations rather than
+  scale alone, supports verified stock locked copy and native blank scale,
+  exact native 16 reads/49,152 pixels, grouped journal replay and original
+  retained. No dynamic map tracker or live updates.
+- #1816/#1829 native held air-row mask and exact counts, integrated into
+  real resident collider shell and swept body checks without extra loads.
+  8,568 row-range and 1,923 scalar-versus-proof owner checks, custom and
+  missing body fallback. Native request-cache and fast slime not ported.

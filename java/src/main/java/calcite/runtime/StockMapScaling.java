@@ -1,11 +1,6 @@
 package calcite.runtime;
 
-import calcite.wire.NbtCodec.ByteArrayTag;
-import calcite.wire.NbtCodec.ByteTag;
-import calcite.wire.NbtCodec.CompoundTag;
-import calcite.wire.NbtCodec.IntTag;
-import calcite.wire.NbtCodec.StringTag;
-import calcite.wire.NbtCodec.Tag;
+import calcite.wire.NbtCodec.*;
 import calcite.wire.ScalarItemStacks.Change;
 import calcite.wire.ScalarItemStacks.Component;
 import calcite.wire.ScalarItemStacks.NumberValue;
@@ -13,12 +8,14 @@ import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.StockItemTransient.MapStep;
 import calcite.world.StockItemData;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.IntFunction;
 
-/** Map data access for the crafting grid and the successful result-take path. */
+/** World-owned saved map data for crafting and the successful result-take path. */
 public final class StockMapScaling implements IntFunction<Integer> {
     /** The owner supplies its world-wide map index and durable map data. */
     public interface Store {
@@ -27,42 +24,121 @@ public final class StockMapScaling implements IntFunction<Integer> {
         int create(MapData data);
     }
 
-    /** The fields required to make a fresh, empty map at the next scale. */
+    /** One immutable, world-owned saved raster and the saved decoration rows. Runtime map decorations are separate. */
+    public record SavedContents(ByteArrayTag colors, Tag banners, Tag frames, Tag marks) {
+        private static final int PIXELS=128*128;
+        private static final ByteArrayTag BLANK=new ByteArrayTag(new byte[PIXELS]);
+        private static final SavedContents EMPTY=new SavedContents(BLANK,null,null,null);
+        public SavedContents {
+            Objects.requireNonNull(colors);
+            if(colors.value().length!=PIXELS)throw new IllegalArgumentException("invalid map raster");
+        }
+        static SavedContents read(Map<String,Tag> fields) {
+            ByteArrayTag raster=readColors(fields.get("colors"));
+            return raster==null?null:new SavedContents(raster,fields.get("banners"),fields.get("frames"),fields.get("calcite:marks"));
+        }
+        private static ByteArrayTag readColors(Tag raw) {
+            if(raw instanceof ByteArrayTag bytes)return bytes.value().length==PIXELS?bytes:BLANK;
+            byte[] out=new byte[PIXELS];
+            if(raw instanceof IntArrayTag ints) {
+                int[] v=ints.value();if(v.length!=PIXELS)return BLANK;
+                for(int i=0;i<PIXELS;i++)out[i]=(byte)v[i];
+            } else if(raw instanceof LongArrayTag longs) {
+                long[] v=longs.value();if(v.length!=PIXELS)return BLANK;
+                for(int i=0;i<PIXELS;i++)out[i]=(byte)v[i];
+            } else if(raw instanceof ListTag list) {
+                if(list.elements().size()!=PIXELS) {
+                    // Native validates each element before treating a wrong length as blank.
+                    for(var t:list.elements())if(number(t)==null)return null;
+                    return BLANK;
+                }
+                for(int i=0;i<PIXELS;i++){
+                    var value=number(list.elements().get(i));if(value==null)return null;
+                    out[i]=value.byteValue();
+                }
+            } else return null;
+            return new ByteArrayTag(out);
+        }
+        /** Only the ordinary canonical banner subset may be duplicated by a stock locked result. */
+        private boolean copyableBanners(){
+            if(banners==null)return true;
+            if(!(banners instanceof ListTag list))return false;
+            var positions=new HashSet<IntArrayTag>();
+            for(var row:list.elements()){
+                if(!(row instanceof CompoundTag banner))return false;
+                var m=banner.children();
+                if(!Set.of("pos","color","name").containsAll(m.keySet())||
+                        !(m.get("pos") instanceof IntArrayTag p)||p.value().length!=3||!positions.add(p))return false;
+                if(m.containsKey("color")&&(!(m.get("color") instanceof StringTag color)||
+                        !BANNER_COLORS.contains(color.value())||color.value().equals("white")))return false;
+                // Native's packed literal component is a string. Do not guess the shape of
+                // a lenient rich component, and never admit a guest-owned mark as a stock one.
+                if(m.containsKey("name")&&!(m.get("name") instanceof StringTag))return false;
+            }
+            return true;
+        }
+        private static final Set<String> BANNER_COLORS=Set.of("white","orange","magenta","light_blue","yellow",
+                "lime","pink","gray","light_gray","cyan","purple","blue","brown","green","red","black");
+        private SavedContents lockedCopy(){
+            if(marks!=null||!copyableBanners())return null;
+            // The source keeps frame rows, but native locked_copy does not copy the frame index.
+            return new SavedContents(colors,banners,null,null);
+        }
+    }
+
+    /** The saved metadata and contents of one ordinary map. */
     public record MapData(String dimension, int centerX, int centerZ, int scale,
-                          boolean tracking, boolean unlimited, boolean locked) {
+                          boolean tracking, boolean unlimited, boolean locked, SavedContents contents) {
         public MapData {
-            Objects.requireNonNull(dimension);
+            Objects.requireNonNull(dimension);Objects.requireNonNull(contents);
             if (scale < 0 || scale > 4) throw new IllegalArgumentException("invalid map scale");
         }
 
-        /** Read the scaling fields from the saved map's {@code data} compound. */
+        public MapData(String dimension,int centerX,int centerZ,int scale,boolean tracking,boolean unlimited,boolean locked){
+            this(dimension,centerX,centerZ,scale,tracking,unlimited,locked,SavedContents.EMPTY);
+        }
+
+        /** Load required fields and the raster once; retain optional saved rows without changing the source. */
         public static MapData read(CompoundTag data) {
             var fields = data.children();
-            if (!(fields.get("dimension") instanceof StringTag dimension)
-                    || !(fields.get("xCenter") instanceof IntTag x)
-                    || !(fields.get("zCenter") instanceof IntTag z)) return null;
-            int scale = fields.get("scale") instanceof ByteTag value ? value.value() : 0;
-            if (scale < 0 || scale > 4) return null;
-            return new MapData(dimension.value(), x.value(), z.value(), scale,
+            if (!(fields.get("dimension") instanceof StringTag dimension))return null;
+            String name=dimension.value();int colon=name.indexOf(':');
+            if(colon<0)name="minecraft:"+name;else if(colon==0)name="minecraft"+name;
+            colon=name.indexOf(':');
+            if(!name.substring(0,colon).matches("[a-z0-9_.-]+")||!name.substring(colon+1).matches("[a-z0-9_./-]+"))return null;
+            Number x=number(fields.get("xCenter")),z=number(fields.get("zCenter"));
+            if(x==null||z==null)return null;
+            Number scaleValue=number(fields.get("scale"));
+            int scale=scaleValue==null?0:Math.clamp((int)(byte)scaleValue.intValue(),0,4);
+            SavedContents contents=SavedContents.read(fields);
+            if(contents==null)return null;
+            return new MapData(name, x.intValue(), z.intValue(), scale,
                     flag(fields, "trackingPosition", true), flag(fields, "unlimitedTracking", false),
-                    flag(fields, "locked", false));
+                    flag(fields, "locked", false),contents);
         }
 
         private static boolean flag(Map<String,Tag> fields, String key, boolean fallback) {
-            return fields.get(key) instanceof ByteTag value ? value.value() != 0 : fallback;
+            var value=number(fields.get(key));
+            return value==null?fallback:value.doubleValue()!=0.0;
         }
+        public CompoundTag freshData() { return pack(SavedContents.EMPTY); }
 
-        /** The saved data of a fresh map, with its empty color raster. */
-        public CompoundTag freshData() {
+        /** The existing owner publishes this exact data, not a newly zeroed raster. */
+        public CompoundTag packedData() { return pack(contents); }
+
+        private CompoundTag pack(SavedContents payload) {
             var fields = new LinkedHashMap<String,Tag>();
             fields.put("dimension", new StringTag(dimension));
             fields.put("xCenter", new IntTag(centerX));
             fields.put("zCenter", new IntTag(centerZ));
             if (scale != 0) fields.put("scale", new ByteTag((byte)scale));
-            fields.put("colors", new ByteArrayTag(new byte[128 * 128]));
+            fields.put("colors", payload.colors());
             if (!tracking) fields.put("trackingPosition", new ByteTag((byte)0));
             if (unlimited) fields.put("unlimitedTracking", new ByteTag((byte)1));
             if (locked) fields.put("locked", new ByteTag((byte)1));
+            if(payload.banners()!=null&&!(payload.banners() instanceof ListTag l&&l.elements().isEmpty()))fields.put("banners",payload.banners());
+            if(payload.frames()!=null&&!(payload.frames() instanceof ListTag l&&l.elements().isEmpty()))fields.put("frames",payload.frames());
+            if(payload.marks()!=null)fields.put("calcite:marks",payload.marks());
             return new CompoundTag(fields);
         }
 
@@ -71,14 +147,28 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return new MapData(dimension, center(centerX, size), center(centerZ, size), next,
                     tracking, unlimited, false);
         }
+        MapData lockedCopy() {
+            var copy=contents.lockedCopy();
+            return copy==null?null:new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,true,copy);
+        }
 
         private static int center(int coordinate, int size) {
             return (int)(Math.floorDiv((long)coordinate + 64, size) * size + size / 2 - 64);
         }
     }
 
+    private static Number number(Tag tag){
+        return switch(tag){
+            case ByteTag t->t.value();case ShortTag t->t.value();case IntTag t->t.value();case LongTag t->t.value();
+            case FloatTag t->t.value();case DoubleTag t->t.value();case null, default->null;
+        };
+    }
+
     private final Store store;
     public StockMapScaling(Store store) { this.store = Objects.requireNonNull(store); }
+
+    /** The same cached map source used by crafting; no detached color or decoration copy. */
+    public MapData snapshot(int id){return store.read(id);}
 
     /** Returns no scale for missing maps. Crafting checks the scale of the saved map. */
     @Override public Integer apply(int id) {
@@ -102,10 +192,12 @@ public final class StockMapScaling implements IntFunction<Integer> {
             }
         }
         if (step == null) return stack;
-        if (step != MapStep.SCALE || id == null) return new Stack(stack.item(), stack.count(), patch);
+        if (id == null) return new Stack(stack.item(), stack.count(), patch);
         MapData source = store.read(id);
         if (source == null) return new Stack(stack.item(), stack.count(), patch);
-        int nextId = store.create(source.scaled());
+        var next=step==MapStep.SCALE?source.scaled():source.lockedCopy();
+        if(next==null)return new Stack(stack.item(),stack.count(),patch);
+        int nextId = store.create(next);
         patch.removeIf(change -> change.component() == Component.MAP_ID);
         patch.add(new Change(Component.MAP_ID, new NumberValue(nextId)));
         return new Stack(stack.item(), stack.count(), patch);

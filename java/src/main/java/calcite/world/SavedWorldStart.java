@@ -415,7 +415,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         // native index-first order. Do not expose a new item ID until
                         // both stock saved-data records have been published.
                         indexSource=WorldTimeFiles.writeMapFamily(indexSource,
-                                new CompoundTag(Map.of("map",new IntTag(id))),targetImage,data.freshData(),
+                                new CompoundTag(Map.of("map",new IntTag(id))),targetImage,data.packedData(),
                                 ()->publication.part=SaveWriteUncertain.Part.MAP_DATA,stages->{
                                     if(rescue!=null)publication.part=SaveWriteUncertain.Part.MAP_DATA;
                                     rescueStages(stages);

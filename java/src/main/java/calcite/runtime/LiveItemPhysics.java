@@ -161,10 +161,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return blocks(area,true);
     }
     private java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area,boolean missingSolid){
-        var out=new ArrayList<calcite.game.BodyKinematics.Contact>();
         int x0=floor(area.minX()),x1=floor(area.maxX()),y0=floor(area.minY())-1,y1=floor(area.maxY()),
                 z0=floor(area.minZ()),z1=floor(area.maxZ());
         var bounds=colliderBounds(area,x0,y0,z0,x1,y1,z1);
+        if(heldAirRows(bounds))return java.util.List.of();
+        var out=new ArrayList<calcite.game.BodyKinematics.Contact>();
         java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit=(pos,shape)->out.add(new calcite.game.BodyKinematics.Contact(pos,shape));
         for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
             for(int x=bounds.x0;x<=bounds.x1;x++){
@@ -173,6 +174,26 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 collectColliders(pos,area,aside,bounds.edges(x,y,z),missingSolid,hit);
             }
         return java.util.List.copyOf(out);
+    }
+    /** A read-only full-row proof, never a load or ticket. Check the whole
+     * existing collider shell, including neighboring moving piston/lid rows.
+     * Unheld columns, unknown dimensions, and non-stock catalogs must use the
+     * same individual block reads and missing-column policy as before. */
+    private boolean heldAirRows(ColliderBounds bounds){
+        if(!shapes.pinnedStock()||bounds.y0<minY||bounds.y1>=maxY||
+                bounds.y0>bounds.y1||bounds.x0>bounds.x1||bounds.z0>bounds.z1)return false;
+        try{
+            for(int z=bounds.z0>>4;z<=bounds.z1>>4;z++)
+                for(int x=bounds.x0>>4;x<=bounds.x1>>4;x++){
+                    var held=level.editable(new ChunkPos(x,z));
+                    if(held.isEmpty()||!held.orElseThrow().world().stockAirRows(bounds.y0,bounds.y1))return false;
+                }
+            return true;
+        }catch(IOException invalid){
+            // The ordinary ordered collector owns read/shape failures. Its
+            // corner exclusions may never examine the column of this probe.
+            return false;
+        }
     }
     @Override public boolean underwaterEyes(calcite.game.ExperienceOrb orb){
         var p=orb.position();return fluid(new Vec3(p.x(),p.y()+calcite.game.ExperienceOrb.EYES-.125,p.z()))==LiveItemEntities.Fluid.WATER;
@@ -351,7 +372,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         int x0=floor(search.minX()),x1=floor(search.maxX()),y0=floor(search.minY()),y1=floor(search.maxY()),z0=floor(search.minZ()),z1=floor(search.maxZ());
         var bounds=colliderBounds(area,x0,y0,z0,x1,y1,z1);
         java.util.function.BiConsumer<BlockPos,ShapeCollision.Shape> hit=(pos,shape)->shapesHere.add(shape);
-        for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
+        if(!heldAirRows(bounds))for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)
             for(int x=bounds.x0;x<=bounds.x1;x++){
                 if(y<minY||y>=maxY)continue;
                 var at=new BlockPos(x,y,z);boolean aside=x<x0||x>x1||y<y0||y>y1||z<z0||z>z1;

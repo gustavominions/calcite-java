@@ -61,7 +61,9 @@ public final class WorldChunk {
         if(s.nonEmpty==0 && properties.air(state)) return -1;
         int old=s.blocks.getAndSet((y&15)*256+col,state);
         if(old==state) return -1;
+        boolean wasEmpty=s.nonEmpty==0;
         s.count(old,-1); s.count(state,1);
+        s.changedRow(y&15,!properties.air(old),!properties.air(state),wasEmpty);
         if(s.groups!=null)s.groups.put(y,z,state);
         updateOccupancy((y>>4)-bottomSection,s);
         for(Heightmap kind : LIVE) updateHeightmap(kind,x,y,z,state);
@@ -107,6 +109,7 @@ public final class WorldChunk {
         target.groups=null;
         target.nonEmpty = target.ticking = target.fluid = target.tickingFluid = 0;
         for (RuntimePalette.Count count : target.blocks.counts()) target.count(count.value(), count.count());
+        target.resetRows();
         updateOccupancy((y>>4)-bottomSection,target);
     }
     ChunkSectionNbt copySectionPalettes(ChunkSectionNbt section, ChunkSectionNbt.Registry blocks,
@@ -125,6 +128,32 @@ public final class WorldChunk {
         if(i>=Long.SIZE) return;
         if(section.nonEmpty==0) nonEmptyMask &= ~(1L<<i);
         else nonEmptyMask |= 1L<<i;
+    }
+
+    /** Native Section.non_empty_y_mask: a cleared bit proves every cell
+     * of that local Y row is air. A just-restored nonempty section may have
+     * conservative set bits until its counts have been materialized. */
+    public int nonEmptyYMask(int section) {
+        Section s=sections[section];
+        return s.nonEmpty==0?0:s.nonEmptyY;
+    }
+    public int ensureYMask(int section) { return sections[section].ensureRows(); }
+
+    /** Native chunk_air_rows's inclusive height range. Unknown/out-of-bounds
+     * is not a proof. Only stock registries can use this proof for stock shapes. */
+    public boolean stockAirRows(int y0,int y1) {
+        if(y0>y1||y0<minY||y1>=maxY||properties.stateCount()!=ChunkProperties.vanilla26_4_1().stateCount())
+            return false;
+        int first=(y0>>4)-bottomSection,last=(y1>>4)-bottomSection;
+        for(int i=first;i<=last;i++) {
+            int lo=i==first?y0&15:0,hi=i==last?y1&15:15;
+            int want=((1<<(hi-lo+1))-1)<<lo;
+            if((nonEmptyYMask(i)&want)==0)continue;
+            // Whole nonempty sections cannot be proved air; avoid eagerly
+            // counting their 4096 cells when the requested span is full height.
+            if(want==0xffff||(ensureYMask(i)&want)!=0)return false;
+        }
+        return true;
     }
 
     public int highestSectionBase() {
@@ -277,6 +306,7 @@ public final class WorldChunk {
             s.groups=null;
             s.nonEmpty=s.ticking=s.fluid=s.tickingFluid=0;
             for(RuntimePalette.Count entry : s.blocks.counts()) s.count(entry.value(),entry.count());
+            s.resetRows();
             updateOccupancy(i,s);
         }
     }
@@ -323,6 +353,44 @@ public final class WorldChunk {
         RuntimePalette blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,properties.stateCount(),0);
         RuntimePalette biomes=new RuntimePalette(RuntimePalette.Kind.BIOMES,properties.biomeCount(),initialBiome);
         int nonEmpty,ticking,fluid,tickingFluid;
+        int nonEmptyY;
+        // Native uses sixteen u16 counts once rows are known. A null array
+        // with a nonempty section deliberately means the mask is conservative.
+        short[] yCounts;
+        void resetRows(){ yCounts=null;nonEmptyY=nonEmpty==0?0:0xffff; }
+        void changedRow(int row,boolean oldNonEmpty,boolean newNonEmpty,boolean wasEmpty){
+            if(oldNonEmpty==newNonEmpty)return;
+            if(nonEmpty==0){resetRows();return;}
+            int bit=1<<row;
+            if(yCounts!=null){
+                int count=yCounts[row]+(newNonEmpty?1:-1);
+                yCounts[row]=(short)count;
+                if(count==0)nonEmptyY&=~bit;
+                else nonEmptyY|=bit;
+            }else if(wasEmpty&&newNonEmpty){
+                yCounts=new short[16];
+                yCounts[row]=1;nonEmptyY=bit;
+            }else nonEmptyY=0xffff;
+        }
+        int ensureRows(){
+            if(nonEmpty==0){resetRows();return 0;}
+            if(yCounts!=null)return nonEmptyY;
+            var counts=new short[16];
+            if(blocks.bits()==0){
+                Arrays.fill(counts,(short)256);
+                yCounts=counts;nonEmptyY=0xffff;
+                return nonEmptyY;
+            }
+            int mask=0;
+            for(int y=0;y<16;y++){
+                int count=0;
+                for(int i=y<<8,end=i+256;i<end;i++)if(!properties.air(blocks.get(i)))count++;
+                counts[y]=(short)count;
+                if(count!=0)mask|=1<<y;
+            }
+            yCounts=counts;nonEmptyY=mask;
+            return mask;
+        }
         CellGroups groups;
         CellGroups groups() {
             if(groups==null)groups=CellGroups.read(blocks,nonEmpty==0);

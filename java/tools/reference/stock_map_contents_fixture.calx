@@ -1,0 +1,50 @@
+module rig.port_stock_map_contents
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import world.maps.{MapData}
+fn summary(d: MapData) {
+    var sum: i64 = 0
+    var weighted: i64 = 0
+    for i in 0..d.colors.len() {
+        sum += i64(d.colors[i])
+        weighted += (i64.wrap(i)+1) * i64(d.colors[i])
+    }
+    println("{d.scale} {d.tracking} {d.unlimited} {d.locked} {sum} {weighted}")
+}
+fn contents(d: MapData) {
+    let Tag.Compound(m) = d.pack() else panic("packed")
+    let banners=m.contains("banners")
+    let frames=m.contains("frames")
+    println("{d.dimension} {d.center_x} {d.center_z} {d.scale} {d.tracking} {d.unlimited} {d.locked} {banners} {frames}")
+    for row in 0usize..128 {
+        var line = List<String>()
+        for col in 0usize..128 { line.push("{d.colors[row * 128+col]}") }
+        println("{line.join(",")}")
+    }
+}
+pub fn main() {
+    let Tag.Compound(base) = parse(String("\{dimension:\"minecraft:overworld\",xCenter:0,zCenter:0,scale:1b,trackingPosition:0b,unlimitedTracking:1b,banners:[\{pos:[I;2,64,-3],color:\"red\",name:\"home\"\}],frames:[\{pos:[I;5,64,1],rotation:90,entity_id:19\}]\}"))! else panic("base")
+    var pattern = List<i8>()
+    for i in 0..16384 { pattern.push(i8.wrap(i*73+11)) }
+    for colors in [Tag.ByteArray(pattern.copy()),Tag.IntArray([1,2,3]),Tag.ByteArray([1i8,2i8]),Tag.Str(String("bad"))] {
+        for scale in [Tag.Byte(1i8),Tag.Double(-2.1),Tag.Int(259),Tag.Str(String("bad"))] {
+            var fields = base.copy()
+            fields.insert(String("colors"),colors.copy())
+            fields.insert(String("scale"),scale.copy())
+            var errors=List<String>()
+            if let d=MapData.read(Tag.Compound(fields),mut errors) {
+                summary(d)
+            } else {
+                println("none")
+            }
+        }
+    }
+    var fields=base.copy()
+    fields.insert(String("colors"),Tag.ByteArray(pattern.copy()))
+    var errors=List<String>()
+    let loaded=MapData.read(Tag.Compound(fields),mut errors) ?? panic("read map")
+    assert(errors.is_empty(),"valid source")
+    contents(loaded)
+    contents(loaded.locked_copy())
+    contents(loaded.scaled())
+}
