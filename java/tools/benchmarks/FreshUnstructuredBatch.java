@@ -12,10 +12,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 
 /**
- * Detached rank-prefix batching for fresh, structure-free regions with history-independent
- * biomes. Does not read or publish a save. Not for resumptions or structure placement.
+ * Detached rank-prefix batching for fresh structure-free regions, with guarded history joins for stock Overworld biomes. Does not read or publish a save. Not for resumptions or structure placement.
  * Experimental benchmark only; not linked to the server. Confined to one generation worker.
  */
 final class FreshUnstructuredBatch {
@@ -39,25 +39,44 @@ final class FreshUnstructuredBatch {
     private int terrainNext, decorationNext;
     private boolean closed;
 
+    private final OverworldBatchHistories histories;
+    private final CarverAssets carvers;
+    private final ClimateBiomeSource source;
+    private final StockStructureTemplates templates;
+    private final Map<Prefix,List<ChunkPos>> owners=new HashMap<>();
+    private final Map<ChunkPos,Integer> lastPassIndex=new HashMap<>();
+
+    static FreshUnstructuredBatch overworld(List<ChunkPos> centers,long seed,NoiseTerrain.Level level,
+            SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockStructureTemplates templates)throws IOException {
+        return overworld(centers,seed,level,surfaces,carvers,FeatureFacts.open(facts),templates);
+    }
+
+    static FreshUnstructuredBatch overworld(List<ChunkPos> centers,long seed,NoiseTerrain.Level level,
+            SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,StockStructureTemplates templates)throws IOException {
+        var source=ClimateBiomeSource.read(Map.of("type","minecraft:multi_noise","preset","minecraft:overworld"));
+        return new FreshUnstructuredBatch(centers,"minecraft:overworld",seed,level,source,surfaces,carvers,facts,templates);
+    }
+
+    OverworldBatchHistories.Stats historyStats(){ return histories==null?null:histories.stats(); }
+
     static FreshUnstructuredBatch end(List<ChunkPos> requested,long seed,SurfaceAssets surfaces,
             CarverAssets carvers,Path facts,StockStructureTemplates templates)throws IOException {
         var source=ClimateBiomeSource.read(Map.of("type","minecraft:the_end"));
         return new FreshUnstructuredBatch(requested,"minecraft:end",seed,new NoiseTerrain.Level(0,256),
-                source,surfaces,carvers,facts,templates);
+                source,surfaces,carvers,FeatureFacts.open(facts),templates);
     }
 
     static FreshUnstructuredBatch fixedPlainsSmokeTest(List<ChunkPos> requested,long seed,SurfaceAssets surfaces,
             CarverAssets carvers,Path facts,StockStructureTemplates templates)throws IOException {
         var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome","minecraft:plains"));
         return new FreshUnstructuredBatch(requested,"minecraft:overworld",seed,new NoiseTerrain.Level(-32,32),
-                source,surfaces,carvers,facts,templates);
+                source,surfaces,carvers,FeatureFacts.open(facts),templates);
     }
 
     private FreshUnstructuredBatch(List<ChunkPos> requested, String settingName, long seed, NoiseTerrain.Level level,
                            ClimateBiomeSource source, SurfaceAssets surfaces, CarverAssets carvers,
-                           Path featureFacts, StockStructureTemplates featureTemplates) throws IOException {
-        if (source.multiNoise())
-            throw new IllegalArgumentException("batch requires history-independent biome queries");
+                           FeatureFacts featureFacts, StockStructureTemplates featureTemplates) throws IOException {
+        this.carvers=carvers; this.source=source; this.templates=featureTemplates;
         centers = List.copyOf(requested);
         if (centers.isEmpty() || centers.size() > 25 || new HashSet<>(centers).size() != centers.size())
             throw new IllegalArgumentException("expected 1 to 25 distinct fresh centers");
@@ -73,13 +92,15 @@ final class FreshUnstructuredBatch {
         this.level=Objects.requireNonNull(level);
         this.surfaces=Objects.requireNonNull(surfaces);
         this.settings=surfaces.readSettings(settingName);
-        facts=FeatureFacts.open(featureFacts);
+        facts=Objects.requireNonNull(featureFacts);
         // Without templates a standalone cohort rejects even a distant unresolved entity.
         // Require the existing verified template source instead of changing that refusal.
         Objects.requireNonNull(featureTemplates);
         terrain=new CarverTerrain(surfaces,carvers,settingName,seed,source,null,null);
         var router=new ClimateRouter(settingName,seed);
         biomes=source.resolver(router);
+        histories=source.multiNoise()?new OverworldBatchHistories(centers,level,terrain,
+                ()->new CarverTerrain(surfaces,carvers,settingName,seed,source,null,null),biomes):null;
         decorator=new StockDecorator(facts,source,router,
                 new CarverProviders.Bounds(settings.minY(),settings.height(),settings.sea()),featureTemplates);
 
@@ -97,6 +118,7 @@ final class FreshUnstructuredBatch {
                 }
                 var prefix=new Prefix(halo,Objects.requireNonNull(last));
                 required.add(prefix);
+                if(histories!=null)owners.computeIfAbsent(prefix,k->new ArrayList<>()).add(center);
                 if (allPrefixes.add(prefix))
                     atWriter.computeIfAbsent(last,ignored->new ArrayList<>()).add(prefix);
             }
@@ -105,6 +127,9 @@ final class FreshUnstructuredBatch {
 
         var order=Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z);
         passes=allPasses.stream().sorted(Comparator.comparingInt(FeatureDependencyPlan::rank).thenComparing(order)).toList();
+        var passIndex=new HashMap<ChunkPos,Integer>();
+        for(int i=0;i<passes.size();i++)passIndex.put(passes.get(i),i);
+        for(var c:centers) lastPassIndex.put(c,passIndex.get(FeatureDependencyPlan.passes(c,1).getLast()));
         terrainPlan=FeatureDependencyPlan.terrainFor(passes).stream().sorted(order).toList();
         int limit=30_000_000>>4;
         for (var pos : terrainPlan) {
@@ -121,11 +146,13 @@ final class FreshUnstructuredBatch {
         try {
             if (terrainNext<terrainPlan.size()) {
                 var at=terrainPlan.get(terrainNext++);
-                chunks.put(at,new FeatureRegion.Chunk(terrain.chunk(at.x(),at.z(),level)));
+                var base=histories==null?new FeatureRegion.Chunk(terrain.chunk(at.x(),at.z(),level)):histories.terrain(at);
+                if(base!=null) chunks.put(at,base);
                 return true;
             }
             if (decorationNext==passes.size()) return false;
             var at=passes.get(decorationNext++);
+            if(histories!=null&&!histories.beginPass(at))return true;
             var neighbors=FeatureDependencyPlan.window(at,1);
             var local=neighbors.stream().map(chunks::get).toList();
             var region=FeatureRegion.withRetainedBiomes(at.x(),at.z(),facts,local,seed,this::biome,
@@ -138,7 +165,15 @@ final class FreshUnstructuredBatch {
             for (var capture : atWriter.getOrDefault(at,List.of())) {
                 var pos=capture.column();
                 var halo=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
-                for (var near : FeatureDependencyPlan.window(pos,1)) halo.put(near,quart(near));
+                if(histories==null) {
+                    for(var near:FeatureDependencyPlan.window(pos,1)) halo.put(near,quart(near));
+                } else {
+                    // All surviving owners of this prefix previously participated in
+                    // the column's own pass; it compared every one of these quarts.
+                    var owner=owners.get(capture).stream().filter(c->!histories.refused(c)).findFirst();
+                    if(owner.isEmpty())continue;
+                    for(var near:FeatureDependencyPlan.window(pos,1)) halo.put(near,histories.savedQuart(owner.get(),near));
+                }
                 var chunk=chunks.get(pos);
                 var prepared=FeatureRegion.handoffPrepared(pos,chunk,seed,halo);
                 var column=new FreshStockDecoration.Column(prepared.terrain(),prepared.ticks());
@@ -162,10 +197,11 @@ final class FreshUnstructuredBatch {
         if (!gameTimes.keySet().equals(outputs.keySet())) throw new IllegalArgumentException("missing batch center times");
         try {
             var result=new LinkedHashMap<ChunkPos,FreshStockLighting.Generated>();
+            chunks.clear();
+            if(histories!=null) histories.release();
+            var fallback=histories==null?null:StockTerrainMemo.bounded(false);
             for (var center : centers) {
-                var halo=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
-                for (var key : outputs.get(center)) halo.put(key.column(),Objects.requireNonNull(snapshots.get(key)));
-                result.put(center,FreshStockLighting.finish(center,halo,sky,codec,gameTimes.get(center)));
+                result.put(center,lightOne(center,sky,codec,gameTimes.get(center),fallback));
             }
             return Map.copyOf(result);
         } finally {
@@ -173,7 +209,75 @@ final class FreshUnstructuredBatch {
         }
     }
 
+    private FreshStockLighting.Generated lightOne(ChunkPos center,boolean sky,SavedChunkTicks codec,
+                                                 long gameTime,StockTerrainMemo fallback) {
+        if(histories!=null&&histories.refused(center)) {
+            var one=FreshStockDecoration.withoutStructures(center,settings.name(),seed,level,source,
+                    surfaces,carvers,facts,templates).withStockTerrainMemo(fallback);
+            while(one.advance()) {}
+            return FreshStockLighting.finish(center,one.take().orElseThrow(),sky,codec,gameTime);
+        }
+        var halo=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
+        for(var key:outputs.get(center)) halo.put(key.column(),Objects.requireNonNull(snapshots.get(key)));
+        return FreshStockLighting.finish(center,halo,sky,codec,gameTime);
+    }
+
+    /**
+     * Publish detached values to the caller as soon as a center is final on the input snapshot.
+     * The callback is not live admission or a storage transaction. If the receiver throws,
+     * already delivered centers are not rolled back and the batch cannot be resumed.
+     */
+    void generate(boolean sky,SavedChunkTicks codec,Map<ChunkPos,Long> gameTimes,
+                  BiConsumer<ChunkPos,FreshStockLighting.Generated> ready) {
+        generate(sky,codec,gameTimes,ready,false);
+    }
+
+    /** Latency control: finish the first requested center independently and reuse its exact terrain transitions. */
+    void generateAnchorFirst(boolean sky,SavedChunkTicks codec,Map<ChunkPos,Long> gameTimes,
+                             BiConsumer<ChunkPos,FreshStockLighting.Generated> ready) {
+        if(histories==null)throw new IllegalArgumentException("anchor variant requires the stock Overworld experiment");
+        generate(sky,codec,gameTimes,ready,true);
+    }
+
+    private void generate(boolean sky,SavedChunkTicks codec,Map<ChunkPos,Long> gameTimes,
+                          BiConsumer<ChunkPos,FreshStockLighting.Generated> ready,boolean anchor) {
+        if(closed||terrainNext!=0||decorationNext!=0)throw new IllegalStateException("batch already started");
+        if(!gameTimes.keySet().equals(outputs.keySet()))throw new IllegalArgumentException("missing batch center times");
+        var times=Map.copyOf(gameTimes);
+        Objects.requireNonNull(ready);
+        var pending=new ArrayList<>(centers);
+        var fallback=histories==null?null:StockTerrainMemo.bounded(false);
+        try {
+            if(anchor) {
+                var first=pending.removeFirst();
+                var one=FreshStockDecoration.withoutStructures(first,settings.name(),seed,level,source,
+                        surfaces,carvers,facts,templates).withStockTerrainMemo(fallback);
+                while(one.advance()) {}
+                var value=FreshStockLighting.finish(first,one.take().orElseThrow(),sky,codec,times.get(first));
+                histories.omitDeliveredAnchor(first,fallback);
+                ready.accept(first,value);
+            }
+            while(!pending.isEmpty()&&advance()) {
+                for(var it=pending.iterator();it.hasNext();) {
+                    var c=it.next();
+                    // Projection onto an individual lane preserves the canonical rank/x/z pass order.
+                    // After its own last pass there are no more terrain or quart comparisons which
+                    // could invalidate this lane. All nine prefix captures ran inside advance().
+                    if((histories!=null&&histories.refused(c))||decorationNext>lastPassIndex.get(c)) {
+                        var row=lightOne(c,sky,codec,times.get(c),fallback);
+                        it.remove();
+                        ready.accept(c,row);
+                    }
+                }
+            }
+            if(!pending.isEmpty())throw new IllegalStateException("incomplete rank-prefix outputs");
+        } finally {
+            clear();
+        }
+    }
+
     private List<RuntimePalette> quart(ChunkPos pos) {
+        if(histories!=null)return histories.quart(pos);
         return quarts.computeIfAbsent(pos,p->biomes.quartPalettes(p,level.minY(),level.height()));
     }
 
@@ -185,6 +289,7 @@ final class FreshUnstructuredBatch {
 
     private void clear() {
         closed=true;
+        if(histories!=null)histories.release();
         chunks.clear();
         quarts.clear();
         snapshots.clear();
