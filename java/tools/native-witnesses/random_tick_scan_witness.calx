@@ -1,0 +1,134 @@
+// Native stock random-position selection witness for CAL-3062, CAL-3197.
+// Run against the pinned Calcite source and its compiler; no server or network.
+module rig.random_tick_scan_witness
+
+import world.chunk.{BlockStates, Chunk, Section}
+import std.palette.{PalettedContainer}
+import world.biome_palette.{BiomeContainer}
+import world.block_flags.{RANDOMLY_TICKING, FLUID_RANDOMLY_TICKING}
+import world.random_ticks.{BlockRandom}
+import random.legacy.{LegacyRandom}
+
+fn flag(table: BlockStates, state: u32) -> u32 {
+    let flags = table.flags(state)
+    return (if flags & RANDOMLY_TICKING != 0u32 { 1u32 } else { 0u32 }) |
+        (if flags & FLUID_RANDOMLY_TICKING != 0u32 { 2u32 } else { 0u32 })
+}
+
+fn fill(chunk: mut Chunk, table: BlockStates, section: i32, state: u32) {
+    for y in 0..16 {
+        for z in 0..16 {
+            for x in 0..16 { _ = chunk.set_block(table, x, -64 + section * 16 + y, z, state) }
+        }
+    }
+}
+
+fn uniform(table: BlockStates, state: u32) -> Section {
+    return Section.from(table, PalettedContainer.new(state,table.block_strategy()),BiomeContainer.new(0u32,table.biome_count()))
+}
+
+fn fixture(table: BlockStates, plant: u32, liquid: u32) -> Chunk {
+    var sections = List<Section>()
+    for i in 0..24 {
+        sections.push(uniform(table, if i == 0 { plant } else if i == 1 { 1u32 } else if i == 2 { liquid } else { 0u32 }))
+    }
+    var chunk = Chunk.of(-64,sections)
+    for i in 0..4096 {
+        if i % 13 == 0 {
+            _ = chunk.set_block(table,i & 15,-16 + (i >> 8),i >> 4 & 15,plant)
+        } else if i % 17 == 0 {
+            _ = chunk.set_block(table,i & 15,-16 + (i >> 8),i >> 4 & 15,liquid)
+        }
+    }
+    _ = chunk.set_block(table,15,319,15,plant)
+    return chunk
+}
+
+fn run(initial: own Chunk, table: BlockStates, plant: u32, liquid: u32, seed: i64, speed: i32, held: bool) -> List<String> {
+    var chunk = initial
+    var rand = LegacyRandom.new(seed)
+    var br = BlockRandom { value: rand.next_int() }
+    var lines = List<String>()
+    var callbacks = 0
+    if held {
+        chunk.share()
+        let bits = chunk.tick_bits_now(table)
+        chunk.hold_tick_bits(bits)
+    }
+    for tick in 0..4 {
+        var line = String()
+        // All precipitation rolls precede all section rolls. The fixture records a
+        // level RNG draw at each callback, but does not execute plant/weather rules.
+        for _ in 0..speed {
+            if rand.next_int_below(48) == 0 {
+                let (x,_,z) = br.next_pos(0,0,0,0)
+                line.push_str("p:{x},{z}:{rand.next_int()} ")
+            }
+        }
+        var section: usize = 0
+        var roll = 0
+        while section < chunk.section_count() {
+            let got = chunk.scan_random_ticks(table,section,roll,speed,br.value)
+            br.value = got.0
+            if got.2 < 0 { break }
+            let y = -64 + i32.wrap(got.1) * 16 + got.4
+            line.push_str("b:{got.3},{y},{got.5}:{got.6}:{flag(table,got.6)}:{rand.next_int()} ")
+            callbacks += 1
+            // On the first hit remove the current section's final tick bit,
+            // enable a later section, and remove the initial lava section.
+            if callbacks == 1 {
+                fill(mut chunk,table,0,1u32)
+                fill(mut chunk,table,1,plant)
+                fill(mut chunk,table,2,0u32)
+            }
+            // On the new section's first hit, enable an earlier section;
+            // it must wait for the next column tick. Reintroduce lava.
+            if callbacks == 2 {
+                fill(mut chunk,table,0,liquid)
+                fill(mut chunk,table,2,liquid)
+            }
+            // A later individual edit also updates affected exact cell bits.
+            if callbacks % 7 == 0 {
+                _ = chunk.set_block(table,got.3,y,got.5,1u32)
+            }
+            // Exercise missing/new section bits and transfers of truly shared
+            // unchanged sections independently of scan order.
+            if held and callbacks % 11 == 0 {
+                chunk.share_own()
+                var newer = chunk.copy_to_read()
+                _ = newer.take_tick_bits(mut chunk)
+                chunk = newer
+                let bits = chunk.tick_bits_now(table)
+                chunk.hold_tick_bits(bits)
+            }
+            roll = if got.2 + 1 < speed { got.2 + 1 } else { 0 }
+            section = if roll > 0 { got.1 } else { got.1 + 1 }
+        }
+        lines.push("{seed}:{speed}:{tick}:{line}then {br.value}")
+    }
+    return lines
+}
+
+pub fn main() {
+    let table = BlockStates.new([1],[1],1)
+    var plant = 0u32
+    var liquid = 0u32
+    var flags = String()
+    for s in 0u32..table.len() {
+        let f = flag(table,s)
+        flags.push_str("{f}")
+        if f == 1u32 and plant == 0u32 { plant = s }
+        if f == 3u32 and liquid == 0u32 { liquid = s }
+    }
+    assert(plant != 0u32 and liquid != 0u32)
+    println("flags:{flags}")
+    println("states:{plant},{liquid}")
+    for seed in [0i64,42i64,-123456789i64,2147483647i64,-9223372036854775807i64] {
+        for speed in [1,3,50,211] {
+            let plain = run(fixture(table,plant,liquid),table,plant,liquid,seed,speed,false)
+            let held = run(fixture(table,plant,liquid),table,plant,liquid,seed,speed,true)
+            assert(plain == held)
+            for line in plain { println(line) }
+        }
+    }
+}

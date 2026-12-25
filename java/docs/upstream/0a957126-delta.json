@@ -806,7 +806,8 @@
         "src/world/chunk.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "Existing stock per-section conservative mask and callback scan exact native test: 37840 flags,80 4-tick traces over seeds/speeds and dynamic population edits/shared saved sections,15149 callbacks+115 precipitation, terminal RNG and 450836 bytes exact. Native per-cell cache lifecycle/multithread performance and full gameplay not ported."
     },
     {
       "commit": "96295cf039b39d3ba3f7f5887b8bb604e9363f6a",
@@ -1728,7 +1729,8 @@
         "src/world/chunk.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "Existing stock per-section conservative mask and callback scan exact native test: 37840 flags,80 4-tick traces over seeds/speeds and dynamic population edits/shared saved sections,15149 callbacks+115 precipitation, terminal RNG and 450836 bytes exact. Native per-cell cache lifecycle/multithread performance and full gameplay not ported."
     },
     {
       "commit": "3554159633e7c136d7fc6476a1ae01d329a075dd",

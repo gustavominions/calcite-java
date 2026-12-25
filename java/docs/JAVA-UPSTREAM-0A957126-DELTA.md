@@ -417,3 +417,14 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   18 stock physical cases, not crop-loot or unsupported mob claims.
 - Further native runtime absence recorded in
   [JAVA-PENDING-PLUGIN-LIFECYCLE](JAVA-PENDING-PLUGIN-LIFECYCLE.md).
+
+## Twentieth validated slice
+
+- #1768/#1784: current stock random-tick selection and ordered RNG
+  contract independently verified against actual native scan with/without
+  held bits and physical saved/reloaded Java section owner. All 37,840
+  flag rows, 80 four-tick traces, 15,149 block/fluid callbacks, 115
+  precipitation callbacks and terminal RNG; 450,836 bytes exact. This
+  establishes the focused stock selection behavior, not equivalence
+  of native per-cell TickBits lifecycle, parallel cache performance,
+  full plugin callbacks or other gameplay.
