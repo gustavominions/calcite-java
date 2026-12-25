@@ -161,3 +161,24 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
 - CAL-2829 (#1755): bounded 8 MiB ordinary journal rewrite frames and
   oversized singleton, exact order, sequence and complete/torn recovery.
   The full native streaming/async/provider mechanisms remain separate.
+
+## Eighth validated slices
+
+- #1785: blaze resident hurt-by/alert retention, real projectile volley
+  and melee using existing owner and damage attribution.
+- #1767: name/tag filters shared across saved and generated 2D/3D, with
+  all 318 stock tag lists checked; 7,680 native raw-derived filtered scene
+  pixels exact. Structure overlays/selection remain separate.
+- #1808: 45 exact material suggestion cases against current Calx builtin
+  state and item registries, two 1,000-ID capped lists, real block state
+  completion and Anvil reopen. Additional unsupported NBT/components and
+  argument categories remain untouched.
+- CAL-3207 (#1815): the current cold-only uncertain-save fence tested
+  with real directory force failure and 1,102,494 exact recovered terrain
+  bytes. Native hot restart, external supervisor, asynchronous region
+  save inbox and pending player snapshot owner gaps are explicitly
+  documented in [lifecycle audit](JAVA-UPSTREAM-LIFECYCLE-AUDIT.md).
+- All 1,089 Java production sources and 861 test sources compiled before
+  this batch's final material/regression additions; all added/changed
+  classes subsequently compiled and focused tests passed. Not a claim
+  that the complete regression suite has run.

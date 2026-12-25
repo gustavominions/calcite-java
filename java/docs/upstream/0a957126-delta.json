@@ -770,7 +770,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Saved-world and stock generator 3D perspective; exact outline table, camera tests, 100000 saved pixels, 3000 independent rays and 7680 native raw generated pixel image. Block filters and structure overlay pending."
+      "java_evidence": "Saved and stock generator scenes, exact outline table, 100000 saved pixels, 3000 rays, generator 7680 unfiltered and 7680 filtered pixels. Names/custom block names/tag filters with all 318 official tags verified; structure overlay/selection remains."
     },
     {
       "commit": "782e520a882843871e76ece0a0de0a05bcc86b02",
@@ -1536,7 +1536,8 @@
         "src/test/storage_refused.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native pending player snapshot registry and ordered asynchronous saves absent; existing UUID reservation and save fence retained."
     },
     {
       "commit": "68c7139d5529347288dde38791e3277468d7ade9",
@@ -1629,7 +1630,8 @@
         "src/test/cal_2917.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Dynamic plugin-world unload/reload and asynchronous pending entity reads absent; current Java saved entity owner is synchronous."
     },
     {
       "commit": "f606a6500648990c59ec95a05da13b57c4f5c736",
@@ -1751,7 +1753,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Oversize collider section bounds; 68/68 LOCATION owner criteria; dropped-item and XP orb resting landing/farmland level RNG/persisted falls/honey presentation; bounded zombie resident-target actual hurt-by and melee. Other native multiplayer tickets and mob species remain outstanding."
+      "java_evidence": "Oversize collider section bounds; all stock LOCATION; item and orb landing/farmland RNG/honey; bounded zombie and blaze resident-target hurt-by, alert retention, melee and volley. Other native tickets and unsupported species/AI remain."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -1846,7 +1848,8 @@
         "src/test/plugin_item_use.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "No live Java PLAYER_USE_ITEM dispatch owner for native plugin-controlled cooldown; no inert API or ABI scope relaxation."
     },
     {
       "commit": "9d91dceaa798a4244d4f6820998d8fbddcf0db5f",
@@ -2694,7 +2697,8 @@
         "src/test/cal_2864.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "Existing cold-only sticky terrain save uncertainty fence: actual post-rename directory sync failure, exact retained journal, subsequent cold replay 1102494 terrain bytes and unchanged neighbor. Native hot handoff absent."
     },
     {
       "commit": "2251097f4b1d41c6bbc855679f6a975d41cf81fb",
@@ -2721,7 +2725,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "39 scalar +47 named native suggestions exact, open dimension owner and clock resource IDs, waypoint enum/hex; command-tree permission bytes unchanged. Other resource/state/tag completion categories remain."
+      "java_evidence": "Native scalar 39, named 47, material 45 suggestions exact (including 1000 ID caps). Real block state application and reopen, existing tree permission bytes unchanged. Additional custom resource, NBT, selectors and components pending."
     },
     {
       "commit": "9495f84bcc55e6a0f546dd34ed26ed221a910326",
@@ -2979,7 +2983,8 @@
         "src/test/held_writes.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native async region write/read inbox owner not in current Java per-center worker plus synchronized SavedWorldStart ownership. Existing synchronous publication cannot be relaxed without parity work."
     },
     {
       "commit": "50c512aef040e9a8a91981c42bde1a8920062e36",
@@ -3209,7 +3214,8 @@
         "src/test/cal_3232.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Native external supervisor busy signal absent. Java max-tick-time remains unchanged by native contract; no fake external supervisor."
     },
     {
       "commit": "072e68d3bd9abef62a4b05af9dde6e480e3e51e6",

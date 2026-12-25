@@ -91,6 +91,9 @@ public final class StockGeneratorRenderer {
      * light and persist the terrain into a disposable region folder, then use the saved renderer.
      * No active world, plugin loader, sockets or player sessions. */
     public static Drawn render(Inputs in,long seed,String dimension,View view,Area area,Line line,HeightRange y,int scale)throws IOException{
+        return render(in,seed,dimension,view,area,line,y,scale,null);
+    }
+    public static Drawn render(Inputs in,long seed,String dimension,View view,Area area,Line line,HeightRange y,int scale,RenderBlockFilter filter)throws IOException{
         Objects.requireNonNull(in);Objects.requireNonNull(view);
         dimension=ClimateRouter.qualified(dimension);
         var heights=stockHeights(dimension);scale(scale);
@@ -103,11 +106,11 @@ public final class StockGeneratorRenderer {
         final String selected=dimension;
         return generated(in,seed,selected,heights,positions,region->{
             if(cut!=null){
-                var drawn=SavedMapRenderer.drawSlice(region,selected,view,line,cut.heights(),scale);
+                var drawn=SavedMapRenderer.drawSlice(region,selected,view,line,cut.heights(),scale,filter);
                 if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated slice could not be read");
                 return new Drawn(drawn.image(),null,drawn.cut(),drawn.chunks(),positions.size());
             }
-            var drawn=SavedMapRenderer.draw(region,selected,view,map,scale);
+            var drawn=SavedMapRenderer.draw(region,selected,view,map,scale,filter);
             if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated map could not be read");
             return new Drawn(drawn.image(),drawn.area(),null,drawn.chunks(),positions.size());
         });
@@ -116,6 +119,10 @@ public final class StockGeneratorRenderer {
     /** CAL-2498: the same temporary stock generation owner supplies an ordinary saved 3D scene. */
     public static SavedSceneRenderer.Drawn renderScene(Inputs in,long seed,String dimension,View view,Area area,
                                                        HeightRange y,Camera camera,int width,int height)throws IOException{
+        return renderScene(in,seed,dimension,view,area,y,camera,width,height,null);
+    }
+    public static SavedSceneRenderer.Drawn renderScene(Inputs in,long seed,String dimension,View view,Area area,
+                                                       HeightRange y,Camera camera,int width,int height,RenderBlockFilter filter)throws IOException{
         Objects.requireNonNull(in);Objects.requireNonNull(camera);Objects.requireNonNull(view);
         String selected=ClimateRouter.qualified(dimension);
         var heights=stockHeights(selected);
@@ -124,7 +131,7 @@ public final class StockGeneratorRenderer {
         var positions=scenePositions(map);
         if(y!=null&&!y.meets(heights))throw new IllegalArgumentException(selected+" has no blocks at the requested heights");
         return generated(in,seed,selected,heights,positions,region->{
-            var drawn=SavedSceneRenderer.draw(region,selected,view,map,y,camera,width,height);
+            var drawn=SavedSceneRenderer.draw(region,selected,view,map,y,camera,width,height,filter);
             if(drawn.chunks()!=positions.size()||drawn.unreadable()!=0||drawn.newer()!=0)
                 throw new IOException("generated 3D scene could not be read completely");
             return drawn;

@@ -1,6 +1,7 @@
 package calcite;
 
 import calcite.world.SavedMapRenderer;
+import calcite.world.RenderBlockFilter;
 import calcite.world.SavedSceneRenderer;
 import calcite.world.SceneCamera.*;
 import calcite.world.SavedMapRenderer.*;
@@ -11,9 +12,9 @@ import javax.imageio.ImageIO;
 
 /** Standalone map rendering; deliberately bypass the server and all writable world owners. */
 final class RenderCommand {
-    private record Job(Path world,View view,Area area,Line line,HeightRange heights,String dimension,int scale,Path out,Camera camera,int width,int height){}
+    private record Job(Path world,View view,Area area,Line line,HeightRange heights,String dimension,int scale,Path out,Camera camera,int width,int height,Path assets,String only,String without){}
     private static Job parse(String[] args){
-        Path world=null,out=null; View view=View.BLOCKS;Area area=null;String dimension="minecraft:overworld";int scale=1;Line line=null;HeightRange heights=null;double[] look=null;Double fov=null;Point from=null;int width=1280,height=960;boolean sight=false;
+        Path world=null,out=null; View view=View.BLOCKS;Area area=null;String dimension="minecraft:overworld";int scale=1;Line line=null;HeightRange heights=null;double[] look=null;Double fov=null;Point from=null;int width=1280,height=960;boolean sight=false;Path assets=null;String only=null,without=null;
         for(int i=0;i<args.length;i++){
             String option=args[i];
             if(i+1>=args.length)throw new IllegalArgumentException("missing value for "+option);
@@ -43,6 +44,9 @@ final class RenderCommand {
                     if(a==Integer.MIN_VALUE||b==Integer.MIN_VALUE)throw new IllegalArgumentException("height out of range");
                     heights=new HeightRange(Math.min(a,b),Math.max(a,b));
                 }
+                case "--only"->only=value;
+                case "--without"->without=value;
+                case "--assets"->assets=Path.of(value);
                 case "--look"->look=decimals(value,2);
                 case "--fov"->{fov=Double.parseDouble(value);sight=true;}
                 case "--from"->{double[] n=decimals(value,3);from=new Point(n[0],n[1],n[2]);sight=true;}
@@ -62,7 +66,7 @@ final class RenderCommand {
         if(line!=null&&area!=null)throw new IllegalArgumentException("--area can't be used with --slice");
         if(line!=null&&view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
         var camera=look==null?null:new Camera(look[0],look[1],fov,from);
-        return new Job(world,view,area,line,heights,dimension,scale,out,camera,width,height);
+        return new Job(world,view,area,line,heights,dimension,scale,out,camera,width,height,assets,only,without);
     }
     private static double[] decimals(String text,int count){
         String[] f=text.split(",",-1);
@@ -101,27 +105,28 @@ final class RenderCommand {
         try{
             if(!Files.isDirectory(job.world))throw new IOException("world is not a folder");
             Path inside=region(job);
+            var filter=RenderBlockFilter.parse(job.only,job.without,job.assets==null?null:job.assets.resolve("features.gz"));
             if(calcite.world.SavedMapHistory.hasJournalChunk(job.world,inside))
                 System.out.println("A rescue journal contains map chunks; the saved files may not include recent changes.");
             final java.awt.image.BufferedImage image;
             final int chunks,newer,unreadable;
             Cut cut=null;Area sceneArea=null;
             if(job.camera!=null){
-                var scene=SavedSceneRenderer.draw(inside,job.dimension,job.view,job.area,job.heights,job.camera,job.width,job.height);
+                var scene=SavedSceneRenderer.draw(inside,job.dimension,job.view,job.area,job.heights,job.camera,job.width,job.height,filter);
                 image=scene.image();chunks=scene.chunks();newer=scene.newer();unreadable=scene.unreadable();sceneArea=scene.area();
                 if(job.camera.fov()!=null&&job.camera.from()==null){
                     var at=scene.lens().from();
                     System.out.printf(Locale.ROOT,"The camera is at %.1f, %.1f, %.1f%n",at.x(),at.y(),at.z());
                 }
             }else if(job.line!=null){
-                var slice=SavedMapRenderer.drawSlice(inside,job.dimension,job.view,job.line,job.heights,job.scale);
+                var slice=SavedMapRenderer.drawSlice(inside,job.dimension,job.view,job.line,job.heights,job.scale,filter);
                 image=slice.image();chunks=slice.chunks();newer=slice.newer();unreadable=slice.unreadable();cut=slice.cut();
                 if(chunks==0&&slice.firstSavedHeights().isPresent()&&!cut.heights().meets(slice.firstSavedHeights().orElseThrow())){
                     var actual=slice.firstSavedHeights().orElseThrow();
                     throw new IOException(job.dimension+" has nothing at the heights --y gives: it goes from "+actual.low()+" to "+actual.high());
                 }
             }else{
-                var map=SavedMapRenderer.draw(inside,job.dimension,job.view,job.area,job.scale);
+                var map=SavedMapRenderer.draw(inside,job.dimension,job.view,job.area,job.scale,filter);
                 image=map.image();chunks=map.chunks();newer=map.newer();unreadable=map.unreadable();
             }
             if(newer>0)System.out.println("Skipped "+newer+" newer-version chunks.");

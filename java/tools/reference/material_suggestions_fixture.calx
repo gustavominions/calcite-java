@@ -1,0 +1,59 @@
+module rig.port_material_witness
+import command.dispatcher.{BlockNames,Builder,Known,Suggestions,create,merge,entity_types,parse_from,suggest_node,suggestion_context}
+import nbt.snbt.{units_of}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import server.commands.{full_tree}
+import world.states.{StateCodec}
+
+fn listed(input: str) -> String {
+    var t=full_tree()
+    let registries=Registries {synced:[],builtin:builtin_registries()}
+    let states=StateCodec.new(registries.builtin[registries.find_builtin(String("block"))!])
+    // Same chest block-entity example as original test.commands. Its NBT suggestion
+    // is dropped below, since the particular Java live owner has no block NBT input.
+    let chest=states.blocks.parse(String("minecraft:chest"))!
+    t.blocks=some(Shared(BlockNames {states:states,entities:[chest]}))
+    t.items=some(Shared(ItemCodecs.new(Shared(registries))))
+    let command=String(input)
+    let types=entity_types()
+    let p=parse_from(t,command.copy(),if command.starts_with("/") {1} else {0},2,types,true)
+    let units=units_of(command).len()
+    let (parent,from)=suggestion_context(p,units)
+    let start=from.min(units)
+    let known=Known {players:[String("Steve")],level:2,selectors:true,objectives:[],types:types.copy()}
+    var parts=List<Suggestions>()
+    for child in t.nodes[parent].children {
+        var b=Builder.new(command.copy(),start)
+        if t.nodes[child].suggestions == none { suggest_node(t,child,mut b,known) }
+        parts.push(create(command.copy(),b.list.filter(|s|s.text != "\{")))
+    }
+    let found=merge(command,parts)
+    var words=List<String>()
+    for i in 0..found.list.len().min(1000) {
+        words.push(found.list[i].text.copy())
+    }
+    return "{found.start}\t{found.end}\t{words.join("|")}"
+}
+
+pub fn main() {
+    for input in ["/setblock 1 2 3 ","/setblock 1 2 3 oak_st","/setblock 1 2 3 OAK_ST","/setblock 1 2 3 oak_stairs",
+                  "/setblock 1 2 3 chest","/setblock 1 2 3 stone","/setblock 1 2 3 oak_stairs[",
+                  "/setblock 1 2 3 oak_stairs[f","/setblock 1 2 3 oak_stairs[facing","/setblock 1 2 3 oak_stairs[facing=",
+                  "/setblock 1 2 3 oak_stairs[facing=e","/setblock 1 2 3 oak_stairs[facing=east",
+                  "/setblock 1 2 3 oak_stairs[facing=east,h","/setblock 1 2 3 oak_stairs[facing=east,f",
+                  "/setblock 1 2 3 oak_stairs[half=top,waterlogged=","/setblock 1 2 3 oak_stairs[half=top]",
+                  "/setblock 1 2 3 chest[facing=north]","/setblock 1 2 3 oak_stairs[ facing= west, h",
+                  "/setblock 1 2 3 redstone_wire[power=","/setblock 1 2 3 redstone_wire[power=1X",
+                  "/setblock 1 2 3 redstone_wire[power=+1","/setblock 1 2 3 redstone_wire[power=01",
+                  "/setblock 1 2 3 water[level=","/setblock 1 2 3 oak_stairs[half=top,shape=straight,facing=north,waterlogged=false",
+                  "/fill 1 2 3 4 5 6 oak_st","/fill ~ ~ ~ ~1 ~1 ~1 stone","/fill 1 2 3 4 5 6 oak_stairs[half=",
+                  "/execute anchored eyes run setblock ^ ^ ^2 oak_st","/execute run execute run fill 1 2 3 4 5 6 redstone_wire[power=",
+                  "/give @s ","/give @s diamond_b","/give @s DIAMOND_B","/give @s diamond","/give @s minecraft:diamond",
+                  "/give @s diamond_sword","/give @s nowhere","/give Steve iron_sw","/give @s blocks","/execute as \"あ\" run give @s diamond_b",
+                  "/item replace entity @s weapon.mainhand with diamond_b","/item replace block 1 2 3 container.0 with iron_sw",
+                  "/item fill entity @s hotbar.0 with oak_st","/item fill block 1 2 3 container.0 with diamond",
+                  "/item override entity @s weapon.mainhand with diamond_sword","/item override block 1 2 3 container.0 with stick"] {
+        println("{input}\t{listed(input)}")
+    }
+}

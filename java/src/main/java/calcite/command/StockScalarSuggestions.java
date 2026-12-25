@@ -43,7 +43,9 @@ public final class StockScalarSuggestions {
         String text=command.startsWith("/")?command.substring(1):command;
         // Do not parse unrelated command families or intercept their suggestion providers.
         if(!(text.startsWith("gamemode ")||text.startsWith("execute ")
-                ||text.startsWith("time ")||text.startsWith("weather ")||text.startsWith("waypoint modify ")))return Optional.empty();
+                ||text.startsWith("time ")||text.startsWith("weather ")||text.startsWith("waypoint modify ")
+                ||text.startsWith("setblock ")||text.startsWith("fill ")||text.startsWith("give ")
+                ||text.startsWith("item ")))return Optional.empty();
 
         CommandParser.CompletionCursor at;
         try {
@@ -98,7 +100,7 @@ public final class StockScalarSuggestions {
                 if(!tail.equals(List.of(2401,at.parent())))return Optional.empty();
                 candidates=UNITS;match=Match.TIME;
             }
-            default -> {return Optional.empty();}
+            default -> {return StockMaterialSuggestions.suggestions(request,at,tail);}
         }
         int start=Math.min(at.start(),command.length());
         if(match==Match.TIME) {

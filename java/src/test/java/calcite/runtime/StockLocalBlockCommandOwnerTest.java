@@ -18,7 +18,8 @@ public final class StockLocalBlockCommandOwnerTest {
     private static final ChunkPos CENTER=new ChunkPos(0,0);
     private static final BlockPos FIRST=new BlockPos(8,64,10),SECOND=new BlockPos(6,64,9),
             EYES=new BlockPos(8,65,11),WORLD_RELATIVE=new BlockPos(8,64,12),
-            RESET=new BlockPos(8,64,7);
+            RESET=new BlockPos(8,64,7),STAIRS=new BlockPos(9,64,14);
+    private static final String STAIR_STATE="minecraft:oak_stairs[facing=north,half=top,shape=straight,waterlogged=false]";
     private static int id(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
     private static final SavedChunkTicks TICKS=new SavedChunkTicks(new SavedChunkTicks.Names(){
         public String name(int id){String s=REG.commandText(id);int n=s.indexOf('[');return n<0?s:s.substring(0,n);}
@@ -82,6 +83,16 @@ public final class StockLocalBlockCommandOwnerTest {
                             2,true,p,List.of(p),owner,dispatcher).orElseThrow());
                     checkReply(StockExecuteCommand.execute("execute anchored eyes positioned ~ ~ ~ run setblock ^ ^ ^-1 minecraft:stone",
                             2,true,p,List.of(p),owner,dispatcher).orElseThrow());
+                    // Complete the property's value using the exact packet range, then
+                    // execute the admitted block-state command through the real owner.
+                    String incomplete="/setblock 9 64 14 oak_stairs[facing=north,half=top,shape=straight,waterlogged=f";
+                    var material=calcite.command.StockScalarSuggestions.suggestions(
+                            new PlayCommandSuggestions.Request(28,incomplete),2).orElseThrow();
+                    if(!material.suggestions().equals(List.of("false","true")))throw new AssertionError("stock state values");
+                    String completed=incomplete.substring(1,material.start())+material.suggestions().getFirst()+"]";
+                    checkReply(StockWorldCommands.execute(completed,2,true,p,owner).orElseThrow());
+                    if(!REG.commandText(live.state(STAIRS).orElseThrow()).equals(STAIR_STATE))
+                        throw new AssertionError("suggested state not written by owner");
                     if(live.state(FIRST).orElseThrow()!=id("stone")||live.state(SECOND).orElseThrow()!=id("dirt")
                             ||live.state(EYES).orElseThrow()!=id("stone")||live.state(WORLD_RELATIVE).orElseThrow()!=id("dirt")
                             ||live.state(RESET).orElseThrow()!=id("stone")||live.state(new BlockPos(8,64,11)).orElseThrow()!=0)
@@ -97,6 +108,8 @@ public final class StockLocalBlockCommandOwnerTest {
             try(var file=AnvilRegionFile.openReadOnly(region,CENTER.regionX(),CENTER.regionZ())){
                 var doc=ChunkNbtDocument.readFrom(file,CENTER).orElseThrow();
                 var states=doc.section(4).orElseThrow().palette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates()).orElseThrow();
+                if(!REG.commandText(states.get(STAIRS.x()&15,STAIRS.y()&15,STAIRS.z()&15)).equals(STAIR_STATE))
+                    throw new AssertionError("suggested state not preserved in reopened save");
                 if(states.get(FIRST.x()&15,FIRST.y()&15,FIRST.z()&15)!=id("stone")||
                         states.get(SECOND.x()&15,SECOND.y()&15,SECOND.z()&15)!=id("dirt")||
                         states.get(EYES.x()&15,EYES.y()&15,EYES.z()&15)!=id("stone")||
@@ -105,7 +118,7 @@ public final class StockLocalBlockCommandOwnerTest {
                     throw new AssertionError("local/anchor edits not preserved in reopened save");
             }
         }finally {try(var walk=Files.walk(root)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
-        System.out.println("local block commands: five real saved-world edits, nested eyes/feet and anchor reset, rejection, Anvil reopen");
+        System.out.println("local block commands: six real saved-world edits, nested eyes/feet and anchor reset, rejection, Anvil reopen");
     }
 
     static void checkReply(List<byte[]> packets)throws Exception {

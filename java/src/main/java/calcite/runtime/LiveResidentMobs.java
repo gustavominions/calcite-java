@@ -561,10 +561,10 @@ final class LiveResidentMobs {
     private static Aabb alertBox(Vec3 p,double range){
         return new Aabb(p.x()-range,p.y()-10,p.z()-range,p.x()+1+range,p.y()+11,p.z()+1+range);
     }
-    // Only the existing ordinary zombie owner gains resident pursuit; other hostile goals
-    // still use their existing player paths. A resident attacker need not be a player.
+    // The existing zombie and blaze goals accept a resident hurt-by target as well as a player.
+    // Other species remain outside the supported ordinary hostile owner.
     private Mob residentTarget(Mob mob,UUID target){
-        if(!mob.name.equals("minecraft:zombie")||target==null)return null;
+        if((!mob.name.equals("minecraft:zombie")&&mob.blaze==null)||target==null)return null;
         Mob resident=mobs.get(target);
         return resident!=null&&resident!=mob&&resident.health>0?resident:null;
     }
@@ -885,10 +885,14 @@ final class LiveResidentMobs {
             }
             if(m.look!=null)m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
             var v=m.velocity;
-            Player aim=players.get(m.target);
-            double vy=m.blaze!=null?m.blaze.hover(v.y()*.91,m.pos.y()+m.eyeHeight(),
-                    aim==null?null:aim.position().y()+aim.eyes(),m.aiRandom):
-                    v.y()-(m.noGravity?0:.08);
+            double vy;
+            if(m.blaze!=null){
+                Player aim=players.get(m.target);
+                Mob residentAim=aim==null?residentTarget(m,m.target):null;
+                Double aimEye=aim!=null?Double.valueOf(aim.position().y()+aim.eyes()):
+                        residentAim==null?null:Double.valueOf(residentAim.pos.y()+residentAim.eyeHeight());
+                vy=m.blaze.hover(v.y()*.91,m.pos.y()+m.eyeHeight(),aimEye,m.aiRandom);
+            }else vy=v.y()-(m.noGravity?0:.08);
             if(world.fluid(m.pos)!=LiveItemEntities.Fluid.NONE&&m.aiRandom.nextFloat()<.8)
                 vy+=.04;
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
@@ -1411,7 +1415,7 @@ final class LiveResidentMobs {
                 if(target!=null){mob.unseen=0;mob.repath=0;mob.path.clear();}
             }
         }
-        if(resident!=null){
+        if(resident!=null&&mob.blaze==null){
             double dx=resident.pos.x()-mob.pos.x(),dz=resident.pos.z()-mob.pos.z();
             if(mob.meleeReach.meets(mob.box(),resident.box())&&canSee(mob,resident)){
                 mob.dx=mob.dz=0;mob.path.clear();
@@ -1426,19 +1430,22 @@ final class LiveResidentMobs {
             navigate(mob,resident.pos,mob.zombieBaby?.115*1.5:.115);
             return true;
         }
-        if(target==null){
+        if(target==null&&resident==null){
             if(mob.blazeRunning){mob.blaze.stop();mob.blazeRunning=false;}
             return false;
         }
-        double dx=target.position().x()-mob.pos.x(),dz=target.position().z()-mob.pos.z();
+        Vec3 targetPosition=target!=null?target.position():resident.pos;
+        double dx=targetPosition.x()-mob.pos.x(),dz=targetPosition.z()-mob.pos.z();
         if(mob.blaze!=null){
             if(!mob.blazeRunning){mob.blaze.start();mob.blazeRunning=true;}
-            double dist=distanceSquared(mob.pos,target.position());
-            var goal=mob.blaze.tick(dist,mob.followRange,canSee(mob,target));
+            double dist=distanceSquared(mob.pos,targetPosition);
+            var goal=mob.blaze.tick(dist,mob.followRange,target!=null?canSee(mob,target):canSee(mob,resident));
             if(goal.action()==LiveBlazeBehavior.Action.MELEE){
-                attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id,mob.uuid,null));
+                if(resident!=null)mob.pendingResidentAttack=new ResidentAttack(resident.id,mob.pos,mob.attackDamage);
+                else attacks.addLast(new Attack(++serial,mob.id,mob.target,mob.pos,mob.attackDamage,0,mob.id,mob.uuid,null));
             }else if(goal.action()==LiveBlazeBehavior.Action.SHOOT){
-                var delta=new Vec3(dx,target.position().y()+(target.box().maxY()-target.box().minY())*.5-(mob.pos.y()+mob.height()*.5),dz);
+                var box=target!=null?target.box():resident.box();
+                var delta=new Vec3(dx,targetPosition.y()+(box.maxY()-box.minY())*.5-(mob.pos.y()+mob.height()*.5),dz);
                 var direction=LiveBlazeBehavior.shotDirection(delta,dist,mob.aiRandom);
                 fireballs.launch(mob.id,mob.uuid,new Vec3(mob.pos.x(),mob.pos.y()+mob.height()*.5+.5,mob.pos.z()),
                         direction,mob.yaw,mob.pitch,!mob.presentation.silent());

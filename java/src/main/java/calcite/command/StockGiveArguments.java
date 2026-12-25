@@ -34,6 +34,13 @@ public final class StockGiveArguments {
             return name.equals("minecraft:enchantment")?ENCHANTMENTS:GRAMMAR.registries.get(name);
         }
     }
+    private static final class CompletionNames {
+        static final List<String> VALUE=Data.IDS.keySet().stream()
+                .filter(Data.GRAMMAR.registries.get("minecraft:item")::contains).sorted().toList();
+    }
+    /** IDs that the live give argument and its stock registry both recognize. */
+    static List<String> completionItemNames(){return CompletionNames.VALUE;}
+
     public record Parsed(String selector,ScalarItemStacks.Stack item,int count) {}
     public static final class Failure extends RuntimeException {
         private final Tag text;

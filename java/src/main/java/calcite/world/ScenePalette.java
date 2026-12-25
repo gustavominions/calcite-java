@@ -33,26 +33,36 @@ final class ScenePalette {
         for(String last:THROUGH)if(name.equals(last)||(last.startsWith("glass")&&name.endsWith("_"+last)))return true;
         return false;
     }
-    static Look block(Tag tag){
+    static Look block(Tag tag){return block(tag,null);}
+    static Look block(Tag tag,RenderBlockFilter filter){
         Tag id=tag instanceof CompoundTag c?c.children().get("id"):tag;
         if(!(id instanceof StringTag given))return Look.CLEAR;
+        String raw=given.value();
+        String qualified=raw.equals("DUMMY")?raw:raw.startsWith(":")?"minecraft"+raw:raw.contains(":")?raw:"minecraft:"+raw;
+        boolean shown=filter==null||filter.shows(qualified);
         int state;
         var registry=VanillaWorldRegistries.v26_4_1();
         try{state=registry.blockStates().decode(tag);}
-        catch(IllegalArgumentException invalid){return new Look(SavedMapColors.named(given.value()),SOLID,SceneOutline.WHOLE,false,false);}
+        catch(IllegalArgumentException invalid){return shown?new Look(SavedMapColors.named(given.value()),SOLID,SceneOutline.WHOLE,false,false):Look.CLEAR;}
         String name=registry.blockAt(state).name().substring(10);
         int number=SavedMapColors.stateNumber(state);
         var shapes=SceneOutline.stock();
         int shape=shapes.ofState(state),fluid=shapes.fluid(state);
-        boolean wet=((fluid>>4)&7)==1;
-        if(number==12)return new Look(SavedMapColors.BLOCKS[12],WATER,SceneOutline.WHOLE,true,false);
+        boolean wet=((fluid>>4)&7)==1&&(filter==null||filter.shows("minecraft:water"));
+        if(number==12){
+            boolean dry=filter!=null&&filter.leavesOut("minecraft:water");
+            return !dry&&(shown||wet)?water():Look.CLEAR;
+        }
+        if(!shown)return wet?water():Look.CLEAR;
         if(shape==SceneOutline.NONE&&fluid!=0)shape=SceneOutline.WHOLE;
         else if(SceneOutline.thin(name))shape+=SceneOutline.THIN;
         int kind=name.equals("bedrock")?ROOF:SOLID,color=SavedMapColors.BLOCKS[number];
         if(number==0){
             var left=leftOut(name);if(left==null)return Look.CLEAR;
-            kind=0;color=left;
+            kind=filter!=null&&filter.picks(qualified)?SOLID:0;color=left;
         }
         return new Look(color,kind,shape,through(name),wet);
     }
+    private static Look water(){return new Look(SavedMapColors.BLOCKS[12],WATER,SceneOutline.WHOLE,true,false);}
+
 }

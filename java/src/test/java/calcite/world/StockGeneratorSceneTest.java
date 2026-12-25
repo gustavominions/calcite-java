@@ -35,7 +35,7 @@ public final class StockGeneratorSceneTest {
             check(ServerMain.run(command.toArray(String[]::new))!=0&&!Files.exists(base.resolve("not-written.png")),"invalid 3D generator options");
         }
     }
-    private static Optional<Path> assets(Path root)throws IOException{
+    static Optional<Path> assets(Path root)throws IOException{
         String[] env={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS","CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
         String[] names={"surface.json.gz","carvers.json.gz","features.gz","structures.json.gz","server-26.4.1.jar"};
         for(String key:env)if(System.getenv(key)==null)return Optional.empty();
@@ -51,7 +51,7 @@ public final class StockGeneratorSceneTest {
         return tag instanceof CompoundTag?tag:new CompoundTag(Map.of("id",tag));
     }
     /** Recreate the exact native raw-state and upscaled-biome palettes, not Java-generated data. */
-    private static void nativeFixture(Path file,Path region)throws Exception{
+    static void nativeFixture(Path file,Path region)throws Exception{
         byte[] witness=Files.readAllBytes(file);
         check(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(witness)).equals(
                 "774f63cc2041445f928450e9ebd851346391830db41a5064e1ee077df1ca788c"),"native witness digest");

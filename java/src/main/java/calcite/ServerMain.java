@@ -40,6 +40,8 @@ public final class ServerMain {
             [--seed N] [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2] [--view blocks|biomes|heights]
             [--view density --function OVERWORLD_ID] [--dimension ID] [--y LOW,HIGH] [--scale N] [--out FILE.png]
             [--look YAW,PITCH [--fov DEGREES] [--from X,Y,Z] [--size W,H]]
+        Render filters: [--only BLOCKS_OR_TAGS] [--without BLOCKS_OR_TAGS] (comma-separated)
+            for saved views use --assets DIR if tags occur.
         Defaults: 127.0.0.1:25565, ./calcite-data, unlimited ticks, no plugins.
         Port 0 selects a free port. --ticks stops gracefully after COUNT completed ticks.
         Only point --trusted-plugin at locally trusted code; Java plugins are not sandboxed.

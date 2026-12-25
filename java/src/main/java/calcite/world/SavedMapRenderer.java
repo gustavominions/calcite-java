@@ -152,8 +152,7 @@ public final class SavedMapRenderer {
         if(n==null)return null;
         return tag instanceof DoubleTag||tag instanceof FloatTag?(int)Math.floor(n.doubleValue()):n.intValue();
     }
-    private static Cells cells(ChunkNbtDocument doc){return cells(doc,false);}
-    private static Cells cells(ChunkNbtDocument doc,boolean scene){
+    private static Cells cells(ChunkNbtDocument doc,boolean scene,RenderBlockFilter filter){
         var sections=doc.tag().children().get("sections");
         if(!(sections instanceof ListTag list))throw new IllegalArgumentException("missing render sections");
         Layer[] all=new Layer[256];int bottom=256,top=-1;
@@ -164,7 +163,7 @@ public final class SavedMapRenderer {
             Tag blocks=sec.children().get("block_states");
             if(blocks==null)continue;
             int y=byteValue(sec.children().get("Y"))+128;
-            Grid<Look> b=Grid.read(blocks,4,1,scene?ScenePalette::block:SavedMapRenderer::block);
+            Grid<Look> b=Grid.read(blocks,4,1,scene||filter!=null?entry->ScenePalette.block(entry,filter):SavedMapRenderer::block);
             Tag biomes=sec.children().get("biomes");int each=1;
             if(biomes==null){biomes=sec.children().get("noise_biomes");each=4;}
             Grid<Integer> bi=biomes==null?null:Grid.read(biomes,1,each,t->{
@@ -226,6 +225,9 @@ public final class SavedMapRenderer {
         return draw(folder,"minecraft:overworld",view,requested,scale);
     }
     public static Drawn draw(Path folder,String dimension,View view,Area requested,int scale)throws IOException{
+        return draw(folder,dimension,view,requested,scale,null);
+    }
+    public static Drawn draw(Path folder,String dimension,View view,Area requested,int scale,RenderBlockFilter filter)throws IOException{
         if(scale<1||scale>1024)throw new IllegalArgumentException("scale must be 1..1024");
         var regions=regions(folder);Area saved=bounds(regions),area=requested==null?saved:requested;
         int w=area.width(scale),h=area.height(scale);
@@ -267,7 +269,7 @@ public final class SavedMapRenderer {
                                     if(!Objects.equals(intValue(doc.tag().children().get("xPos")),pos.x())||
                                             !Objects.equals(intValue(doc.tag().children().get("zPos")),pos.z()))
                                         throw new IOException("chunk position differs from slot");
-                                    if(finished(doc,version)){tile=cells(doc);if(tile!=null&&shows)drawn++;}
+                                    if(finished(doc,version)){tile=cells(doc,false,filter);if(tile!=null&&shows)drawn++;}
                                 }
                             }
                         }catch(IOException|RuntimeException e){if(shows)unreadable++;}
@@ -306,11 +308,12 @@ public final class SavedMapRenderer {
         final Path folder;
         final String dimension;
         final Set<ChunkPos> regions;
+        final RenderBlockFilter filter;
         private ChunkPos current;
         private SavedMapRegionReader disk;
         private boolean unreadable;
-        SliceReader(Path folder,String dimension,List<Region> available){
-            this.folder=folder;this.dimension=dimension;regions=new HashSet<>();
+        SliceReader(Path folder,String dimension,List<Region> available,RenderBlockFilter filter){
+            this.folder=folder;this.dimension=dimension;this.filter=filter;regions=new HashSet<>();
             for(Region r:available)regions.add(new ChunkPos(r.x,r.z));
         }
         SliceTile read(ChunkPos pos)throws IOException {return read(pos,false);}
@@ -335,16 +338,16 @@ public final class SavedMapRenderer {
                         ||!Objects.equals(intValue(doc.tag().children().get("zPos")),pos.z()))
                     return SliceTile.UNREADABLE;
                 if(!finished(doc,version))return SliceTile.MISSING;
-                var cell=cells(doc,scene);
+                var cell=cells(doc,scene,filter);
                 return cell==null?SliceTile.MISSING:new SliceTile(cell,0,0);
             }catch(IOException|RuntimeException invalid){return SliceTile.UNREADABLE;}
         }
         public void close()throws IOException{if(disk!=null){disk.close();disk=null;}}
     }
     @FunctionalInterface private interface SliceRun {boolean visit(long from,long to,SliceTile tile);}
-    private static void sliceRuns(Path folder,String dimension,List<Region> regions,Line line,int scale,SliceRun run)throws IOException {
+    private static void sliceRuns(Path folder,String dimension,List<Region> regions,Line line,int scale,RenderBlockFilter filter,SliceRun run)throws IOException {
         long width=(line.blocks()-1)/scale+1;
-        try(var reader=new SliceReader(folder,dimension,regions)){
+        try(var reader=new SliceReader(folder,dimension,regions,filter)){
             for(long from=0;from<width;){
                 var chunk=line.at(from*scale).chunk();long to=from+1;
                 while(to<width&&line.at(to*scale).chunk().equals(chunk))to++;
@@ -353,9 +356,9 @@ public final class SavedMapRenderer {
             }
         }
     }
-    private static Optional<HeightRange> firstSliceHeights(Path folder,String dimension,List<Region> regions,Line line,int scale)throws IOException {
+    private static Optional<HeightRange> firstSliceHeights(Path folder,String dimension,List<Region> regions,Line line,int scale,RenderBlockFilter filter)throws IOException {
         var found=new HeightRange[1];
-        sliceRuns(folder,dimension,regions,line,scale,(from,to,tile)->{
+        sliceRuns(folder,dimension,regions,line,scale,filter,(from,to,tile)->{
             if(tile.cells==null)return true;found[0]=tile.cells.heights();return false;
         });
         return Optional.ofNullable(found[0]);
@@ -365,6 +368,9 @@ public final class SavedMapRenderer {
     }
     /** The first valid sampled chunk supplies vertical bounds when omitted. */
     public static SliceDrawn drawSlice(Path folder,String dimension,View view,Line line,HeightRange heights,int scale)throws IOException {
+        return drawSlice(folder,dimension,view,line,heights,scale,null);
+    }
+    public static SliceDrawn drawSlice(Path folder,String dimension,View view,Line line,HeightRange heights,int scale,RenderBlockFilter filter)throws IOException {
         Objects.requireNonNull(line);Objects.requireNonNull(view);
         if(view==View.HEIGHTS)throw new IllegalArgumentException("--view heights can't be used with --slice");
         if(scale<1||scale>1024)throw new IllegalArgumentException("scale must be 1..1024");
@@ -373,7 +379,7 @@ public final class SavedMapRenderer {
         bounds(regions);
         if(heights==null){
             if((line.blocks()-1)/scale+1>MAX_PIXELS)throw new IllegalArgumentException("slice exceeds 67108864 pixels");
-            heights=firstSliceHeights(folder,dimension,regions,line,scale).orElse(new HeightRange(0,0));
+            heights=firstSliceHeights(folder,dimension,regions,line,scale,filter).orElse(new HeightRange(0,0));
         }
         var cut=new Cut(line,heights);
         long width=cut.width(scale),height=cut.height(scale);
@@ -383,7 +389,7 @@ public final class SavedMapRenderer {
         var image=new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB);
         int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData(),counts=new int[3];
         HeightRange[] first=new HeightRange[1];
-        sliceRuns(folder,dimension,regions,line,scale,(from,to,tile)->{
+        sliceRuns(folder,dimension,regions,line,scale,filter,(from,to,tile)->{
             counts[1]+=tile.unreadable;counts[2]+=tile.newer;
             if(tile.cells==null)return true;
             var actual=tile.cells.heights();
@@ -415,12 +421,12 @@ public final class SavedMapRenderer {
 
     /** Shared read-only Anvil/history loader for the distinct 3D palette. */
     record SceneInput(Area area,Map<ChunkPos,Cells> chunks,int unreadable,int newer){}
-    static SceneInput sceneInput(Path folder,String dimension,Area requested)throws IOException{
+    static SceneInput sceneInput(Path folder,String dimension,Area requested,RenderBlockFilter filter)throws IOException{
         var regions=regions(folder);var saved=bounds(regions);var area=requested==null?saved:requested;
         long n=((long)(area.x2>>4)-(area.x1>>4)+1)*((long)(area.z2>>4)-(area.z1>>4)+1);
         if(n>4096)throw new IllegalArgumentException("3D area takes "+n+" chunks; maximum is 4096");
         var chunks=new LinkedHashMap<ChunkPos,Cells>();int unreadable=0,newer=0;
-        try(var disk=new SliceReader(folder,dimension,regions)){
+        try(var disk=new SliceReader(folder,dimension,regions,filter)){
             for(var region:regions){
                 int x1=Math.max(area.x1>>4,region.x*32),x2=Math.min(area.x2>>4,region.x*32+31);
                 int z1=Math.max(area.z1>>4,region.z*32),z2=Math.min(area.z2>>4,region.z*32+31);

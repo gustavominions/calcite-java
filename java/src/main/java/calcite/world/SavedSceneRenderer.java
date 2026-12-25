@@ -30,12 +30,18 @@ public final class SavedSceneRenderer {
             throw new IllegalArgumentException("3D picture exceeds 16384 each way or 67108864 pixels");
     }
     public static Scene read(Path folder,String dimension,View view,Area area,HeightRange range)throws IOException{
+        return read(folder,dimension,view,area,range,null);
+    }
+    public static Scene read(Path folder,String dimension,View view,Area area,HeightRange range,RenderBlockFilter filter)throws IOException{
         Objects.requireNonNull(view);
-        return new Scene(SavedMapRenderer.sceneInput(folder,dimension,area),view,range);
+        return new Scene(SavedMapRenderer.sceneInput(folder,dimension,area,filter),view,range);
     }
     public static Drawn draw(Path folder,String dimension,View view,Area area,HeightRange range,Camera camera,int width,int height)throws IOException{
+        return draw(folder,dimension,view,area,range,camera,width,height,null);
+    }
+    public static Drawn draw(Path folder,String dimension,View view,Area area,HeightRange range,Camera camera,int width,int height,RenderBlockFilter filter)throws IOException{
         size(width,height);
-        var scene=read(folder,dimension,view,area,range);
+        var scene=read(folder,dimension,view,area,range,filter);
         if(scene.filled==null)throw new IOException("no blocks to draw");
         var lens=scene.lens(camera,width,height);
         return new Drawn(scene.draw(lens,width,height),scene.area,scene.filled,lens,scene.chunks,scene.unreadable,scene.newer);
