@@ -1435,7 +1435,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Typed declaration codecs/facts and selected wider feature callback+tag predicates, full explicit shown and block entity ref/sync recipient projection, named wide persistence, exact real/pending order. Matching blocks/tag holders, selected pack, environment scan and exact callback RNG tested. Live custom item/entity admission and complete mod ABI still missing."
+      "java_evidence": "Typed state/item/entity/block declaration and wider feature filters, named block persistence, explicit approved shown and entity projection; production stock shared strict player slot layout plus explicit detached typed named custom item save/rebind with actually persisted NBT, exact stock legacy NBT and retained backup. No custom wire/live guest item/entity admission or full mod ABI."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1515,8 +1515,8 @@
         "src/test/updater.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Native external process supervisor/Windows restart holder lifecycle unavailable in Java OnlineServer same-process listener; normal stops remain unchanged."
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual first opt-in local process holder for same JVM/application only, private parent-controlled stop/restart, successful clean child save/exit before restart, failure/abrupt exit not retried, stop wins. Two child PIDs and actual world lease/persistence verified on Linux. No public native restart dispatcher, port adoption, Windows proof or complete deep sleep."
     },
     {
       "commit": "6736137a6e2f167a15d862e0b30bcbb90bec1424",
@@ -3453,7 +3453,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Five killed-process split journal archive tests exact. Matching native written-past markers now fail closed to prevent stale overwrite; no full timestamp/skip-mark semantics yet."
+      "java_evidence": "Five split archive interruption proofs + matching native past marker guard. Actual bounded single ordinary format2 -all inline, existing readable targets now preserves physical current terrain and exact original journal/marker, persisted selected older keys before action and resumed exact. Timed/mixed/unsupported markers still guarded, no broad native written-past claim."
     },
     {
       "commit": "013dcd4801fea28f7d7498a62675e40f7fe3cc04",

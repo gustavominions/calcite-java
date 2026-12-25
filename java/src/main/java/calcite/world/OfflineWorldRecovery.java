@@ -75,6 +75,7 @@ public final class OfflineWorldRecovery {
                         report.batches(), Long.toUnsignedString(report.tick()), report.tornBytes());
                 out.printf("Would write %d files and update %d chunk records, and create %d regions in a copy.%n",
                         report.files(), report.records(), report.newRegions());
+                for(String key:report.older())out.println("Would retain written-past terrain as saved: "+key);
                 for(var row:report.oversized())out.println("Would omit oversized newest terrain: "+row.key()+
                         (row.restoredOlder()?"; use the latest readable journal record":"; leave as saved"));
                 return 0;
@@ -87,6 +88,7 @@ public final class OfflineWorldRecovery {
             var applied=report.applied();
             out.printf("Recovered %s: %d files and %d changed chunk records.%n",
                     copy, applied.files(), applied.records());
+            for(String key:report.older())out.println("Retained written-past terrain as saved: "+key);
             for(var row:report.oversized())err.println(row.notice()+"; original journal retained at "+journal);
             return 0;
         } catch (IOException | InvalidPathException | UnsupportedOperationException failed) {
@@ -164,8 +166,9 @@ public final class OfflineWorldRecovery {
         try (var channel = openSourceLock(source); var held = readLock(channel)) {
             requireFinishedCopy(source);
             var logs = journals(journal);
-            if (RescueLevelIdentity.plan(source,level,logs,false).batches() == 0)
-                throw new IOException("no complete stock journal batches to replay");
+            var plan=RescueLevelIdentity.plan(source,level,logs,false);
+            if (plan.batches() == 0)throw new IOException("no complete stock journal batches to replay");
+            if(!plan.older().isEmpty())StockRescueReplay.preview(source,level,logs);
 
             createPrivateDirectory(copy);
             var incomplete = copy.resolve(INCOMPLETE);

@@ -10,7 +10,7 @@ import java.util.TreeMap;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** Fail closed at native written-past markers until the Java owner can honor their skip decisions. */
+/** Narrow mark-all witness; keep timed and ambiguous native written-past markers fenced. */
 final class RescuePastMarks {
     private static final String PREFIX="rescue-past-";
     private RescuePastMarks() {}
@@ -33,6 +33,13 @@ final class RescuePastMarks {
             }
         }
         return Map.copyOf(marks);
+    }
+
+    static void requireAll(Path world,String mark)throws IOException{
+        Path path=world.resolve(mark);
+        var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!attrs.isRegularFile()||attrs.size()!=0)
+            throw new IOException("native written-past mark is not an empty regular file: "+path);
     }
 
     /** A pending retirement may already have moved its logs. Do not guess their IDs from an

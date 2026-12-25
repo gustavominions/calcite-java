@@ -1,0 +1,218 @@
+package calcite;
+
+import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Opt-in local process holder (CAL-3089/D2655 prerequisite). The holder
+ * starts only the same installed Java application; only a child owning
+ * its world may request another clean start after all its resources close.
+ * It never opens the world, reads the console, upgrades code or restarts
+ * a process that failed.
+ */
+final class LocalServerHolder {
+    static final String HELD="--held-play";
+    static final String SUPERVISED="--play-supervised";
+    private static final String PREFIX="calcite-local-holder-";
+    private static final Duration STOP_WAIT=Duration.ofSeconds(35);
+
+    @FunctionalInterface interface ChildRun {
+        int run(String[] args,ChildControl control);
+    }
+
+    /** Private capability for the existing trusted server owner; no client or plugin ABI export. */
+    static final class ChildControl implements AutoCloseable {
+        private final Path dir;
+        private final String nonce;
+        private final ProcessHandle parent;
+        private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
+        private final WatchService watch;
+        private final Thread listener;
+
+        private ChildControl(Path dir,String nonce,ProcessHandle parent)throws IOException {
+            this.dir=dir;this.nonce=nonce;this.parent=parent;
+            watch=dir.getFileSystem().newWatchService();
+            try{
+                dir.register(watch,StandardWatchEventKinds.ENTRY_CREATE,StandardWatchEventKinds.ENTRY_MODIFY);
+                refreshStop();
+                parent.onExit().thenRun(()->stopped.set(true));
+                listener=Thread.ofPlatform().daemon().name("calcite-holder-control").start(this::listen);
+            }catch(IOException|RuntimeException failure){
+                try{watch.close();}catch(IOException closing){failure.addSuppressed(closing);}
+                throw failure;
+            }
+        }
+        private void refreshStop(){
+            if(!parent.isAlive()||matches(dir.resolve("stop"),nonce))stopped.set(true);
+        }
+        private void listen(){
+            try{
+                while(!closed.get()){
+                    var key=watch.poll(1,TimeUnit.SECONDS);
+                    if(key!=null){key.pollEvents();if(!key.reset()){stopped.set(true);return;}}
+                    refreshStop();
+                }
+            }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+            catch(ClosedWatchServiceException done){}
+        }
+        boolean shouldStop(){return stopped.get()||restart.get();}
+        boolean stopRequested(){return stopped.get();}
+        /** Only the trusted owner can call this, after preparing an ordinary stop. */
+        boolean requestRestart(){
+            if(stopped.get()||closed.get())return false;
+            restart.set(true);return !stopped.get();
+        }
+        private void completed(int status)throws IOException {
+            refreshStop();
+            if(status==0&&restart.get()&&!stopped.get())writeMarker(dir.resolve("restart"),nonce);
+        }
+        @Override public void close()throws IOException{
+            closed.set(true);
+            watch.close();
+            listener.interrupt();
+        }
+    }
+
+    /** Recognize only a directly launched child and its single-use local control directory. */
+    static int runHeld(String[] arguments,ChildRun run){
+        if(arguments.length<4){System.err.println("Invalid local holder child arguments.");return 2;}
+        try{
+            long parentId=Long.parseLong(arguments[0]);
+            var parent=ProcessHandle.current().parent().filter(p->p.pid()==parentId&&p.isAlive())
+                    .orElseThrow(()->new IOException("local holder is not the parent"));
+            var dir=Path.of(arguments[1]).toAbsolutePath().normalize();
+            var temp=Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize();
+            if(!temp.equals(dir.getParent())||!dir.getFileName().toString().startsWith(PREFIX)||
+                    !Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("invalid local holder directory");
+            String nonce=UUID.fromString(arguments[2]).toString();
+            if(!matches(dir.resolve("owner"),nonce))throw new IOException("invalid local holder authority");
+            try(var control=new ChildControl(dir,nonce,parent)){
+                if(control.shouldStop())return 0;
+                int result=run.run(Arrays.copyOfRange(arguments,3,arguments.length),control);
+                // Caller has returned from the actual world/listener resource scope.
+                control.completed(result);
+                return result;
+            }
+        }catch(IOException|IllegalArgumentException failure){
+            System.err.println("Local holder child failed: "+failure.getMessage());return 1;
+        }
+    }
+
+    private record Active(Process child,Path directory,String nonce) {}
+    private final Object lock=new Object();
+    private final String entryClass;
+    private final String[] playArgs;
+    private Active active;
+    private final AtomicBoolean stopping=new AtomicBoolean();
+
+    // Package-private injection is used only by standalone disposable tests.
+    // The production entry fixes this to ServerMain.class.
+    LocalServerHolder(Class<?> entry,String[] args){
+        entryClass=Objects.requireNonNull(entry).getName();
+        playArgs=args.clone();
+    }
+
+    int hold(){
+        Thread shutdown=Thread.ofPlatform().name("calcite-local-holder-shutdown").unstarted(this::stopAndWait);
+        Runtime.getRuntime().addShutdownHook(shutdown);
+        try{
+            while(true){
+                Active now;
+                synchronized(lock){
+                    if(stopping.get())return 0;
+                    now=start();
+                    active=now;
+                }
+                int result=now.child.waitFor();
+                boolean again=false;
+                synchronized(lock){
+                    active=null;
+                    // A clean exit alone isn't a restart order. A fresh marker from
+                    // this exact child is required and a requested stop takes precedence.
+                    try{
+                        if(!stopping.get()&&result==0){
+                            Path request=now.directory.resolve("restart");
+                            if(Files.exists(request,LinkOption.NOFOLLOW_LINKS)){
+                                if(!matches(request,now.nonce))throw new IOException("invalid local holder restart request");
+                                again=true;
+                            }
+                        }
+                    }finally{cleanup(now.directory);}
+                    if(!again)return result;
+                }
+            }
+        }catch(InterruptedException interrupted){
+            // Keep the child's own save/close owner; never force termination.
+            stopAndWait();
+            Thread.currentThread().interrupt();
+            return 1;
+        }catch(IOException|RuntimeException failure){
+            System.err.println("Local holder failed: "+failure.getMessage());return 1;
+        }finally{
+            try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException shuttingDown){}
+        }
+    }
+
+    private Active start()throws IOException{
+        var dir=Files.createTempDirectory(PREFIX).toAbsolutePath().normalize();
+        try{
+            String nonce=UUID.randomUUID().toString();
+            writeMarker(dir.resolve("owner"),nonce);
+            var command=new ArrayList<String>();
+            boolean windows=System.getProperty("os.name","").toLowerCase(Locale.ROOT).startsWith("windows");
+            command.add(Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString());
+            // Retain the JVM configuration chosen by the operator. This invokes
+            // the same local runtime/classpath, never a child-selected executable.
+            command.addAll(ManagementFactory.getRuntimeMXBean().getInputArguments());
+            command.add("-cp");command.add(System.getProperty("java.class.path"));
+            command.add(entryClass);command.add(HELD);
+            command.add(Long.toString(ProcessHandle.current().pid()));
+            command.add(dir.toString());command.add(nonce);
+            Collections.addAll(command,playArgs);
+            Process child=new ProcessBuilder(command).inheritIO().start();
+            return new Active(child,dir,nonce);
+        }catch(IOException|RuntimeException failure){
+            try{cleanup(dir);}catch(IOException closing){failure.addSuppressed(closing);}
+            throw failure;
+        }
+    }
+
+    void stopAndWait(){
+        stopping.set(true);
+        Active child;
+        synchronized(lock){
+            child=active;
+            if(child==null)return;
+            try{if(child.child.isAlive()&&!Files.exists(child.directory.resolve("stop"),LinkOption.NOFOLLOW_LINKS))
+                writeMarker(child.directory.resolve("stop"),child.nonce);}
+            catch(IOException failure){System.err.println("Could not signal local server stop: "+failure.getMessage());}
+        }
+        try{
+            if(!child.child.waitFor(STOP_WAIT.toMillis(),TimeUnit.MILLISECONDS))
+                System.err.println("Local server still stopping; holder will not force termination.");
+        }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+    }
+
+    private static void writeMarker(Path file,String nonce)throws IOException{
+        Files.writeString(file,nonce,StandardCharsets.US_ASCII,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+    }
+    private static boolean matches(Path file,String nonce){
+        try{
+            if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)!=nonce.length())return false;
+            try(var in=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)){
+                return Arrays.equals(in.readNBytes(nonce.length()+1),nonce.getBytes(StandardCharsets.US_ASCII));
+            }
+        }catch(IOException missing){return false;}
+    }
+    private static void cleanup(Path dir)throws IOException{
+        for(String name:List.of("owner","stop","restart"))Files.deleteIfExists(dir.resolve(name));
+        Files.deleteIfExists(dir);
+    }
+}

@@ -27,6 +27,7 @@ public final class ServerMain {
     public static final String HELP="""
         Calcite Java development server (status/ping only; login closed).
         Online gameplay: java -jar calcite-java.jar --play --help
+        Local process holder (opt-in, same JVM/application): --play-supervised --help
         Usage: java -jar calcite-java.jar [--host HOST] [--port PORT] [--data DIR]
                [--ticks COUNT] [--trusted-plugin ID=JAR]...
         World preflight: java -jar calcite-java.jar --check-world DIR --registry-snapshot FILE
@@ -165,6 +166,17 @@ public final class ServerMain {
         }
     }
     public static int run(String[] args) {
+        if(args.length>0&&args[0].equals(LocalServerHolder.HELD))
+            return LocalServerHolder.runHeld(Arrays.copyOfRange(args,1,args.length),OnlineServer::run);
+        if(args.length>0&&args[0].equals(LocalServerHolder.SUPERVISED)){
+            var play=Arrays.copyOfRange(args,1,args.length);
+            if(play.length==1&&play[0].equals("--help")){
+                System.out.println("Opt-in local process holder; normal play options follow. No automatic crash restart.");
+                System.out.print(OnlineServer.HELP);
+                return 0;
+            }
+            return new LocalServerHolder(ServerMain.class,play).hold();
+        }
         if(args.length>0&&args[0].equals("--replay-play"))
             return ReplayCommand.run(Arrays.copyOfRange(args,1,args.length));
         if(args.length>0&&args[0].equals("--play"))

@@ -477,3 +477,24 @@ supervisor support is claimed beyond the tested owner slices.
   sequences with 1,359 admissions and 16 exact cap witnesses.
   Still uses its existing production stream until native candidate list,
   shuffle and phase ordering can be bound safely.
+
+## Twenty-third implementation slices
+
+- #1771 local process-holder prerequisite: explicit opt-in same-JVM
+  application child, normal mode unchanged. Restart only via private
+  owner control after successful world save/close and process exit.
+  Actual distinct child PIDs, clean/failure/crash/stop precedence,
+  exact saved data and lease proof. Native public restart, port transfer,
+  Windows-specific holder and deep-sleep supervisor remain.
+- CAL-2676 typed named item persistence: production stock PlayerSlots
+  uses shared strict layout while explicit separate declared-item owner
+  persists names/defaults, refuses unknown codecs/foreign registry and
+  rebinds IDs after reorder. Actual gzip .dat checkpoint/reopen and
+  intact .dat_old, stock named NBT baseline/candidate exact. No custom
+  stack network, live inventory or guest admission.
+- #1838 matching native journal marker -all now supports a bounded
+  one-journal ordinary inline case with readable existing targets,
+  preserving current physical terrain and original marker/log bytes.
+  Selected retained keys are persisted before mutation, resumed exact
+  after interruption. Timed/mixed/empty/unsupported and changed-selection
+  guards hold. No full written-past or provider recovery equivalence.

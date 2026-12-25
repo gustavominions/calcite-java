@@ -36,12 +36,12 @@ final class StockRescueReplay implements AutoCloseable {
         String notice(){return "Rescue terrain exceeds inflated size limit: "+key+
                 (restoredOlder?"; restored the latest readable journal record":"; left as saved");}
     }
-    record Report(Applied applied,List<LargeTerrain> oversized) {
-        Report { oversized=List.copyOf(oversized); }
+    record Report(Applied applied,List<LargeTerrain> oversized,List<String> older) {
+        Report { oversized=List.copyOf(oversized); older=List.copyOf(older); }
     }
     record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions,
-                   List<LargeTerrain> oversized) {
-        Preview { oversized=List.copyOf(oversized); }
+                   List<LargeTerrain> oversized,List<String> older) {
+        Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); }
     }
     private record FileTarget(Path path, byte[] bytes, boolean changed) {}
     private record RegionTarget(Path folder, int x, int z) {
@@ -112,7 +112,7 @@ final class StockRescueReplay implements AutoCloseable {
         var ready=prepare(world,level,journals,true,false,true);
         // A no-op with omitted data must still archive its complete original journal;
         // the ordinary no-op retirement deletes logs and cannot be used here.
-        return !ready.oversized.isEmpty()||ready.files.stream().anyMatch(FileTarget::changed)
+        return !ready.plan.older().isEmpty()||!ready.oversized.isEmpty()||ready.files.stream().anyMatch(FileTarget::changed)
                 ||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite)?ready.plan:null;
     }
 
@@ -120,6 +120,7 @@ final class StockRescueReplay implements AutoCloseable {
     static boolean durableCheckpoint(Path world,FileLock lease,String level,Map<String,byte[]> journals)throws IOException {
         if(!lease.isValid()||lease.isShared())throw new IOException("checkpoint requires an exclusive world lease");
         var ready=prepare(world,level,journals,true);
+        if(!ready.plan.older().isEmpty())throw new IOException("native written-past mark requires cold recovery");
         if(ready.plan.tornBytes()!=0)throw new IOException("journal is torn at the full-save barrier");
         if(!ready.oversized.isEmpty())return false; // Never retire omitted data at a save barrier.
         if(ready.files.stream().anyMatch(FileTarget::changed)||ready.regions.values().stream().anyMatch(RegionPlan::needsWrite))
@@ -146,6 +147,8 @@ final class StockRescueReplay implements AutoCloseable {
         if (!lease.isValid()) throw new IOException("offline replay requires a held session.lock");
         if (uncertain) throw new IOException("replay interrupted: close and inspect the copy before applying again");
         var ready = prepare(world, level, journals, true,before!=null);
+        if(retiring&&before==null&&!ready.plan.older().isEmpty())
+            throw new IOException("native written-past mark requires a marked recovery that archives its journal");
         if(retiring&&before==null&&!ready.oversized.isEmpty())
             throw new IOException("oversized terrain requires a marked recovery that archives its journal");
         var files = ready.files;
@@ -204,9 +207,14 @@ final class StockRescueReplay implements AutoCloseable {
                 }
             }
         }
-        if(retiring)syncBeforeRetirement(ready,true);
+        if(retiring){
+            // Reissuing current inline bytes in a fully-past attempt still writes the disk.
+            // Preserve each exact region before-image before the first such force/rewrite.
+            if(!ready.plan.older().isEmpty())for(var target:ready.regions.keySet())before.keep(target.path());
+            syncBeforeRetirement(ready,true);
+        }
         uncertain = false;
-        return new Report(new Applied(fileWrites,recordWrites),ready.oversized);
+        return new Report(new Applied(fileWrites,recordWrites),ready.oversized,ready.plan.older());
     }
 
     /** Read-back can hit the page cache after a failed sync. At startup re-issue equal writes:
@@ -256,7 +264,7 @@ final class StockRescueReplay implements AutoCloseable {
             for (var chunk : region.chunks) if (chunk.changed()) records++;
         }
         var plan = ready.plan;
-        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized);
+        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older());
     }
 
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
@@ -317,6 +325,15 @@ final class StockRescueReplay implements AutoCloseable {
                         var record = edit.delete() ? null : edit.payload();
                         if (folderExists) checkSidecar(key, edit.position(), privateCopy, record,verifiedAttempt);
                         var before=readBefore(region,key.folder,edit.position(),verifiedAttempt);
+                        if(plan.allPastMark()!=null){
+                            // Native older=all leaves the region as saved. This first
+                            // slice requires a present, readable inline record; no
+                            // unsupported tombstone, external stream or guessed image.
+                            if(region==null||before.missingExternal()||before.record()==null||region.isExternal(edit.position()))
+                                throw new IOException("native written-past mark requires readable inline saved terrain at "+edit.position());
+                            RescueJournalPlan.validateRetainedTerrain(edit.position(),before.record());
+                            record=before.record();
+                        }
                         if(edit.newestOversized()){
                             String journalKey=batch.folder()+"/c."+edit.position().x()+"."+edit.position().z()+".chunk";
                             boolean keep=newerSavedTerrain(edit.position(),before.record(),record);

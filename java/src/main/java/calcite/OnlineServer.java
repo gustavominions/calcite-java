@@ -177,7 +177,9 @@ final class OnlineServer {
                 Map.copyOf(operators));
     }
 
-    static int run(String[] args) {
+    static int run(String[] args) {return run(args,null);}
+
+    static int run(String[] args,LocalServerHolder.ChildControl holder) {
         if (args.length == 1 && args[0].equals("--help")) { System.out.print(HELP); return 0; }
         Options options;
         try { options = options(args); }
@@ -198,7 +200,8 @@ final class OnlineServer {
         });
         Runtime.getRuntime().addShutdownHook(shutdown);
         try {
-            serve(options, stopping,status);
+            if(holder!=null&&holder.shouldStop())return 0;
+            serve(options, stopping,status,holder);
             return 0;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt(); System.err.println("Online server interrupted"); return 1;
@@ -254,7 +257,8 @@ final class OnlineServer {
         return 10;
     }
 
-    private static void serve(Options opts, AtomicBoolean stopping,PreparedCohortService.ShutdownStatus shutdown)
+    private static void serve(Options opts, AtomicBoolean stopping,PreparedCohortService.ShutdownStatus shutdown,
+                              LocalServerHolder.ChildControl holder)
             throws IOException, InterruptedException {
         if (opts.createSeed == null && opts.createFlatSeed == null && !Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
         var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
@@ -407,7 +411,7 @@ final class OnlineServer {
                                 System.err.println("Plugin data checkpoint failed: " + failure.getMessage());
                             }
                         }
-                        return !stopping.get() && tick < opts.ticks;
+                        return !stopping.get() && (holder==null||!holder.shouldStop()) && tick < opts.ticks;
                     }
                     public int locatorTeamColor(String profile){
                         var scores=scoreboard.get();return scores==null?-1:scores.locatorTeamColor(profile);

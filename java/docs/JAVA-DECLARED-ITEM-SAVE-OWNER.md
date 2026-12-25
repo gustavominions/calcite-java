@@ -1,0 +1,50 @@
+# declared named player item persistence
+
+Native CAL-2676 item definitions extend the named item registry and the item
+defaults before `ItemStack.CODEC` reads saved stacks. The codec uses named IDs,
+count 1..99 and persistent component patches; `against_defaults` drops patch
+values equal to the item's own defaults and removals of absent defaults. Native
+`Inventory.read` uses that ordinary/slotted equipment layout.
+
+The existing production Java `StockPlayerSlots` delegates its strict current
+slot/equipment persistence layout to one generic owner, without changing its
+stock stack codec, bounds, selected slot or refusal to overwrite unsupported
+prior data. An explicit detached `DeclaredPlayerSlots` owner reuses that
+layout with a per-registry immutable named item codec. All 1,686 stock IDs
+and stock stack serialization are unchanged. Custom stack values carry their
+actual typed registry identity and cannot be passed as a stock wire stack.
+A reopened named stack resolves its ID in the new registry; an old in-memory
+custom value cannot be written by a different registry, even with the same names.
+
+This initial custom saved codec accepts the bounded existing custom_data compound
+(or its supported SNBT string), numeric max-stack/damage/repair fields, empty
+enchantments and default dispense behavior. Supported definition defaults are
+normalized once per registry. Persistent patch additions/removals normalize
+against those defaults with explicit removals and duplicate-key checks. It
+retains the existing Java ordinary inventory's strict effective max-stack and
+damageable-item guard; unsupported component codecs/defaults, reserved item
+marker, unknown item, out-of-range slot/count or foreign ownership fail rather
+than losing a saved item. This is a narrow persisted named-stack representation,
+not the full native component codec or native lenient damaged-save recovery.
+
+Validation: independent pre-extraction and new production stock owner JVM runs
+with a fixed named root/field order give identical named NBT SHA-256
+`207ccbaea7c2a106ac7cb1a26427a63da8bb5b5d723cff7dbe2d05658609409f`.
+The detached typed owner's stock path writes the same bytes. An actual
+`PlayerSaveFiles` gzip load/checkpoint/publish/reopen preserves previous-file
+bytes, unrelated fields, ordinary/equipment stock, typed saved names and
+components. Reordering custom declarations changes local IDs but not the
+saved NBT; wrong registry and unsupported/invalid patch/slot cases refuse.
+The production stock live inventory still rejects that mixed custom save.
+
+Six existing regressions pass, including typed fields, cosmetic inventory,
+stock crafting/bundle, gzip roots and prepared local slot. The existing
+StockSavedEquipmentTest's old assertion that the ordinary owner refuses real
+equipment fails identically on the pre-extraction baseline and the candidate
+(the current stock owner already supports equipment); no behavior was changed
+to satisfy that stale assertion. SavedPlayerPoseContinuityTest requires the
+unavailable verified registry snapshot.
+
+No custom stack stream codec/marker view, reverse client mapping, new guest
+registration, inventory gameplay, typed entity lifecycle, ABI/permission changes
+or live custom admission claimed.

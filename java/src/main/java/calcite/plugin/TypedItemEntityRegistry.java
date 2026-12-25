@@ -46,6 +46,7 @@ public final class TypedItemEntityRegistry {
 
     private final GeneratedStateCodec states;
     private final List<Item> items;
+    private final List<String> customItemNames;
     private final List<Entity> entities;
     private final Map<String,Integer> itemIds,entityIds;
     private final Map<String,String> blockItems;
@@ -77,13 +78,18 @@ public final class TypedItemEntityRegistry {
                 throw new IllegalArgumentException("duplicate entity type "+name);
             mobs.add(readEntity(row.definition(),moddedClients));
         }
-        items=List.copyOf(definitions);entities=List.copyOf(mobs);
+        items=List.copyOf(definitions);customItemNames=List.copyOf(itemNames.keySet());entities=List.copyOf(mobs);
         itemIds=Map.copyOf(itemNames);entityIds=Map.copyOf(entityNames);
         blockItems=Map.copyOf(placements);bare=unshown;
     }
 
     public int itemCount(){return STOCK_ITEMS+items.size();}
     public int entityCount(){return STOCK_ENTITIES+entities.size();}
+    /** Durable identity of a world item; custom IDs are local to this declaration order. */
+    public String itemName(int id){
+        Objects.checkIndex(id,itemCount());
+        return id<STOCK_ITEMS?STOCK.builtinName(ITEM,id).orElseThrow():customItemNames.get(id-STOCK_ITEMS);
+    }
     public int itemId(String name){
         String canonical=identifier(name);int id=STOCK.builtinId(ITEM,canonical);
         return id>=0?id:itemIds.getOrDefault(canonical,-1);

@@ -48,8 +48,8 @@ final class RescueJournalPlan {
     }
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
-                String fingerprint,List<String> oversizedTerrain) {
-        Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain); }
+                String fingerprint,List<String> oversizedTerrain,String allPastMark,List<String> older) {
+        Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain); older=List.copyOf(older); }
     }
 
     private record Log(String name, String prefix, long number, byte[] bytes) {
@@ -105,6 +105,7 @@ final class RescueJournalPlan {
         var latest = new LinkedHashMap<String,Seen>();
         var oversized=new LinkedHashMap<String,Long>();
         Log previous = null;
+        String allPastMark=null;
         long tick = 0, batches = 0, torn = 0;
         for (var log : logs) {
             if (previous != null && previous.prefix.equals(log.prefix) && previous.number == log.number)
@@ -118,9 +119,14 @@ final class RescueJournalPlan {
             if (!header.level().equals(level) || header.dataVersion() != VERSION)
                 throw new IOException(log.name + ": different level or data version");
             String mark=nativePastMarks.get(header.id());
-            if(mark!=null&&!read.batches().isEmpty())
-                throw new IOException(log.name+": native written-past mark "+mark+
-                        " requires supported recovery; journal and save retained");
+            if(mark!=null){
+                // First bounded native written-past case: exactly one saver log, complete
+                // and fully past. Timed and mixed histories need independent persisted plans.
+                if(logs.size()!=1||!log.saver()||!header.id().matches("[0-9a-f]{1,64}")||
+                        !mark.equals("rescue-past-"+header.id()+"-all")||read.torn()!=0||read.batches().isEmpty())
+                    throw unsupportedMark(log.name,mark);
+                allPastMark=mark;
+            }
             if (!header.levelHash().isEmpty()) {
                 if (log.saver()) {
                     // CAL-3004: a newer saver knows its starting level and the preceding pending write.
@@ -140,8 +146,12 @@ final class RescueJournalPlan {
                         if (record.kind() != FILE_RECORD) throw new IOException("non-file record past the header");
                         Target target = target(key);
                         byte[] payload = record.payload();
+                        if(allPastMark!=null&&(target.kind!=Kind.TERRAIN||payload.length==0||
+                                payload.length>255L*AnvilRegionFile.SECTOR_BYTES))
+                            throw unsupportedMark(log.name,allPastMark);
                         try { validate(target,payload); }
                         catch(AnvilCompression.SizeLimit quota){
+                            if(allPastMark!=null)throw unsupportedMark(log.name,allPastMark);
                             // CAL-3208: only the explicit gzip/deflate inflated stream limit of terrain.
                             // Framing/CRC, target, journal kind and compressed-size cap passed.
                             // Other validation, including independent NBT limits and pre-limit stream errors, is unchanged.
@@ -168,6 +178,7 @@ final class RescueJournalPlan {
                 }
             }
         }
+        if(allPastMark!=null&&latest.isEmpty())throw unsupportedMark(previous.name,allPastMark);
         if (batches != 0) {
             String current = currentLevel == null ? "" : digest(currentLevel);
             if (!known.contains(current) && !saverKnown.contains(current))
@@ -188,7 +199,18 @@ final class RescueJournalPlan {
         var regions = grouped.entrySet().stream().map(row -> new RegionWrites(row.getKey(),
                 row.getKey().equals("entities") || row.getKey().endsWith("/entities"),row.getValue())).toList();
         return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
-                oversized.keySet().stream().sorted().toList());
+                oversized.keySet().stream().sorted().toList(),allPastMark,
+                allPastMark==null?List.of():List.copyOf(latest.keySet()));
+    }
+
+    private static IOException unsupportedMark(String journal,String mark){
+        return new IOException(journal+": native written-past mark "+mark+
+                " requires supported recovery; journal and save retained");
+    }
+
+    static void validateRetainedTerrain(ChunkPos at,byte[] record)throws IOException{
+        if(record==null||record.length==0)throw new IOException("native written-past terrain is missing at "+at);
+        validate(new Target(Kind.TERRAIN,null,null,at),record);
     }
 
     private static Target target(String key) throws IOException {

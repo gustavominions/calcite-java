@@ -27,7 +27,7 @@ final class NativeRecoveryAttempt {
     private static final int BUDGET=768<<20, MARKER_LIMIT=1<<20;
     private static final DateTimeFormatter STAMP=DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss").withZone(ZoneOffset.UTC);
     private record Journal(long size,String sha) {}
-    private record Marker(String id,String plan,Set<String> stores,Map<String,Journal> journals) {}
+    private record Marker(String id,String plan,Set<String> stores,Map<String,Journal> journals,Set<String> older) {}
 
     private NativeRecoveryAttempt() {}
 
@@ -75,6 +75,7 @@ final class NativeRecoveryAttempt {
         for(var region:plan.regions())text.append("store=anvil ").append(region.folder()).append('\n');
         for(var entry:journals.entrySet())text.append("journal=").append(entry.getValue().length).append(' ')
                 .append(SavedWorldWritePlan.digest(entry.getValue())).append(' ').append(entry.getKey()).append('\n');
+        for(String key:plan.older())text.append("older=").append(key).append('\n');
         byte[] marker=text.toString().getBytes(StandardCharsets.UTF_8);
         if(marker.length>MARKER_LIMIT)throw new IOException("attempt marker exceeds bound");
         Path attempt=rescue.resolve("recovering-"+id),part=rescue.resolve("recovering-"+id+".part");
@@ -121,6 +122,11 @@ final class NativeRecoveryAttempt {
         var plan=RescueLevelIdentity.plan(world,level,journals,true);
         if(plan.batches()==0||!marker.plan.equals(plan.fingerprint()))
             throw new IOException("attempt plan differs from its marker");
+        // Fully-past admission is deterministic: every latest key must be older,
+        // and the same mark must still be present. Never infer a new skip set
+        // from a partially applied old-format attempt or from current timestamps.
+        if(!marker.older.equals(Set.copyOf(plan.older())))
+            throw new IOException("native written-past mark differs from attempt's persisted older selection");
         var stores=new HashSet<String>();
         for(var region:plan.regions())stores.add(region.folder());
         if(!stores.equals(marker.stores))throw new IOException("attempt Anvil store set differs from its marker");
@@ -144,6 +150,8 @@ final class NativeRecoveryAttempt {
         }
         moveRecovery(active,destination,20);
         RescueFilesystem.syncDirectory(rescue);
+        if(!recovered.older().isEmpty())System.err.println("Retained "+recovered.older().size()+
+                " written-past terrain records as saved; journal kept at "+destination);
         for(var row:recovered.oversized())System.err.println(row.notice()+"; journal kept at "+destination);
     }
 
@@ -192,6 +200,7 @@ final class NativeRecoveryAttempt {
         var fields=new LinkedHashMap<String,String>();
         var stores=new HashSet<String>();
         var journals=new LinkedHashMap<String,Journal>();
+        var older=new HashSet<String>();
         long total=0;
         for(String line:text.substring("calcite-rescue-attempt\n".length()).split("\n")){
             int eq=line.indexOf('=');
@@ -204,6 +213,10 @@ final class NativeRecoveryAttempt {
                 case "store" -> {
                     if(!value.startsWith("anvil ")||!stores.add(value.substring(6)))
                         throw new IOException("attempt requires unsupported or duplicate store");
+                }
+                case "older" -> {
+                    if(value.isEmpty()||value.length()>1024||!older.add(value))
+                        throw new IOException("invalid or duplicate attempt older selection");
                 }
                 case "journal" -> {
                     var parts=value.split(" ",-1);
@@ -227,7 +240,7 @@ final class NativeRecoveryAttempt {
             throw new IOException("invalid stock Anvil attempt marker or world");
         if(!"changing".equals(phase)&&!("begun".equals(phase)&&Files.isRegularFile(attempt.resolve("changing"),NOFOLLOW_LINKS)))
             throw new IOException("unsupported attempt phase");
-        return new Marker(id,plan,Set.copyOf(stores),Map.copyOf(journals));
+        return new Marker(id,plan,Set.copyOf(stores),Map.copyOf(journals),Set.copyOf(older));
     }
 
     private static void keep(Path world,Path replaced,Path target)throws IOException {

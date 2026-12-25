@@ -41,7 +41,7 @@ public final class RescueNativePastMarkGuardTest {
                 System.out.println("Baseline ignored a native timed written-past mark and overwrote the strictly newer physical save");
                 return;
             }
-            for(String suffix:List.of("100","all"))refuse(root.resolve(suffix),suffix);
+            refuse(root.resolve("100"),"100");
             retirement(root.resolve("retirement"));
             activeAttempt(root.resolve("active-attempt"));
             unrelated(root.resolve("unrelated"));
@@ -50,7 +50,7 @@ public final class RescueNativePastMarkGuardTest {
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
-        System.out.println("RescueNativePastMarkGuardTest: timed/all matching marks, active/retiring refusal, unrelated/inert mark control");
+        System.out.println("RescueNativePastMarkGuardTest: timed matching mark, active/retiring refusal, unrelated/inert mark control");
     }
 
     private static Fixture fixture(Path parent)throws Exception{
