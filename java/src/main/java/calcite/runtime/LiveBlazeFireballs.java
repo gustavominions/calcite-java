@@ -145,6 +145,9 @@ final class LiveBlazeFireballs {
     }
     List<View> views(){return balls.values().stream().map(Ball::view).toList();}
     List<Shot> shots(){return List.copyOf(shots);}
+    DirtyEntityRows indexedSave(java.util.Set<ChunkPos> columns) {
+        return DirtyEntityRows.group(balls.values(),columns,Ball::column,Ball::save);
+    }
     List<CompoundTag> save(ChunkPos pos){
         return balls.values().stream().filter(b->b.column().equals(pos)).map(Ball::save).toList();
     }

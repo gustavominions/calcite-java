@@ -138,6 +138,9 @@ final class LiveExperienceOrbs {
         var o=resident.orb;
         return new View(o.id(),o.uuid(),o.position(),o.velocity(),o.spin(),resident.pitch,o.onGround(),o.value(),o.noGravity());
     }
+    DirtyEntityRows indexedSave(java.util.Set<ChunkPos> columns) {
+        return DirtyEntityRows.group(orbs.values(),columns,Resident::column,Resident::save);
+    }
     List<CompoundTag> save(ChunkPos column){return orbs.values().stream().filter(r->r.column().equals(column))
             .map(Resident::save).toList();}
     void unload(ChunkPos pos){orbs.values().removeIf(r->r.column().equals(pos));}

@@ -825,6 +825,12 @@ public final class LiveItemEntities {
                 if(dirty.contains(pos))dirtyItems.computeIfAbsent(pos,ignored->new ArrayList<>()).add(item);
             }
         }
+        // Owners are exclusively held in this flush. Group references before serialization,
+        // retaining the old column order, entity-type order and deferred save exceptions.
+        var indexedOrbs=dirtyItems==null?null:orbs.indexedSave(dirty);
+        var indexedFireworks=dirtyItems==null?null:fireworks.indexedSave(dirty);
+        var indexedSnowballs=dirtyItems==null?null:snowballs.indexedSave(dirty);
+        var indexedMobs=dirtyItems==null?null:mobs.indexedSave(dirty);
         for (var pos : dirty) {
             var col=columns.get(pos);
             if (col==null) throw new IOException("dirty item column is not held");
@@ -836,10 +842,17 @@ public final class LiveItemEntities {
                 var selected=dirtyItems.get(pos);
                 if(selected!=null)for(var item:selected)rows.add(item.save());
             }
-            rows.addAll(orbs.save(pos));
-            rows.addAll(fireworks.save(pos));
-            rows.addAll(snowballs.save(pos));
-            rows.addAll(mobs.save(pos));
+            if(indexedOrbs==null) {
+                rows.addAll(orbs.save(pos));
+                rows.addAll(fireworks.save(pos));
+                rows.addAll(snowballs.save(pos));
+                rows.addAll(mobs.save(pos));
+            } else {
+                indexedOrbs.append(pos,rows);
+                indexedFireworks.append(pos,rows);
+                indexedSnowballs.append(pos,rows);
+                indexedMobs.append(pos,rows);
+            }
             after.put(pos,List.copyOf(rows));
         }
         try {

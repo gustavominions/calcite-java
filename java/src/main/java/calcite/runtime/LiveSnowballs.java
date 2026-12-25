@@ -223,6 +223,9 @@ final class LiveSnowballs {
     }
     List<View> views(){return balls.values().stream().map(Ball::view).toList();}
     List<Burst> bursts(){return List.copyOf(bursts);}
+    DirtyEntityRows indexedSave(java.util.Set<ChunkPos> columns) {
+        return DirtyEntityRows.group(balls.values(),columns,Ball::column,Ball::save);
+    }
     List<CompoundTag> save(ChunkPos pos)throws IOException{
         var out=new ArrayList<CompoundTag>();
         for(var ball:balls.values())if(ball.column().equals(pos))out.add(ball.save());

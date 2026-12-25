@@ -931,6 +931,14 @@ final class LiveResidentMobs {
         }
     }
     List<View> views(){return mobs.values().stream().map(Mob::view).toList();}
+    DirtyEntityRows indexedSave(Set<ChunkPos> columns) {
+        var residents=DirtyEntityRows.group(mobs.values(),columns,Mob::column,Mob::save);
+        var projectiles=fireballs.indexedSave(columns);
+        return (pos,rows)->{
+            residents.append(pos,rows);
+            projectiles.append(pos,rows);
+        };
+    }
     List<CompoundTag> save(ChunkPos pos){
         var rows=new ArrayList<CompoundTag>();
         for(var mob:mobs.values())if(mob.column().equals(pos))rows.add(mob.save());

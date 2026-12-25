@@ -162,6 +162,9 @@ final class LiveFireworks {
     }
     List<View> views(){return rockets.values().stream().map(Rocket::view).toList();}
     List<Event> events(){return List.copyOf(events);}
+    DirtyEntityRows indexedSave(java.util.Set<ChunkPos> columns) {
+        return DirtyEntityRows.group(rockets.values(),columns,Rocket::column,Rocket::save);
+    }
     List<CompoundTag> save(ChunkPos column)throws IOException {
         var out=new ArrayList<CompoundTag>();
         for(var r:rockets.values())if(r.column().equals(column))out.add(r.save());
