@@ -22,6 +22,19 @@ public record Aabb(double minX, double minY, double minZ, double maxX, double ma
                 && minZ < other.maxZ && maxZ > other.minZ;
     }
 
+    /** CAL-3059: a collision search scans entity feet sections, expanding the query
+     * two blocks on X/Z and four blocks below. Small boxes that actually intersect
+     * are always in range; large boxes need the section test as well. */
+    public boolean foundFrom(Aabb area) {
+        if (maxX-minX<=4.0 && maxZ-minZ<=4.0 && maxY-minY<=4.0) return true;
+        int sx=sectionOf(minX+0.5*(maxX-minX)),sy=sectionOf(minY),sz=sectionOf(minZ+0.5*(maxZ-minZ));
+        return sx>=sectionOf(area.minX-2.0) && sx<=sectionOf(area.maxX+2.0)
+                && sy>=sectionOf(area.minY-4.0) && sy<=sectionOf(area.maxY)
+                && sz>=sectionOf(area.minZ-2.0) && sz<=sectionOf(area.maxZ+2.0);
+    }
+
+    private static int sectionOf(double value) { return (int)Math.floor(value)>>4; }
+
     public boolean contains(Vec3 p) {
         return p.x() >= minX && p.x() < maxX && p.y() >= minY && p.y() < maxY
                 && p.z() >= minZ && p.z() < maxZ;

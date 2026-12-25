@@ -164,7 +164,7 @@ public final class ExperienceOrb {
         boolean colliding = world.blocked(this, box());
         if (!colliding) {
             Aabb check = box().inflate(1.0E-7, 1.0E-7, 1.0E-7);
-            for (Aabb other : near) if (other.intersects(check)) { colliding = true; break; }
+            for (Aabb other : near) if (other.intersects(check)&&other.foundFrom(check)) { colliding = true; break; }
         }
         if (world.underwaterEyes(this)) {
             double up = velocity.y() + (double) 5.0E-4F, maximum = .06F;

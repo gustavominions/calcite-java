@@ -66,7 +66,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
-    private final boolean savedTerrain;
+    private final boolean savedTerrain, savedRetroDecorated;
     private final java.util.Set<ChunkPos> lateInputs;
     private List<StockWorldGeneration.LateDecoration> late=List.of();
     private final LegacyTerrainBlender.Region blendRegion;
@@ -125,7 +125,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         for(var document:documents) if(byPosition.putIfAbsent(document.position(),document)!=null)
             throw new IllegalArgumentException("duplicate saved generation neighbor");
         saved=Map.copyOf(byPosition);
-        savedTerrain=saved.containsKey(center)&&LegacyProtoCompletion.terrain(saved.get(center),level.minY(),level.height()/16);
+        var centerInput=saved.get(center);
+        savedTerrain=centerInput!=null&&LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16);
+        savedRetroDecorated=savedTerrain&&centerInput.status().filter(s->s.equals("features")||s.equals("minecraft:features")).isPresent();
         blendRegion=new LegacyTerrainBlender.Region(saved.values());
         this.seed=seed;
         this.level=Objects.requireNonNull(level);
@@ -187,7 +189,12 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(failed||taken||terrainNext<terrainPlan.size()||decorationNext>=decorationPlan.size())return null;
         var pos=decorationPlan.get(decorationNext);
         var prior=saved.get(pos);
-        return prior!=null&&(SavedTerrainColumns.full(prior)||lateInputs.contains(pos))?null:pos;
+        return alreadyDecorated(pos,prior)?null:pos;
+    }
+
+    private boolean alreadyDecorated(ChunkPos pos,ChunkNbtDocument prior){
+        return prior!=null&&(SavedTerrainColumns.full(prior)||lateInputs.contains(pos)
+                ||savedRetroDecorated&&center.equals(pos));
     }
 
     /** Execute one job. A failed job permanently closes this cohort because it may have written blocks. */
@@ -225,7 +232,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             if(decorationNext<decorationPlan.size()) {
                 var pos=decorationPlan.get(decorationNext);
                 var prior=saved.get(pos);
-                if(prior!=null&&(SavedTerrainColumns.full(prior)||lateInputs.contains(pos))) {
+                if(alreadyDecorated(pos,prior)) {
                     decorationNext++;
                     return true;
                 }
@@ -234,7 +241,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,this::biome,
                         surfaces,settings.sea(),settings.height(),settings.legacy()).withSkyLight(!settings.name().equals("minecraft:nether")
                                 &&!settings.name().equals("minecraft:end"));
-                // A saved full-target retrogen has already passed features. Vanilla's
+                // A saved spawn/full-target retrogen has already passed features. Vanilla's
                 // WorldGenRegion permits this decoration to write only from -64 to -1.
                 if(retrogen(prior))region.withBelowZeroWrites();
                 var placement=placesStructures()?structureCheck.placement(pos,templates,facts,region):null;
@@ -343,7 +350,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 ||flag.value()==0) return false;
         if(!(retro.children().get("target_status") instanceof StringTag target)) return false;
         String status=target.value().replace("minecraft:","");
-        return status.equals("full");
+        return status.equals("spawn")||status.equals("full");
     }
 
     private static boolean rerunsBiomes(ChunkNbtDocument document) {
@@ -354,9 +361,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     private void requireSupportedSaved(ChunkNbtDocument document) {
-        if(document==null||SavedTerrainColumns.full(document)||retrogen(document)||lateInputs.contains(document.position())
+        if(document==null||SavedTerrainColumns.full(document)||lateInputs.contains(document.position())
                 ||savedTerrain&&center.equals(document.position()))return;
         String status=document.status().orElse("").replace("minecraft:","");
+        // A parked retrogen must never enter the fresh negative-Y regeneration path.
+        // Unsupported saved prefixes (including those outside the center) fail closed.
         if(!java.util.Set.of("empty","structure_starts","structure_references","biomes","noise_biomes").contains(status))
             throw new UnsupportedOperationException("saved terrain requires an unsupported generation status at "+document.position()+": "+status);
     }

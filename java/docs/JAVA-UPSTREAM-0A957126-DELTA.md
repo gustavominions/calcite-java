@@ -85,3 +85,20 @@ exhaustive integration suite or a full source-port percentage.
   non-Java changes, separately from functional reviews.
 
 Integrated seed, declaration, saved-renderer and startup tests passed.
+
+## Fourth validated slices
+
+- CAL-2676: ordered custom block declarations, typed predicates and
+  per-state fact overrides tested on ten mixed-radix rows and 4,096 actual
+  reordered Anvil cells.
+- CAL-3059 (#1785): oversized collider section constraints integrated into
+  the movement and orb paths. Remaining mob/ticket changes in the same
+  upstream commit are separate.
+- CAL-3249 (#1817): existing source realm-support reset verified against a
+  new regression for disjoint origin/destination chunks.
+- CAL-3243 (#1821): bounded interrupted below-zero retrogen, 1,588
+  below-zero changes, 81,920 preserved original blocks, 224 unchanged
+  FULL neighbors and byte-identical 50,146-byte FULL output after a
+  physical FEATURES-stage restart. Broader neighbor lifecycle remains open.
+- #1741 and #1753 are explicitly audited gaps in absent live creaking,
+  sculk and mount/passenger owners, not successful ports.

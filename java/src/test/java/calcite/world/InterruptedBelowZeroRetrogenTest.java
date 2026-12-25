@@ -1,0 +1,200 @@
+package calcite.world;
+
+import calcite.runtime.TicketedStockChunks;
+import calcite.wire.NbtCodec.*;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** CAL-3243's persisted retrogen contract, within the FULL-neighbor stock resume owner. */
+public final class InterruptedBelowZeroRetrogenTest {
+    private static final ChunkPos CENTER=new ChunkPos(0,0);
+    private static final String DIM="minecraft:overworld";
+    private static final NoiseTerrain.Level LEVEL=new NoiseTerrain.Level(-64,384);
+    private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
+    private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
+    private static final CompoundTag RETRO=new CompoundTag(Map.of(
+            "target_status",new StringTag("minecraft:spawn"),
+            "statuses_to_rerun",new ListTag(8,List.of(new StringTag("minecraft:biomes"),
+                    new StringTag("minecraft:terrain"),new StringTag("minecraft:features"))),
+            "has_below_zero_retrogen",new ByteTag((byte)1)));
+    private static final CompoundTag UPGRADE=new CompoundTag(Map.of("Sides",new ByteTag((byte)3)));
+    private static final CompoundTag BLENDING=new CompoundTag(Map.of(
+            "min_section",new IntTag(0),"max_section",new IntTag(16)));
+    private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
+
+    private static void settings(Path root)throws Exception{
+        var file=root.resolve("data/minecraft/world_gen_settings.dat");
+        var image=WorldTimeFiles.Image.capture(file);
+        var prior=(CompoundTag)((CompoundTag)WorldTimeFiles.document(image).tag()).children().get("data");
+        var fields=new LinkedHashMap<>(prior.children());
+        var dims=new LinkedHashMap<>(((CompoundTag)fields.get("dimensions")).children());
+        dims.put(DIM,new CompoundTag(Map.of("type",new StringTag(DIM),"generator",new CompoundTag(Map.of(
+                "type",new StringTag("minecraft:noise"),"settings",new StringTag(DIM),"biome_source",new CompoundTag(Map.of(
+                "type",new StringTag("minecraft:fixed"),"biome",new StringTag("minecraft:plains"))))))));
+        fields.put("dimensions",new CompoundTag(dims));
+        fields.put("generate_structures",new ByteTag((byte)0));
+        // Choose a seed for which the conservative ordinary spawn guard is false.
+        // A parked spawn-target retrogen must still be admitted (upgrading=true).
+        long seed=0;
+        for(;;seed++){
+            var random=WorldgenRandom.legacy(0);
+            random.setDecorationSeed(seed,0,0);
+            if(random.nextFloat()<0.1f)break;
+        }
+        fields.put("seed",new LongTag(seed));
+        WorldTimeFiles.writeSavedData(image,new CompoundTag(fields),ignored->{});
+    }
+
+    private static ChunkNbtDocument input(ChunkPos p,boolean terrain){
+        var fields=new LinkedHashMap<>(ChunkNbtDocument.createFull(p,-4).tag().children());
+        fields.put("status",new StringTag(terrain?"minecraft:terrain":"minecraft:full"));
+        fields.put("isLightOn",new ByteTag((byte)(terrain?0:1)));
+        if(terrain){
+            fields.put("retrogen",RETRO);fields.put("UpgradeData",UPGRADE);fields.put("blending_data",BLENDING);
+            fields.put("fixture:kept",new IntTag(3243));
+        }
+        int biome=REG.biomes().decode(new StringTag("minecraft:plains"));
+        var quart=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes().size(),biome);
+        var blockBiomes=new RuntimePalette(RuntimePalette.Kind.BIOMES,REG.biomes().size(),biome);
+        var sections=new ArrayList<Tag>();
+        int stone=SurfaceAssets.state("minecraft:stone"),deep=SurfaceAssets.state("minecraft:deepslate");
+        int dirt=SurfaceAssets.state("minecraft:dirt"),grass=SurfaceAssets.state("minecraft:grass_block");
+        for(int y=-4;y<20;y++){
+            var blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),
+                    terrain?(y<0?deep:y<4?stone:0):SurfaceAssets.state("minecraft:bedrock"));
+            if(terrain&&y==4)for(int j=0;j<7;j++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                blocks.set(x,j,z,j==6?grass:j>=3?dirt:stone);
+            if(terrain&&y==-3)blocks.set(8,12,8,SurfaceAssets.state("minecraft:gold_block"));
+            var section=ChunkSectionNbt.create(y).withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),blocks)
+                    .withPalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes(),quart);
+            if(!terrain)section=section.withPalette(RuntimePalette.Kind.BIOMES,REG.biomes(),blockBiomes);
+            sections.add(section.tag());
+        }
+        fields.put("sections",new ListTag(10,sections));
+        return ChunkNbtDocument.createFull(p,-4).withTag(new CompoundTag(fields));
+    }
+
+    private static byte[] read(Path folder,ChunkPos at)throws Exception {
+        try(var file=AnvilRegionFile.openReadOnly(folder,at.regionX(),at.regionZ())){return file.read(at).orElseThrow();}
+    }
+    private static void write(Path folder,ChunkNbtDocument doc)throws Exception{
+        var p=doc.position();
+        try(var file=AnvilRegionFile.open(folder,p.regionX(),p.regionZ(),true)){doc.writeTo(file,AnvilCompression.DEFLATE,71);}
+    }
+    private static void expectRejected(ChunkNbtDocument doc){
+        assert !LegacyProtoCompletion.parkedRetrogen(doc,-64,24);
+    }
+    private static ChunkNbtDocument with(ChunkNbtDocument doc,String key,Tag value){
+        var f=new LinkedHashMap<>(doc.tag().children());f.put(key,value);return doc.withTag(new CompoundTag(f));
+    }
+    private static ChunkNbtDocument parkedFeatures(ChunkNbtDocument before,FreshStockDecoration.Column column){
+        var f=new LinkedHashMap<>(before.tag().children());
+        f.put("status",new StringTag("minecraft:features"));
+        var sections=new ArrayList<Tag>();
+        for(int y=-4;y<20;y++)sections.add(column.terrain().storageSection(y,GeneratedBlockRegistry.stock(),true).tag());
+        f.put("sections",new ListTag(10,sections));
+        var post=new ArrayList<Tag>();
+        for(var offsets:column.terrain().postProcessing()){
+            var values=new ArrayList<Tag>();
+            for(int offset:offsets)values.add(new ShortTag((short)offset));
+            post.add(new ListTag(values.isEmpty()?0:2,values));
+        }
+        f.put("PostProcessing",new ListTag(9,post));
+        f.putAll(SavedChunkTicks.WORLDGEN.pack(0L,column.ticks()).children());
+        // Proto writes retain both terrain heightmaps and the already decorated final maps.
+        var heights=new LinkedHashMap<String,Tag>();
+        for(var kind:WorldChunk.Heightmap.values())
+            heights.put(kind.name(),new LongArrayTag(column.terrain().column().heightWords(kind)));
+        f.put("Heightmaps",new CompoundTag(heights));
+        assert column.entities().isEmpty()&&column.blockEntities().isEmpty();
+        return before.withTag(new CompoundTag(f));
+    }
+
+    public static void main(String[] args)throws Exception{
+        var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
+        var carvers=CarverAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_CARVER_ASSETS"))));
+        var facts=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_FEATURE_FACTS")));
+        var root=Files.createTempDirectory("interrupted-below-zero");
+        try {
+            SavedWorldStartTest.setUp(root);settings(root);
+            var folder=root.resolve("dimensions/minecraft/overworld/region");
+            var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
+            var previous=new HashMap<ChunkPos,ByteBuffer>();
+            var original=input(CENTER,true);
+            for(var p:required){write(folder,p.equals(CENTER)?original:input(p,false));previous.put(p,ByteBuffer.wrap(read(folder,p)));}
+            assert LegacyProtoCompletion.parkedRetrogen(original,-64,24);
+            assert LegacyProtoCompletion.supported(with(original,"status",new StringTag("minecraft:empty")));
+            var fullTarget=new LinkedHashMap<>(RETRO.children());fullTarget.put("target_status",new StringTag("minecraft:full"));
+            assert LegacyProtoCompletion.parkedRetrogen(with(original,"retrogen",new CompoundTag(fullTarget)),-64,24);
+            expectRejected(with(original,"isLightOn",new ByteTag((byte)1)));
+            expectRejected(with(original,"entities",new ListTag(10,List.of(new CompoundTag(Map.of())))));
+            expectRejected(with(original,"retrogen",new CompoundTag(Map.of("target_status",new StringTag("minecraft:terrain"),
+                    "statuses_to_rerun",RETRO.children().get("statuses_to_rerun"),"has_below_zero_retrogen",new ByteTag((byte)1)))));
+            ChunkNbtDocument full,decorated;
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                assert disk.borderProbe().orElseThrow().inspect(CENTER) instanceof TicketedStockChunks.TerrainInput;
+                try {
+                    disk.readForTicket(CENTER,new AtomicBoolean(true),p->{throw new AssertionError("foreign generator ran");},null);
+                    throw new AssertionError("foreign generator was admitted");
+                }catch(IOException refused){assert refused.getMessage().contains("requires its stock generation owner");}
+                assert previous.get(CENTER).equals(ByteBuffer.wrap(read(folder,CENTER)));
+                // Refuse a parked partial neighbor, preserving both the center and the dependency.
+                var neighbors=new ArrayList<>(disk.neighbors(CENTER));
+                var other=neighbors.stream().filter(d->!d.position().equals(CENTER)&&required.contains(d.position())).findFirst().orElseThrow();
+                neighbors.set(neighbors.indexOf(other),with(other,"status",new StringTag("minecraft:terrain")));
+                try{generator.resume(CENTER,neighbors);throw new AssertionError("parked neighbor admitted");}
+                catch(UnsupportedOperationException refused){}
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                int passes=0;
+                for(;;){
+                    if(CENTER.equals(resumed.cohort().nextDecoration()))passes++;
+                    if(!resumed.cohort().advance())break;
+                }
+                assert passes==1:"terrain did not run exactly one feature pass";
+                var columns=resumed.cohort().take().orElseThrow();
+                decorated=parkedFeatures(original,columns.get(CENTER));
+                assert LegacyProtoCompletion.parkedRetrogen(decorated,-64,24);
+                full=resumed.finish().save(columns).orElseThrow().document();
+                assert full.status().orElseThrow().equals("minecraft:full")&&!full.tag().children().containsKey("retrogen");
+                assert full.tag().children().get("UpgradeData").equals(UPGRADE)&&full.tag().children().get("blending_data").equals(BLENDING);
+                int[] before=SavedTerrainColumns.blocks(original,LEVEL),after=SavedTerrainColumns.blocks(full,LEVEL);
+                for(int i=64*256;i<after.length;i++)assert before[i]==after[i]:"above-zero edit "+i;
+                int differences=0;
+                for(int i=0;i<64*256;i++)if(before[i]!=after[i])differences++;
+                assert differences>0:"no actual below-zero feature work";
+                assert SavedTerrainColumns.blocks(full,LEVEL)[(28<<8)|(8<<4)|8]==SurfaceAssets.state("minecraft:gold_block"):
+                        "parked terrain was generated again";
+                assert Arrays.equals(full.bytes(),read(folder,CENTER));
+                for(var p:required)if(!p.equals(CENTER))assert previous.get(p).equals(ByteBuffer.wrap(read(folder,p))):p;
+                System.out.println("CAL-3243 terrain resume: "+differences+" changed below-zero blocks, 81920 old above-zero blocks retained; FULL "+full.bytes().length+" bytes");
+            }
+            // Physical save at FEATURES, then a new owner: no regeneration, no replay of
+            // the center's own decoration, no new mobs, same completed body.
+            write(folder,decorated);
+            assert ChunkNbtDocument.read(read(folder,CENTER)).tag().children().get("retrogen").equals(RETRO);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                int passes=0;
+                for(;;){
+                    if(resumed.cohort().nextDecoration()!=null)passes++;
+                    if(!resumed.cohort().advance())break;
+                }
+                assert passes==0:"parked features replayed a decoration job";
+                var columns=resumed.cohort().take().orElseThrow();
+                var completed=resumed.finish().save(columns).orElseThrow().document();
+                assert completed.tag().equals(full.tag()):"decorated restart differs";
+                assert Arrays.equals(completed.bytes(),full.bytes());
+                for(var p:required)if(!p.equals(CENTER))assert previous.get(p).equals(ByteBuffer.wrap(read(folder,p))):p;
+                assert Arrays.equals(completed.bytes(),read(folder,CENTER));
+                System.out.println("CAL-3243 features restart: same FULL bytes "+completed.bytes().length+", no feature replay, "+(required.size()-1)+" unchanged FULL neighbors");
+            }
+        }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+    }
+}

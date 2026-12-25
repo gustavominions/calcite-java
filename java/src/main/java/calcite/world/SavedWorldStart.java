@@ -1049,7 +1049,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
             }
             private boolean resumableTerrain(ChunkNbtDocument doc){
-                return savedNoise&&LegacyProtoCompletion.terrain(doc,realm.bounds().minY(),realm.bounds().sections())&&emptySpawn.test(doc.position());
+                return savedNoise&&(LegacyProtoCompletion.terrain(doc,realm.bounds().minY(),realm.bounds().sections())
+                        &&emptySpawn.test(doc.position())||OVERWORLD.equals(realm.type())
+                        &&LegacyProtoCompletion.parkedRetrogen(doc,realm.bounds().minY(),realm.bounds().sections()));
             }
             public Optional<TicketedStockChunks.BorderProbe> borderProbe(){
                 return Optional.of(new TicketedStockChunks.BorderProbe(){
@@ -1185,9 +1187,10 @@ public final class SavedWorldStart implements AutoCloseable {
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
                     fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableTerrain(normalized);
-                    if(fromTerrain&&savedStructures&&(!(generator instanceof StockWorldGeneration stock)
+                    if(fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections()))
+                            &&(!(generator instanceof StockWorldGeneration stock)
                             ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings())))
-                        throw new IOException("structured saved terrain requires its stock generation owner");
+                        throw new IOException("saved terrain requires its stock generation owner");
                     if(!fromTerrain&&!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
                     neighborhood=neighbors(at);
                     var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()

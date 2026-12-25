@@ -28,7 +28,8 @@
         "src/test/cal_2624.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Live creaking protector/TNT attribution not supported by current Java resident species owner. No completed behavior claimed."
     },
     {
       "commit": "9f978a46c1a0265a9d8107aa779117cdb417acb3",
@@ -384,7 +385,8 @@
         "src/world/menu.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_gap",
+      "java_evidence": "Live sculk vibration/shrieker shooter attribution, cushion/passenger and horse/donkey menu owner flows are not supported by current implementation. No completed behavior claimed."
     },
     {
       "commit": "b9a5dd9416b8813280bfd9293e8626e6e60f9518",
@@ -1408,7 +1410,7 @@
       "native_history_synced": true,
       "functional_port_audit": "partial",
       "java_scope": "Detached generated block state schemas, mixed-radix encode/decode/default/rotate/mirror, template facts and collision/support masks; native tests and physical Anvil exact. Remaining live custom ABI/registry/providers explicitly unsupported.",
-      "java_evidence": "Detached custom state codec/template facts, client block entity projection, custom feature callback/site and selected pack binding, detached datafix.given, typed item and custom entity template/default declarations. Live mod/ABI remains unsupported."
+      "java_evidence": "Detached custom state codec/template facts, client block entity projection, custom feature callback/site and selected pack binding, detached datafix.given, typed item/entity and ordered block declarations. Live mod/ABI remains unsupported."
     },
     {
       "commit": "f4a3481b938e1903d64efa71eb6c0994c5cb1b68",
@@ -1741,7 +1743,8 @@
         "src/world/tnt.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "CAL-3059 native >4 collider lookup bounds ported into BodyKinematics, movement and orb queries. Boundary and native motion checks passed. Other CAL-3051/3171 ticket and mob mechanics remain outstanding."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -2747,7 +2750,8 @@
         "src/test/cal_3249.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "verified_focused_behavior",
+      "java_evidence": "Existing realm support reset independently verified: after switching from chunk 100,100 to 0,0, zero-motion before ACK probes destination only; same-realm support retained. Full native ticket rig remains separate."
     },
     {
       "commit": "d8db81687ae48987ab692c23a9b1f9157464432b",
@@ -2833,7 +2837,8 @@
         "src/worldgen/scheduler.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "partial",
+      "java_evidence": "Bounded saved-center interrupted below-zero retrogen resumes terrain then features, no duplicate decoration. 1588 below-zero writes, 81920 old above-zero cells and 224 FULL neighbors preserved, 50146 bytes exact after restart. Broader native park-all-neighbor owner lifecycle not implemented."
     },
     {
       "commit": "645fc0c746fb484beed45a418fe4fd68597c1f11",

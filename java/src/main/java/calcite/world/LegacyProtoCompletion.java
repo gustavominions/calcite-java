@@ -36,18 +36,22 @@ final class LegacyProtoCompletion {
         return true;
     }
 
-    /** Only the noise-to-full path with no pending entity or structure handoff is supported. */
+    /** Below-zero regeneration from before terrain, for an already decorated and spawned old chunk. */
     static boolean supported(ChunkNbtDocument doc) {
         var fields=doc.tag().children();
         if(!(fields.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||!(Set.of("empty","noise_biomes").contains(path(fields.get("status"))))
                 ||!(fields.get("retrogen") instanceof CompoundTag retro)
                 ||!emptyList(fields.get("entities"))||!emptyStructures(fields.get("structures")))return false;
+        return pastSpawnRetrogen(retro);
+    }
+
+    private static boolean pastSpawnRetrogen(CompoundTag retro) {
         var decoded=ChunkNbtSnapshot.savedRetrogen(retro);
         if(decoded==null)return false;
         var r=decoded.children();
         if(!(r.get("has_below_zero_retrogen") instanceof ByteTag flag)||flag.value()==0
-                ||!path(r.get("target_status")).equals("full")
+                ||!Set.of("spawn","full").contains(path(r.get("target_status")))
                 ||!(r.get("statuses_to_rerun") instanceof ListTag stages))return false;
         var seen=new HashSet<String>();
         for(var entry:stages.elements()) {
@@ -55,6 +59,51 @@ final class LegacyProtoCompletion {
             if(!STAGES.contains(stage)||!seen.add(stage))return false;
         }
         return seen.contains("terrain")&&seen.contains("features");
+    }
+
+    /**
+     * CAL-3243: a parked below-zero chunk is not a new retrogen job. The saved terrain,
+     * biome inputs and pending work must survive, and the FEATURES pass must not be
+     * repeated if it was already parked decorated. Both supported targets imply past
+     * features and past spawn. This admission is intentionally only for the unlit,
+     * structure/entity-free stock Overworld prefix; the cohort supplies FULL dependencies.
+     */
+    static boolean parkedRetrogen(ChunkNbtDocument doc,int minY,int sections) {
+        if(minY!=-64||sections!=24)return false;
+        var f=doc.tag().children();
+        if(!(f.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
+                ||!Set.of("terrain","features").contains(path(f.get("status")))
+                ||!(f.get("retrogen") instanceof CompoundTag r)
+                ||!pastSpawnRetrogen(r)||!emptyStructures(f.get("structures")))return false;
+        var raw=r.children();
+        // A parked modern record has typed, already serialized metadata. Do not repair
+        // ambiguous records at admission (the historical datafixer owns normalization).
+        if(!(raw.get("has_below_zero_retrogen") instanceof ByteTag flag)||flag.value()==0
+                ||!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8)
+            return false;
+        for(var stage:stages.elements())if(!STAGES.contains(path(stage)))return false;
+        if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
+                ||words.value().length>4))return false;
+        for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
+        for(String key:List.of("block_entities","entities"))if(!emptyList(f.get(key)))return false;
+        if(!tickRows(doc)||!SavedPostProcessing.supported(doc,minY,sections))return false;
+        if(f.containsKey("isLightOn")&&!(f.get("isLightOn") instanceof ByteTag b&&b.value()==0))return false;
+        if(doc.sections().size()!=sections)return false;
+        var registry=VanillaWorldRegistries.v26_4_1();
+        try {
+            for(int y=minY>>4;y<(minY>>4)+sections;y++){
+                var sec=doc.section(y).orElseThrow();
+                if(sec.tag().children().containsKey("BlockLight")||sec.tag().children().containsKey("SkyLight")
+                        ||sec.palette(RuntimePalette.Kind.NOISE_BIOMES,registry.biomes()).isEmpty())return false;
+                sec.validatePalette(RuntimePalette.Kind.BLOCK_STATES,registry.blockStates());
+                sec.validatePalette(RuntimePalette.Kind.BIOMES,registry.biomes());
+            }
+        }catch(IllegalArgumentException|NoSuchElementException invalid){return false;}
+        return true;
+    }
+
+    static boolean savedPrefix(ChunkNbtDocument doc,int minY,int sections){
+        return terrain(doc,minY,sections)||parkedRetrogen(doc,minY,sections);
     }
 
     static boolean terrain(ChunkNbtDocument doc,int minY,int sections){
@@ -163,7 +212,7 @@ final class LegacyProtoCompletion {
     /** Preserve source fields and section extensions while replacing generated terrain and light. */
     static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
                                   SavedChunkFeed.Dimension dimension)throws IOException {
-        boolean carriedTerrain=terrain(source,dimension.minY(),dimension.sections());
+        boolean carriedTerrain=savedPrefix(source,dimension.minY(),dimension.sections());
         if(!supported(source)&&!carriedTerrain)throw new IOException("unsupported saved protochunk");
         var generated=result.document();
         if(!source.position().equals(generated.position())||!result.entities().isEmpty()

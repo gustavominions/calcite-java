@@ -161,7 +161,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
 
     @Override public Cohort resume(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
         if(kind!=Kind.NOISE||neighbors.stream().noneMatch(d->d.position().equals(pos)
-                &&(LegacyProtoCompletion.supported(d)||LegacyProtoCompletion.terrain(d,level.minY(),level.height()/16))))
+                &&(LegacyProtoCompletion.supported(d)||LegacyProtoCompletion.savedPrefix(d,level.minY(),level.height()/16))))
             throw new IOException("legacy protochunk requires its saved noise neighborhood");
         return begin(pos,neighbors);
     }

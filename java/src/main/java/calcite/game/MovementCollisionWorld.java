@@ -5,6 +5,7 @@ import calcite.game.AuthoritativeMovement.Mode;
 import calcite.game.AuthoritativeMovement.Physics;
 import calcite.game.AuthoritativeMovement.Snapshot;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Objects;
 
 /** Shape-based player collision adapter; backed by the caller's owner-thread level. */
@@ -134,7 +135,23 @@ public class MovementCollisionWorld implements AuthoritativeMovement.World {
         };
     }
 
-    private List<Aabb> entities(Snapshot s, Aabb a) { return level.entities(s, a.inflate(EPS, EPS, EPS)); }
+    private List<Aabb> entities(Snapshot s, Aabb a) {
+        var area=a.inflate(EPS,EPS,EPS);
+        var supplied=level.entities(s,area);
+        // The geometry source selects relevant hard colliders; apply the same
+        // feet-section admission as the move's swept query to larger boxes.
+        List<Aabb> filtered=null;
+        for(int i=0;i<supplied.size();i++){
+            var box=supplied.get(i);
+            if(!box.foundFrom(area)){
+                if(filtered==null){
+                    filtered=new ArrayList<>(supplied.size());
+                    filtered.addAll(supplied.subList(0,i));
+                }
+            }else if(filtered!=null)filtered.add(box);
+        }
+        return filtered==null?supplied:filtered;
+    }
 
     private Vec3 backOff(Snapshot state, Vec3 wanted, List<Aabb> near) {
         if (!level.crouching(state) || state.profile().abilities().flying() || wanted.y() > 0) return wanted;

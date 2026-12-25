@@ -33,7 +33,8 @@ public final class BodyKinematics {
             Aabb area = sweep(body, requested);
             Aabb nearArea = area.sweep(0, step, 0).inflate(EPSILON, EPSILON, EPSILON);
             List<Aabb> near = new ArrayList<>();
-            for (Aabb other : otherEntities) if (other.intersects(nearArea)) near.add(other);
+            for (Aabb other : otherEntities)
+                if (other.intersects(nearArea) && other.foundFrom(nearArea)) near.add(other);
             moved = ShapeCollision.clip(gather(world, near, area, feet), body, requested);
             if (step > 0) moved = step(world, near, body, feet, requested, moved, step, wasOnGround);
         }
