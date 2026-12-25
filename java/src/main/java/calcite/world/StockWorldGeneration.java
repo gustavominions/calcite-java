@@ -147,6 +147,10 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         }
     }
 
+    @Override public Cohort begin(ChunkPos pos,List<ChunkNbtDocument> neighbors) throws IOException {
+        return begin(pos,(Collection<ChunkNbtDocument>)neighbors);
+    }
+
     /** Start a cohort using read-only saved chunks for legacy blending and terrain dependencies. */
     public Cohort begin(ChunkPos pos,Collection<ChunkNbtDocument> neighbors) throws IOException {
         Objects.requireNonNull(pos);
