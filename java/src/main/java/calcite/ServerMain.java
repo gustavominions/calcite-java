@@ -41,6 +41,8 @@ public final class ServerMain {
             [--seed N] [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2] [--view blocks|biomes|heights]
             [--view density --function OVERWORLD_ID] [--dimension ID] [--y LOW,HIGH] [--scale N] [--out FILE.png]
             [--look YAW,PITCH [--fov DEGREES] [--from X,Y,Z] [--size W,H] [--structures] [--structure ID]]
+        Generator check: java -jar calcite-java.jar --check-generator vanilla --assets DIR
+            [--seed N] [--area X1,Z1,X2,Z2] [--dimension ID] [--workers 1,4,8]
         Render filters: [--only BLOCKS_OR_TAGS] [--without BLOCKS_OR_TAGS] (comma-separated)
             for saved views use --assets DIR if tags occur.
         Defaults: 127.0.0.1:25565, ./calcite-data, unlimited ticks, no plugins.
@@ -170,6 +172,7 @@ public final class ServerMain {
         if(args.length>0&&args[0].equals("--check-world"))return checkWorld(args);
         if(args.length>0&&args[0].equals("--render"))return RenderCommand.run(args);
         if(args.length>0&&args[0].equals("--render-generator"))return GeneratorRenderCommand.run(args);
+        if(args.length>0&&args[0].equals("--check-generator"))return GeneratorCheckCommand.run(args);
         Options opts;
         try{opts=options(args);}catch(IllegalArgumentException e){System.err.println("Invalid options: "+e.getMessage());return 2;}
         try(var service=new Service(opts)){

@@ -1,0 +1,27 @@
+module rig.generator_compare_witness
+import render.compare.{Difference, difference}
+import std.fs.{read}
+import std.cli.{cli}
+
+@cli(name: "generator-compare-witness")
+struct Args { folder: String }
+
+fn show(folder: String, a: String, b: String) {
+    let first=read("{folder}/{a}.nbt")!
+    let second=read("{folder}/{b}.nbt")!
+    match difference(first,second) {
+        none => println("{a}/{b}=equal"),
+        some(Difference.Block(x,y,z,was,now)) => println("{a}/{b}=block:{x},{y},{z}:{was}:{now}"),
+        some(Difference.Biome(x,y,z,was,now)) => println("{a}/{b}=biome:{x},{y},{z}:{was}:{now}"),
+        some(Difference.Parts(keys)) => println("{a}/{b}=parts:{keys.join(",")}"),
+    }
+}
+
+pub fn main() {
+    let args=Args.parse()
+    show(args.folder.copy(),String("base"),String("layout"))
+    show(args.folder.copy(),String("base"),String("block"))
+    show(args.folder.copy(),String("base"),String("biome"))
+    show(args.folder.copy(),String("base"),String("parts"))
+    show(args.folder.copy(),String("ordered-a"),String("ordered-b"))
+}

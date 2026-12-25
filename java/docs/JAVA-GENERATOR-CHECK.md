@@ -1,0 +1,103 @@
+# standalone stock generator check (CAL-2493 / #1742)
+
+Port of native Calcite `render/generate.calx` (`checked`, `each_way`,
+`changed`), `render/compare.calx` (`difference`) and
+`render/generator.calx` (`unnamed`) from
+`0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`. This is the detached stock
+generator portion. No plugin runner, server login, GPU, live ticket or
+shared-saved-neighbor scheduler is introduced or tested.
+
+    --check-generator vanilla --assets DIR --seed 42 \
+        --area -736,448,-721,479 --dimension overworld --workers 1,2
+
+As in native, the defaults are worker counts 1,4,8 and the area's
+512-by-512 block center around zero, seed zero and Overworld. Up to eight
+counts of 1–256 are allowed. Each count runs the same requested centers
+from north/west to south/east (z then x) and a final run uses the last count
+with reversed request order. The area is bounded to 262,144 chunks before
+opening assets. Actual jobs use the ordinary fresh-stock generator cohorts,
+then settle lighting and write private physical Anvil files. Actual
+requested workers are used, up to the number of chunks; they own
+independent mutable stock generator and template decoder state. Verified
+read-only data are shared. Worker completions are serialized to the
+private region owner, not raced on a region header. This does not claim
+equivalence to native's live ChunkJobs scheduler or Java's live admission
+paths. All scratch files are retired on return or failure.
+
+Comparison starts at the same first requested region/slot order as native,
+not completion order. It compares:
+
+* actual logical block states (bottom first, north/west first), ignoring
+  physical block palette order/bit packing;
+* actual stored, upscaled per-block biomes (all 4096 values per section
+  in Java's modern format); the older quart-sized noise palette is
+  preserved as separate strict metadata;
+* the remaining section/root NBT, including heightmaps, light, structures,
+  ordered post-processing, ticks, block entities, unknown fields and
+  status, ignoring compound key order and logical list encodings only;
+* the ordered generated entity sidecar values, ignoring only generated
+  UUIDs and UUIDs of passengers recursively, as in native. An unrelated
+  owner UUID or field/list order is not discarded;
+* generated POI sections as an additional Java-side check. Native's
+  standalone render comparator does not cover POI sidecars, so this is
+  not a native POI parity claim.
+
+A missing or malformed scratch chunk is an error, not an equal result.
+A discrepancy reports the first chunk, run widths/order, first absolute
+block/biome position and values, or sorted differing NBT parts. The
+checker stops after the first differing run. Invalid options and failed
+generation exit nonzero.
+
+## Verification
+
+The authored physical Anvil regression covers first-region scan order
+rather than request order across a region boundary and refuses a missing
+saved chunk. It checks equal physically reordered palettes/section order
+and compound keys, first block before any biome mismatch, first biome
+position, light and sorted NBT field differences, ordered block entity
+lists, passenger UUID stripping and preservation of owner UUID values
+and ordered entity lists. No change to generation maths or performance
+claim.
+
+The seven authored NBT files can also be exported by
+`StockGeneratorCheckerTest` using `CALCITE_CHECK_GENERATOR_FIXTURE_OUT`.
+The checked-in `java/tools/native-witnesses/generator_compare_witness.calx`
+calls the actual native `render.compare.difference` on them. Place
+that witness under `src/rig/generator_compare_witness.calx` in a scratch
+native source checkout of the above revision, build with released Calx
+`ff3db0faa`, then invoke it with `--folder` pointing to the fixture
+directory. The five native outcomes were:
+
+    base/layout=equal
+    base/block=block:5,-61,6:minecraft:dirt:minecraft:stone
+    base/biome=biome:0,-64,0:minecraft:plains:minecraft:desert
+    base/parts=parts:LastUpdate,sections,structures
+    ordered-a/ordered-b=parts:block_entities
+
+The Java implementation agrees on all five; CLI diagnostics use absolute
+coordinates rather than the native difference helper's local coordinates.
+
+The optional actual stock test supplies the five existing verified stock
+export environment variables and runs two adjacent normal stock shipwreck
+centers (-46,28) and (-46,29), seed 42, with widths 1,2 and reverse 2.
+`CALCITE_TEST_NATIVE_STRUCTURE_SCENE_WITNESS` supplies the same previously
+sealed independent native `Generator.full` raw receipts (tested file
+hashes are pinned in the test). The witness inspects each actual physical
+Java FULL save before its private deletion, comparing every raw block ID,
+all upscaled biome IDs, all four final heightmaps, ordered post-processing,
+block/fluid ticks, complete structure metadata and ordered block entity
+and entity tags to the independently generated native output. Native
+light/POI are outside the unlit native receipt; those saved values are
+checked exactly across Java checker runs instead.
+
+Actual result on published Java-port `11b15788` (exact source tree
+`39fa80b50380a6a3d4ab27ffc07c244b88d78dd7` plus this checker): all
+three actual worker runs agree, with peak active jobs 1, 2, 2. All six
+physical FULL saves were observed with settled light and then removed.
+All 6/6 native source comparisons match: 589,824/589,824 block cells,
+589,824/589,824 upscaled biome cells, 6,144/6,144 heightmap cells, and all
+ordered post/ticks, starts and complete ordered block entity/entity
+metadata. Java-to-Java comparison of the physical saved full NBT and
+ordered sidecars including Java POIs matches across all runs. The native
+helper's five-line diagnostic transcript SHA-256 is
+`a60962b3e69a35b3c6ad52571288536679133ea15026a06b4e6cc21e44577511`.

@@ -332,3 +332,18 @@ Integrated seed, declaration, saved-renderer and startup tests passed.
   verifies active exact journal image before retirement, rejects two
   physically restored stale-era images and preserves data. Native hot
   restart handoff remains absent, no equivalence claim.
+
+## Sixteenth validated slices
+
+- #1785: free stock rocket actual landing and falling motion, persisted
+  Double fall distance, neutral farmland owner RNG, no trample or repeated
+  event after reopening. 22 physical cases verified.
+- #1742: standalone stock generator checker now compares physical saved
+  chunks and complete metadata across 1/2/reversed-2 worker schedules
+  using independent generator owners. Integrated actual six FULL saves
+  matched Java ordering/light/metadata and independently native raw
+  terrain/biome/heights, exact ordered post/ticks/structures/entities.
+  No claim of native-side light, plugin generator or live scheduler parity.
+- The 15 native QA/CI/release commits were reviewed against the actual
+  upstream changed-file patches in [native QA audit](JAVA-UPSTREAM-NATIVE-QA-AUDIT.md).
+  This is a separate audit category, not 15 newly ported Java behaviors.

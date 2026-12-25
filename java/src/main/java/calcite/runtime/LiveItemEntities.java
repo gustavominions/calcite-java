@@ -160,6 +160,9 @@ public final class LiveItemEntities {
         default boolean residentPowderEndpoint(Aabb body,double fall){return false;}
         default Vec3 residentGrowth(Vec3 feet,float oldW,float oldH,float w,float h){return null;}
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
+        // Free rocket landings use the projectile's own presentation, not the
+        // loose-item AMBIENT sound. The supported stock farmland draw is shared.
+        default void rocketLanded(Vec3 feet,Vec3 moved){}
         Fluid fluid(Vec3 position);
         double groundFriction(Vec3 position);
         int minY();

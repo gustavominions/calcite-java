@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.game.Vec3;
+import calcite.game.Aabb;
+import calcite.game.EntityNumbers;
 import calcite.game.AuthoritativeMovement;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.ScalarItemStacks;
@@ -35,12 +37,17 @@ final class LiveFireworks {
         final Stack stack;
         final Legacy bodyRandom;
         int life, lifetime;
+        double fallDistance;
         Integer attached;
         Vec3 position, velocity;
         float yaw, pitch;
         Rocket(int id, UUID uuid, CompoundTag original, Stack stack, Vec3 position, Vec3 velocity, int life, int lifetime, Legacy bodyRandom) {
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.original=original;this.stack=stack;this.position=position;
             this.velocity=velocity;this.life=life;this.lifetime=lifetime;
+            fallDistance=switch(original.children().get("fall_distance")){
+                case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
+                case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
+            };
         }
         ChunkPos column(){return ChunkPos.containing(position.x(),position.z());}
         CompoundTag save() throws IOException {
@@ -50,6 +57,7 @@ final class LiveFireworks {
             fields.put("Pos",vector(position));fields.put("Motion",vector(velocity));
             fields.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
             fields.put("Life",new IntTag(life));fields.put("LifeTime",new IntTag(lifetime));
+            fields.put("fall_distance",new DoubleTag(fallDistance));
             fields.put("FireworksItem",StockItemData.toSavedPlay(stack));
             return new CompoundTag(fields);
         }
@@ -148,12 +156,27 @@ final class LiveFireworks {
             if(speed>16){double scale=16/speed;next=new Vec3(next.x()*scale,next.y()*scale,next.z()*scale);}
             var move=world.move(r.position,next);
             var to=ChunkPos.containing(move.position().x(),move.position().z());
-            if(!world.available(to)){move=new LiveItemEntities.Move(r.position,new Vec3(0,0,0),true);to=from;}
+            boolean accepted=world.available(to);
+            if(!accepted){move=new LiveItemEntities.Move(r.position,new Vec3(0,0,0),true);to=from;}
             if(!from.equals(to))activate.at(to);
             // A rocket with a visual explosion bursts on contact with a block.
             boolean hit=Math.abs(move.position().y()-r.position.y()-next.y())>1e-7
                     ||Math.abs(move.position().x()-r.position.x()-next.x())>1e-7
                     ||Math.abs(move.position().z()-r.position.z()-next.z())>1e-7;
+            // CAL-3046: the free rocket has a 0.25-by-0.25 body. `rocket_move`
+            // applies block effects (including Body.land) after the actual self
+            // move, then restores its requested motion. The unavailable-owner
+            // fallback above is not a physical landing.
+            if(accepted){
+                var old=r.position;var feet=move.position();
+                var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
+                if(r.fallDistance!=0||delta.y()<0){
+                    var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
+                    var fall=world.residentFall(body,next,delta,r.fallDistance,move.onGround());
+                    r.fallDistance=fall.pendingDistance();
+                    if(fall.landedDistance().isPresent())world.rocketLanded(feet,delta);
+                }
+            }
             r.position=move.position();r.velocity=next;
             double across=Math.hypot(next.x(),next.z());
             r.yaw=turn(r.yaw,(float)Math.toDegrees(Math.atan2(next.x(),next.z())));

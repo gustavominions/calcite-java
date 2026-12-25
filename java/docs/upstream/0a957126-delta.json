@@ -66,7 +66,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Detached stock normal generator CLI actual generated, lit and private Anvil map/slice; pinned six Overworld density roots. 6144 native pixels and 900 density colors exact. Plugin generators and scheduler checker remain unsupported."
+      "java_evidence": "Offline stock-normal generated maps, slices and 6 Overworld density roots; standalone checker uses independent generator owners widths 1/2/reverse2, six physical FULL saves exact across runs, 6/6 native independent raw/canonical metadata exact. No plugin/GPU or live scheduler admission; other roots pending."
     },
     {
       "commit": "6addbeff2b90dceba73998da65446c65e329cf85",
@@ -456,7 +456,8 @@
         "src/test/journal_shares.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native async journal share/save wait test only; no Java periodic share owner."
     },
     {
       "commit": "0eab04c6e6b90891d26bc0de7091c9dc359715b5",
@@ -505,7 +506,8 @@
         "src/test/cal_3004_random.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native Windows seeded crash permutation runner; Java exact platform receipts separate."
     },
     {
       "commit": "d7ba0e8eba8734e4bfbbc4ef85454889565bdcf1",
@@ -608,7 +610,8 @@
         "src/test/plugin_hold_tick.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native test accepts alternate stopped wording; no width of Java budget change."
     },
     {
       "commit": "d16c995f67bd89f0b29a7671a2e04d5924b8fcee",
@@ -1519,7 +1522,8 @@
         "src/test/proxy.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native proxy test polling timing only."
     },
     {
       "commit": "ba772679ef03175873088ee756f933257e81a666",
@@ -1565,7 +1569,8 @@
         "src/test/stuck_server.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native Windows debug symbol build+trace assertions."
     },
     {
       "commit": "5c9c25593969349be4ad2f7b725eac71aed119b2",
@@ -1604,7 +1609,8 @@
         "src/test/plugin_live_handover.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native hot-process handover test; Java owner absent."
     },
     {
       "commit": "3c4f6618c2785d19e4bf9693be34ea2ad2b1f6d2",
@@ -1764,7 +1770,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Oversize collider bounds, 68/68 LOCATION, item/orb landing RNG/honey, zombie/blaze targets, bounded flat corpse residual slide with exact grounded fall reset; stale player health gate, late animal death before growth/egg with actual owner tests. Other native tickets/species/travel/inside event remain."
+      "java_evidence": "Oversize collider bounds, all LOCATION, item/orb landing RNG/honey, zombie/blaze targets, bounded corpse residual slide and grounded fall reset, stale health and late animal death gates, free rocket grounded/airborne persisted fall and level RNG. Other native tickets/species/travel/inside event remain."
     },
     {
       "commit": "646c4df66e11e2dedef9017f156c1f7e55862c86",
@@ -2079,7 +2085,8 @@
         "src/test/plugin_data_folder.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native saved-content comparison and slow fixture timing; no Java timeout change."
     },
     {
       "commit": "d744fdf917cd3b9f3321e4657e6ef7f58debab9c",
@@ -2640,7 +2647,8 @@
         "src/test/cal_2864.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native asynchronous save acknowledgement fault fixture; ordinary Java synchronous physical refusal tested separately."
     },
     {
       "commit": "a547e5015614ee54436a311b517b999ed0a3087d",
@@ -2821,7 +2829,8 @@
         "src/test/cal_3062.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native random tick packet/chunk canonical comparison fixture."
     },
     {
       "commit": "2f7f99bddbbd0618fd6fdc8001e60fa34c10bb6a",
@@ -2854,7 +2863,8 @@
         "src/test/support/directory_web.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native directory-service fixture synchronization; Java owner absent."
     },
     {
       "commit": "7d1e42c9a7fbf5de64a50201c4549f305fb9a175",
@@ -2894,7 +2904,8 @@
         "rig/runner/tests/test_tapediff.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native runner per-record failure containment/tape handling and benchmark clock matching; Java analog needs separate audit."
     },
     {
       "commit": "b63d153e4b1fc587f26f1665429fd01f56651688",
@@ -2987,7 +2998,8 @@
         "src/test/plugin_mining_views.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native mining-view event test attribution; Java corresponding owner absent."
     },
     {
       "commit": "9286c6b4bd0f34d5b15af8f1b13e891b38702081",
@@ -3096,7 +3108,8 @@
         "tools/ci_plan.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native CI label gate; Java separate workflow coverage not proven."
     },
     {
       "commit": "df40030eb200d9efb2e4fc777d764d93d3b3a9b8",
@@ -3448,7 +3461,8 @@
         "src/test/deep_sleep.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native deep sleep fixture wait; Java external sleep owner absent."
     },
     {
       "commit": "845b7f8ab46af8fa9eb43c2ce4a69656ca12abff",
@@ -3571,7 +3585,8 @@
         "tools/ci_plan.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "pending"
+      "functional_port_audit": "audited_native_qa",
+      "java_evidence": "Native release recipe/compiler pin CI and documented promotion; Java release pipeline separate."
     },
     {
       "commit": "35a219797ec7cf1a206ccea95cc340deca5cdd3d",

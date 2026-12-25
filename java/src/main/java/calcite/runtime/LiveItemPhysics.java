@@ -71,6 +71,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!silent)honeySound.accept(feet);
         return true;
     }
+    @Override public void rocketLanded(Vec3 feet,Vec3 moved){
+        // move(Vec3,Vec3) uses the conservative collision fence and the same
+        // 0.25 body as the free native rocket. Resolve its actual support with
+        // that same geometry; do not invent a draw from a merely nearby block.
+        var support=calcite.game.BodyKinematics.support(this::blocks,box(feet),feet,moved.x(),moved.z(),false).orElse(null);
+        var on=StockLanding.onBlock(level,feet,support);
+        int state=level.block(on).orElse(0);
+        if(registry.blockType(state)==FARMLAND)farmlandDraw.run();
+    }
     @Override public boolean landed(calcite.game.ExperienceOrb orb,boolean silent){
         // Native keep_acted consumes the same dimension float for an orb on farmland.
         // The actual orb support, not the narrower loose-item body, selects the effect.
