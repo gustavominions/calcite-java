@@ -74,12 +74,7 @@ final class StockDecorator {
                 // Using a larger custom registry is legal if only stock IDs occur.
                 // Preserve the original validation/error ordering when the bound is unknown.
                 if(section.registrySize()>registry.size()) return customBiomes(quarts,sections);
-                // Local dictionaries can contain unused IDs. Only zero storage bits prove uniformity.
-                int cells=section.bits()==0?1:64;
-                for(int i=0;i<cells;i++) {
-                    int id=section.get(i);
-                    ids[id>>>6]|=1L<<id;
-                }
+                section.orNoiseBiomeIds(ids);
             }
         }
         var names=new HashSet<String>();

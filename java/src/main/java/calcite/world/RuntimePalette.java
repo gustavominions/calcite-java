@@ -75,6 +75,22 @@ public final class RuntimePalette {
         if (values != null) values.set(index, id);
     }
 
+    /** Called only for a validated 64-cell NOISE_BIOMES palette and a sized registry mask.
+     * A dictionary key is not evidence of presence: edits may have made it unused. */
+    void orNoiseBiomeIds(long[] ids) {
+        if (values == null) {
+            int id = palette.keys[0];
+            ids[id >>> 6] |= 1L << id;
+        } else if (global) values.orUsedIds(ids);
+        else {
+            int[] keys = palette.keys;
+            for (int used = values.usedNoiseOrdinals(palette.size); used != 0; used &= used - 1) {
+                int id = keys[Integer.numberOfTrailingZeros(used)];
+                ids[id >>> 6] |= 1L << id;
+            }
+        }
+    }
+
     public byte[] wire() { return wire(false); }
 
     /** Calcite's D271 aligned chunk-packet block palette (ordinary section wire is unchanged). */

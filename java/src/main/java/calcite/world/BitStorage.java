@@ -79,6 +79,50 @@ public final class BitStorage {
         }
     }
 
+    /** The used local ordinals of one 64-cell noise-biome palette (one to three bits).
+     * The terminal word's padding is never a cell. */
+    int usedNoiseOrdinals(int paletteSize) {
+        if (bits == 1) {
+            long word = words[0];
+            return (word == -1L ? 0 : 1) | (word == 0L ? 0 : 2);
+        }
+        int used = 0, all = (1 << paletteSize) - 1;
+        if (bits == 2) {
+            // Two full 32-cell words. Test each possible two-bit value in all lanes.
+            long lanes = 0x5555555555555555L;
+            for (long word : words) {
+                long lo = word & lanes, hi = (word >>> 1) & lanes;
+                if (((lo | hi) ^ lanes) != 0) used |= 1;
+                if ((lo & ~hi) != 0) used |= 2;
+                if ((hi & ~lo) != 0) used |= 4;
+                if ((lo & hi) != 0) used |= 8;
+                if (used == all) break;
+            }
+            return used;
+        }
+        int remaining = capacity;
+        for (long word : words) {
+            int count = Math.min(perWord, remaining);
+            for (int i = 0; i < count; i++, word >>>= bits) used |= 1 << (int)(word & mask);
+            if (used == all) break;
+            remaining -= count;
+        }
+        return used;
+    }
+
+    /** Add the actual global IDs to an already-sized registry mask without copying storage. */
+    void orUsedIds(long[] ids) {
+        int remaining = capacity;
+        for (long word : words) {
+            int count = Math.min(perWord, remaining);
+            for (int i = 0; i < count; i++, word >>>= bits) {
+                int id = (int)(word & mask);
+                ids[id >>> 6] |= 1L << id;
+            }
+            remaining -= count;
+        }
+    }
+
     int firstOutsidePalette(int paletteSize) {
         return firstOutsidePalette(bits, perWord, mask, capacity, words, paletteSize);
     }
