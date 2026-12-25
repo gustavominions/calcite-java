@@ -52,3 +52,45 @@ It models version receipts only, and never performs real sibling writes.
 Both tests passed on the published 6925c45 baseline. No same-snapshot
 production activation, upstream replay equivalence, sequential equivalence,
 or throughput claim follows from these tests.
+
+## Optional durable capability (not called by the live scheduler)
+
+The storage adapter now exposes a separate `captureSealedFreshReadSets`
+and `publishSealedFresh` pair. The caller must already have proved and
+reserved the exact same-tick physical worker slots; the supplied count
+is not independent proof of scheduler capacity. Each sealed group binds
+the actual lane objects, original permits, atomic read footprints,
+current Overworld storage adapter and its verified settings. The group
+has a bounded, owner-monitor-confined expected-version ledger.
+
+A lane is consumed once. An own-region version advances only when the
+ordinary durable writer explicitly reports a successful absent-to-new
+creation and the exact one-write region-version receipt matches.
+Existing-slot returns, retries and withdrawals never acknowledge a
+write. The original observation epoch stays fixed. Stale and conflicting
+attempts abort the remaining group; uncertainty keeps the existing
+save-owner fence. A caller abandoning a generated lane for independent
+fallback must discard the sealed group, not reuse it after requerying.
+
+`StockSealedFreshReadSetTest` passed with an actual exclusive save:
+both adjacent sibling creation orders preserve exact packet/NBT/ticks;
+independent strict read sets still go stale on the first publication.
+It covers a foreign mutation in B's separate region, later edit to A,
+existing/no-op behavior, exact lane identity, cancellation, sidecar
+conflict, lease reopening, repeated same-region writes beyond the Long
+boxing cache boundary (130 same-region replacements with no eviction;
+the identity-comparison candidate rejected its second sibling, while
+the value-comparison fix accepts both and rejects foreign invalidation),
+and bounded version eviction. A deliberate
+fixture failure after a real entity-sidecar publication (invalid POI
+section) verifies that uncertain saves fence subsequent sibling writes.
+The original parallel trace and pure receipt model still pass.
+
+Neither the ordinary `publishFresh` policy nor live scheduling uses
+this capability. A future integration belongs at the existing
+`PlayerChunkWorkQueue.advance/admit` → `TicketedStockLevel.startWork`
+→ `TicketedStockChunks.advance` owner reservation boundary, before
+worker submission. Prove active reservations, ticket withdrawal and
+progressive per-lane completion there; do not count the larger queued
+flight limit as simultaneous physical slots. No throughput result or
+native replay-order equivalence is claimed here.

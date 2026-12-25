@@ -863,6 +863,62 @@ public final class SavedWorldStart implements AutoCloseable {
                     return Optional.of(List.copyOf(result));
                 }
             }
+            public Optional<SealedFreshReadSet> captureSealedFreshReadSets(List<FreshLane> requested,
+                                                                          int reservedActiveSlots)throws IOException {
+                synchronized(SavedWorldStart.this) {
+                    check();
+                    Objects.requireNonNull(requested);
+                    // This count is supplied only by a caller that has proved simultaneous
+                    // active-slot admission. Do not infer reservations from storage itself.
+                    if(!freshReadOwner()||reservedActiveSlots<2||reservedActiveSlots>25
+                            ||requested.size()!=reservedActiveSlots)return Optional.empty();
+                    var lanes=List.copyOf(requested);
+                    if(lanes.size()!=reservedActiveSlots)return Optional.empty();
+                    var captured=captureFreshReadSets(lanes);
+                    if(captured.isEmpty())return Optional.empty();
+                    return freshVersions.seal(lanes,captured.orElseThrow());
+                }
+            }
+            public FreshPublication publishSealedFresh(SealedFreshReadSet witness,FreshLane lane,
+                                                       FreshStockLighting.Generated generated)throws IOException {
+                synchronized(SavedWorldStart.this) {
+                    check();
+                    if(!freshReadOwner()||!(witness instanceof StockFreshReadVersions.Sealed group)
+                            ||!freshVersions.owns(group))return new FreshPublication(FreshStatus.STALE,Optional.empty());
+                    // Identity (not merely equal coordinates) ties a receipt to the exact
+                    // captured permit. Every accepted attempt consumes its lane once.
+                    var read=freshVersions.consume(group,lane);
+                    if(read==null)return new FreshPublication(FreshStatus.STALE,Optional.empty());
+                    if(!read.permit().get())return new FreshPublication(FreshStatus.WITHDRAWN,Optional.empty());
+                    if(!read.position().equals(generated.document().position())) {
+                        group.abort();
+                        throw new IOException("sealed read-set position differs");
+                    }
+                    if(!freshVersions.current(group,read)) {
+                        group.abort();
+                        return new FreshPublication(FreshStatus.STALE,Optional.empty());
+                    }
+                    var before=freshVersions.beforeCreation(read);
+                    var creation=new FreshCreation();
+                    try {
+                        var body=publishIfAbsent(read.position(),generated,read.permit(),creation);
+                        if(creation.committed) {
+                            freshVersions.created(group,before);
+                            return new FreshPublication(FreshStatus.READY,body);
+                        }
+                        // A loaded winner is not our absent-to-new receipt. Leave the
+                        // whole group; ordinary fallback may independently load it.
+                        if(body.isPresent()) {
+                            group.abort();
+                            return new FreshPublication(FreshStatus.STALE,Optional.empty());
+                        }
+                        return new FreshPublication(FreshStatus.WITHDRAWN,Optional.empty());
+                    }catch(IOException|RuntimeException failure) {
+                        group.abort();
+                        throw failure;
+                    }
+                }
+            }
             public FreshPublication publishFresh(FreshReadSet read,FreshStockLighting.Generated generated)throws IOException {
                 synchronized(SavedWorldStart.this) {
                     check();
@@ -992,8 +1048,13 @@ public final class SavedWorldStart implements AutoCloseable {
                     return loaded(at);
                 }
             }
+            private static final class FreshCreation { boolean committed; }
             public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated generated,
                     java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {
+                return publishIfAbsent(at,generated,permitted,null);
+            }
+            private Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated generated,
+                    java.util.concurrent.atomic.AtomicBoolean permitted,FreshCreation creation)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();
                     var existing=loaded(at);
@@ -1039,6 +1100,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         throw failure;
                     }
                     recordTerrainWrite(at,document);
+                    if(creation!=null)creation.committed=true;
                     return Optional.of(full);
                 }
             }

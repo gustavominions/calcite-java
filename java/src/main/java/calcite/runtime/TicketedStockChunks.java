@@ -67,6 +67,22 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default Optional<java.util.List<FreshReadSet>> captureFreshReadSets(java.util.List<FreshLane> lanes)throws IOException {
             return Optional.empty();
         }
+        /** Opaque group of exact lane identities captured together. */
+        interface SealedFreshReadSet { java.util.List<FreshLane> lanes(); }
+        /**
+         * Optional sealed capture. The caller, not this storage interface, proves that
+         * every lane holds an already reserved same-tick physical active worker slot;
+         * reservedActiveSlots is the exact count of those reservations, not queue capacity.
+         */
+        default Optional<SealedFreshReadSet> captureSealedFreshReadSets(java.util.List<FreshLane> lanes,
+                                                                     int reservedActiveSlots)throws IOException {
+            return Optional.empty();
+        }
+        /** Only successful durable own-group creations may advance one expected region. */
+        default FreshPublication publishSealedFresh(SealedFreshReadSet group,FreshLane lane,
+                                                    FreshStockLighting.Generated generated)throws IOException {
+            return new FreshPublication(FreshStatus.STALE,Optional.empty());
+        }
         /** Strictly reject changed read sets, including earlier adjacent speculative publications. */
         default FreshPublication publishFresh(FreshReadSet read,FreshStockLighting.Generated generated)throws IOException {
             return new FreshPublication(FreshStatus.STALE,Optional.empty());
