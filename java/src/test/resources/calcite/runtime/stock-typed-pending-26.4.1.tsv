@@ -1,0 +1,27 @@
+# native 0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0 block_entity loaded additional codec; adapter SHA 0edddc567409746f16ac906a1e70221e5534662fbc7480fbfe6487c1675b9daf; zero problems.
+minecraft:hopper|minecraft:hopper|{}|{Items:[],TransferCooldown:-1}
+minecraft:hopper|minecraft:hopper|{TransferCooldown:-12.75d,Items:[{Slot:4b,id:"minecraft:iron_ingot",count:3},{Slot:1,id:"stone"},{Slot:4b,id:"minecraft:coal",count:7},{Slot:5b,id:"minecraft:stick"}]}|{Items:[{Slot:1b,count:1,id:"minecraft:stone"},{Slot:4b,count:7,id:"minecraft:coal"}],TransferCooldown:-13}
+minecraft:furnace|minecraft:furnace|{cooking_time_spent:9.8d,cooking_total_time:200s,lit_time_remaining:14L,lit_total_time:24b,speed_multiplier:1.5d,Items:[{Slot:2b,id:"minecraft:iron_ingot",count:2},{Slot:0b,id:"minecraft:iron_ore"},{Slot:0b,id:"minecraft:gold_ore",count:3}],RecipesUsed:{iron_ingot:4s}}|{Items:[{Slot:0b,count:3,id:"minecraft:gold_ore"},{Slot:2b,count:2,id:"minecraft:iron_ingot"}],RecipesUsed:{"minecraft:iron_ingot":4},cooking_time_spent:9,cooking_total_time:200,lit_time_remaining:14,lit_total_time:24,speed_multiplier:1.5f}
+minecraft:blast_furnace|minecraft:blast_furnace|{}|{Items:[],RecipesUsed:{},cooking_time_spent:0,cooking_total_time:0,lit_time_remaining:0,lit_total_time:0,speed_multiplier:1.0f}
+minecraft:smoker|minecraft:smoker|{cooking_time_spent:3.8f,cooking_total_time:100L,lit_time_remaining:9s,lit_total_time:10b,speed_multiplier:0.5f,Items:[{Slot:0b,id:"minecraft:beef",count:2},{Slot:1b,id:"minecraft:coal",count:8}],RecipesUsed:{"minecraft:cooked_beef":2}}|{Items:[{Slot:0b,count:2,id:"minecraft:beef"},{Slot:1b,count:8,id:"minecraft:coal"}],RecipesUsed:{"minecraft:cooked_beef":2},cooking_time_spent:3,cooking_total_time:100,lit_time_remaining:9,lit_total_time:10,speed_multiplier:0.5f}
+minecraft:brewing_stand|minecraft:brewing_stand|{}|{BrewTime:0,Fuel:0,Items:[],speed_multiplier:1.0f,total_brew_time:400,total_fuel:20}
+minecraft:brewing_stand|minecraft:brewing_stand|{BrewTime:11s,total_brew_time:800L,Fuel:4b,total_fuel:30.5d,speed_multiplier:2f,Items:[{Slot:4b,id:"minecraft:blaze_powder",count:3},{Slot:3b,id:"minecraft:nether_wart",count:8},{Slot:0b,id:"minecraft:glass_bottle",count:1}]}|{BrewTime:11,Fuel:4,Items:[{Slot:0b,count:1,id:"minecraft:glass_bottle"},{Slot:3b,count:8,id:"minecraft:nether_wart"},{Slot:4b,count:3,id:"minecraft:blaze_powder"}],speed_multiplier:2.0f,total_brew_time:800,total_fuel:30}
+minecraft:campfire|minecraft:campfire|{Items:[{Slot:3b,id:"minecraft:potato",count:1},{Slot:0b,id:"minecraft:beef"},{Slot:3b,id:"minecraft:cod",count:1}],CookingTimes:[I;2,5],CookingTotalTimes:[I;600,500,400,300,200]}|{CookingTimes:[I;2,5,0,0],CookingTotalTimes:[I;600,500,400,300],Items:[{Slot:0b,count:1,id:"minecraft:beef"},{Slot:3b,count:1,id:"minecraft:cod"}]}
+minecraft:campfire|minecraft:soul_campfire|{}|{CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,0,0],Items:[]}
+minecraft:shulker_box|minecraft:shulker_box|{Items:[{Slot:26L,id:"stone",count:2},{Slot:1.9f,id:"dirt",count:1},{Slot:1b,id:"glass",count:3},{id:"apple"},{Slot:27b,id:"stick",count:7},{Slot:-1b,id:"torch"}]}|{Items:[{Slot:0b,count:1,id:"minecraft:apple"},{Slot:1b,count:3,id:"minecraft:glass"},{Slot:26b,count:2,id:"minecraft:stone"}]}
+minecraft:shulker_box|minecraft:white_shulker_box|{Items:[]}|{}
+minecraft:shulker_box|minecraft:orange_shulker_box|{}|{}
+minecraft:shulker_box|minecraft:magenta_shulker_box|{Items:[{Slot:27b,id:"stone"}]}|{}
+minecraft:shulker_box|minecraft:light_blue_shulker_box|{Items:[{Slot:2b,id:"minecraft:stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}
+minecraft:shulker_box|minecraft:yellow_shulker_box|{Items:[{Slot:-1b,id:"stone"}]}|{}
+minecraft:shulker_box|minecraft:lime_shulker_box|{Items:[{Slot:2L,id:"stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}
+minecraft:shulker_box|minecraft:pink_shulker_box|{Items:[]}|{}
+minecraft:shulker_box|minecraft:gray_shulker_box|{Items:[{Slot:2L,id:"stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}
+minecraft:shulker_box|minecraft:light_gray_shulker_box|{Items:[]}|{}
+minecraft:shulker_box|minecraft:cyan_shulker_box|{Items:[{Slot:2L,id:"stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}
+minecraft:shulker_box|minecraft:purple_shulker_box|{Items:[]}|{}
+minecraft:shulker_box|minecraft:blue_shulker_box|{Items:[{Slot:2L,id:"stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}
+minecraft:shulker_box|minecraft:brown_shulker_box|{Items:[]}|{}
+minecraft:shulker_box|minecraft:green_shulker_box|{Items:[{Slot:2L,id:"stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}
+minecraft:shulker_box|minecraft:red_shulker_box|{Items:[]}|{}
+minecraft:shulker_box|minecraft:black_shulker_box|{Items:[{Slot:2L,id:"stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}

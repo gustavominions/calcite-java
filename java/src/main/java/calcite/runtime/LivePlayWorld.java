@@ -780,6 +780,28 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Native ordinary empty dispenser/dropper trigger, flags 2. The
+     * four-turn dispense must be scheduled before the outward rising state,
+     * but never before the corresponding physical replacement. */
+    boolean replaceDispenserPower(BlockPos pos,int expected,int state,Runnable schedule)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int kind=registry.blockType(expected);
+        if(!StockEmptyDispenser.kind(kind)||registry.blockType(state)!=kind||level.block(pos).orElse(-1)!=expected
+                ||!StockEmptyDispenser.matches(this,pos,expected))return false;
+        String old=registry.commandText(expected),next=registry.commandText(state);
+        boolean rising=old.contains("triggered=false");
+        if(!next.equals(old.replace(rising?"triggered=false":"triggered=true",rising?"triggered=true":"triggered=false"))
+                ||(rising&&(schedule==null||!StockEmptyDispenser.empty(this,pos,expected)))||(!rising&&schedule!=null))return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,schedule==null?null:new PowerFeedback(schedule,null));
+        flush();return true;
+    }
+
     /** Native hopper power edges use flags 2. Keep the existing Java
      * scheduled transfer wake behind the durable enabled receipt. */
     boolean replaceHopperPower(BlockPos pos,int expected,int state,Runnable wake)throws IOException{

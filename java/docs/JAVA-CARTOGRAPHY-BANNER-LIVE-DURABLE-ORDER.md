@@ -22,8 +22,10 @@ frame icons still deny fixed-frame admission. Banner-only order
 retention does not change the existing locked/nontracking,
 unchanged-marker fixed-frame gate or any recipient rules. Map
 identity is still checked. Generic map postprocess keeps its
-previous admission. Larger plain lists retain the previous
-behavior; resize/tree-bin packing is not claimed by this cut.
+previous admission. This initial seven-row cut did not claim larger plain list
+ordering. See the later
+[JAVA-CARTOGRAPHY-BANNER-RESIZE-ORDER.md](JAVA-CARTOGRAPHY-BANNER-RESIZE-ORDER.md)
+for bounded plain lists through native resize and tree-bin ordering.
 
 `StockCartographyTrackingLockOwnerTest` uses real FULL Anvil
 cartography menus, physical players/maps/index and actual take

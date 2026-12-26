@@ -12,7 +12,8 @@ import java.util.*;
  */
 final class StockSavedMapDecorations {
     private StockSavedMapDecorations(){}
-    private static final int FRAME=1,BANNERS=10,MAX_ROWS=256,MAX_LABEL_UNITS=256*1024;
+    static final int MAX_ROWS=256;
+    private static final int FRAME=1,BANNERS=10,MAX_LABEL_UNITS=256*1024;
     private static final int MAX_LABEL_WIRE=3*MAX_LABEL_UNITS+8*MAX_ROWS,MAX_ONE_LABEL=16384,MAX_NODES=512,MAX_POSITION_VALUES=64;
     record Mark(String key,int kind,int x,int z,double yaw,Optional<Tag> name){}
 

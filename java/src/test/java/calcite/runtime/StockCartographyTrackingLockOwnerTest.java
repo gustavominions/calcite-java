@@ -113,7 +113,26 @@ public final class StockCartographyTrackingLockOwnerTest {
         var parsed=CommandSnbtPrefix.read(text,0).orElseThrow();
         eq(parsed.translation(),null);eq(parsed.end(),text.length());return parsed.value();
     }
+    private static final int[][] TREE_BANNERS={
+            {-60,67,57},{-58,64,32},{-56,69,22},{-53,82,40},{-52,71,-13},
+            {-52,84,-34},{-51,66,36},{-50,68,-38},{-49,69,-8},{-49,84,5},
+            {-46,86,-43},{-45,64,-41},{-43,65,2},{-40,73,56},{-36,75,21},
+            {-31,72,35},{-30,83,-7},{-29,72,-60},{-22,68,-37},{-14,65,16},
+            {-14,86,10},{-13,70,-7},{-13,83,-28},{-6,65,-1},{-2,74,-38}};
+    private static ListTag largePlain(String style){
+        int count=style.equals("plain-tree-25")?25:Integer.parseInt(style.substring("plain-resize-".length()));
+        var rows=new ArrayList<Tag>(count);
+        boolean cluster=style.equals("plain-tree-25")||count>=256;
+        for(int i=0;i<count;i++){
+            int[] pos=cluster&&i<TREE_BANNERS.length?TREE_BANNERS[i]:new int[]{(i*37+7)%121-60,120+i/121,(i*53+11)%121-60};
+            var m=new LinkedHashMap<String,Tag>();
+            m.put("pos",new IntArrayTag(pos));m.put("name",new StringTag("Banner "+i));
+            rows.add(new CompoundTag(m));
+        }
+        return new ListTag(10,rows);
+    }
     private static ListTag labels(String style){
+        if(style.startsWith("plain-resize-")||style.equals("plain-tree-25"))return largePlain(style);
         if(style.equals("plain")||style.endsWith("frames"))return new ListTag(10,List.of(new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{8,64,-8}),
                 "color",new StringTag("red"),"name",new StringTag("north")))));
         if(style.equals("seven-collision")||style.equals("eight")){
@@ -144,15 +163,16 @@ public final class StockCartographyTrackingLockOwnerTest {
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         String extra="glass_pane";var step=StockItemTransient.MapStep.LOCK;
         boolean extended=!style.equals("plain"),frameCopy=style.equals("saved-frames"),tracking=!scenario.equals("nontracking");
-        boolean ordered=Set.of("reverse","collision","plain-reverse","seven-collision").contains(style);
+        boolean large=style.startsWith("plain-resize-")||style.equals("plain-tree-25");
+        boolean ordered=large||Set.of("reverse","collision","plain-reverse","seven-collision").contains(style);
         boolean positive=(scenario.equals("fresh")||scenario.equals("passive")||scenario.equals("nontracking"))&&
-                (style.equals("plain")||style.equals("rich")||frameCopy||ordered);
+                (style.equals("plain")||style.equals("rich")||frameCopy||ordered)&&!style.equals("plain-resize-257");
         boolean named=!scenario.equals("passive");
         var sourceStack=named?map(1):new Stack(StockItemData.id("minecraft:filled_map"),1,List.of(new Change(Component.MAP_ID,new NumberValue(3))));
         var folder=root.resolve("data/minecraft/maps");var source=folder.resolve("3.dat");var index=folder.resolve("last_id.dat");
         byte[] pixels=new byte[16384];pixels[5]=42;pixels[16383]=(byte)215;
         var banner=labels(style);
-        var expectedBanner=ordered?new ListTag(10,style.equals("collision")?
+        var expectedBanner=large?null:ordered?new ListTag(10,style.equals("collision")?
                 List.of(banner.elements().get(0),banner.elements().get(3),banner.elements().get(1),banner.elements().get(2)):
                 style.equals("seven-collision")?java.util.stream.Stream.concat(java.util.stream.Stream.of(banner.elements().getLast()),
                         banner.elements().subList(0,6).stream()).toList():banner.elements().reversed()):banner;
@@ -265,6 +285,14 @@ public final class StockCartographyTrackingLockOwnerTest {
             owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(gui.id),ignored->{});
             if(named)eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
             var data=maps.snapshot(4);eq(data.locked(),true);eq(data.tracking(),tracking);
+            if(large){
+                // Native packed order is the independent exact stdout
+                // witness below. Verify that no raw row was lost or
+                // rewritten, then compare the real physical cold list.
+                expectedBanner=(ListTag)data.contents().banners();
+                eq(expectedBanner.elements().size(),banner.elements().size());
+                eq(new HashSet<>(expectedBanner.elements()),new HashSet<>(banner.elements()));
+            }
             eq(data.contents().banners(),expectedBanner);eq(Arrays.equals(data.contents().colors().value(),pixels),true);
             if(ordered){
                 var signature=new ArrayList<String>();
@@ -349,6 +377,16 @@ public final class StockCartographyTrackingLockOwnerTest {
                 if(args.length>2){System.out.print(order);return;}
                 eq(digest(order.toString()),"2cc3508b0be6ce1150f98ecd2426af24a2537aea611c816ef803ae7d08a90c33");
             }
+            if(args.length<3||args[2].equals("--native-large-banner-order")){
+                var largeOrder=new StringBuilder();
+                largeOrder.append(exercise(root.resolve("resize-13"),recipes,"fresh","plain-resize-13"));
+                largeOrder.append(exercise(root.resolve("resize-49"),recipes,"passive","plain-resize-49"));
+                largeOrder.append(exercise(root.resolve("tree-25"),recipes,"fresh","plain-tree-25"));
+                largeOrder.append(exercise(root.resolve("resize-256"),recipes,"nontracking","plain-resize-256"));
+                eq(exercise(root.resolve("resize-257-denied"),recipes,"fresh","plain-resize-257"),"");
+                if(args.length>2){System.out.print(largeOrder);return;}
+                eq(digest(largeOrder.toString()),"abc6adf96e6cace7e3941fe217e0fee3c18f83adc085e0b24514ae48a0490b29");
+            }
             var frames=new StringBuilder();
             for(var scenario:List.of("fresh","passive","nontracking"))frames.append(exercise(root.resolve("frames-"+scenario),recipes,scenario,"saved-frames"));
             eq(exercise(root.resolve("frames-observed"),recipes,"frame","saved-frames"),"");
@@ -357,7 +395,7 @@ public final class StockCartographyTrackingLockOwnerTest {
             if(args.length>2&&args[2].equals("--native-frames"))System.out.print(frames);
             else {
                 eq(digest(frames.toString()),"b12135610d8cfd2fa53b71ab630d6af09ed2fa71003fc2874076ad9bb6bf249b");
-                System.out.println("saved-only map LOCK: passive rich banners, exact live/durable bounded banner order, actual transient copied saved frame icons during live owner, no frame index saved, cold packet excludes old frames, actual frame/dynamic/invalid sources refused");
+                System.out.println("saved-only map LOCK: passive rich banners, exact live/durable bounded plain/rich banner order including resize/tree, actual transient copied saved frame icons during live owner, no frame index saved, cold packet excludes old frames, actual frame/dynamic/invalid sources refused");
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

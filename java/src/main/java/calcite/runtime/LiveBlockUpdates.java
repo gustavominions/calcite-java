@@ -972,13 +972,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
                 || stockCopperBulbKind(registry.blockType(s))||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s)
-                ||stockSkullKind(registry.blockType(s))||LiveBigDripleaf.leaf(s);
+                ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s);
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -1193,6 +1193,30 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             }
             return;
         }
+        if(LiveTorchLadderSupport.handles(s)){
+            boolean floor=LiveTorchLadderSupport.floor(s),wet=LiveTorchLadderSupport.ladder(s)&&fluids.waterlogged(s);
+            var toward=floor?Direction.DOWN:facing(s).opposite();
+            if(LiveTorchLadderSupport.invalid(toward,direction,()->{
+                var support=toward.move(pos);int soil=world.state(support).orElse(-1);
+                return floor?fluids.plantCenterSupport(support,soil,Direction.UP):fluids.growingPlantSupport(support,soil,toward.opposite());
+            })){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }else if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            return;
+        }
+        if(LiveLanternSupport.handles(s)){
+            boolean wet=fluids.waterlogged(s),hanging=flag(s,"hanging");
+            if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(LiveLanternSupport.invalid(hanging,direction,()->{
+                var support=direction.move(pos);int soil=world.state(support).orElse(-1);
+                return LiveLanternSupport.support(soil,direction.opposite(),()->fluids.plantCenterSupport(support,soil,direction.opposite()));
+            })){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }
+            return;
+        }
         if(LiveCeilingPlants.handles(s)){
             boolean wet=fluids.waterlogged(s);
             int shape=LiveCeilingPlants.shape(s,direction,wet,()->LiveCeilingPlants.support(s,pos,world,fluids));
@@ -1364,6 +1388,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         } else if (is(s, "redstone_lamp")) {
             if (powered && !flag(s,"lit")) lampLit(pos,s,true);
             else if (!powered && flag(s,"lit")) world.scheduleBlock(blockKind(s), pos, 4, 0);
+        } else if (StockEmptyDispenser.kind(registry.blockType(s))) {
+            // Native dispensers also read the power received at the block above.
+            emptyDispenserPower(pos,s,powered||signals.hasNeighbor(pos.offset(0,1,0),true));
         } else if (stockSkullKind(registry.blockType(s))) {
             // AbstractSkullBlock.neighborChanged: only POWERED changes, with
             // UPDATE_CLIENTS. The passive skull block entity is retained.
@@ -1385,6 +1412,16 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(flag(s,"lit")==torchPowered(s,pos)&&!world.willBlockTickThisTick(kind,pos))
                 world.scheduleBlock(kind,pos,2,0);
         }
+    }
+    /** Native empty dispenser/dropper trigger, without advertising any
+     * nonempty dispense behavior. A falling state edge remains safe even
+     * if an item arrived since the supported empty rising edge. */
+    private void emptyDispenserPower(BlockPos pos,int state,boolean powered){
+        if(powered==flag(state,"triggered"))return;
+        if(powered&&!StockEmptyDispenser.empty(world,pos,state))return;
+        int next=with(state,"triggered",Boolean.toString(powered));
+        try{world.replaceDispenserPower(pos,state,next,powered?()->world.scheduleBlock(blockKind(state),pos,4,0):null);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     // Pinned 26.4.1 registry: seven pairs of floor/wall skull types.
     static boolean stockSkullKind(int kind){return kind>=510&&kind<=523;}
@@ -1426,6 +1463,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        if(StockEmptyDispenser.kind(registry.blockType(s))){
+            // dispense_from finds no nonempty slot: one failure level event,
+            // without a random selection or requiring the trigger still high.
+            if(StockEmptyDispenser.empty(world,pos,s))fluids.event(pos,1001,0);
+            return;
+        }
+
         // SculkSensorBlock.tick (world/sources.calx): retain the sensor's other
         // properties and its live block entity. An arbitrary saved cooldown
         // can still carry power, so only the active transition clears it.
@@ -1750,6 +1794,25 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         };
     }
     boolean savedSensorInactive(int state){return sculkSensor(state)&&"inactive".equals(prop(state,"sculk_sensor_phase"));}
+    /** Native calibrated back input, only known air/direct stock target or redstone block. */
+    OptionalInt isolatedCalibratedBackSignal(BlockPos pos,int state){
+        if(!is(state,"calibrated_sculk_sensor")||!savedSensorInactive(state))return OptionalInt.empty();
+        Direction face=facing(state);if(face==null)return OptionalInt.empty();
+        Direction back=face.opposite();var inputPos=back.move(pos);var input=world.state(inputPos);
+        if(input.isEmpty())return OptionalInt.empty();int s=input.getAsInt();
+        if(!isAir(s)&&!is(s,"target")&&!is(s,"redstone_block"))return OptionalInt.empty();
+        if(conductor(s,inputPos)){
+            // Prove the direct inputs of a potentially conducting stock target
+            // are neutral except this checked inactive sensor. No unknown wire,
+            // solid-conductor chain or arbitrary source inference.
+            for(var side:Direction.values()){
+                var neighbor=side.move(inputPos);var value=world.state(neighbor);
+                if(value.isEmpty()||!isAir(value.getAsInt())&&!(neighbor.equals(pos)&&value.getAsInt()==state))
+                    return OptionalInt.empty();
+            }
+        }
+        return OptionalInt.of(signals.signal(inputPos,back,true));
+    }
     boolean activateSavedSensor(BlockPos pos,CompoundTag expected,CompoundTag listener,int frequency,int power,int state)throws IOException{
         if(!savedSensorInactive(state)||power<1||power>15)return false;
         int active=with(with(state,"sculk_sensor_phase","active"),"power",Integer.toString(power));

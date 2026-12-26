@@ -77,15 +77,64 @@ public final class SavedPendingBlockEntity {
 
     public static boolean waiting(ChunkNbtDocument doc){
         return doc.tag().children().get("block_entities") instanceof ListTag rows
-                &&rows.elements().stream().anyMatch(candidate->row(doc,candidate,true)!=null);
+                &&rows.elements().stream().anyMatch(candidate->row(doc,candidate,true)!=null||typedPackedRow(doc,candidate)!=null);
     }
 
     private static final Set<String> FRESH_FULL=Set.of("minecraft:hopper","minecraft:shulker_box",
             "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire");
 
+    /** Ordinary loaded stations and hopper/shulker/campfire bodies have a distinct
+     * waiting path: unlike DUMMY, their saved fields (even missing totals)
+     * go through the loaded codec. Do not admit unsupported fields into a
+     * path that would discard them on save, or extend the proto row reader. */
+    private static final Set<String> FULL_LOADED_PACKED=Set.of("minecraft:hopper","minecraft:shulker_box","minecraft:furnace",
+            "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire");
+    private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
+    private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
+        if(!(candidate instanceof CompoundTag row))return null;
+        var f=row.children();
+        if(!(f.get("id") instanceof StringTag id)||!FULL_LOADED_PACKED.contains(id.value())||
+                !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
+                doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
+                !(f.get("keepPacked") instanceof ByteTag packed)||packed.value()==0||
+                f.containsKey("components")&&!(f.get("components") instanceof CompoundTag c&&c.children().isEmpty()))return null;
+        var pos=position(row);if(pos==null||!pos.chunk().equals(doc.position()))return null;
+        boolean heat=HEAT_STATIONS.contains(id.value()),brew=BREWING.equals(id.value());
+        var timers=heat?HEAT_FIELDS:brew?BREW_FIELDS:id.value().equals("minecraft:hopper")?List.of("TransferCooldown"):List.<String>of();
+        for(var key:f.keySet()){
+            if(TYPED_META.contains(key))continue;
+            if(timers.contains(key)){
+                var number=ChunkSidecarNbt.number(f.get(key));
+                if(number==null||!Double.isFinite(number.doubleValue()))return null;
+            }else if((heat||brew)&&SPEED.equals(key)){
+                var number=ChunkSidecarNbt.number(f.get(key));
+                if(number==null||!Float.isFinite(number.floatValue()))return null;
+            }else if(heat&&RECIPES.equals(key)){
+                if(!(f.get(key) instanceof CompoundTag recipes))return null;
+                for(var value:recipes.children().values()){
+                    var number=ChunkSidecarNbt.number(value);
+                    if(number==null||!Double.isFinite(number.doubleValue()))return null;
+                }
+            }else if(id.value().equals("minecraft:campfire")&&(key.equals("CookingTimes")||key.equals("CookingTotalTimes"))){
+                if(!(f.get(key) instanceof IntArrayTag))return null;
+            }else return null;
+        }
+        if(f.containsKey("Items")){
+            if(!(f.get("Items") instanceof ListTag list)||list.elements().size()>4096||
+                    !list.elements().isEmpty()&&list.elementType()!=10)return null;
+            for(var item:list.elements()){
+                if(!(item instanceof CompoundTag stack)||!STACK.containsAll(stack.children().keySet()))return null;
+                var slot=ChunkSidecarNbt.number(stack.children().get("Slot"));
+                var count=ChunkSidecarNbt.number(stack.children().get("count"));
+                if(slot!=null&&!Double.isFinite(slot.doubleValue())||count!=null&&!Double.isFinite(count.doubleValue()))return null;
+            }
+        }
+        return row;
+    }
+
     /** The current FULL pending DUMMY is a fresh block entity of its real
      * block, not a load of missing NBT. Keep the separate limited proto
-     * completion and typed-packed paths unchanged. */
+     * completion separate from the typed-loaded path. */
     private static String freshPendingType(ChunkNbtDocument doc,int state){
         if(state<0||state>=ChunkProperties.vanilla26_4_1().stateCount())return null;
         String existing=type(state);
@@ -101,9 +150,18 @@ public final class SavedPendingBlockEntity {
         var f=row.children();int x=((IntTag)f.get("x")).value(),y=((IntTag)f.get("y")).value(),z=((IntTag)f.get("z")).value();
         if(y<body.minY()||y>=body.maxYExclusive())return Optional.empty();
         int state=body.block(x&15,y,z&15);
-        String type=new StringTag("DUMMY").equals(f.get("id"))?freshPendingType(doc,state):type(state);
+        String id=((StringTag)f.get("id")).value();
+        boolean loaded=FULL_LOADED_PACKED.contains(id);
+        String type=id.equals("DUMMY")||loaded?freshPendingType(doc,state):type(state);
         if(type==null)return Optional.empty();
-        var out=ownFields(type,row);
+        Map<String,Tag> out;
+        if(loaded){
+            if(!id.equals(type))return Optional.empty();
+            // Only fully decoded families can leave this packed state;
+            // malformed or unsupported rows retain their exact before-image.
+            try{out=BlockEntitySaveOracle.readPendingContainer(type,f);}
+            catch(IllegalArgumentException|UnsupportedOperationException unsupported){return Optional.empty();}
+        }else out=ownFields(type,row);
         if(out==null)return Optional.empty();
         out.put("components",new CompoundTag(Map.of()));out.put("id",new StringTag(type));
         out.put("x",f.get("x"));out.put("y",f.get("y"));out.put("z",f.get("z"));out.put("keepPacked",new ByteTag((byte)0));
@@ -715,6 +773,7 @@ public final class SavedPendingBlockEntity {
         List<Tag> next=null;
         for(int i=0;i<rows.elements().size();i++){
             var entry=rows.elements().get(i);var candidate=row(doc,entry,packed);
+            if(candidate==null&&packed)candidate=typedPackedRow(doc,entry);
             boolean plain=false;
             if(candidate==null&&!packed){
                 candidate=activePlainRow(doc,entry);

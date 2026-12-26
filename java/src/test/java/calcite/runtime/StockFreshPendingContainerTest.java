@@ -94,7 +94,7 @@ public final class StockFreshPendingContainerTest {
         rows.add(set(dummy(B,7,1),"keepPacked",i(1))); // non-Byte remains outside the packed lane
         rows.add(set(dummy(B,9,1),"keepPacked",b(0)));
         rows.add(set(dummy(B,11,1),"x",new LongTag(B.x()*16+11)));
-        rows.add(set(dummy(B,13,1),"id",new StringTag("minecraft:shulker_box"))); // typed packed not extended
+        rows.add(set(set(dummy(B,13,1),"id",new StringTag("minecraft:shulker_box")),"fixture:extra",MARKER)); // unsupported typed field remains packed
         rows.add(dummy(B,15,1)); // unsupported fresh type stays packed
         return body(B,palette,rows);
     }

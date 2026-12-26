@@ -96,11 +96,14 @@ public final class StockMapScaling implements IntFunction<Integer> {
         private SavedContents lockedCopy(boolean cartography){
             if(marks!=null||!copyableBanners(cartography))return null;
             Tag stored=banners;
-            if(cartography&&banners instanceof ListTag list&&list.elements().size()>1&&list.elements().size()<=7){
+            if(cartography&&banners instanceof ListTag list&&list.elements().size()>1&&list.elements().size()<=StockSavedMapDecorations.MAX_ROWS){
                 // MapData.pack iterates the native JavaHashMap banner
-                // index. At most seven unique keys cannot resize or
-                // treeify its default 16 buckets. HashMap iteration
-                // gives their exact bucket order and collision chain.
+                // index. The native calx_jtable implements Java's
+                // default HashMap resize, split and tree-bin ordering,
+                // and locked_copy copies its table structure. Inserting
+                // the same canonical ASCII position keys into a default
+                // HashMap recreates that order. Rich label copies still
+                // retain their separate seven-row bound.
                 var index=new java.util.HashMap<String,Tag>();
                 for(var row:list.elements()){
                     int[] at=((IntArrayTag)((CompoundTag)row).children().get("pos")).value();

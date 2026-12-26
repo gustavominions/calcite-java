@@ -17,7 +17,7 @@ import java.util.*;
 final class LiveSavedVibrations {
     private static final StringTag SENSOR=new StringTag("minecraft:sculk_sensor");
     private static final StringTag CALIBRATED=new StringTag("minecraft:calibrated_sculk_sensor");
-    static final int NOTE_POST_RADIUS=16,NOTE_LISTENER_RADIUS=8;
+    static final int NOTE_POST_RADIUS=16,NOTE_LISTENER_RADIUS=8,CALIBRATED_LISTENER_RADIUS=16;
     private static final Set<String> WOOL=Set.of("minecraft:white_wool","minecraft:orange_wool","minecraft:magenta_wool",
             "minecraft:light_blue_wool","minecraft:yellow_wool","minecraft:lime_wool","minecraft:pink_wool","minecraft:gray_wool",
             "minecraft:light_gray_wool","minecraft:cyan_wool","minecraft:purple_wool","minecraft:blue_wool","minecraft:brown_wool",
@@ -189,7 +189,9 @@ final class LiveSavedVibrations {
     /** Native source-less new-state BLOCK_CHANGE of actual random berry growth (CAL-1293). */
     void berryGrown(BlockPos from,int before,int after){
         if(particle==null||!LiveRandomBlockTicks.validBerryGrowth(before,after)||world.state(from).orElse(-1)!=after)return;
-        postSourceLess(from,"minecraft:block_change");
+        // This source posts after flags2. Its actual settled back input is
+        // known here; other emitter admission cutoffs remain unchanged.
+        postSourceLess(from,"minecraft:block_change",true);
     }
     /** Actual scheduled stock frosted-ice primary aging, not neighbor melt or player stepping. */
     Candidate frostedAgeCandidate(BlockPos from,int before,int after){
@@ -263,15 +265,18 @@ final class LiveSavedVibrations {
                 Boolean.toString(opened).equals(blocks.prop(expected,"open")))return null;
         return prepareSourceLess(from,opened?"minecraft:block_open":"minecraft:block_close");
     }
-    private void postSourceLess(BlockPos from,String eventName){
-        var candidate=prepareSourceLess(from,eventName);
+    private void postSourceLess(BlockPos from,String eventName){postSourceLess(from,eventName,false);}
+    private void postSourceLess(BlockPos from,String eventName,boolean calibratedBerry){
+        var candidate=prepareSourceLess(from,eventName,calibratedBerry);
         if(candidate==null)return;
         try{
             if(!world.blockEntityField(candidate.target(),"listener",candidate.listener()))
                 throw new IOException("stock event candidate lost its checked owner");
         }catch(IOException e){throw new UncheckedIOException(e);}
     }
-    private Candidate prepareSourceLess(BlockPos from,String eventName){
+    private Candidate prepareSourceLess(BlockPos from,String eventName){return prepareSourceLess(from,eventName,false);}
+    static boolean calibratedAccepts(int input,int frequency){return input==0||input==frequency;}
+    private Candidate prepareSourceLess(BlockPos from,String eventName,boolean calibratedBerry){
         // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_DEACTIVATE and BLOCK_CHANGE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking, with no wool in the selected
         // sections: native region_has_occluder is then false, with no ray shortcut.
@@ -288,10 +293,10 @@ final class LiveSavedVibrations {
             if(entityRows instanceof ListTag rows)for(Tag raw:rows.elements()){
                 if(!(raw instanceof CompoundTag row))return null;
                 if(row.children().get("id")!=null&&OTHER.contains(row.children().get("id"))){
-                    // A single ordinary saved receiver in the source's own
-                    // column, no other recipient or calibration/attribution.
+                    // Exactly one saved receiver in the source's own column.
+                    // Only the actual berry post opts in to known calibration.
                     var f=row.children();
-                    if(receiver!=null||!SENSOR.equals(f.get("id"))||
+                    if(receiver!=null||(!SENSOR.equals(f.get("id"))&&!(calibratedBerry&&CALIBRATED.equals(f.get("id"))))||
                             !(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return null;
                     target=new BlockPos(x.value(),y.value(),z.value());
                     if(!target.chunk().equals(from.chunk())||target.x()>>4!=cx||target.z()>>4!=cz)return null;
@@ -300,16 +305,22 @@ final class LiveSavedVibrations {
             }
         }
         if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target)||!isolated(target))return null;
+        boolean calibrated=CALIBRATED.equals(receiver.children().get("id"));
+        int radius=calibrated?CALIBRATED_LISTENER_RADIUS:NOTE_LISTENER_RADIUS;
         var st=world.state(target);
-        if(st.isEmpty()||!stateMatches(st.getAsInt(),SENSOR)||!blocks.savedSensorInactive(st.getAsInt()))return null;
-        var data=carried(receiver.children().get("listener"),NOTE_LISTENER_RADIUS);
+        if(st.isEmpty()||!stateMatches(st.getAsInt(),calibrated?CALIBRATED:SENSOR)||!blocks.savedSensorInactive(st.getAsInt()))return null;
+        var data=carried(receiver.children().get("listener"),radius);
         if(data==null||data.current!=null||!plausible(data.candidate,target))return null;
         long dx=(long)from.x()-target.x(),dy=(long)from.y()-target.y(),dz=(long)from.z()-target.z();
-        if(Math.abs(dx)>NOTE_LISTENER_RADIUS||Math.abs(dy)>NOTE_LISTENER_RADIUS||Math.abs(dz)>NOTE_LISTENER_RADIUS)return null;
+        if(Math.abs(dx)>radius||Math.abs(dy)>radius||Math.abs(dz)>radius)return null;
         long squared=dx*dx+dy*dy+dz*dz;
-        if(squared==0||squared>NOTE_LISTENER_RADIUS*NOTE_LISTENER_RADIUS)return null;
+        if(squared==0||squared>radius*radius)return null;
         float distance=(float)Math.sqrt(squared);
         int frequency=LiveGameEvents.frequency(eventName);
+        if(calibrated){
+            var input=blocks.isolatedCalibratedBackSignal(target,st.getAsInt());
+            if(input.isEmpty()||!calibratedAccepts(input.getAsInt(),frequency))return null;
+        }
         long now=world.gameTime();
         if(data.candidate!=null&&!takesCandidate(data.chosenAt,now,data.candidate.distance,data.candidate.frequency,distance,frequency))return null;
         var origin=new Vec3(from.x()+.5,from.y()+.5,from.z()+.5);
