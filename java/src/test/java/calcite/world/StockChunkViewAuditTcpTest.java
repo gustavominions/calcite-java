@@ -41,6 +41,9 @@ public final class StockChunkViewAuditTcpTest {
             var lastByRealm=new HashMap<String,Long>();
             var workCuts=new HashMap<String,WorkTurn>();
             int workTurns=0,workJobs=0;
+            int issuedJobs=0,admittedJobs=0,observations=0;
+            var jobsByRealm=new HashMap<String,Map<Long,StockCompletionReceipt>>();
+            var nextByRealm=new HashMap<String,Long>();
             for(var event:decoded.records()){
                 if(event.tag()==ReplayInputTape.TICK)ticks++;
                 if(event.tag()==StockReadyReceipt.TAG){
@@ -50,6 +53,29 @@ public final class StockChunkViewAuditTcpTest {
                     lastByRealm.put(receipt.dimension(),receipt.order());
                     readyByRealm.computeIfAbsent(receipt.dimension(),k->new HashMap<>()).put(receipt.position(),receipt);
                     publications++;continue;
+                }
+                if(event.tag()==StockCompletionReceipt.TAG){
+                    var receipt=StockCompletionReceipt.decode(event.body());var dim=receipt.dimension();
+                    var jobs=jobsByRealm.computeIfAbsent(dim,k->new HashMap<>());
+                    var previous=jobs.get(receipt.serial());
+                    if(receipt.state()==StockCompletionReceipt.State.ISSUED){
+                        long next=nextByRealm.getOrDefault(dim,0L)+1L;
+                        if(receipt.serial()!=next||previous!=null)throw new AssertionError("nonsequential real job issue");
+                        nextByRealm.put(dim,next);issuedJobs++;
+                        var turn=workCuts.get(dim);if(turn!=null)turn.issued(receipt);
+                    }else{
+                        if(previous==null||!sameJob(previous,receipt))throw new AssertionError("observation belongs to another real job");
+                        if(receipt.state()==StockCompletionReceipt.State.ADMITTED){
+                            if(previous.state()!=StockCompletionReceipt.State.ISSUED)throw new AssertionError("duplicate or unissued job acceptance");
+                            admittedJobs++;
+                        }else{
+                            if(previous.state()==StockCompletionReceipt.State.ISSUED||
+                                    (previous.state()!=StockCompletionReceipt.State.ADMITTED&&previous.state()!=StockCompletionReceipt.State.PENDING
+                                            &&previous.state()!=receipt.state()))throw new AssertionError("nonmonotonic real worker observation");
+                            observations++;
+                        }
+                    }
+                    jobs.put(receipt.serial(),receipt);continue;
                 }
                 if(event.tag()==StockWorkReceipt.TAG){
                     var receipt=StockWorkReceipt.decode(event.body());String dim=receipt.dimension();
@@ -82,6 +108,9 @@ public final class StockChunkViewAuditTcpTest {
                     case ACCEPTED_BATCH->batches.computeIfAbsent(receipt.connection(),k->new ArrayList<>()).add(receipt.positions());
                 }
             }
+            if(issuedJobs!=workJobs||admittedJobs!=issuedJobs||observations==0)
+                throw new AssertionError("missing actual accepted job/Future observations");
+            System.out.println(issuedJobs+" real jobs accepted, "+observations+" owner Future observations");
             if(!workCuts.isEmpty()||workTurns==0||workJobs==0)throw new AssertionError("missing work turns/job admission");
             System.out.println(workTurns+" complete queue turns, "+workJobs+" actual job submissions");
             if(publications==0||hits==0||misses==0||arrivals==0||wire.size()!=2||batches.size()!=2)throw new AssertionError("missing real owner cuts");
@@ -197,10 +226,14 @@ public final class StockChunkViewAuditTcpTest {
     private static void drain(SavedWorldTcpAdmissionTest.Client c,WireCuts trace)throws Exception{
         for(int i=0;i<512;i++){var p=c.next();if(p==null)return;trace.observe(p);}throw new AssertionError("did not drain");
     }
+    private static boolean sameJob(StockCompletionReceipt a,StockCompletionReceipt b){
+        return a.dimension().equals(b.dimension())&&a.serial()==b.serial()&&a.kind()==b.kind()
+                &&a.position().equals(b.position())&&a.holder()==b.holder()&&a.epoch()==b.epoch();
+    }
     private static final class WorkTurn {
         final StockWorkReceipt.Begin begin;
         final List<ChunkPos> full=new ArrayList<>();
-        StockWorkReceipt.Attempt pending;boolean capacity;
+        StockWorkReceipt.Attempt pending;StockWorkReceipt.Job planned;boolean capacity;
         WorkTurn(StockWorkReceipt.Begin begin){this.begin=begin;}
         void attempt(StockWorkReceipt.Attempt a){
             if(pending!=null||capacity==(a.stage()==StockWorkReceipt.Stage.POLL_FULL))
@@ -212,9 +245,17 @@ public final class StockChunkViewAuditTcpTest {
         void job(StockWorkReceipt.Job j){
             if(pending==null||!pending.position().equals(j.position())||pending.holder()!=j.holder()||pending.epoch()!=j.epoch())
                 throw new AssertionError("job lacks actual demand attempt");
+            if(planned!=null)throw new AssertionError("previous job issue missing");
+            planned=j;
+        }
+        void issued(StockCompletionReceipt j){
+            if(planned==null||planned.kind()!=j.kind()||!planned.position().equals(j.position())
+                    ||planned.holder()!=j.holder()||planned.epoch()!=j.epoch())
+                throw new AssertionError("receipt did not follow its real admission attempt");
+            planned=null;
         }
         void result(StockWorkReceipt.Result r){
-            if(pending==null||r.stage()!=pending.stage()||!r.position().equals(pending.position()))
+            if(planned!=null||pending==null||r.stage()!=pending.stage()||!r.position().equals(pending.position()))
                 throw new AssertionError("result without its attempted job");
             if(r.ready())full.add(r.position());
             pending=null;

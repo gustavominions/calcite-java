@@ -51,6 +51,8 @@ public final class ResidentFloorCarryTest {
         if(kind.equals("soulmixed"))world.setBlock(11,63,8,id("stone"));
         if(kind.equals("soulwater"))world.setBlock(11,65,8,id("water"));
         if(kind.equals("soulstack"))for(int x=3;x<=13;x++)for(int z=3;z<=13;z++)world.setBlock(x,62,z,id("soul_sand"));
+        if(kind.equals("honeymixed"))world.setBlock(11,63,8,id("stone"));
+        if(kind.equals("honeywater"))world.setBlock(11,65,8,id("water"));
         return ResidentWaterFallTest.residents(level,disk,true);
     }
     private static void verify(LiveItemEntities owner,ItemEntityAnvil disk,Vec3 p,Vec3 v,double fall,boolean ground,float health)throws Exception{
@@ -79,13 +81,13 @@ public final class ResidentFloorCarryTest {
                         // at entry; exact touch is not a colliding landing.
                         float contact=1F-(1F-floorFriction(floor))*1F;
                         double across=(double)((ground?contact:1F)*AIR);
-                        double floorY=floor.equals("soul_sand")?63.875:64;
+                        double floorY=switch(floor){case "soul_sand"->63.875;case "honey_block"->63.9375;default->64;};
                         double gap=floorY-p.y();ground=wanted.y()<gap;
                         Vec3 next=new Vec3(p.x()+wanted.x(),p.y()+(ground?gap:wanted.y()),p.z()+wanted.z());
                         double dy=next.y()-p.y();if(dy<0)fall-=dy;
                         // The postmove feet or 0.500001f32-below cell may
                         // still be the soul-sand row even where airborne.
-                        double speed=floor.equals("soul_sand")&&(Math.floor(next.y())==63
+                        double speed=(floor.equals("soul_sand")||floor.equals("honey_block"))&&(Math.floor(next.y())==63
                                 ||Math.floor(next.y()-(double).500001F)==63)?(double).4F:1.0;
                         p=next;v=new Vec3((wanted.x()*speed)*across,((ground?0:wanted.y())-(noGravity?0:.08))*DRAG,(wanted.z()*speed)*across);
                         if(ground){health-=Math.max(0,(int)Math.floor(fall+1e-6-3));fall=0;}
@@ -100,9 +102,10 @@ public final class ResidentFloorCarryTest {
         Path root=Files.createTempDirectory("resident-floor-carry-refused");
         try{
             var store=new ItemEntityAnvil(root);
-            Vec3 at=kind.equals("edge")?new Vec3(12.75,64.25,8.5):start(64.25);
+            boolean honeyTop=kind.equals("honeyprior")||kind.equals("honeymixed")||kind.equals("honeywater");
+            Vec3 at=kind.equals("edge")?new Vec3(12.75,64.25,8.5):start(honeyTop?63.9375:64.25);
             Vec3 v=new Vec3(.75,-.5,-.0625);
-            var mob=body("cow",at,v,1,false,true,UUID1);
+            var mob=body("cow",at,v,kind.equals("honeydescent")||kind.equals("honeymixed")||kind.equals("honeywater")?0:1,honeyTop,true,UUID1);
             var rows=new ArrayList<CompoundTag>();
             if(kind.equals("attributes")||kind.equals("soulattrs")){
                 var f=new LinkedHashMap<>(mob.children());f.put("attributes",new ListTag(10,List.of()));mob=new CompoundTag(f);
@@ -114,13 +117,42 @@ public final class ResidentFloorCarryTest {
             }
             store.initializeIfAbsent(COL,rows,0,()->{});
             try(var level=ResidentWaterFallTest.level(0);var held=level.holdSpawn(COL)){
-                var material=kind.startsWith("soul")?"soul_sand":switch(kind){case "slime"->"slime_block";case "ice"->"ice";case "mixed"->"packed_ice";default->"stone";};
+                var material=kind.startsWith("honey")?"honey_block":kind.startsWith("soul")?"soul_sand":switch(kind){case "slime"->"slime_block";case "ice"->"ice";case "mixed"->"packed_ice";default->"stone";};
                 var owner=open(level,store,material,kind);
                 owner.tick(List.of(COL),1,2);owner.flush(1,()->{});
                 // All these witnesses leave the pre-existing approximation
                 // in place. A successful clip alone cannot certify friction.
-                verify(owner,store,new Vec3(at.x()+v.x()*.5,material.equals("soul_sand")?63.875:64,at.z()+v.z()*.5),
+                double top=switch(material){case "soul_sand"->63.875;case "honey_block"->63.9375;default->64;};
+                verify(owner,store,new Vec3(at.x()+v.x()*.5,top,at.z()+v.z()*.5),
                         new Vec3(v.x()*.5*.91,0,v.z()*.5*.91),0,true,10F);
+            }
+        }finally{clean(root);}
+    }
+    private static void honeyStickyRefused()throws Exception{
+        Path root=Files.createTempDirectory("resident-honey-sticky-refused");
+        try{
+            var store=new ItemEntityAnvil(root);
+            Vec3 at=start(65.1),v=new Vec3(0,-.4,0);
+            store.initializeIfAbsent(COL,List.of(body("cow",at,v,7.5,false,false,UUID1)),0,()->{});
+            try(var level=ResidentWaterFallTest.level(id("cobweb"));var held=level.holdSpawn(COL)){
+                level.settleBetweenTicks();level.startWork(COL,true);level.startWork(COL,false);
+                var owner=ResidentWaterFallTest.residents(level,store,true);
+                owner.tick(List.of(COL),1,2);owner.flush(1,()->{});
+                Vec3 entered=start(at.y()+v.y());
+                double vy=(v.y()-.08)*DRAG,fall=at.y()-entered.y();
+                verify(owner,store,entered,new Vec3(0,vy,0),fall,false,10F);
+                // Consume the previously armed multiplier only in a
+                // supported lane. Changing the terrain to honey does not
+                // certify the pending mixed-state move even above its top.
+                var world=level.editable(COL).orElseThrow().world();
+                world.setBlock(8,64,8,0);
+                for(int x=3;x<=13;x++)for(int z=3;z<=13;z++){
+                    world.setBlock(x,62,z,id("stone"));world.setBlock(x,63,z,id("honey_block"));
+                }
+                owner.tick(List.of(COL),2,2);owner.flush(2,()->{});
+                double requested=vy-.08;
+                Vec3 moved=start(entered.y()+requested);
+                verify(owner,store,moved,new Vec3(0,requested*.98,0),fall+(entered.y()-moved.y()),false,10F);
             }
         }finally{clean(root);}
     }
@@ -139,6 +171,19 @@ public final class ResidentFloorCarryTest {
         same(soul.bounceRestitution(),0F);same(soul.fallDistanceReduction(),0F);
         check(shapes.byState(id("soul_sand")).boxes().equals(List.of(new calcite.game.Aabb(0,0,0,1,.875,1))),"stock soul sand top");
         double boundary=64+(double).500001F;
+        var honey=shapes.factors(REG.blockType(id("honey_block")));
+        same(honey.friction(),.6F);same(honey.speedFactor(),.4F);same(honey.jumpFactor(),.5F);
+        same(honey.bounceRestitution(),0F);same(honey.fallDistanceReduction(),0F);
+        check(shapes.byState(id("honey_block")).boxes().equals(List.of(new calcite.game.Aabb(.0625,0,.0625,.9375,.9375,.9375))),"stock inset honey top");
+        // These honey turns stay above or on the inset top. No positive
+        // landing is accepted: HoneyBlock.fallOn's sound/event is separate.
+        trajectory("cow","honey_block",63.9375,new Vec3(.8,-.08,-.5),0,true,false,6,true);
+        trajectory("pig","honey_block",63.9375,new Vec3(.31,0,-.3),0,true,true,5,false);
+        trajectory("sheep","honey_block",Math.nextDown(boundary),new Vec3(.25,0,-.31),0,false,true,2,false);
+        trajectory("mooshroom","honey_block",boundary,new Vec3(.25,0,-.31),0,false,true,2,false);
+        trajectory("cow","honey_block",63.9375,new Vec3(-.25,.8,.3),0,true,false,4,false);
+        trajectory("pig","honey_block",64.5,new Vec3(.25,-.12,-.23),0,false,true,2,false);
+        trajectory("sheep","honey_block",63.9375,new Vec3(.31,0,-.25),0,true,false,4,false);
         trajectory("cow","soul_sand",63.875,new Vec3(.4,-.08,-.31),0,true,false,6,true);
         trajectory("pig","soul_sand",64.125,new Vec3(-.31,-.25,.36),1,false,false,6,false);
         trajectory("sheep","soul_sand",64.875,new Vec3(.3,-.25,.21),1,false,false,5,false);
@@ -159,7 +204,8 @@ public final class ResidentFloorCarryTest {
         trajectory("cow","stone",64.25,new Vec3(.31,-.5,-.15),1,false,true,5,false);
         trajectory("pig","dirt",64,new Vec3(.003,0,-.031),0,true,true,5,false);
         trajectory("cow","stone",64.25,new Vec3(.2,-.5,.2),7.75,false,false,1,false);
-        for(String kind:List.of("partial","slime","edge","ceiling","fluid","attributes","peer","ice","mixed","soulattrs","soulmixed","soulwater","soulstack"))refused(kind);
-        System.out.println("ResidentFloorCarryTest: twenty live floor trajectories (87 ticks, 32 soul sand and 23 packed/blue ice), three reopens and thirteen refused witnesses; exact horizontal, vertical, ground, fall and health Anvil state");
+        for(String kind:List.of("partial","slime","edge","ceiling","fluid","attributes","peer","ice","mixed","soulattrs","soulmixed","soulwater","soulstack","honeyprior","honeydescent","honeyfall","honeymixed","honeywater"))refused(kind);
+        honeyStickyRefused();
+        System.out.println("ResidentFloorCarryTest: twenty-seven live floor trajectories (112 ticks incl 25 honey, 32 soul sand and 23 packed/blue ice), four reopens and nineteen refused witnesses; exact horizontal, vertical, ground, fall and health Anvil state");
     }
 }

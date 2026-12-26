@@ -261,17 +261,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return true;
         } catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
-    /** Ordinary stock wood trapdoor use. Copper's item transformations are a separate path. */
-    public boolean useWoodenTrapdoor(BlockPos pos,int player) {
+    /** Ordinary manually opened stock trapdoor; iron remains non-hand-operable. */
+    public boolean useTrapdoor(BlockPos pos,int player) {
         var current=state(pos);
         if(current.isEmpty())return false;
         int s=current.getAsInt();
-        // CAL-2676 stock toggle_sound table. Iron and not-yet-ported copper are not opened here.
+        // CAL-2676 stock toggle_sound table. Iron is not opened here.
         String material=switch(registry.blockType(s)){
             case 369,370,371,372,373,375,376,377,378 -> "wooden";
             case 374 -> "cherry_wood";
             case 379 -> "bamboo_wood";
             case 991,992 -> "nether_wood";
+            case 1198,1199,1200,1201,1202,1203,1204,1205 -> "copper";
             default -> null;
         };
         if(material==null)return false;
@@ -283,6 +284,28 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(flag(next,"waterlogged"))fluids.scheduleDefault(pos,fluids.waterFluid());
         float pitch=fluids.random().nextFloat()*.1f+.9f;
         fluids.stockSound(pos,"minecraft:block."+material+"_trapdoor."+(open?"open":"close"),1f,pitch,player);
+        return true;
+    }
+    boolean copperTrapdoorItem(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,int player,StockPlayInventoryOwner inventory){
+        if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
+        var state=state(pos);
+        if(state.isEmpty()||!Objects.equals(held,inventory.held()))return false;
+        var plan=LiveCopperTrapdoorTransforms.plan(state.getAsInt(),held);
+        if(plan==null)return false;
+        try {
+            if(world.replace(pos,plan.state(),11).isEmpty())return false;
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        // Commit stock only after successful world persistence. This bounded
+        // receipt allows only ordinary nonbreaking axes, with no stochastic wear.
+        if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE){
+            boolean committed=plan.wax()?inventory.consumeHeld(held):inventory.wearInHand(0,held,1);
+            if(!committed)throw new IllegalStateException("copper trapdoor held stock changed");
+        }
+        if(plan.wax())fluids.eventFrom(pos,3003,0,player);
+        fluids.stockSound(pos,plan.sound(),1f,1f,player);
+        if(!plan.wax())fluids.eventFrom(pos,plan.event(),0,player);
+        inventory.countUsed(held.item());
         return true;
     }
     public boolean useRepeater(BlockPos pos) {

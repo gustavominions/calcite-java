@@ -131,6 +131,8 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();chunks.bindStockReadyAudit(tape,dimension);
     }
 
+    void bindStockCompletionAudit(){check();chunks.bindStockCompletionAudit();}
+
     /** Capture the ticket owner's current player and non-player simulation anchors. */
     RegionScheduler.Placement regionPlacement(int dimension) {
         check();

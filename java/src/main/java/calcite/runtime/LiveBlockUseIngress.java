@@ -257,7 +257,7 @@ public final class LiveBlockUseIngress {
                 if(openStation(pos,click.state()))return BlockResult.DONE;
                 if(openStorage(pos,click.state()))return BlockResult.DONE;
             } catch(calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
-            return blocks.useWoodenTrapdoor(pos,playerEntity) || blocks.useLever(pos) || blocks.useButton(pos,playerEntity) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
+            return blocks.useTrapdoor(pos,playerEntity) || blocks.useLever(pos) || blocks.useButton(pos,playerEntity) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
         }
         @Override public boolean openSpectatorMenu(PlayerBlockUse.Hit hit,int state){
             try{return openStorage(hit.pos(),state);}
@@ -268,6 +268,8 @@ public final class LiveBlockUseIngress {
                     || LiveNoteBlocks.head(StockItemData.name(stack.item()))||blocks.redstoneItem(StockItemData.name(stack.item())));
         }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.hit().hand()==Hand.MAIN&&LiveCopperTrapdoorTransforms.handles(click.state())&&blocks.copperTrapdoorItem(click.hit().pos(),click.held(),
+                    player().mode(),playerEntity,inventory))return true;
             if (click.hit().hand()==Hand.MAIN && click.held()!=null
                     && StockItemData.name(click.held().item()).equals("minecraft:firework_rocket")) {
                 if(items==null||!Objects.equals(click.held(),inventory.held()))return false;
@@ -276,7 +278,7 @@ public final class LiveBlockUseIngress {
                         point.y()+(neighbor.y()-p.y())*.15,point.z()+(neighbor.z()-p.z())*.15);
                 if(at.y()<minY||at.y()>=maxY||!border.test(neighbor)||protectedAt.test(neighbor)||!visible(neighbor))return false;
                 try {
-                    if(!items.launchFirework(click.held(),at,java.util.concurrent.ThreadLocalRandom.current()))return false;
+                    if(!items.launchOwnedFirework(playerId,click.held(),at,java.util.concurrent.ThreadLocalRandom.current()))return false;
                 } catch(IOException failure){throw new UncheckedIOException(failure);}
                 if(player().mode()!=calcite.game.AuthoritativeMovement.Mode.CREATIVE && !inventory.consumeHeld(click.held()))
                     throw new IllegalStateException("held firework changed during launch");

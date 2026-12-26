@@ -948,6 +948,16 @@ final class LiveResidentMobs {
                     if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
                     if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
                 }
+                if(nativeFloor!=null&&nativeFloor.honey()){
+                    // HoneyBlock's side slide requires feet below its top,
+                    // already excluded by the collision witness. The separate
+                    // positive-fall honey sound/event 54 is not owned here:
+                    // admit only honey landings with zero accumulated and
+                    // actual downward fall, and no pending sticky multiplier.
+                    var onHoney=nativeFloor.move();
+                    if(m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                            ||(onHoney.onGround()&&(m.fallDistance!=0.0||onHoney.position().y()<m.pos.y())))nativeFloor=null;
+                }
                 if(nativeFloor!=null)nativeMove=nativeFloor.move();
                 if(nativeMove!=null)ask=plainAsk;
             }

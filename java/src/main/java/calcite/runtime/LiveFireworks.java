@@ -32,9 +32,13 @@ final class LiveFireworks {
     record Event(long serial, int entity, Vec3 position, boolean burst, int explosions,boolean honey) {
         Event(long serial,int entity,Vec3 position,boolean burst,int explosions){this(serial,entity,position,burst,explosions,false);}
     }
+    record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible) {}
+    private record GoneSource(ResponsibleSource source,long at) {}
+    private static final long GONE_SOURCE_TICKS=100;
+    private final List<GoneSource> goneSources=new ArrayList<>();
     private static final class Rocket {
         final int id;
-        final UUID uuid;
+        final UUID uuid,owner;
         final CompoundTag original;
         final Stack stack;
         final Legacy bodyRandom;
@@ -45,6 +49,7 @@ final class LiveFireworks {
         float yaw, pitch;
         Rocket(int id, UUID uuid, CompoundTag original, Stack stack, Vec3 position, Vec3 velocity, int life, int lifetime, Legacy bodyRandom) {
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.original=original;this.stack=stack;this.position=position;
+            this.owner=calcite.game.EntityUuids.read(original.children().get("Owner"));
             this.velocity=velocity;this.life=life;this.lifetime=lifetime;
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
@@ -113,6 +118,9 @@ final class LiveFireworks {
         return launch(stack,pos,random,null);
     }
     boolean launch(Stack stack,Vec3 pos,RandomGenerator random,Integer attached)throws IOException {
+        return launch(stack,pos,random,attached,null);
+    }
+    boolean launch(Stack stack,Vec3 pos,RandomGenerator random,Integer attached,UUID owner)throws IOException {
         var column=ChunkPos.containing(pos.x(),pos.z());
         if(!world.available(column)||!StockItemData.name(stack.item()).equals("minecraft:firework_rocket"))return false;
         var single=new Stack(stack.item(),1,stack.patch());
@@ -125,14 +133,15 @@ final class LiveFireworks {
         var draws=body==null?random:body;
         var velocity=new Vec3((draws.nextDouble()-draws.nextDouble())*.002297,.05,
                 (draws.nextDouble()-draws.nextDouble())*.002297);
-        var rocket=new Rocket(id,uuid,new CompoundTag(Map.of()),single,pos,velocity,0,10*(1+flight)+draws.nextInt(6)+draws.nextInt(7),body);
+        var original=new CompoundTag(owner==null?Map.of():Map.of("Owner",LiveItemEntities.uuidTag(owner)));
+        var rocket=new Rocket(id,uuid,original,single,pos,velocity,0,10*(1+flight)+draws.nextInt(6)+draws.nextInt(7),body);
         rocket.attached=attached;
         rockets.put(uuid,rocket);dirty.add(column);return true;
     }
     void follow(int entity,AuthoritativeMovement.Snapshot player){followers.put(entity,player);}
     void forgetPlayer(int entity){followers.remove(entity);}
     int attachedCount(int entity){return (int)rockets.values().stream().filter(r->r.attached!=null&&r.attached==entity).count();}
-    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate)throws IOException {
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,long gameTime)throws IOException {
         var ticking=Set.copyOf(active);
         for(var r:turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()))){
             var from=r.column();if(!ticking.contains(from))continue;
@@ -148,7 +157,7 @@ final class LiveFireworks {
                     }
                 }
                 dirty.add(from);r.life++;
-                if(r.life>r.lifetime){event(r,true);rockets.remove(r.uuid);}
+                if(r.life>r.lifetime){event(r,true);remove(r,gameTime);}
                 continue;
             }
             var v=r.velocity;
@@ -192,9 +201,30 @@ final class LiveFireworks {
             if(r.life==0&&EntityNumbers.intOr(r.original.children().get("Silent"),0)==0)event(r,false);
             dirty.add(from);dirty.add(to);r.life++;
             boolean colored=explosions(r)>0;
-            if(r.life>r.lifetime||hit&&colored){event(r,true);rockets.remove(r.uuid);}
+            if(r.life>r.lifetime||hit&&colored){event(r,true);remove(r,gameTime);}
         }
         followers.clear();
+    }
+    private static ResponsibleSource source(Rocket r){return new ResponsibleSource(r.id,r.uuid,r.owner,r.owner);}
+    private void remove(Rocket r,long gameTime){
+        if(r.owner!=null){
+            if(!goneSources.isEmpty()&&goneSources.getLast().at()!=gameTime)
+                goneSources.removeIf(gone->gameTime-gone.at()>=GONE_SOURCE_TICKS);
+            goneSources.add(new GoneSource(source(r),gameTime));
+        }
+        rockets.remove(r.uuid);
+    }
+    /** Current stock rockets, then recently removed ones; ownership is resolved
+     * against the current player roster, including players in other levels. */
+    List<ResponsibleSource> responsibleSources(long gameTime,Set<UUID> online){
+        java.util.Objects.requireNonNull(online);
+        if(rockets.isEmpty()&&(goneSources.isEmpty()||gameTime-goneSources.getLast().at()>=GONE_SOURCE_TICKS))
+            return List.of();
+        var out=new ArrayList<ResponsibleSource>();
+        for(var r:rockets.values())if(r.owner!=null&&online.contains(r.owner))out.add(source(r));
+        for(var gone:goneSources)if(gameTime-gone.at()<GONE_SOURCE_TICKS&&online.contains(gone.source().owner()))
+            out.add(gone.source());
+        return List.copyOf(out);
     }
     private static float turn(float old,float target){
         float delta=(target-old)%360; if(delta>=180)delta-=360;if(delta< -180)delta+=360;

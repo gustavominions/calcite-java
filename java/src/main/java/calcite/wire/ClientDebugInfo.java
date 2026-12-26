@@ -11,6 +11,8 @@ final class ClientDebugInfo {
 
     private record Key(String mod, String property) {}
 
+    void reset() { properties.clear(); remaining = 8388608; }
+
     void append(byte[] payload) throws ProtocolException {
         var input = new PacketReader(payload);
         int entries = input.count(MAX_MODS);

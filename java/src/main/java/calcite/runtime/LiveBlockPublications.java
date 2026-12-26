@@ -153,6 +153,13 @@ public final class LiveBlockPublications {
         var at=new BlockPos(pos.x(),pos.y(),pos.z());
         effects.add(new Packet(dimension,at.chunk(),false,PlayDiggingBinding.levelEvent(id,pos,data,false),center(at),64));
     }
+    /** Native Heard.Event uses integer position for range tests, unlike ordinary block sound. */
+    public void levelEventFrom(String dimension,calcite.game.BlockPos pos,int id,int data,int except){
+        checkOwner();
+        var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        effects.add(new Packet(dimension,at.chunk(),false,PlayDiggingBinding.levelEvent(id,pos,data,false),
+                new Vec3(pos.x(),pos.y(),pos.z()),64,except));
+    }
     /** Queue a positional block sound with vanilla's volume-dependent hearing range. */
     public void sound(String dimension,calcite.game.BlockPos pos,String id,float volume,float pitch,long seed) {
         checkOwner();

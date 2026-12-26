@@ -190,10 +190,11 @@ public final class LivePlayWorld {
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state) throws IOException {
         return replace(pos, state, 3);
     }
-    /** The two low bits control neighbor notifications and client publication. */
+    /** The two low bits control neighbor notifications and client publication.
+     * Native UPDATE_IMMEDIATE (8) carries no extra server-side packet field. */
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, int flags) throws IOException {
         check();
-        if ((flags & ~3) != 0) throw new IllegalArgumentException("unsupported block update flags");
+        if ((flags & ~11) != 0) throw new IllegalArgumentException("unsupported block update flags");
         flush();
         var center = new ChunkPos(pos.x() >> 4, pos.z() >> 4);
         var loaded = level.editable(center);

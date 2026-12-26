@@ -155,6 +155,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         return owner.displaceFluid(pos,state,liveLoot);
                     }
                     public void event(BlockPos pos, int id, int data) { publications.levelEvent(dimension,pos,id,data); }
+                    public void eventFrom(BlockPos pos,int id,int data,int except){publications.levelEventFrom(dimension,pos,id,data,except);}
                     public void sound(BlockPos pos, String id) { sound(pos,id,1,1); }
                     public void sound(BlockPos pos,String id,float volume,float pitch) {
                         publications.sound(dimension,pos,id,volume,pitch,soundSeeds.getAsLong());

@@ -86,7 +86,7 @@ public final class ReplayInputTape implements AutoCloseable {
         recordedParallelRegions=read!=null&&read.parallelRegions();
         boolean hasLocates=false;
         if(read!=null)for(var record:read.records()){
-            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG)stockViewAudit=true;
+            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG||record.tag()==StockCompletionReceipt.TAG)stockViewAudit=true;
             if(record.tag()==LOCATED)hasLocates=true;
             if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
@@ -140,6 +140,33 @@ public final class ReplayInputTape implements AutoCloseable {
             if(!expected.equals(actual))throw new ProtocolException("different stock work cut at tick "+ticks+
                     ": "+expected.cut().getClass().getSimpleName()+"/"+actual.cut().getClass().getSimpleName());
         }catch(IOException failure){throw new UncheckedIOException(failure);}
+        inputs.remove();
+    }
+    void stockCompletion(StockCompletionReceipt receipt){
+        owner();if(mode!=Mode.RECORD||!stockViewAudit)throw new IllegalStateException("not recording stock Future audit");
+        add(StockCompletionReceipt.TAG,receipt.encode());
+    }
+    StockCompletionReceipt peekStockCompletion()throws IOException{
+        owner();var next=inputs.peek();
+        if(mode!=Mode.REPLAY||!stockViewAudit||next==null||next.tag()!=StockCompletionReceipt.TAG)
+            throw new ProtocolException("missing stock Future observation at tick "+ticks);
+        return StockCompletionReceipt.decode(next.body());
+    }
+    void acceptStockIssue(StockCompletionReceipt issued)throws IOException{
+        if(issued.state()!=StockCompletionReceipt.State.ISSUED||!peekStockCompletion().equals(issued))
+            throw new ProtocolException("different stock Future issue");
+        // No owner event can occur between the intent and attaching the submitted Future.
+        // An interrupted recording or rejected executor cannot authorize a new job.
+        var records=inputs.iterator();records.next();
+        if(!records.hasNext())throw new ProtocolException("stock Future admission missing");
+        var next=records.next();
+        if(next.tag()!=StockCompletionReceipt.TAG||
+                !StockCompletionReceipt.decode(next.body()).equals(issued.state(StockCompletionReceipt.State.ADMITTED)))
+            throw new ProtocolException("stock Future admission missing");
+        inputs.remove();
+    }
+    void acceptStockCompletion(StockCompletionReceipt receipt)throws IOException{
+        if(!peekStockCompletion().equals(receipt))throw new ProtocolException("different stock Future receipt");
         inputs.remove();
     }
     public static ReplayInputTape replay(Path path)throws IOException{
@@ -417,6 +444,8 @@ public final class ReplayInputTape implements AutoCloseable {
                         StockReadyReceipt.decode(inputs.peek().body()));
             if(inputs.peek().tag()==StockWorkReceipt.TAG)
                 throw new ProtocolException("recorded stock work cut was not executed at tick "+ticks);
+            if(inputs.peek().tag()==StockCompletionReceipt.TAG)
+                throw new ProtocolException("recorded stock Future observation not executed at tick "+ticks);
             var r=new PacketReader(answer(TICK));long now=r.varLong();r.finish();ticks++;
             target.tick(now,this);
         }

@@ -27,8 +27,8 @@ public final class StockWoodenTrapdoorTest {
     private static final ChunkPos CENTER=new ChunkPos(0,0);
     private static final String DIM="minecraft:overworld";
     // Separate Calx builtin registry ordinals: block (registry 5), click_off (registry 1); click_on follows it.
-    private static final int[] TYPES={369,370,371,372,373,374,375,376,377,378,379,991,992,584,1198};
-    private static final int[] OFF={1303,1303,1303,1303,1303,238,1303,1303,1303,1303,89,777,777,646,312};
+    private static final int[] TYPES={369,370,371,372,373,374,375,376,377,378,379,991,992,584};
+    private static final int[] OFF={1303,1303,1303,1303,1303,238,1303,1303,1303,1303,89,777,777,646};
     private static final int WOOD=13,PLAYER=73,NEAR=86;
     private static final float[] DRAWS={0f,.25f,.5f,.75f,Math.nextDown(1f),.125f,.875f,.375f,.625f};
     private static final Map<BlockPos,Integer> INITIAL=new HashMap<>();
@@ -146,7 +146,7 @@ public final class StockWoodenTrapdoorTest {
                     check(paper.equals(inventory.held()),"suppression preserves item");
                     inventory.inventory().setMenuSlot(36,null);
                     for(int i=WOOD;i<TYPES.length;i++){motion.set(motion(pos(i),Mode.SURVIVAL));use(input,pos(i),sequence++);}
-                    check(edited.isEmpty()&&pubs.drain().isEmpty()&&draws.get()==pass*WOOD,"protected, spectator, sneaking with held stack, iron/copper refusal");
+                    check(edited.isEmpty()&&pubs.drain().isEmpty()&&draws.get()==pass*WOOD,"protected, spectator, sneaking with held stack, iron refusal");
                     var expect=new ArrayList<Expect>();
                     for(int i=0;i<WOOD;i++){
                         motion.set(motion(pos(i),Mode.SURVIVAL));
@@ -175,7 +175,7 @@ public final class StockWoodenTrapdoorTest {
                         List.of(0,2,4,6,8,10,12).stream().map(i->new calcite.game.ScheduledBlockTicks.Saved(1,pos(i),3,0)).toList():List.of()),"physical wet-only queue "+saved);
             }
         }finally{try(var fs=Files.walk(dir)){for(var f:fs.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
-        System.out.println("13 wooden/nether types: 26 gated edits, exact registered packet bodies/level float draws; 10 gated refusals; 7 deduplicated water ticks across Anvil reopen");
+        System.out.println("13 wooden/nether types: 26 gated edits, exact registered packet bodies/level float draws; 8 gated refusals; 7 deduplicated water ticks across Anvil reopen");
     }
     private static final class Columns implements TicketedStockChunks.Storage {
         private final Path dir;

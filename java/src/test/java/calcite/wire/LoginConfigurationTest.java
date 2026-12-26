@@ -559,8 +559,10 @@ public final class LoginConfigurationTest {
             var reload=c.bindRegistryReload(replacement);
             c.send(reload.begin().packets().getFirst());
             c.send(reload.receive(c.receive()).packets().getFirst());
+            var fresh=reload.receive(c.receive());
+            check(fresh.closeKey().isEmpty(),"previous mod properties must be reset at registry restart");
             var closed=reload.receive(c.receive());
-            check(closed.closeKey().orElseThrow().equals("disconnect.packetError"),"mod properties must survive registry reload");
+            check(closed.closeKey().orElseThrow().equals("disconnect.packetError"),"duplicate in same registry leg remains refused");
             c.send(closed.packets().getFirst());
         })){
             var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(20);
@@ -570,7 +572,7 @@ public final class LoginConfigurationTest {
             c.send(ConfigurationPackets.acceptedFinish());
             for(int i=0;i<22;i++)check(c.receive()!=null,"stock Play prefix");
             RegistryReconfiguration.readStart(c.receive());c.send(RegistryReconfiguration.ackPacket());
-            ConfigurationPackets.readKnownPacks(CLIENTBOUND,c.receive());c.send(mod);
+            ConfigurationPackets.readKnownPacks(CLIENTBOUND,c.receive());c.send(mod);c.send(mod);
             var reason=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(c.receive());
             check(reason.children().get("translate").equals(new NbtCodec.StringTag("disconnect.packetError")),"native CONFIG refusal");
             f.result.get(4,TimeUnit.SECONDS);
@@ -609,7 +611,7 @@ public final class LoginConfigurationTest {
                     if(next.resume().isPresent()) {
                         var result=next.resume().get().connection();
                         check(result.profile().equals(AUTHENTICATED) && result.clientInformation().equals(duringReload) &&
-                                result.clientBrand().orElseThrow().equals("during-reload") && result.acceptedAllKnownPacks()==(i==0),"resume original verifier id and latest settings");
+                                result.clientBrand().equals(i==0?Optional.of("during-reload"):Optional.empty()) && result.acceptedAllKnownPacks()==(i==0),"resume original verifier id and latest settings");
                         resumed.incrementAndGet();
                     }
                 }

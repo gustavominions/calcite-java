@@ -239,6 +239,22 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private long lastReadyOrder;
     private ReplayInputTape stockReadyTape;
     private boolean workAudit;
+    private StockCompletionAudit completionAudit;
+    void bindStockCompletionAudit(){
+        check();if(stockReadyTape==null||completionAudit!=null||!work.isEmpty()||!borders.isEmpty()||!withdrawing.isEmpty())
+            throw new IllegalStateException("invalid stock Future audit binding");
+        completionAudit=new StockCompletionAudit(stockReadyTape,stockReadyDimension);
+    }
+    private boolean observedDone(Future<?> future){
+        return completionAudit==null?future.isDone():completionAudit.done(future);
+    }
+    private StockCompletionReceipt issueJob(StockWorkReceipt.JobKind kind,ChunkPos at,ChunkDistanceManager.Demand demand){
+        auditJob(kind,at,demand);
+        return completionAudit==null?null:completionAudit.issue(kind,at,demand);
+    }
+    private <T extends Future<?>> T ownJob(StockCompletionReceipt receipt,T future){
+        return completionAudit==null?future:completionAudit.own(receipt,future);
+    }
     boolean beginWorkAudit(){
         check();if(stockReadyTape==null)return false;
         if(workAudit)throw new IllegalStateException("nested stock chunk work audit");
@@ -253,7 +269,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(workAudit)workReceipt(new StockWorkReceipt.Job(kind,at,demand.holderSerial(),demand.epoch()));
     }
     private void awaitAuditReady(ChunkPos at,Work current){
-        if(!workAudit||stockReadyTape.mode()!=ReplayInputTape.Mode.REPLAY||current.job.isDone())return;
+        if(completionAudit!=null||!workAudit||stockReadyTape.mode()!=ReplayInputTape.Mode.REPLAY||current.job.isDone())return;
         try{
             var next=stockReadyTape.peekStockReady(stockReadyDimension);
             if(next.isEmpty()||!next.get().position().equals(at))return;
@@ -314,9 +330,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!canStart||inFlight()>=flightLimit())return false;
                 var auxiliary=current;
                 var body=current.full;
-                auditJob(StockWorkReceipt.JobKind.READ_HALO,position,demand);
+                var receipt=issueJob(StockWorkReceipt.JobKind.READ_HALO,position,demand);
                 current.haloPreparing=true;
-                current.job=workers.submit(()->prepareHalo(position,Optional.of(body),auxiliary));
+                current.job=ownJob(receipt,workers.submit(()->prepareHalo(position,Optional.of(body),auxiliary)));
                 startedHalo=true;
             }
             current.demand=demand;
@@ -335,7 +351,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(current!=null&&current.failure!=null)throw current.failure;
         if(current!=null)awaitAuditReady(position,current);
         if(current!=null&&current.haloPreparing) {
-            if(!current.job.isDone())return startedHalo;
+            if(!observedDone(current.job))return startedHalo;
             try {
                 if(current.job.get().isEmpty())throw new IOException("lighting halo load was withdrawn");
                 current.haloPreparing=false;
@@ -350,7 +366,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(!canStart)return false;
             var previous=withdrawing.get(position);
             if(previous!=null){
-                if(!previous.isDone())return false;
+                if(!observedDone(previous))return false;
                 withdrawing.remove(position);
             }
             var border=borders.get(position);
@@ -359,7 +375,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!border.demand.equals(tickets.borderDemand(position.pack()).orElse(null))){
                     retireBorder(position,border);return false;
                 }
-                if(!border.job.isDone())return false;
+                if(!observedDone(border.job))return false;
                 try { cached=borderResult(border); }
                 catch(ExecutionException ignored){ /* Check the live FULL path again. */ }
                 // Keep the decorated body until its replacement arrives, including across a withdrawn finish.
@@ -368,8 +384,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var prior=cached;
             var created=new Work(demand);
             long time=gameTime.getAsLong();
-            auditJob(StockWorkReceipt.JobKind.FULL,position,demand);
-            created.job=decorations.submit(()->{
+            var receipt=issueJob(StockWorkReceipt.JobKind.FULL,position,demand);
+            created.job=ownJob(receipt,decorations.submit(()->{
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var read=storage.readForTicket(position,created.permitted,generate,prior instanceof SavedBorder saved?saved:null);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
@@ -399,10 +415,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     return prepareHalo(position,storage.publishForTicket(position,full,created.permitted,
                             won -> created.generated=won,reused!=null?reused.late:cohort.lateDecorations()),created);
                 });
-            });
+            }));
             work.put(position,created);
             return true;
-        }else if(current.full==null&&current.job.isDone()){
+        }else if(current.full==null&&observedDone(current.job)){
             try{
                 var full=current.job.get().orElse(null);
                 if(full==null)retire(position,current);
@@ -452,7 +468,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         for(var it=borders.entrySet().iterator();it.hasNext();){
             var entry=it.next();
             var border=entry.getValue();
-            if(!border.job.isDone()||border.job.isCompletedExceptionally())continue;
+            if(!observedDone(border.job)||border.job.isCompletedExceptionally())continue;
             var body=border.job.getNow(null);
             if(body instanceof Decorated||body instanceof ResumedTerrain)continue;
             deferredBorders.put(entry.getKey(),border.demand);
@@ -470,7 +486,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(current!=null){
             if(!demand.equals(current.demand))retireBorder(at,current);
             else {
-                if(current.job.isDone()){
+                if(observedDone(current.job)){
                     try { if(borderResult(current)!=null)return false; }
                     catch(ExecutionException failed){
                         deferredBorders.put(at,demand);
@@ -484,11 +500,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
         }
         var withdrawn=withdrawing.get(at);
-        if(!canStart||withdrawn!=null&&!withdrawn.isDone()||!borderSlotAvailable())return false;
+        if(!canStart||withdrawn!=null&&!observedDone(withdrawn)||!borderSlotAvailable())return false;
         withdrawing.remove(at);
         var permit=new AtomicBoolean(true);
-        auditJob(StockWorkReceipt.JobKind.BORDER,at,demand);
-        var job=decorations.<BorderBody>submit(()->{
+        var receipt=issueJob(StockWorkReceipt.JobKind.BORDER,at,demand);
+        var job=ownJob(receipt,decorations.<BorderBody>submit(()->{
             if(!permit.get())return CompletableFuture.completedFuture(null);
             var input=Objects.requireNonNull(borderProbe.orElseThrow().inspect(at), "missing border probe result");
             if(!permit.get()||input==BorderSlot.OCCUPIED)return CompletableFuture.completedFuture(null);
@@ -511,7 +527,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var cohort=generate.begin(at,neighbors);
             return decorations.advance(cohort,permit)
                     .thenApply(columns->columns==null?null:new Decorated(columns,List.copyOf(neighbors),cohort.lateDecorations()));
-        });
+        }));
         borders.put(at,new Border(demand,permit,job));
         return true;
     }
@@ -522,7 +538,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     private void retireBorder(ChunkPos at,Border border){
         border.permit.set(false);
-        if(borders.remove(at,border)&&!border.job.isDone())withdrawing.put(at,border.job);
+        if(borders.remove(at,border)&&!observedDone(border.job))withdrawing.put(at,border.job);
     }
 
     private static boolean lit(ChunkNbtDocument document) {
@@ -570,11 +586,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     /** Admit the detached halo to this owner. Halo bodies are never exposed without a demand. */
     private void installHalo(ChunkPos at,Work current)throws IOException {
         if(staleHalo(current)) {
-            auditJob(StockWorkReceipt.JobKind.READ_HALO,at,current.demand);
+            var receipt=issueJob(StockWorkReceipt.JobKind.READ_HALO,at,current.demand);
             current.halo=Map.of();
             current.haloPreparing=true;
             var body=current.full;
-            current.job=workers.submit(()->prepareHalo(at,Optional.of(body),current));
+            current.job=ownJob(receipt,workers.submit(()->prepareHalo(at,Optional.of(body),current)));
             return;
         }
         var arrivals=new java.util.ArrayList<LiveChunkLighting.Admission>();
@@ -599,6 +615,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var auxiliary=new Work(null);
             auxiliary.full=body;
             auxiliary.job=java.util.concurrent.CompletableFuture.completedFuture(Optional.of(body));
+            if(completionAudit!=null)completionAudit.intrinsic(auxiliary.job);
             auxiliary.editable=decoded;
             additions.put(pos,auxiliary);
             arrivals.add(new LiveChunkLighting.Admission(decoded,lit(doc)));
@@ -648,7 +665,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         reapWithdrawals();
     }
 
-    void reapWithdrawals(){check();withdrawing.values().removeIf(Future::isDone);}
+    void reapWithdrawals(){check();withdrawing.values().removeIf(this::observedDone);}
 
     void stopLaunching() {
         check();
@@ -670,9 +687,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     /** Includes withdrawn jobs until their worker has actually returned. */
     int inFlight(){
         check();int count=0;
-        for(var current:work.values())if(!current.job.isDone())count++;
-        for(var border:borders.values())if(!border.job.isDone())count++;
-        for(var job:withdrawing.values())if(!job.isDone())count++;
+        for(var current:work.values())if(!observedDone(current.job))count++;
+        for(var border:borders.values())if(!observedDone(border.job))count++;
+        for(var job:withdrawing.values())if(!observedDone(job))count++;
         return count;
     }
 
@@ -1034,7 +1051,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         current.permitted.set(false);
         // The old result is no longer admissible, but its worker may still be finishing the slot.
-        if(work.remove(position,current)&&!current.job.isDone())withdrawing.put(position,current.job);
+        if(work.remove(position,current)&&!observedDone(current.job))withdrawing.put(position,current.job);
     }
     private void check(){
         if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("chunk frontier requires its live owner");

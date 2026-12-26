@@ -68,7 +68,7 @@ public final class RegistryReconfiguration {
         this.mods=Objects.requireNonNull(mods);
         this.original=original; this.knownPacks=knownPacks; this.offer=offer; this.compact=compact;
         this.full=full; this.tags=tags; this.packRequired=packRequired;this.alive=alive;this.unchangedVanilla=unchangedVanilla;
-        this.information=original.clientInformation(); this.brand=new ClientBrand(original.clientBrand(),false);
+        this.information=original.clientInformation(); this.brand=new ClientBrand(Optional.empty(),false);
     }
 
     /** Strict typed encoders for each side of the otherwise-empty Play transition. */
@@ -102,6 +102,8 @@ public final class RegistryReconfiguration {
         if(phase!=Phase.NEW) throw new IllegalStateException("registry reload already started");
         keepAlive=new ConnectionKeepAlive(now,latency);
         keepAlive.reconfigure(now);
+        // CAL-3047 resets client debug metadata when StartConfiguration is sent.
+        mods.reset();
         phase=Phase.WAIT_PLAY_ACK;
         return packets(List.of(startPacket()));
     }

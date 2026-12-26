@@ -73,7 +73,14 @@ public final class LoginConfigurationSession {
     }
     @FunctionalInterface public interface ModListReceiver {
         void append(byte[] bytes)throws ProtocolException;
-        static ModListReceiver fresh(){return new ClientDebugInfo()::append;}
+        default void reset(){}
+        static ModListReceiver fresh(){
+            var state=new ClientDebugInfo();
+            return new ModListReceiver(){
+                public void append(byte[] bytes)throws ProtocolException{state.append(bytes);}
+                public void reset(){state.reset();}
+            };
+        }
     }
     private ConfigurationChannelObserver channelObserver;
     public void observeConfigurationChannels(ConfigurationChannelObserver observer){channelObserver=Objects.requireNonNull(observer);}
@@ -660,9 +667,15 @@ public final class LoginConfigurationSession {
             return result;
         }
         @Override public ModListReceiver modList(){
-            return bytes->{
-                if(ended)throw new IllegalStateException("Play conversation has ended");
-                channel.debugInfo.append(bytes);
+            return new ModListReceiver(){
+                public void append(byte[] bytes)throws ProtocolException{
+                    if(ended)throw new IllegalStateException("Play conversation has ended");
+                    channel.debugInfo.append(bytes);
+                }
+                public void reset(){
+                    if(ended)throw new IllegalStateException("Play conversation has ended");
+                    channel.debugInfo.reset();
+                }
             };
         }
         @Override public RegistryReconfiguration bindRegistryReload(Configuration updated) {

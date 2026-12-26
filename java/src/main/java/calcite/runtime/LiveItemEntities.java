@@ -105,8 +105,9 @@ public final class LiveItemEntities {
     }
     public record ItemSurface(float speed,float friction) {}
     /** Stock dry movement proof: support friction at entry, speed at the resolved position. */
-    public record DryFloor(Move move,float friction,float speed) {
-        public DryFloor(Move move,float friction){this(move,friction,1F);}
+    public record DryFloor(Move move,float friction,float speed,boolean honey) {
+        public DryFloor(Move move,float friction){this(move,friction,1F,false);}
+        public DryFloor(Move move,float friction,float speed){this(move,friction,speed,false);}
     }
     /** Ordinary supported resident inside effects, consumed by its next self move. */
     public enum ResidentStuck {
@@ -1044,10 +1045,19 @@ public final class LiveItemEntities {
         return launchFirework(stack,position,random,null);
     }
     boolean launchFirework(Stack stack,Vec3 position,java.util.random.RandomGenerator random,Integer attached)throws IOException {
+        return launchFirework(stack,position,random,attached,null);
+    }
+    boolean launchOwnedFirework(UUID owner,Stack stack,Vec3 position,java.util.random.RandomGenerator random)throws IOException {
+        return launchFirework(stack,position,random,null,owner);
+    }
+    List<LiveFireworks.ResponsibleSource> responsibleFireworkSources(long gameTime,Set<UUID> online){
+        check();return fireworks.responsibleSources(gameTime,online);
+    }
+    private boolean launchFirework(Stack stack,Vec3 position,java.util.random.RandomGenerator random,Integer attached,UUID owner)throws IOException {
         check();var column=columnOf(position);
         if(!finite(position)||!world.available(column))return false;
         activate(column);
-        if(!fireworks.launch(stack,position,random,attached))return false;
+        if(!fireworks.launch(stack,position,random,attached,owner))return false;
         pendingTransfers=true;return true;
     }
     void followFireworks(int entity,calcite.game.AuthoritativeMovement.Snapshot player){check();fireworks.follow(entity,player);}
@@ -1256,7 +1266,7 @@ public final class LiveItemEntities {
             dirty.add(i.column()); remove(i);
         }
         orbs.tick(ticking,relisted,gameTime,this::activate);
-        fireworks.tick(ticking,relisted,this::activate);
+        fireworks.tick(ticking,relisted,this::activate,gameTime);
         if(includeNatural&&spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this);
         snowballs.tick(ticking,relisted,this::activate,this,gameTime);

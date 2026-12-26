@@ -71,8 +71,8 @@ public final class RegistryReconfigurationTest {
                 && Arrays.equals(data.packets().get(2),r.get(8)),"compact reentry exact");
         check(machine.receive(r.get(4)).packets().isEmpty(),"duplicate known packs do not append a second registry sync");
         var resume=machine.receive(r.get(9)).resume().orElseThrow();
-        check(resume.connection().profile().id().equals(new UUID(0,2))&&resume.connection().clientBrand().orElseThrow().equals("original brand")
-                &&resume.connection().acceptedAllKnownPacks(),"resume original identity and metadata");
+        check(resume.connection().profile().id().equals(new UUID(0,2))&&resume.connection().clientBrand().isEmpty()
+                &&resume.connection().acceptedAllKnownPacks(),"resume original identity with fresh debug metadata");
         check(!machine.clientBrandSeen(),"a reload without brand keeps the next Play brand available");
         expectIllegal(()->machine.receive(r.get(9)));
 

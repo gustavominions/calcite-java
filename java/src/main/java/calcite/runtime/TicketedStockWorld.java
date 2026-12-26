@@ -570,7 +570,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();
             if(tape.mode()!=ReplayInputTape.Mode.RECORD||!tape.stockViewAudit())
                 throw new IllegalArgumentException("not a stock view diagnostic recorder");
-            for(var entry:dimensions.entrySet())entry.getValue().level.bindStockReadyAudit(tape,entry.getKey());
+            for(var entry:dimensions.entrySet()){
+                entry.getValue().level.bindStockReadyAudit(tape,entry.getKey());
+                entry.getValue().level.bindStockCompletionAudit();
+            }
         }
         public void bindRules(calcite.world.StockGameRules rules){
             check();timeline.rules=java.util.Objects.requireNonNull(rules);

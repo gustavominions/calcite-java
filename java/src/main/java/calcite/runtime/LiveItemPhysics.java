@@ -426,11 +426,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 ||(b.z0>>4)!=col.z()||(b.z1>>4)!=col.z()))return null;
         // Whole flat layers, never merely the feet's center cell. In
         // addition to neutral stone-like rows, this carry witness admits
-        // stable packed/blue ice and one dry soul-sand top layer.
+        // stable packed/blue ice, and dry soul-sand/honey top layers.
+        // Honey's additional positive-fall and stuck exclusions are made
+        // by the resident owner, which has the living fall state.
         // No step, hazard, fluid, overhang, rebound or missing read.
         int top=minY-1;
         float topFriction=.6F,topSpeed=1F;
         double topHeight=1.0;
+        boolean topHoney=false;
         try(var reads=new HeldCollisionReads(level)){
             for(int y=b.y0;y<=b.y1;y++){
                 int plane=-1;
@@ -449,26 +452,29 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                     continue;
                 }
                 // Native movement factor assertions pin these stock
-                // coefficients. The sole non-full layer admitted is the
-                // highest, homogeneous soul-sand box (14/16 high).
+                // coefficients. A non-full top layer must have the
+                // exact stock soul-sand or inset honey collision box.
                 if(topHeight!=1.0)return null;
-                float friction,speed=1F;
-                double boxHeight=1.0;
+                float friction,speed=1F,jump=1F;
+                double boxHeight=1.0,inset=0.0;
+                boolean honey=false;
                 if(name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
                         ||name.equals("minecraft:grass_block[snowy=false]"))friction=.6F;
                 else if(surfaceVariants&&name.equals("minecraft:packed_ice"))friction=.98F;
                 else if(surfaceVariants&&name.equals("minecraft:blue_ice"))friction=.989F;
                 else if(surfaceVariants&&name.equals("minecraft:soul_sand")){
                     friction=.6F;speed=.4F;boxHeight=.875;
+                }else if(surfaceVariants&&name.equals("minecraft:honey_block")){
+                    friction=.6F;speed=.4F;jump=.5F;boxHeight=.9375;inset=.0625;honey=true;
                 }else return null;
                 var factors=shapes.factors(registry.blockType(plane));
                 boolean full=boxHeight==1.0?ResidentSpawnPosition.fullCollision(plane):
-                        shapes.byState(plane).boxes().equals(java.util.List.of(new Aabb(0,0,0,1,boxHeight,1)));
+                        shapes.byState(plane).boxes().equals(java.util.List.of(new Aabb(inset,0,inset,1-inset,boxHeight,1-inset)));
                 if(ResidentPistonShape.moving(plane)||ResidentSpawnPosition.lidded(plane)||!full
-                        ||factors.friction()!=friction||factors.speedFactor()!=speed||factors.jumpFactor()!=1F
+                        ||factors.friction()!=friction||factors.speedFactor()!=speed||factors.jumpFactor()!=jump
                         ||factors.bounceRestitution()!=0F||factors.fallDistanceReduction()!=0F
                         ||y+boxHeight>feet.y())return null;
-                top=y;topFriction=friction;topSpeed=speed;topHeight=boxHeight;
+                top=y;topFriction=friction;topSpeed=speed;topHeight=boxHeight;topHoney=honey;
             }
         }
         if(top<minY)return null;
@@ -489,7 +495,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // neither support's X/Z nor an absent support can change this.
         double endY=moved.position().y();
         float endSpeed=floor(endY)==top||floor(endY-(double).500001F)==top?topSpeed:1F;
-        return new LiveItemEntities.DryFloor(moved,topFriction,endSpeed);
+        return new LiveItemEntities.DryFloor(moved,topFriction,endSpeed,topHoney);
     }
     @Override public LiveItemEntities.Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){
         // CAL-3051: an immobile (dying) living entity still travels with zero AI
