@@ -495,6 +495,9 @@ public final class PreparedCohortService {
 
     @FunctionalInterface public interface TicketedWorldFactory {
         TicketedWorld open(SavedWorldStart world) throws IOException;
+        /** Optional ordinary storage handoff. Replay and custom owners keep
+         * their existing open route unless they explicitly use this lane. */
+        default TicketedWorld open(SavedWorldStart world,ExecutorService storage)throws IOException{return open(world);}
         /** Ordinary cold reopen only; private staging, replay and newly
          * created or special restart worlds retain their separate routes. */
         default boolean refreshReopenedLevel(){return false;}
@@ -1198,7 +1201,7 @@ public final class PreparedCohortService {
                     if(worldFactory!=null){
                         if(!ticketed.isDone()){
                             try{
-                                var opened=Objects.requireNonNull(worldFactory.open(world));
+                                var opened=Objects.requireNonNull(worldFactory.open(world,tape==null?storage:null));
                                 try{
                                     opened.bindEntityIds(ids);
                                     opened.bindPlayerPushUp((dimension,pos)->{

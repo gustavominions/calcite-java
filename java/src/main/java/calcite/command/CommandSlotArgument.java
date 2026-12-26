@@ -13,6 +13,18 @@ final class CommandSlotArgument {
             "enderchest.",27,"mob.inventory.",8,"horse.",15,"player.crafting.",4);
     private CommandSlotArgument() {}
 
+    /** SlotRanges' stock names, independently of which target actually holds a slot. */
+    static java.util.List<String> sourceNames(){
+        var names=new java.util.ArrayList<String>(SINGLE);
+        names.add("weapon.*");names.add("armor.*");
+        for(var range:RANGES.entrySet()){
+            for(int i=0;i<range.getValue();i++)names.add(range.getKey()+i);
+            names.add(range.getKey()+"*");
+        }
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        return java.util.List.copyOf(names);
+    }
+
     // Count of requested slots, or zero for an unknown name.
     private static int count(String name) {
         if (SINGLE.contains(name)) return 1;

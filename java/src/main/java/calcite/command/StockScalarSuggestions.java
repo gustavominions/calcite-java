@@ -111,6 +111,8 @@ public final class StockScalarSuggestions {
                 candidates=UNITS;match=Match.TIME;
             }
             default -> {
+                var slots=StockSlotSuggestions.suggestions(request,at,tail);
+                if(slots.isPresent())return slots;
                 var target=StockTargetSuggestions.suggestions(request,at,tail,itemTags,booleanRule);
                 return target.isPresent()?target:StockMaterialSuggestions.suggestions(request,at,tail);
             }

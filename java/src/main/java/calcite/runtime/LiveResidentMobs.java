@@ -381,6 +381,10 @@ final class LiveResidentMobs {
     private final Map<UUID,Mob> mobs=new LinkedHashMap<>();
     private final Map<Integer,Mob> byId=new HashMap<>();
     private final Map<String,KinSections> kinSections=new HashMap<>();
+    // Same live section rows used for kin admission/removal; all seven
+    // admitted resident types are represented for local carry isolation.
+    private final KinSections carrySections=new KinSections();
+    private int uncertainCarryPeers;
     private final ResidentTurns<Mob> turns=new ResidentTurns<>();
     private final ArrayDeque<Death> deaths=new ArrayDeque<>();
     private final Map<UUID,Player> players=new LinkedHashMap<>();
@@ -954,7 +958,7 @@ final class LiveResidentMobs {
                         if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),request,entryGround);
                     }
                 }else if(m.stuck==LiveItemEntities.ResidentStuck.NONE
-                        &&mobs.size()==1&&nearbyPlayers.isEmpty()&&owner.simpleCarryResidents(m.box(),plainAsk)){
+                        &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
                     if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
                     if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
                 }
@@ -1328,19 +1332,57 @@ final class LiveResidentMobs {
         }
         boolean empty(){return size==0;}
     }
+    // The stock dimensions for these projected residents are bounded by
+    // .9 width and 1.95 height. Do not promote local peer separation in
+    // a world containing a peer whose actual bounds may differ from that
+    // projection. These properties come from immutable admission records.
+    private static boolean knownCarryPeer(Mob mob){
+        var f=mob.original.children();
+        return mob.wards==null&&!f.containsKey("attributes")&&!f.containsKey("active_effects")
+                &&!f.containsKey("equipment")&&!f.containsKey("ArmorItems")&&!f.containsKey("HandItems")
+                &&!f.containsKey("Scale")&&!f.containsKey("scale")&&!f.containsKey("Pose")
+                &&!f.containsKey("Passengers")&&!f.containsKey("RootVehicle")&&!f.containsKey("Vehicle")
+                &&!f.containsKey("sleeping_pos")&&!f.containsKey("SleepingX")
+                &&!f.containsKey("Leash")&&!f.containsKey("leash")
+                &&!f.containsKey("NoPhysics")&&!f.containsKey("FallFlying")
+                &&EntityNumbers.byteOr(f.get("IsChickenJockey"),0)==0;
+    }
+    private boolean isolatedDryCarry(Mob mob,Vec3 wanted){
+        if(!LiveItemEntities.boundedDryCarry(wanted))return false;
+        if(mobs.size()==1&&nearbyPlayers.isEmpty())return true;
+        if(uncertainCarryPeers!=0)return false;
+        // Native push_entities_from queries the resolved body, then
+        // found_over reaches two blocks across and four below its box.
+        // The larger complete sweep protects both endpoint and trajectory.
+        var shell=LiveItemEntities.dryCarryShell(mob.box().sweep(wanted.x(),wanted.y(),wanted.z())).inflate(0,1,0);
+        int x0=kinSection(shell.minX()),x1=kinSection(shell.maxX());
+        int y0=kinSection(shell.minY()),y1=kinSection(shell.maxY());
+        int z0=kinSection(shell.minZ()),z1=kinSection(shell.maxZ());
+        for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++)for(int y=y0;y<=y1;y++){
+            var row=carrySections.get(kinKey(x,y,z));
+            if(row==null)continue;
+            for(var other:row)if(other!=mob&&shell.intersects(other.box()))return false;
+        }
+        // A player can have an enlarged authoritative box; do not use
+        // the center-section bound for players.
+        for(var player:nearbyPlayers.values())if(shell.intersects(player.box()))return false;
+        return true;
+    }
     private void enterKin(Mob mob,long key){
+        carrySections.add(key,mob);
+        if(!knownCarryPeer(mob))uncertainCarryPeers++;
         if(mob.growth!=null)kinSections.computeIfAbsent(mob.name,ignored->new KinSections()).add(key,mob);
     }
     private void leaveKin(Mob mob,long key){
+        carrySections.remove(key,mob);
+        if(!knownCarryPeer(mob))uncertainCarryPeers--;
         if(mob.growth==null)return;
         var species=kinSections.get(mob.name);species.remove(key,mob);
         if(species.empty())kinSections.remove(mob.name);
     }
     private void relocate(Mob mob,Vec3 at){
-        if(mob.growth!=null){
-            long before=kinKey(mob.pos),after=kinKey(at);
-            if(before!=after){leaveKin(mob,before);enterKin(mob,after);}
-        }
+        long before=kinKey(mob.pos),after=kinKey(at);
+        if(before!=after){leaveKin(mob,before);enterKin(mob,after);}
         mob.pos=at;
     }
     // CAL-2820: search only when the goal asks, through the sections and species it can see.

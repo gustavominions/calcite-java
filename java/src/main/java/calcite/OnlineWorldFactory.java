@@ -115,6 +115,11 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     }
 
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
+        return open(save,null);
+    }
+    @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save,
+            java.util.concurrent.ExecutorService storage)throws IOException {
+        final var metadataLane=replaySeeds==null?storage:null;
         save.bindSavedStructureAssets(structures.assets());
         save.initializeStockSpawn(surfaces,carvers,facts,structures,ticks);
         var clockSave = save.prepareStockClockSave();
@@ -303,6 +308,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             public java.util.Map<String,List<byte[]>> drainWeatherUpdates(){return weather.drain();}
             public void tick() throws IOException {
+                metadataCheckpoint.poll();
                 try {
                     if(runsNormally.getAsBoolean()) {
                         if(postReload) {
@@ -324,8 +330,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public boolean sprintReportToOperators() {return reportToOps;}
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
             public boolean completedTick(int nextAutosaveInterval)throws IOException {
+                metadataCheckpoint.poll();
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
                 if(due){
+                    metadataCheckpoint.drain(); // no overlapping metadata bases
                     scheduleSave.checkpoint();
                     sequenceSave.checkpoint();
                     stopwatchSave.checkpoint();
@@ -333,10 +341,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     world.checkpointEntities();
                     world.checkpointTickets();
                     save.checkpointStockPois();
-                    try(var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
-                            world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings())){
-                        checkpoint.publish();
-                    }
+                    var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
+                            world.difficulty().orElseThrow().difficulty(),weather.snapshot(),save.borderSettings());
+                    metadataCheckpoint.publish(checkpoint,metadataLane);
                 }
                 return due;
             }
@@ -346,7 +353,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var difficulty=world.difficulty().orElseThrow().difficulty();
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
-                try(world){save.checkpointStockPois();}
+                try(world){metadataCheckpoint.drain();save.checkpointStockPois();}
                 // A previously admitted halo read can discover a repair while the
                 // generator is draining. Fence the remaining POI plans only after
                 // every dimension's workers and resident/chunk stores have stopped.

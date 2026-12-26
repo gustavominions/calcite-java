@@ -83,7 +83,7 @@ public final class ResidentAirCarryTest {
             }
             rows.add(mob);
             if(kind.equals("peer")){
-                var f=new LinkedHashMap<>(body("pig",new Vec3(5.5,75,5.5),new Vec3(0,0,0),0,true,new UUID(0,48)).children());
+                var f=new LinkedHashMap<>(body("pig",new Vec3(7,75,7),new Vec3(0,0,0),0,true,new UUID(0,48)).children());
                 f.put("NoAI",new ByteTag((byte)1));rows.add(new CompoundTag(f));
             }
             if(kind.equals("boat"))rows.add(new CompoundTag(Map.of("id",new StringTag("minecraft:oak_boat"),
