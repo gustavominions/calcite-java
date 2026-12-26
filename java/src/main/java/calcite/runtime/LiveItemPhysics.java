@@ -345,14 +345,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return moveBody(position,velocity,width,height,false,0,true);
     }
     private ColliderBounds simpleVerticalCover(Vec3 feet,double width,double height,double dy){
-        if(!shapes.pinnedStock()||!Double.isFinite(dy)||Math.abs(dy)>10||residentFluids==null)return null;
+        return simpleDryCover(feet,width,height,new Vec3(0,dy,0));
+    }
+    private ColliderBounds simpleDryCover(Vec3 feet,double width,double height,Vec3 wanted){
+        if(!shapes.pinnedStock()||!Double.isFinite(wanted.x())||!Double.isFinite(wanted.y())||!Double.isFinite(wanted.z())
+                ||Math.abs(wanted.x())>10||Math.abs(wanted.y())>10||Math.abs(wanted.z())>10||residentFluids==null)return null;
         var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
-        var sweep=body.sweep(0,dy,0);
+        var sweep=body.sweep(wanted.x(),wanted.y(),wanted.z());
         var col=ChunkPos.containing(feet.x(),feet.z());
         // The native hard-collider search also reaches two blocks from the
         // body's feet section. This witness stays inside the admitted owner.
         double minX=col.x()*16.0,minZ=col.z()*16.0;
-        if(body.minX()-2<=minX||body.maxX()+2>=minX+16||body.minZ()-2<=minZ||body.maxZ()+2>=minZ+16)return null;
+        if(sweep.minX()-2<=minX||sweep.maxX()+2>=minX+16||sweep.minZ()-2<=minZ||sweep.maxZ()+2>=minZ+16)return null;
         var border=growthBorder.get();
         if(border==null||!border.contains(body)||border.close(feet.x(),feet.z(),sweep))return null;
         // Include projecting piston/lid/fence shell and endpoint rounding.
@@ -388,6 +392,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var moved=moveBody(feet,new Vec3(0,dy,0),width,height);
         return !moved.onGround()&&moved.position().x()==feet.x()&&moved.position().z()==feet.z()
                 &&moved.position().y()==feet.y()+dy?moved:null;
+    }
+    @Override public LiveItemEntities.Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){
+        var b=simpleDryCover(feet,width,height,wanted);
+        if(b==null)return null;
+        var col=ChunkPos.containing(feet.x(),feet.z());
+        // No unheld margin, mixed terrain, or inside/step effects can be
+        // admitted just because the destination body is unobstructed.
+        if((b.x0>>4)!=col.x()||(b.x1>>4)!=col.x()||(b.z0>>4)!=col.z()||(b.z1>>4)!=col.z()
+                ||!heldAirRows(b))return null;
+        var moved=moveBody(feet,wanted,width,height);
+        return !moved.onGround()&&moved.position().x()==feet.x()+wanted.x()
+                &&moved.position().y()==feet.y()+wanted.y()&&moved.position().z()==feet.z()+wanted.z()
+                &&moved.velocity().equals(wanted)?moved:null;
     }
     @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){
         var b=simpleVerticalCover(feet,width,height,dy);

@@ -104,10 +104,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
         cohortConnection=connection;
     }
 
+    private ReplayInputTape stockViewAudit;
+    private long stockViewConnection;
+
     /** Bind the tape before publishing the prepared peer to its owner. */
     void withCohortReplay(ReplayInputTape tape,long connection){
         if(peerUsed.get()||replayRandom!=null)throw new IllegalStateException("replay already bound or started");
         Objects.requireNonNull(tape);
+        if(tape.mode()==ReplayInputTape.Mode.RECORD&&tape.stockViewAudit()){
+            stockViewAudit=tape;stockViewConnection=connection;
+        }
         replayRandom=tape::randomLong;
         play.observeOwnerPackets(packet->tape.playPacket(connection,packet));
         play.observeOwnerOutput(packet->{
@@ -820,6 +826,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }
             if (resourcePackStatus != null) session.withResourcePackStatus(resourcePackStatus);
             if (ticketLevel != null) {
+                if(stockViewAudit!=null)chunks.audit(new StockViewReceipt.Writer(stockViewAudit,stockViewConnection,joined.dimension()));
                 session.withTicketedPlayer(ticketLevel, joined.entityId());
                 if (stockInventory != null) {
                     fireworkDamage.bind(ticketWorld.liveItems(joined.dimension()).orElse(null));

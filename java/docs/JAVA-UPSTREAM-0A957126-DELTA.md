@@ -845,3 +845,25 @@ supervisor support is claimed beyond the tested owner slices.
 - #1829 narrow existing dry adult movement owner now retains native
   snap and f32 drag when NoGravity is set, eight additional physical
   trajectories and two refusal controls. Full movement remains partial.
+
+## Forty-sixth implementation slice
+
+- Actual stock pressure plate rising/falling sound edges use the
+  registered native holder and correct ordered level sound seeds:
+  17 types, 34 complete source-format packet bodies, weighted
+  nonzero-to-nonzero silence and physical saved ticks. Corrected
+  amethyst and dry sculk release registered holder wire format;
+  nine full source-format packet bodies exact.
+- #1791 held same-dimension unlocked map may publish persisted raster
+  only when the native draw window fully clips every readable row
+  (including row -1). 80 actual native cases with 60 no reads and
+  20 positive requests; physical 40 maps unchanged, no new reads.
+- #1829 narrow dry held stock-air ordinary adult 3D carry in exact
+  snap/move/postgravity/f32 drag order; six physical trajectories,
+  36 ticks and six refusal controls.
+- #1749 actual opt-in ordered chunk view receipt records queries,
+  arrivals and accepted coordinate batches, not raw packet bodies.
+  Two local encrypted peers, eleven accepted batches/98 columns,
+  303,016 bytes reconstructed from physical Anvil equal network.
+  Replay of this audit refuses before copying because actual chunk
+  readiness and full packet-phase order remain unported.

@@ -48,11 +48,14 @@ public final class StockPassiveUnlockedMapOwnerTest {
         return new Player(inventory,owner.carrier(inventory,()->true,pose::get),pose,name);
     }
     private static String send(Player p,int id,boolean locked)throws Exception{
+        return send(p,id,locked,0);
+    }
+    private static String send(Player p,int id,boolean locked,int scale)throws Exception{
         var out=new ArrayList<byte[]>();
         p.receipt.tick(group->{out.addAll(group);return true;});
         if(out.isEmpty())return "-";
         eq(out.size(),1);var packet=PlayMapPackets.decode(out.getFirst());
-        eq(packet.mapId(),id);eq(packet.locked(),locked);eq(packet.scale(),(byte)0);
+        eq(packet.mapId(),id);eq(packet.locked(),locked);eq(packet.scale(),(byte)scale);
         if(packet.patch().isPresent())eq(packet.patch().get(),new PlayMapPackets.ColorPatch(0,0,128,128,COLORS));
         return HexFormat.of().formatHex(out.getFirst());
     }
@@ -94,16 +97,59 @@ public final class StockPassiveUnlockedMapOwnerTest {
         for(var e:originals.entrySet())eq(Arrays.equals(e.getValue(),Files.readAllBytes(e.getKey())),true);
         return String.join("\n",out)+"\n";
     }
+    // Exercise the actual selected/offhand owner and physical saved rasters.
+    // The closest theoretically readable pixel is not necessarily selected by
+    // this particular step; if any phase can read it, we refuse conservatively.
+    private static void clipped(Path root)throws Exception{
+        Files.createDirectories(root);SavedWorldStartTest.setUp(root);
+        var folder=root.resolve("data/minecraft/maps");
+        int cx=175,cz=-319;
+        var before=new HashMap<Path,byte[]>();
+        for(int scale=0;scale<=4;scale++)for(int i=0;i<8;i++){
+            int id=100+scale*8+i;
+            var d=new StockMapScaling.MapData("minecraft:overworld",cx,cz,scale,true,true,false,
+                    new StockMapScaling.SavedContents(new ByteArrayTag(COLORS),null,null,null));
+            var f=folder.resolve(id+".dat");write(f,d.packedData());before.put(f,Files.readAllBytes(f));
+        }
+        try(var world=SavedWorldStart.open(root)){
+            var owner=world.stockMapScaling();var a=player(owner,"holder",4);var b=player(owner,"other",2);
+            for(int scale=0;scale<=4;scale++){
+                int blocks=1<<scale,r=128/blocks;
+                int[] px={-r,-r+1,127+r,126+r,64,64,64,64};
+                int[] py={64,64,64,64,-1-r,-r,129+r,128+r};
+                for(int i=0;i<8;i++){
+                    int id=100+scale*8+i;
+                    // Fractional positions and shifted map centers force floor
+                    // before signed truncating division (including negatives).
+                    double x=cx+(px[i]-64)*blocks-(px[i]<64?blocks-1:0)+.75;
+                    double z=cz+(py[i]-64)*blocks-(py[i]<64?blocks-1:0)+.25;
+                    if((i&2)==0)a.slot(4,id);else a.offhand(id);
+                    a.location(true,x,z,15,500);boolean outside=(i&1)==0;
+                    eq(!send(a,id,false,scale).equals("-"),outside);
+                    // Another admitted carrier has the item, but cannot revive a refused map.
+                    b.slot(0,id);b.location(true,0,0,45,501);
+                    eq(!send(b,id,false,scale).equals("-"),outside);
+                    // Moving back into the map's own level/raster invalidates it
+                    // for all future holders, even when they become passive again.
+                    a.location(true,cx,cz,90,502);eq(send(a,id,false,scale),"-");
+                    b.location(true,cz,cx,0,503);eq(send(b,id,false,scale),"-");
+                    a.slot(1,id);eq(send(a,id,false,scale),"-");
+                }
+            }
+            a.receipt.close();b.receipt.close();
+        }
+        for(var e:before.entrySet())eq(Arrays.equals(e.getValue(),Files.readAllBytes(e.getKey())),true);
+    }
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("stock-passive-unlocked-map");
         try{
-            String table=exercise(root);
+            String table=exercise(root);clipped(root.resolve("clipped"));
             if(args.length==1&&args[0].equals("--native-table"))System.out.print(table);
             else {
                 String sha=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                         .digest(table.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 eq(sha,"f1f04049ac0e621bd8deca579ee8d23fe474f4623f8bc95382e965cd698df410");
-                System.out.println("stock passive unlocked maps: actual non-hand or different-level hand receipt, source raster unchanged, strict drawing refusal and own admitted recipients");
+                System.out.println("stock passive unlocked maps: passive and fully clipped held maps, five scales at four edges, source rasters unchanged, strict drawing refusal and own recipients");
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

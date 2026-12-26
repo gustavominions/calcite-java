@@ -119,6 +119,8 @@ public final class LiveItemEntities {
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Witness only a dry, collision-free ordinary vertical travel. */
         default Move simpleDryVertical(Vec3 feet,double width,double height,double dy){return null;}
+        /** Collision-free stock-air sweep for an otherwise isolated dry adult body. */
+        default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
 

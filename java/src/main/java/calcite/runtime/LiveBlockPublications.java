@@ -149,8 +149,17 @@ public final class LiveBlockPublications {
     public void sound(String dimension,calcite.game.BlockPos pos,String id,float volume,float pitch,long seed) {
         checkOwner();
         String key=id.indexOf(':')<0?"minecraft:"+id:id;
+        blockSound(dimension,pos,new PlaySoundPackets.Direct(key,java.util.Optional.empty()),volume,pitch,seed);
+    }
+    public void stockBlockSound(String dimension,calcite.game.BlockPos pos,String key,float volume,float pitch,long seed){
+        checkOwner();
+        int id=ScalarItemStacks.builtin().stockSoundId(key);
+        if(id<0)throw new IllegalArgumentException("unknown stock sound "+key);
+        blockSound(dimension,pos,new PlaySoundPackets.Registered(id),volume,pitch,seed);
+    }
+    private void blockSound(String dimension,calcite.game.BlockPos pos,PlaySoundPackets.Holder holder,float volume,float pitch,long seed){
         var at=new BlockPos(pos.x(),pos.y(),pos.z());
-        var packet=new PlaySoundPackets.At(new PlaySoundPackets.Direct(key,java.util.Optional.empty()),
+        var packet=new PlaySoundPackets.At(holder,
                 PlaySoundPackets.Source.BLOCKS,PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5),
                 volume,pitch,seed);
         try {

@@ -50,6 +50,13 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     private final LinkedHashMap<ChunkPos,Future<Optional<ChunkPacket>>> reading=new LinkedHashMap<>();
     private final LinkedHashMap<ChunkPos,ChunkPacket> ready=new LinkedHashMap<>();
     private final HashMap<ChunkPos,Failure> failed=new HashMap<>();
+    private StockViewReceipt.Writer audit;
+    void audit(StockViewReceipt.Writer writer){
+        owner();if(frontier==null||closed||audit!=null)throw new IllegalStateException("invalid ticketed view audit");
+        audit=Objects.requireNonNull(writer);
+    }
+    void carryAudit(SavedChunkViewSource next,String dimension){if(audit!=null)next.audit(audit.reenter(dimension));}
+    void acceptedBatch(List<ChunkPos> positions){if(audit!=null)audit.write(StockViewReceipt.Kind.ACCEPTED_BATCH,positions);}
     private boolean closed;
     private long lastSeenReady;
     private Predicate<ChunkPos> ticketed;
@@ -94,8 +101,12 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     }
     @Override public Optional<ChunkPacket> ready(ChunkPos c){
         owner();
+        if(frontier!=null){
+            var result=eligible(c)?frontier.ready(c).map(packet->projection==null?packet:projection.apply(packet)):Optional.<ChunkPacket>empty();
+            if(audit!=null)audit.write(result.isPresent()?StockViewReceipt.Kind.READY:StockViewReceipt.Kind.NOT_READY,List.of(c));
+            return result;
+        }
         if(!eligible(c))return Optional.empty();
-        if(frontier!=null)return frontier.ready(c).map(packet->projection==null?packet:projection.apply(packet));
         var original=ready.get(c);
         return Optional.ofNullable(original==null||projection==null?original:projection.apply(original));
     }
@@ -186,7 +197,10 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
     void takeStockReady(PlayerChunkView view){
         requireStockView(view);
         long through=frontier.lastReadyOrder();
-        if(through==lastSeenReady)return;
+        if(through==lastSeenReady){
+            if(audit!=null)audit.write(StockViewReceipt.Kind.ARRIVALS,List.of());
+            return;
+        }
         var arrived=new ArrayList<Arrival>();
         for(var at:view.tracked()){
             if(!eligible(at))continue;
@@ -195,6 +209,7 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         }
         arrived.sort(Comparator.comparingLong(Arrival::order));
         for(var entry:arrived)view.readyAgain(entry.position());
+        if(audit!=null)audit.write(StockViewReceipt.Kind.ARRIVALS,arrived.stream().map(Arrival::position).toList());
         lastSeenReady=through;
     }
 

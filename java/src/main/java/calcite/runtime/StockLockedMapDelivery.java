@@ -18,7 +18,7 @@ import java.util.function.Supplier;
 /**
  * A bounded stock subset of MapItemSavedData holding. A locked raster stays
  * fixed; an unlocked raster can be published only while the actual admitted
- * holder ticks never enter native's same-level in-hand drawing path.
+ * holder ticks cannot read a terrain cell or mutate its raster.
  * State is shared by the actual world owner, not by world coordinates or
  * unrelated connection IDs; one Carrier represents one live player life.
  */
@@ -84,6 +84,21 @@ final class StockLockedMapDelivery {
         return d!=null&&(!d.tracking()||"minecraft:overworld".equals(d.dimension())||"minecraft:the_end".equals(d.dimension())||"minecraft:the_nether".equals(d.dimension()))
                 &&d.contents().marks()==null;
     }
+    /** True only if even the widest native draw window cannot read a map cell.
+     *  A ceiling only shrinks that window. Its x loop is [px-r+1,px+r);
+     *  its y loop is [py-r-1,py+r), including row -1 for the slope. Native
+     *  advances a private step even on a clipped sweep; no step can read here
+     *  and this owner permanently refuses before that step could matter. */
+    private static boolean outsideDrawWindow(StockMapScaling.MapData d,Pose p){
+        int scale=1<<d.scale(),radius=128/scale;
+        // Native floors to saturating i32 before dividing toward zero.
+        long px=(int)Math.floor(p.x()-d.centerX())/scale+64L;
+        long py=(int)Math.floor(p.z()-d.centerZ())/scale+64L;
+        // Leave any case involving native i32 intermediate overflow unsupported.
+        if(px-radius<Integer.MIN_VALUE||py-radius-1<Integer.MIN_VALUE
+                ||px+radius>Integer.MAX_VALUE||py+radius>Integer.MAX_VALUE)return false;
+        return px+radius<=0||px-radius+1>=128||py+radius<=-1||py-radius-1>=128;
+    }
     private StockMapScaling.MapData read(int id){
         if(unreadable.contains(id))return null;
         try{return maps.snapshot(id);}
@@ -96,9 +111,10 @@ final class StockLockedMapDelivery {
         if(!current.locked()&&row.hand()){
             // Native calls MapData.update only for an unlocked map in a hand.
             // Its first guard returns before reading any level data on a
-            // dimension mismatch. Otherwise it may change the raster.
+            // dimension mismatch. In the same level a fully clipped drawing
+            // window also leaves every pixel and banner unchanged.
             var pose=carrier.pose();
-            if(pose==null||current.dimension().equals(pose.dimension())){
+            if(pose==null||(current.dimension().equals(pose.dimension())&&!outsideDrawWindow(current,pose))){
                 // This map must not later resume from a stale saved raster.
                 // All actual holders share this refusal for the rest of the owner.
                 refused.add(id);state.remove(id);return null;

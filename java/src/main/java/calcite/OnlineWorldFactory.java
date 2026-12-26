@@ -159,6 +159,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     public void sound(BlockPos pos,String id,float volume,float pitch) {
                         publications.sound(dimension,pos,id,volume,pitch,soundSeeds.getAsLong());
                     }
+                    public void stockSound(BlockPos pos,String id,float volume,float pitch) {
+                        publications.stockBlockSound(dimension,pos,id,volume,pitch,soundSeeds.getAsLong());
+                    }
                     public void blockChanged(BlockPos pos) {
                         owner.liveHooks().ifPresent(live -> {
                             var state=live.world().state(pos);

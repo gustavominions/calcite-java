@@ -186,6 +186,7 @@ public final class ReplayDriver {
         var tape=ReplayInputTape.replay(recording);
         try{
             if(tape.recordedParallelRegions())throw new IOException("parallel-regions replay requires the regional world executor");
+            if(tape.stockViewAudit())throw new IOException("stock view audit requires authoritative chunk readiness replay");
             if(tape.recordedLocateAnswers())throw new IOException("locate replay requires the live search and ordered chunk-read owner");
             ReplayWorldSnapshot.materialize(ReplayWorldSnapshot.beside(recording),privateWorld);
             return tape;

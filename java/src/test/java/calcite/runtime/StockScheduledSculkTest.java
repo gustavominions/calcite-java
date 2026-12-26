@@ -17,6 +17,11 @@ import java.util.random.RandomGenerator;
 
 /** Reopen actual saved active sensor states, preserve block entities, and finish their saved turns. */
 public final class StockScheduledSculkTest {
+    // Source-format packet goldens: java/tools/stock_sculk_amethyst_wire_reference.py
+    private static final String[] GOLDEN={
+        "78e107040000003c0000004c000000443f8000003f59999ae220a8397b1dcdaf",
+        "78e10704000000140000002c000000143f8000003f7333346e789e6aa1b965f4"
+    };
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
     private static final ChunkPos CENTER=new ChunkPos(0,0);
@@ -65,6 +70,7 @@ public final class StockScheduledSculkTest {
     public static void main(String[] args)throws Exception {
         var dir=Files.createTempDirectory("stock-sculk");var disk=new Columns(dir);var age=new AtomicLong(0);
         var sounds=new ArrayList<BlockPos>();var edits=new ArrayList<BlockPos>();var floats=new AtomicInteger();
+        var pubs=new LiveBlockPublications();var seeds=pubs.soundSeeds("minecraft:overworld");
         var draws=new RandomGenerator(){
             public long nextLong(){throw new AssertionError("unexpected draw");}
             public float nextFloat(){return switch(floats.getAndIncrement()){case 0->.25f;case 1->.75f;default->throw new AssertionError("unexpected float draw");};}
@@ -92,8 +98,9 @@ public final class StockScheduledSculkTest {
                         public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
                         public void event(BlockPos p,int id,int data){throw new AssertionError();}
                         public void sound(BlockPos p,String id){throw new AssertionError();}
-                        public void sound(BlockPos p,String id,float vol,float pitch){
-                            check(id.equals("block.sculk_sensor.clicking_stop")&&vol==1f&&
+                        public void stockSound(BlockPos p,String id,float vol,float pitch){
+                            pubs.stockBlockSound("minecraft:overworld",p,id,vol,pitch,seeds.getAsLong());
+                            check(id.equals("minecraft:block.sculk_sensor.clicking_stop")&&vol==1f&&
                                     Float.floatToRawIntBits(pitch)==Float.floatToRawIntBits((sounds.isEmpty()?.25f:.75f)*.2f+.8f),"native dry sound");
                             sounds.add(p);
                         }
@@ -123,6 +130,7 @@ public final class StockScheduledSculkTest {
                                 world.state(WET).orElseThrow()==sense(CAL,"inactive",0,true,"west"),"final states");
                     }
                 }
+                var packets=pubs.drain();check(packets.size()==1&&HexFormat.of().formatHex(packets.getFirst().body()).equals(GOLDEN[pass]),"registered native-format dry sound "+pass);
                 var doc=disk.read(CENTER).orElseThrow();check(doc.tag().children().get("block_entities").equals(ROWS),"all physical block entity rows unchanged");
                 var saved=TICKS.read(CENTER,doc.tag());
                 check(saved.fluids().isEmpty()&&saved.blocks().equals(pass==0?List.of(new Saved(state(NORMAL),DRY,10,0),new Saved(state(CAL),WET,10,0)):List.of()),"physical delay/priority "+saved);

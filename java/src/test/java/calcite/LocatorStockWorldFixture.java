@@ -13,4 +13,9 @@ public final class LocatorStockWorldFixture {
             LiveBlockPublications publications,TickRate rate)throws IOException{
         return new OnlineWorldFactory(assets,registry,publications,(where,edit)->{},rate::runs,true);
     }
+    public static PreparedCohortService.TicketedWorldFactory recordingFactory(Path assets,PinnedVanillaRegistrySnapshot registry,
+            LiveBlockPublications publications,TickRate rate,calcite.runtime.ReplayInputTape tape)throws IOException{
+        var factory=new OnlineWorldFactory(assets,registry,publications,(where,edit)->{},rate::runs,true);
+        factory.withReplaySeeds(tape);return factory;
+    }
 }

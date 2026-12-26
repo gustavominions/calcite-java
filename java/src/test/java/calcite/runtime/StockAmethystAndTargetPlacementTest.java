@@ -18,6 +18,16 @@ import java.util.concurrent.atomic.*;
 import java.util.random.RandomGenerator;
 
 public final class StockAmethystAndTargetPlacementTest {
+    // Source-format packet goldens: java/tools/stock_sculk_amethyst_wire_reference.py
+    private static final String[] GOLDEN={
+        "781e04000000240000002c0000001c3f8000003f000000e220a8397b1dcdaf",
+        "781e040000005c0000002c0000001c3f8000003f4ccccd6e789e6aa1b965f4",
+        "781e04000000240000002c0000003c3f8000003f8ccccd06c45d188009454f",
+        "781e040000005c0000002c0000003c3f8000003fb33334f88bb8a8724c81ec",
+        "781e04000000240000002c0000005c3f8000003fd999991b39896a51a8749b",
+        "781e040000005c0000002c0000005c3f8000003f26666653cb9f0c747ea2ea",
+        "781e04000000240000002c0000001c3f8000003f7333342c829abe1f4532e1"
+    };
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(0,2,false);
@@ -81,7 +91,7 @@ public final class StockAmethystAndTargetPlacementTest {
         for(int i=0;i<shots.size();i++)rows.add(saved(i+1,shots.get(i)));
         store.initializeIfAbsent(CENTER,rows,0,()->{});
         var age=new AtomicLong();var edits=new ArrayList<Edit>();var hits=new ArrayList<BlockPos>();
-        var draws=new AtomicInteger();var soundSeeds=new AtomicLong(70);var pubs=new LiveBlockPublications();
+        var draws=new AtomicInteger();var pubs=new LiveBlockPublications();var soundSeeds=pubs.soundSeeds(DIM);
         RandomGenerator random=new RandomGenerator(){
             public long nextLong(){throw new AssertionError("extra level draw");}
             public float nextFloat(){return FLOATS[draws.getAndIncrement()];}
@@ -111,7 +121,7 @@ public final class StockAmethystAndTargetPlacementTest {
                         public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
                         public void event(BlockPos p,int id,int data){throw new AssertionError();}
                         public void sound(BlockPos p,String id){throw new AssertionError();}
-                        public void sound(BlockPos p,String id,float vol,float pitch){pubs.sound(DIM,p,id,vol,pitch,soundSeeds.incrementAndGet());}
+                        public void stockSound(BlockPos p,String id,float vol,float pitch){pubs.stockBlockSound(DIM,p,id,vol,pitch,soundSeeds.getAsLong());}
                         public void blockChanged(BlockPos p){throw new AssertionError();}
                     },random,1,2,false,false,false);
                     var blocks=new LiveBlockUpdates(world,n->R.blockStates().decode(new StringTag(n)),fluids,512);
@@ -127,10 +137,11 @@ public final class StockAmethystAndTargetPlacementTest {
                         check(edits.isEmpty()&&draws.get()==7,"only seven sound draws, no block edits");
                         var sounds=pubs.drain();check(sounds.size()==7,"seven sounds");
                         for(int i=0;i<7;i++){
+                            check(HexFormat.of().formatHex(sounds.get(i).body()).equals(GOLDEN[i]),"registered native-format sound "+i);
                             var s=(PlaySoundPackets.At)PlaySoundPackets.decode(sounds.get(i).body());var pos=i==6?CRYSTALS.getFirst():CRYSTALS.get(i);
-                            check(s.holder().equals(new PlaySoundPackets.Direct("minecraft:block.amethyst_block.chime",Optional.empty()))&&s.source()==PlaySoundPackets.Source.BLOCKS&&
+                            check(s.holder().equals(new PlaySoundPackets.Registered(29))&&s.source()==PlaySoundPackets.Source.BLOCKS&&
                                     s.volume()==1f&&Float.floatToRawIntBits(s.pitch())==Float.floatToRawIntBits(.5f+FLOATS[i]*1.2f)&&
-                                    s.position().equals(PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5))&&s.seed()==71L+i,
+                                    s.position().equals(PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5)),
                                     "exact position/pitch/source sound "+s);
                         }
                         check(items.snowballViews().size()==2,"veto and miss only");items.flush(1,()->{});

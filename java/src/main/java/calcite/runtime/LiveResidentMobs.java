@@ -928,30 +928,36 @@ final class LiveResidentMobs {
                 vy+=.04;
             if(pursuing&&m.ground&&!m.path.isEmpty()&&m.path.getFirst().y()>Math.floor(m.pos.y()+.01))vy=.42;
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
-            // Native ai_start_as clamps existing motion, and travel_in_air
-            // moves that motion before adding gravity. This vertical, no-input
-            // subset has no unported AI, fluid, climbing or nonneutral shape.
+            // Native ai_start_as clamps existing motion, and a zero-input
+            // move_relative adds positive zero on each axis. Movement runs
+            // before default gravity and air drag. The stock-air carry lane
+            // excludes ground steps, sticking, peers and unknown colliders.
             LiveItemEntities.Move nativeMove=null;
-            var plainAsk=new Vec3(0,snapSmall(v.y())+0.0,0);
+            var plainAsk=new Vec3(snapSmall(v.x())+0.0,snapSmall(v.y())+0.0,snapSmall(v.z())+0.0);
             if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
-                    &&snapSmall(v.x())==0&&snapSmall(v.z())==0&&simpleVerticalBody(m,owner,from)
+                    &&simpleVerticalBody(m,owner,from)
                     &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
-                var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
-                if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
-                if(nativeMove==null)nativeMove=world.simpleDryFloor(m.pos,m.width(),m.height(),request.y(),m.ground);
+                if(plainAsk.x()==0&&plainAsk.z()==0){
+                    var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
+                    if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
+                    if(nativeMove==null)nativeMove=world.simpleDryFloor(m.pos,m.width(),m.height(),request.y(),m.ground);
+                }else if(!m.ground&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                        &&mobs.size()==1&&nearbyPlayers.isEmpty()){
+                    nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
+                }
                 if(nativeMove!=null)ask=plainAsk;
             }
-            boolean nativeVertical=nativeMove!=null;
+            boolean nativeDryCarry=nativeMove!=null;
             // Native unstuck_move consumes the multiplier and sets delta
             // movement to zero before collision. Use the witnessed native
-            // vertical gravity lane or the existing dry no-gravity lane;
+            // dry carry lane or the existing dry no-gravity lane;
             // other legacy Java gravity/fluid travel is still incomplete.
             boolean dryNoGravity=m.noGravity&&m.blaze==null&&fluid==LiveItemEntities.Fluid.NONE
                     &&!world.residentInWater(m.box())&&!world.residentInLava(m.box());
-            boolean unstuck=(nativeVertical||dryNoGravity)&&m.stuck!=LiveItemEntities.ResidentStuck.NONE;
+            boolean unstuck=(nativeDryCarry||dryNoGravity)&&m.stuck!=LiveItemEntities.ResidentStuck.NONE;
             if(unstuck)ask=m.stuck.scale(ask);
             m.stuck=LiveItemEntities.ResidentStuck.NONE;
-            var moved=nativeVertical?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
+            var moved=nativeDryCarry?nativeMove:world.moveBody(m.pos,ask,m.width(),m.height());
             var to=ChunkPos.containing(moved.position().x(),moved.position().z());
             if(!world.available(to)){m.velocity=new Vec3(0,0,0);if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);tickAnimal(m,owner,activate);finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);continue;}
             if(!from.equals(to))activate.at(to);
@@ -960,10 +966,10 @@ final class LiveResidentMobs {
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
             var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
             var fall=inside.fall();m.fallDistance=fall.pendingDistance();
-            if(nativeVertical||dryNoGravity)m.stuck=inside.stuck();
+            if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();
-            if(nativeVertical){
+            if(nativeDryCarry){
                 // Native Body.restitute stops carried Y on a neutral floor.
                 // Otherwise carry the unclipped snap (or unstuck_move's reset).
                 // Living.travel_in_air adds gravity *after* that restitution,
@@ -972,7 +978,12 @@ final class LiveResidentMobs {
                 // NoGravity changes gravity_now to zero, not the pre-move
                 // snap, the neutral restitution, or the f32 air drag.
                 double gravity=m.noGravity?0:.08;
-                m.velocity=new Vec3(0,((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,0);
+                // Nonzero horizontal native carry requires a witnessed
+                // airborne entry: friction is 1.0f32, then f32 air drag.
+                float across=1F-(1F-.91F)*1F;
+                m.velocity=new Vec3(unstuck?0:plainAsk.x()*(double)across,
+                        ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
+                        unstuck?0:plainAsk.z()*(double)across);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             if(fall.landedDistance().isPresent()){
                 double distance=fall.landedDistance().getAsDouble();

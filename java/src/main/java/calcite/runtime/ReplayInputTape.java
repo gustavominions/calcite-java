@@ -64,6 +64,7 @@ public final class ReplayInputTape implements AutoCloseable {
     private final SecureRandom random=new SecureRandom();
     private final Optional<List<ReplayPluginRoster.Plugin>> plugins;
     private final List<CalciteInputLog.PlayerFile> playerFiles;
+    private boolean stockViewAudit;
     private final int torn;
     private final boolean recordedParallelRegions;
     private final boolean recordedLocateAnswers;
@@ -85,6 +86,7 @@ public final class ReplayInputTape implements AutoCloseable {
         recordedParallelRegions=read!=null&&read.parallelRegions();
         boolean hasLocates=false;
         if(read!=null)for(var record:read.records()){
+            if(record.tag()==StockViewReceipt.TAG)stockViewAudit=true;
             if(record.tag()==LOCATED)hasLocates=true;
             if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
@@ -102,6 +104,15 @@ public final class ReplayInputTape implements AutoCloseable {
         try{tape.flush();return tape;}catch(RuntimeException failure){
             try{tape.close();}catch(RuntimeException close){failure.addSuppressed(close);}throw failure;
         }
+    }
+    /** Diagnostic only: ordinary recordings do not add per-query events or change replay behavior. */
+    public static ReplayInputTape recordStockViewAudit(Path path)throws IOException{
+        var tape=record(path);tape.stockViewAudit=true;return tape;
+    }
+    boolean stockViewAudit(){return stockViewAudit;}
+    void stockView(StockViewReceipt receipt){
+        owner();if(mode!=Mode.RECORD||!stockViewAudit)throw new IllegalStateException("not recording stock view diagnostics");
+        add(StockViewReceipt.TAG,receipt.encode());
     }
     public static ReplayInputTape replay(Path path)throws IOException{
         var read=CalciteInputLog.decode(Files.readAllBytes(path));

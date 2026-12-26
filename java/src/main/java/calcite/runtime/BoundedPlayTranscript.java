@@ -793,6 +793,7 @@ public final class BoundedPlayTranscript {
             var teleport=s.motion.respawn(collision,position,facing);
             if(teleport.id()!=id)throw new IllegalStateException("respawn teleport changed");
             e.latest=s.motion.snapshot();
+            s.saved.carryAudit(source,dimension);
             s.carryTicketedView(target,source,e.latest,s.radius,s.readBudget,PlayerChunkView.DEFAULT_BYTES_PER_TICK);
             s.realm=s.realm.arrive(dimension);
             s.beginRealmWait(id,true);
@@ -966,6 +967,7 @@ public final class BoundedPlayTranscript {
             else {
                 var source=target.view();
                 try {
+                    s.saved.carryAudit(source,requested.landing().dimension());
                     s.carryTicketedView(target,source,e.latest,nextView.radius(),nextView.requestsPerTick(),nextView.bytesPerTick());
                 }catch(RuntimeException failed){source.close();throw failed;}
             }
@@ -1397,6 +1399,7 @@ public final class BoundedPlayTranscript {
         if(s.sharedChunkBarrier())s.view.sendNext(chunk(snapshot),false,batch->{
             if(!e.canTrack())throw new IOException("chunk batch recipient is no longer active");
             e.emit(batch.packets());
+            s.saved.acceptedBatch(batch.chunks());
         });
         else for(var batch:s.view.next(chunk(snapshot),false))e.emit(batch.packets());
     }

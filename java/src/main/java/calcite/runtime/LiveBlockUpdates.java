@@ -469,6 +469,20 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private int plateWeight(int s) {
         return is(s,"light_weighted_pressure_plate")?15:is(s,"heavy_weighted_pressure_plate")?150:0;
     }
+    // CAL-2676 toggle_sound_blocks / toggle_sounds_on / toggle_sounds_off.
+    // Block type ordinals are distinct from the saved tick kind (default state).
+    private void plateClick(int state, BlockPos pos, boolean on) {
+        String material=switch(registry.blockType(state)) {
+            case 307,1038 -> "stone";
+            case 309,310,311,312,313,315,316,317,318 -> "wooden";
+            case 314 -> "cherry_wood";
+            case 319 -> "bamboo_wood";
+            case 528,529 -> "metal";
+            case 987,988 -> "nether_wood";
+            default -> null;
+        };
+        if(material!=null)fluids.stockSound(pos,"minecraft:block."+material+"_pressure_plate.click_"+(on?"on":"off"),1f,1f);
+    }
     /** Called for entities entering the plate's touch box. Powered plates use their scheduled tick. */
     public void plateEntered(BlockPos pos) {
         var current=state(pos);
@@ -489,6 +503,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             neighbors.around(pos,blockKind(s),pos,null,null);
             neighbors.around(Direction.DOWN.move(pos),blockKind(s),pos,null,null);
         }
+        // Publish after both neighbor sets, before the possible recheck. A
+        // weighted plate changing between two nonzero strengths does not click.
+        if((old>0)!=(power>0))plateClick(s,pos,power>0);
         if(power>0)world.scheduleBlock(blockKind(s),pos,weight==0?20:10,0);
     }
     private int buttonDelay(int s) {
@@ -750,7 +767,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 set(pos,with(s,"sculk_sensor_phase","inactive"));
                 if(!flag(s,"waterlogged")) {
                     float pitch=fluids.random().nextFloat()*.2f+.8f;
-                    fluids.waterSound(pos,"block.sculk_sensor.clicking_stop",1f,pitch);
+                    fluids.stockSound(pos,"minecraft:block.sculk_sensor.clicking_stop",1f,pitch);
                 }
             }
             return;
@@ -987,7 +1004,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             case "minecraft:amethyst_block","minecraft:budding_amethyst","minecraft:small_amethyst_bud",
                  "minecraft:medium_amethyst_bud","minecraft:large_amethyst_bud","minecraft:amethyst_cluster" -> {
                 float pitch=.5f+fluids.random().nextFloat()*1.2f;
-                fluids.waterSound(pos,"block.amethyst_block.chime",1f,pitch);
+                fluids.stockSound(pos,"minecraft:block.amethyst_block.chime",1f,pitch);
                 return;
             }
             case "minecraft:target" -> {}
