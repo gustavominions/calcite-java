@@ -1,0 +1,159 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.wire.NbtCodec.*;
+import calcite.world.ChunkPos;
+import java.io.IOException;
+import java.util.*;
+
+/** Actual held, saved catalyst cursor owner: delayed, expired and far cursors. */
+final class LiveCatalystCursors {
+    private static final int MAX_CHARGE=1000,MAX_CURSORS=32;
+    private static final StringTag ID=new StringTag("minecraft:sculk_catalyst");
+    private static final String[] FACES={"down","up","north","south","west","east"};
+    private static final Set<String> KEYS=Set.of("pos","charge","update_delay","decay_delay","facings");
+    private final TicketedStockLevel level;
+    private final LivePlayWorld world;
+    private final LiveBlockUpdates blocks;
+    private final LiveFluidWorld fluids;
+    LiveCatalystCursors(TicketedStockLevel level,LivePlayWorld world,LiveBlockUpdates blocks,LiveFluidWorld fluids){
+        this.level=Objects.requireNonNull(level);this.world=Objects.requireNonNull(world);
+        this.blocks=Objects.requireNonNull(blocks);this.fluids=Objects.requireNonNull(fluids);
+    }
+    private record Cursor(BlockPos pos,int charge,int delay,int decay,int faces) {
+        Cursor afterDelay(){return new Cursor(pos,charge,delay-1,decay,faces);}
+        Cursor merge(Cursor incoming){return new Cursor(pos,charge+incoming.charge,Math.min(delay,incoming.delay),decay,faces);}
+        CompoundTag save(){
+            var fields=new LinkedHashMap<String,Tag>();
+            fields.put("pos",new IntArrayTag(new int[]{pos.x(),pos.y(),pos.z()}));
+            if(charge!=0)fields.put("charge",new IntTag(charge));
+            if(decay!=1)fields.put("decay_delay",new IntTag(decay));
+            if(delay!=0)fields.put("update_delay",new IntTag(delay));
+            if(faces>=0){
+                var names=new ArrayList<Tag>();
+                for(int i=0;i<6;i++)if((faces&(1<<i))!=0)names.add(new StringTag(FACES[i]));
+                fields.put("facings",new ListTag(names.isEmpty()?0:8,names));
+            }
+            return new CompoundTag(fields);
+        }
+    }
+    private record Event(BlockPos pos,int data){}
+    private static int ranged(Map<String,Tag> fields,String key,int max,int fallback){
+        Tag raw=fields.get(key);
+        return raw==null?fallback:raw instanceof IntTag n&&n.value()>=0&&n.value()<=max?n.value():-1;
+    }
+    private static Cursor read(Tag raw){
+        // Only the canonical ordinary stock save shape is admitted. Do not
+        // canonicalize unknown/malformed guest data as an incidental mutation.
+        if(!(raw instanceof CompoundTag row)||!KEYS.containsAll(row.children().keySet())||
+                !(row.children().get("pos") instanceof IntArrayTag coordinates))return null;
+        int[] xyz=coordinates.value();if(xyz.length!=3)return null;
+        var f=row.children();
+        int charge=ranged(f,"charge",MAX_CHARGE,0),delay=ranged(f,"update_delay",Integer.MAX_VALUE,0),
+                decay=ranged(f,"decay_delay",1,1),faces=-1;
+        if(charge<0||delay<0||decay<0)return null;
+        if(f.containsKey("facings")){
+            if(!(f.get("facings") instanceof ListTag list))return null;
+            faces=0;
+            for(var name:list.elements()){
+                if(!(name instanceof StringTag s))return null;
+                int index=0;while(index<FACES.length&&!FACES[index].equals(s.value()))index++;
+                if(index==FACES.length)return null;
+                faces|=1<<index;
+            }
+        }
+        return new Cursor(new BlockPos(xyz[0],xyz[1],xyz[2]),charge,delay,decay,faces);
+    }
+    private static boolean far(BlockPos p,BlockPos origin){
+        return Math.abs((long)p.x()-origin.x())>1024||Math.abs((long)p.y()-origin.y())>1024||Math.abs((long)p.z()-origin.z())>1024;
+    }
+    boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
+        if(!ID.equals(row.children().get("id")))return false;
+        var f=row.children();
+        if(!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z)||
+                !(f.get("cursors") instanceof ListTag source)||source.elements().isEmpty()||source.elements().size()>MAX_CURSORS)return true;
+        var origin=new BlockPos(x.value(),y.value(),z.value());
+        if(!origin.chunk().equals(column)||!level.blocksTicking(new ChunkPos(column.x(),column.z())))return true;
+        var state=world.state(origin);
+        if(state.isEmpty()||!ID.value().equals(blocks.name(state.getAsInt()))||
+                world.blockEntity(origin).filter(row::equals).isEmpty())return true;
+
+        var pending=new ArrayList<Cursor>(source.elements().size());
+        // Preflight every row before saving or emitting anything: a mixed
+        // active spread turn needs the not-yet-ported movement/vein/spread owner.
+        for(var saved:source.elements()){
+            var c=read(saved);if(c==null)return true;
+            if(far(c.pos(),origin))continue;
+            if(!BlockPos.unpack(c.pos().pack()).equals(c.pos())||
+                    (c.charge()>0&&c.delay()==0))return true;
+            pending.add(c);
+        }
+        var processed=new ArrayList<Cursor>(pending.size());
+        var representatives=new HashMap<BlockPos,Integer>();
+        var charges=new ChargeMap();
+        var events=new ArrayList<Event>();
+        for(var c:pending){
+            if(c.charge()<=0){events.add(new Event(c.pos(),0));continue;}
+            var next=c.afterDelay();charges.add(next.pos(),next.charge());
+            Integer index=representatives.get(next.pos());
+            if(index==null){
+                representatives.put(next.pos(),processed.size());processed.add(next);
+            }else{
+                var kept=processed.get(index);
+                if(kept.charge()+next.charge()<=MAX_CHARGE)processed.set(index,kept.merge(next));
+                else{
+                    if(next.charge()<kept.charge())representatives.put(next.pos(),processed.size());
+                    processed.add(next);
+                }
+            }
+        }
+        // Fastutil's Object2IntOpenHashMap iteration order, not sorted
+        // position or insertion order. Vec3i.hashCode is BlockPos.hashCode.
+        for(int i=charges.keys.length-1;i>=0;i--){
+            var pos=charges.keys[i];if(pos==null)continue;
+            var kept=processed.get(representatives.get(pos));
+            if(kept.faces()<0)continue;
+            int souls=(int)(Math.log1p(charges.values[i])/(double)2.3f)+1;
+            events.add(new Event(pos,(souls<<6)+kept.faces()));
+        }
+        var tags=processed.stream().map(c->(Tag)c.save()).toList();
+        var after=new ListTag(tags.isEmpty()?0:10,tags);
+        // The Java owner publishes effects only after successful physical
+        // persistence; preserve native event order within the saved turn.
+        if(!after.equals(source)&&world.blockEntityField(origin,"cursors",after))
+            for(var event:events)fluids.event(event.pos(),3006,event.data());
+        return true;
+    }
+    void tick(Set<BlockPos.ChunkPos> columns)throws IOException{
+        for(var column:columns){
+            var at=new ChunkPos(column.x(),column.z());if(!level.blocksTicking(at))continue;
+            var full=level.full(at).orElse(null);
+            if(full==null||full.document()==null||!(full.document().tag().children().get("block_entities") instanceof ListTag rows))continue;
+            for(var raw:rows.elements())if(raw instanceof CompoundTag row)tickRow(column,row);
+        }
+    }
+    private static final class ChargeMap {
+        private BlockPos[] keys=new BlockPos[32];
+        private int[] values=new int[32];
+        private int size;
+        private static int mixed(BlockPos pos){int h=pos.hashCode()*-1640531527;return h^(h>>>16);}
+        void add(BlockPos pos,int charge){
+            int slot=mixed(pos)&(keys.length-1);
+            while(keys[slot]!=null){
+                if(keys[slot].equals(pos)){values[slot]+=charge;return;}
+                slot=(slot+1)&(keys.length-1);
+            }
+            keys[slot]=pos;values[slot]=charge;
+            if(size++>=keys.length*3/4)rehash();
+        }
+        private void rehash(){
+            var old=keys;var previous=values;keys=new BlockPos[old.length*2];values=new int[keys.length];
+            for(int i=old.length-1;i>=0;i--){
+                var pos=old[i];if(pos==null)continue;
+                int slot=mixed(pos)&(keys.length-1);
+                while(keys[slot]!=null)slot=(slot+1)&(keys.length-1);
+                keys[slot]=pos;values[slot]=previous[i];
+            }
+        }
+    }
+}

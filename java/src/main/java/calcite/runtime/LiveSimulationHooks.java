@@ -29,6 +29,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private LiveStockStations stations;
     private LiveDaylightDetectors daylight;
+    private final LiveCatalystCursors catalysts;
     void bindDaylight(IntSupplier darkness,java.util.function.DoubleSupplier sunAngle){
         if(world.hasSky())daylight=new LiveDaylightDetectors(level,world,blocks,darkness,sunAngle);
     }
@@ -52,6 +53,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         fluids = new LiveFluidWorld(world, shapes, fluidFacts, effects, random, water, lava, fastLava, waterSources, lavaSources);
         currents = new LiveFluidCurrents(world, fluids);
         blocks = new LiveBlockUpdates(world, ids, fluids, 65536);
+        catalysts=new LiveCatalystCursors(level,world,blocks,fluids);
         world.lids.neighbors(blocks::lidChanged);
         randomBlocks = new LiveRandomBlockTicks(dimension.level(), world, fluids, sky);
         eyeblossoms=new LiveEyeblossoms(level,world,fluids,blocks::blockKind);
@@ -145,8 +147,11 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()));
-        else if(daylight!=null)daylight.tick(columns,world.gameTime());
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts);
+        else {
+            if(daylight!=null)daylight.tick(columns,world.gameTime());
+            catalysts.tick(columns);
+        }
     }
     @Override public void save(BlockPos.ChunkPos chunk, SavedChunkTicks.Queues queues, long gameTime) throws IOException {
         world.saveTicks(chunk, queues, gameTime, codec);

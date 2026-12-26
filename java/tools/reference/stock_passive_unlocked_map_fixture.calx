@@ -1,0 +1,56 @@
+module rig.port_unlocked_passive_map
+import nbt.snbt.{parse}
+import world.maps.{MapData,Carrier,Carriers}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn player(entity:i32,id:i32,here:bool,x:f64,z:f64,yaw:f32)->Carrier{
+    return Carrier{entity:entity,serial:i64(entity),name:"p{entity}",dimension:if here {String("minecraft:overworld")}else{String("minecraft:the_end")},x:x,z:z,y_rot:yaw,maps:[(String("minecraft:filled_map"),id)],hidden:false}
+}
+fn step(data:mut MapData,me:Carrier,all:List<Carrier>,id:i32,time:i64,hand:bool){
+    // Actual source network.inventory_tick calls MapData.update only for an
+    // unlocked hand item; MapData.update returns before accessing its Level
+    // on a dimension mismatch. No terrain access is exercised by this cut.
+    assert(not hand or me.dimension!=data.dimension,"this fixture must not enter drawing")
+    let held=parse("\{id:\"minecraft:filled_map\",count:1,components:\{\"minecraft:map_id\":{id}\}\}")!
+    _=data.tick_carried_by(me.copy(),held,id,Carriers.of(all.copy()),time,none)
+    if let sent=data.update_for(me.entity,me.serial){
+        var pixels=MapPixels()
+        if let patch=sent.patch{pixels=MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}}
+        var marks=MapDecorationsShown()
+        if let dec=sent.decorations{
+            var out=List<MapDecorationShown>()
+            for d in dec {out.push(MapDecorationShown{kind:d.kind,x:d.x,y:d.y,rot:d.rot,name:none})}
+            marks=MapDecorationsShown{shown:some(out)}
+        }
+        var writer=Writer.new()
+        write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:marks,patch:pixels},State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    }else{println("-")}
+}
+fn made(tracking:bool)->MapData{
+    var data=MapData.fresh(0.0,0.0,0,tracking,true,String("minecraft:overworld"))
+    for i in 0usize..16384{data.colors[i]=u8.wrap(i32.wrap(i)*73+11)}
+    return data
+}
+pub fn main(){
+    var m=made(true)
+    for i in 0..32{
+        let a=player(1,7,i<10 or i>=20,3.0+f64(i)*8.5,0.0,-95.0f32)
+        let b=player(2,7,true,-5.0,-8.0-f64(i)*10.5,42.0f32)
+        let me=if i%2==0 {a.copy()}else{b.copy()}
+        // A's hand is only eligible while in a different dimension; all
+        // selected non-hand map ticks, including B, don't draw.
+        step(mut m,me,[a.copy(),b.copy()],7,i64(i),i%2==0 and i>=10 and i<20)
+    }
+    var second=made(false)
+    let p=player(3,8,false,0.0,0.0,90.0f32)
+    step(mut second,p,[p.copy()],8,311,true)
+    step(mut second,p,[p.copy()],8,312,true)
+}

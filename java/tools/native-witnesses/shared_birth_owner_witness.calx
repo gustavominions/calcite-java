@@ -1,0 +1,65 @@
+module rig.shared_birth_owner_witness
+import server.counters.{IdBlock,Seeds}
+import random.legacy.{LegacyRandom}
+import server.log.{Entry}
+import nbt.tag.{Tag}
+import world.uuids.{uuid_tag}
+import world.body.{Body}
+import world.item_entity.{ItemEntity}
+import world.experience_orb.{ExperienceOrb}
+import world.thrown.{ThrownItem,rocket_item,snowball_item}
+import world.fireball.{Fireball,SMALL_FIREBALL}
+fn common(lane:i32,t:i32)->JavaHashMap<String,Tag>{
+ var m=JavaHashMap<String,Tag>()
+ m.insert(String("UUID"),uuid_tag((700i64+i64(lane),i64(t+1))))
+ m.insert(String("Pos"),Tag.List([Tag.Double(4.5),Tag.Double(65.5),Tag.Double(8.5)]))
+ m.insert(String("Motion"),Tag.List([Tag.Double(0.0),Tag.Double(0.0),Tag.Double(0.0)]))
+ m.insert(String("Rotation"),Tag.List([Tag.Float(17.0f32),Tag.Float(-11.0f32)]))
+ m.insert(String("Value"),Tag.Short(3i16))
+ m.insert(String("Life"),Tag.Int(0))
+ m.insert(String("LifeTime"),Tag.Int(30))
+ return m
+}
+fn apple()->Tag {var m=JavaHashMap<String,Tag>();m.insert(String("id"),Tag.Str(String("minecraft:apple")));m.insert(String("count"),Tag.Int(1));return Tag.Compound(m)}
+fn emit(mode:i32,step:i32,t:i32,b:Body){let (hi,lo)=b.uuid;println("{mode}:{step}:{t}:{b.id}:{hi}:{lo}:{b.random.raw_seed()}:{b.y_rot.to_bits()}:{b.x_rot.to_bits()}:{b.vx.to_bits()}:{b.vy.to_bits()}:{b.vz.to_bits()}")}
+fn loaded(mode:i32,step:i32,lane:i32,reversed:bool,ids:mut IdBlock,seeds:mut Seeds){
+ for k in 0..6 {
+  let t=if reversed {5-k}else{k}
+  let id=ids.take();let seed=seeds.take(id,1511u64);let tag=common(lane,t);var lines=List<Entry>()
+  let b=if t==0 {
+   let e=ItemEntity.loaded(id,seed,tag,some(apple()),mut lines) else panic("item load");e.body
+  }else if t==1 {
+   let e=ExperienceOrb.loaded(id,seed,tag,mut lines) else panic("orb load");e.body
+  }else if t==2 {
+   let e=ThrownItem.loaded_rocket(id,seed,tag,some(rocket_item()),0,mut lines) else panic("rocket load");e.body
+  }else if t==3 {
+   let e=ThrownItem.loaded_snowball(id,seed,tag,some(snowball_item()),mut lines) else panic("snowball load");e.body
+  }else if t==4 {
+   var body=Body.made(id,seed,0.0,0.0,0.0,0.9f32,1.4f32,1.3f32,0.0);body.y_rot=body.random.next_float()*360.0f32
+   if not body.load_from(tag,mut lines){panic("cow body load")};body
+  }else{
+   let e=Fireball.loaded(SMALL_FIREBALL,id,seed,tag,mut lines) else panic("small fireball load");e.body
+  }
+  if not lines.is_empty(){panic("unexpected load diagnostics")}
+  emit(mode,step,t,b)
+ }
+}
+fn player(mode:i32,step:i32,id:i32,seeds:mut Seeds){var r=LegacyRandom.new(seeds.take(id,1511u64));_=r.next_long();_=r.next_long();let yaw=r.next_float()*360.0f32;println("{mode}:{step}:player:{id}:{yaw.to_bits()}:0")}
+pub fn main(){
+ for mode in 0..3 {
+  var ids=IdBlock.alone(0);var seeds=Seeds{base:if mode==0 {some(61105884960601i64)}else{none},next:if mode==2 {0i64}else{920735923817967i64}}
+  loaded(mode,0,0,false,mut ids,mut seeds)
+  let joined=ids.take();player(mode,1,joined,mut seeds)
+  loaded(mode,2,1,true,mut ids,mut seeds)
+  player(mode,3,joined,mut seeds)
+  loaded(mode,4,0,false,mut ids,mut seeds)
+  let id=ids.take();let s=seeds.take(id,1511u64)
+  let shot=Fireball.mob_fired(SMALL_FIREBALL,id,s,4.5,65.5,8.5,(123i64,456i64),0.3,-0.7,-0.2,23.0f32,41.0f32)
+  let Tag.Compound(saved)=shot.saved() else panic("saved fireball")
+  emit(mode,5,5,shot.body)
+  let id2=ids.take();let s2=seeds.take(id2,1511u64);var lines=List<Entry>()
+  let read=Fireball.loaded(SMALL_FIREBALL,id2,s2,saved,mut lines) else panic("reloaded fireball")
+  emit(mode,6,5,read.body)
+  let terminal=ids.take();println("{mode}:terminal:{terminal}:{seeds.next}")
+ }
+}

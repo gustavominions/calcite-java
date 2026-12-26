@@ -16,8 +16,9 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * A bounded stock subset of MapItemSavedData holding. The locked raster stays
- * fixed; an ordinary tracked map can publish the native holder's marker deltas.
+ * A bounded stock subset of MapItemSavedData holding. A locked raster stays
+ * fixed; an unlocked raster can be published only while the actual admitted
+ * holder ticks never enter native's same-level in-hand drawing path.
  * State is shared by the actual world owner, not by world coordinates or
  * unrelated connection IDs; one Carrier represents one live player life.
  */
@@ -25,11 +26,11 @@ final class StockLockedMapDelivery {
     private static final int FILLED_MAP=StockItemData.id("minecraft:filled_map");
     private static final Equipment[] TICK={Equipment.OFFHAND,Equipment.FEET,Equipment.LEGS,Equipment.CHEST,Equipment.HEAD,Equipment.BODY,Equipment.SADDLE};
     private static final Equipment[] SEND={Equipment.FEET,Equipment.LEGS,Equipment.CHEST,Equipment.HEAD,Equipment.OFFHAND,Equipment.BODY,Equipment.SADDLE};
-    private record MapStack(int id,boolean named){}
+    private record MapStack(int id,boolean named,boolean hand){}
     private final Thread owner=Thread.currentThread();
     private final StockMapScaling maps;
     private final Map<Integer,MapState> state=new HashMap<>();
-    private final Set<Integer> named=new HashSet<>(),unreadable=new HashSet<>();
+    private final Set<Integer> refused=new HashSet<>(),unreadable=new HashSet<>();
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("map recipient owner thread");}
@@ -55,7 +56,8 @@ final class StockLockedMapDelivery {
         check();return new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose));
     }
 
-    private static MapStack map(Stack stack){
+    private static MapStack map(Stack stack){return map(stack,false);}
+    private static MapStack map(Stack stack,boolean hand){
         if(stack==null||stack.item()!=FILLED_MAP)return null;
         Integer id=null;boolean named=false;
         for(var change:stack.patch()){
@@ -63,21 +65,23 @@ final class StockLockedMapDelivery {
             if(change.component()==Component.MAP_DECORATIONS&&change.value()!=null&&
                     !(change.value() instanceof MapMarks marks&&marks.marks().isEmpty()))named=true;
         }
-        return id==null||id<0?null:new MapStack(id,named);
+        return id==null||id<0?null:new MapStack(id,named,hand);
     }
-    private static List<MapStack> ordinary(PlayerInventory<Stack> inventory,Equipment[] equipment){
+    private static List<MapStack> ordinary(PlayerInventory<Stack> inventory,Equipment[] equipment,int selected){
         ArrayList<MapStack> list=null;
         for(int i=0;i<PlayerInventory.SLOTS;i++){
-            var row=map(inventory.slot(i,0));if(row!=null){if(list==null)list=new ArrayList<>();list.add(row);}
+            var row=map(inventory.slot(i,selected),i==selected);
+            if(row!=null){if(list==null)list=new ArrayList<>();list.add(row);}
         }
         for(var eq:equipment){
-            var row=map(inventory.worn(eq));if(row!=null){if(list==null)list=new ArrayList<>();list.add(row);}
+            var row=map(inventory.worn(eq),eq==Equipment.OFFHAND||eq==Equipment.MAINHAND);
+            if(row!=null){if(list==null)list=new ArrayList<>();list.add(row);}
         }
         return list==null?List.of():list;
     }
 
     private static boolean supported(StockMapScaling.MapData d){
-        return d!=null&&d.locked()&&(!d.tracking()||"minecraft:overworld".equals(d.dimension())||"minecraft:the_end".equals(d.dimension())||"minecraft:the_nether".equals(d.dimension()))
+        return d!=null&&(!d.tracking()||"minecraft:overworld".equals(d.dimension())||"minecraft:the_end".equals(d.dimension())||"minecraft:the_nether".equals(d.dimension()))
                 &&d.contents().marks()==null;
     }
     private StockMapScaling.MapData read(int id){
@@ -85,19 +89,31 @@ final class StockLockedMapDelivery {
         try{return maps.snapshot(id);}
         catch(java.io.UncheckedIOException failed){unreadable.add(id);return null;}
     }
-    private MapState get(int id)throws IOException {
-        if(named.contains(id))return null;
+    private MapState get(MapStack row,Carrier carrier)throws IOException {
+        int id=row.id();
+        if(refused.contains(id))return null;
         var current=read(id);if(!supported(current)){state.remove(id);return null;}
+        if(!current.locked()&&row.hand()){
+            // Native calls MapData.update only for an unlocked map in a hand.
+            // Its first guard returns before reading any level data on a
+            // dimension mismatch. Otherwise it may change the raster.
+            var pose=carrier.pose();
+            if(pose==null||current.dimension().equals(pose.dimension())){
+                // This map must not later resume from a stale saved raster.
+                // All actual holders share this refusal for the rest of the owner.
+                refused.add(id);state.remove(id);return null;
+            }
+        }
         var old=state.get(id);
         if(old!=null){if(old.data==current)return old;state.remove(id);return null;}
         var saved=StockSavedMapDecorations.read(current.contents());
-        if(saved==null){named.add(id);return null;}
+        if(saved==null){refused.add(id);return null;}
         try{
             var created=new MapState(id,current,saved);state.put(id,created);return created;
         }catch(IOException|IllegalArgumentException invalid){
             // A malformed or oversized saved marker must not turn a held map into
             // an owner/connection fault; keep the unsupported map out of this subset.
-            named.add(id);return null;
+            refused.add(id);return null;
         }
     }
     private static final class Holding {
@@ -122,7 +138,7 @@ final class StockLockedMapDelivery {
             for(var m:saved)decorate(m.key(),m.kind(),m.x(),m.z(),m.yaw(),m.name(),false,OptionalLong.empty());
             initialDecorations=List.copyOf(decorations.values());
             raster=new PlayMapPackets.ColorPatch(0,0,128,128,data.contents().colors().value());
-            initialPacket=SharedPlayPackets.forRecipients(List.of(new PlayMapPackets.Update(id,(byte)data.scale(),true,
+            initialPacket=SharedPlayPackets.forRecipients(List.of(new PlayMapPackets.Update(id,(byte)data.scale(),data.locked(),
                     Optional.of(initialDecorations),Optional.of(raster)).encode()),2);
         }
         Holding find(Carrier carrier){for(var h:holders)if(h.player==carrier)return h;return null;}
@@ -190,7 +206,7 @@ final class StockLockedMapDelivery {
             else {
                 var dec=show?Optional.of(List.copyOf(decorations.values())):Optional.<List<PlayMapPackets.Decoration>>empty();
                 var pixels=h.sent?Optional.<PlayMapPackets.ColorPatch>empty():Optional.of(raster);
-                group=List.of(new PlayMapPackets.Update(id,(byte)data.scale(),true,dec,pixels).encode());
+                group=List.of(new PlayMapPackets.Update(id,(byte)data.scale(),data.locked(),dec,pixels).encode());
             }
             if(!output.test(group))return false;
             h.sent=true;
@@ -228,26 +244,27 @@ final class StockLockedMapDelivery {
             check();Objects.requireNonNull(output);
             if(inventory==null||!inPlay.getAsBoolean())return;
             var inv=inventory.inventory();
-            var order=ordinary(inv,TICK);
+            int selected=inventory.selected();
+            var order=ordinary(inv,TICK,selected);
             // A separate saved mainhand equipment row isn't part of this subset.
             var keptMain=map(inv.worn(Equipment.MAINHAND));
-            if(keptMain!=null&&read(keptMain.id())!=null){named.add(keptMain.id());state.remove(keptMain.id());}
+            if(keptMain!=null&&read(keptMain.id())!=null){refused.add(keptMain.id());state.remove(keptMain.id());}
             if(order.isEmpty())return;
             for(var row:order){
                 if(row.named()){
                     // Named decorations accumulate in native map state, so a later
                     // bare stack may not make this map decoration-free again.
-                    if(read(row.id())!=null){named.add(row.id());state.remove(row.id());}
+                    if(read(row.id())!=null){refused.add(row.id());state.remove(row.id());}
                 }
                 if(keptMain!=null&&row.id()==keptMain.id())continue;
-                var held=get(row.id());
+                var held=get(row,this);
                 if(held!=null&&!held.tick(this)){
                     // A missing authoritative position/visibility receipt must not
                     // expose a stale or guessed icon to another connection.
-                    named.add(row.id());state.remove(row.id());
+                    refused.add(row.id());state.remove(row.id());
                 }
             }
-            for(var row:ordinary(inv,SEND)){
+            for(var row:ordinary(inv,SEND,selected)){
                 if(keptMain!=null&&row.id()==keptMain.id())continue;
                 var held=state.get(row.id());
                 if(held==null)continue;

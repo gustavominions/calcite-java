@@ -344,7 +344,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height){
         return moveBody(position,velocity,width,height,false,0,true);
     }
-    @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){
+    private ColliderBounds simpleVerticalCover(Vec3 feet,double width,double height,double dy){
         if(!shapes.pinnedStock()||!Double.isFinite(dy)||Math.abs(dy)>10||residentFluids==null)return null;
         var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
         var sweep=body.sweep(0,dy,0);
@@ -356,14 +356,19 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var border=growthBorder.get();
         if(border==null||!border.contains(body)||border.close(feet.x(),feet.z(),sweep))return null;
         // Include projecting piston/lid/fence shell and endpoint rounding.
-        // Only air or the two explicitly supported noncolliding inside
-        // effects can prove a simple nonlanding move, not arbitrary terrain.
         var cover=sweep.inflate(2.001,3.001,2.001);
         int x0=floor(cover.minX()),x1=floor(cover.maxX()),y0=floor(cover.minY()),y1=floor(cover.maxY()),
                 z0=floor(cover.minZ()),z1=floor(cover.maxZ());
         if(y0<minY||y1>=maxY)return null;
-        var bounds=new ColliderBounds(x0,y0,z0,x1,y1,z1);
+        return new ColliderBounds(x0,y0,z0,x1,y1,z1);
+    }
+    @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){
+        var bounds=simpleVerticalCover(feet,width,height,dy);
+        if(bounds==null)return null;
+        // Only air or the two explicitly supported noncolliding inside
+        // effects can prove a simple nonlanding move, not arbitrary terrain.
         if(!heldAirRows(bounds)){
+            var x0=bounds.x0;var x1=bounds.x1;var y0=bounds.y0;var y1=bounds.y1;var z0=bounds.z0;var z1=bounds.z1;
             try(var reads=new HeldCollisionReads(level)){
                 for(int z=z0;z<=z1;z++)for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
                     var state=reads.state(new BlockPos(x,y,z));
@@ -383,6 +388,52 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var moved=moveBody(feet,new Vec3(0,dy,0),width,height);
         return !moved.onGround()&&moved.position().x()==feet.x()&&moved.position().z()==feet.z()
                 &&moved.position().y()==feet.y()+dy?moved:null;
+    }
+    @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){
+        var b=simpleVerticalCover(feet,width,height,dy);
+        if(b==null||heldAirRows(b))return null;
+        // A whole neutral layer, never merely the feet's center cell. All
+        // other held shell cells must be actual air or neutral complete rows
+        // below it. No step, hazard, fluid, overhang, rebound or missing read.
+        int top=minY-1;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=b.y0;y<=b.y1;y++){
+                int plane=-1;
+                for(int z=b.z0;z<=b.z1;z++)for(int x=b.x0;x<=b.x1;x++){
+                    var state=reads.state(new BlockPos(x,y,z));
+                    if(state.isEmpty())return null;
+                    int id=state.getAsInt();
+                    if(id<0||id>=shapes.stateCount())return null;
+                    if(plane==-1)plane=id;
+                    else if(id!=plane)return null;
+                }
+                if(plane==0)continue;
+                String name=registry.commandText(plane);
+                if(name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air")){
+                    if(!shapes.byState(plane).boxes().isEmpty())return null;
+                    continue;
+                }
+                if(!(name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
+                        ||name.equals("minecraft:grass_block[snowy=false]"))
+                        ||ResidentPistonShape.moving(plane)||ResidentSpawnPosition.lidded(plane)
+                        ||!ResidentSpawnPosition.fullCollision(plane)
+                        ||!shapes.factors(registry.blockType(plane)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
+                        ||y+1.0>feet.y())return null;
+                top=y;
+            }
+        }
+        if(top<minY)return null;
+        double floor=top+1.0;
+        if(entryGround&&feet.y()!=floor)return null;
+        double gap=floor-feet.y();
+        boolean land=dy<gap;
+        double resolved=land?gap:dy;
+        // Preserve the source's exact-touch distinction: finishing at the
+        // floor without changing the requested displacement is not landing.
+        var moved=moveBody(feet,new Vec3(0,dy,0),width,height);
+        if(moved.onGround()!=land||moved.position().x()!=feet.x()||moved.position().z()!=feet.z()
+                ||moved.position().y()!=feet.y()+resolved)return null;
+        return moved;
     }
     @Override public LiveItemEntities.Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){
         // CAL-3051: an immobile (dying) living entity still travels with zero AI

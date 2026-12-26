@@ -5,6 +5,7 @@ import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PlaySoundPackets;
 import calcite.world.ChunkPos;
+import calcite.world.WorldgenRandom.Legacy;
 import java.io.IOException;
 import java.util.*;
 import java.util.function.IntSupplier;
@@ -20,12 +21,13 @@ final class LiveBlazeFireballs {
         final UUID uuid,owner;
         final CompoundTag original;
         final double power;
+        final Legacy bodyRandom;
         Vec3 pos,velocity;
         float yaw,pitch;
         boolean leftOwner,inWater;
-        Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power){
+        Ball(int id,UUID uuid,UUID owner,CompoundTag original,Vec3 pos,Vec3 velocity,double power,Legacy bodyRandom){
             this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;
-            this.pos=pos;this.velocity=velocity;this.power=power;
+            this.pos=pos;this.velocity=velocity;this.power=power;this.bodyRandom=bodyRandom;
             leftOwner=EntityNumbers.byteOr(original.children().get("LeftOwner"),0)!=0;
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
@@ -52,6 +54,16 @@ final class LiveBlazeFireballs {
     private final ResidentTurns<Ball> turns=new ResidentTurns<>();
     private final ArrayDeque<Shot> shots=new ArrayDeque<>();
     private long shotSerial;
+    private java.util.function.IntToLongFunction bodySeeds;
+    void bindBodySeeds(java.util.function.IntToLongFunction seeds){
+        if(bodySeeds!=null||!balls.isEmpty())throw new IllegalStateException("fireball body seed source already in use");
+        bodySeeds=Objects.requireNonNull(seeds);
+    }
+    Optional<Legacy.State> bodyRandomState(UUID uuid){
+        var ball=balls.get(uuid);return ball==null||ball.bodyRandom==null?Optional.empty():Optional.of(ball.bodyRandom.snapshot());
+    }
+    private Legacy madeBody(int id){return bodySeeds==null?null:new Legacy(bodySeeds.applyAsLong(id));}
+
     LiveBlazeFireballs(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,
                        Set<ChunkPos> dirty,LiveResidentMobs mobs){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.mobs=mobs;
@@ -68,15 +80,18 @@ final class LiveBlazeFireballs {
                 ||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         int id=ids.getAsInt();
         if(id<0||balls.containsKey(uuid))throw new IOException("duplicate small fireball identity");
-        var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,pos,velocity,power);
+        var body=madeBody(id);if(body!=null)ResidentBodyRandom.uuid(body);
+        var ball=new Ball(id,uuid,calcite.game.EntityUuids.read(f.get("Owner")),root,pos,velocity,power,body);
         ball.yaw=rotation.yaw();ball.pitch=rotation.pitch();balls.put(uuid,ball);return true;
     }
     void launch(int attacker,UUID owner,Vec3 pos,Vec3 direction,float yaw,float pitch,boolean audible)throws IOException{
         var unit=unit(unit(direction));
         var velocity=new Vec3(unit.x()*.1,unit.y()*.1,unit.z()*.1);
-        UUID uuid=uuids.get();int id=ids.getAsInt();
-        if(uuid==null||id<0||balls.containsKey(uuid))throw new IOException("invalid small fireball identity");
-        var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),pos,velocity,.1);
+        UUID uuid=bodySeeds==null?uuids.get():null;int id=ids.getAsInt();
+        if(id<0)throw new IOException("invalid small fireball identity");
+        var body=madeBody(id);if(body!=null)uuid=ResidentBodyRandom.uuid(body);
+        if(uuid==null||balls.containsKey(uuid))throw new IOException("invalid small fireball identity");
+        var ball=new Ball(id,uuid,owner,new CompoundTag(Map.of()),pos,velocity,.1,body);
         ball.yaw=yaw;ball.pitch=pitch;balls.put(uuid,ball);dirty.add(ball.column());
         if(audible){
             var sound=new PlaySoundPackets.At(new PlaySoundPackets.Direct("minecraft:entity.blaze.shoot",Optional.empty()),

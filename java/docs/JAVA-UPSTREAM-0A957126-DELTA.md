@@ -809,3 +809,22 @@ supervisor support is claimed beyond the tested owner slices.
   draws/terminal snapshots exact. Full encrypted TCP replay remains
   divergent at asynchronous chunk publication order/batching, so
   locate recording/replay stays refused.
+
+## Forty-fourth implementation slice
+
+- #1800 seed-backed small fireball Body.made constructor joins the
+  existing explicit opt-in resident seed source. Native ordered known
+  constructors and Java two-store/player placement fixture match across
+  all 69 rows and 4,299 bytes, including fresh/carried player, loaded
+  family order and fireball launch/reload. Default shared activation,
+  rejected/kept admission and full player/body streams remain unported.
+- #1829 narrowly proven dry neutral full floor approach, landing and
+  grounded rest, eight physical resident trajectories and six guarded
+  exclusions. No global travel equivalence.
+- #1791 stock passive unlocked maps, native non-drawing cuts only,
+  34 native observations (3 full,2 marker-only,29 silence), strict
+  stale raster refusal and original save unchanged. Dynamic drawing
+  and live frame tracker still absent.
+- #1753-adjacent actual delayed/expired/far catalyst cursor update:
+  32 initial to 27 saved, 28 exact source-ordered decoded events and
+  five physical NBT rows retained. Active propagation remains refused.

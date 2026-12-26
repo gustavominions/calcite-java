@@ -417,10 +417,12 @@ final class LiveResidentMobs {
     private long serial;
     private java.util.function.IntToLongFunction bodySeeds;
     void bindBodySeeds(java.util.function.IntToLongFunction seeds){
-        if(bodySeeds!=null||!mobs.isEmpty())throw new IllegalStateException("body seed source already in use");bodySeeds=Objects.requireNonNull(seeds);
+        if(bodySeeds!=null||!mobs.isEmpty())throw new IllegalStateException("body seed source already in use");
+        Objects.requireNonNull(seeds);fireballs.bindBodySeeds(seeds);bodySeeds=seeds;
     }
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
-        var mob=mobs.get(uuid);return mob!=null&&mob.nativeBodyRandom?Optional.of(mob.aiRandom.snapshot()):Optional.empty();
+        var mob=mobs.get(uuid);if(mob!=null&&mob.nativeBodyRandom)return Optional.of(mob.aiRandom.snapshot());
+        return fireballs.bodyRandomState(uuid);
     }
     LiveResidentMobs(LiveItemEntities.World world,IntSupplier ids,java.util.function.Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;this.navigation=new LiveMobNavigation(world);
@@ -885,7 +887,7 @@ final class LiveResidentMobs {
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
                 // Native NoAI skips travel, not finish_moves/inside_walk.
                 // Witness the dry stationary, nonlanding ordinary body.
-                if(simpleVerticalBody(m,owner,from)&&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
+                if(!m.ground&&simpleVerticalBody(m,owner,from)&&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
                     var still=new Vec3(0,0,0);
                     var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),
                             still,still,m.fallDistance,false);
@@ -915,14 +917,15 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             // Native ai_start_as clamps existing motion, and travel_in_air
             // moves that motion before adding gravity. This vertical, no-input
-            // subset has no unported AI, fluid, climbing or colliding shape.
+            // subset has no unported AI, fluid, climbing or nonneutral shape.
             LiveItemEntities.Move nativeMove=null;
             var plainAsk=new Vec3(0,snapSmall(v.y())+0.0,0);
             if(!m.noGravity&&fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
                     &&snapSmall(v.x())==0&&snapSmall(v.z())==0&&simpleVerticalBody(m,owner,from)
                     &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
                 var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
-                nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
+                if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
+                if(nativeMove==null)nativeMove=world.simpleDryFloor(m.pos,m.width(),m.height(),request.y(),m.ground);
                 if(nativeMove!=null)ask=plainAsk;
             }
             boolean nativeVertical=nativeMove!=null;
@@ -948,11 +951,12 @@ final class LiveResidentMobs {
             relocate(m,next);m.ground=moved.onGround();
             var mv=moved.velocity();
             if(nativeVertical){
-                // Native Living.travel_in_air: unclipped carried motion (or
-                // Body.unstuck_move's reset), then default effective gravity,
+                // Native Body.restitute stops carried Y on a neutral floor.
+                // Otherwise carry the unclipped snap (or unstuck_move's reset).
+                // Living.travel_in_air adds gravity *after* that restitution,
                 // then modified_friction(0.98f32, 1.0f32), promoted to f64.
                 float drag=1F-(1F-.98F)*1F;
-                m.velocity=new Vec3(0,((unstuck?0:plainAsk.y())-.08)*(double)drag,0);
+                m.velocity=new Vec3(0,((unstuck||moved.onGround()?0:plainAsk.y())-.08)*(double)drag,0);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             if(fall.landedDistance().isPresent()){
                 double distance=fall.landedDistance().getAsDouble();
@@ -987,7 +991,7 @@ final class LiveResidentMobs {
         players.clear();nearbyPlayers.clear();despawnPlayers.clear();
     }
     private static boolean simpleVerticalBody(Mob m,LiveItemEntities owner,ChunkPos from){
-        if(m.ground||m.baby()||m.growth==null||m.growth.age()!=0||m.growth.inLove()!=0||m.wards!=null||m.impulse!=null
+        if(m.baby()||m.growth==null||m.growth.age()!=0||m.growth.inLove()!=0||m.wards!=null||m.impulse!=null
                 ||!m.equipment.isEmpty()||m.fireTicks!=0||m.protection!=null||m.hurtTime!=0||m.lastLivingAttacker!=null
                 ||m.lastPlayer!=null||m.panicTicks!=0)return false;
         if(!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")

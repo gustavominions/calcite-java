@@ -119,6 +119,8 @@ public final class LiveItemEntities {
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Witness only a dry, collision-free ordinary vertical travel. */
         default Move simpleDryVertical(Vec3 feet,double width,double height,double dy){return null;}
+        /** Neutral flat support, with dry air above it and no other collision or inside effect. */
+        default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
 
         // A native body stream is required: detached worlds report no known escape.
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
