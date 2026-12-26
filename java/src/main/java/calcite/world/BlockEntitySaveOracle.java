@@ -143,6 +143,16 @@ public final class BlockEntitySaveOracle {
         return reader.problems.isEmpty()?out:null;
     }
 
+    /** Fully decoded banner fields, using the actual named stock holder keys
+     * validated by the physical owner. No custom or inline pattern registry. */
+    static Map<String,Tag> readPendingBanner(Map<String,Tag> fields,Set<String> known){
+        Function<String,Set<String>> names=registry->registry.equals("minecraft:banner_pattern")?known:null;
+        var reader=new Reader(fields,names);
+        var out=new HashMap<String,Tag>();
+        banner(out,reader,names);
+        return reader.problems.isEmpty()?out:null;
+    }
+
     static HashMap<String,Tag> loadTemplateFields(String kind,HashMap<String,Tag> fields) {
         String type=kind.substring("minecraft:".length());
         var saved=new HashMap<String,Tag>();

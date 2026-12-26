@@ -129,7 +129,8 @@ final class StockSavedMapDecorations {
         if(depth>32||--budget[0]<0)return false;
         if(tag instanceof StringTag s)return (budget[1]-=s.value().length())>=0;
         // The old literal/style gate allows only byte 0/1. Other
-        // numbers must occur in a checked client translation argument.
+        // numbers must occur in a checked client translation
+        // argument or passive shadow color.
         if(tag instanceof ByteTag b&&(b.value()==0||b.value()==1))return true;
         if(numbers&&numericArgument(tag)){budget[2]=1;return true;}
         if(tag instanceof ListTag list){
@@ -144,9 +145,9 @@ final class StockSavedMapDecorations {
         }
         return false;
     }
-    private static final Set<String> STYLE=Set.of("color","bold","italic","underlined","strikethrough","obfuscated");
+    private static final Set<String> STYLE=Set.of("color","shadow_color","bold","italic","underlined","strikethrough","obfuscated","font");
     private static final List<String> NATIVE_FIELDS=List.of("text","translate","fallback","with","keybind","extra",
-            "color","bold","italic","underlined","strikethrough","obfuscated");
+            "color","shadow_color","bold","italic","underlined","strikethrough","obfuscated","font");
 
     /** Translations and key bindings are resolved only by the client. The
      * map owner sends their canonical passive components; no server-side
@@ -179,7 +180,12 @@ final class StockSavedMapDecorations {
             var key=entry.getKey();var value=entry.getValue();
             if(key.equals(kind)||key.equals("type"))continue;
             if(STYLE.contains(key)){
-                if(key.equals("color")?value instanceof StringTag:value instanceof ByteTag b&&(b.value()==0||b.value()==1))continue;
+                boolean valid=switch(key){
+                    case "color","font"->value instanceof StringTag;
+                    case "shadow_color"->shadowColor(value);
+                    default->value instanceof ByteTag b&&(b.value()==0||b.value()==1);
+                };
+                if(valid)continue;
             }else if(key.equals("extra")||kind.equals("translate")&&key.equals("with")){
                 if(value instanceof ListTag list&&(!key.equals("extra")||!list.elements().isEmpty())){
                     for(var item:list.elements()){
@@ -192,6 +198,23 @@ final class StockSavedMapDecorations {
             }else if(kind.equals("translate")&&key.equals("fallback")&&value instanceof StringTag)continue;
             throw new IllegalArgumentException("unsupported map display field");
         }
+    }
+    /** Native nbt_color accepts a packed number or RGBA list. Keep
+     * finite channels with scaled values in the supported int floor
+     * interval so the shared saved component codec is exact. */
+    private static boolean shadowColor(Tag tag){
+        if(numericArgument(tag))return true;
+        if(!(tag instanceof ListTag list)||list.elements().size()!=4)return false;
+        for(var raw:list.elements()){
+            float channel=switch(BlockSavedText.unwrap(raw)){
+                case ByteTag n->n.value();case ShortTag n->n.value();case IntTag n->n.value();case LongTag n->n.value();
+                case FloatTag n->n.value();case DoubleTag n->(float)n.value();
+                default->Float.NaN;
+            };
+            double scaled=channel*255.0F;
+            if(!Double.isFinite(scaled)||scaled<Integer.MIN_VALUE||scaled>Integer.MAX_VALUE)return false;
+        }
+        return true;
     }
     private static boolean numericArgument(Tag tag){
         return tag instanceof ByteTag||tag instanceof ShortTag||tag instanceof IntTag||tag instanceof LongTag||

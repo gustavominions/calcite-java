@@ -555,6 +555,19 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** Real ordinary farmland/path to dirt: preserve the existing top-1/16
+     * lift before outward flags3 publication, then native new-state post.
+     * A refused physical save cannot displace any live body. */
+    boolean replaceSoilDirt(BlockPos pos,int expected,int state,Runnable lift,Runnable after)throws IOException{
+        check();flush();
+        if(!LiveSoilCover.validDirtConversion(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(lift,after));
+        flush();return true;
+    }
     /** Actual random stock berry age increment: new-state post after flags2. */
     boolean replaceGrownBerry(BlockPos pos,int expected,int state,Runnable after)throws IOException{
         check();flush();

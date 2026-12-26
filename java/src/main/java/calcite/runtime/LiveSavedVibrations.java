@@ -171,6 +171,11 @@ final class LiveSavedVibrations {
         // Stock ordinary ice is not in the pinned dampens/occludes tags.
         return prepareSourceLess(from,"minecraft:block_destroy");
     }
+    /** Native source-less new-state BLOCK_CHANGE of an ordinary committed soil-to-dirt turn. */
+    void soilDirtChanged(BlockPos from,int before,int after){
+        if(particle==null||!LiveSoilCover.validDirtConversion(before,after)||world.state(from).orElse(-1)!=after)return;
+        postSourceLess(from,"minecraft:block_change");
+    }
     /** Native source-less new-state BLOCK_CHANGE of actual random berry growth (CAL-1293). */
     void berryGrown(BlockPos from,int before,int after){
         if(particle==null||!LiveRandomBlockTicks.validBerryGrowth(before,after)||world.state(from).orElse(-1)!=after)return;

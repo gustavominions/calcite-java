@@ -43,6 +43,8 @@ final class LiveRandomBlockTicks {
     private Predicate<BlockPos> rainingAt = pos -> false;
     private IntSupplier skyDarken = () -> 0;
     private Consumer<BlockPos> pushUp = pos -> {};
+    private LiveSoilCover.DirtVibrations soilDirtVibrations;
+    void soilDirtVibrations(LiveSoilCover.DirtVibrations output){soilDirtVibrations=Objects.requireNonNull(output);}
     private java.util.function.BooleanSupplier vineSpread=()->true;
     void vineSpread(java.util.function.BooleanSupplier enabled){vineSpread=Objects.requireNonNull(enabled);}
 
@@ -142,10 +144,15 @@ final class LiveRandomBlockTicks {
                 () -> Math.max(level.light(pos, false), sky ? level.light(pos, true) : 0),
                 random::nextInt);
         if (result.flags() == 0) return;
-        if (result.turnToDirt()) pushUp.accept(pos);
         try {
-            if (world.replace(pos, result.state(), result.flags()).isPresent() && result.turnToDirt())
-                fluids.waterGameEvent(pos, "block_change", result.state());
-        } catch (IOException failure) { throw new UncheckedIOException(failure); }
+            if(result.turnToDirt()&&soilDirtVibrations!=null){
+                world.replaceSoilDirt(pos,before,result.state(),()->pushUp.accept(pos),
+                        ()->soilDirtVibrations.changed(pos,before,result.state()));
+            }else{
+                if(result.turnToDirt())pushUp.accept(pos);
+                if(world.replace(pos,result.state(),result.flags()).isPresent()&&result.turnToDirt())
+                    fluids.waterGameEvent(pos,"block_change",result.state());
+            }
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
 }

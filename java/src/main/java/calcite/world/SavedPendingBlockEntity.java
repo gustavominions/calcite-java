@@ -137,7 +137,7 @@ public final class SavedPendingBlockEntity {
 
     private static final String COMPARATOR="minecraft:comparator",BOOKSHELF="minecraft:chiseled_bookshelf",SHELF="minecraft:shelf",
             LECTERN="minecraft:lectern",SENSOR="minecraft:sculk_sensor",CALIBRATED="minecraft:calibrated_sculk_sensor",
-            POT="minecraft:decorated_pot",SIGN="minecraft:sign",HANGING_SIGN="minecraft:hanging_sign";
+            POT="minecraft:decorated_pot",SIGN="minecraft:sign",HANGING_SIGN="minecraft:hanging_sign",BANNER="minecraft:banner";
     private static String savedSignalField(String id){
         return switch(id){
             case COMPARATOR -> "OutputSignal";
@@ -158,11 +158,11 @@ public final class SavedPendingBlockEntity {
         if(!(fields.get("id") instanceof StringTag id)||
                 !(id.value().equals("minecraft:hopper")||id.value().equals("minecraft:shulker_box")
                         ||id.value().equals("minecraft:campfire")||id.value().equals(POT)||id.value().equals(SIGN)||
-                        id.value().equals(HANGING_SIGN)||savedSignalField(id.value())!=null)||
+                        id.value().equals(HANGING_SIGN)||id.value().equals(BANNER)||savedSignalField(id.value())!=null)||
                 !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
                 doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
                 fields.containsKey("LootTable")||fields.containsKey("LootTableSeed")||
-                fields.containsKey("lock")||fields.containsKey("Lock")||fields.containsKey("CustomName")||
+                fields.containsKey("lock")||fields.containsKey("Lock")||fields.containsKey("CustomName")&&!id.value().equals(BANNER)||
                 fields.containsKey("components")&&!(fields.get("components") instanceof CompoundTag components&&components.children().isEmpty())||
                 fields.containsKey("keepPacked")&&!(fields.get("keepPacked") instanceof ByteTag b&&b.value()==0))
             return null;
@@ -211,6 +211,7 @@ public final class SavedPendingBlockEntity {
         String signal=savedSignalField(id);
         if(id.equals(POT))return activePot(row);
         if(id.equals(SIGN)||id.equals(HANGING_SIGN))return activeSignText(row);
+        if(id.equals(BANNER))return activeBanner(row);
         if(id.equals(LECTERN))return activeLecternPage(row,registry.commandText(state).contains("has_book=true"));
         if(id.equals(SENSOR)||id.equals(CALIBRATED))return activeIdleSensor(row);
         if(signal!=null)return activeSignalContainer(row,id,signal);
@@ -316,6 +317,63 @@ public final class SavedPendingBlockEntity {
             out.put(key,new CompoundTag(ordered));
         }
         out.put("is_waxed",loaded.get("is_waxed"));
+        return out.equals(fields)?row:new CompoundTag(out);
+    }
+
+    private static final Set<String> BANNER_LAYER=Set.of("pattern","color");
+
+    /** Current stock named pattern holders already used by saved-item and
+     * packet codecs; admit no custom registry, inline layer, partial value or
+     * rich/dynamic custom name. An empty native pattern list is omitted. */
+    private static Tag activeBanner(CompoundTag row){
+        var fields=row.children();var name=fields.get("CustomName");var patterns=fields.get("patterns");
+        if(fields.containsKey("Items")||fields.containsKey("Book"))return row;
+        Tag literal=name;
+        if(name instanceof CompoundTag c&&LITERAL.equals(c.children().keySet()))literal=c.children().get("text");
+        if(name!=null&&(!(literal instanceof StringTag text)||text.value().length()>1024))return row;
+        boolean canonical=name==null||name instanceof StringTag;
+        if(patterns==null&&canonical)return row;
+        Set<String> known=new HashSet<>();
+        if(patterns!=null){
+            if(!(patterns instanceof ListTag list)||list.elements().size()>calcite.wire.StockItemOrnaments.LIMIT||
+                    !list.elements().isEmpty()&&list.elementType()!=10)return row;
+            canonical&=!list.elements().isEmpty();
+            for(Tag raw:list.elements()){
+                if(!(raw instanceof CompoundTag layer)||!BANNER_LAYER.equals(layer.children().keySet())||
+                        !(layer.children().get("pattern") instanceof StringTag pattern)||
+                        !(layer.children().get("color") instanceof StringTag dye)||
+                        calcite.wire.ScalarItemStacks.DyeColor.fromSaved(dye.value())==null)return row;
+                var parsed=BlockEntitySaveOracle.parseId(pattern.value());
+                var holder=calcite.wire.StockItemOrnaments.Named.parse(calcite.wire.StockItemOrnaments.Registry.BANNER,parsed.id());
+                if(holder==null)return row;
+                known.add(holder.name());canonical&=holder.name().equals(pattern.value());
+            }
+        }
+        if(canonical)return row;
+        var input=new HashMap<String,Tag>();
+        if(name!=null)input.put("CustomName",name);
+        if(patterns!=null)input.put("patterns",patterns);
+        Map<String,Tag> loaded;
+        try{loaded=BlockEntitySaveOracle.readPendingBanner(input,known);}
+        catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
+        if(loaded==null||name!=null&&!(loaded.get("CustomName") instanceof StringTag)||
+                patterns instanceof ListTag list&&!list.elements().isEmpty()&&!(loaded.get("patterns") instanceof ListTag))return row;
+        var out=new LinkedHashMap<>(fields);
+        if(name!=null)out.put("CustomName",loaded.get("CustomName"));
+        if(patterns instanceof ListTag old){
+            if(old.elements().isEmpty())out.remove("patterns");
+            else if(loaded.get("patterns") instanceof ListTag decoded&&decoded.elements().size()==old.elements().size()){
+                var ordered=new ArrayList<Tag>();
+                for(int i=0;i<old.elements().size();i++){
+                    var prior=(CompoundTag)old.elements().get(i);
+                    var layer=(CompoundTag)decoded.elements().get(i);
+                    var values=new LinkedHashMap<String,Tag>();
+                    for(String key:prior.children().keySet())values.put(key,layer.children().get(key));
+                    ordered.add(new CompoundTag(values));
+                }
+                out.put("patterns",new ListTag(10,ordered));
+            }else return row;
+        }
         return out.equals(fields)?row:new CompoundTag(out);
     }
 
@@ -652,7 +710,7 @@ public final class SavedPendingBlockEntity {
         return rewrite(doc,body,false);
     }
 
-    /** Campfires, shelves, pots and literal signs expose their loaded fields in the existing public stock projection.
+    /** Campfires, shelves, pots, literal signs and banners expose their loaded fields in the existing public stock projection.
      * Retain the exact packet order and all other projections; only replace a
      * visible entry that already matches the native stock before-image. */
     public static ChunkPacket projectNormalizedActive(ChunkPacket packet,ChunkNbtDocument before,ChunkNbtDocument after){
@@ -665,7 +723,7 @@ public final class SavedPendingBlockEntity {
             if(old==next||!(old instanceof CompoundTag prior)||!(next instanceof CompoundTag normalized)||
                     !(prior.children().get("id") instanceof StringTag id)||
                     !(id.value().equals("minecraft:campfire")||id.value().equals(SHELF)||id.value().equals(POT)||
-                            id.value().equals(SIGN)||id.value().equals(HANGING_SIGN))||
+                            id.value().equals(SIGN)||id.value().equals(HANGING_SIGN)||id.value().equals(BANNER))||
                     !Objects.equals(prior.children().get("id"),normalized.children().get("id")))continue;
             var oldProjection=FreshStockLighting.project(packet.position(),prior);
             var newProjection=FreshStockLighting.project(packet.position(),normalized);

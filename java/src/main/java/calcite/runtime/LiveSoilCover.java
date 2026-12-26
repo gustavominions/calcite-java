@@ -17,6 +17,8 @@ final class LiveSoilCover {
             "wheat","moving_piston");
     static {MAINTAINS_FARMLAND.or(GATES);}
 
+    @FunctionalInterface interface DirtVibrations{void changed(calcite.game.BlockPos pos,int before,int after);}
+    static boolean validDirtConversion(int before,int after){return before>=0&&before<R.blockStates().size()&&handles(before)&&after==DIRT;}
     private LiveSoilCover(){}
     private static BitSet types(String... names){
         var result=new BitSet();

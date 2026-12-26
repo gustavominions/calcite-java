@@ -105,6 +105,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.stoneButtonVibrations(vibrations::stoneButtonReleased);
         blocks.drippedCauldronVibrations(vibrations::drippedCauldronFilled);
         randomBlocks.berryGrowthVibrations(vibrations::berryGrown);
+        randomBlocks.soilDirtVibrations(vibrations::soilDirtChanged);
+        blocks.soilDirtVibrations(vibrations::soilDirtChanged);
         randomBlocks.stockDripstone(new LiveStockDripstone(world,fluids,blocks::blockKind));
     }
     public LivePlayWorld world() { return world; }

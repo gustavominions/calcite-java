@@ -36,6 +36,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private NaturalPlantRemoval naturalPlantRemoval=(p,s,n,r)->false;
     void naturalPlantRemoval(NaturalPlantRemoval removal){naturalPlantRemoval=Objects.requireNonNull(removal);}
     private java.util.function.Consumer<BlockPos> soilPushUp=pos->{};
+    private LiveSoilCover.DirtVibrations soilDirtVibrations;
+    void soilDirtVibrations(LiveSoilCover.DirtVibrations output){soilDirtVibrations=Objects.requireNonNull(output);}
     void soilPushUp(java.util.function.Consumer<BlockPos> pushUp){soilPushUp=Objects.requireNonNull(pushUp);}
     private LiveEyeblossoms eyeblossoms;
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
@@ -915,7 +917,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -1059,6 +1061,25 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
             }else if(LiveAquaticSupport.waterTick(s,fluids.waterlogged(s)))
                 fluids.scheduleDefault(pos,fluids.waterFluid());
+            return;
+        }
+        if(LiveBigDripleaf.handles(s)){
+            boolean wet=fluids.waterlogged(s);
+            int support=(direction==Direction.DOWN||LiveBigDripleaf.stem(s)&&direction==Direction.UP)
+                    ?LiveBigDripleaf.survives(s,()->world.state(pos.offset(0,-1,0)).orElse(-1),
+                    ()->world.state(pos.offset(0,1,0)).orElse(-1)):-1;
+            if(!LiveBigDripleaf.stem(s)&&direction==Direction.DOWN&&support==0){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+                return;
+            }
+            if(LiveBigDripleaf.stem(s)&&(direction==Direction.DOWN||direction==Direction.UP)&&support==0)
+                world.scheduleBlock(blockKind(s),pos,1,0);
+            if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(!LiveBigDripleaf.stem(s)&&direction==Direction.UP&&LiveBigDripleaf.leaf(neighbor)){
+                int next=LiveBigDripleaf.stemFor(s);
+                try{world.replace(pos,next,flags&2);}catch(IOException failure){throw new UncheckedIOException(failure);}
+            }
             return;
         }
         if(LiveSmallDripleaf.handles(s)){
@@ -1350,9 +1371,19 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 var above=state(pos.offset(0,1,0));
                 if(above.isEmpty()||LiveSoilCover.survives(s,above.getAsInt(),fluids))return;
             }
-            soilPushUp.accept(pos);
-            try{world.replace(pos,LiveSoilCover.DIRT,3);}
-            catch(IOException failure){throw new UncheckedIOException(failure);}
+            try{
+                if(soilDirtVibrations!=null)world.replaceSoilDirt(pos,s,LiveSoilCover.DIRT,()->soilPushUp.accept(pos),
+                        ()->soilDirtVibrations.changed(pos,s,LiveSoilCover.DIRT));
+                else {soilPushUp.accept(pos);world.replace(pos,LiveSoilCover.DIRT,3);}
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveBigDripleaf.stem(s)){
+            if(LiveBigDripleaf.survives(s,()->world.state(pos.offset(0,-1,0)).orElse(-1),
+                    ()->world.state(pos.offset(0,1,0)).orElse(-1))==0){
+                int replacement=fluids.waterlogged(s)?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }
             return;
         }
         if(LiveHangingMoss.handles(s)){

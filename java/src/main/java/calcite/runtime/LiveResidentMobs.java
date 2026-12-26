@@ -1966,8 +1966,9 @@ final class LiveResidentMobs {
                 if(target!=null){
                     // The wider acquisition/random goal scheduler is still
                     // the existing path; this lane only owns continuation of
-                    // an actual ordinary zombie player selection.
-                    mob.nearestPlayerGoal=mob.name.equals("minecraft:zombie");
+                    // an actual ordinary zombie or blaze player selection.
+                    // Both native registrations use Nearest(Targeting{must_see:true}).
+                    mob.nearestPlayerGoal=mob.name.equals("minecraft:zombie")||mob.blaze!=null;
                     mob.unseen=0;mob.repath=0;mob.path.clear();
                 }
             }
