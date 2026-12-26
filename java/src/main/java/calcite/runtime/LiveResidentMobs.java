@@ -1025,6 +1025,13 @@ final class LiveResidentMobs {
                 eating=grazing(m,pursuing,activate);
                 if(!pursuing&&!eating)wanderMovement(m);
                 else m.wanderTarget=null;
+                // Native think_after runs Animal.animal_step after the
+                // goals, before travel and the late age change. In particular
+                // an animal actually thinking at age -1 or +1 cannot carry
+                // an old love timer across the transition to age zero.
+                // NoAI skips this early step; tickAnimal still does the
+                // independent late step after the natural age change.
+                if(m.growth!=null&&m.growth.age()!=0)m.growth.resetLove();
                 // Only the dry, isolated, zero-speed attribute witness.
                 // Native MoveControl sets speed from the actual attribute,
                 // not Java's legacy hard-coded navigation speed.

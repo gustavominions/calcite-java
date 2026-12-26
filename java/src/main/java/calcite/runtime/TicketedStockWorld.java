@@ -559,8 +559,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var world=live.world();
         if(world.state(pos).orElse(-1)!=before)return false;
         try{
+            // Passive banners carry patterns/name in their loot; use the
+            // existing single-row removal owner, not a generic BE edit.
+            var banner=LiveBannerSupport.handles(before)?world.blockEntity(pos):java.util.Optional.<calcite.wire.NbtCodec.CompoundTag>empty();
+            if(LiveBannerSupport.handles(before)&&(replacement!=0||banner.isEmpty()||!world.canMineBanner(pos)))return false;
             var drops=loot.drops(before,null,random,new StockBlockLoot.BlockContext(false,
-                    (dx,dy,dz)->world.state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz))));
+                    (dx,dy,dz)->world.state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz)),banner));
             // Only an actually empty admitted ordinary stock loot result can
             // enter this durable post path. Suppression is not proof of empty loot.
             if(emptySnowAfter!=null&&drops.isEmpty())return commitEmptyNaturalSnow(world,pos,before,drops,emptySnowAfter);
@@ -570,7 +574,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
             var reserved=drops.isEmpty()?null:items.prepareBlockDrops(pos,drops,random).orElse(null);
             if(!drops.isEmpty()&&reserved==null)return false;
-            if(world.replace(pos,replacement,3).isEmpty())return false;
+            if((banner.isPresent()?world.removeBanner(pos,banner.orElseThrow()):world.replace(pos,replacement,3)).isEmpty())return false;
             if(reserved!=null)reserved.commit();
             return true;
         }catch(UnsupportedOperationException unsupported){

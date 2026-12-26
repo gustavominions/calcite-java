@@ -92,7 +92,7 @@ public final class SavedPendingBlockEntity {
     private static final Set<String> FULL_LOADED_PACKED=Set.of("minecraft:hopper","minecraft:shulker_box","minecraft:furnace",
             "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
             "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf",
-            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern");
+            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern","minecraft:banner");
     private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
     private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
@@ -107,8 +107,8 @@ public final class SavedPendingBlockEntity {
         var timers=heat?HEAT_FIELDS:brew?BREW_FIELDS:id.value().equals("minecraft:hopper")?List.of("TransferCooldown"):List.<String>of();
         String signal=savedSignalField(id.value());
         boolean pot=POT.equals(id.value()),sensor=SENSOR.equals(id.value())||CALIBRATED.equals(id.value());
-        boolean lectern=LECTERN.equals(id.value());
-        if((COMPARATOR.equals(id.value())||pot||sensor||lectern)&&f.containsKey("Items"))return null;
+        boolean lectern=LECTERN.equals(id.value()),banner=BANNER.equals(id.value());
+        if((COMPARATOR.equals(id.value())||pot||sensor||lectern||banner)&&f.containsKey("Items"))return null;
         for(var key:f.keySet()){
             if(TYPED_META.contains(key))continue;
             if(timers.contains(key)||key.equals(signal)){
@@ -136,6 +136,8 @@ public final class SavedPendingBlockEntity {
                 if(!allPlainSherds(f.get(key),false))return null;
             }else if(lectern&&key.equals("Book")){
                 if(!canonicalWritableBook(f.get(key)))return null;
+            }else if(banner&&(key.equals("CustomName")||key.equals("patterns"))){
+                // Full stock named-holder/literal validation at actual resolve.
             }else if(sensor&&key.equals("listener")){
                 // A pending sensor with any carried/selected event or actual
                 // nonzero delay is not this already supported idle owner.
@@ -220,7 +222,9 @@ public final class SavedPendingBlockEntity {
             // Only fully decoded families can leave this packed state;
             // malformed or unsupported rows retain their exact before-image.
             try{
-                if(type.equals(LECTERN)){
+                if(type.equals(BANNER)){
+                    out=readPackedBannerFields(f);
+                }else if(type.equals(LECTERN)){
                     var book=f.get("Book");
                     boolean hasBook=VanillaWorldRegistries.v26_4_1().commandText(state).contains("has_book=true");
                     if(hasBook!=(book!=null))return Optional.empty();
@@ -510,6 +514,38 @@ public final class SavedPendingBlockEntity {
     }
 
     private static final Set<String> BANNER_LAYER=Set.of("pattern","color");
+
+    /** Typed waiting banner: only complete plain literal/stock pattern
+     * fields; every decoded named holder must be available in the existing
+     * stock item registry. No inline/custom or partial layer materialization. */
+    private static Map<String,Tag> readPackedBannerFields(Map<String,Tag> fields){
+        var name=fields.get("CustomName");var patterns=fields.get("patterns");Tag literal=name;
+        if(name instanceof CompoundTag c&&LITERAL.equals(c.children().keySet()))literal=c.children().get("text");
+        if(name!=null&&(!(literal instanceof StringTag text)||text.value().length()>1024))return null;
+        var known=new HashSet<String>();
+        if(patterns!=null){
+            if(!(patterns instanceof ListTag list)||list.elements().size()>calcite.wire.StockItemOrnaments.LIMIT||
+                    !list.elements().isEmpty()&&list.elementType()!=10)return null;
+            for(Tag raw:list.elements()){
+                if(!(raw instanceof CompoundTag layer)||!BANNER_LAYER.equals(layer.children().keySet())||
+                        !(layer.children().get("pattern") instanceof StringTag pattern)||
+                        !(layer.children().get("color") instanceof StringTag dye)||
+                        calcite.wire.ScalarItemStacks.DyeColor.fromSaved(dye.value())==null)return null;
+                var parsed=BlockEntitySaveOracle.parseId(pattern.value());
+                var holder=calcite.wire.StockItemOrnaments.Named.parse(calcite.wire.StockItemOrnaments.Registry.BANNER,parsed.id());
+                if(holder==null)return null;
+                known.add(holder.name());
+            }
+        }
+        var out=BlockEntitySaveOracle.readPendingBanner(fields,known);
+        if(out==null||name!=null&&!(out.get("CustomName") instanceof StringTag))return null;
+        if(patterns instanceof ListTag list){
+            if(list.elements().isEmpty()){
+                if(out.containsKey("patterns"))return null;
+            }else if(!(out.get("patterns") instanceof ListTag loaded)||loaded.elements().size()!=list.elements().size())return null;
+        }
+        return out;
+    }
 
     /** Current stock named pattern holders already used by saved-item and
      * packet codecs; admit no custom registry, inline layer, partial value or

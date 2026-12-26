@@ -41,6 +41,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void soilPushUp(java.util.function.Consumer<BlockPos> pushUp){soilPushUp=Objects.requireNonNull(pushUp);}
     private LiveBigDripleafTilt.Changed dripleafVibrations=(p,b,n)->{};
     void dripleafVibrations(LiveBigDripleafTilt.Changed output){dripleafVibrations=Objects.requireNonNull(output);}
+    private LiveDriedGhast driedGhast;
+    void driedGhast(LiveDriedGhast owner){driedGhast=Objects.requireNonNull(owner);}
     private LiveEyeblossoms eyeblossoms;
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
@@ -103,6 +105,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         this.fluids = Objects.requireNonNull(fluids);
         world.targetPlacementKind(()->ids.id("minecraft:target"));
         world.observerPlacement(()->ids.id("minecraft:observer"),(pos,state)->diodeFront(state,pos));
+        world.switchRemoval(this::attachedNeighbours);
         waterBlocks = new LiveWaterBlocks(world, fluids, this::blockKind,
                 pos -> liquidChanged(pos, fluids.state(pos)));
         neighbors = new NeighborUpdates(this, maxUpdates);
@@ -469,6 +472,29 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         int next=with(expected,"lit","false");
         try{return world.replaceManualCandle(pos,expected,next,
                 ()->fluids.stockSound(pos,"minecraft:block.candle.extinguish",1f,1f));}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Native CAL-310 named stock BLOCK_INTERACT loot, pop_resource,
+     * pick sound, then flags 2; no new listener or custom provider. */
+    PlayerBlockUse.BlockResult harvestBerries(BlockPos pos,int expected,calcite.game.AuthoritativeMovement.Mode mode,
+            LiveItemEntities items,StockBlockLoot loot,java.util.function.BooleanSupplier dropsOn){
+        if(!stockCakeCandles||StockBerryHarvest.next(expected)<0)return PlayerBlockUse.BlockResult.PASS;
+        if(!stockPlantUser(mode)||loot==null||dropsOn==null||!loot.supportsBerryHarvest(expected))
+            return PlayerBlockUse.BlockResult.REFUSED;
+        boolean drop=dropsOn.getAsBoolean();
+        if(drop&&(items==null||!items.canStageSeededBlockDrop(pos)))return PlayerBlockUse.BlockResult.REFUSED;
+        Runnable harvest=()->{
+            var random=fluids.random();
+            var rolled=loot.berryHarvest(expected,random);
+            if(drop)try{
+                items.prepareBlockDrops(pos,rolled,random).orElseThrow(()->new IllegalStateException("berry drop owner withdrew")).commit();
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
+            else for(var stack:rolled){random.nextDouble();random.nextDouble();random.nextDouble();}
+            float pitch=StockBerryHarvest.sweet(expected)?.8f+random.nextFloat()*.4f:random.nextFloat()*(1.2f-.8f)+.8f;
+            fluids.stockSound(pos,StockBerryHarvest.sound(expected),1f,pitch);
+        };
+        try{return world.harvestBerries(pos,expected,StockBerryHarvest.next(expected),harvest)?
+                PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Native ComposterBlock.extractProduce on the actual seeded item owner. */
@@ -1027,7 +1053,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveSignSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveFaceSwitchSupport.handles(s)||LiveSignSupport.handles(s)||LiveBannerSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -1254,6 +1280,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             }
             return;
         }
+        if(LiveBannerSupport.handles(s)){
+            var toward=LiveBannerSupport.toward(s,facing(s));
+            if(LiveBannerSupport.invalid(toward,direction,()->fluids.staticSolid(world.state(toward.move(pos)).orElse(-1)))
+                    &&naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
+            return;
+        }
         if(LiveSignSupport.handles(s)){
             boolean wet=fluids.waterlogged(s);
             var toward=LiveSignSupport.toward(s,facing(s));
@@ -1264,6 +1296,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
                 if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
             }else if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            return;
+        }
+        if(LiveFaceSwitchSupport.handles(s)){
+            var toward=support(s);
+            if(LiveFaceSwitchSupport.invalid(toward,direction,()->{
+                var p=toward.move(pos);return fluids.growingPlantSupport(p,world.state(p).orElse(-1),toward.opposite());
+            })&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             return;
         }
         if(LiveCakeSupport.handles(s)){
@@ -1541,6 +1580,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        try{if(driedGhast!=null&&driedGhast.scheduled(s,pos))return;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
         if(StockEmptyDispenser.kind(registry.blockType(s))){
             // dispense_from finds no nonempty slot: failure level event then activation post,
             // without a random selection or requiring the trigger still high.

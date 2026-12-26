@@ -7,9 +7,11 @@ copy the frame index. The durable packed new map therefore has no
 icons. After a true cold reopen the new map has no old frame icons.
 
 The ordinary stock cartography LOCK now handles this actual life
-distinction for a canonical saved-only source. The source must have
-unique canonical saved frame position/ID rows in a stock map
-dimension, a valid unchanged bounded saved projection, at most one
+distinction for a canonical saved-only source. This initial cut
+used unique canonical saved frame position/ID rows; the later
+[JAVA-CARTOGRAPHY-NUMERIC-SAVED-FRAME-LOCK.md](JAVA-CARTOGRAPHY-NUMERIC-SAVED-FRAME-LOCK.md)
+proves bounded native numeric rows and replacements. Both require
+a stock map dimension, valid unchanged bounded saved projection, at most one
 canonical literal saved banner, no guest marks, no previously
 observed physical frame source and no unproved draw. Saved frame IDs
 remain only decoration keys, never a live entity admission. Other

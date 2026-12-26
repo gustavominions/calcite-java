@@ -82,6 +82,13 @@ public final class StockBlockLoot {
             catch(UnsupportedLoot bad){invalid.put(key,bad.getMessage());}
             catch(IllegalArgumentException bad){invalid.put(key,bad.getMessage());}
         }
+        // Only the two pinned BLOCK_INTERACT harvest tables are stored
+        // with their complete stock state context; named command rolls stay detached.
+        for(var key:List.of(StockBerryHarvest.SWEET_TABLE,StockBerryHarvest.CAVE_TABLE)){
+            if(!("minecraft:"+key).equals(sequenceNames.get(key)))continue;
+            try{compiled.put(key,compileTable(key,map(documents.get(key)),new HashSet<>(),true));}
+            catch(UnsupportedLoot|IllegalArgumentException bad){invalid.put(key,bad.getMessage());}
+        }
         tables=Map.copyOf(compiled);rejected=Map.copyOf(invalid);
         blockKeys=stockKeys(this.blocks);
         blockTables=new Table[blockKeys.length];
@@ -408,6 +415,16 @@ public final class StockBlockLoot {
         return blockKeys[type]==null||blockTables[type]!=null;
     }
 
+    boolean supportsBerryHarvest(int state){
+        String key=StockBerryHarvest.table(state);
+        return key!=null&&sequences!=null&&tables.containsKey(key);
+    }
+    List<Stack> berryHarvest(int state,RandomGenerator level){
+        if(!supportsBerryHarvest(state))throw bad("unsupported stock berry harvest state");
+        String key=StockBerryHarvest.table(state);
+        return roll(key,tables.get(key),state,null,level,DETACHED);
+    }
+
     public Optional<String> tableName(int state) {
         String key=blockKeys[blocks.blockType(state)];
         return key==null?Optional.empty():Optional.of("minecraft:"+key);
@@ -420,9 +437,13 @@ public final class StockBlockLoot {
         }finally{visiting.remove("table:"+key);}
     }
     private Table compileTable(String key,Map<String,Object> doc,Set<String> visiting){
+        return compileTable(key,doc,visiting,false);
+    }
+    private Table compileTable(String key,Map<String,Object> doc,Set<String> visiting,boolean berryHarvest){
         checkKeys(doc,Set.of("type","pools","functions","modifier","random_sequence"));
         String type=optionalString(doc.get("type"),"minecraft:block");
-        if(!Set.of("minecraft:block","minecraft:generic","minecraft:chest","minecraft:fishing",
+        if(berryHarvest&&!type.equals("minecraft:block_interact"))throw bad("stock berry loot context "+type);
+        if(!berryHarvest&&!Set.of("minecraft:block","minecraft:generic","minecraft:chest","minecraft:fishing",
                 "minecraft:entity","minecraft:gift","minecraft:barter","minecraft:archaeology",
                 "minecraft:equipment","minecraft:command").contains(type))throw bad("loot context "+type);
         if(key!=null&&key.startsWith("blocks/infested_")){

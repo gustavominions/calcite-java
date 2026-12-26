@@ -270,32 +270,28 @@ public final class StockMapScaling implements IntFunction<Integer> {
     boolean savedOnlyLockSource(int id,MapData data){
         if(data==null||data.locked())return false;
         var packed=data.lockedCopy(true);if(packed==null)return false;
-        if(data.contents().frames()!=null&&!canonicalSavedFrameSource(data))return false;
+        if(data.contents().frames()!=null&&!validSavedFrameSource(data))return false;
         boolean packedRowsChanged=!Objects.equals(data.contents().banners(),packed.contents().banners());
         if(data.tracking()&&!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
         if((data.tracking()||packedRowsChanged)&&StockSavedMapDecorations.read(data.contents())==null)return false;
         return delivery==null||delivery.savedOnlyLockSource(id);
     }
 
-    /** A native locked copy keeps saved frame decorations during its
-     * current map life, but not the frame index in its packed map. Admit
-     * only canonical source rows with unique positions and entity keys.
-     * These are saved icon keys, never live entity/pairing authority. */
-    private static boolean canonicalSavedFrameSource(MapData data){
+    /** A native locked copy retains the existing ordered saved frame
+     * decorations, not its packed frame index. The same strict bounded
+     * numeric marker codec can read these icon keys (including native
+     * replacements); they are never live entity/pairing authority. */
+    private static boolean validSavedFrameSource(MapData data){
         if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
         var contents=data.contents();
         if(!(contents.frames() instanceof ListTag frames)||frames.elements().isEmpty()||frames.elements().size()>256)return false;
         // Retain the established one-banner durable packed order in
         // this frame-copy slice; rich frame combinations stay refused.
         if(contents.banners()!=null&&(!(contents.banners() instanceof ListTag banners)||banners.elements().size()>1))return false;
-        var positions=new HashSet<IntArrayTag>();var ids=new HashSet<Integer>();
-        for(var raw:frames.elements()){
-            if(!(raw instanceof CompoundTag frame))return false;
-            var f=frame.children();
-            if(!f.keySet().equals(Set.of("pos","rotation","entity_id"))||
-                    !(f.get("pos") instanceof IntArrayTag pos)||pos.value().length!=3||!positions.add(pos)||
-                    !(f.get("rotation") instanceof IntTag)||!(f.get("entity_id") instanceof IntTag id)||!ids.add(id.value()))return false;
-        }
+        // The strict projection validates the entire row set (no
+        // omitted/partial unreadable markers, arbitrary extra fields,
+        // or over-bound positions). Frame index collisions are immaterial
+        // to the durable locked copy: native copies the live icons only.
         return StockSavedMapDecorations.read(contents)!=null;
     }
 

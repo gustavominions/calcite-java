@@ -198,6 +198,11 @@ final class LiveSavedVibrations {
         if(particle==null||!LiveEyeblossoms.validTurn(before,after)||world.state(from).orElse(-1)!=after)return;
         postSourceLess(from,"minecraft:block_change");
     }
+    /** Native source-less old-state BLOCK_CHANGE after a real saved dried ghast stage. */
+    void driedGhastChanged(BlockPos from,int before,int after){
+        if(particle==null||!LiveDriedGhast.valid(before,after)||world.state(from).orElse(-1)!=after)return;
+        postSourceLess(from,"minecraft:block_change");
+    }
     /** Native source-less new-state BLOCK_CHANGE of actual random berry growth (CAL-1293). */
     void berryGrown(BlockPos from,int before,int after){
         if(particle==null||!LiveRandomBlockTicks.validBerryGrowth(before,after)||world.state(from).orElse(-1)!=after)return;

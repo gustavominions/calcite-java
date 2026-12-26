@@ -79,6 +79,8 @@ public final class LivePlayWorld {
     void observerPlacement(java.util.function.IntSupplier kind,java.util.function.ObjIntConsumer<BlockPos> front){
         check();observerPlacementKind=Objects.requireNonNull(kind);observerPlacementFront=Objects.requireNonNull(front);
     }
+    private java.util.function.ObjIntConsumer<BlockPos> switchRemoval;
+    void switchRemoval(java.util.function.ObjIntConsumer<BlockPos> output){check();switchRemoval=Objects.requireNonNull(output);}
     private static final class ObserverStates {
         private static final calcite.world.VanillaWorldRegistries R=calcite.world.VanillaWorldRegistries.v26_4_1();
         private static final int KIND=R.blockTypeId("minecraft:observer");
@@ -435,6 +437,10 @@ public final class LivePlayWorld {
             int off=ObserverStates.off(before);
             queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(()->observerPlacementFront.accept(pos,off),null));
             flush();
+        }else if(switchRemoval!=null&&(flags&1)!=0&&LiveFaceSwitchSupport.poweredRemoval(before,state)){
+            int removed=before;
+            queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(()->switchRemoval.accept(pos,removed),null));
+            flush();
         }else finishReplacement(edit.orElseThrow(), before, flags);
         return edit;
     }
@@ -624,6 +630,17 @@ public final class LivePlayWorld {
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
         queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();return true;
+    }
+    /** Stock dried ghast's bounded stage transition: wet-only sound, flags2, old-state post. */
+    boolean replaceDriedGhastStage(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{
+        check();flush();
+        if(!LiveDriedGhast.valid(expected,state)||LiveDriedGhast.wet(expected)!=(before!=null)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(before,after));
         flush();return true;
     }
     /** Actual random stock berry age increment: new-state post after flags2. */
@@ -883,6 +900,20 @@ public final class LivePlayWorld {
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
         queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();return true;
+    }
+
+    /** Ordinary berry harvest: stock drops and sound before outward flags 2
+     * only after a durable expected-state replacement. */
+    boolean harvestBerries(BlockPos pos,int expected,int state,Runnable harvest)throws IOException{
+        check();flush();
+        if(StockBerryHarvest.next(expected)<0||StockBerryHarvest.next(expected)!=state||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(harvest,null));
         flush();return true;
     }
 

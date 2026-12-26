@@ -23,6 +23,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final LiveFluidCurrents currents;
     private final LiveRandomBlockTicks randomBlocks;
     private final LiveEyeblossoms eyeblossoms;
+    private final LiveDriedGhast driedGhast;
     private final SavedChunkTicks codec;
     private final LiveBlockUpdates.BlockIds ids;
     private final IntUnaryOperator fluidFamily;
@@ -69,6 +70,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         randomBlocks = new LiveRandomBlockTicks(dimension.level(), world, fluids, sky);
         eyeblossoms=new LiveEyeblossoms(level,world,fluids,blocks::blockKind);
         randomBlocks.eyeblossoms(eyeblossoms);blocks.eyeblossoms(eyeblossoms);
+        driedGhast=new LiveDriedGhast(world,fluids,blocks::blockKind);
+        randomBlocks.driedGhast(driedGhast);blocks.driedGhast(driedGhast);
     }
     private void publish(Consumer<LiveChunkEditor.Edit> published, LiveChunkEditor.Edit edit) {
         int flags = world.updateFlags();
@@ -106,6 +109,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.emptyDispenserVibrations(vibrations::emptyDispenserFailed);
         blocks.drippedCauldronVibrations(vibrations::drippedCauldronFilled);
         eyeblossoms.vibrations(vibrations::eyeblossomTurned);
+        driedGhast.vibrations(vibrations::driedGhastChanged);
         randomBlocks.berryGrowthVibrations(vibrations::berryGrown);
         randomBlocks.soilDirtVibrations(vibrations::soilDirtChanged);
         blocks.soilDirtVibrations(vibrations::soilDirtChanged);

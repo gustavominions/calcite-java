@@ -220,7 +220,9 @@ public final class StockCartographyTrackingLockOwnerTest {
     private static String exercise(Path root,StockCraftingRecipes recipes,String scenario,String style)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         String extra="glass_pane";var step=StockItemTransient.MapStep.LOCK;
-        boolean extended=!style.equals("plain"),frameCopy=style.equals("saved-frames"),tracking=!scenario.equals("nontracking");
+        boolean numericFrames=style.equals("saved-numeric-frames");
+        boolean extended=!style.equals("plain"),frameCopy=style.equals("saved-frames")||numericFrames,tracking=!scenario.equals("nontracking");
+        long copiedFrameIcons=numericFrames?6L:3L;
         boolean large=style.startsWith("plain-resize-")||style.equals("plain-tree-25");
         boolean duplicate=style.equals("duplicate-rich")||style.equals("duplicate-plain");
         boolean normalized=Set.of("numeric-plain","numeric-rich","numeric-single").contains(style);
@@ -236,11 +238,22 @@ public final class StockCartographyTrackingLockOwnerTest {
                 List.of(banner.elements().get(0),banner.elements().get(3),banner.elements().get(1),banner.elements().get(2)):
                 style.equals("seven-collision")?java.util.stream.Stream.concat(java.util.stream.Stream.of(banner.elements().getLast()),
                         banner.elements().subList(0,6).stream()).toList():banner.elements().reversed()):banner;
-        Tag frames=frameCopy?new ListTag(10,List.of(
+        Tag frames=numericFrames?new ListTag(10,List.of(
+                raw("{pos:[B;-22b,60b,-10b],rotation:-95s,entity_id:10b}"),
+                raw("{pos:[L;4294967280L,60L,5L],rotation:4294967386L,entity_id:4294967307L}"),
+                raw("{pos:[-8.75f,60.5f,-3.25f],rotation:-10.3f,entity_id:12.9d}"),
+                raw("{pos:[I;-5,60,4,777],rotation:270,entity_id:13}"),
+                raw("{pos:[L;4L,62L,10L],rotation:180d,entity_id:4294967306L}"),
+                raw("{pos:[I;-16,60,5],rotation:45,entity_id:14}"),
+                raw("{pos:[-2s,60,8.9d],rotation:180f,entity_id:-3s}"))):
+                frameCopy?new ListTag(10,List.of(
                 raw("{pos:[I;4,64,4],rotation:90,entity_id:99}"),
                 raw("{pos:[I;-12,60,9],rotation:-180,entity_id:100}"),
                 raw("{pos:[I;16,64,-15],rotation:270,entity_id:101}"))):
                 style.equals("malformed-frames")?new ListTag(10,List.of(raw("{pos:[I;4,64],rotation:90,entity_id:99}"))):
+                style.equals("saved-numeric-bad-frames")?new ListTag(10,List.of(raw("{pos:[B;4b,64b,4b],rotation:'bad',entity_id:99}"))):
+                style.equals("saved-numeric-wide-frames")?new ListTag(10,List.of(new CompoundTag(Map.of("pos",new IntArrayTag(new int[65]),"rotation",new IntTag(90),"entity_id",new IntTag(99))))):
+                style.equals("saved-numeric-extra-frames")?new ListTag(10,List.of(raw("{pos:[B;4b,64b,4b],rotation:90,entity_id:99,extra:1}"))):
                 (style.equals("duplicate-frames")||style.equals("numeric-frames"))?new ListTag(10,List.of(raw("{pos:[I;4,64,4],rotation:90,entity_id:99}"))):null;
         var sourceData=new StockMapScaling.MapData("minecraft:overworld",0,0,0,tracking,false,false,
                 new StockMapScaling.SavedContents(new ByteArrayTag(pixels),banner,frames,null));
@@ -380,7 +393,7 @@ public final class StockCartographyTrackingLockOwnerTest {
             eq(packets.size(),1);out.add(HexFormat.of().formatHex(packets.getFirst()));
             if(ordered)eq(maps.fixedFrameMapEligible(4),!tracking&&!named);
             if(frameCopy){
-                eq(PlayMapPackets.decode(packets.getFirst()).decorations().orElseThrow().stream().filter(d->d.type()==1).count(),3L);
+                eq(PlayMapPackets.decode(packets.getFirst()).decorations().orElseThrow().stream().filter(d->d.type()==1).count(),copiedFrameIcons);
                 // Closing an ordinary holder is not a map-world restart.
                 var rejoined=new ArrayList<byte[]>();
                 try(var carrier=maps.carrier(owner,()->true,
@@ -388,7 +401,8 @@ public final class StockCartographyTrackingLockOwnerTest {
                     carrier.tick(group->{rejoined.addAll(group);return true;});
                 }
                 eq(rejoined.size(),1);
-                eq(PlayMapPackets.decode(rejoined.getFirst()).decorations().orElseThrow().stream().filter(d->d.type()==1).count(),3L);
+                if(numericFrames)out.add(HexFormat.of().formatHex(rejoined.getFirst()));
+                eq(PlayMapPackets.decode(rejoined.getFirst()).decorations().orElseThrow().stream().filter(d->d.type()==1).count(),copiedFrameIcons);
                 eq(maps.fixedFrameMapEligible(4),false);
             }
             eq(Files.notExists(folder.resolve("5.dat")),true);
@@ -476,6 +490,17 @@ public final class StockCartographyTrackingLockOwnerTest {
                 eq(exercise(root.resolve("numeric-dynamic"),recipes,"dynamic","numeric-rich"),"");
                 if(args.length>2){System.out.print(numeric);return;}
                 eq(digest(numeric.toString()),"2a229ad4d325c8082453e9fde97e970e551ae9abf661ba336cb422bced1c12e5");
+            }
+            if(args.length<3||args[2].equals("--native-numeric-frames")){
+                var numericFrame=new StringBuilder();
+                for(var scenario:List.of("fresh","passive","nontracking"))
+                    numericFrame.append(exercise(root.resolve("numeric-frame-"+scenario),recipes,scenario,"saved-numeric-frames"));
+                for(var denied:List.of("frame","nested","dynamic"))
+                    eq(exercise(root.resolve("numeric-frame-denied-"+denied),recipes,denied,"saved-numeric-frames"),"");
+                for(var denied:List.of("saved-numeric-bad-frames","saved-numeric-wide-frames","saved-numeric-extra-frames"))
+                    eq(exercise(root.resolve(denied),recipes,"fresh",denied),"");
+                if(args.length>2){System.out.print(numericFrame);return;}
+                eq(digest(numericFrame.toString()),"4a77efe27c3d9bd1f17899cafdb11d362d4c4840178280122a3f44ae16a27004");
             }
             var frames=new StringBuilder();
             for(var scenario:List.of("fresh","passive","nontracking"))frames.append(exercise(root.resolve("frames-"+scenario),recipes,scenario,"saved-frames"));

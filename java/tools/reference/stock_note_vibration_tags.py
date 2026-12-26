@@ -37,6 +37,7 @@ def emit(path):
         assert "minecraft:frosted_ice" not in dampening
         assert "minecraft:ice" not in dampening
         assert "minecraft:snow" not in dampening
+        assert "minecraft:dried_ghast" not in dampening
         assert "minecraft:sweet_berry_bush" not in dampening
         assert "minecraft:dirt" not in dampening
         assert not ({"minecraft:open_eyeblossom","minecraft:closed_eyeblossom"} & dampening)

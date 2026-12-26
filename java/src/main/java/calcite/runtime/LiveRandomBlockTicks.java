@@ -37,6 +37,8 @@ final class LiveRandomBlockTicks {
     private LiveThermalMelt thermalMelt;
     private LiveStockDripstone stockDripstone;
     void stockDripstone(LiveStockDripstone owner){stockDripstone=Objects.requireNonNull(owner);}
+    private LiveDriedGhast driedGhast;
+    void driedGhast(LiveDriedGhast owner){driedGhast=Objects.requireNonNull(owner);}
     private LiveEyeblossoms eyeblossoms;
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     void thermalMelt(LiveThermalMelt melt){thermalMelt=Objects.requireNonNull(melt);}
@@ -102,6 +104,7 @@ final class LiveRandomBlockTicks {
             if(LiveColumnPlants.tick(before,pos,level,world,fluids,random))return;
             if(LiveGrowingPlants.randomTick(before,pos,level,world,random))return;
             if(eyeblossoms!=null&&eyeblossoms.randomTick(before,pos,random))return;
+            if(driedGhast!=null&&driedGhast.randomTick(before,pos))return;
         } catch(IOException failure){throw new UncheckedIOException(failure);}
         // Crop, stem, pitcher and berry ticks use native getRawBrightness(pos, 0).
         // Grass/mycelium and sapling growth use darkening separately.
