@@ -933,6 +933,7 @@ final class LiveResidentMobs {
             // before default gravity and air drag. The horizontal carry
             // witnesses exclude sticking, peers and unknown colliders.
             LiveItemEntities.Move nativeMove=null;
+            LiveItemEntities.DryFloor nativeFloor=null;
             boolean entryGround=m.ground;
             var plainAsk=new Vec3(snapSmall(v.x())+0.0,snapSmall(v.y())+0.0,snapSmall(v.z())+0.0);
             if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
@@ -941,12 +942,13 @@ final class LiveResidentMobs {
                 if(plainAsk.x()==0&&plainAsk.z()==0){
                     var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
                     if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
-                    if(nativeMove==null)nativeMove=world.simpleDryFloor(m.pos,m.width(),m.height(),request.y(),m.ground);
+                    if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),request,entryGround);
                 }else if(m.stuck==LiveItemEntities.ResidentStuck.NONE
                         &&mobs.size()==1&&nearbyPlayers.isEmpty()){
                     if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
-                    if(nativeMove==null)nativeMove=world.simpleDryFloor(m.pos,m.width(),m.height(),plainAsk,entryGround);
+                    if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
                 }
+                if(nativeFloor!=null)nativeMove=nativeFloor.move();
                 if(nativeMove!=null)ask=plainAsk;
             }
             boolean nativeDryCarry=nativeMove!=null;
@@ -982,12 +984,16 @@ final class LiveResidentMobs {
                 double gravity=m.noGravity?0:.08;
                 // travel_in_air samples friction at entry, before the move.
                 // Landing from air does not apply the ground factor until the
-                // next turn; leaving the neutral support still applies it once.
-                float friction=entryGround?1F-(1F-.6F)*1F:1F;
+                // next turn; leaving the proven floor still applies it once.
+                float friction=entryGround&&nativeFloor!=null?1F-(1F-nativeFloor.friction())*1F:1F;
                 float across=friction*(1F-(1F-.91F)*1F);
-                m.velocity=new Vec3(unstuck?0:plainAsk.x()*(double)across,
+                // Body.slow_by_block acts at the resolved feet before
+                // living air drag. All four admitted unmodified adults
+                // have zero movement_efficiency, hence the stock factor.
+                double speed=nativeFloor!=null?(double)nativeFloor.speed():1.0;
+                m.velocity=new Vec3(unstuck?0:(plainAsk.x()*speed)*(double)across,
                         ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
-                        unstuck?0:plainAsk.z()*(double)across);
+                        unstuck?0:(plainAsk.z()*speed)*(double)across);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             if(fall.landedDistance().isPresent()){
                 double distance=fall.landedDistance().getAsDouble();

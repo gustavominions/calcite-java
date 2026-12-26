@@ -104,6 +104,10 @@ public final class LiveItemEntities {
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
     }
     public record ItemSurface(float speed,float friction) {}
+    /** Stock dry movement proof: support friction at entry, speed at the resolved position. */
+    public record DryFloor(Move move,float friction,float speed) {
+        public DryFloor(Move move,float friction){this(move,friction,1F);}
+    }
     /** Ordinary supported resident inside effects, consumed by its next self move. */
     public enum ResidentStuck {
         NONE(1,1,1), WEB(.25,(double).05F,.25), YOUNG_BERRY((double).8F,.75,(double).8F);
@@ -125,6 +129,11 @@ public final class LiveItemEntities {
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
         /** Neutral flat support across the complete horizontal carry and landing sweep. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){return null;}
+        default DryFloor simpleDryFloorCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){
+            var move=wanted.x()==0&&wanted.z()==0?simpleDryFloor(feet,width,height,wanted.y(),entryGround):
+                    simpleDryFloor(feet,width,height,wanted,entryGround);
+            return move==null?null:new DryFloor(move,.6F);
+        }
 
         // A native body stream is required: detached worlds report no known escape.
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}

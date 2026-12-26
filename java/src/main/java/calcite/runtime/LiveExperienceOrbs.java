@@ -121,6 +121,14 @@ final class LiveExperienceOrbs {
     boolean load(CompoundTag tag,ChunkPos expected)throws IOException {
         var f=tag.children();
         if(!new StringTag("minecraft:experience_orb").equals(f.get("id")))return false;
+        // Native entity_read takes both counters before ExperienceOrb.loaded can
+        // reject a NaN position. A failed constructor's private RNG dies with it.
+        // Keep the opaque row for repair as before; do not reserve on other kinds
+        // of Java projection failure (e.g. unsupported positions or UUID shapes).
+        if(bodySeeds!=null&&nativeRejectedPosition(f.get("Pos"))){
+            int rejected=ids.getAsInt();if(rejected<0)throw new IOException("invalid rejected orb identity");
+            bodySeeds.applyAsLong(rejected);return false;
+        }
         Vec3 p=LiveItemEntities.savedPosition(f.get("Pos")),v=LiveItemEntities.savedMotion(f.get("Motion"));
         var rotation=ResidentRotation.load(f.get("Rotation"));
         UUID uuid=LiveItemEntities.uuid(f.get("UUID"));
@@ -133,6 +141,18 @@ final class LiveExperienceOrbs {
                 ExperienceOrb.restoreSeeded(id,bodySeeds.applyAsLong(id),uuid,rotation.yaw(),p,v,saved,floating);
         orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
         admit(new Resident(orb,tag,rotation.pitch()));return true;
+    }
+    private static boolean nativeRejectedPosition(Tag pos){
+        // Numeric list partial results use the first three values. Calx's clamp
+        // leaves NaN unchanged but clamps infinity. Fewer than three default
+        // to the origin, so a short list never proves native rejection.
+        if(!(pos instanceof ListTag list)||list.elements().size()<3
+                ||list.elementType()!=5&&list.elementType()!=6)return false;
+        for(int i=0;i<3;i++){
+            var axis=list.elements().get(i);
+            if(axis instanceof DoubleTag d&&Double.isNaN(d.value())||axis instanceof FloatTag f&&Float.isNaN(f.value()))return true;
+        }
+        return false;
     }
     /** Stage all denominations before changing the player's inventory or life state. */
     Runnable prepareAward(Vec3 position,int amount)throws IOException {

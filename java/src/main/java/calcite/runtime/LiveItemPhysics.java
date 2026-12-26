@@ -410,6 +410,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return simpleDryFloor(feet,width,height,new Vec3(0,dy,0),entryGround);
     }
     @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){
+        var floor=witnessDryFloor(feet,width,height,wanted,entryGround,false);
+        return floor==null?null:floor.move();
+    }
+    @Override public LiveItemEntities.DryFloor simpleDryFloorCarry(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){
+        return witnessDryFloor(feet,width,height,wanted,entryGround,true);
+    }
+    private LiveItemEntities.DryFloor witnessDryFloor(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround,boolean surfaceVariants){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null||heldAirRows(b))return null;
         var col=ChunkPos.containing(feet.x(),feet.z());
@@ -417,10 +424,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // margin must stay in the same admitted owner, never just its endpoint.
         if((wanted.x()!=0||wanted.z()!=0)&&((b.x0>>4)!=col.x()||(b.x1>>4)!=col.x()
                 ||(b.z0>>4)!=col.z()||(b.z1>>4)!=col.z()))return null;
-        // A whole neutral layer, never merely the feet's center cell. All
-        // other held shell cells must be actual air or neutral complete rows
-        // below it. No step, hazard, fluid, overhang, rebound or missing read.
+        // Whole flat layers, never merely the feet's center cell. In
+        // addition to neutral stone-like rows, this carry witness admits
+        // stable packed/blue ice and one dry soul-sand top layer.
+        // No step, hazard, fluid, overhang, rebound or missing read.
         int top=minY-1;
+        float topFriction=.6F,topSpeed=1F;
+        double topHeight=1.0;
         try(var reads=new HeldCollisionReads(level)){
             for(int y=b.y0;y<=b.y1;y++){
                 int plane=-1;
@@ -438,17 +448,31 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                     if(!shapes.byState(plane).boxes().isEmpty())return null;
                     continue;
                 }
-                if(!(name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
-                        ||name.equals("minecraft:grass_block[snowy=false]"))
-                        ||ResidentPistonShape.moving(plane)||ResidentSpawnPosition.lidded(plane)
-                        ||!ResidentSpawnPosition.fullCollision(plane)
-                        ||!shapes.factors(registry.blockType(plane)).equals(MovementShapeCatalog.BlockFactors.DEFAULT)
-                        ||y+1.0>feet.y())return null;
-                top=y;
+                // Native movement factor assertions pin these stock
+                // coefficients. The sole non-full layer admitted is the
+                // highest, homogeneous soul-sand box (14/16 high).
+                if(topHeight!=1.0)return null;
+                float friction,speed=1F;
+                double boxHeight=1.0;
+                if(name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
+                        ||name.equals("minecraft:grass_block[snowy=false]"))friction=.6F;
+                else if(surfaceVariants&&name.equals("minecraft:packed_ice"))friction=.98F;
+                else if(surfaceVariants&&name.equals("minecraft:blue_ice"))friction=.989F;
+                else if(surfaceVariants&&name.equals("minecraft:soul_sand")){
+                    friction=.6F;speed=.4F;boxHeight=.875;
+                }else return null;
+                var factors=shapes.factors(registry.blockType(plane));
+                boolean full=boxHeight==1.0?ResidentSpawnPosition.fullCollision(plane):
+                        shapes.byState(plane).boxes().equals(java.util.List.of(new Aabb(0,0,0,1,boxHeight,1)));
+                if(ResidentPistonShape.moving(plane)||ResidentSpawnPosition.lidded(plane)||!full
+                        ||factors.friction()!=friction||factors.speedFactor()!=speed||factors.jumpFactor()!=1F
+                        ||factors.bounceRestitution()!=0F||factors.fallDistanceReduction()!=0F
+                        ||y+boxHeight>feet.y())return null;
+                top=y;topFriction=friction;topSpeed=speed;topHeight=boxHeight;
             }
         }
         if(top<minY)return null;
-        double floor=top+1.0;
+        double floor=top+topHeight;
         if(entryGround&&feet.y()!=floor)return null;
         double gap=floor-feet.y();
         boolean land=wanted.y()<gap;
@@ -459,7 +483,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(moved.onGround()!=land||moved.position().x()!=feet.x()+wanted.x()||moved.position().z()!=feet.z()+wanted.z()
                 ||moved.velocity().x()!=wanted.x()||moved.velocity().z()!=wanted.z()
                 ||moved.position().y()!=feet.y()+resolved)return null;
-        return moved;
+        // Body.speed_factor_at first consults the feet cell; if it has
+        // unit speed, consults on_pos at the 0.500001f32 offset. Every
+        // admitted row spans the full resolved horizontal position, so
+        // neither support's X/Z nor an absent support can change this.
+        double endY=moved.position().y();
+        float endSpeed=floor(endY)==top||floor(endY-(double).500001F)==top?topSpeed:1F;
+        return new LiveItemEntities.DryFloor(moved,topFriction,endSpeed);
     }
     @Override public LiveItemEntities.Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){
         // CAL-3051: an immobile (dying) living entity still travels with zero AI

@@ -261,6 +261,30 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return true;
         } catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
+    /** Ordinary stock wood trapdoor use. Copper's item transformations are a separate path. */
+    public boolean useWoodenTrapdoor(BlockPos pos,int player) {
+        var current=state(pos);
+        if(current.isEmpty())return false;
+        int s=current.getAsInt();
+        // CAL-2676 stock toggle_sound table. Iron and not-yet-ported copper are not opened here.
+        String material=switch(registry.blockType(s)){
+            case 369,370,371,372,373,375,376,377,378 -> "wooden";
+            case 374 -> "cherry_wood";
+            case 379 -> "bamboo_wood";
+            case 991,992 -> "nether_wood";
+            default -> null;
+        };
+        if(material==null)return false;
+        boolean open=!flag(s,"open");
+        int next=with(s,"open",Boolean.toString(open));
+        try {
+            if(world.replace(pos,next,2).isEmpty())return false;
+        } catch(IOException failure){throw new UncheckedIOException(failure);}
+        if(flag(next,"waterlogged"))fluids.scheduleDefault(pos,fluids.waterFluid());
+        float pitch=fluids.random().nextFloat()*.1f+.9f;
+        fluids.stockSound(pos,"minecraft:block."+material+"_trapdoor."+(open?"open":"close"),1f,pitch,player);
+        return true;
+    }
     public boolean useRepeater(BlockPos pos) {
         var current=state(pos);
         if(current.isEmpty()||!is(current.getAsInt(),"repeater"))return false;
