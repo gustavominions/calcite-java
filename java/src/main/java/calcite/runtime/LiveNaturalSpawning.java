@@ -25,6 +25,10 @@ final class LiveNaturalSpawning {
     private java.util.function.IntFunction<java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>>> difficultySource=ignored->at->Optional.empty();
     private java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>> phaseDifficulty;
     private Set<ChunkPos> phaseFullCut;
+    private java.util.function.Function<Set<ChunkPos>,List<KeptStockSpawnCount>> keptLocal=ignored->List.of();
+    void keptLocal(java.util.function.Function<Set<ChunkPos>,List<KeptStockSpawnCount>> source){
+        keptLocal=Objects.requireNonNull(source);
+    }
     void spawnDifficulty(java.util.function.IntFunction<java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>>> source){
         difficultySource=Objects.requireNonNull(source);
     }
@@ -176,6 +180,9 @@ final class LiveNaturalSpawning {
                 var cost=world.biome(pos).map(biome->settings.cost(biome,resident.type())).orElse(null);
                 if(cost!=null&&cost.charge()!=0)charges.add(new Charge(pos,cost.charge()));
             }
+            // Only the published FULL cut proves the kept root's local
+            // ownership. Legacy/null cuts retain the previous behavior.
+            List<KeptStockSpawnCount> kept=null;
             for(var category:List.of("monster","creature")){
                 if(category.equals("monster")&&(difficulty==0||!spawnMonsters.getAsBoolean())
                         ||category.equals("creature")&&time%400!=0)continue;
@@ -187,6 +194,11 @@ final class LiveNaturalSpawning {
                 int[] local=new int[playerCount];
                 for(var mob:population)
                     playerIndex.charge(local,ChunkPos.containing(mob.x(),mob.z()));
+                // The kept entries already participate in untouched's
+                // global count. Only add their missing local observation.
+                if(kept==null)kept=fullCut==null?List.of():keptLocal.apply(fullCut);
+                for(var root:kept)if(category.equals(settings.category(root.type())))
+                    playerIndex.charge(local,root.column());
                 eligible.add(new Eligible(category,cap,local));
             }
         }

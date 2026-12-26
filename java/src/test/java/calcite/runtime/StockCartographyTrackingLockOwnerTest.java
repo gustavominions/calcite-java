@@ -114,7 +114,7 @@ public final class StockCartographyTrackingLockOwnerTest {
         eq(parsed.translation(),null);eq(parsed.end(),text.length());return parsed.value();
     }
     private static ListTag labels(String style){
-        if(style.equals("plain"))return new ListTag(10,List.of(new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{8,64,-8}),
+        if(style.equals("plain")||style.endsWith("frames"))return new ListTag(10,List.of(new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{8,64,-8}),
                 "color",new StringTag("red"),"name",new StringTag("north")))));
         if(style.equals("interactive"))return new ListTag(10,List.of(raw("{pos:[I;8,64,-8],color:'red',name:{text:'x',click_event:{action:'suggest_command',command:'/say hello'}}}")));
         if(style.equals("oversized"))return new ListTag(10,List.of(new CompoundTag(Map.of(
@@ -130,16 +130,21 @@ public final class StockCartographyTrackingLockOwnerTest {
     private static String exercise(Path root,StockCraftingRecipes recipes,String scenario,String style)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         String extra="glass_pane";var step=StockItemTransient.MapStep.LOCK;
-        boolean rich=!style.equals("plain"),tracking=!scenario.equals("nontracking");
+        boolean extended=!style.equals("plain"),frameCopy=style.equals("saved-frames"),tracking=!scenario.equals("nontracking");
         boolean positive=(scenario.equals("fresh")||scenario.equals("passive")||scenario.equals("nontracking"))&&
-                (style.equals("plain")||style.equals("rich"));
+                (style.equals("plain")||style.equals("rich")||frameCopy);
         boolean named=!scenario.equals("passive");
         var sourceStack=named?map(1):new Stack(StockItemData.id("minecraft:filled_map"),1,List.of(new Change(Component.MAP_ID,new NumberValue(3))));
         var folder=root.resolve("data/minecraft/maps");var source=folder.resolve("3.dat");var index=folder.resolve("last_id.dat");
         byte[] pixels=new byte[16384];pixels[5]=42;pixels[16383]=(byte)215;
         var banner=labels(style);
+        Tag frames=frameCopy?new ListTag(10,List.of(
+                raw("{pos:[I;4,64,4],rotation:90,entity_id:99}"),
+                raw("{pos:[I;-12,60,9],rotation:-180,entity_id:100}"),
+                raw("{pos:[I;16,64,-15],rotation:270,entity_id:101}"))):
+                style.equals("malformed-frames")?new ListTag(10,List.of(raw("{pos:[I;4,64],rotation:90,entity_id:99}"))):null;
         var sourceData=new StockMapScaling.MapData("minecraft:overworld",0,0,0,tracking,false,false,
-                new StockMapScaling.SavedContents(new ByteArrayTag(pixels),banner,null,null));
+                new StockMapScaling.SavedContents(new ByteArrayTag(pixels),banner,frames,null));
         mapFile(source,sourceData.packedData());
         mapFile(index,new CompoundTag(Map.of("map",new IntTag(3))));var sourceBytes=Files.readAllBytes(source);var indexBytes=Files.readAllBytes(index);
         var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
@@ -215,10 +220,24 @@ public final class StockCartographyTrackingLockOwnerTest {
                 eq(Arrays.equals(indexBytes,Files.readAllBytes(index)),true);
                 return "";
             }
-            if(rich)out.add(scenario);
+            if(extended)out.add(scenario);
             out.add(open);
             var preview=gui.slots[2];eq(preview.count(),1);eq(ITEMS.effective(preview,Component.MAP_POST_PROCESSING),step);
             out.add(wire(preview));
+            if(frameCopy&&scenario.equals("passive")){
+                // Native allocates and keeps the made map even if the
+                // first reverse inventory move fits nowhere. Its copied
+                // initial icons belong to that one live map ID.
+                for(int i=0;i<PlayerInventory.SLOTS;i++)owner.inventory().setSlot(i,8,item("stone",64));
+                gui.click(2,0,Input.QUICK_MOVE);
+                var made=gui.slots[2];
+                eq(ITEMS.effective(made,Component.MAP_ID),new NumberValue(4));
+                eq(ITEMS.effective(made,Component.MAP_POST_PROCESSING),null);
+                eq(gui.slots[0].count(),1);eq(gui.slots[1].count(),1);
+                eq(publications.drain().size(),0);eq(maps.fixedFrameMapEligible(4),false);
+                gui.click(2,0,Input.QUICK_MOVE);eq(gui.slots[2],made);eq(Files.notExists(folder.resolve("5.dat")),true);
+                owner.inventory().setSlot(8,8,null);
+            }
             gui.click(2,0,Input.QUICK_MOVE);eq(gui.slots[0],null);eq(gui.slots[1],null);eq(gui.slots[2],null);
             var received=owner.inventory().slot(8,8);
             eq(ITEMS.effective(received,Component.MAP_ID),new NumberValue(4));
@@ -229,20 +248,36 @@ public final class StockCartographyTrackingLockOwnerTest {
             if(named)eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
             var data=maps.snapshot(4);eq(data.locked(),true);eq(data.tracking(),tracking);
             eq(data.contents().banners(),banner);eq(Arrays.equals(data.contents().colors().value(),pixels),true);
+            eq(data.contents().frames(),null);
+            if(frameCopy)eq(maps.fixedFrameMapEligible(4),false);
             var packets=new ArrayList<byte[]>();try(var carrier=maps.carrier(owner,()->true,
                     ()->new StockLockedMapDelivery.Pose("collector","minecraft:overworld",3,5,135,false,OptionalLong.of(0)))){
                 carrier.tick(group->{packets.addAll(group);return true;});
             }
             eq(packets.size(),1);out.add(HexFormat.of().formatHex(packets.getFirst()));
+            if(frameCopy){
+                eq(PlayMapPackets.decode(packets.getFirst()).decorations().orElseThrow().stream().filter(d->d.type()==1).count(),3L);
+                // Closing an ordinary holder is not a map-world restart.
+                var rejoined=new ArrayList<byte[]>();
+                try(var carrier=maps.carrier(owner,()->true,
+                        ()->new StockLockedMapDelivery.Pose("collector","minecraft:overworld",3,5,135,false,OptionalLong.of(0)))){
+                    carrier.tick(group->{rejoined.addAll(group);return true;});
+                }
+                eq(rejoined.size(),1);
+                eq(PlayMapPackets.decode(rejoined.getFirst()).decorations().orElseThrow().stream().filter(d->d.type()==1).count(),3L);
+                eq(maps.fixedFrameMapEligible(4),false);
+            }
             eq(Files.notExists(folder.resolve("5.dat")),true);
-            if(rich)files.save(uuid,StockPlayerSlots.write(files.load(uuid).orElseThrow().data(),owner.inventory(),8));
+            if(extended)files.save(uuid,StockPlayerSlots.write(files.load(uuid).orElseThrow().data(),owner.inventory(),8));
         }
         eq(Arrays.equals(sourceBytes,Files.readAllBytes(source)),true);eq(Arrays.equals(indexBytes,Files.readAllBytes(index)),false);
         try(var saved=SavedWorldStart.open(root)){
             var data=saved.stockMapScaling().snapshot(4);
             eq(data.locked(),true);eq(data.tracking(),tracking);eq(data.contents().banners(),banner);
-            if(rich){
+            eq(data.contents().frames(),null);
+            if(extended){
                 var maps=saved.stockMapScaling();
+                if(frameCopy)eq(maps.fixedFrameMapEligible(4),!tracking);
                 var owner=new StockPlayInventoryOwner(files.load(uuid).orElseThrow().data(),8,()->true,recipes,maps,files.stockInventory());
                 var packets=new ArrayList<byte[]>();
                 try(var carrier=maps.carrier(owner,()->true,
@@ -250,6 +285,7 @@ public final class StockCartographyTrackingLockOwnerTest {
                     carrier.tick(group->{packets.addAll(group);return true;});
                 }
                 eq(packets.size(),1);out.add(HexFormat.of().formatHex(packets.getFirst()));
+                if(frameCopy)eq(PlayMapPackets.decode(packets.getFirst()).decorations().orElseThrow().stream().filter(d->d.type()==1).count(),0L);
             }
         }
         var cold=cols.read(CENTER).orElseThrow();eq(cold.position(),CENTER);SavedChunkFeed.decodeStock(cold,DIM);
@@ -266,14 +302,23 @@ public final class StockCartographyTrackingLockOwnerTest {
                 if(args.length>2){System.out.print(out);return;}
                 eq(digest(out),"10554a0aa377446e2da37464b90c8e3dfe865ecd3fc446591b0ffc9711133a41");
             }
-            var rich=new StringBuilder();
-            for(var scenario:List.of("fresh","passive","nontracking"))rich.append(exercise(root.resolve("rich-"+scenario),recipes,scenario,"rich"));
-            for(var style:List.of("interactive","oversized","reverse","collision"))eq(exercise(root.resolve(style),recipes,"fresh",style),"");
-            eq(exercise(root.resolve("rich-dynamic"),recipes,"dynamic","rich"),"");
-            if(args.length>2&&args[2].equals("--native-rich"))System.out.print(rich);
-            else {
+            if(args.length<3||args[2].equals("--native-rich")){
+                var rich=new StringBuilder();
+                for(var scenario:List.of("fresh","passive","nontracking"))rich.append(exercise(root.resolve("rich-"+scenario),recipes,scenario,"rich"));
+                for(var style:List.of("interactive","oversized","reverse","collision"))eq(exercise(root.resolve(style),recipes,"fresh",style),"");
+                eq(exercise(root.resolve("rich-dynamic"),recipes,"dynamic","rich"),"");
+                if(args.length>2){System.out.print(rich);return;}
                 eq(digest(rich.toString()),"57e57436cf52d90567c5d09b3bc54da422199cbc34882012c8c54242e30670f7");
-                System.out.println("saved-only tracking and nontracking map LOCK: actual table, copied passive rich banners/raster, live and cold holder, changed/interactive/order/frame sources refused");
+            }
+            var frames=new StringBuilder();
+            for(var scenario:List.of("fresh","passive","nontracking"))frames.append(exercise(root.resolve("frames-"+scenario),recipes,scenario,"saved-frames"));
+            eq(exercise(root.resolve("frames-observed"),recipes,"frame","saved-frames"),"");
+            eq(exercise(root.resolve("frames-dynamic"),recipes,"dynamic","saved-frames"),"");
+            eq(exercise(root.resolve("frames-malformed"),recipes,"fresh","malformed-frames"),"");
+            if(args.length>2&&args[2].equals("--native-frames"))System.out.print(frames);
+            else {
+                eq(digest(frames.toString()),"b12135610d8cfd2fa53b71ab630d6af09ed2fa71003fc2874076ad9bb6bf249b");
+                System.out.println("saved-only map LOCK: passive rich banners, actual transient copied saved frame icons during live owner, no frame index saved, cold packet excludes old frames, actual frame/dynamic/invalid sources refused");
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

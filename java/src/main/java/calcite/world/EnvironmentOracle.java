@@ -94,6 +94,35 @@ public final class EnvironmentOracle {
 
     public Integer songTicks(String song) { return assets.songTicks(song); }
 
+    /** Metadata only from the pinned stock song registry; no recording/audio lookup. */
+    public record StockJukeboxSong(int ticks,int comparatorOutput){
+        public long endTick(){return (long)ticks+20;}
+        public boolean playing(long elapsed){return elapsed<=endTick();}
+        public boolean finished(long elapsed){return elapsed>=endTick();}
+    }
+    public java.util.Optional<StockJukeboxSong> stockJukeboxSong(calcite.wire.NbtCodec.Tag record){
+        if(!(record instanceof calcite.wire.NbtCodec.CompoundTag stack))return java.util.Optional.empty();
+        var fields=stack.children();
+        if(!(fields.get("id") instanceof calcite.wire.NbtCodec.StringTag id)||
+                !(fields.get("count") instanceof calcite.wire.NbtCodec.IntTag count)||count.value()!=1)return java.util.Optional.empty();
+        try{StockItemData.id(id.value());}catch(IllegalArgumentException unknown){return java.util.Optional.empty();}
+        String song;
+        if(fields.get("components") instanceof calcite.wire.NbtCodec.CompoundTag patch){
+            var components=patch.children();
+            if(components.containsKey("minecraft:jukebox_playable")){
+                if(!(components.get("minecraft:jukebox_playable") instanceof calcite.wire.NbtCodec.StringTag key))
+                    return java.util.Optional.empty(); // no inline/custom song
+                try{song=EnvironmentAssets.qualified(key.value());}
+                catch(IllegalArgumentException invalid){return java.util.Optional.empty();}
+            }else if(components.containsKey("!minecraft:jukebox_playable"))return java.util.Optional.empty();
+            else song=BlockSavedItems.defaultSong(id.value());
+        }else if(fields.containsKey("components"))return java.util.Optional.empty();
+        else song=BlockSavedItems.defaultSong(id.value());
+        if(song==null)return java.util.Optional.empty();
+        var ticks=assets.songTicks(song);var output=assets.songComparatorOutput(song);
+        return ticks==null||output==null?java.util.Optional.empty():java.util.Optional.of(new StockJukeboxSong(ticks,output));
+    }
+
     public byte[] run(Map<String,Object> input,List<byte[]> blobs) {
         if (!(input.get("weather") instanceof Boolean weather)) throw new IllegalArgumentException("`weather` must be a boolean");
         if (!(input.get("read") instanceof List<?> read) || read.size()>4096)

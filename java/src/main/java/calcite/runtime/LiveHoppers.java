@@ -91,7 +91,12 @@ final class LiveHoppers {
     }
     private void save(Store store) throws IOException {
         var list=new ArrayList<Tag>();for(int i=0;i<store.slots.length;i++)if(store.slots[i]!=null)list.add(store.slots[i]);
-        world.blockEntityField(store.pos,"Items",new ListTag(list.isEmpty()?0:10,list));
+        // Native ShulkerBoxBlockEntity saves its slotted list only when nonempty.
+        // The store's actual stock block and entity were checked at admission;
+        // ordinary hopper/chest/etc. saves still retain an explicit empty list.
+        if(list.isEmpty()&&store.kind.endsWith("shulker_box"))
+            world.blockEntityFields(store.pos,Map.of(),Set.of("Items"));
+        else world.blockEntityField(store.pos,"Items",new ListTag(list.isEmpty()?0:10,list));
     }
     void resume(CompoundTag entity) {
         var f=entity.children();

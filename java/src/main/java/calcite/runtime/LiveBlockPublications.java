@@ -239,6 +239,16 @@ public final class LiveBlockPublications {
         effects.add(new Packet(dimension,ChunkPos.containing(c.x(),c.z()),false,blast.encode(),new Vec3(c.x(),c.y(),c.z()),64));
     }
 
+    /** Native jukebox's purely visual count-zero note, not audio playback. */
+    void jukeboxNote(String dimension,calcite.game.BlockPos pos,float color){
+        checkOwner();
+        var at=new Vec3(pos.x()+.5,pos.y()+(double)1.2f,pos.z()+.5);
+        var update=new PlayParticlePackets.Update(new PlayParticlePackets.Particle(PlayParticlePackets.Type.NOTE,PlayParticlePackets.Simple.INSTANCE),
+                false,false,at.x(),at.y(),at.z(),color,0,0,1,1,1,0,PlayParticlePackets.Randomization.DEFAULT);
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,update.encode(),at,32));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     /** Queue a level particle packet for nearby players. */
     public void particles(String dimension,PlayParticlePackets.Update update) {
         checkOwner();

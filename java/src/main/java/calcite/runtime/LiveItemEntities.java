@@ -279,6 +279,7 @@ public final class LiveItemEntities {
     private static final class Column {
         ItemEntityAnvil.Snapshot saved;
         final List<CompoundTag> untouched = new ArrayList<>();
+        List<KeptStockSpawnCount> keptLocal=List.of();
         FixedFrameSignals frames;
         FrameColumn frameIndex;
         List<FixedMapRun> fixedMaps=List.of();
@@ -290,6 +291,7 @@ public final class LiveItemEntities {
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
+    private final Set<ChunkPos> keptLocalColumns=new LinkedHashSet<>();
     private boolean trackFixedFrames;
     // No stock rider owner here. A nested saved root can migrate with its
     // admitted carrier before any checkpoint; keep selector certainty false
@@ -508,6 +510,25 @@ public final class LiveItemEntities {
         }
         // Read-only projection; the original rows remain untouched in the sidecar.
         column.frames=FixedFrameSignals.read(pos,column.untouched);
+        // The untouched roots are immutable for this admission: cache
+        // only the narrow stock-local counting projections.
+        if(!column.untouched.isEmpty()){
+            var kept=new ArrayList<KeptStockSpawnCount>();
+            for(var row:column.untouched){
+                var entry=KeptStockSpawnCount.read(pos,row);
+                if(entry!=null)kept.add(entry);
+            }
+            if(!kept.isEmpty()){
+                var roots=new HashMap<UUID,Integer>();
+                for(var root:kept)roots.put(root.uuid(),0);
+                for(var row:snapshot.entities()){
+                    var uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
+                    if(uuid!=null)roots.computeIfPresent(uuid,(id,n)->n+1);
+                }
+                kept.removeIf(root->roots.get(root.uuid())!=1);
+                column.keptLocal=List.copyOf(kept);
+            }
+        }
         if(!frameViews.isEmpty()){
             column.frameIndex=new FrameColumn(pos,List.copyOf(frameViews));
             column.fixedMaps=frameViews.stream().filter(frame->frame.mapStack()!=null)
@@ -515,6 +536,7 @@ public final class LiveItemEntities {
             if(!column.fixedMaps.isEmpty())fixedMapColumns.add(pos);
         }
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
+        if(!column.keptLocal.isEmpty())keptLocalColumns.add(pos);
         for (var item : loaded) admit(item);
     }
     record FrameColumn(ChunkPos pos,List<FixedFramePresentation.View> views){}
@@ -1184,6 +1206,7 @@ public final class LiveItemEntities {
     public void spawnSettings(StockSpawnSettings settings){
         check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");
         spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
+        spawning.keptLocal(this::keptLocalCounts);
         if(naturalAudit!=null)spawning.audit(naturalAudit);
         spawning.rules(spawnMobs,spawnMonsters);
         spawning.gate(naturalSpawnGate);
@@ -1517,6 +1540,25 @@ public final class LiveItemEntities {
         }
         return true;
     }
+    private List<KeptStockSpawnCount> keptLocalCounts(Set<ChunkPos> fullCut){
+        check();
+        // No world.available/full call: this is a view of the already
+        // published owner cut, not a request to load a body or a column.
+        if(keptLocalColumns.isEmpty())return List.of();
+        var counts=new LinkedHashMap<UUID,KeptStockSpawnCount>();
+        var repeated=new HashSet<UUID>();
+        for(var at:keptLocalColumns){
+            if(!fullCut.contains(at))continue;
+            for(var root:columns.get(at).keptLocal){
+                var id=root.uuid();
+                if(repeated.contains(id))continue;
+                if(items.containsKey(id)||mobs.entityId(id)>=0||fixedFrameUuids.contains(id)||counts.putIfAbsent(id,root)!=null){
+                    counts.remove(id);repeated.add(id);
+                }
+            }
+        }
+        return List.copyOf(counts.values());
+    }
     private long untouchedCount(String category){return untouchedCount(category,null);}
     private long untouchedCount(String category,Set<ChunkPos> fullCut){
         long count=0;
@@ -1665,6 +1707,7 @@ public final class LiveItemEntities {
         if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
         var removed=columns.remove(pos);
         if (removed!=null) {
+            keptLocalColumns.remove(pos);
             fixedMapColumns.remove(pos);
             if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views())fixedFrameUuids.remove(frame.uuid());
             var group=itemColumns.remove(pos);

@@ -253,11 +253,14 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     }
     /** Full center support is not the same as a full collision face. */
     int mushroomSupport(BlockPos pos,int state){
+        return plantCenterSupport(pos,state,FlowingFluid.Direction.UP);
+    }
+    int plantCenterSupport(BlockPos pos,int state,FlowingFluid.Direction face){
         if(state<0)return -1;
         String name=describe(state).name();
         if(name.equals("moving_piston")||name.equals("bamboo")||name.equals("pointed_dripstone")
                 ||name.equals("sulfur_spike")||name.endsWith("shulker_box")&&world.lids.active(pos))return -1;
-        return facts==null?-1:facts.centerSupport(state,FlowingFluid.Direction.UP.ordinal())?1:0;
+        return facts==null?-1:facts.centerSupport(state,face.ordinal())?1:0;
     }
     /** For ordinary stock vine supports; a moving piston needs its own live collision owner. */
     int vineFace(int state,FlowingFluid.Direction face){

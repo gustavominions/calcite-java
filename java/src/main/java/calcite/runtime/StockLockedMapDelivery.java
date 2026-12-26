@@ -37,6 +37,11 @@ final class StockLockedMapDelivery {
     private final Thread owner=Thread.currentThread();
     private final StockMapScaling maps;
     private final Map<Integer,MapState> state=new HashMap<>();
+    // A native LOCK copies saved frame decorations to the new live
+    // MapData, while its packed frame index is empty. This projection
+    // is intentionally owner-local and is lost on a real cold reopen.
+    private record SavedFrameLock(StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> initial){}
+    private final Map<Integer,SavedFrameLock> savedFrameLocks=new HashMap<>();
     // Registered ordinary live player lives, in the existing admission order.
     // A fixed frame's native recipient is every in-play peer of its level,
     // not everyone who holds the map or every peer on the server.
@@ -46,6 +51,12 @@ final class StockLockedMapDelivery {
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("map recipient owner thread");}
+    void rememberSavedFrameLock(int id,StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> marks){
+        check();
+        if(id<0||!data.locked()||data.contents().frames()!=null||savedFrameLocks.containsKey(id)||state.containsKey(id))
+            throw new IllegalStateException("not a fresh saved-frame lock");
+        savedFrameLocks.put(id,new SavedFrameLock(data,List.copyOf(marks)));
+    }
     void notePhysicalMapFrame(int id){check();if(id>=0)observedPhysicalFrameMaps.add(id);}
     boolean savedOnlyLockSource(int id){
         check();
@@ -165,7 +176,9 @@ final class StockLockedMapDelivery {
         }
         var old=state.get(id);
         if(old!=null){if(old.data==current)return old;state.remove(id);return null;}
-        var saved=StockSavedMapDecorations.read(current.contents());
+        var copied=savedFrameLocks.get(id);
+        if(copied!=null&&copied.data()!=current){refused.add(id);return null;}
+        var saved=copied==null?StockSavedMapDecorations.read(current.contents()):copied.initial();
         if(saved==null){refused.add(id);return null;}
         try{
             var created=new MapState(id,current,saved);state.put(id,created);return created;
@@ -180,7 +193,7 @@ final class StockLockedMapDelivery {
      * changed by a separate inventory owner; neither is admitted here. */
     boolean fixedFrameMapEligible(int id){
         check();
-        if(id<0||refused.contains(id)||unreadable.contains(id))return false;
+        if(id<0||refused.contains(id)||unreadable.contains(id)||savedFrameLocks.containsKey(id))return false;
         var data=read(id);
         if(!supported(data)||!data.locked()||data.tracking()||data.contents().frames()!=null)return false;
         var held=state.get(id);

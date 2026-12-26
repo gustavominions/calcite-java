@@ -85,6 +85,12 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         residentIdleAmbient=sound->out.residentIdleAmbient(dimension,sound,seeds.getAsLong());
         fixedFrameLoadSound=sound->out.fixedFrameLoadSound(dimension,sound.at(),sound.glow(),seeds.getAsLong());
     }
+    private LiveSavedJukeboxes jukeboxes;
+    public void bindSavedJukeboxes(calcite.world.EnvironmentOracle environment,LiveBlockPublications output,String dimension){
+        if(jukeboxes!=null)throw new IllegalStateException("jukebox metadata already bound");
+        jukeboxes=new LiveSavedJukeboxes(level,world,blocks,environment,output,dimension,fluids.random());
+        blocks.jukeboxes(jukeboxes);
+    }
     public void bindSavedVibrations(LiveBlockPublications out,String dimension){
         vibrations.feedback((at,sensor,ticks)->out.vibration(dimension,at,sensor,ticks));
         fluids.sourceCandleVibrations(vibrations::sourceCandleDoused);
@@ -148,6 +154,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     @Override public void beginTick() throws IOException { world.flush(); }
 
     @Override public void beforeUnpack(BlockPos.ChunkPos chunk) {
+        if(jukeboxes!=null)jukeboxes.admit(chunk);
         var full=level.full(new calcite.world.ChunkPos(chunk.x(),chunk.z()));
         if(full.isEmpty()||full.get().document()==null)return;
         var entities=full.get().document().tag().children().get("block_entities");
@@ -172,16 +179,17 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations);
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes);
         else {
             if(daylight!=null)daylight.tick(columns,world.gameTime());
             vibrations.tick(columns);
             catalysts.tick(columns);
+            if(jukeboxes!=null)jukeboxes.tick(columns);
         }
     }
     @Override public void save(BlockPos.ChunkPos chunk, SavedChunkTicks.Queues queues, long gameTime) throws IOException {
         world.saveTicks(chunk, queues, gameTime, codec);
         blocks.unloadBlockEntities(chunk);
     }
-    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);}
+    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);if(jukeboxes!=null)jukeboxes.unload(chunk);}
 }

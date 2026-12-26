@@ -204,14 +204,37 @@ public final class StockMapScaling implements IntFunction<Integer> {
     /** The same cached map source used by crafting; no detached color or decoration copy. */
     public MapData snapshot(int id){return store.read(id);}
 
-    // Locked copy includes native current drawing/decoration state. Our
-    // stock subset cannot copy a previously active raster or runtime frame
-    // index; only a known saved-only source is eligible here.
+    // Locked copy includes native current drawing/decoration state. The
+    // stock owner only admits an unchanged saved projection, not an
+    // active raster or an observed physical frame mutation.
     boolean savedOnlyLockSource(int id,MapData data){
-        if(data==null||data.locked()||data.contents().frames()!=null||data.lockedCopy()==null||
-                data.tracking()&&(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension())||
-                    StockSavedMapDecorations.read(data.contents())==null))return false;
+        if(data==null||data.locked()||data.lockedCopy()==null)return false;
+        if(data.contents().frames()!=null&&!canonicalSavedFrameSource(data))return false;
+        if(data.tracking()&&(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension())||
+                StockSavedMapDecorations.read(data.contents())==null))return false;
         return delivery==null||delivery.savedOnlyLockSource(id);
+    }
+
+    /** A native locked copy keeps saved frame decorations during its
+     * current map life, but not the frame index in its packed map. Admit
+     * only canonical source rows with unique positions and entity keys.
+     * These are saved icon keys, never live entity/pairing authority. */
+    private static boolean canonicalSavedFrameSource(MapData data){
+        if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
+        var contents=data.contents();
+        if(!(contents.frames() instanceof ListTag frames)||frames.elements().isEmpty()||frames.elements().size()>256)return false;
+        // Retain the established one-banner durable packed order in
+        // this frame-copy slice; rich frame combinations stay refused.
+        if(contents.banners()!=null&&(!(contents.banners() instanceof ListTag banners)||banners.elements().size()>1))return false;
+        var positions=new HashSet<IntArrayTag>();var ids=new HashSet<Integer>();
+        for(var raw:frames.elements()){
+            if(!(raw instanceof CompoundTag frame))return false;
+            var f=frame.children();
+            if(!f.keySet().equals(Set.of("pos","rotation","entity_id"))||
+                    !(f.get("pos") instanceof IntArrayTag pos)||pos.value().length!=3||!positions.add(pos)||
+                    !(f.get("rotation") instanceof IntTag)||!(f.get("entity_id") instanceof IntTag id)||!ids.add(id.value()))return false;
+        }
+        return StockSavedMapDecorations.read(contents)!=null;
     }
 
     /** An actual held physical frame can have native markers not ported here.
@@ -237,7 +260,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
     }
 
     /** Call once per successfully taken result, before placing or sending the stack. */
-    public Stack process(Stack stack) {
+    public Stack process(Stack stack) {return process(stack,false);}
+    /** Only the actual scoped cartography result owner can retain the
+     * transient saved-frame decoration copy of a durable locked map. */
+    Stack processCartographyResult(Stack stack){return process(stack,true);}
+    private Stack process(Stack stack,boolean cartography) {
         if (stack == null || !StockItemData.name(stack.item()).equals("minecraft:filled_map")) return stack;
         MapStep step = null;
         Integer id = null;
@@ -255,9 +282,16 @@ public final class StockMapScaling implements IntFunction<Integer> {
         if (id == null) return new Stack(stack.item(), stack.count(), patch);
         MapData source = store.read(id);
         if (source == null) return new Stack(stack.item(), stack.count(), patch);
+        List<StockSavedMapDecorations.Mark> copiedFrames=null;
+        if(cartography&&step==MapStep.LOCK&&source.contents().frames()!=null){
+            if(!savedOnlyLockSource(id,source))return new Stack(stack.item(),stack.count(),patch);
+            copiedFrames=StockSavedMapDecorations.read(source.contents());
+            if(copiedFrames==null)return new Stack(stack.item(),stack.count(),patch);
+        }
         var next=step==MapStep.SCALE?source.scaled():source.lockedCopy();
         if(next==null)return new Stack(stack.item(),stack.count(),patch);
         int nextId = store.create(next);
+        if(copiedFrames!=null)delivery().rememberSavedFrameLock(nextId,next,copiedFrames);
         patch.removeIf(change -> change.component() == Component.MAP_ID);
         patch.add(new Change(Component.MAP_ID, new NumberValue(nextId)));
         return new Stack(stack.item(), stack.count(), patch);

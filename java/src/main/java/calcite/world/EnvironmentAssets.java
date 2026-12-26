@@ -170,6 +170,16 @@ final class EnvironmentAssets {
         return (int)Math.ceil(seconds*20.0f);
     }
 
+    Integer songComparatorOutput(String song) {
+        Map<?,?> fields=songs.get(song);
+        if(fields==null)return null;
+        if(!(fields.get("comparator_output") instanceof JsonReader.NumberToken value))
+            throw new IllegalStateException("Missing verified jukebox comparator output: "+song);
+        int output=Integer.parseInt(value.text());
+        if(output<0||output>15)throw new IllegalStateException("Invalid verified jukebox comparator output: "+song);
+        return output;
+    }
+
     Set<String> entryNames(String registry) { return commandNames.get(registry); }
 
     private void read(Map<String,Map<?,?>> out,String entry,String prefix,InputStream input) throws IOException {

@@ -199,7 +199,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                         !realm.type().equals("minecraft:the_nether"), false, levelRandom, effects,
                         edit -> publish.accept(dimension, edit));
                 live.bindShulkerFeedback(publications,dimension,levelRandom,soundSeeds);
-                if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla")))live.bindSavedVibrations(publications,dimension);
+                if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))){
+                    live.bindSavedVibrations(publications,dimension);
+                    live.bindSavedJukeboxes(spawnEnvironment,publications,dimension);
+                }
                 live.bindStations(crafting.stations());
                 live.bindNaturalLeafDecay(owner,liveLoot);
                 live.bindNaturalMelting(owner,liveLoot,realm.type().equals("minecraft:the_nether"));

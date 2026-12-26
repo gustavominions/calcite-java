@@ -48,6 +48,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final SignalQueries signals;
     private final ComparatorLogic comparators;
     private final LiveAnalogOutputs analog;
+    private LiveSavedJukeboxes jukeboxes;
+    void jukeboxes(LiveSavedJukeboxes owner){jukeboxes=Objects.requireNonNull(owner);analog.jukeboxes(owner);}
+    void jukeboxStopped(BlockPos pos){
+        int state=read(pos);
+        neighbors.around(pos,blockKind(state),pos,null,null);
+        analogChanged(pos);
+    }
     private java.util.function.BiFunction<BlockPos,Direction,OptionalInt> frames=(p,d)->OptionalInt.empty();
     void bindFrameSignals(TicketedStockLevel level,LiveItemEntities items){
         Objects.requireNonNull(level);Objects.requireNonNull(items);
@@ -772,7 +779,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -851,6 +858,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 world.scheduleBlock(blockKind(s),pos,1,0);
             return;
         }
+        if(LiveSpecialVegetationSupport.handles(s)){
+            if(LiveSpecialVegetationSupport.invalid(s,pos,world,fluids)&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
+                fluids.event(pos,2001,s);
+            return;
+        }
         if(LiveDoubleVegetation.handles(s)){
             if(LiveDoubleVegetation.invalid(s,pos,direction,neighbor,world)&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
                 fluids.event(pos,2001,s);
@@ -878,6 +890,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
                 if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
             }
+            return;
+        }
+        if(LiveCeilingPlants.handles(s)){
+            boolean wet=fluids.waterlogged(s);
+            int shape=LiveCeilingPlants.shape(s,direction,wet,()->LiveCeilingPlants.support(s,pos,world,fluids));
+            if(shape==LiveCeilingPlants.REMOVE){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }else if(shape==LiveCeilingPlants.WATER_TICK)fluids.scheduleDefault(pos,fluids.waterFluid());
             return;
         }
         if(LiveHangingMoss.handles(s)){
@@ -1527,13 +1548,14 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater") || is(s,"comparator")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer")
-                || is(s,"target") || is(s,"daylight_detector") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s) || is(s,"lectern");
+                || is(s,"target") || is(s,"daylight_detector") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s) || is(s,"lectern") || jukeboxes!=null&&is(s,"jukebox");
     }
     public int weak(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return platePower(s);
         if (button(s)) return flag(s,"powered") ? 15 : 0;
         if (is(s,"redstone_block")) return 15;
         if (is(s,"trapped_chest"))return Math.clamp(world.containers.count(pos),0,15);
+        if(jukeboxes!=null&&is(s,"jukebox"))return jukeboxes.signal(pos);
         if (is(s,"lever") || lightningRod(s) || is(s,"lectern")) return flag(s,"powered") ? 15 : 0;
         if (is(s,"target")||is(s,"sculk_sensor")||is(s,"daylight_detector")) return targetPower(s);
         if (is(s,"calibrated_sculk_sensor")) return facing(s)==d?0:targetPower(s);

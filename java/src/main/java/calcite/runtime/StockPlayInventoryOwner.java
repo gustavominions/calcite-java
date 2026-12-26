@@ -1247,7 +1247,7 @@ public final class StockPlayInventoryOwner {
                      step!=calcite.wire.StockItemTransient.MapStep.LOCK||!mapScaling.savedOnlyLockSource(n.value(),source)))return null;
             var target=StockLockedMapDelivery.explorerTarget(contents.slot(0));
             var requested=StockLockedMapDelivery.explorerTarget(preview);
-            var result=mapScaling.process(preview);
+            var result=mapScaling.processCartographyResult(preview);
             var nextId=items.effective(result,Component.MAP_ID);
             if(!(nextId instanceof NumberValue next)||next.value()==n.value())return null;
             var made=StockLockedMapDelivery.explorerTarget(result);
