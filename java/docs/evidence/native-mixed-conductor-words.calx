@@ -1,0 +1,122 @@
+// Isolated source-extracted CAL-3203/#1806 cell groups from
+// src/world/chunk.calx @0a957126. Stable stock symbolic flags only.
+// No generated terrain or live permissions are fabricated by this witness.
+const CONDUCTS: u8 = 1
+const MAY_TICK: u8 = 2
+const NEVER_CONDUCTS: u8 = 4
+
+struct CellGroups {
+    conduct: u64 = 0u64
+    clear: u64 = ~0u64
+    ticking: u64 = 0u64
+    mixed: u64 = 0u64
+    told: u64 = 0u64
+    first: u32 = 0u32
+}
+
+fn flags(state: i32) -> u8 {
+    return match state {
+        0 => NEVER_CONDUCTS,
+        1 | 4 => CONDUCTS,
+        2 => NEVER_CONDUCTS | MAY_TICK,
+        _ => 0u8,
+    }
+}
+fn value(sec: i32, g: i32, i: i32) -> i32 {
+    let mode = (g + sec) % 4
+    if mode == 1 { return 1 }
+    if mode == 2 { return if i % 7 == 0 { 2 } else { 0 } }
+    if mode == 3 { return if i == 63 { 3 } else if i % 2 == 0 { 1 } else { 0 } }
+    if (i * 13 + g) % 7 < 3 { return 1 }
+    return if i % 5 == 0 { 2 } else { 0 }
+}
+// Source loop from Section.cell_groups, omitting only heterogenous
+// palette storage; it receives the original values directly.
+fn cell_groups(states: List<i32>, sec: i32, words: mut List<u64>) -> CellGroups {
+    var out = CellGroups { clear: 0, first: u32.wrap(words.len()) }
+    for g in 0..64usize {
+        var all = CONDUCTS | NEVER_CONDUCTS
+        var any = 0u8
+        var told = true
+        var word = 0u64
+        for i in 0..64usize {
+            let fl = flags(states[usize.wrap(sec) * 4096 + g * 64 + i])
+            all &= fl
+            any |= fl
+            told = told and fl & (CONDUCTS | NEVER_CONDUCTS) != 0
+            if fl & CONDUCTS != 0 {
+                word |= 1u64 << u64(i)
+            }
+        }
+        if told and all & (CONDUCTS | NEVER_CONDUCTS) == 0 {
+            out.mixed |= 1u64 << u64(g)
+            words.push(word)
+        }
+        if all & CONDUCTS != 0 { out.conduct |= 1u64 << u64(g) }
+        if all & NEVER_CONDUCTS != 0 { out.clear |= 1u64 << u64(g) }
+        if any & MAY_TICK != 0 { out.ticking |= 1u64 << u64(g) }
+    }
+    out.told = out.mixed
+    return out
+}
+// Source Chunk.word_conducts / regroup_cells / known_conductor logic.
+fn word_conducts(words: List<u64>, known: CellGroups, group: u64, x: i32, z: i32) -> bool {
+    let at = usize(known.first) + usize.wrap((known.mixed & (group - 1u64)).count_ones())
+    return words[at] >> u64.wrap(((z & 3) << 4) | (x & 15)) & 1u64 != 0u64
+}
+fn group_bit(g: i32) -> u64 { return 1u64 << u64.wrap(g) }
+fn hint(words: List<u64>, c: CellGroups, g: i32, i: i32) -> i32 {
+    let bit = group_bit(g)
+    if c.conduct & bit != 0 { return 1 }
+    if c.clear & bit != 0 { return 0 }
+    if c.told & bit != 0 { return if word_conducts(words,c,bit,i&15,i>>4) { 1 } else { 0 } }
+    return -1
+}
+fn regroup(words: List<u64>, c: CellGroups, g: i32, i: i32, state: i32) -> CellGroups {
+    let fl = flags(state)
+    let bit = group_bit(g)
+    let conduct = if fl & CONDUCTS != 0 { c.conduct } else { c.conduct & ~bit }
+    let clear = if fl & NEVER_CONDUCTS != 0 { c.clear } else { c.clear & ~bit }
+    let ticking = if fl & MAY_TICK != 0 { c.ticking | bit } else { c.ticking }
+    var told = c.told
+    if told & bit != 0 {
+        let conducts = word_conducts(words,c,bit,i&15,i>>4)
+        let holds = fl & (if conducts { CONDUCTS } else { NEVER_CONDUCTS }) != 0
+        if not holds { told &= ~bit }
+    }
+    return CellGroups { conduct: conduct, clear: clear, ticking: ticking, mixed:c.mixed,told:told,first:c.first }
+}
+pub fn main() {
+    var states = List<i32>()
+    for s in 0..2 { for g in 0..64 { for i in 0..64 { states.push(value(s,g,i)) } } }
+    var words = List<u64>()
+    var groups = List<CellGroups>()
+    for s in 0..2 { groups.push(cell_groups(states,s,mut words)) }
+    for stage in 0..9 {
+        if stage == 8 {
+            words.clear()
+            groups.clear()
+            for s in 0..2 { groups.push(cell_groups(states,s,mut words)) }
+        } else if stage > 0 {
+            let (s,g,i,v) = match stage {
+                1 => (0,0,5,4),
+                2 => (0,0,63,0),
+                3 => (0,4,0,3),
+                4 => (0,1,4,0),
+                5 => (0,2,4,1),
+                6 => (0,0,63,1),
+                _ => (1,3,63, if value(1,3,63)==1 { 0 } else { 1 }),
+            }
+            states[usize.wrap(s*4096+g*64+i)] = v
+            groups[usize.wrap(s)] = regroup(words,groups[usize.wrap(s)],g,i,v)
+        }
+        for s in 0..2 {
+            let c=groups[usize.wrap(s)]
+            for g in 0..64 { for i in 0..64 {
+                let k=hint(words,c,g,i)
+                let t=if c.ticking & group_bit(g) != 0 { 1 } else { 0 }
+                println("{stage}|{s}|{g}|{i}|{k}|{t}")
+            } }
+        }
+    }
+}

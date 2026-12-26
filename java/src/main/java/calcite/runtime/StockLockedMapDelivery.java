@@ -263,14 +263,32 @@ final class StockLockedMapDelivery {
                 !held.partialSavedProjection&&held.data==data&&held.decorations.values().stream().toList().equals(held.initialDecorations);
     }
 
+    /** The only new tracking profile is a canonical single saved
+     * frame at the actual held physical fixed anchor. No new frame
+     * index position, guest label or mutable raster is admitted. */
+    boolean fixedFrameMapEligible(int id,String dimension,calcite.game.BlockPos anchor){
+        if(fixedFrameMapEligible(id))return true;
+        check();
+        if(id<0||!dimension.equals("minecraft:overworld")||refused.contains(id)||unreadable.contains(id)||
+                savedDecorationLocks.containsKey(id))return false;
+        var data=read(id);
+        if(data==null||!data.replaceableFrameAt(anchor)||!maps.frameWritable(id,data))return false;
+        var held=state.get(id);
+        return held==null||held.data==data&&!held.partialSavedProjection;
+    }
+
     private record FrameCarrier(Carrier carrier,Pose pose,boolean hasMap){}
-    void tickFixedFrame(String dimension,Stack stack)throws IOException{
+    void tickFixedFrame(String dimension,Stack stack)throws IOException{tickFixedFrame(dimension,stack,null);}
+    void tickFixedFrame(String dimension,LiveItemEntities.FixedMapReceipt frame)throws IOException{
+        tickFixedFrame(dimension,frame.stack(),frame);
+    }
+    private void tickFixedFrame(String dimension,Stack stack,LiveItemEntities.FixedMapReceipt frame)throws IOException{
         check();Objects.requireNonNull(dimension);
         // The physical fixed-frame admission has normalized count to one.
         // No user/guest named coordinates ever enter through this route.
         if(stack==null||stack.count()!=1||!mapItem(stack.item())||stack.patch().size()!=1)return;
         var row=map(stack);
-        if(row==null||!fixedFrameMapEligible(row.id()))return;
+        if(row==null||!(frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor())))return;
         var current=new ArrayList<FrameCarrier>();
         var all=new IdentityHashMap<Carrier,FrameCarrier>();
         for(var c:carriers){
@@ -289,9 +307,26 @@ final class StockLockedMapDelivery {
         boolean settled=false;
         for(var recipient:current){
             settled=held.tickFrame(recipient,all,settled);
+            if(held.data.tracking()){
+                if(frame==null||!replaceActualFrame(held,frame)){refused.add(row.id());state.remove(row.id());return;}
+            }
             var h=held.find(recipient.carrier());
             if(h!=null)held.send(h,recipient.carrier().publisher);
         }
+    }
+
+    private boolean replaceActualFrame(MapState held,LiveItemEntities.FixedMapReceipt frame){
+        var before=held.data;
+        var after=before.replaceFrame(frame.anchor(),frame.entity(),frame.rotation());
+        if(after==null)return false;
+        if(!after.equals(before)){
+            if(!maps.replaceFrame(held.id,before,after))return false;
+            if(before.frameEntity()!=frame.entity())held.remove("frame-"+before.frameEntity());
+            held.data=after;
+        }
+        held.decorate("frame-"+frame.entity(),1,frame.anchor().x(),frame.anchor().z(),frame.rotation(),
+                Optional.empty(),true,OptionalLong.of(frame.gameTime()));
+        return true;
     }
 
     private static final class Holding {
@@ -303,7 +338,7 @@ final class StockLockedMapDelivery {
     }
     private static final class MapState {
         final int id;
-        final StockMapScaling.MapData data;
+        StockMapScaling.MapData data;
         final ArrayList<Holding> holders=new ArrayList<>();
         final LinkedHashMap<String,PlayMapPackets.Decoration> decorations=new LinkedHashMap<>();
         final PlayMapPackets.ColorPatch raster;

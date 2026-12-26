@@ -16,7 +16,7 @@ import java.util.*;
 /** Passive stock fixed frame admission and immutable native pairing. */
 final class FixedFramePresentation {
     record LoadSound(Vec3 at,boolean glow){}
-    record View(int entity,UUID uuid,BlockPos anchor,Vec3 position,List<byte[]> pairing,Stack mapStack){}
+    record View(int entity,UUID uuid,BlockPos anchor,Vec3 position,List<byte[]> pairing,Stack mapStack,int mapRotation){}
     record Admission(View view,LoadSound loadSound){}
     private static final ScalarItemStacks ITEMS=ScalarItemStacks.builtin();
     private static final Set<String> BOOLS=Set.of("Glowing","Invisible","Silent","NoGravity","CustomNameVisible");
@@ -51,12 +51,13 @@ final class FixedFramePresentation {
             // item. A freshly constructed frame faces SOUTH at this point.
             var sound=item==null||silent?null:new LoadSound(new Vec3(Math.floor(loadedPosition.x())+.5,
                     Math.floor(loadedPosition.y())+.5,Math.floor(loadedPosition.z())+.03125),glow);
-            return new Admission(new View(entity,uuid,at,position(),List.copyOf(packets),framedMap?item:null),sound);
+            int mapRotation=switch(direction){case 3->0;case 4->90;case 2->180;case 5->270;default->-90;};
+            return new Admission(new View(entity,uuid,at,position(),List.copyOf(packets),framedMap?item:null,mapRotation),sound);
         }
     }
     private static boolean flag(Map<String,Tag> m,String key){return EntityNumbers.byteOr(m.get(key),0)!=0;}
     static Optional<Admission> read(ChunkPos owner,CompoundTag row,int minY,java.util.function.Predicate<UUID> unique,
-                               java.util.function.IntSupplier reserve,java.util.function.IntPredicate mapEligible)throws IOException{
+                               java.util.function.IntSupplier reserve,LiveItemEntities.FixedMapAdmission mapEligible)throws IOException{
         var m=row.children();
         if(!(m.get("id") instanceof StringTag name)||!(name.value().equals("minecraft:item_frame")||name.value().equals("minecraft:glow_item_frame")))return Optional.empty();
         if(!(m.get("Fixed") instanceof ByteTag fixed)||fixed.value()!=1||m.containsKey("Passengers")||m.containsKey("RootVehicle")||
@@ -93,7 +94,7 @@ final class FixedFramePresentation {
                 // frame tick owner. No arbitrary map marks or map-like item.
                 if(!filled||!(mapId instanceof NumberValue id)||id.value()<0||
                         savedStack.patch().size()!=1||savedStack.patch().getFirst().component()!=ScalarItemStacks.Component.MAP_ID||
-                        !mapEligible.test(id.value()))return Optional.empty();
+                        !mapEligible.eligible(id.value(),at))return Optional.empty();
                 framedMap=true;
             }
             stack=new Stack(savedStack.item(),1,savedStack.patch());

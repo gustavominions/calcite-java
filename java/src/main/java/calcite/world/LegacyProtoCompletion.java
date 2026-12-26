@@ -184,6 +184,66 @@ final class LegacyProtoCompletion {
         return SavedPostProcessing.supported(doc,dim.minY(),dim.sections());
     }
 
+    /** CAL-3243: a valid lit-only retrogen is upgrading, so native lit_as_saved
+     * skips its initial-mob step. This does not admit an unlit or custom chunk. */
+    static boolean litRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        if(dim.minY()!=-64||dim.sections()!=24||!dim.hasSky())return false;
+        var f=doc.tag().children();
+        String stage=path(f.get("status"));
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(dim.minSection()).equals(f.get("yPos"))
+                ||!new ByteTag((byte)1).equals(f.get("isLightOn"))
+                ||!(f.get("retrogen") instanceof CompoundTag r)||!pastSpawnRetrogen(r)
+                ||!emptyStructures(f.get("structures")))return false;
+        var raw=r.children();
+        if(!stage.equals("light")&&!(stage.equals("spawn")&&path(raw.get("target_status")).equals("full")))return false;
+        if(!new ByteTag((byte)1).equals(raw.get("has_below_zero_retrogen"))
+                ||!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8
+                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(raw.keySet()))
+            return false;
+        for(var entry:stages.elements())if(!STAGES.contains(path(entry)))return false;
+        if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
+                ||words.value().length>4))return false;
+        for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
+        for(String key:List.of("block_entities","entities"))if(!emptyList(f.get(key)))return false;
+        if(!tickRows(doc)||!SavedPostProcessing.supported(doc,dim.minY(),dim.sections()))return false;
+        if(!(f.get("Heightmaps") instanceof CompoundTag maps))return false;
+        var reg=VanillaWorldRegistries.v26_4_1();
+        var heights=new WorldChunk(dim.minY(),dim.sections(),ChunkProperties.vanilla26_4_1());
+        try{
+            for(var kind:List.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
+                    WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES)){
+                if(!(maps.children().get(kind.name()) instanceof LongArrayTag words))return false;
+                heights.setHeightWords(kind,words.value());
+            }
+            var seen=new HashSet<Integer>();
+            for(var sec:doc.sections()){
+                int y=sec.y();
+                if(y<dim.minSection()-1||y>dim.minSection()+dim.sections()||!seen.add(y))return false;
+                sec.light(true);sec.light(false);
+                if(y>=dim.minSection()&&y<dim.minSection()+dim.sections()){
+                    if(sec.tag().children().containsKey("noise_biomes"))return false;
+                    if(sec.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
+                            ||sec.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).isEmpty())return false;
+                }
+            }
+            for(int y=dim.minSection();y<dim.minSection()+dim.sections();y++)if(!seen.contains(y))return false;
+        }catch(IllegalArgumentException invalid){return false;}
+        return true;
+    }
+
+    static Optional<ChunkNbtDocument> promoteLitRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        if(!litRetrogen(doc,dim))return Optional.empty();
+        var fields=new LinkedHashMap<>(doc.tag().children());
+        fields.put("status",new StringTag("minecraft:full"));
+        fields.remove("retrogen");fields.remove("entities");
+        // LevelChunk's heightmapsAfter does not keep the two generation-only maps.
+        var maps=new LinkedHashMap<>(((CompoundTag)fields.get("Heightmaps")).children());
+        maps.remove("WORLD_SURFACE_WG");maps.remove("OCEAN_FLOOR_WG");
+        fields.put("Heightmaps",new CompoundTag(maps));
+        return Optional.of(doc.withTag(new CompoundTag(fields)));
+    }
+
     /** Unlit input is still provisional. Its holder must complete and save the real light update. */
     static Optional<ChunkNbtDocument> promote(ChunkNbtDocument doc,boolean emptySpawnStep,boolean namedEntities,SavedChunkFeed.Dimension dim) {
         if(!readyToPromote(doc,emptySpawnStep,namedEntities,dim))return Optional.empty();

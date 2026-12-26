@@ -373,6 +373,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     stopwatchSave.checkpoint();
                     world.checkpointChunks();
                     world.checkpointEntities();
+                    save.checkpointStockMapFrames();
                     world.checkpointTickets();
                     save.checkpointStockPois();
                     var checkpoint=clockSave.stageCheckpoint(world.gameTime(),world.clocks(),Instant.now().toEpochMilli(),
@@ -387,7 +388,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 var difficulty=world.difficulty().orElseThrow().difficulty();
                 var finalWeather=weather.snapshot();
                 var finalBorders=save.borderSettings();
-                try(world){metadataCheckpoint.drain();save.checkpointStockPois();}
+                try(world){metadataCheckpoint.drain();save.checkpointStockPois();save.checkpointStockMapFrames();}
                 // A previously admitted halo read can discover a repair while the
                 // generator is draining. Fence the remaining POI plans only after
                 // every dimension's workers and resident/chunk stores have stopped.

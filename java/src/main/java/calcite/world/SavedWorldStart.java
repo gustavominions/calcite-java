@@ -489,6 +489,8 @@ public final class SavedWorldStart implements AutoCloseable {
         if(lock.isShared())throw new IllegalStateException("map storage requires an exclusive world lease");
         if(stockMapScaling==null)stockMapScaling=new calcite.runtime.StockMapScaling(new calcite.runtime.StockMapScaling.Store() {
             private final Map<Integer,Optional<calcite.runtime.StockMapScaling.MapData>> maps=new HashMap<>();
+            private final Map<Integer,WorldTimeFiles.Image> frameSources=new HashMap<>();
+            private final LinkedHashMap<Integer,calcite.runtime.StockMapScaling.MapData> dirtyFrames=new LinkedHashMap<>();
             private int last=-1;
             private WorldTimeFiles.Image indexSource;
             @Override public calcite.runtime.StockMapScaling.MapData read(int id) {
@@ -504,6 +506,59 @@ public final class SavedWorldStart implements AutoCloseable {
                         maps.put(id,Optional.ofNullable(decoded));
                         return decoded;
                     } catch(IOException failure) {throw new java.io.UncheckedIOException(failure);}
+                }
+            }
+            @Override public boolean frameWritable(int id,calcite.runtime.StockMapScaling.MapData before){
+                synchronized(SavedWorldStart.this){
+                    active();
+                    if(id<0||before==null||!before.replaceableFrameSource()||maps.getOrDefault(id,Optional.empty()).orElse(null)!=before)return false;
+                    try{
+                        requireKnownSave();
+                        if(frameSources.containsKey(id))return true;
+                        var path=directory("data/minecraft/maps",false).resolve(id+".dat");
+                        var source=WorldTimeFiles.Image.capture(path);
+                        if(source.bytes()==null)return false;
+                        var root=(CompoundTag)WorldTimeFiles.document(source).tag();
+                        // Do not rewrite a historical, partial, unknown or
+                        // externally changed saved map. Only the actual
+                        // canonical current-version map already cached.
+                        if(SavedDataMigration.version(root)!=MinecraftProtocol.DATA_VERSION||
+                                !before.packedData().equals(root.children().get("data")))return false;
+                        source.verifyWritable();
+                        frameSources.put(id,source);return true;
+                    }catch(IOException invalid){return false;}
+                }
+            }
+            @Override public boolean replaceFrame(int id,calcite.runtime.StockMapScaling.MapData before,
+                                                  calcite.runtime.StockMapScaling.MapData after){
+                synchronized(SavedWorldStart.this){
+                    if(!frameWritable(id,before)||!before.validFrameReplacement(after))return false;
+                    try{requireKnownSave();frameSources.get(id).verifyWritable();}
+                    catch(IOException invalid){return false;}
+                    maps.put(id,Optional.of(after));dirtyFrames.put(id,after);
+                    return true;
+                }
+            }
+            @Override public void checkpointFrames()throws IOException{
+                synchronized(SavedWorldStart.this){
+                    if(dirtyFrames.isEmpty())return;
+                    active();requireKnownSave();
+                    for(var it=dirtyFrames.entrySet().iterator();it.hasNext();){
+                        var entry=it.next();int id=entry.getKey();var next=entry.getValue();
+                        var publication=new SavePublication();
+                        try{
+                            var image=WorldTimeFiles.writeTicketData(frameSources.get(id),next.packedData(),
+                                    ()->publication.part=SaveWriteUncertain.Part.MAP_DATA,stages->{
+                                if(rescue!=null)publication.part=SaveWriteUncertain.Part.MAP_DATA;
+                                rescueStages(stages);
+                            });
+                            frameSources.put(id,image);it.remove();
+                        }catch(IOException|RuntimeException failure){
+                            if(publication.part==null)throw failure;
+                            var uncertain=new SaveWriteUncertain(publication.part,failure);
+                            uncertainSave=uncertain;throw uncertain;
+                        }
+                    }
                 }
             }
             @Override public int create(calcite.runtime.StockMapScaling.MapData data) {
@@ -554,6 +609,11 @@ public final class SavedWorldStart implements AutoCloseable {
             }
         });
         return stockMapScaling;
+    }
+    /** The actual world checkpoint writes dirty already-owned frame rows. */
+    public synchronized void checkpointStockMapFrames()throws IOException{
+        active();
+        if(stockMapScaling!=null)stockMapScaling.checkpointFrames();
     }
     /** Native CommandStorage reads each namespace once within its owning world. */
     public synchronized StockCommandStorage stockCommandStorage(Path expectedWorld)throws IOException{
@@ -1312,6 +1372,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 active();requireKnownSave();
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
             }
+            private boolean litRetrogenOwner(){
+                return savedNoise&&OVERWORLD.equals(dimension)&&OVERWORLD.equals(realm.type())
+                        &&new StringTag("minecraft:overworld").equals(generatorSettings.get("settings"))
+                        &&feed.usesVanillaRegistries()&&!dataPacks.hasWorldChanges();
+            }
             private boolean resumableTerrain(ChunkNbtDocument doc){
                 return savedNoise&&(LegacyProtoCompletion.terrain(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&emptySpawn.test(doc.position())||OVERWORLD.equals(realm.type())
@@ -1331,7 +1396,9 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(resumableTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
                                 // The level-34 holder still carries the exact
                                 // physical source, not a normalized receipt.
-                                if(!LegacyProtoCompletion.readyToPromote(canonicalExistingProtoMarks(doc),
+                                var marked=canonicalExistingProtoMarks(doc);
+                                if(!(marked.tag().children().containsKey("retrogen")&&litRetrogenOwner()&&LegacyProtoCompletion.litRetrogen(marked,realm.bounds()))
+                                        &&!LegacyProtoCompletion.readyToPromote(marked,
                                         emptySpawn.test(at),!named(doc).isEmpty(),realm.bounds()))return TicketedStockChunks.BorderSlot.OCCUPIED;
                                 return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
                                         ?new TicketedStockChunks.SavedSpawn(doc):realm.flat()?new TicketedStockChunks.SavedFlatDecoration(doc)
@@ -1479,6 +1546,15 @@ public final class SavedWorldStart implements AutoCloseable {
                     normalized=version==ChunkNbtDocument.DATA_VERSION_26_4_1?canonicalExistingProtoMarks(input):input;
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
                     var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
+                    if(promotion.isEmpty()&&normalized.tag().children().containsKey("retrogen")&&litRetrogenOwner()){
+                        var lit=LegacyProtoCompletion.promoteLitRetrogen(normalized,realm.bounds());
+                        if(lit.isPresent()){
+                            if(!(generator instanceof StockWorldGeneration stock)
+                                    ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings()))
+                                throw new IOException("saved lit retrogen requires its stock generation owner");
+                            promotion=lit;
+                        }
+                    }
                     if(promotion.isPresent()) {
                         var promoted=canonicalStarts(promotion.orElseThrow());
                         NamedTransfer transfer=null;

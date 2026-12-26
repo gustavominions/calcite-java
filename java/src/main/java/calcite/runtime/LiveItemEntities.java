@@ -1,6 +1,7 @@
 package calcite.runtime;
 
 import calcite.game.Aabb;
+import calcite.game.BlockPos;
 import calcite.game.AuthoritativeMovement;
 import calcite.game.AnimalGrowth;
 import calcite.game.DroppedItem;
@@ -309,14 +310,17 @@ public final class LiveItemEntities {
     private final HashSet<UUID> fixedFrameUuids=new HashSet<>();
     private final HashSet<ChunkPos> fixedMapColumns=new HashSet<>();
     @FunctionalInterface interface FixedMapTick {void tick(Stack stack)throws IOException;}
+    @FunctionalInterface interface FixedMapAdmission {boolean eligible(int id,BlockPos anchor);}
+    record FixedMapReceipt(int entity,BlockPos anchor,int rotation,Stack stack,long gameTime){}
+    @FunctionalInterface interface FixedMapReceiptTick {void tick(FixedMapReceipt frame)throws IOException;}
     private static final class FixedMapRun {
-        final Stack stack;
+        final FixedFramePresentation.View frame;
         boolean started;
         int runs;
-        FixedMapRun(Stack stack){this.stack=stack;}
+        FixedMapRun(FixedFramePresentation.View frame){this.frame=frame;}
     }
-    private java.util.function.IntPredicate fixedMapEligible=id->false;
-    private FixedMapTick fixedMapTick=stack->{};
+    private FixedMapAdmission fixedMapEligible=(id,at)->false;
+    private FixedMapReceiptTick fixedMapTick=frame->{};
     private java.util.function.IntConsumer fixedMapObserved=id->{};
     private java.util.function.Consumer<FixedFramePresentation.LoadSound> fixedFrameLoadSound=sound->{};
     void bindFixedFrameLoadSounds(java.util.function.Consumer<FixedFramePresentation.LoadSound> sink){
@@ -328,6 +332,10 @@ public final class LiveItemEntities {
         bindFixedFrameTracking(eligible,tick,id->{});
     }
     void bindFixedFrameTracking(java.util.function.IntPredicate eligible,FixedMapTick tick,java.util.function.IntConsumer observed){
+        Objects.requireNonNull(eligible);Objects.requireNonNull(tick);
+        bindFixedMapReceipts((id,at)->eligible.test(id),receipt->tick.tick(receipt.stack()),observed);
+    }
+    void bindFixedMapReceipts(FixedMapAdmission eligible,FixedMapReceiptTick tick,java.util.function.IntConsumer observed){
         check();if(trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame tracker must bind before activation");
         fixedMapEligible=Objects.requireNonNull(eligible);fixedMapTick=Objects.requireNonNull(tick);
         fixedMapObserved=Objects.requireNonNull(observed);
@@ -538,7 +546,7 @@ public final class LiveItemEntities {
         if(!frameViews.isEmpty()){
             column.frameIndex=new FrameColumn(pos,List.copyOf(frameViews));
             column.fixedMaps=frameViews.stream().filter(frame->frame.mapStack()!=null)
-                    .map(frame->new FixedMapRun(frame.mapStack())).toList();
+                    .map(FixedMapRun::new).toList();
             if(!column.fixedMaps.isEmpty())fixedMapColumns.add(pos);
         }
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
@@ -558,7 +566,7 @@ public final class LiveItemEntities {
         }
         return List.copyOf(found);
     }
-    private void tickFixedMaps(PreparedResidents cut)throws IOException{
+    private void tickFixedMaps(PreparedResidents cut,long gameTime)throws IOException{
         if(fixedMapColumns.isEmpty())return;
         // Native Hanging.frame starts needs_sync=true; its tracker runs once
         // at admission and afterward only while ticking (the passive frame
@@ -569,7 +577,10 @@ public final class LiveItemEntities {
             var column=columns.get(at);if(column==null||column.fixedMaps.isEmpty())continue;
             for(var map:column.fixedMaps){
                 if(map.started&&!cut.active.contains(at))continue;
-                if(map.runs%10==0)fixedMapTick.tick(map.stack);
+                if(map.runs%10==0){
+                    var frame=map.frame;
+                    fixedMapTick.tick(new FixedMapReceipt(frame.entity(),frame.anchor(),frame.mapRotation(),frame.mapStack(),gameTime));
+                }
                 map.started=true;map.runs++;
             }
         }
@@ -1468,7 +1479,7 @@ public final class LiveItemEntities {
         try{
             if(!cut.matches(current,listing))return false;
             tickResidents(cut,gameTime,difficulty,includeNatural);
-            tickFixedMaps(cut);
+            tickFixedMaps(cut,gameTime);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
             return true;
         }finally{preparedResidents=null;}

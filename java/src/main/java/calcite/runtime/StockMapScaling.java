@@ -23,6 +23,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
         MapData read(int id);
         /** Allocate a fresh world-wide ID and store the supplied map before returning it. */
         int create(MapData data);
+        /** Existing physical map family only: an exact cached before-image
+         * may replace the already saved single frame at its same anchor. */
+        default boolean frameWritable(int id,MapData before){return false;}
+        default boolean replaceFrame(int id,MapData before,MapData after){return false;}
+        default void checkpointFrames()throws java.io.IOException{}
     }
 
     /** One immutable, world-owned saved raster and the saved decoration rows. Runtime map decorations are separate. */
@@ -216,6 +221,46 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return copy==null?null:new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,true,copy);
         }
 
+        /** Canonical single saved frame on a locked ordinary Overworld
+         * map. No retained live-only icons, other marker indexes or new
+         * anchor is admitted by this physical replacement slice. */
+        public boolean replaceableFrameSource(){
+            if(!locked||!tracking||!dimension.equals("minecraft:overworld")||
+                    contents.banners()!=null||contents.marks()!=null||
+                    !(contents.frames() instanceof ListTag rows)||rows.elements().size()!=1||
+                    !(rows.elements().getFirst() instanceof CompoundTag row))return false;
+            var m=row.children();
+            return m.keySet().equals(Set.of("pos","rotation","entity_id"))&&
+                    m.get("pos") instanceof IntArrayTag p&&p.value().length==3&&
+                    m.get("rotation") instanceof IntTag rotation&&frameRotation(rotation.value())&&
+                    m.get("entity_id") instanceof IntTag entity&&entity.value()>=0;
+        }
+        boolean replaceableFrameAt(calcite.game.BlockPos position){
+            if(!replaceableFrameSource())return false;
+            return java.util.Arrays.equals(framePosition(),new int[]{position.x(),position.y(),position.z()});
+        }
+        private int[] framePosition(){
+            return ((IntArrayTag)((CompoundTag)((ListTag)contents.frames()).elements().getFirst()).children().get("pos")).value();
+        }
+        int frameEntity(){
+            return ((IntTag)((CompoundTag)((ListTag)contents.frames()).elements().getFirst()).children().get("entity_id")).value();
+        }
+        private static boolean frameRotation(int rotation){return rotation>=-90&&rotation<=270&&rotation%90==0;}
+        MapData replaceFrame(calcite.game.BlockPos at,int entity,int rotation){
+            if(!replaceableFrameAt(at)||entity<0||!frameRotation(rotation))return null;
+            int oldRotation=((IntTag)((CompoundTag)((ListTag)contents.frames()).elements().getFirst()).children().get("rotation")).value();
+            if(frameEntity()==entity&&oldRotation==rotation)return this;
+            var frame=new CompoundTag(Map.of("pos",new IntArrayTag(framePosition()),"rotation",new IntTag(rotation),"entity_id",new IntTag(entity)));
+            var payload=new SavedContents(contents.colors(),null,new ListTag(10,List.of(frame)),null);
+            return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,payload);
+        }
+        public boolean validFrameReplacement(MapData next){
+            return next!=null&&replaceableFrameSource()&&next.replaceableFrameSource()&&
+                    dimension.equals(next.dimension)&&centerX==next.centerX&&centerZ==next.centerZ&&scale==next.scale&&
+                    unlimited==next.unlimited&&contents.colors().equals(next.contents.colors())&&
+                    java.util.Arrays.equals(framePosition(),next.framePosition());
+        }
+
         private static int center(int coordinate, int size) {
             return (int)(Math.floorDiv((long)coordinate + 64, size) * size + size / 2 - 64);
         }
@@ -256,9 +301,18 @@ public final class StockMapScaling implements IntFunction<Integer> {
     }
     /** Admission from the physical fixed-frame owner, not a client map ID. */
     boolean fixedFrameMapEligible(int id){return delivery().fixedFrameMapEligible(id);}
+    boolean fixedFrameMapEligible(int id,String dimension,calcite.game.BlockPos anchor){
+        return delivery().fixedFrameMapEligible(id,dimension,anchor);
+    }
+    boolean frameWritable(int id,MapData data){return store.frameWritable(id,data);}
+    boolean replaceFrame(int id,MapData before,MapData after){return store.replaceFrame(id,before,after);}
+    public void checkpointFrames()throws java.io.IOException{store.checkpointFrames();}
     /** Only the actual fixed frame's due tracker turn invokes this callback. */
     void tickFixedFrame(String dimension,Stack stack)throws java.io.IOException{
         delivery().tickFixedFrame(dimension,stack);
+    }
+    void tickFixedFrame(String dimension,LiveItemEntities.FixedMapReceipt frame)throws java.io.IOException{
+        delivery().tickFixedFrame(dimension,frame);
     }
     public StockMapScaling(Store store) { this.store = Objects.requireNonNull(store); }
 

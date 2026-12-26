@@ -206,6 +206,63 @@ public final class InterruptedBelowZeroRetrogenTest {
                     System.out.println("CAL-3243 "+stage.status().orElseThrow()+" target "+((CompoundTag)stage.tag().children().get("retrogen")).children().get("target_status")+" restart: same FULL bytes "+completed.bytes().length+", no feature replay, "+(required.size()-1)+" unchanged FULL neighbors");
                 }
             }
+            // The already-lit native owner holds the saved layers and schedules,
+            // skips initial mobs because it is upgrading, and clears retrogen at FULL.
+            var queues=new SavedChunkTicks.Queues(List.of(
+                    new calcite.game.ScheduledBlockTicks.Saved(SurfaceAssets.state("minecraft:stone"),
+                            new calcite.game.BlockPos(2,65,3),17,-1)),
+                    List.of(new calcite.game.ScheduledBlockTicks.Saved(1,
+                            new calcite.game.BlockPos(3,-20,4),31,2)));
+            var fullFields=new LinkedHashMap<>(full.tag().children());
+            fullFields.putAll(TICKS.pack(123L,queues).children());
+            fullFields.put("InhabitedTime",new LongTag(456));
+            var expected=full.withTag(new CompoundTag(fullFields));
+            var expectedPacket=SavedChunkFeed.decodeStock(expected,BOUNDS).packet().encode();
+            var oldMaps=new LinkedHashMap<>(((CompoundTag)fullFields.get("Heightmaps")).children());
+            oldMaps.put("WORLD_SURFACE_WG",oldMaps.get("WORLD_SURFACE"));
+            oldMaps.put("OCEAN_FLOOR_WG",oldMaps.get("OCEAN_FLOOR"));
+            var parkedLit=with(with(expected,"status",new StringTag("minecraft:light")),"Heightmaps",new CompoundTag(oldMaps));
+            parkedLit=with(parkedLit,"retrogen",RETRO);
+            var litFull=with(parkedLit,"retrogen",new CompoundTag(fullTarget));
+            var spawnedFull=with(litFull,"status",new StringTag("minecraft:spawn"));
+            assert LegacyProtoCompletion.litRetrogen(parkedLit,BOUNDS)&&LegacyProtoCompletion.litRetrogen(litFull,BOUNDS)
+                    &&LegacyProtoCompletion.litRetrogen(spawnedFull,BOUNDS);
+            assert !LegacyProtoCompletion.litRetrogen(with(spawnedFull,"retrogen",RETRO),BOUNDS);
+            assert !LegacyProtoCompletion.litRetrogen(with(parkedLit,"isLightOn",new ByteTag((byte)0)),BOUNDS);
+            assert !LegacyProtoCompletion.litRetrogen(with(parkedLit,"entities",new ListTag(10,List.of(new CompoundTag(Map.of())))),BOUNDS);
+            assert !LegacyProtoCompletion.litRetrogen(with(parkedLit,"Heightmaps",new CompoundTag(Map.of())),BOUNDS);
+            for(var stage:List.of(parkedLit,litFull,spawnedFull)){
+                write(folder,stage);byte[] before=read(folder,CENTER);
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    var border=disk.borderProbe().orElseThrow().inspect(CENTER);
+                    assert stage.status().orElseThrow().equals("minecraft:spawn")?border instanceof TicketedStockChunks.SavedSpawn
+                            :border instanceof TicketedStockChunks.SavedDecoration;
+                    var cancelled=(TicketedStockChunks.SavedRead.Loaded)disk.readForTicket(CENTER,new AtomicBoolean(false),generator,null);
+                    assert cancelled.body().isEmpty()&&Arrays.equals(before,read(folder,CENTER));
+                    try{
+                        disk.readForTicket(CENTER,new AtomicBoolean(true),p->{throw new AssertionError("foreign generator activated");},null);
+                        throw new AssertionError("foreign generator admitted lit retrogen");
+                    }catch(IOException refused){assert refused.getMessage().contains("requires its stock generation owner");}
+                    assert Arrays.equals(before,read(folder,CENTER));
+                    var loaded=(TicketedStockChunks.SavedRead.Loaded)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                    var body=loaded.body().orElseThrow();
+                    assert body.ticks().equals(queues):body.ticks();
+                    assert body.document().tag().equals(expected.tag()):"lit retrogen changed more than its stage";
+                    assert Arrays.equals(body.document().bytes(),expected.bytes());
+                    assert Arrays.equals(body.packet().encode(),expectedPacket);
+                    assert Arrays.equals(read(folder,CENTER),expected.bytes());
+                    for(var p:required)if(!p.equals(CENTER))assert previous.get(p).equals(ByteBuffer.wrap(read(folder,p))):p;
+                    System.out.println("CAL-3243 lit "+stage.status().orElseThrow()+" target "+((CompoundTag)stage.tag().children().get("retrogen")).children().get("target_status")
+                            +": exact "+expected.bytes().length+" FULL bytes, "+expectedPacket.length+" packet bytes, retained two delayed ticks, no generation");
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    assert Arrays.equals(disk.load(CENTER).orElseThrow().document().bytes(),expected.bytes());
+                }
+            }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 }
