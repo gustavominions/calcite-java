@@ -165,6 +165,11 @@ final class LiveSavedVibrations {
         if(particle==null||!LiveFluidWorld.validSourceCandleDouse(before,after)||world.state(from).orElse(-1)!=after)return;
         postSourceLess(from,"minecraft:block_change");
     }
+    /** Native source-less old-state BLOCK_DESTROY after ordinary snow-layer removal. */
+    void thermalSnowMelted(BlockPos from,int before){
+        if(particle==null||!LiveThermalMelt.validSnowMelt(before,0)||world.state(from).orElse(-1)!=0)return;
+        postSourceLess(from,"minecraft:block_destroy");
+    }
     /** Native source-less old-state BLOCK_DESTROY of a real random stock ice melt. */
     Candidate thermalIceCandidate(BlockPos from,int before,int after){
         if(particle==null||!LiveThermalMelt.validIceMelt(before,after)||world.state(from).orElse(-1)!=before)return null;
@@ -174,6 +179,11 @@ final class LiveSavedVibrations {
     /** Native source-less new-state BLOCK_CHANGE of an ordinary committed soil-to-dirt turn. */
     void soilDirtChanged(BlockPos from,int before,int after){
         if(particle==null||!LiveSoilCover.validDirtConversion(before,after)||world.state(from).orElse(-1)!=after)return;
+        postSourceLess(from,"minecraft:block_change");
+    }
+    /** Native EventSource{} of a committed scheduled or powered stock dripleaf tilt. */
+    void dripleafChanged(BlockPos from,int before,int after){
+        if(particle==null||!LiveBigDripleafTilt.valid(before,after)||world.state(from).orElse(-1)!=after)return;
         postSourceLess(from,"minecraft:block_change");
     }
     /** Native source-less new-state BLOCK_CHANGE of actual random berry growth (CAL-1293). */

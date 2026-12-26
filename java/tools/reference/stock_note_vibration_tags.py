@@ -36,6 +36,7 @@ def emit(path):
         assert not any(name=="minecraft:candle" or name.endswith("_candle") for name in dampening)
         assert "minecraft:frosted_ice" not in dampening
         assert "minecraft:ice" not in dampening
+        assert "minecraft:snow" not in dampening
         assert "minecraft:sweet_berry_bush" not in dampening
         assert "minecraft:dirt" not in dampening
         assert "minecraft:block_destroy" in values("game_event/vibrations")

@@ -39,6 +39,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private LiveSoilCover.DirtVibrations soilDirtVibrations;
     void soilDirtVibrations(LiveSoilCover.DirtVibrations output){soilDirtVibrations=Objects.requireNonNull(output);}
     void soilPushUp(java.util.function.Consumer<BlockPos> pushUp){soilPushUp=Objects.requireNonNull(pushUp);}
+    private LiveBigDripleafTilt.Changed dripleafVibrations=(p,b,n)->{};
+    void dripleafVibrations(LiveBigDripleafTilt.Changed output){dripleafVibrations=Objects.requireNonNull(output);}
     private LiveEyeblossoms eyeblossoms;
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
@@ -349,6 +351,43 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         try{return world.bitePlainCake(pos,expected,next,finish)?PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** Native CandleCakeBlock.eat: one ordinary bite, then the stock candle
+     * loot after the block publication, then actual player handover. */
+    PlayerBlockUse.BlockResult eatCandleCake(BlockPos pos,int expected,calcite.game.AuthoritativeMovement.Mode mode,
+            StockPlayInventoryOwner inventory,StockPlayVitals vitals,LiveItemEntities items,
+            StockBlockLoot loot,java.util.function.BooleanSupplier dropsOn){
+        int next=StockCakeBites.candleCakeNext(expected);
+        if(next<0||vitals==null||!stockCakeCandles)return PlayerBlockUse.BlockResult.PASS;
+        if(!stockPlantUser(mode))return PlayerBlockUse.BlockResult.REFUSED;
+        var status=vitals.status();
+        if(status.health()<=0||mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&status.food()>=20)
+            return PlayerBlockUse.BlockResult.PASS;
+        var candle=StockCakeBites.candle(expected);
+        if(candle==null||loot==null||dropsOn==null||!loot.supports(expected)||
+                !loot.tableName(expected).orElse("").equals("minecraft:blocks/"+name(expected).substring("minecraft:".length())))
+            return PlayerBlockUse.BlockResult.REFUSED;
+        boolean drop=dropsOn.getAsBoolean();
+        if(drop&&(items==null||!items.canStageSeededBlockDrop(pos)))return PlayerBlockUse.BlockResult.REFUSED;
+        int food=status.food();int saturation=Float.floatToRawIntBits(status.saturation());
+        Runnable finish=()->{
+            if(vitals.status()!=status||status.food()!=food||Float.floatToRawIntBits(status.saturation())!=saturation||status.health()<=0)
+                throw new IllegalStateException("candle cake player status changed before receipt");
+            var random=fluids.random();
+            var rolled=loot.drops(expected,null,random);
+            if(!rolled.equals(java.util.List.of(candle)))throw new IllegalStateException("stock candle cake loot changed");
+            if(drop)try{
+                var reserve=items.prepareBlockDrops(pos,rolled,random).orElseThrow(()->new IllegalStateException("candle cake drop owner withdrew"));
+                reserve.commit();
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
+            else {
+                // Native pop_resource draws its offset before checking block_drops.
+                random.nextDouble();random.nextDouble();random.nextDouble();
+            }
+            inventory.countCustom("eat_cake_slice");status.eat(2,.1f);
+        };
+        try{return world.biteCandleCake(pos,expected,next,finish)?PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Native CakeBlock.useItemOn: whole ordinary cake + stock candle. */
     PlayerBlockUse.BlockResult candleOnCake(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
             calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
@@ -381,6 +420,28 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         int next=with(expected,"lit","false");
         try{return world.replaceManualCandle(pos,expected,next,
                 ()->fluids.stockSound(pos,"minecraft:block.candle.extinguish",1f,1f));}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Native ComposterBlock.extractProduce on the actual seeded item owner. */
+    PlayerBlockUse.BlockResult harvestComposter(BlockPos pos,int expected,calcite.game.AuthoritativeMovement.Mode mode,
+            LiveItemEntities items){
+        if(!stockCompost||!is(expected,"composter")||!"8".equals(prop(expected,"level")))return PlayerBlockUse.BlockResult.PASS;
+        if(!stockPlantUser(mode)||items==null||!items.canStageSeededBlockDrop(pos))return PlayerBlockUse.BlockResult.REFUSED;
+        int next=with(expected,"level","0");
+        Runnable produce=()->{
+            var random=fluids.random();
+            // Native offsetRandomXZ does these two operations in f32 before
+            // the offset is widened and added to the block center.
+            double dx=(random.nextFloat()-.5f)*.7f,dz=(random.nextFloat()-.5f)*.7f;
+            var at=new calcite.game.Vec3(pos.x()+.5+dx,pos.y()+1.01,pos.z()+.5+dz);
+            var item=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id("minecraft:bone_meal"),1,java.util.List.of());
+            try{items.prepareCommandDrops(at,java.util.List.of(item),random).orElseThrow(()->
+                    new IllegalStateException("composter produce owner withdrew")).commit();}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
+        };
+        try{return world.harvestComposter(pos,expected,next,produce,
+                ()->fluids.stockSound(pos,"minecraft:block.composter.empty",1f,1f))?
+                PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Main-hand ordinary stock compostable item use. Unknown provider
@@ -911,13 +972,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
                 || stockCopperBulbKind(registry.blockType(s))||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s)
-                ||stockSkullKind(registry.blockType(s));
+                ||stockSkullKind(registry.blockType(s))||LiveBigDripleaf.leaf(s);
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -1014,6 +1075,16 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         if(LivePaleMossCarpet.handles(s)){
             int next=LivePaleMossCarpet.updated(s,pos,world,fluids);
+            if(next==0){
+                if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
+            }else if(next>0&&next!=s)try{world.replace(pos,next,flags&2);}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveFireShapes.handles(s)){
+            var below=pos.offset(0,-1,0);
+            int next=LiveFireShapes.updated(s,d->world.state(d.move(pos)).orElse(-1),
+                    ()->fluids.growingPlantSupport(below,world.state(below).orElse(-1),Direction.UP),fluids::fireFuel);
             if(next==0){
                 if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             }else if(next>0&&next!=s)try{world.replace(pos,next,flags&2);}
@@ -1263,6 +1334,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         boolean powered = signals.hasNeighbor(pos, true);
+        if(LiveBigDripleaf.leaf(s)){
+            if(powered)runDripleafTilt(s,pos,true);
+            return;
+        }
         String trapdoor=trapdoorMaterial(registry.blockType(s));
         if(stockDoor(s)){
             doorPower(pos,s,source,powered);
@@ -1334,6 +1409,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Dispatch after the scheduled kind has been checked against the current block. */
+    private void runDripleafTilt(int state,BlockPos at,boolean powered){
+        String before=prop(state,"tilt"),after=LiveBigDripleafTilt.next(before,powered);
+        if(before.equals(after))return;
+        int next=with(state,"tilt",after);
+        try{if(world.replace(at,next,2).isEmpty())return;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+        dripleafVibrations.changed(at,state,next);
+        float pitch=LiveBigDripleafTilt.pitch(fluids.random().nextFloat());
+        fluids.stockSound(at,"minecraft:block.big_dripleaf.tilt_"+(after.equals("none")?"up":"down"),1f,pitch);
+        int delay=LiveBigDripleafTilt.delay(after);
+        if(delay>0)world.scheduleBlock(blockKind(state),at,delay,0);
+    }
     public void tick(int kind, BlockPos pos) {
         var current = state(pos);
         if (current.isEmpty()) return;
@@ -1376,6 +1463,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                         ()->soilDirtVibrations.changed(pos,s,LiveSoilCover.DIRT));
                 else {soilPushUp.accept(pos);world.replace(pos,LiveSoilCover.DIRT,3);}
             }catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveBigDripleaf.leaf(s)){
+            runDripleafTilt(s,pos,signals.hasNeighbor(pos,true));
             return;
         }
         if(LiveBigDripleaf.stem(s)){

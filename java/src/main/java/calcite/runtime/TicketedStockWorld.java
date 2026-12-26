@@ -474,7 +474,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     stack->save.stockMapScaling().tickFixedFrame(spec.dimension(),stack),
                     id->save.stockMapScaling().notePhysicalMapFrame(id));
             items.bindFixedFrameLoadSounds(live::fixedFrameLoadSound);
-            if(live.stockLevelSoundSeeds()!=null)items.bindResidentIdleAmbient(live::residentIdleAmbient);
+            if(live.stockLevelSoundSeeds()!=null){
+                items.bindResidentIdleAmbient(live::residentIdleAmbient);
+                items.bindMooshroomSoundSeeds(live.stockLevelSoundSeeds());
+            }
         }
         items.sheepColors(StockSheepColors.stock(),simulation::nextSheepColor);
         items.sunWearRandom(simulation::nextSunWearFloat);
@@ -537,6 +540,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     /** Natural removal with the ordinary stock loot, reserved before the block edit. */
     boolean removeNaturalBlock(calcite.game.BlockPos pos,int before,int replacement,StockBlockLoot loot,
                                java.util.random.RandomGenerator random) {
+        return removeNaturalBlock(pos,before,replacement,loot,random,null);
+    }
+    /** Existing stock natural loot path with optional empty-snow-only post receipt. */
+    boolean removeNaturalSnow(calcite.game.BlockPos pos,int before,StockBlockLoot loot,
+                              java.util.random.RandomGenerator random,Runnable after){
+        if(!LiveThermalMelt.validSnowMelt(before,0))return false;
+        return removeNaturalBlock(pos,before,0,loot,random,Objects.requireNonNull(after));
+    }
+    static boolean commitEmptyNaturalSnow(LivePlayWorld world,calcite.game.BlockPos pos,int before,List<calcite.wire.ScalarItemStacks.Stack> resolved,Runnable after)throws IOException{
+        if(!resolved.isEmpty()||!LiveThermalMelt.validSnowMelt(before,0))return false;
+        return world.replaceThermalSnow(pos,before,after);
+    }
+    private boolean removeNaturalBlock(calcite.game.BlockPos pos,int before,int replacement,StockBlockLoot loot,
+                               java.util.random.RandomGenerator random,Runnable emptySnowAfter) {
         check();
         if(!(hooks instanceof LiveSimulationHooks live)||items==null)return false;
         var world=live.world();
@@ -544,6 +561,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         try{
             var drops=loot.drops(before,null,random,new StockBlockLoot.BlockContext(false,
                     (dx,dy,dz)->world.state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz))));
+            // Only an actually empty admitted ordinary stock loot result can
+            // enter this durable post path. Suppression is not proof of empty loot.
+            if(emptySnowAfter!=null&&drops.isEmpty())return commitEmptyNaturalSnow(world,pos,before,drops,emptySnowAfter);
             if(timeline.rules!=null&&!timeline.rules.flag("block_drops")){
                 for(var stack:drops){random.nextDouble();random.nextDouble();random.nextDouble();}
                 drops=List.of();

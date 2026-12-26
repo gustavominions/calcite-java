@@ -37,11 +37,12 @@ final class StockLockedMapDelivery {
     private final Thread owner=Thread.currentThread();
     private final StockMapScaling maps;
     private final Map<Integer,MapState> state=new HashMap<>();
-    // A native LOCK copies saved frame decorations to the new live
-    // MapData, while its packed frame index is empty. This projection
-    // is intentionally owner-local and is lost on a real cold reopen.
-    private record SavedFrameLock(StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> initial){}
-    private final Map<Integer,SavedFrameLock> savedFrameLocks=new HashMap<>();
+    // A native LOCK copies the live saved decoration order while
+    // its packed banner index iterates hash buckets and the packed
+    // frame index is empty. This projection lasts only for this map
+    // owner's actual lifetime.
+    private record SavedDecorationLock(StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> initial,boolean frames){}
+    private final Map<Integer,SavedDecorationLock> savedDecorationLocks=new HashMap<>();
     // Registered ordinary live player lives, in the existing admission order.
     // A fixed frame's native recipient is every in-play peer of its level,
     // not everyone who holds the map or every peer on the server.
@@ -54,11 +55,11 @@ final class StockLockedMapDelivery {
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("map recipient owner thread");}
-    void rememberSavedFrameLock(int id,StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> marks){
+    void rememberSavedDecorationLock(int id,StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> marks,boolean frames){
         check();
-        if(id<0||!data.locked()||data.contents().frames()!=null||savedFrameLocks.containsKey(id)||state.containsKey(id))
-            throw new IllegalStateException("not a fresh saved-frame lock");
-        savedFrameLocks.put(id,new SavedFrameLock(data,List.copyOf(marks)));
+        if(id<0||!data.locked()||data.contents().frames()!=null||savedDecorationLocks.containsKey(id)||state.containsKey(id))
+            throw new IllegalStateException("not a fresh saved-decoration lock");
+        savedDecorationLocks.put(id,new SavedDecorationLock(data,List.copyOf(marks),frames));
     }
     void notePhysicalMapFrame(int id){check();if(id>=0)observedPhysicalFrameMaps.add(id);}
     boolean savedOnlyLockSource(int id){
@@ -197,7 +198,7 @@ final class StockLockedMapDelivery {
         }
         var old=state.get(id);
         if(old!=null){if(old.data==current)return old;state.remove(id);return null;}
-        var copied=savedFrameLocks.get(id);
+        var copied=savedDecorationLocks.get(id);
         if(copied!=null&&copied.data()!=current){refused.add(id);return null;}
         var projection=copied==null?StockSavedMapDecorations.readDirect(current.contents()):
                 new StockSavedMapDecorations.Projection(copied.initial(),0,0);
@@ -242,8 +243,14 @@ final class StockLockedMapDelivery {
      * while no actual current hand can possibly read a drawing cell. */
     boolean fixedFrameMapEligible(int id){
         check();
-        if(id<0||refused.contains(id)||unreadable.contains(id)||savedFrameLocks.containsKey(id))return false;
+        if(id<0||refused.contains(id)||unreadable.contains(id))return false;
+        var copied=savedDecorationLocks.get(id);
+        // Banner-only order retention does not add an entity or a
+        // recipient; keep the existing locked/nontracking frame gate.
+        // The copied old FRAME icon lifetime remains strictly out.
+        if(copied!=null&&copied.frames())return false;
         var data=read(id);
+        if(copied!=null&&copied.data()!=data)return false;
         if(!supported(data)||data.tracking()||data.contents().frames()!=null)return false;
         if(!data.locked()){
             if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;

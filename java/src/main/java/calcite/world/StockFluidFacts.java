@@ -48,6 +48,7 @@ public final class StockFluidFacts {
     public int fluid(int state) { return facts.fluid(state); }
     public int amount(int state) { return facts.fluidAmount(state); }
     public boolean source(int state) { return facts.fluidSource(state); }
+    public boolean fireFuel(int state){return facts.canBurn(state);}
     public boolean solid(int state) { return facts.solid(state); }
     public boolean sturdy(int state,int face) { return facts.sturdy(state,face); }
     public boolean collisionFace(int state,int face){return facts.collisionFace(state,face);}

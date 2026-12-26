@@ -5,7 +5,7 @@ import calcite.wire.NbtCodec.StringTag;
 import calcite.world.VanillaWorldRegistries;
 import java.util.Map;
 
-/** Seven ordinary stock cake states; the last dry bite leaves air. */
+/** Pinned ordinary cake bite states and candle cake's first plain bite/loot. */
 final class StockCakeBites {
     private static final int[] BITES=states();
     private static int[] states(){
@@ -20,4 +20,16 @@ final class StockCakeBites {
         return -1;
     }
     static boolean handles(int state){return next(state)>=0;}
+    static boolean candleCake(int state){
+        var r=VanillaWorldRegistries.v26_4_1();
+        if(state<0||state>=r.blockStates().size())return false;
+        int kind=r.blockType(state);return kind>=1061&&kind<=1077;
+    }
+    static int candleCakeNext(int state){return candleCake(state)?BITES[1]:-1;}
+    static calcite.wire.ScalarItemStacks.Stack candle(int state){
+        if(!candleCake(state))return null;
+        var r=VanillaWorldRegistries.v26_4_1();
+        return new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id(r.blockName(r.blockType(state)-17)),1,java.util.List.of());
+    }
+
 }

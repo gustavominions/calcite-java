@@ -642,6 +642,12 @@ public final class LiveItemEntities {
         admit(egg);dirty.add(column);pendingTransfers=true;
         return true;
     }
+    /** Known seeded stock item owner of an already admitted held column.
+     * Does not activate a new column or consume a body/level draw. */
+    boolean canStageSeededBlockDrop(calcite.game.BlockPos pos){
+        check();var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        return itemBodySeeds!=null&&columns.containsKey(at)&&world.available(at);
+    }
     /** Reserve all loot before the block edit, then publish it in the same owner turn. */
     final class BlockDrops {
         private final ChunkPos column;
@@ -961,14 +967,19 @@ public final class LiveItemEntities {
     ResidentSound milkSound(Vec3 player)throws IOException{
         check();return residentSoundAt(player,"minecraft:entity.cow.milk");
     }
-    record MushroomStew(Stack stack,Tag effects,ResidentSound sound) {}
+    private java.util.function.LongSupplier mooshroomSoundSeeds=this::nextResidentSoundSeed;
+    void bindMooshroomSoundSeeds(java.util.function.LongSupplier seeds){
+        check();if(!columns.isEmpty())throw new IllegalStateException("mooshroom sound owner already activated");
+        mooshroomSoundSeeds=Objects.requireNonNull(seeds);
+    }
+    record MushroomStew(Stack stack,Tag effects,LiveResidentMobs.MooshroomBody body) {}
     MushroomStew mushroomStew(LiveResidentMobs.Target target)throws IOException{
         check();
+        var body=mobs.mooshroomBody(target);if(body==null)return null;
         var effects=mobs.mooshroomStewEffects(target);
         if(effects==null){
             if(!mobs.ordinaryMushroomStew(target))return null;
-            return new MushroomStew(new Stack(StockItemData.id("minecraft:mushroom_stew"),1,List.of()),null,
-                    residentSound(target,"minecraft:entity.mooshroom.milk"));
+            return new MushroomStew(new Stack(StockItemData.id("minecraft:mushroom_stew"),1,List.of()),null,body);
         }
         if(!(effects instanceof ListTag list)||list.elements().size()!=1
                 ||!(list.elements().getFirst() instanceof CompoundTag entry)
@@ -981,23 +992,34 @@ public final class LiveItemEntities {
             if(!stew.pinnedRecipe())return null;
             var stack=new Stack(StockItemData.id("minecraft:suspicious_stew"),1,
                     List.of(new ScalarItemStacks.Change(Component.SUSPICIOUS_STEW_EFFECTS,stew)));
-            return new MushroomStew(stack,effects,residentSound(target,"minecraft:entity.mooshroom.suspicious_milk"));
+            return new MushroomStew(stack,effects,body);
         }catch(IllegalArgumentException invalid){return null;}
     }
-    void finishMushroomStew(LiveResidentMobs.Target target,MushroomStew result){
+    ResidentInteractionFeedback finishMushroomStew(LiveResidentMobs.Target target,MushroomStew result)throws IOException{
         check();
+        if(!Objects.equals(mobs.mooshroomBody(target),result.body()))throw new IllegalStateException("mooshroom body changed");
         if(result.effects()!=null){
             if(!mobs.clearMooshroomStewEffects(target,result.effects()))throw new IllegalStateException("mooshroom stew changed");
             pendingTransfers=true;
-        }
+        }else if(!mobs.ordinaryMushroomStew(target))throw new IllegalStateException("mooshroom stew changed");
+        // Sound seed only when the reserved exchange has actually committed.
+        return ResidentInteractionFeedback.stew(result.body(),result.effects()!=null,mooshroomSoundSeeds);
     }
-    record FlowerInteraction(LiveResidentMobs.FlowerFeed result,ResidentSound sound) {}
+    record FlowerInteraction(LiveResidentMobs.FlowerFeed result,LiveResidentMobs.MooshroomBody body) {}
     FlowerInteraction feedMooshroomFlower(LiveResidentMobs.Target target,Stack stack)throws IOException{
         check();
+        var body=mobs.mooshroomBody(target);
+        if(body==null)return new FlowerInteraction(LiveResidentMobs.FlowerFeed.PASS,null);
         var result=mobs.feedMooshroomFlower(target,stack.item());
-        if(result!=LiveResidentMobs.FlowerFeed.FED)return new FlowerInteraction(result,null);
-        pendingTransfers=true;
-        return new FlowerInteraction(result,residentSound(target,"minecraft:entity.mooshroom.eat"));
+        if(result==LiveResidentMobs.FlowerFeed.PASS)return new FlowerInteraction(result,null);
+        boolean fed=result==LiveResidentMobs.FlowerFeed.FED;
+        if(fed)pendingTransfers=true;
+        return new FlowerInteraction(result,body);
+    }
+    ResidentInteractionFeedback finishMooshroomFlower(FlowerInteraction result)throws IOException{
+        check();
+        if(result.result()==LiveResidentMobs.FlowerFeed.PASS)return null;
+        return ResidentInteractionFeedback.flower(result.body(),result.result()==LiveResidentMobs.FlowerFeed.FED,mooshroomSoundSeeds);
     }
     ResidentSound eggSound(Vec3 at,float pitch)throws IOException{
         check();return residentSoundAt(at,"minecraft:entity.chicken.egg",PlaySoundPackets.Source.NEUTRAL,pitch);

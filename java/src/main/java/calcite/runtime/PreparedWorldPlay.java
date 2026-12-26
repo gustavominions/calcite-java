@@ -1816,6 +1816,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         use.onPlaced(state->{if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.placed(state,advancementTime));});
         if(blockPlacement!=null)use.withPlacement(blockPlacement);
         if(vitals!=null)use.withCakeVitals(()->vitals);
+        ticketWorld.blockLoot().ifPresent(loot->use.withCakeLoot(loot,()->ticketWorld.stockGameRules().flag("block_drops")));
         use.withBedUse(click->useBed(dimension,hooks,click.hit().pos()));
         use.withAnchorUse(click->useAnchor(dimension,hooks,click));
         return use;
@@ -2327,7 +2328,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 &&vitals.fallDistance()>1.5&&!entry.motion().snapshot().profile().body().gliding();
     }
 
-    LiveItemEntities.ResidentSound interactResident(int entity,int hand)throws IOException {
+    ResidentInteractionFeedback interactResident(int entity,int hand)throws IOException {
         bindOwner();
         if(stockInventory==null||residentTarget(entity).isEmpty())return null;
         var motion=entry.motion().snapshot();
@@ -2354,28 +2355,22 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(item.equals("minecraft:bowl")&&target.type().equals("minecraft:mooshroom")&&!target.baby()&&target.health()>0)
             return milkResident(items,motion,hand,stack,creative,target);
         if(target.type().equals("minecraft:mooshroom")){
-            var flower=items.feedMooshroomFlower(target,stack);
-            if(flower.result()!=LiveResidentMobs.FlowerFeed.PASS){
-                if(flower.result()==LiveResidentMobs.FlowerFeed.FED&&!creative){
-                    inv.setMenuSlot(hand==1?45:36+stockInventory.selected(),
-                            stack.count()==1?null:new Stack(stack.item(),stack.count()-1,stack.patch()));
-                    play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
-                }
-                return flower.sound();
-            }
+            var flower=feedResidentMooshroom(items,target,stockInventory,hand,stack,creative,
+                    packet->play.emitPreparedPeer(List.of(packet)));
+            if(flower!=null)return flower;
         }
         if(target.type().equals("minecraft:sheep")&&item.equals("minecraft:shears")){
             var shorn=items.shearSheep(target);
             if(shorn==null)return null;
             boolean changed=!creative&&stockInventory.wearInHand(hand,stack,1);
             play.emitPreparedPeer(changed?List.of(shorn.packet(),stockInventory.contentPacket()):List.of(shorn.packet()));
-            return shorn;
+            return ResidentInteractionFeedback.legacy(shorn);
         }
         if(item.equals("minecraft:golden_dandelion")){
             var packets=new ArrayList<byte[]>();
             var sound=applyResidentAgeLock(items,target,stockInventory,hand,stack,creative,packets::add);
             if(!packets.isEmpty())play.emitPreparedPeer(packets);
-            return sound;
+            return ResidentInteractionFeedback.legacy(sound);
         }
         var sound=items.dyeSheep(target,stack);
         if(sound==null){
@@ -2390,7 +2385,21 @@ public final class PreparedWorldPlay implements AutoCloseable {
             else if(!stockInventory.consumeHeld(stack))throw new IllegalStateException("held stack changed");
             play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
         }
-        return sound;
+        return ResidentInteractionFeedback.legacy(sound);
+    }
+
+    static ResidentInteractionFeedback feedResidentMooshroom(LiveItemEntities items,LiveResidentMobs.Target target,
+            StockPlayInventoryOwner owner,int hand,Stack observed,boolean creative,Consumer<byte[]> output)throws IOException{
+        if((hand!=0&&hand!=1)||observed==null)return null;
+        var inv=owner.inventory();int slot=hand==1?45:36+owner.selected();
+        if(!Objects.equals(inv.menuSlot(slot),observed))return null;
+        var flower=items.feedMooshroomFlower(target,observed);
+        if(flower.result()==LiveResidentMobs.FlowerFeed.PASS)return null;
+        if(flower.result()==LiveResidentMobs.FlowerFeed.FED&&!creative){
+            inv.setMenuSlot(slot,observed.count()==1?null:new Stack(observed.item(),observed.count()-1,observed.patch()));
+            output.accept(owner.contentPacket());
+        }
+        return items.finishMooshroomFlower(flower);
     }
 
     static LiveItemEntities.ResidentSound applyResidentAgeLock(LiveItemEntities items,LiveResidentMobs.Target target,
@@ -2442,7 +2451,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return true;
     }
 
-    private LiveItemEntities.ResidentSound milkResident(LiveItemEntities items,AuthoritativeMovement.Snapshot motion,
+    private ResidentInteractionFeedback milkResident(LiveItemEntities items,AuthoritativeMovement.Snapshot motion,
             int hand,Stack observed,boolean creative,LiveResidentMobs.Target mushroom)throws IOException{
         var stew=mushroom==null?null:items.mushroomStew(mushroom);
         if(mushroom!=null&&stew==null)return null;
@@ -2458,13 +2467,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
             overflow=items.prepareUseOverflow(plan.result(),toss).orElse(null);
             if(overflow==null)return null;
         }
-        var sound=mushroom==null?items.milkSound(p):stew.sound();
-        if(sound==null)return null;
+        var sound=mushroom==null?items.milkSound(p):null;
+        if(mushroom==null&&sound==null)return null;
         plan.commit().run();
-        if(stew!=null)items.finishMushroomStew(mushroom,stew);
+        var feedback=stew==null?ResidentInteractionFeedback.legacy(sound):items.finishMushroomStew(mushroom,stew);
         if(overflow!=null)overflow.commit();
         if(plan.change())play.emitPreparedPeer(List.of(stockInventory.contentPacket()));
-        return sound;
+        return feedback;
     }
     Optional<byte[]> attackPlayer(PreparedWorldPlay target,calcite.wire.PlayPeerInteraction.Request request)throws IOException {
         bindOwner();

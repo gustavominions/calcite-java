@@ -61,7 +61,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return new ByteArrayTag(out);
         }
         /** Only the ordinary canonical banner subset may be duplicated by a stock locked result. */
-        private boolean copyableBanners(){
+        private boolean copyableBanners(boolean cartography){
             if(banners==null)return true;
             if(!(banners instanceof ListTag list))return false;
             var positions=new HashSet<IntArrayTag>();
@@ -76,13 +76,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
                 if(m.containsKey("name")&&!(m.get("name") instanceof StringTag))rich=true;
             }
             if(!rich)return true;
-            // Native locked_copy keeps raw banner-name tags but copies the
-            // existing decoration order. MapData.pack iterates the native
-            // JavaHashMap's banner index. Admit rich saved rows only where
-            // their original order already matches that packed order: at
-            // most seven distinct initial buckets, no collision or resize.
-            // Frames/guest marks are not part of this saved-only rich copy.
+            // Retain the existing rich limit and label/content gate.
+            // Only the actual cartography owner can preserve a live
+            // decoration projection distinct from the durable list order.
             if(frames!=null||list.elements().size()>7||!StockSavedMapDecorations.copyableBannerLabels(banners))return false;
+            if(cartography)return true;
             int previous=-1;
             for(var row:list.elements()){
                 int[] at=((IntArrayTag)((CompoundTag)row).children().get("pos")).value();
@@ -95,10 +93,24 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
         private static final Set<String> BANNER_COLORS=Set.of("white","orange","magenta","light_blue","yellow",
                 "lime","pink","gray","light_gray","cyan","purple","blue","brown","green","red","black");
-        private SavedContents lockedCopy(){
-            if(marks!=null||!copyableBanners())return null;
-            // The source keeps frame rows, but native locked_copy does not copy the frame index.
-            return new SavedContents(colors,banners,null,null);
+        private SavedContents lockedCopy(boolean cartography){
+            if(marks!=null||!copyableBanners(cartography))return null;
+            Tag stored=banners;
+            if(cartography&&banners instanceof ListTag list&&list.elements().size()>1&&list.elements().size()<=7){
+                // MapData.pack iterates the native JavaHashMap banner
+                // index. At most seven unique keys cannot resize or
+                // treeify its default 16 buckets. HashMap iteration
+                // gives their exact bucket order and collision chain.
+                var index=new java.util.HashMap<String,Tag>();
+                for(var row:list.elements()){
+                    int[] at=((IntArrayTag)((CompoundTag)row).children().get("pos")).value();
+                    index.put("banner-"+at[0]+","+at[1]+","+at[2],row);
+                }
+                stored=new ListTag(10,List.copyOf(index.values()));
+            }
+            // Native locked_copy retains live decoration order but does
+            // not copy its frame index. The scoped owner keeps live order.
+            return new SavedContents(colors,stored,null,null);
         }
     }
 
@@ -163,8 +175,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return new MapData(dimension, center(centerX, size), center(centerZ, size), next,
                     tracking, unlimited, false);
         }
-        MapData lockedCopy() {
-            var copy=contents.lockedCopy();
+        MapData lockedCopy(boolean cartography) {
+            var copy=contents.lockedCopy(cartography);
             return copy==null?null:new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,true,copy);
         }
 
@@ -221,10 +233,12 @@ public final class StockMapScaling implements IntFunction<Integer> {
     // stock owner only admits an unchanged saved projection, not an
     // active raster or an observed physical frame mutation.
     boolean savedOnlyLockSource(int id,MapData data){
-        if(data==null||data.locked()||data.lockedCopy()==null)return false;
+        if(data==null||data.locked())return false;
+        var packed=data.lockedCopy(true);if(packed==null)return false;
         if(data.contents().frames()!=null&&!canonicalSavedFrameSource(data))return false;
-        if(data.tracking()&&(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension())||
-                StockSavedMapDecorations.read(data.contents())==null))return false;
+        boolean orderChanged=!Objects.equals(data.contents().banners(),packed.contents().banners());
+        if(data.tracking()&&!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
+        if((data.tracking()||orderChanged)&&StockSavedMapDecorations.read(data.contents())==null)return false;
         return delivery==null||delivery.savedOnlyLockSource(id);
     }
 
@@ -275,7 +289,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
     /** Call once per successfully taken result, before placing or sending the stack. */
     public Stack process(Stack stack) {return process(stack,false);}
     /** Only the actual scoped cartography result owner can retain the
-     * transient saved-frame decoration copy of a durable locked map. */
+     * live saved decoration order of a newly durable locked map. */
     Stack processCartographyResult(Stack stack){return process(stack,true);}
     private Stack process(Stack stack,boolean cartography) {
         if (stack == null || !StockItemData.name(stack.item()).equals("minecraft:filled_map")) return stack;
@@ -295,16 +309,17 @@ public final class StockMapScaling implements IntFunction<Integer> {
         if (id == null) return new Stack(stack.item(), stack.count(), patch);
         MapData source = store.read(id);
         if (source == null) return new Stack(stack.item(), stack.count(), patch);
-        List<StockSavedMapDecorations.Mark> copiedFrames=null;
-        if(cartography&&step==MapStep.LOCK&&source.contents().frames()!=null){
-            if(!savedOnlyLockSource(id,source))return new Stack(stack.item(),stack.count(),patch);
-            copiedFrames=StockSavedMapDecorations.read(source.contents());
-            if(copiedFrames==null)return new Stack(stack.item(),stack.count(),patch);
-        }
-        var next=step==MapStep.SCALE?source.scaled():source.lockedCopy();
+        var next=step==MapStep.SCALE?source.scaled():source.lockedCopy(cartography);
         if(next==null)return new Stack(stack.item(),stack.count(),patch);
+        List<StockSavedMapDecorations.Mark> copiedDecorations=null;
+        boolean copiedFrames=source.contents().frames()!=null;
+        if(cartography&&step==MapStep.LOCK&&(copiedFrames||!Objects.equals(source.contents().banners(),next.contents().banners()))){
+            if(!savedOnlyLockSource(id,source))return new Stack(stack.item(),stack.count(),patch);
+            copiedDecorations=StockSavedMapDecorations.read(source.contents());
+            if(copiedDecorations==null)return new Stack(stack.item(),stack.count(),patch);
+        }
         int nextId = store.create(next);
-        if(copiedFrames!=null)delivery().rememberSavedFrameLock(nextId,next,copiedFrames);
+        if(copiedDecorations!=null)delivery().rememberSavedDecorationLock(nextId,next,copiedDecorations,copiedFrames);
         patch.removeIf(change -> change.component() == Component.MAP_ID);
         patch.add(new Change(Component.MAP_ID, new NumberValue(nextId)));
         return new Stack(stack.item(), stack.count(), patch);

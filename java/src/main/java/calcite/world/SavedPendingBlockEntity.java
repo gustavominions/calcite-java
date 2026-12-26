@@ -80,10 +80,28 @@ public final class SavedPendingBlockEntity {
                 &&rows.elements().stream().anyMatch(candidate->row(doc,candidate,true)!=null);
     }
 
-    private static Optional<CompoundTag> resolve(WorldChunk body,CompoundTag row){
+    private static final Set<String> FRESH_FULL=Set.of("minecraft:hopper","minecraft:shulker_box",
+            "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire");
+
+    /** The current FULL pending DUMMY is a fresh block entity of its real
+     * block, not a load of missing NBT. Keep the separate limited proto
+     * completion and typed-packed paths unchanged. */
+    private static String freshPendingType(ChunkNbtDocument doc,int state){
+        if(state<0||state>=ChunkProperties.vanilla26_4_1().stateCount())return null;
+        String existing=type(state);
+        if(existing!=null)return existing;
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
+                doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
+                !BlockEntityStates.hasBlockEntity(state))return null;
+        String fresh=StockTemplateBlockEntities.typeForStockBlock(VanillaWorldRegistries.v26_4_1().blockType(state));
+        return fresh!=null&&FRESH_FULL.contains(fresh)?fresh:null;
+    }
+
+    private static Optional<CompoundTag> resolve(ChunkNbtDocument doc,WorldChunk body,CompoundTag row){
         var f=row.children();int x=((IntTag)f.get("x")).value(),y=((IntTag)f.get("y")).value(),z=((IntTag)f.get("z")).value();
         if(y<body.minY()||y>=body.maxYExclusive())return Optional.empty();
-        String type=type(body.block(x&15,y,z&15));
+        int state=body.block(x&15,y,z&15);
+        String type=new StringTag("DUMMY").equals(f.get("id"))?freshPendingType(doc,state):type(state);
         if(type==null)return Optional.empty();
         var out=ownFields(type,row);
         if(out==null)return Optional.empty();
@@ -104,6 +122,28 @@ public final class SavedPendingBlockEntity {
             case "minecraft:chest","minecraft:trapped_chest","minecraft:barrel","minecraft:dispenser","minecraft:dropper"
                     -> out.put("Items",new ListTag(0,List.of()));
             case "minecraft:comparator" -> out.put("OutputSignal",new IntTag(0));
+            case "minecraft:hopper" -> {
+                out.put("Items",new ListTag(0,List.of()));out.put("TransferCooldown",new IntTag(-1));
+            }
+            case "minecraft:shulker_box" -> { /* Fresh empty shulker omits Items. */ }
+            case "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker" -> {
+                out.put("Items",new ListTag(0,List.of()));
+                for(String key:List.of("cooking_time_spent","cooking_total_time","lit_time_remaining","lit_total_time"))
+                    out.put(key,new IntTag(0));
+                out.put("speed_multiplier",new FloatTag(1));out.put("RecipesUsed",new CompoundTag(Map.of()));
+            }
+            case "minecraft:brewing_stand" -> {
+                out.put("Items",new ListTag(0,List.of()));
+                // A fresh stand's own totals are zero; 400 and 20 are the
+                // different native loadAdditional defaults for a saved row.
+                for(String key:List.of("BrewTime","total_brew_time","Fuel","total_fuel"))out.put(key,new IntTag(0));
+                out.put("speed_multiplier",new FloatTag(1));
+            }
+            case "minecraft:campfire" -> {
+                out.put("Items",new ListTag(0,List.of()));
+                out.put("CookingTimes",new IntArrayTag(new int[4]));
+                out.put("CookingTotalTimes",new IntArrayTag(new int[4]));
+            }
         }
         return out;
     }
@@ -686,7 +726,7 @@ public final class SavedPendingBlockEntity {
                 station=candidate!=null;
             }
             if(candidate==null||duplicates.contains(position(candidate)))continue;
-            Tag normalized=packed?resolve(body,candidate).<Tag>map(t->t).orElse(entry):
+            Tag normalized=packed?resolve(doc,body,candidate).<Tag>map(t->t).orElse(entry):
                     station?activeStation(body,candidate):plain?activePlainContainer(body,candidate):activeContainer(body,candidate);
             if(normalized.equals(entry))continue;
             if(next==null)next=new ArrayList<>(rows.elements());

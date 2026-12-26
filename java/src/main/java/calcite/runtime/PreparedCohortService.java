@@ -878,12 +878,19 @@ public final class PreparedCohortService {
                                             if(request.kind()==calcite.wire.PlayPeerInteraction.Kind.ATTACK)
                                                 owner.attackResident(request.entity());
                                             else {
-                                                var sound=owner.interactResident(request.entity(),request.hand());
-                                                if(sound!=null)for(var viewingSlot:gates.snapshot()){
-                                                    if(viewingSlot.owner==null||viewingSlot.closed||viewingSlot.owner==owner)continue;
-                                                    var peer=viewingSlot.owner.peerState().orElse(null);
-                                                    if(peer!=null&&peer.dimension().equals(source.dimension())&&sound.audible(peer.motion().position()))
-                                                        viewingSlot.owner.sendPeer(List.of(sound.packet()));
+                                                var feedback=owner.interactResident(request.entity(),request.hand());
+                                                if(feedback!=null)for(var effect:feedback.effects()){
+                                                    // Native send_level_events_with sends the acting player
+                                                    // first and then the other viewers for each effect.
+                                                    if(effect.reaches(source.motion().position(),true,owner.entityInLevel()))
+                                                        owner.sendPeer(List.of(effect.packet()));
+                                                    for(var viewingSlot:gates.snapshot()){
+                                                        if(viewingSlot.owner==null||viewingSlot.closed||viewingSlot.owner==owner)continue;
+                                                        var peer=viewingSlot.owner.peerState().orElse(null);
+                                                        if(peer!=null&&peer.dimension().equals(source.dimension())
+                                                                &&effect.reaches(peer.motion().position(),false,viewingSlot.owner.entityInLevel()))
+                                                            viewingSlot.owner.sendPeer(List.of(effect.packet()));
+                                                    }
                                                 }
                                             }
                                         }

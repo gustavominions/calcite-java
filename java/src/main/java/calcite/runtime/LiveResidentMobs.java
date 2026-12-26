@@ -813,6 +813,12 @@ final class LiveResidentMobs {
                 ||mob.sheared||mob.color==color)return false;
         mob.color=color;dirty.add(mob.column());return true;
     }
+    record MooshroomBody(Vec3 position,float height,boolean silent){}
+    MooshroomBody mooshroomBody(Target target){
+        var mob=mobs.get(target.uuid());
+        return mob!=null&&mob.id==target.entity()&&mob.health>0&&!mob.baby()&&mob.name.equals("minecraft:mooshroom")
+                ?new MooshroomBody(mob.pos,(float)mob.height(),mob.presentation.silent()):null;
+    }
     boolean ordinaryMushroomStew(Target target){
         var mob=mobs.get(target.uuid());
         return mob!=null&&mob.id==target.entity()&&mob.health>0&&!mob.baby()

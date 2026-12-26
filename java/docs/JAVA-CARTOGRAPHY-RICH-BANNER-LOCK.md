@@ -12,11 +12,11 @@ on its existing saved-only banner source. This uses the same bounded
 source-proved static label projection as the ordinary saved map
 carrier, but preserves the actual raw label tag in the copied map
 file. The existing canonical dye and unique-position rules remain.
-For rich copies only, the additional bound is at most seven rows with
-strictly increasing distinct initial JavaHashMap buckets, avoiding a
-collision, resize or changed native packed row order. Other rich row
-orders remain unsupported. The existing literal-only copy route is
-unchanged. No dynamic labels, guest marks, frame index, previously
+At this initial rich-copy milestone, the additional bound was at most
+seven rows with strictly increasing distinct initial JavaHashMap
+buckets, avoiding a changed native packed row order. The later
+[JAVA-CARTOGRAPHY-BANNER-LIVE-DURABLE-ORDER.md](JAVA-CARTOGRAPHY-BANNER-LIVE-DURABLE-ORDER.md)
+cut preserves both orders while retaining the seven-row rich bound. No dynamic labels, guest marks, frame index, previously
 changed runtime markers or unproved live raster is admitted.
 
 `StockCartographyTrackingLockOwnerTest` retains its prior literal
@@ -29,10 +29,10 @@ The ordinary result take creates only map 4 from map 3, preserving
 the raw three rows, raster and tracking flag, with the native sound
 and existing actual inserted explorer-target receipt. Its ordinary
 holder receives the actual map packet, and a cold reopen of the
-physical map and player files yields the same body. Interactive,
-oversized, unordered/colliding rich rows and a source with a changed
-runtime projection are refused before consuming inputs or allocating
-a map. Existing physical frame denial remains unchanged.
+physical map and player files yields the same body. Interactive, oversized and changed runtime sources are refused before
+consuming inputs or allocating a map. Unordered/colliding rich rows
+were initially refused; the later order cut supplies the exact bounded
+native ownership and packed order proof. Existing physical frame denial remains unchanged.
 
 The native fixture `stock_cartography_rich_banner_lock_fixture.calx`
 uses real `Menu.click`, `MapData.read`, `locked_copy`, `pack`,

@@ -1,0 +1,10 @@
+# current Calx worldgen.block_entities.fresh_of; 0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0, compiler ff3db0faa923
+minecraft:hopper|minecraft:hopper|{Items:[],TransferCooldown:-1}
+minecraft:shulker_box|minecraft:shulker_box|{}
+minecraft:shulker_box|minecraft:red_shulker_box|{}
+minecraft:furnace|minecraft:furnace|{Items:[],RecipesUsed:{},cooking_time_spent:0,cooking_total_time:0,lit_time_remaining:0,lit_total_time:0,speed_multiplier:1.0f}
+minecraft:blast_furnace|minecraft:blast_furnace|{Items:[],RecipesUsed:{},cooking_time_spent:0,cooking_total_time:0,lit_time_remaining:0,lit_total_time:0,speed_multiplier:1.0f}
+minecraft:smoker|minecraft:smoker|{Items:[],RecipesUsed:{},cooking_time_spent:0,cooking_total_time:0,lit_time_remaining:0,lit_total_time:0,speed_multiplier:1.0f}
+minecraft:brewing_stand|minecraft:brewing_stand|{BrewTime:0,Fuel:0,Items:[],speed_multiplier:1.0f,total_brew_time:0,total_fuel:0}
+minecraft:campfire|minecraft:campfire|{CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,0,0],Items:[]}
+minecraft:campfire|minecraft:soul_campfire|{CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,0,0],Items:[]}

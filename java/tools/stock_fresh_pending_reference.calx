@@ -1,0 +1,21 @@
+/// Direct native reference: run with the pinned upstream source module tree.
+/// Source 0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0, compiler ff3db0faa923.
+module fresh_pending_witness
+import nbt.tag.{Tag}
+import worldgen.block_entities.{fresh_of}
+pub fn main() {
+    for (kind, block) in [
+        ("minecraft:hopper","minecraft:hopper"),
+        ("minecraft:shulker_box","minecraft:shulker_box"),
+        ("minecraft:shulker_box","minecraft:red_shulker_box"),
+        ("minecraft:furnace","minecraft:furnace"),
+        ("minecraft:blast_furnace","minecraft:blast_furnace"),
+        ("minecraft:smoker","minecraft:smoker"),
+        ("minecraft:brewing_stand","minecraft:brewing_stand"),
+        ("minecraft:campfire","minecraft:campfire"),
+        ("minecraft:campfire","minecraft:soul_campfire")
+    ] {
+        let data = fresh_of(String(kind), String(block)) ?? panic("missing native fresh data")
+        println("{kind}|{block}|{Tag.Compound(data).to_snbt()}")
+    }
+}

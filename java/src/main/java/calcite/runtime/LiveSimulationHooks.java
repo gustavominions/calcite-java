@@ -107,6 +107,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         randomBlocks.berryGrowthVibrations(vibrations::berryGrown);
         randomBlocks.soilDirtVibrations(vibrations::soilDirtChanged);
         blocks.soilDirtVibrations(vibrations::soilDirtChanged);
+        blocks.dripleafVibrations(vibrations::dripleafChanged);
         randomBlocks.stockDripstone(new LiveStockDripstone(world,fluids,blocks::blockKind));
     }
     public LivePlayWorld world() { return world; }
@@ -153,7 +154,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public void bindNaturalMelting(TicketedStockWorld owner,StockBlockLoot loot,boolean evaporates){
         var thermal=new LiveThermalMelt(level,world,evaporates,
                 (pos,state,random)->owner.removeNaturalBlock(pos,state,0,loot,random),blocks::fluidPlaced);
-        if(savedVibrationFeedback)thermal.iceVibrations(vibrations::thermalIceCandidate);
+        if(savedVibrationFeedback){
+            thermal.iceVibrations(vibrations::thermalIceCandidate);
+            thermal.snowReceipt((pos,state,random,after)->owner.removeNaturalSnow(pos,state,loot,random,after),vibrations::thermalSnowMelted);
+        }
         randomBlocks.thermalMelt(thermal);
     }
 

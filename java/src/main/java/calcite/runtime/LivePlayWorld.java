@@ -471,6 +471,20 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** The first bite of a stock candle cake leaves plain cake, then its
+     * exact loot and handover belong to the durable flags-3 publication. */
+    boolean biteCandleCake(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        if(StockCakeBites.candleCakeNext(expected)!=state||state<0||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();return true;
+    }
+
     /** Ordinary cake bite, including the last dry cake's removal to air. */
     boolean bitePlainCake(BlockPos pos,int expected,int state,Runnable after)throws IOException{
         check();flush();
@@ -534,6 +548,18 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Natural snow-layer melt after the checked existing empty-loot receipt;
+     * native old-state destroy post occurs after the durable flags3 removal. */
+    boolean replaceThermalSnow(BlockPos pos,int expected,Runnable after)throws IOException{
+        check();flush();
+        if(!LiveThermalMelt.validSnowMelt(expected,0)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),0))return false;
+        var edit=level.lighting().replace(position(pos),0);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();return true;
+    }
     /** Actual random stock ice melt: old-state source-less BLOCK_DESTROY before
      * replacement, native water neighbor notification only after durability. */
     boolean replaceThermalIce(BlockPos pos,int expected,int state,
@@ -803,6 +829,23 @@ public final class LivePlayWorld {
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
         queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();return true;
+    }
+
+    /** Native full composter produce before outward flags 3, then empty
+     * sound; both callbacks follow the physical block replacement. */
+    boolean harvestComposter(BlockPos pos,int expected,int state,Runnable produce,Runnable sound)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        if(!registry.commandText(expected).equals("minecraft:composter[level=8]")
+                ||!registry.commandText(state).equals("minecraft:composter[level=0]")
+                ||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(produce,sound));
         flush();return true;
     }
 

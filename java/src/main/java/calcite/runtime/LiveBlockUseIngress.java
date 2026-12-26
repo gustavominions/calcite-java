@@ -158,6 +158,13 @@ public final class LiveBlockUseIngress {
         this.stations=Objects.requireNonNull(stations);
     }
     private java.util.function.Supplier<StockPlayVitals> cakeVitals;
+    private StockBlockLoot cakeLoot;
+    private java.util.function.BooleanSupplier cakeDrops;
+    void withCakeLoot(StockBlockLoot loot,java.util.function.BooleanSupplier drops){
+        check();if(cakeLoot!=null)throw new IllegalStateException("cake loot already bound");
+        cakeLoot=Objects.requireNonNull(loot);cakeDrops=Objects.requireNonNull(drops);
+    }
+
     void withCakeVitals(java.util.function.Supplier<StockPlayVitals> vitals){
         check();if(cakeVitals!=null)throw new IllegalStateException("cake player status already bound");
         cakeVitals=Objects.requireNonNull(vitals);
@@ -296,6 +303,12 @@ public final class LiveBlockUseIngress {
         @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(StockCakeBites.candleCake(click.state())&&click.held()!=null){
+                var held=StockItemData.name(click.held().item());
+                // Native CandleCakeBlock lets ignition items pass directly to
+                // the item's own action, not through the cake eating hook.
+                if(held.equals("minecraft:flint_and_steel")||held.equals("minecraft:fire_charge"))return BlockResult.PASS;
+            }
             if(click.hit().hand()==Hand.MAIN&&click.state()==StockCakeCandles.WHOLE){
                 var result=blocks.candleOnCake(click.hit().pos(),click.state(),click.held(),player().mode(),inventory);
                 if(result!=BlockResult.EMPTY)return result;
@@ -320,6 +333,14 @@ public final class LiveBlockUseIngress {
             return BlockResult.EMPTY;
         }
         @Override public BlockResult useWithoutItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.hit().hand()==Hand.MAIN&&blocks.name(click.state()).equals("minecraft:composter")){
+                var result=blocks.harvestComposter(click.hit().pos(),click.state(),player().mode(),items);
+                if(result!=BlockResult.PASS)return result;
+            }
+            if(click.hit().hand()==Hand.MAIN&&cakeVitals!=null&&StockCakeBites.candleCake(click.state())){
+                var result=blocks.eatCandleCake(click.hit().pos(),click.state(),player().mode(),inventory,cakeVitals.get(),items,cakeLoot,cakeDrops);
+                if(result!=BlockResult.PASS)return result;
+            }
             if(click.hit().hand()==Hand.MAIN&&cakeVitals!=null&&StockCakeBites.handles(click.state())){
                 var result=blocks.eatPlainCake(click.hit().pos(),click.state(),player().mode(),inventory,cakeVitals.get());
                 if(result!=BlockResult.PASS)return result;

@@ -25,6 +25,13 @@ final class LiveThermalMelt {
         LiveSavedVibrations.Candidate prepare(BlockPos pos,int before,int after);
     }
     private IceVibrations iceVibrations;
+    @FunctionalInterface interface SnowReceipt {boolean remove(BlockPos pos,int state,RandomGenerator random,Runnable after);}
+    @FunctionalInterface interface SnowVibrations {void melted(BlockPos pos,int before);}
+    private SnowReceipt snowReceipt;
+    private SnowVibrations snowVibrations;
+    void snowReceipt(SnowReceipt removal,SnowVibrations output){snowReceipt=Objects.requireNonNull(removal);snowVibrations=Objects.requireNonNull(output);}
+    static boolean validSnowMelt(int before,int after){return before>=0&&before<R.blockStates().size()&&R.blockType(before)==SNOW&&after==0;}
+    static boolean snowMeltReady(int light){return light>11;}
     void iceVibrations(IceVibrations output){iceVibrations=Objects.requireNonNull(output);}
     static boolean iceMeltReady(int blockLight,int dampening){return blockLight>11-dampening;}
     static boolean validIceMelt(int before,int after){return before==ICE&&(after==0||after==WATER);}
@@ -46,7 +53,10 @@ final class LiveThermalMelt {
             return true;
         }
         if(R.blockType(state)!=SNOW)return false;
-        if(level.light(pos,false)>11)snow.remove(pos,state,random);
+        if(snowMeltReady(level.light(pos,false))){
+            if(snowReceipt!=null)snowReceipt.remove(pos,state,random,()->snowVibrations.melted(pos,state));
+            else snow.remove(pos,state,random);
+        }
         return true;
     }
 }
