@@ -81,10 +81,15 @@ public final class StockEmptyMapUseOwnerTest {
                     h->punch.feed(h,false,true,ignored->{throw new AssertionError("predicted swing is peer-only");}));
             var packet=PlayItemUsePackets.write(new PlayItemUsePackets.Use(c.hand(),5,8F,-12F));
             var target=root.resolve("data/minecraft/maps/"+c.id()+".dat");
+            // A stacked map with no physical free destination is still
+            // refused before allocation until its real drop owner exists.
+            for(int n=0;n<PlayerInventory.SLOTS;n++)inventory.inventory().setSlot(n,0,
+                    new Stack(StockItemData.id("minecraft:stone"),64,List.of()));
             inventory.inventory().setMenuSlot(slot,empty(2));
             input.receive(packet,use,receiver::add,ignored->true);
             eq(receiver.size(),0);eq(stats.value(USED,EMPTY),0);eq(Files.notExists(target),true);
             eq(inventory.inventory().menuSlot(slot),empty(2));
+            for(int n=0;n<PlayerInventory.SLOTS;n++)inventory.inventory().setSlot(n,0,null);
             var old=motion.snapshot().profile();
             motion.profile(new Profile(Mode.CREATIVE,Abilities.SURVIVAL,Posture.ON_FOOT,Body.PLAYER));
             inventory.inventory().setMenuSlot(slot,empty(1));
@@ -153,7 +158,7 @@ public final class StockEmptyMapUseOwnerTest {
             else{
                 eq(HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                         .digest(out.getBytes(java.nio.charset.StandardCharsets.UTF_8))),"5263fb023225c349edd143bd38619eec85038b19d8b92e90e78d45a8a775b94c");
-                System.out.println("empty map use: actual main/offhand packets, authoritative floor centers, world-wide durable allocation, native level sound/stat/inventory/swing and unsupported count/creative refusal");
+                System.out.println("empty map use: actual main/offhand packets, authoritative floor centers, world-wide durable allocation, native level sound/stat/inventory/swing and full survival / unauthorized creative refusal");
             }
         }finally{try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
     }

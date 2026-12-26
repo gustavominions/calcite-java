@@ -39,6 +39,7 @@ final class EnvironmentAssets {
     private final Map<String,Set<String>> commandNames = new HashMap<>();
 
     private List<StockTimeMarker> timeMarkers=List.of();
+    private List<StockClockTimeline> clockTimelines=List.of();
     private Map<String, String> language;
     private StockDensityAssets stockDensity;
     private BundledJsonTree componentJson;
@@ -92,11 +93,13 @@ final class EnvironmentAssets {
             result.stockDensity=new StockDensityAssets(functions,routers);
         }
         result.timeMarkers=StockTimeMarker.read(result.timelines);
+        result.clockTimelines=StockClockTimeline.read(result.timelines);
         result.commandNames.replaceAll((key,names) -> Set.copyOf(names));
         return result;
     }
 
     List<StockTimeMarker> timeMarkers(){return timeMarkers;}
+    List<StockClockTimeline> clockTimelines(){return clockTimelines;}
     Map<String, String> language() { return language; }
     StockDensityAssets stockDensity() { return stockDensity; }
     BundledJsonTree componentJson() { return componentJson; }

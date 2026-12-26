@@ -86,12 +86,17 @@ final class StockTeamBoard {
         if(raw==null)return out;
         if(!(raw instanceof ListTag list)||!list.elements().isEmpty()&&list.elementType()!=10)throw new IllegalArgumentException("invalid teams");
         var members=new HashSet<String>();
+        var colorErrors=new ArrayList<String>();
         for(Tag row:list.elements()){
             if(!(row instanceof CompoundTag c))throw new IllegalArgumentException("invalid team");
             String name=string(c,"Name",null);
             if(name==null||name.isEmpty()||out.teams.containsKey(name))throw new IllegalArgumentException("invalid team name");
-            String color=string(c,"TeamColor",null);
-            if(color!=null&&!COLORS.contains(color))throw new IllegalArgumentException("invalid team color");
+            // PlayerTeam.Packed's optional color enum has a partial default
+            // (no color). Recover only this presentation field on a team
+            // whose existing stock static/default-policy gate also passes.
+            Tag color=c.children().get("TeamColor");
+            String colorError=color==null?null:color instanceof StringTag text?
+                    (COLORS.contains(text.value())?null:"Unknown element name: "+text.value()):"Not a string";
             Tag display=component(c,"DisplayName",name),prefix=component(c,"MemberNamePrefix",""),suffix=component(c,"MemberNameSuffix","");
             boolean staticVisual=true;
             try{display=StockTeamText.canonical(display);prefix=StockTeamText.canonical(prefix);suffix=StockTeamText.canonical(suffix);}
@@ -102,6 +107,7 @@ final class StockTeamBoard {
             boolean friendly=flag(c,"AllowFriendlyFire"),invisible=flag(c,"SeeFriendlyInvisibles");
             boolean mutable=staticVisual&&friendly&&invisible&&visibility.equals("always")
                     &&death.equals("always")&&collision.equals("always")&&FIELDS.containsAll(c.children().keySet());
+            if(colorError!=null&&!mutable)throw new IllegalArgumentException("invalid team color");
             var set=new Members();Tag names=c.children().get("Players");
             if(names!=null){
                 if(!(names instanceof ListTag pl)||!pl.elements().isEmpty()&&pl.elementType()!=8)throw new IllegalArgumentException("invalid team members");
@@ -115,10 +121,13 @@ final class StockTeamBoard {
                 var fields=new LinkedHashMap<>(c.children());
                 fields.put("DisplayName",display);
                 fields.put("MemberNamePrefix",prefix);fields.put("MemberNameSuffix",suffix);
+                if(colorError!=null){fields.remove("TeamColor");colorErrors.add(colorError);}
                 stored=new CompoundTag(fields);
             }
             out.teams.put(name,new Team(name,stored,set,mutable));out.order=out.order.added(name);
         }
+        if(!colorErrors.isEmpty())System.getLogger(StockTeamBoard.class.getName()).log(System.Logger.Level.WARNING,
+                "Failed to parse saved data for 'SavedDataType[minecraft:scoreboard]': "+String.join("; ",colorErrors.reversed()));
         return out;
     }
     private static String string(CompoundTag raw,String key,String fallback){

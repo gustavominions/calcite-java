@@ -35,6 +35,7 @@ public final class EnvironmentOracle {
     }
 
     public List<StockTimeMarker> timeMarkers(){return assets.timeMarkers();}
+    public List<StockClockTimeline> clockTimelines(){return assets.clockTimelines();}
 
     public StockDensityAssets stockDensity() { return assets.stockDensity(); }
 

@@ -144,6 +144,22 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return Optional.of(ChunkNbtDocument.createStructureStarts(at,level.minY()>>4,level.height()>>4,tag));
     }
 
+    /** Real set-specific native starts probe, not a partial generated/parked chunk. */
+    public Optional<Set<String>> probeLocateStarts(ChunkPos at){
+        if(knownLocateNames().isEmpty())return Optional.empty();
+        final int limit=30_000_000>>4;
+        if(at.x()<-limit||at.x()>=limit||at.z()<-limit||at.z()>=limit)return Optional.empty();
+        var assets=structureAssets.assets();
+        var starts=new StructureStarts(surfaces,assets,new StructurePlacements(assets,noise,seed,source),
+                seed,noise,level,source,structureAssets.pools());
+        return Optional.of(starts.probeSet("minecraft:nether_complexes",at.x(),at.z()).map(Set::of).orElseGet(Set::of));
+    }
+    public Optional<StockKnownLocate.NearestSelection> locateNearestProbe(String id,calcite.game.BlockPos from,
+            StockKnownLocate.ProbeLook read)throws IOException{
+        var place=knownLocatePlacement(id);
+        return place.isEmpty()?Optional.empty():StockKnownLocate.nearestProbe(seed,place.orElseThrow(),id,from,read);
+    }
+
     /** Stock generator's actual map pass, not a substitute for the nearest answer. */
     public Optional<StockKnownLocate.MapReadSelection> locateMapReads(String id,calcite.game.BlockPos from,
             StockKnownLocate.MapLook read)throws IOException{

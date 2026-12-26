@@ -438,6 +438,9 @@ public final class PreparedCohortService {
         enum MarkerMove { MISSING, ALREADY, MOVED }
         default boolean stockTimeMarkersAvailable(){return false;}
         default List<String> shownTimeMarkers(String clock){return List.of();}
+        record TimelineReading(String clock,long currentTicks,int periodCount){}
+        default List<String> stockTimelineNames(){return List.of();}
+        default Optional<TimelineReading> stockTimeline(String name){return Optional.empty();}
         default MarkerMove moveTimeMarker(String clock,String marker)throws IOException{
             throw new IOException("world time markers are unavailable");
         }

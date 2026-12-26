@@ -540,12 +540,17 @@ final class LiveResidentMobs {
         fields.put("attributes",new ListTag(10,List.of(follow,reinforcements,resistance)));
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
+    // Native Entities.counted/count_batched excludes removed bodies and
+    // persistence, not isAlive. A resident death animation still occupies
+    // global/local natural caps and its spawn-cost observation until the
+    // owner actually removes its row. This is independent of selectors,
+    // hit targets and collision queries, which do test Alive.
     List<Vec3> population(String category,StockSpawnSettings settings){
-        return mobs.values().stream().filter(m->m.health>0&&category.equals(settings.category(m.name))
+        return mobs.values().stream().filter(m->category.equals(settings.category(m.name))
                 &&!m.persistent()).map(m->m.pos).toList();
     }
     List<SpawnDensity> spawnDensity(){
-        return mobs.values().stream().filter(m->m.health>0&&!m.persistent())
+        return mobs.values().stream().filter(m->!m.persistent())
                 .map(m->new SpawnDensity(m.name,m.pos)).toList();
     }
     void sunlight(java.util.function.ToDoubleFunction<BlockPos> source){sunlight=Objects.requireNonNull(source);}

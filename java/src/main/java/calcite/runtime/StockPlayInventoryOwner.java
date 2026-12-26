@@ -227,6 +227,8 @@ public final class StockPlayInventoryOwner {
     }
     private boolean spectatorMode(){return mode.get()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR;}
     private boolean creativeMode(){return mode.get()==calcite.game.AuthoritativeMovement.Mode.CREATIVE;}
+    /** The same authoritative gamemode used by the ordinary creative inventory owner. */
+    boolean creativeItemUseAllowed(){check();return ready.getAsBoolean()&&creativeMode();}
     boolean savedExplorerTarget(StockLockedMapDelivery.ExplorerTarget target){check();return savedExplorerTargets.contains(target);}
     void receivedExplorerTarget(LiveItemEntities.ExplorerOriginReceipt receipt){
         check();
@@ -257,6 +259,7 @@ public final class StockPlayInventoryOwner {
     /** A detached command insertion plan. Overflow must be reserved before commit. */
     final class GivePlan {
         private final Stack[] before, after;
+        private final int selectedAt=selected;
         private final Stack offhandBefore, offhandAfter;
         private final List<Stack> overflow;
         private boolean used;
@@ -265,13 +268,26 @@ public final class StockPlayInventoryOwner {
             this.overflow=List.copyOf(overflow);
         }
         List<Stack> overflow(){return overflow;}
-        void commit() {
+        void commit() { commit(-1,null); }
+        /** Native EmptyMapItem consumes the hand before Inventory.add. A
+         * distinct newly made item cannot change the still-present source. */
+        void consumeOneAndCommit(int handSlot,Stack source){
             check();
-            if(used||!Objects.equals(inventory.worn(PlayerInventory.Equipment.OFFHAND),offhandBefore))
+            if(source==null||source.count()<2||!overflow.isEmpty()||
+                    (handSlot!=45&&handSlot!=36+selected)||
+                    !Objects.equals(inventory.menuSlot(handSlot),source)||
+                    !(handSlot==45?Objects.equals(offhandBefore,offhandAfter):Objects.equals(before[selected],after[selected])))
+                throw new IllegalStateException("give source changed or would overlap");
+            commit(handSlot,new Stack(source.item(),source.count()-1,source.patch()));
+        }
+        private void commit(int consumedSlot,Stack left) {
+            check();
+            if(used||selected!=selectedAt||!Objects.equals(inventory.worn(PlayerInventory.Equipment.OFFHAND),offhandBefore))
                 throw new IllegalStateException("give inventory changed");
             for(int n=0;n<before.length;n++)if(!Objects.equals(inventory.slot(n,selected),before[n]))
                 throw new IllegalStateException("give inventory changed");
             used=true;
+            if(consumedSlot>=0)inventory.setMenuSlot(consumedSlot,left);
             for(int n=0;n<after.length;n++)if(!Objects.equals(before[n],after[n]))inventory.setSlot(n,selected,after[n]);
             if(!Objects.equals(offhandBefore,offhandAfter))inventory.setWorn(PlayerInventory.Equipment.OFFHAND,offhandAfter);
         }

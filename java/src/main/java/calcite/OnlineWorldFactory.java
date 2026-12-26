@@ -267,6 +267,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public boolean stockTimeMarkersAvailable(){return world.stockTimeMarkersAvailable();}
             public List<String> shownTimeMarkers(String clock){return world.shownTimeMarkers(clock);}
             public MarkerMove moveTimeMarker(String clock,String marker){return world.moveTimeMarker(clock,marker);}
+            public List<String> stockTimelineNames(){return world.stockTimelineNames();}
+            public Optional<TimelineReading> stockTimeline(String name){return world.stockTimeline(name);}
             public ClockChange changeClock(String name,boolean add,int amount) {
                 return world.changeClock(name,add,amount);
             }

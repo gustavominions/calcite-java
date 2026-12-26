@@ -64,14 +64,29 @@ public final class LiveBlockUseIngress {
         emptyMapSoundSeed=Objects.requireNonNull(levelSoundSeed);emptyMapOtherSound=Objects.requireNonNull(otherSound);
         emptyMapSwing=Objects.requireNonNull(swing);
     }
-    /** Ordinary one-map server-only use. No creative/full-inventory overflow or
-     * custom side effects are admitted by this route. */
+    /** Ordinary server-only use; a full noncreative overflow needs a
+     * separate exact physical-drop owner. Never allocate before that refusal. */
     private boolean emptyMapInAir(Hand hand,Snapshot current,Stack held,int slot,Consumer<byte[]> send){
-        if(emptyMapOwner==null||playerEntity<0||inventory.tableOpen()||held.count()!=1||!held.patch().isEmpty()
-                ||current.profile().mode()==calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
+        if(emptyMapOwner==null||playerEntity<0||inventory.tableOpen()||held.count()<1||held.count()>64||!held.patch().isEmpty())return false;
+        boolean creative=current.profile().mode()==calcite.game.AuthoritativeMovement.Mode.CREATIVE;
+        if(creative!=inventory.creativeItemUseAllowed())return false;
+        boolean swap=!creative&&held.count()==1;
+        if(!creative&&!swap){
+            // A fresh filled map's ID is only known after durable allocation.
+            // Native first-empty is an unconditional fitting destination;
+            // a full inventory's unknown future-ID merge or drop isn't proved.
+            boolean room=false;
+            for(int n=0;n<calcite.game.PlayerInventory.SLOTS;n++)if(inventory.inventory().slot(n,inventory.selected())==null){room=true;break;}
+            if(!room)return false;
+        }
         var at=current.position();
         var map=emptyMapOwner.freshStockMap(emptyMapDimension,at.x(),at.z());
         if(map==null)return false;
+        // Use the actual normal Inventory.add plan, including selected,
+        // offhand and physical matching stacks before the first empty slot.
+        var give=swap?null:inventory.prepareGive(map,1);
+        if(!creative&&give!=null&&!give.overflow().isEmpty())
+            throw new IllegalStateException("preflight empty map insertion lost room");
         // The map family reached its durable owner before exposing the new ID.
         // The ordinary sound and stat are native before the hand replacement.
         inventory.countUsed(held.item());
@@ -83,9 +98,16 @@ public final class LiveBlockUseIngress {
         }catch(ProtocolException failure){throw new UncheckedIOException(failure);}
         if(!Objects.equals(inventory.inventory().menuSlot(slot),held))
             throw new IllegalStateException("empty map hand changed during allocation");
-        inventory.inventory().setMenuSlot(slot,map);
-        // Native send_inventory advances menu state and forces the remote mirror.
-        inventory.ingress().repair(send);
+        if(swap)inventory.inventory().setMenuSlot(slot,map);
+        else if(creative){
+            // Native Inventory.add with infinite materials discards what
+            // cannot be inserted; a real allocated map ID still exists.
+            give.commit();
+        }else give.consumeOneAndCommit(slot,held);
+        // Native sends full inventory only when noncreative consumed a map.
+        // Creative insertion is published by the ordinary menu's delta pass;
+        // a discarded creative result produces no phantom inventory delta.
+        if(!creative)inventory.ingress().repair(send);
         emptyMapSwing.accept(hand);
         return true;
     }

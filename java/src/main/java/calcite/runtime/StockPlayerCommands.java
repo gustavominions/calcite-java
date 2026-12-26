@@ -207,8 +207,9 @@ public final class StockPlayerCommands {
         var control=timeControl(action,permission);
         var edit=timeEdit(action,permission);
         var marker=world.stockTimeMarkersAvailable()?timeMarker(action,permission):Optional.<String>empty();
+        var timeline=world.stockTimeMarkersAvailable()?timelineQuery(action,permission):Optional.<TimelineQuery>empty();
         boolean query=action.equals("time query time");
-        if(control.isEmpty()&&edit.isEmpty()&&marker.isEmpty()&&!query)return Optional.empty();
+        if(control.isEmpty()&&edit.isEmpty()&&marker.isEmpty()&&timeline.isEmpty()&&!query)return Optional.empty();
         if(!registries.verifiedExport()||(!name.equals("minecraft:overworld")&&!name.equals("minecraft:the_end"))
                 ||registries.networkId(CLOCK_REGISTRY,name).isEmpty())
             return commandReply(true,true,"argument.resource.not_found",
@@ -218,6 +219,7 @@ public final class StockPlayerCommands {
         if(control.isPresent())return Optional.of(applyTimeControl(control.orElseThrow(),clock,dimension,world,access,feedback));
         if(edit.isPresent())return Optional.of(applyTimeEdit(edit.orElseThrow(),clock,dimension,world,access,feedback));
         if(marker.isPresent())return Optional.of(applyTimeMarker(marker.orElseThrow(),clock,dimension,world,access,feedback,source));
+        if(timeline.isPresent())return Optional.of(applyTimelineQuery(timeline.orElseThrow(),clock,dimension,registries,world,feedback));
         var selected=clock.orElseThrow();
         return commandReply(feedback,false,"commands.time.query.absolute",new TranslatableText.Text(new StringTag(name)),
                 new TranslatableText.Number(new LongTag(selected.totalTicks())));
@@ -298,6 +300,38 @@ public final class StockPlayerCommands {
             return Optional.of(new TimeEdit(add,(int)ticks));
         } catch(NumberFormatException invalid) { return Optional.empty(); }
     }
+    public record TimelineQuery(String name,boolean repetitions) {}
+    public static Optional<TimelineQuery> timelineQuery(String command,int permission){
+        if(permission<2||permission>4||!command.startsWith("time query "))return Optional.empty();
+        var parts=command.split(" ",-1);
+        if(parts.length<3||parts.length>4||parts.length==4&&!parts[3].equals("repetition"))return Optional.empty();
+        String token=parts[2];
+        if(token.equals("time")||token.equals("gametime")||token.length()>128
+                ||!token.matches("(?:[a-z0-9_.-]*:)?[a-z0-9_./-]+"))return Optional.empty();
+        String name=token.indexOf(':')<0?"minecraft:"+token:token.startsWith(":")?"minecraft"+token:token;
+        return Optional.of(new TimelineQuery(name,parts.length==4));
+    }
+
+    public static List<byte[]> applyTimelineQuery(TimelineQuery query,Optional<calcite.world.SavedWorldClocks.Clock> clock,
+            String dimension,calcite.wire.PinnedVanillaRegistrySnapshot registry,PreparedCohortService.TicketedWorld world,
+            boolean feedback)throws IOException {
+        String name=query.name();
+        var named=new TranslatableText.Text(new StringTag(name));
+        if(!registry.verifiedExport()||registry.networkId("minecraft:timeline",name).isEmpty())
+            return commandReply(true,true,"argument.resource.not_found",named,
+                    new TranslatableText.Text(new StringTag("minecraft:timeline"))).orElseThrow();
+        if(clock.isEmpty())return noClock(dimension);
+        var reading=world.stockTimeline(name);
+        if(reading.isEmpty())throw new IOException("verified timeline unavailable in stock world");
+        var t=reading.orElseThrow();
+        String chosen=clock.orElseThrow().name();
+        if(!chosen.equals(t.clock()))return commandReply(true,true,"commands.time.wrong_timeline_for_clock",named,
+                new TranslatableText.Text(new StringTag(chosen))).orElseThrow();
+        long value=query.repetitions()?t.periodCount():t.currentTicks();
+        return commandReply(feedback,false,query.repetitions()?"commands.time.query.timeline.repetitions":"commands.time.query.timeline",
+                named,new TranslatableText.Number(new LongTag(value))).orElseThrow();
+    }
+
     /** Native time set first tries a numeric time, then a resource_location marker. */
     public static Optional<String> timeMarker(String command,int permission){
         if(permission<2||permission>4||!command.startsWith("time set ")||timeEdit(command,permission).isPresent())

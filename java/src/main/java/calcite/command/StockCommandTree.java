@@ -280,6 +280,25 @@ public final class StockCommandTree {
         }
         return new CommandTreePacket.Tree(nodes,stock.root());
     }
+    /** Registered stock timeline query and its repetition literal, on the two existing op-only branches. */
+    public static CommandTreePacket.Tree withClockTimelines(CommandTreePacket.Tree stock,int permission,boolean available){
+        if(!available||permission<2||permission>4)return stock;
+        var nodes=new ArrayList<>(stock.nodes());
+        int time=child(nodes,stock.root(),"time"),named=child(nodes,time,"of");
+        int clock=named<0?-1:nodes.get(named).children().getFirst();
+        for(int query:List.of(child(nodes,time,"query"),child(nodes,clock,"query"))){
+            if(query<0)continue;
+            var parent=nodes.get(query);int arg=nodes.size(),repetition=arg+1;
+            var children=new ArrayList<>(parent.children());children.add(arg);
+            nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("timeline",43,
+                    new calcite.wire.PacketWriter().string("minecraft:timeline",32767).toByteArray(),Optional.empty()),
+                    true,false,List.of(repetition),OptionalInt.empty()));
+            nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Literal("repetition"),true,false,List.of(),OptionalInt.empty()));
+            nodes.set(query,new CommandTreePacket.Node(parent.kind(),parent.executable(),parent.restricted(),children,parent.redirect()));
+        }
+        return new CommandTreePacket.Tree(nodes,stock.root());
+    }
+
     private static int child(List<CommandTreePacket.Node> nodes,int parent,String literal){
         if(parent<0)return -1;
         return nodes.get(parent).children().stream().filter(id->nodes.get(id).kind().equals(new CommandTreePacket.Literal(literal)))

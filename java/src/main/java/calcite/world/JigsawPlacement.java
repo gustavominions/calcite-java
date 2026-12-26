@@ -150,10 +150,17 @@ final class JigsawPlacement {
     static List<Piece> generate(JigsawPools assets,Context world,Config config,int x,int z,long seed,
                                 CarverProviders.Bounds generator,WorldgenRandom rng) {
         int height=config.height.draw(rng,generator);
-        return new JigsawPlacement(assets,world,config,rng).generate(new Point(x,height,z),seed);
+        return new JigsawPlacement(assets,world,config,rng).generate(new Point(x,height,z),seed,false);
     }
 
-    private List<Piece> generate(Point position,long seed) {
+    /** Native probing stops after validating and placing the first piece. */
+    static List<Piece> probe(JigsawPools assets,Context world,Config config,int x,int z,long seed,
+                             CarverProviders.Bounds generator,WorldgenRandom rng){
+        int height=config.height.draw(rng,generator);
+        return new JigsawPlacement(assets,world,config,rng).generate(new Point(x,height,z),seed,true);
+    }
+
+    private List<Piece> generate(Point position,long seed,boolean probe) {
         aliases=JigsawAliases.at(config.aliases,seed,position);
         int rotation=random.nextInt(4);
         Pool pool=assets.pool(config.startPool);
@@ -187,6 +194,7 @@ final class JigsawPlacement {
         if (!world.validBiome(centerX,centerY,centerZ) || config.maxDepth<=0) return List.of();
         var center=new Placed(initial,origin.plus(new Point(0,dy,0)),rotation,1,box);
         placed.add(center);
+        if(probe)return List.of(center.piece(config.ignoreWaterlogging));
         var open=new Available(new Box(centerX-config.horizontal,Math.max(centerY-config.vertical,world.bottom()+config.padBottom),
                 centerZ-config.horizontal,centerX+config.horizontal,
                 Math.min(centerY+config.vertical,world.top()-config.padTop),centerZ+config.horizontal));

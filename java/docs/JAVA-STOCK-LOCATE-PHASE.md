@@ -195,3 +195,63 @@ map-reference claiming or native main-thread pass timing port. This
 private dependency is not called by live locate dispatch or public
 replay, and no tag-80 generated-read acceptance is enabled. Ordinary
 cached-only/physical positive search and replay guards remain intact.
+
+## private command-to-nearest and deferred map-read owner
+
+The narrow unknown-candidate nearest pass now probes the actual weighted
+nether_complexes set, separate from the map pass's full generate-starts.
+This is the source `starts_at` / `start_of_set_idx` route: placement
+eligibility first, the same seeded weighted retry loop, then the actual
+structure start. Ordinary fortress generation is unchanged; Jigsaw's
+explicit probe validates the initial piece (pool, connector, bounds,
+padding, biome and depth) and stops before child assembly, as native
+`w.probing` does. A probe is not a generated/parked document and never
+enters the generator's starts cache. The bounded stock one-set nearest
+pass sorts candidate distances with x/z ties and stops when a later
+ring cannot beat the result. Map-read collection instead uses the
+existing ring-edge order and actual complete starts.
+
+A private ticket-level command owner accepts the same direct verified-name
+operator parser and finite Nether source coordinates as the ordinary
+cached-only command. It submits one detached worker with the actual
+known-start snapshot and a shared physical look cache across both passes.
+Known physical/held starts bypass the set probe; only actual absence or
+the supported physical starts-only row permits generation. A cached
+physical observation is not emitted as another read in the second pass.
+No unknown raw save or forged start is accepted. The owner refuses
+invalid/stale/unsupported selections, duplicate commands, wrong
+permission/dimension, nested or unverified names, and diagnostic
+record/replay. A successful actual nearest result is accepted once and
+can be rendered by the existing native-format command response. A
+later explicit owner cut consumes its real map selection through the
+ordered level-44 stage owner. There is no map read ticket at answer
+acceptance. No captured output, synthetic structure body or arbitrary
+coordinate is inserted. The bounded worker currently completes both
+passes before handing its answer back; this is not evidence of native
+independent answer/reads arrival timing.
+
+StockLocateCommandOwnerTest runs the actual stock fixed Nether seed 42,
+operator source (415.5,64,415.75), direct bastion_remnant command.
+Independent 0a957126 native `structures/starts` witnesses cover six
+candidate columns (114,577 inner starts bytes). All full start hashes
+and the set-specific probe's selected members agree (including two
+real bastions and four fortresses; non-placement returns no start).
+The actual nearest candidate is (19,30), response (304,~ ,480),
+horizontal distance 128, while the map pass's target is (-21,47).
+With a blocked worker the answer and reads are pending; after actual
+completion the nearest answer is accepted once, then the three deferred
+reads (0,0), (-15,-17), (-21,47) enter the stage owner in source order.
+The nearest-only candidate has no ticket or save; the generated map
+target parks at normal expiry, existing physical rows remain bytewise
+unchanged, and no FULL promotion is made. The fixture exercises the
+existing exact-format feedback helper (the separately pinned native
+component test remains green), early-proto refusal and audit guard.
+The nearest/map search order is source-backed and the six actual start
+bodies are native witnesses; this is not a native whole-command/server
+arrival oracle or a direct official-client test.
+
+Public packet command dispatch remains the earlier cached-only subset,
+with no tag-80 generated-read replay activation. Complete POI/legacy and
+provider arbitration, generalized structures/placement, native
+independent reply timing and full recording/replay of actual
+level-44 jobs still require separate proof.

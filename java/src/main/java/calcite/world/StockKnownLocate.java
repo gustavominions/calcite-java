@@ -68,6 +68,53 @@ public final class StockKnownLocate {
         return Optional.of(new Proof(answer,reads));
     }
 
+    /** A nearest-pass observation: known physical/held names or actual set probe. */
+    public record ProbeObservation(StockLocateStarts look,Optional<Set<String>> probe){
+        public ProbeObservation{
+            Objects.requireNonNull(look);probe=probe.map(Set::copyOf);
+            if(look.known().isPresent()&&probe.isPresent())throw new IllegalArgumentException("known starts need no probe");
+        }
+    }
+    @FunctionalInterface public interface ProbeLook{ProbeObservation at(ChunkPos at)throws IOException;}
+    public record NearestSelection(Found answer,List<Scan> scans){
+        public NearestSelection{Objects.requireNonNull(answer);scans=List.copyOf(scans);}
+    }
+    public record CommandSelection(NearestSelection nearest,MapReadSelection map){
+        public CommandSelection{Objects.requireNonNull(nearest);Objects.requireNonNull(map);}
+    }
+    static Optional<NearestSelection> nearestProbe(long seed,StructurePlacements.RandomSpread place,String structure,
+                                                 BlockPos from,ProbeLook look)throws IOException{
+        if(Math.abs((long)from.x())>=29_999_984||Math.abs((long)from.z())>=29_999_984)return Optional.empty();
+        int cx=from.x()>>4,cz=from.z()>>4;
+        ChunkPos best=null;long bestD=Long.MAX_VALUE;var scans=new ArrayList<Scan>();
+        for(int r=0;r<PROBE_LIMIT;r++){
+            long near=Math.max(0L,(long)(r-1)*place.spacing()*16-16);
+            if(near*near>=bestD)break;
+            var order=new ArrayList<Candidate>();
+            for(var c:ring(seed,place,cx,cz,r)){
+                long d=square(from,c);if(d<bestD)order.add(new Candidate(d,c));
+            }
+            order.sort(NEAREST);
+            for(var candidate:order){
+                if(candidate.distance>=bestD)break;
+                var at=candidate.column;
+                if(at.x()<-LIMIT||at.x()>=LIMIT||at.z()<-LIMIT||at.z()>=LIMIT)return Optional.empty();
+                var observed=look.at(at);
+                if(!observed.look().column().equals(at))throw new IOException("misrouted nearest start observation");
+                observed.look().read().ifPresent(scans::add);
+                var names=observed.look().known().or(()->observed.probe());
+                if(names.isEmpty())return Optional.empty();
+                if(names.orElseThrow().contains(structure)){best=at;bestD=candidate.distance;break;}
+            }
+            if(r+1==PROBE_LIMIT&&Math.max(0L,(long)r*place.spacing()*16-16)*
+                    Math.max(0L,(long)r*place.spacing()*16-16)<bestD)return Optional.empty();
+        }
+        if(best==null)return Optional.empty();
+        var answer=new Found(Optional.of(new BlockPos(best.x()<<4,0,best.z()<<4)),Optional.empty(),structure,
+                -1,false,true,OptionalLong.empty(),List.of(),List.of(),0,List.of(),List.of(),scans);
+        return Optional.of(new NearestSelection(answer,scans));
+    }
+
     /** One map-pass observation from an actual storage/generator worker. A forced
      * load corresponds to native Saved.Load; missing/Made candidates only enter the
      * reads list when real generation finds the requested start. */

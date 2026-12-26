@@ -184,8 +184,18 @@ final class StructureStarts {
         return List.copyOf(result);
     }
 
-    private Start weighted(List<StructurePlacements.Member> options,int cx,int cz) {
-        if(options.size()==1) return generate(options.getFirst(),cx,cz);
+    /** One set's native starts_at probe, never installed in the real starts cache. */
+    java.util.Optional<String> probeSet(String name,int cx,int cz){
+        var entry=placement.eligible().stream().filter(e->e.name().equals(name)).findFirst();
+        if(entry.isEmpty()||!placement.canStart(entry.orElseThrow(),cx,cz))return java.util.Optional.empty();
+        var found=weighted(entry.orElseThrow().members(),cx,cz,true);
+        return found==null?java.util.Optional.empty():java.util.Optional.of(found.id());
+    }
+    private Start weighted(List<StructurePlacements.Member> options,int cx,int cz){
+        return weighted(options,cx,cz,false);
+    }
+    private Start weighted(List<StructurePlacements.Member> options,int cx,int cz,boolean probe) {
+        if(options.size()==1) return generate(options.getFirst(),cx,cz,probe);
         var candidates=new ArrayList<>(options);
         int total=candidates.stream().mapToInt(StructurePlacements.Member::weight).sum();
         var rng=WorldgenRandom.legacy(0);
@@ -195,14 +205,14 @@ final class StructureStarts {
             int index=0;
             while((pick-=candidates.get(index).weight())>=0) index++;
             var candidate=candidates.remove(index);
-            var result=generate(candidate,cx,cz);
+            var result=generate(candidate,cx,cz,probe);
             if(result!=null) return result;
             total-=candidate.weight();
         }
         return null;
     }
 
-    private Start generate(StructurePlacements.Member choice,int cx,int cz) {
+    private Start generate(StructurePlacements.Member choice,int cx,int cz,boolean probe) {
         if(choice.biomes().stream().noneMatch(possibleBiomes::contains)) return null;
         var definition=assets.definition(choice.name());
         String type=SurfaceAssets.text(definition.get("type"));
@@ -224,12 +234,7 @@ final class StructureStarts {
             case "minecraft:woodland_mansion" -> MansionStarts.generate(x,z,rng,this,allowed);
             case "minecraft:jigsaw" -> jigsawPools!=null && definition.get("start_pool") instanceof String root
                     && jigsawPools.has(ClimateRouter.qualified(root))
-                    ? JigsawPlacement.generate(jigsawPools,new JigsawPlacement.Context() {
-                        public int bottom() { return level.minY(); }
-                        public int top() { return level.topExclusive()-1; }
-                        public int surfaceHeight(int a,int b) { return first(a,b,false)+1; }
-                        public boolean validBiome(int a,int y,int b) { return valid(a,y,b,allowed); }
-                    },JigsawPlacement.Config.read(definition),x,z,seed,gen,rng) : null;
+                    ? jigsawStart(definition,allowed,x,z,rng,probe) : null;
             default -> null;
         };
         if(templates!=null) return templates.isEmpty()?null:new Start(choice.name(),cx,cz,templates);
@@ -259,6 +264,19 @@ final class StructureStarts {
     private static final int[] WARM={1,2,3,4,5,6,7,8}, LARGE_WARM={4,5,6,7}, LARGE_COLD={1,2,3,8};
     private static final ChunkProperties PROPERTIES=ChunkProperties.vanilla26_4_1();
     private static final int AIR=SurfaceAssets.state("minecraft:air");
+
+    private List<Piece> jigsawStart(Map<?,?> definition,Set<String> allowed,int x,int z,
+                                    WorldgenRandom rng,boolean probe){
+        var context=new JigsawPlacement.Context(){
+            public int bottom(){return level.minY();}
+            public int top(){return level.topExclusive()-1;}
+            public int surfaceHeight(int a,int b){return first(a,b,false)+1;}
+            public boolean validBiome(int a,int y,int b){return valid(a,y,b,allowed);}
+        };
+        var config=JigsawPlacement.Config.read(definition);
+        return probe?JigsawPlacement.probe(jigsawPools,context,config,x,z,seed,gen,rng)
+                :JigsawPlacement.generate(jigsawPools,context,config,x,z,seed,gen,rng);
+    }
 
     private List<Piece> igloo(int x,int z,Set<String> allowed,WorldgenRandom rng) {
         if(!center(x,z,allowed,false)) return List.of();

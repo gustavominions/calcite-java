@@ -1,0 +1,105 @@
+module rig.port_empty_map_insertion
+import registry.registries.{Registries,builtin_registries}
+import registry.components.{ItemCodecs}
+import nbt.tag.{Tag}
+import world.inventory.{Inventory}
+import world.menu.{Menu,Slots,Clicker,add_item}
+import registry.streams.{Streams,network_id}
+import world.maps.{MapData,Maps,filled_map,next_map_id}
+import server.counters.{Drawn}
+import world.stats.{PlayerStats}
+import world.item.{ItemStack,SentStack}
+import random.xoroshiro.{mix_stafford13}
+import protocol.play.{ClientboundSoundEntity,SoundHolder,ClientboundContainerSetContent,ClientboundContainerSetSlot,ClientboundSwingAnimation}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn basic(name:String,count:i32)->Tag{
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert(String("id"),Tag.Str(name.copy()));fields.insert(String("count"),Tag.Int(count))
+    return Tag.Compound(fields)
+}
+fn counted(stack:Tag,count:i32)->Tag{
+    let Tag.Compound(m)=stack else panic("stack")
+    var fields=m.copy()
+    fields.insert(String("count"),Tag.Int(count))
+    return Tag.Compound(fields)
+}
+fn wire_stack(s:Tag?,streams:Streams,r:Registries)->SentStack{
+    if let given=s{return ItemStack.from_saved(given).sent(streams,r)}
+    return SentStack.empty()
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    let streams=Streams.new()
+    var codecs=ItemCodecs.new(Shared(r.copy()));codecs.bind_defaults()
+    var maps=Maps{last:6,index_looked:true}
+    var ids=Drawn.alone(6)
+    // Three overworld sound events and two End events, separate level streams.
+    let golden=-7046029254386353131i64
+    let first=mix_stafford13(golden)
+    let second=mix_stafford13(golden.wrapping_add(golden))
+    let third=mix_stafford13(golden.wrapping_add(golden).wrapping_add(golden))
+    for (dimension,x,z,hand,entity,sound_seed,count,creative,full,merge) in [
+        (String("minecraft:overworld"),-64.01,63.99,0,11,first,2,false,false,false),
+        (String("minecraft:overworld"),63.99,-192.01,1,12,second,3,false,false,true),
+        (String("minecraft:overworld"),128.75,-0.01,0,13,third,1,true,false,false),
+        (String("minecraft:the_end"),0.5,0.5,0,14,first,64,true,true,false),
+        (String("minecraft:the_end"),-128.5,192.1,1,15,second,2,true,false,true)] {
+        let id=next_map_id(mut maps,mut ids,u64.wrap(i64(entity)))!
+        let d=MapData.fresh(x.floor(),z.floor(),0,true,false,dimension.copy())
+        var stats=PlayerStats{scoring:true}
+        stats.award(String("minecraft:used"),String("minecraft:map"),1)
+        assert(d.colors.all(|v|v==0),"native fresh blank raster")
+        println("{id} {d.dimension} {d.center_x} {d.center_z} {d.scale} {d.tracking} {d.unlimited} {d.locked} {d.colors.len()} {stats.value(String("minecraft:used"),String("minecraft:map"))}")
+        maps.set(id,d)
+        let sid=network_id(r,String("minecraft:sound_event"),String("minecraft:ui.cartography_table.take_result"))!
+        var sound=Writer.new()
+        write_packet(ClientboundSoundEntity{sound:SoundHolder{id:sid+1},source:7,entity:entity,volume:1.0f32,pitch:1.0f32,seed:sound_seed},State.Play,mut sound)
+        println("{hex(sound.into_bytes())}")
+        var inv=Inventory.empty()
+        let slot=if hand==0{36usize}else{45usize}
+        if full{
+            for n in 0..36{inv.set_item_raw(usize.wrap(n),some(basic(String("minecraft:stone"),64)))}
+        }
+        if merge{inv.set_menu_slot(36,some(counted(filled_map(id),63)))}
+        inv.set_menu_slot(slot,some(basic(String("minecraft:map"),count)))
+        var menu=Menu()
+        menu.sent_all(Slots{inv:inv.copy()})
+        if not creative{inv.set_menu_slot(slot,some(basic(String("minecraft:map"),count-1)))}
+        let rest=add_item(mut inv,filled_map(id),codecs,Clicker{infinite:creative,creative:creative})
+        assert(rest==none,"native Inventory.add including infinite full discard")
+        if not creative{
+            var slots=List<SentStack>()
+            for n in 0..46{slots.push(wire_stack(inv.menu_slot(usize.wrap(n)),streams,r))}
+            var inventory=Writer.new()
+            write_packet(ClientboundContainerSetContent{container_id:0,state_id:2,items:slots,carried:SentStack.empty()},State.Play,mut inventory)
+            println("{hex(inventory.into_bytes())}")
+        } else{
+            // No immediate send_inventory in creative. Instead native
+            // broadcast_inventory tests the ordinary remote slot mirror.
+            var state=1
+            var sent=false
+            for n in 0..46{
+                let current=inv.menu_slot(usize.wrap(n))
+                if menu.sync_slot(usize.wrap(n),current.copy(),codecs){
+                    state+=1;sent=true
+                    var w=Writer.new()
+                    write_packet(ClientboundContainerSetSlot{container_id:0,state_id:state,slot:i16.wrap(n),stack:wire_stack(current,streams,r)},State.Play,mut w)
+                    println("{hex(w.into_bytes())}")
+                }
+            }
+            if not sent{println("-")}
+        }
+        var swing=Writer.new()
+        write_packet(ClientboundSwingAnimation{entity_id:entity,hand:hand,kind:1,duration:6},State.Play,mut swing)
+        println("{hex(swing.into_bytes())}")
+    }
+    assert(maps.last==11 and maps.peek_saves().len()==6,"five map data and one index")
+}

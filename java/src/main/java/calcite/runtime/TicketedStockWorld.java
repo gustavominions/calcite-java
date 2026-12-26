@@ -90,6 +90,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         boolean difficultyChanged;
         private SavedWorldStart.StockClockSave clockSave;
         private List<calcite.world.StockTimeMarker> timeMarkers;
+        private List<calcite.world.StockClockTimeline> clockTimelines;
         private final java.util.Map<String,String> defaultClock=new java.util.HashMap<>();
         private record ClockNotice(String dimension,long age,List<PinnedJoinWire.NamedClock> readings){}
         private final java.util.List<ClockNotice> clockNotices=new java.util.ArrayList<>();
@@ -680,7 +681,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         /** Only the existing verified vanilla-only pack selection owns these stock markers. */
         public void bindTimeMarkers(SavedWorldStart save,calcite.world.EnvironmentOracle environment){
             check();
-            if(save.dataPacks().enabled().equals(List.of("vanilla")))timeline.timeMarkers=environment.timeMarkers();
+            if(save.dataPacks().enabled().equals(List.of("vanilla"))){
+                timeline.timeMarkers=environment.timeMarkers();
+                timeline.clockTimelines=environment.clockTimelines();
+            }
         }
         public void spawnSky(SavedWorldStart save,calcite.world.EnvironmentOracle environment,StockWeatherCycle weather,
                              StockSpawnSettings biomeWeather){
@@ -846,6 +850,19 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             check();
             return timeline.timeMarkers==null?List.of():timeline.timeMarkers.stream()
                     .filter(m->m.clock().equals(clock)&&m.shown()).map(calcite.world.StockTimeMarker::name).toList();
+        }
+        @Override public List<String> stockTimelineNames(){
+            check();return timeline.clockTimelines==null?List.of():timeline.clockTimelines.stream()
+                    .map(calcite.world.StockClockTimeline::name).toList();
+        }
+        @Override public java.util.Optional<PreparedCohortService.TicketedWorld.TimelineReading> stockTimeline(String name){
+            check();
+            if(timeline.clockTimelines==null)return java.util.Optional.empty();
+            // Native timeline_at reads its own global clock, not the source's effective realm bank.
+            return timeline.clockTimelines.stream().filter(t->t.name().equals(name)).findFirst().map(t->{
+                long total=timeline.globalClock(t.clock()).totalTicks();
+                return new PreparedCohortService.TicketedWorld.TimelineReading(t.clock(),t.currentTicks(total),t.periodCount(total));
+            });
         }
         @Override public PreparedCohortService.TicketedWorld.MarkerMove moveTimeMarker(String clock,String marker){
             check();return timeline.marker(clock,marker);
