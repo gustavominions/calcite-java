@@ -79,7 +79,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         record Promote(ResumedTerrain held,Finish finish) implements SavedRead {}
     }
 
+    /** Physical stage read: a missing slot is different from an unsupported saved input. */
+    public sealed interface StartsRead {
+        enum Empty implements StartsRead { MISSING,REFUSED }
+        record Loaded(ChunkNbtDocument document) implements StartsRead {}
+    }
     public interface Storage {
+        default boolean supportsStartsStage()throws IOException{return false;}
+        default StartsRead readStartsStage(ChunkPos at)throws IOException{return StartsRead.Empty.REFUSED;}
+        /** Park a fresh starts-only body if its physical slot is still absent. */
+        default boolean parkStartsStage(ChunkPos at,ChunkNbtDocument document,AtomicBoolean permitted)throws IOException{return false;}
         /** Resolve a loaded document in the same template context as unheld starts. */
         default calcite.world.SavedStructureIndex structureIndex(ChunkNbtDocument document){return document.stockStructures();}
         /** Cannot assume unkeyed structure placement for custom or protected worlds. */
@@ -238,6 +247,79 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final LinkedHashSet<ChunkPos> inhabitedDirty=new LinkedHashSet<>();
     private InhabitedPass pendingInhabited;
     private final Map<ChunkPos,Future<?>> withdrawing=new HashMap<>();
+    private record StartsBody(ChunkNbtDocument document,boolean generated){}
+    private static final class StartsWork {
+        final ChunkDistanceManager.Demand demand;
+        final AtomicBoolean permitted=new AtomicBoolean(true);
+        Future<Optional<StartsBody>> job;
+        StartsBody accepted;
+        boolean declined;
+        StartsWork(ChunkDistanceManager.Demand demand){this.demand=demand;}
+    }
+    private final Map<ChunkPos,StartsWork> startsWork=new LinkedHashMap<>();
+    private boolean startsStageUsed;
+    private java.util.function.Consumer<ChunkPos> startsChanged=ignored->{};
+    void onStartsChanged(java.util.function.Consumer<ChunkPos> changed){check();startsChanged=Objects.requireNonNull(changed);}
+
+    boolean supportsStartsStage()throws IOException{
+        check();return stockReadyTape==null&&storage.supportsStartsStage()
+                &&generate instanceof StockWorldGeneration stock&&!stock.knownLocateNames().isEmpty();
+    }
+    /** Explicit level-44 owner turn. Ordinary FULL and light-border scheduling do not
+     * launch these new workers, and diagnostic tapes still refuse this unported cut. */
+    boolean advanceStartsStage(ChunkPos at)throws IOException{
+        check();if(stopping||!supportsStartsStage()||tickets.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return false;
+        var demand=tickets.startsDemand(at.pack()).orElse(null);
+        var current=startsWork.get(at);
+        if(current!=null&&!current.demand.equals(demand)){retireStarts(at,current);current=null;}
+        if(demand==null)return false;
+        if(current==null){
+            if(inFlight()>=flightLimit()||startsWork.size()>=32)return false;
+            var prior=withdrawing.get(at);
+            if(prior!=null){if(!prior.isDone())return false;withdrawing.remove(at);}
+            var stock=(StockWorldGeneration)generate;var made=new StartsWork(demand);
+            made.job=workers.submit(()->{
+                if(!made.permitted.get())return Optional.empty();
+                var read=storage.readStartsStage(at);
+                if(!made.permitted.get())return Optional.empty();
+                if(read instanceof StartsRead.Loaded loaded)
+                    return Optional.of(new StartsBody(loaded.document(),false));
+                if(read!=StartsRead.Empty.MISSING)return Optional.empty();
+                return stock.freshLocateStarts(at).filter(doc->made.permitted.get()).map(doc->new StartsBody(doc,true));
+            });
+            startsWork.put(at,made);startsStageUsed=true;return false;
+        }
+        if(current.accepted!=null)return true;
+        if(current.declined||!current.job.isDone())return false;
+        try{
+            var body=current.job.get();
+            if(body.isEmpty()){current.declined=true;return false;}
+            var got=body.orElseThrow();
+            if(!got.document().position().equals(at)||!(got.document().tag().children().get("structures") instanceof CompoundTag)||
+                    got.generated()&&!got.document().status().filter("minecraft:structure_starts"::equals).isPresent())
+                throw new IOException("invalid detached starts body");
+            current.accepted=got;startsChanged.accept(at);return true;
+        }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("starts worker interrupted",interrupted);}
+        catch(ExecutionException failed){throw failed.getCause() instanceof IOException io?io:new IOException("starts worker failed",failed.getCause());}
+    }
+    Optional<ChunkNbtDocument> startsStage(ChunkPos at){
+        check();var current=startsWork.get(at);
+        return current==null||current.accepted==null||tickets.startsDemand(at.pack()).filter(current.demand::equals).isEmpty()
+                ||tickets.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER?Optional.empty():Optional.of(current.accepted.document());
+    }
+    private void retireStarts(ChunkPos at,StartsWork current){
+        // Only an accepted freshly generated proto is parked. Never overwrite newer
+        // disk terrain or turn a read-only saved proto into a generated body.
+        try{
+            if(current.accepted!=null&&current.accepted.generated())
+                storage.parkStartsStage(at,current.accepted.document(),current.permitted);
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        finally{
+            current.permitted.set(false);
+            if(startsWork.remove(at,current)&&!current.job.isDone())withdrawing.put(at,current.job);
+            if(current.accepted!=null)startsChanged.accept(at);
+        }
+    }
     // Track writes while detached halo reads are outstanding. Old entries are bounded;
     // eviction forces a conservative reread for older snapshots.
     private final java.util.LinkedHashMap<ChunkPos,Long> writeRevisions=new java.util.LinkedHashMap<>();
@@ -295,7 +377,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private String stockReadyDimension;
     void bindStockReadyAudit(ReplayInputTape tape,String dimension){
         check();
-        if(stockReadyTape!=null||!work.isEmpty()||lastReadyOrder!=0||!tape.stockViewAudit())
+        if(stockReadyTape!=null||startsStageUsed||!work.isEmpty()||lastReadyOrder!=0||!tape.stockViewAudit())
             throw new IllegalStateException("invalid stock FULL audit binding");
         stockReadyTape=tape;stockReadyDimension=Objects.requireNonNull(dimension);
     }
@@ -671,6 +753,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 } else retire(at,current);
             }
         }
+        for(var entry:List.copyOf(startsWork.entrySet())){
+            var at=entry.getKey();var current=entry.getValue();
+            if(tickets.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER||
+                    tickets.startsDemand(at.pack()).filter(current.demand::equals).isEmpty())retireStarts(at,current);
+        }
         reapWithdrawals();
     }
 
@@ -679,6 +766,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     void stopLaunching() {
         check();
         stopping=true;
+        for(var entry:List.copyOf(startsWork.entrySet()))if(entry.getValue().accepted==null)retireStarts(entry.getKey(),entry.getValue());
         for(var e:List.copyOf(borders.entrySet()))retireBorder(e.getKey(),e.getValue());
         for(var entry:java.util.List.copyOf(work.entrySet())) {
             var current=entry.getValue();
@@ -692,6 +780,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     void abortLaunching(){
         check();stopping=true;closingStockReplay=true;
         for(var b:borders.values())b.permit.set(false);
+        for(var s:startsWork.values())if(s.accepted==null)s.permitted.set(false);
         for(var w:work.values())if(w.full==null)w.permitted.set(false);
     }
 
@@ -708,6 +797,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         for(var current:work.values())if(!observedDone(current.job))count++;
         for(var border:borders.values())if(!observedDone(border.job))count++;
         for(var job:withdrawing.values())if(!observedDone(job))count++;
+        for(var s:startsWork.values())if(!s.job.isDone())count++;
         return count;
     }
 
@@ -785,6 +875,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     current.full.document()==null||current.editable==null)continue;
             known.put(at,java.util.Set.copyOf(storage.structureIndex(current.editable.originalDocument()).startNames()));
         }
+        for(var at:startsWork.keySet())startsStage(at).ifPresent(doc->known.put(at,storage.structureIndex(doc).startNames()));
         var snapshot=Map.copyOf(known);var used=new java.util.concurrent.atomic.AtomicBoolean();
         return Optional.of(()->{
             if(Thread.currentThread()==owner||!used.compareAndSet(false,true))
@@ -810,6 +901,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();
         var held=editable(at);
         if(held.isPresent())return StockLocateStarts.held(at,structureIndex(held.get().originalDocument()).startNames());
+        var proto=startsStage(at);
+        if(proto.isPresent())return StockLocateStarts.held(at,structureIndex(proto.orElseThrow()).startNames());
         if(cached!=null)return StockLocateStarts.held(at,cached);
         return readDisk?storage.locateStarts(at):StockLocateStarts.unknown(at);
     }
@@ -1183,18 +1276,27 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("chunk frontier requires its live owner");
     }
     @Override public void close(){
-        check();
+        check();RuntimeException failure=null;
         try {
             closingStockReplay=true;
-            checkpointInhabited(gameTime.getAsLong());
-            for(var slot:List.copyOf(work.entrySet()))beforeEviction(slot.getKey(),slot.getValue());
-        }
-        catch(IOException failure){throw new UncheckedIOException(failure);}
-        finally {
+            // A parked starts error must not skip the established FULL metadata drain.
+            for(var entry:List.copyOf(startsWork.entrySet()))try{retireStarts(entry.getKey(),entry.getValue());}
+            catch(RuntimeException error){if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);}
+            try{
+                checkpointInhabited(gameTime.getAsLong());
+                for(var slot:List.copyOf(work.entrySet()))beforeEviction(slot.getKey(),slot.getValue());
+            }catch(IOException io){
+                var error=new UncheckedIOException(io);
+                if(failure==null)failure=error;else failure.addSuppressed(error);
+            }catch(RuntimeException error){if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);}
+        }finally {
             closed=true;
             for(var current:work.values())current.permitted.set(false);
             for(var border:borders.values())border.permit.set(false);
-            borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();inhabitedDirty.clear();
+            for(var stage:startsWork.values())stage.permitted.set(false);
+            startsWork.clear();borders.clear();deferredBorders.clear();work.clear();withdrawing.clear();inhabitedDirty.clear();
         }
+        if(failure!=null)throw failure;
     }
+
 }

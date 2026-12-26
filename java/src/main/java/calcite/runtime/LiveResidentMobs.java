@@ -130,7 +130,8 @@ final class LiveResidentMobs {
             this(entity,uuid,type,position,yaw,color,baby,variant,ground,null,null,null);
         }
     }
-    record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand,float eyes,ResidentHostileSight sight) {}
+    record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand,float eyes,ResidentHostileSight sight,
+                  String scoreboardName) {}
     record SpawnDensity(String type,Vec3 position) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
@@ -597,14 +598,26 @@ final class LiveResidentMobs {
         return resident!=null&&resident!=mob&&resident.health>0?resident:null;
     }
     UUID goalTarget(UUID who){var mob=mobs.get(who);return mob==null?null:mob.target;}
-    private void finishAlert(Mob mob){
+    private final ResidentTeamMembership teams=new ResidentTeamMembership();
+    void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){teams.bind(save);}
+    private boolean mayTarget(Mob mob,UUID target,Player player){
+        return teams.allows(mob.uuid,target,player!=null,player==null?null:player.scoreboardName());
+    }
+    private void finishAlert(Mob mob)throws IOException{
         if(mob.alert==null)return;
+        // A settled attack or callback before this boundary may have killed
+        // the hurter or committed a team edit in this very turn.
+        teams.refresh();
+        var hurter=players.get(mob.alert);
+        var residentHurter=hurter==null?residentTarget(mob,mob.alert):null;
         var near=alertBox(mob.alertAt,mob.followRange);
-        // CAL-3171: a live resident target is as real as a player target. In particular
-        // an alert must not redirect a zombie already pursuing another resident.
-        for(var ally:mobs.values())if(ally!=mob&&ally.name.equals(mob.name)&&ally.health>0
-                &&!players.containsKey(ally.target)&&residentTarget(ally,ally.target)==null
-                &&!mob.alert.equals(ally.uuid)&&near.intersects(ally.box()))retarget(ally,mob.alert);
+        // CAL-3171: refresh the hurter's and every ally's existing living
+        // target. Do not replace a valid target; do not call an ally of
+        // the hurter or set a dead/missing hurter as a new target.
+        if(hurter!=null||residentHurter!=null)
+            for(var ally:mobs.values())if(ally!=mob&&ally.name.equals(mob.name)&&ally.health>0
+                    &&!players.containsKey(ally.target)&&residentTarget(ally,ally.target)==null
+                    &&mayTarget(ally,mob.alert,hurter)&&near.intersects(ally.box()))retarget(ally,mob.alert);
         mob.alert=null;mob.alertAt=null;
     }
     private void finishResidentAttack(Mob mob,LiveItemEntities owner)throws IOException{
@@ -665,6 +678,9 @@ final class LiveResidentMobs {
         follow(id,entity,player,mainHand,offHand,ResidentHostileSight.PLAIN);
     }
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,ResidentHostileSight sight){
+        follow(id,entity,player,mainHand,offHand,sight,null);
+    }
+    void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,ResidentHostileSight sight,String scoreboardName){
         var mode=player.profile().mode();
         if(!player.loaded()||!player.profile().body().alive()
                 ||mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
@@ -672,7 +688,7 @@ final class LiveResidentMobs {
             players.remove(id);return;
         }
         var body=player.profile().body();
-        var seen=new Player(entity,player.position(),player.box(),mainHand,offHand,(float)body.pose().eyeHeight(body.scale()),sight);
+        var seen=new Player(entity,player.position(),player.box(),mainHand,offHand,(float)body.pose().eyeHeight(body.scale()),sight,scoreboardName);
         var old=nearbyPlayers.put(id,seen);
         if(old==null||!old.position().equals(seen.position()))despawnPlayers.clear();
         if(mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE)players.remove(id);
@@ -1616,18 +1632,19 @@ final class LiveResidentMobs {
         return result==NaturalMobDistance.Result.DISCARD;
     }
     private boolean pursue(Mob mob)throws IOException{
+        teams.refresh();
         if(mob.attackDelay>0)mob.attackDelay--;
         int tick=mob.age+1;
         boolean full=fullTargetTurn(tick,mob.id);
         Player target=players.get(mob.target);
         Mob resident=target==null?residentTarget(mob,mob.target):null;
         if(target!=null&&(!mob.retaliating||full)){
-            if(distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange)target=null;
+            if(!mayTarget(mob,mob.target,target)||distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange)target=null;
             else if(canSee(mob,target))mob.unseen=0;
             else if(++mob.unseen>(mob.retaliating?150:60))target=null;
         }
         if(resident!=null&&(!mob.retaliating||full)){
-            if(distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange)resident=null;
+            if(!mayTarget(mob,mob.target,null)||distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange)resident=null;
             else if(canSee(mob,resident))mob.unseen=0;
             else if(++mob.unseen>(mob.retaliating?150:60))resident=null;
         }
@@ -1644,6 +1661,7 @@ final class LiveResidentMobs {
             Vec3 attackerPosition=attacker!=null?attacker.position():residentAttacker==null?null:residentAttacker.pos;
             int stamp=tick-mob.ticksSinceAttack;
             if(attackerPosition!=null&&(attacker==null||attacker.entity()!=mob.id)&&stamp!=mob.retaliationStamp&&(residentAttacker!=null||!universalAnger.getAsBoolean())
+                    &&mayTarget(mob,mob.lastLivingAttacker,attacker)
                     &&(mob.home==null||mob.home.contains(attackerPosition))){
                 retarget(mob,mob.lastLivingAttacker);target=attacker;resident=residentAttacker;mob.retaliating=true;mob.retaliationStamp=stamp;
                 mob.alert=mob.target;mob.alertAt=mob.pos;
@@ -1654,7 +1672,9 @@ final class LiveResidentMobs {
                 mob.targetScan=10+mob.aiRandom.nextInt(10);
                 double best=Double.POSITIVE_INFINITY;
                 for(var entry:players.entrySet()){
-                    var p=entry.getValue();double d=p.sight().score(mob.blaze!=null,mob.pos,mob.pos.y()+mob.eyeHeight(),p.position(),mob.followRange);
+                    var p=entry.getValue();
+                    if(!mayTarget(mob,entry.getKey(),p))continue;
+                    double d=p.sight().score(mob.blaze!=null,mob.pos,mob.pos.y()+mob.eyeHeight(),p.position(),mob.followRange);
                     if(d<best&&canSee(mob,p)){best=d;target=p;mob.target=entry.getKey();}
                 }
                 if(target!=null){mob.unseen=0;mob.repath=0;mob.path.clear();}

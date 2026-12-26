@@ -160,6 +160,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         graph.viewDistance(view);graph.simulationDistance(simulation);
         chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds,this::becameFull,
                 edit->lightPublished.accept(edit));
+        chunks.onStartsChanged(at->{locateEpoch++;locatedStarts.remove(at);});
     }
 
     void bindStockReadyAudit(ReplayInputTape tape,String dimension){
@@ -544,6 +545,17 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();if(!chunks.ready(at).isPresent())throw new IllegalStateException("natural constructor without FULL holder");
         return graph.fullDemand(at.pack()).orElseThrow();
     }
+    /** Explicit server-thread read request at the real UNKNOWN level-44 loading ticket.
+     * Not called by locate command dispatch; the caller must poll its stage, not FULL. */
+    boolean requestStructureStarts(ChunkPos at)throws IOException{
+        check();
+        if(!chunks.supportsStartsStage()||graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return false;
+        graph.addTicket(at.pack(),new calcite.game.ChunkTickets.Ticket(calcite.game.ChunkTickets.Type.UNKNOWN,ChunkDistanceManager.MAX_LOADED));
+        dirty=true;settleBetweenTicks();return chunks.advanceStartsStage(at);
+    }
+    boolean pollStructureStarts(ChunkPos at)throws IOException{check();return chunks.advanceStartsStage(at);}
+    Optional<calcite.world.ChunkNbtDocument> structureStarts(ChunkPos at){check();return chunks.startsStage(at);}
+
     boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
     boolean hasWork(ChunkPos at){check();return chunks.hasWork(at);}
     int inFlight(){check();return chunks.inFlight();}

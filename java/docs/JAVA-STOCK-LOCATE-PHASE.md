@@ -77,5 +77,57 @@ using a captured answer as a substitute for the search. Concurrent cache and hol
 unknown structures, in-flight bounds and cancellation are exercised; no candidate is promoted
 and the physical region images remain unchanged. This is not proof of native asynchronous command
 arrival timing. In particular, native unknown candidate generation probes a particular structure
-set and the map pass can require a real STRUCTURE_STARTS ticket/read; the Java FULL ticket owner
-still does not admit that stage. No synthetic generated read or public replay activation is added.
+set and the map pass can require a real STRUCTURE_STARTS ticket/read; the detached saved-start worker
+does not admit that stage. No synthetic generated read or public replay activation is added.
+
+## explicit level-44 stock starts stage
+
+The next bounded prerequisite admits an actual `UNKNOWN` ticket at
+native `PROTO_LEVEL=44` through the existing level graph. An independent
+holder/starts epoch survives stronger loading demands without changing the
+FULL and ticking epochs. The level owner launches the worker only on an
+explicit starts request or poll, subject to the existing flight budget and
+a separate cap of 32 stage entries. A detached worker first reads the
+actual Anvil slot; present older/unknown/legacy rows are refused, not
+treated as missing. A missing current stock Nether slot can generate a
+real starts body using the same pinned `StructureStarts` and
+`StructurePlacements` algorithms as ordinary generation, without noise
+terrain, carvers or decoration. The native `started_data` save shape
+contains single-air/plains sections, empty refs, ticks, heightmaps and
+postprocessing, and no light data. There is no FULL/editable/lighting or
+POI admission from this stage.
+
+Only a completed worker for the same uninterrupted demand is accepted.
+While held, its actual start names precede the saved-start cache and disk
+lookup; accept/retire invalidates affected locate proofs. Withdrawing a
+pending worker revokes it and preserves its occupied flight slot until
+it really returns. An accepted freshly generated stage parks on
+withdrawal/stronger-stage transition or close through the real terrain
+region, rechecking the absent physical slot and permit before the
+compressed write. It cannot replace a newer existing stage; read-only
+saved starts are not rewritten. Uncertain writes fence the same storage
+owner, and close still attempts the independent established FULL drain.
+Current unkeyed stock data only; changed packs, rescue, older/unsupported
+rows and non-Nether generation are outside this explicitly admitted cut.
+
+`StockStartsStageOwnerTest` uses the actual stock Nether generator with
+seed 42, fixed nether_wastes, 0..256 and actual structure/Jigsaw assets.
+The native 0a957126 `structures/starts` oracle gives three nonempty
+witnesses: (0,0) 6,872 bytes, (19,30) 42,790 bytes, (13,-18) 962 bytes.
+The Java accepted inner starts **network NBT bytes** match all three
+native SHA-256 witnesses (50,624 bytes); a physically parked/reopened
+starts document preserves these and the complete Java body. The test
+also exercises an actual queued withdrawal, an early saved stage refusal,
+a newer physical FULL winning the park CAS, owner shutdown park, isolated
+starts epoch changes, and no FULL promotion. The saved document shape is
+source-backed; this is not a native complete proto document bytewise
+oracle or evidence of generic stages/POI consistency.
+
+The stage has not been activated in the ordinary locate command or
+whole-server input replay. The explicit API refuses diagnostic tapes, and
+a tape cannot be bound after an explicit starts admission. The native
+unknown search's set-specific candidate probes, stage lifetime/ticket
+renewal across the ordered map-pass read receipts, exact worker
+publication timing and general structures remain unported. Existing
+cached-only and detached saved-start paths are unchanged under their
+ordinary default. No arbitrary answer or output bytes are played back.

@@ -2026,7 +2026,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var sight=ResidentHostileSight.worn(play.residentShift(),
                 vitals!=null&&vitals.effects().chain().has(calcite.game.MobEffects.Kind.INVISIBILITY),equipment,residentMasks);
         items.followSnowballs(peerId(),entry.join().entityId(),motion,
-                mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item(),sight,stockInventory::held);
+                mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item(),sight,stockInventory::held,admitted.profile().name());
     }
 
     int peerEntityId(){return entry==null?-1:entry.join().entityId();}

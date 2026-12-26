@@ -1213,7 +1213,14 @@ public final class LiveItemEntities {
     }
     void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,
                          ResidentHostileSight sight,java.util.function.Supplier<Stack> held){
-        check();projectilePlayers.follow(id,entity,player,held);mobs.follow(id,entity,player,mainHand,offHand,sight);
+        followSnowballs(id,entity,player,mainHand,offHand,sight,held,null);
+    }
+    void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,
+                         ResidentHostileSight sight,java.util.function.Supplier<Stack> held,String scoreboardName){
+        check();projectilePlayers.follow(id,entity,player,held);mobs.follow(id,entity,player,mainHand,offHand,sight,scoreboardName);
+    }
+    void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){
+        check();mobs.bindResidentTeams(save);
     }
     void forgetPlayer(int entity){
         check();

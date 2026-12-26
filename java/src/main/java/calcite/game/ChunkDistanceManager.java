@@ -35,7 +35,7 @@ public final class ChunkDistanceManager {
 
     private static final class MutableHolder {
         final long serial;
-        long borderEpoch, fullEpoch, blockEpoch;
+        long startsEpoch, borderEpoch, fullEpoch, blockEpoch;
         int level, previous = NO_TICKET, waiting;
         EntityReadiness readiness = EntityReadiness.UNLOADED;
         MutableHolder(long serial, int level) { this.serial = serial; this.level = level; }
@@ -90,6 +90,7 @@ public final class ChunkDistanceManager {
             var holder = active.get(chunk);
             // The loading graph can assign temporary levels while propagating. Only the
             // published transition to the holder's futures can start a new demand.
+            if (holder.previous > MAX_LOADED && holder.level <= MAX_LOADED) holder.startsEpoch++;
             if (holder.previous > LIGHT_BORDER && holder.level <= LIGHT_BORDER) holder.borderEpoch++;
             if (holder.previous > FULL_LEVEL && holder.level <= FULL_LEVEL) holder.fullEpoch = ++demandEpoch;
             if (holder.previous > BLOCK_LEVEL && holder.level <= BLOCK_LEVEL) {
@@ -281,6 +282,14 @@ public final class ChunkDistanceManager {
     /** Native entity-ticking-range table traversal, not loaded/listed entity bodies. */
     public List<Long> entityTickingRangeOrder(){
         return simulated.values.entrySet().stream().filter(e->e.getValue()<=ENTITY_LEVEL).map(Map.Entry::getKey).toList();
+    }
+
+    /** The proto holder survives stronger demands; after crossing outside level 44
+     * even a reused holder must not accept a worker from its previous starts epoch. */
+    public Optional<Demand> startsDemand(long chunk){
+        if(holders.level(chunk)>MAX_LOADED)return Optional.empty();
+        var holder=holders.active.get(chunk);
+        return holder.startsEpoch==0?Optional.empty():Optional.of(new Demand(holder.serial,holder.startsEpoch));
     }
 
     /** The same decorated demand survives the transition from the light border to FULL. */

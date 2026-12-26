@@ -85,6 +85,35 @@ public final class ChunkNbtDocument {
         return new ChunkNbtDocument("", new CompoundTag(fields));
     }
 
+    /** Native started_data: an actual starts-stage proto, not a FULL terrain stub.
+     * Every section carries the generator's empty air/plains container; no light or heightmap. */
+    public static ChunkNbtDocument createStructureStarts(ChunkPos pos,int minSection,int count,CompoundTag structures){
+        if(count<=0||count>254||minSection<Byte.MIN_VALUE||minSection+count-1>Byte.MAX_VALUE)
+            throw new IllegalArgumentException("invalid proto section range");
+        var registry=VanillaWorldRegistries.v26_4_1();
+        var blocks=registry.blockStates();var biomes=registry.biomes();
+        var air=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,blocks.size(),blocks.decode(new StringTag("minecraft:air")));
+        var plains=new RuntimePalette(RuntimePalette.Kind.BIOMES,biomes.size(),biomes.decode(new StringTag("minecraft:plains")));
+        var sections=new ArrayList<Tag>();var post=new ArrayList<Tag>();
+        for(int y=minSection;y<minSection+count;y++){
+            sections.add(ChunkSectionNbt.create(y).withPalette(RuntimePalette.Kind.BLOCK_STATES,blocks,air)
+                    .withPalette(RuntimePalette.Kind.BIOMES,biomes,plains).tag());
+            post.add(new ListTag(0,List.of()));
+        }
+        // Same root insertion order as native ChunkData.write; JavaHashMap iteration
+        // gives the ordering for these ordinary non-full tags.
+        var root=new java.util.HashMap<String,Tag>();
+        root.put("DataVersion",new IntTag(DATA_VERSION_26_4_1));
+        root.put("xPos",new IntTag(pos.x()));root.put("yPos",new IntTag(minSection));root.put("zPos",new IntTag(pos.z()));
+        root.put("LastUpdate",new LongTag(0));root.put("InhabitedTime",new LongTag(0));
+        root.put("status",new StringTag("minecraft:structure_starts"));
+        root.put("sections",new ListTag(10,sections));root.put("block_entities",new ListTag(0,List.of()));
+        root.put("entities",new ListTag(0,List.of()));root.put("block_ticks",new ListTag(0,List.of()));root.put("fluid_ticks",new ListTag(0,List.of()));
+        root.put("PostProcessing",new ListTag(9,post));root.put("Heightmaps",new CompoundTag(Map.of()));
+        root.put("structures",Objects.requireNonNull(structures));
+        return new ChunkNbtDocument("",new CompoundTag(root));
+    }
+
     String rootName() { return name; }
     public CompoundTag tag() { return root; }
     /** The parsed stock InhabitedTime value, without rewriting its saved tag. */

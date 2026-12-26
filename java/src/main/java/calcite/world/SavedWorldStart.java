@@ -1135,6 +1135,51 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public boolean stockLocateUnkeyed()throws IOException{
                 synchronized(SavedWorldStart.this){check();return unkeyed&&!dataPacks.hasWorldChanges();}
             }
+            @Override public boolean supportsStartsStage()throws IOException{
+                synchronized(SavedWorldStart.this){check();return unkeyed&&!dataPacks.hasWorldChanges()&&rescue==null;}
+            }
+            @Override public TicketedStockChunks.StartsRead readStartsStage(ChunkPos at)throws IOException{
+                return ordinaryRegionRead(dimension,at,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();if(!unkeyed||dataPacks.hasWorldChanges()||rescue!=null)return TicketedStockChunks.StartsRead.Empty.REFUSED;
+                        var raw=VoidChunkFrontier.read(region,at);
+                        if(raw.isEmpty())return TicketedStockChunks.StartsRead.Empty.MISSING;
+                        var document=ChunkNbtDocument.read(raw.orElseThrow());
+                        var status=document.status().map(s->BlockEntitySaveOracle.parseId(s).id()).orElse("");
+                        if(!document.position().equals(at)||integer(document.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION||
+                                !Set.of("minecraft:structure_starts","minecraft:structure_references","minecraft:noise_biomes","minecraft:biomes",
+                                        "minecraft:terrain","minecraft:features","minecraft:initialize_light","minecraft:light","minecraft:spawn","minecraft:full").contains(status)||
+                                !(document.tag().children().get("structures") instanceof CompoundTag))
+                            return TicketedStockChunks.StartsRead.Empty.REFUSED;
+                        return new TicketedStockChunks.StartsRead.Loaded(canonicalStarts(document));
+                    }
+                });
+            }
+            @Override public boolean parkStartsStage(ChunkPos at,ChunkNbtDocument document,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
+                synchronized(SavedWorldStart.this){
+                    check();
+                    if(!unkeyed||dataPacks.hasWorldChanges()||rescue!=null||!permitted.get())return false;
+                    if(!document.position().equals(at)||!document.status().filter("minecraft:structure_starts"::equals).isPresent()||
+                            integer(document.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)
+                        throw new IOException("invalid starts-only parked document");
+                    if(VoidChunkFrontier.read(region,at).isPresent())return false;
+                    byte[] encoded=AnvilCompression.DEFLATE.compress(document.bytes());boolean writing=false;
+                    try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),false)){
+                        if(!file.diagnostics().isEmpty())throw new IOException("unsafe starts-only region");
+                        // Never replace another owner's newer stage, even if the original scan missed it.
+                        if(file.read(at).isPresent()||!permitted.get())return false;
+                        file.checkEncodedReplacePreflight(at,encoded.length,AnvilCompression.DEFLATE);
+                        if(!permitted.get())return false;
+                        writing=true;file.writePreflightCompressed(at,encoded,AnvilCompression.DEFLATE,(int)(System.currentTimeMillis()/1000));
+                    }catch(IOException|RuntimeException failure){
+                        logChunkSaveFailure(at,failure);
+                        if(writing){var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure);uncertainSave=uncertain;throw uncertain;}
+                        throw failure;
+                    }
+                    regionWriteEpoch++;
+                    return true;
+                }
+            }
             @Override public calcite.runtime.StockLocateStarts locateStarts(ChunkPos at)throws IOException {
                 return ordinaryRegionRead(dimension,at,()->{
                     synchronized(SavedWorldStart.this){

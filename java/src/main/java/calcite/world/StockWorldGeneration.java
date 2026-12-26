@@ -121,11 +121,27 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public boolean sky() { return sky; }
 
     /** Positive-only native proof for the stock nether-complexes placement, with both passes.
-     * Reject missing/unknown starts because the currently FULL-only ticket owner cannot
-     * reproduce the locate's ordered STRUCTURE_STARTS publication. */
+     * Reject missing/unknown starts here; the separate explicit starts owner is not yet
+     * integrated with the locate's ordered STRUCTURE_STARTS publication. */
     public Optional<StockKnownLocate.Proof> knownLocate(String id,calcite.game.BlockPos from,StockKnownLocate.Read read)throws IOException{
         var place=knownLocatePlacement(id);
         return place.isEmpty()?Optional.empty():StockKnownLocate.prove(seed,place.orElseThrow(),id,from,read);
+    }
+
+    /** Worker-local real Nether starts generation, separate from terrain, refs,
+     * carvers and decoration. No unknown/missing search result is implied by this body. */
+    public Optional<ChunkNbtDocument> freshLocateStarts(ChunkPos at){
+        if(knownLocateNames().isEmpty())return Optional.empty();
+        final int limit=30_000_000>>4;
+        if(at.x()<-limit||at.x()>=limit||at.z()<-limit||at.z()>=limit)return Optional.empty();
+        var assets=structureAssets.assets();
+        var starts=new StructureStarts(surfaces,assets,new StructurePlacements(assets,noise,seed,source),
+                seed,noise,level,source,structureAssets.pools());
+        var fields=new LinkedHashMap<String,Tag>();
+        fields.put("starts",StructureStarts.keyedTags(starts.startsAt(at.x(),at.z())));
+        fields.put("References",new CompoundTag(Map.of()));
+        var tag=new CompoundTag(fields);
+        return Optional.of(ChunkNbtDocument.createStructureStarts(at,level.minY()>>4,level.height()>>4,tag));
     }
 
     /** Registry names backed by the actual pinned supported generator, not a guessed parser registry. */
