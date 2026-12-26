@@ -34,6 +34,7 @@ def emit(path):
         dampening=expand("dampens_vibrations")
         assert not ({"minecraft:cauldron","minecraft:water_cauldron","minecraft:powder_snow_cauldron"} & dampening)
         assert not any(name=="minecraft:candle" or name.endswith("_candle") for name in dampening)
+        assert "minecraft:frosted_ice" not in dampening
         for key in sorted(values("block/wool")):
             print(key)
 

@@ -43,6 +43,20 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @FunctionalInterface interface SourceCandleVibrations {void doused(BlockPos pos,int before,int after);}
     private SourceCandleVibrations sourceCandleVibrations;
     void sourceCandleVibrations(SourceCandleVibrations output){sourceCandleVibrations=Objects.requireNonNull(output);}
+    @FunctionalInterface interface FrostedAgeVibrations {
+        LiveSavedVibrations.Candidate prepare(BlockPos pos,int before,int after);
+    }
+    private FrostedAgeVibrations frostedAgeVibrations;
+    void frostedAgeVibrations(FrostedAgeVibrations output){frostedAgeVibrations=Objects.requireNonNull(output);}
+    boolean frostedAgeVibrationsBound(){return frostedAgeVibrations!=null;}
+    void ageFrosted(BlockPos pos,int before,int after,Runnable schedule){
+        if(!LiveWaterBlocks.validFrostedAge(before,after))return;
+        try{
+            // Keep the native delay draw behind the committed edit and post,
+            // even when storage temporarily refuses the first publication.
+            world.replaceFrostedAge(pos,before,after,()->frostedAgeVibrations.prepare(pos,before,after),schedule);
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     private final int water, lava;
     private final boolean fastLava, waterSources, lavaSources;
     private final Map<Integer,State> states = new HashMap<>();

@@ -165,6 +165,12 @@ final class LiveSavedVibrations {
         if(particle==null||!LiveFluidWorld.validSourceCandleDouse(before,after)||world.state(from).orElse(-1)!=after)return;
         postSourceLess(from,"minecraft:block_change");
     }
+    /** Actual scheduled stock frosted-ice primary aging, not neighbor melt or player stepping. */
+    Candidate frostedAgeCandidate(BlockPos from,int before,int after){
+        if(particle==null||!LiveWaterBlocks.validFrostedAge(before,after)||world.state(from).orElse(-1)!=before)return null;
+        // Native old frosted state is not in the pinned dampens/occludes tags.
+        return prepareSourceLess(from,"minecraft:block_change");
+    }
     /** Only an actual, durably published stock weather empty/layered cauldron fill. */
     void cauldronFilled(BlockPos from,int before,int after){
         if(particle==null||!LivePrecipitation.validFill(before,after)||world.state(from).orElse(-1)!=after)return;

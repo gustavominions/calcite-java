@@ -64,6 +64,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LivePistons pistons;
     private final LiveHoppers hoppers;
     final LiveNoteBlocks notes;
+    private boolean stockCompost;
+    void bindStockCompost(){stockCompost=true;}
     private LiveDaylightDetectors daylight;
     void daylight(LiveDaylightDetectors owner){daylight=Objects.requireNonNull(owner);}
     boolean useDaylight(BlockPos pos,calcite.game.AuthoritativeMovement.Mode mode){
@@ -227,6 +229,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(pistons.base(next))pistons.check(pos,next);
             if(is(next,"hopper"))world.blockEntity(pos).ifPresent(hoppers::resume);
         }
+        // ComposterBlock.onPlace: the level-seven transition owns its ready tick.
+        if(is(next,"composter")&&"7".equals(prop(next,"level")))
+            world.scheduleBlock(blockKind(next),pos,20,0);
         if ((flags & 1) != 0) neighbors.around(pos, blockKind(edit.block().stateId()), pos, null, null);
         if ((flags & 1) != 0 && (analog.output(pos,world.previousState(),Direction.NORTH).isPresent()
                 || analog.output(pos,next,Direction.NORTH).isPresent())) analogChanged(pos);
@@ -279,6 +284,37 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         int state=registry.blockStates().decode(new StringTag(item));
         state=with(state,"rotation",Integer.toString(Math.floorMod((int)Math.floor(yaw*16F/360F+.5F),16)));
         return with(state,"powered",Boolean.toString(signals.hasNeighbor(p,true)));
+    }
+    /** Main-hand ordinary stock compostable item use. Unknown provider
+     * names/stack patches and custom packs never acquire an action. */
+    PlayerBlockUse.BlockResult feedComposter(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
+        if(!stockCompost||mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL
+                &&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE
+                ||!Objects.equals(held,inventory.held()))return PlayerBlockUse.BlockResult.EMPTY;
+        var current=state(pos);
+        if(current.isEmpty()||!is(current.getAsInt(),"composter"))return PlayerBlockUse.BlockResult.EMPTY;
+        var weight=StockCompostProvider.threshold(held);
+        if(weight.isEmpty())return PlayerBlockUse.BlockResult.EMPTY;
+        int s=current.getAsInt(),fill=Integer.parseInt(prop(s,"level"));
+        if(fill>=8)return PlayerBlockUse.BlockResult.EMPTY;
+        if(fill==7)return PlayerBlockUse.BlockResult.DONE;
+        boolean rises=StockCompostProvider.rises(weight.getAsInt(),fill,fluids.random());
+        int next=rises?with(s,"level",Integer.toString(fill+1)):s;
+        Runnable finish=()->{
+            // Actual Handed.Spent / ITEM_USED occur only for levels below seven.
+            if(!Objects.equals(held,inventory.held()))throw new IllegalStateException("compost held stock changed");
+            if(rises&&fill==6)world.scheduleBlock(blockKind(s),pos,20,0);
+            fluids.event(pos,1500,rises?1:0);
+            inventory.countUsed(held.item());
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))
+                throw new IllegalStateException("compost item commit changed");
+        };
+        if(rises)try{
+            if(!world.replaceComposterLevel(pos,s,next,finish))return PlayerBlockUse.BlockResult.REFUSED;
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        else finish.run();
+        return PlayerBlockUse.BlockResult.DONE;
     }
     /** Called after the ordinary use gate and reach checks. */
     public boolean useLever(BlockPos pos) {
@@ -779,7 +815,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -861,6 +897,17 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(LiveSpecialVegetationSupport.handles(s)){
             if(LiveSpecialVegetationSupport.invalid(s,pos,world,fluids)&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
                 fluids.event(pos,2001,s);
+            return;
+        }
+        if(LiveSmallDripleaf.handles(s)){
+            // Native SmallDripleafBlock.updateShape ticks contained water
+            // before delegating to the DoublePlantBlock shape condition.
+            boolean wet=fluids.waterlogged(s);
+            if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(LiveSmallDripleaf.invalid(s,pos,direction,neighbor,world,fluids)){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }
             return;
         }
         if(LiveDoubleVegetation.handles(s)){
@@ -1187,6 +1234,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         if(is(s,"observer")) {
             tickObserver(pos,s,kind);
+            return;
+        }
+        if(is(s,"composter")){
+            if("7".equals(prop(s,"level")))try{
+                world.replaceComposterLevel(pos,s,with(s,"level","8"),
+                        ()->fluids.stockSound(pos,"minecraft:block.composter.ready",1f,1f));
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
             return;
         }
         if(is(s,"target")) {

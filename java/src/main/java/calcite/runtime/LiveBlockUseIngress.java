@@ -291,6 +291,10 @@ public final class LiveBlockUseIngress {
         @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.hit().hand()==Hand.MAIN&&blocks.name(click.state()).equals("minecraft:composter")){
+                var fed=blocks.feedComposter(click.hit().pos(),click.held(),player().mode(),inventory);
+                if(fed!=BlockResult.EMPTY)return fed;
+            }
             if(blocks.name(click.state()).equals("minecraft:note_block")
                     &&click.hit().face()==PlayerBlockUse.Face.UP&&click.held()!=null
                     &&LiveNoteBlocks.head(StockItemData.name(click.held().item())))return BlockResult.PASS;

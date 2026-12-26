@@ -1135,8 +1135,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(current.full.document()!=null&&current.editable!=null){
             var typed=calcite.world.SavedPendingBlockEntity.normalizeActive(current.full.document(),current.editable.world());
             if(typed.isPresent()){
-                // The supported ordinary containers expose only their type/position, not Items.
-                saveOwned(at,new FreshStockLighting.Full(current.full.packet(),current.full.ticks(),typed.orElseThrow()));
+                // Ordinary containers expose only their type/position; a campfire
+                // also exposes Items. Publish the canonical public view with its durable body.
+                var document=typed.orElseThrow();
+                var packet=calcite.world.SavedPendingBlockEntity.projectNormalizedActive(
+                        current.full.packet(),current.full.document(),document);
+                saveOwned(at,new FreshStockLighting.Full(packet,current.full.ticks(),document));
             }
         }
         // Validate the live holder and its normalized, successfully written body before committing

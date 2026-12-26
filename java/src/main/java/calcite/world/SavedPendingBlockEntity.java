@@ -135,14 +135,15 @@ public final class SavedPendingBlockEntity {
         return new CompoundTag(normalized);
     }
 
-    /** Existing active hopper/shulker rows are not pending container markers.
+    /** Existing active hopper/shulker/campfire rows are not pending container markers.
      * Leave unsupported loot/locked/custom item rows, malformed field types
      * and all packed rows to their existing ownership paths. */
     private static CompoundTag activePlainRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
         var fields=row.children();
         if(!(fields.get("id") instanceof StringTag id)||
-                !(id.value().equals("minecraft:hopper")||id.value().equals("minecraft:shulker_box"))||
+                !(id.value().equals("minecraft:hopper")||id.value().equals("minecraft:shulker_box")
+                        ||id.value().equals("minecraft:campfire"))||
                 !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
                 doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
                 fields.containsKey("LootTable")||fields.containsKey("LootTableSeed")||
@@ -157,6 +158,11 @@ public final class SavedPendingBlockEntity {
             var number=ChunkSidecarNbt.number(cooldown);
             if(number==null||!Double.isFinite(number.doubleValue()))return null;
         }
+        // The campfire's two primitive arrays are loaded into fixed four-slot
+        // storage. Keep malformed tag kinds in their existing unported path.
+        if(id.value().equals("minecraft:campfire")&&
+                (fields.containsKey("CookingTimes")&&!(fields.get("CookingTimes") instanceof IntArrayTag)||
+                 fields.containsKey("CookingTotalTimes")&&!(fields.get("CookingTotalTimes") instanceof IntArrayTag)))return null;
         var items=fields.get("Items");
         if(items!=null){
             if(!(items instanceof ListTag list)||list.elements().size()>4096||
@@ -179,34 +185,49 @@ public final class SavedPendingBlockEntity {
         if(state<0||state>=ChunkProperties.vanilla26_4_1().stateCount()||!BlockEntityStates.hasBlockEntity(state))
             return row;
         var fields=row.children();String id=((StringTag)fields.get("id")).value();
-        boolean hopper=id.equals("minecraft:hopper");
+        boolean hopper=id.equals("minecraft:hopper"),campfire=id.equals("minecraft:campfire");
         if(hopper?registry.blockType(state)!=registry.blockTypeId(id):
                 !id.equals(StockTemplateBlockEntities.typeForStockBlock(registry.blockType(state))))return row;
         var oldItems=fields.get("Items");var oldCooldown=fields.get("TransferCooldown");
         if(hopper){
             if(oldCooldown instanceof IntTag&&oldItems instanceof ListTag list&&
                     (list.elements().isEmpty()?list.elementType()==0:canonicalSlots(list,5)))return row;
+        }else if(campfire){
+            if(oldItems instanceof ListTag list&&(list.elements().isEmpty()?list.elementType()==0:canonicalSlots(list,4))&&
+                    fourInts(fields.get("CookingTimes"))&&fourInts(fields.get("CookingTotalTimes")))return row;
         }else if(oldItems==null||oldItems instanceof ListTag list&&!list.elements().isEmpty()&&canonicalSlots(list,27)){
             return row;
         }
         // Share the loaded container codec for slotted ItemStackWithSlot/
         // ContainerHelper, including the hopper's NumericTag.intValue and
-        // the shulker's saveAllItems(..., false) empty-field omission.
+        // the shulker's saveAllItems(..., false) empty-field omission and
+        // the campfire's fixed-length cooking arrays.
         var input=new HashMap<String,Tag>();
         if(oldItems!=null)input.put("Items",oldItems);
         if(hopper&&oldCooldown!=null)input.put("TransferCooldown",oldCooldown);
+        if(campfire)for(String field:List.of("CookingTimes","CookingTotalTimes"))
+            if(fields.containsKey(field))input.put(field,fields.get(field));
         Map<String,Tag> loaded;
         try{loaded=BlockEntitySaveOracle.readPendingContainer(id,input);}
         catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
         if(loaded==null)return row;
         var items=loaded.get("Items");var cooldown=loaded.get("TransferCooldown");
         if(items!=null&&!(items instanceof ListTag)||
-                hopper&&(!(items instanceof ListTag)||!(cooldown instanceof IntTag)))return row;
-        if(Objects.equals(oldItems,items)&&(!hopper||Objects.equals(oldCooldown,cooldown)))return row;
+                hopper&&(!(items instanceof ListTag)||!(cooldown instanceof IntTag))||
+                campfire&&(!(items instanceof ListTag)||!fourInts(loaded.get("CookingTimes"))||
+                        !fourInts(loaded.get("CookingTotalTimes"))))return row;
+        if(Objects.equals(oldItems,items)&&(!hopper||Objects.equals(oldCooldown,cooldown))&&
+                (!campfire||Objects.equals(fields.get("CookingTimes"),loaded.get("CookingTimes"))&&
+                        Objects.equals(fields.get("CookingTotalTimes"),loaded.get("CookingTotalTimes"))))return row;
         var canonical=new LinkedHashMap<>(fields);
         if(items==null)canonical.remove("Items");else canonical.put("Items",items);
         if(hopper)canonical.put("TransferCooldown",cooldown);
+        if(campfire)for(String field:List.of("CookingTimes","CookingTotalTimes"))canonical.put(field,loaded.get(field));
         return new CompoundTag(canonical);
+    }
+
+    private static boolean fourInts(Tag field){
+        return field instanceof IntArrayTag a&&a.value().length==4;
     }
 
     private static boolean canonicalSlots(ListTag items,int capacity){
@@ -262,6 +283,31 @@ public final class SavedPendingBlockEntity {
     /** Normalize known active rows with the codecs already available at first FULL admission. */
     public static Optional<ChunkNbtDocument> normalizeActive(ChunkNbtDocument doc,WorldChunk body){
         return rewrite(doc,body,false);
+    }
+
+    /** A campfire exposes its Items in the existing public stock projection.
+     * Retain the exact packet order and all other projections; only replace a
+     * visible entry that already matches the native stock before-image. */
+    public static ChunkPacket projectNormalizedActive(ChunkPacket packet,ChunkNbtDocument before,ChunkNbtDocument after){
+        if(!(before.tag().children().get("block_entities") instanceof ListTag oldRows)||
+                !(after.tag().children().get("block_entities") instanceof ListTag newRows)||
+                oldRows.elements().size()!=newRows.elements().size())return packet;
+        List<ChunkPacket.BlockEntity> projected=null;
+        for(int i=0;i<oldRows.elements().size();i++){
+            var old=oldRows.elements().get(i);var next=newRows.elements().get(i);
+            if(old==next||!(old instanceof CompoundTag prior)||!(next instanceof CompoundTag normalized)||
+                    !new StringTag("minecraft:campfire").equals(prior.children().get("id"))||
+                    !Objects.equals(prior.children().get("id"),normalized.children().get("id"))||
+                    Objects.equals(prior.children().get("Items"),normalized.children().get("Items")))continue;
+            var oldProjection=FreshStockLighting.project(packet.position(),prior);
+            var newProjection=FreshStockLighting.project(packet.position(),normalized);
+            if(oldProjection.isEmpty()||newProjection.isEmpty()||oldProjection.equals(newProjection))continue;
+            int at=packet.blockEntities().indexOf(oldProjection.orElseThrow());
+            if(at<0)continue; // an intentionally absent or non-stock projection remains unchanged
+            if(projected==null)projected=new ArrayList<>(packet.blockEntities());
+            projected.set(at,newProjection.orElseThrow());
+        }
+        return projected==null?packet:new ChunkPacket(packet.position(),packet.heightmaps(),packet.sections(),projected,packet.light());
     }
 
     public static Optional<ChunkNbtDocument> afterMarks(ChunkNbtDocument doc,WorldChunk body){

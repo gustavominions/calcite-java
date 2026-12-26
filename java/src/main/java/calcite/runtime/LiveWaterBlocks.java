@@ -137,5 +137,22 @@ final class LiveWaterBlocks implements WaterBlocks.World {
     @Override public boolean hasScheduled(BlockPos pos, int state) { return world.hasBlockTick(blockKind.applyAsInt(state), pos); }
     @Override public void event(BlockPos pos, int event, int data) { fluids.event(pos, event, data); }
     @Override public void gameEvent(BlockPos pos, String event, int state) { fluids.waterGameEvent(pos, event, state); }
+    @Override public void frostedAgeTick(BlockPos pos,int before,java.util.random.RandomGenerator random){
+        if(!fluids.frostedAgeVibrationsBound()){
+            WaterBlocks.World.super.frostedAgeTick(pos,before,random);return;
+        }
+        int after=withAge(before,age(before)+1);
+        fluids.ageFrosted(pos,before,after,()->schedule(pos,before,random.nextInt(20,41)));
+    }
+    static boolean validFrostedAge(int before,int after){
+        var registry=VanillaWorldRegistries.v26_4_1();
+        if(before<0||after<0||before>=registry.blockStates().size()||after>=registry.blockStates().size())return false;
+        if(!registry.blockName(registry.blockType(before)).equals("minecraft:frosted_ice")||
+                registry.blockType(before)!=registry.blockType(after))return false;
+        String text=registry.commandText(before);
+        for(int age=0;age<3;age++)if(text.equals("minecraft:frosted_ice[age="+age+"]"))
+            return registry.commandText(after).equals("minecraft:frosted_ice[age="+(age+1)+"]");
+        return false;
+    }
     @Override public void sound(BlockPos pos, String sound, float volume, float pitch) { fluids.waterSound(pos, sound, volume, pitch); }
 }

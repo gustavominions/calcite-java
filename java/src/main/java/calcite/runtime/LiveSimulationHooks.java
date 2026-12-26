@@ -95,6 +95,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         vibrations.feedback((at,sensor,ticks)->out.vibration(dimension,at,sensor,ticks));
         fluids.sourceCandleVibrations(vibrations::sourceCandleDoused);
         fluids.sourceCampfireVibrations(vibrations::sourceCampfireCandidate);
+        fluids.frostedAgeVibrations(vibrations::frostedAgeCandidate);
         blocks.notes.poweredVibrations(vibrations::notePowered);
         blocks.fenceGateVibrations(vibrations::fenceGatePowered);
         blocks.trapdoorVibrations(vibrations::poweredTrapdoorCandidate);
@@ -114,6 +115,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     public LiveStockStations stations() {
         return Objects.requireNonNull(stations,"station recipes are not bound");
     }
+    /** Bound only by the authenticated ordinary stock-only world factory. */
+    public void bindStockCompost(){blocks.bindStockCompost();}
     public LiveBlockUpdates blocks() { return blocks; }
     public calcite.game.FluidCurrents.Blocks currents() { return currents; }
 

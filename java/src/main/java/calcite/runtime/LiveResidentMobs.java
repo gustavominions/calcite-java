@@ -201,6 +201,9 @@ final class LiveResidentMobs {
         WorldgenRandom.Legacy aiRandom;
         int panicTicks, targetScan, unseen;
         UUID parent;
+        int parentRecalc;
+        long parentRequests;
+        BlockPos pathTarget;
         final ResidentTemptGoal tempt;
         Vec3 wanderTarget,panicTarget;
         ArrayDeque<calcite.game.BlockPos> path=new ArrayDeque<>();
@@ -1000,8 +1003,11 @@ final class LiveResidentMobs {
                         pursuing=breedMovement(m,activate,owner);
                         if(pursuing&&runsOrdinaryGoals(m))m.tempt.stop();
                         if(!pursuing)pursuing=temptMovement(m);
-                        if(!pursuing)pursuing=followParent(m);
                     }
+                    // Native FollowParentGoal has no controls. It can run
+                    // after the higher-priority movement goals, not only
+                    // while their flags are idle.
+                    if(followParent(m,pursuing))pursuing=true;
                 }
                 eating=grazing(m,pursuing,activate);
                 if(!pursuing&&!eating)wanderMovement(m);
@@ -1457,11 +1463,18 @@ final class LiveResidentMobs {
         int ticks=mob.age+1;
         return ticks<=1||((ticks+mob.id)&1)==0;
     }
+    private static BlockPos navTarget(Vec3 target){
+        return new BlockPos((int)Math.floor(target.x()),(int)Math.floor(target.y()),(int)Math.floor(target.z()));
+    }
     private boolean navigate(Mob mob,Vec3 target,double speed){
-        double dx=target.x()-mob.pos.x(),dz=target.z()-mob.pos.z(),length=Math.hypot(dx,dz);
         if(mob.repath--<=0){
             mob.path=navigation.path(mob.pos,target,mob.width(),mob.height());mob.repath=10;
+            mob.pathTarget=mob.baby()?navTarget(target):null;
         }
+        return steerPath(mob,target,speed);
+    }
+    private static boolean steerPath(Mob mob,Vec3 target,double speed){
+        double dx=target.x()-mob.pos.x(),dz=target.z()-mob.pos.z(),length=Math.hypot(dx,dz);
         while(!mob.path.isEmpty()){
             var next=mob.path.getFirst();
             double nx=next.x()+.5-mob.pos.x(),nz=next.z()+.5-mob.pos.z();
@@ -1659,19 +1672,52 @@ final class LiveResidentMobs {
     UUID kinTarget(UUID uuid,boolean partner){
         var mob=mobs.get(uuid);return mob==null?null:partner?mob.mate:mob.parent;
     }
-    private boolean followParent(Mob mob){
-        if(!mob.baby()){mob.parent=null;return false;}
+    record ParentGoalView(UUID parent,int recalc,long requests){}
+    ParentGoalView parentGoal(UUID uuid){
+        var m=mobs.get(uuid);return m==null?null:new ParentGoalView(m.parent,m.parentRecalc,m.parentRequests);
+    }
+    private boolean followParent(Mob mob,boolean otherPursuit){
+        // GOAL_CONTINUE/START/STOP and GOAL_TICK are full-pass only.
+        // A baby which just reached adulthood keeps its goal on the
+        // intervening reduced-running-goals pass.
         if(!runsOrdinaryGoals(mob))return mob.parent!=null;
+        if(!mob.baby()){mob.parent=null;return false;}
         Mob adult=mobs.get(mob.parent);
         double distance=adult==null?Double.POSITIVE_INFINITY:distanceSquared(mob.pos,adult.pos);
         // CAL-2888: continuation holds the entity itself even outside the acquisition box.
         if(adult==null||adult.health<=0||distance<9||distance>256){
-            if(mob.parent!=null){mob.parent=null;mob.path.clear();mob.dx=mob.dz=0;}
+            if(mob.parent!=null){
+                mob.parent=null;
+                // Do not cancel the movement another goal already gave
+                // on this pass. The unshared stop retains the old path
+                // owner behavior (full native navigation lifetime pending).
+                if(!otherPursuit){mob.path.clear();mob.dx=mob.dz=0;}
+            }
             adult=nearestKin(mob,false);
             if(adult==null||distanceSquared(mob.pos,adult.pos)<9)return false;
-            mob.parent=adult.uuid;mob.repath=0;
+            mob.parent=adult.uuid;mob.parentRecalc=0;
         }
-        navigate(mob,adult.pos,.085);return true;
+        // FollowParent's own reduced_tick_delay(10), not the pathfinder's
+        // generic 10-count throttle. A due request occurs even when
+        // Tempt/Panic had already run; non-due ticks do not overwrite them.
+        if(--mob.parentRecalc<=0){
+            mob.parentRecalc=5;
+            mob.parentRequests++;
+            // Native ground navigation can only update its path on the
+            // ground, in fluid or aboard another body. Stock admitted
+            // ordinary roots do not support riding here.
+            if(mob.pos.y()>=world.minY()&&(mob.ground||world.residentInWater(mob.box())||world.residentInLava(mob.box())
+                    ||world.fluid(mob.pos)!=LiveItemEntities.Fluid.NONE)){
+                var target=navTarget(adult.pos);
+                if(mob.path.isEmpty()||!target.equals(mob.pathTarget)){
+                    mob.path=navigation.path(mob.pos,adult.pos,mob.width(),mob.height());
+                    mob.pathTarget=target;
+                    mob.repath=0; // another goal may ask for a different target next
+                }
+                steerPath(mob,adult.pos,.085);
+            }else if(!otherPursuit)steerPath(mob,adult.pos,.085);
+        }else if(!otherPursuit)steerPath(mob,adult.pos,.085);
+        return true;
     }
     UUID temptingPlayer(UUID id){var m=mobs.get(id);return m==null||m.tempt==null?null:m.tempt.player();}
     private boolean temptMovement(Mob mob){

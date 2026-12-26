@@ -885,6 +885,7 @@ public final class LiveItemEntities {
     void sunWearRandom(java.util.function.DoubleSupplier random){check();mobs.sunWearRandom(random);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
+    LiveResidentMobs.ParentGoalView residentParentGoal(UUID uuid){check();return mobs.parentGoal(uuid);}
     UUID residentTemptTarget(UUID uuid){check();return mobs.temptingPlayer(uuid);}
     void pushResidentMobsUp(calcite.game.BlockPos pos){check();mobs.pushUp(pos);pendingTransfers=true;}
     /** Lift loose items intersecting the top slab when farmland becomes dirt. */

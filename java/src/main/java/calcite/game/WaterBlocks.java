@@ -43,6 +43,12 @@ public final class WaterBlocks {
         void event(BlockPos pos, int event, int data);
         void gameEvent(BlockPos pos, String event, int state);
         void sound(BlockPos pos, String sound, float volume, float pitch);
+        /** Native scheduled primary age increment: flags 2, old-state block_change, then delay draw. */
+        default void frostedAgeTick(BlockPos pos,int before,RandomGenerator random){
+            set(pos,withAge(before,age(before)+1),2,LIMIT);
+            gameEvent(pos,"block_change",before);
+            schedule(pos,before,random.nextInt(20,41));
+        }
     }
 
     private record Visit(BlockPos pos, int depth) {}
@@ -108,6 +114,10 @@ public final class WaterBlocks {
         if (ready) {
             int light = world.end() ? world.blockLight(pos) : world.localBrightness(pos);
             ready = light > 11 - world.age(state) - world.lightDampening(state);
+        }
+        if(ready&&world.age(state)<3){
+            world.frostedAgeTick(pos,state,random);
+            return;
         }
         if (ready && slightlyMelt(world, pos, state, false)) {
             for (var dir : DIRECTIONS) {

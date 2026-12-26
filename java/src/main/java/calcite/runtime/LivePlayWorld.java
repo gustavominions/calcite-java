@@ -393,6 +393,28 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Scheduled primary frosted age increment, same geometry before/after.
+     * Retain candidate and native delay draw in the durable flags2 receipt. */
+    boolean replaceFrostedAge(BlockPos pos,int expected,int state,
+                             java.util.function.Supplier<LiveSavedVibrations.Candidate> prepare,Runnable schedule)throws IOException{
+        check();flush();
+        if(!LiveWaterBlocks.validFrostedAge(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        // Native posts after flags2 with the old ice state. This single
+        // age change keeps support and occluder geometry unchanged.
+        var candidate=prepare.get();
+        if(candidate!=null&&(!candidate.target().chunk().equals(pos.chunk())||candidate.target().equals(pos)||
+                !blockEntity(candidate.target()).filter(candidate.expected()::equals).isPresent()))
+            throw new IOException("scheduled frosted age lost its checked vibration receiver");
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
+        queueReplacement(replacement,expected,2,new PowerFeedback(null,schedule));
+        flush();return true;
+    }
+
     /** Stock weather fill: changes only a real cauldron layer and retains
      * its source-less post after the durable flags3 publication, including retry. */
     boolean replacePrecipitatedCauldron(BlockPos pos,int expected,int state,Runnable after)throws IOException{
@@ -540,6 +562,24 @@ public final class LivePlayWorld {
         int kind=registry.blockType(expected);
         if(kind!=registry.blockTypeId("minecraft:redstone_torch")&&kind!=registry.blockTypeId("minecraft:redstone_wall_torch")
                 ||registry.blockType(state)!=kind||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();
+        return true;
+    }
+
+    /** Ordinary composter level receipt. Item/ready feedback follows the
+     * actual flags-3 publication and remains pending across a write refusal. */
+    boolean replaceComposterLevel(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int kind=registry.blockType(expected);
+        if(kind!=registry.blockTypeId("minecraft:composter")||registry.blockType(state)!=kind
+                ||level.block(pos).orElse(-1)!=expected)return false;
         var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
         var loaded=level.editable(at);
         if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
