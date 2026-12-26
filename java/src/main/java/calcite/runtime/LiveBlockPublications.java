@@ -168,6 +168,18 @@ public final class LiveBlockPublications {
         }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    /** Stock Mob.play emits a positional sound, independent of entity tracker pairing. */
+    void residentIdleAmbient(String dimension,ResidentIdleAmbient.Sound heard,long seed){
+        checkOwner();
+        var at=heard.at();var kind=heard.kind();
+        int id=ScalarItemStacks.builtin().stockSoundId(kind.name());
+        if(id<0)throw new IllegalStateException("unknown stock ambient sound "+kind.name());
+        var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),kind.source(),
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),kind.volume(),heard.pitch(),seed);
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     void itemHoneySound(String dimension,Vec3 at,long seed){
         honeySound(dimension,at,seed,PlaySoundPackets.Source.AMBIENT);
     }

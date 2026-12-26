@@ -188,6 +188,11 @@ final class LiveResidentMobs {
         boolean retaliating;
         // A native alert's setTarget is not the start of a TargetGoal.
         boolean externallyAlerted;
+        ResidentIdleAmbient ambient;
+        ResidentIdleAmbient.Kind ambientKind;
+        // A body whose previous alive turn was outside the proven idle
+        // scope may not restart a partly unknown native timer/RNG stream.
+        boolean ambientUnproved;
         UUID alert; Vec3 alertAt;
         ResidentAttack pendingResidentAttack;
         int repath,attackDelay;
@@ -626,6 +631,11 @@ final class LiveResidentMobs {
     }
     UUID goalTarget(UUID who){var mob=mobs.get(who);return mob==null?null:mob.target;}
     private final ResidentTeamMembership teams=new ResidentTeamMembership();
+    private java.util.function.Consumer<ResidentIdleAmbient.Sound> ambientSounds;
+    void bindIdleAmbient(java.util.function.Consumer<ResidentIdleAmbient.Sound> sink){
+        if(ambientSounds!=null||!mobs.isEmpty())throw new IllegalStateException("bind ambient before resident admission");
+        ambientSounds=Objects.requireNonNull(sink);
+    }
     void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){teams.bind(save);}
     private boolean mayTarget(Mob mob,UUID target,Player player){
         return teams.allows(mob.uuid,target,player!=null,player==null?null:player.scoreboardName());
@@ -959,6 +969,11 @@ final class LiveResidentMobs {
                 // Blaze.getLightLevelDependentMagicValue is always one, even in darkness.
                 brightIdle(m);
             }
+            // Native Mob.base_tick_end is before AI and before the zombie's
+            // later burn roll. Only the continuously witnessed seeded idle
+            // body subset opts in; legacy and unsupported turns keep their
+            // previous random streams.
+            tickIdleAmbient(m,owner,sunDue);
             // Monster.updateNoActionTime runs before the NoAI/immobile thinking gate.
             boolean pursuing=false,eating=false;
             if(!m.noAi()){
@@ -1126,6 +1141,43 @@ final class LiveResidentMobs {
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
+    }
+    private void tickIdleAmbient(Mob m,LiveItemEntities owner,boolean sunDue){
+        if(ambientSounds==null||!m.nativeBodyRandom||m.ambientUnproved)return;
+        // Ordinary NoAI adults only, still in a proved dry, isolated
+        // held body shell, with no previous unsupported active turn.
+        // In particular do not omit an unknown hurt reset and restart the clock.
+        var f=m.original.children();
+        var zero=new Vec3(0,0,0);
+        boolean plain=m.noAi()&&m.noGravity&&!m.baby()&&m.health==m.type.health()
+                &&m.fireTicks==0&&m.wards==null&&m.impulse==null&&m.protection==null
+                &&m.hurtTime==0&&m.lastLivingAttacker==null&&m.lastPlayer==null
+                &&m.stuck==LiveItemEntities.ResidentStuck.NONE&&m.fallDistance==0
+                &&m.velocity.equals(zero)&&m.panicTicks==0&&!m.jockey
+                &&(m.growth==null||m.growth.age()==0&&m.growth.inLove()==0
+                    &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
+                    &&EntityNumbers.intOr(f.get("ForcedAge"),0)==0)
+                &&(m.chickenEgg==null||m.eggTime>1)
+                &&(m.blaze!=null||!m.name.equals("minecraft:zombie")||sunBurning!=null&&!sunDue)
+                &&knownCarryPeer(m)&&plainLifecycle(f);
+        if(!plain||owner==null||!owner.simpleCarryResidents(m.box(),zero)||!isolatedDryCarry(m,zero)
+                ||(m.ground?world.simpleDryFloor(m.pos,m.width(),m.height(),zero,true):
+                    world.simpleDryAir(m.pos,m.width(),m.height(),zero))==null){
+            m.ambientUnproved=true;return;
+        }
+        if(m.ambient==null){
+            // Only pinned stock variants already projected by the owner.
+            String voice=m.appearance==null?"minecraft:classic":m.appearance.sound();
+            if(m.appearance!=null&&f.containsKey("sound_variant")
+                    &&(!(f.get("sound_variant") instanceof StringTag)||!voice.equals(Appearance.key(f.get("sound_variant"),"")))){
+                m.ambientUnproved=true;return;
+            }
+            m.ambientKind=ResidentIdleAmbient.stock(m.name,voice);
+            if(m.ambientKind==null){m.ambientUnproved=true;return;}
+            m.ambient=new ResidentIdleAmbient();
+        }
+        var sound=m.ambient.tick(m.ambientKind,m.pos,m.aiRandom,m.presentation.silent());
+        if(sound!=null)ambientSounds.accept(sound);
     }
     private static boolean simpleVerticalBody(Mob m,LiveItemEntities owner,ChunkPos from){
         // Detached fixtures have no held resident cut; refuse this witness.
@@ -2074,6 +2126,7 @@ final class LiveResidentMobs {
         }
     }
     private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing,boolean panics){
+        mob.ambientUnproved=true;
         mob.health=Math.max(0,mob.health-dealt);
         mob.lastHurt=incoming;
         if(panics&&mob.growth!=null&&dealt>0){

@@ -39,6 +39,22 @@ final class LiveDaylightDetectors {
         }
         return Math.clamp(signal,0,15);
     }
+    /** Manual stock switch: first the inverted fact, then a fresh local
+     * brightness observation and a second edit only if strength changes. */
+    boolean invert(BlockPos pos)throws IOException{
+        if(!world.hasSky()||!level.blocksTicking(new ChunkPos(pos.x()>>4,pos.z()>>4)))return false;
+        var current=world.state(pos);
+        if(current.isEmpty()||!blocks.name(current.getAsInt()).equals(ID.value())
+                ||world.blockEntity(pos).filter(row->ID.equals(row.children().get("id"))).isEmpty())return false;
+        int s=current.getAsInt();
+        boolean inverted=!"true".equals(blocks.prop(s,"inverted"));
+        int changed=blocks.with(s,"inverted",Boolean.toString(inverted));
+        if(world.replace(pos,changed,2).isEmpty())return false;
+        int strength=power(level.light(pos,true),darkness.getAsInt(),(float)sunAngle.getAsDouble(),inverted);
+        int next=blocks.with(changed,"power",Integer.toString(strength));
+        if(next!=changed)world.replace(pos,next,3);
+        return true;
+    }
     Turn begin(long gameTime){return world.hasSky()&&gameTime%20==0?new Turn():null;}
     /** A single level's observation shared by its existing row-ordered ticker. */
     final class Turn {

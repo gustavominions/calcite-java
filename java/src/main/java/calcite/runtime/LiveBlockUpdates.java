@@ -54,11 +54,21 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LivePistons pistons;
     private final LiveHoppers hoppers;
     final LiveNoteBlocks notes;
-    @FunctionalInterface interface TrapdoorVibrations {
+    private LiveDaylightDetectors daylight;
+    void daylight(LiveDaylightDetectors owner){daylight=Objects.requireNonNull(owner);}
+    boolean useDaylight(BlockPos pos,calcite.game.AuthoritativeMovement.Mode mode){
+        if(daylight==null||mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL
+                &&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
+        try{return daylight.invert(pos);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    @FunctionalInterface interface PoweredSwingVibrations {
         LiveSavedVibrations.Candidate prepare(BlockPos pos,int expected,boolean opened);
     }
-    private TrapdoorVibrations trapdoorVibrations=(p,s,o)->null;
-    void trapdoorVibrations(TrapdoorVibrations output){trapdoorVibrations=Objects.requireNonNull(output);}
+    private PoweredSwingVibrations trapdoorVibrations=(p,s,o)->null;
+    private PoweredSwingVibrations doorVibrations=(p,s,o)->null;
+    void doorVibrations(PoweredSwingVibrations output){doorVibrations=Objects.requireNonNull(output);}
+    void trapdoorVibrations(PoweredSwingVibrations output){trapdoorVibrations=Objects.requireNonNull(output);}
     private java.util.function.Consumer<BlockPos> stoneButtonVibrations=p->{};
     void stoneButtonVibrations(java.util.function.Consumer<BlockPos> output){stoneButtonVibrations=Objects.requireNonNull(output);}
     private java.util.function.BiConsumer<BlockPos,Boolean> fenceGateVibrations=(p,opened)->{};
@@ -366,8 +376,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(powered==flag(s,"powered"))return;
         int next=with(with(s,"powered",Boolean.toString(powered)),"open",Boolean.toString(powered));
         int nextOther=with(next,"half",opposite);
-        Runnable before=flag(s,"open")==powered?null:()->doorSound(pos,s,powered,-1);
-        try{world.replacePoweredDoorPair(pos,s,next,other,oldOther,nextOther,before);}
+        boolean swing=flag(s,"open")!=powered;
+        Runnable before=swing?()->doorSound(pos,s,powered,-1):null;
+        try{world.replacePoweredDoorPair(pos,s,next,other,oldOther,nextOther,before,swing?()->doorVibrations.prepare(pos,s,powered):null);}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Ordinary manually opened stock trapdoor; iron remains non-hand-operable. */

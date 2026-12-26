@@ -193,6 +193,15 @@ final class LiveSavedVibrations {
                 Boolean.toString(opened).equals(blocks.prop(expected,"open")))return null;
         return prepareSourceLess(from,opened?"minecraft:block_open":"minecraft:block_close");
     }
+    /** Prepared only for the real, intact powered door pair and its triggering half. */
+    Candidate poweredDoorCandidate(BlockPos from,int expected,boolean opened){
+        if(particle==null)return null;
+        var source=world.state(from);
+        if(source.isEmpty()||source.getAsInt()!=expected||!LiveBlockUpdates.stockDoorKind(R.blockType(expected))||
+                Boolean.toString(opened).equals(blocks.prop(expected,"powered"))||
+                Boolean.toString(opened).equals(blocks.prop(expected,"open")))return null;
+        return prepareSourceLess(from,opened?"minecraft:block_open":"minecraft:block_close");
+    }
     private void postSourceLess(BlockPos from,String eventName){
         var candidate=prepareSourceLess(from,eventName);
         if(candidate==null)return;

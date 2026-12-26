@@ -32,7 +32,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final LiveCatalystCursors catalysts;
     private final LiveSavedVibrations vibrations;
     void bindDaylight(IntSupplier darkness,java.util.function.DoubleSupplier sunAngle){
-        if(world.hasSky())daylight=new LiveDaylightDetectors(level,world,blocks,darkness,sunAngle);
+        if(world.hasSky()){
+            daylight=new LiveDaylightDetectors(level,world,blocks,darkness,sunAngle);
+            blocks.daylight(daylight);
+        }
     }
     private LivePrecipitation precipitation;
     private java.util.function.LongSupplier stockLevelSoundSeeds;
@@ -41,6 +44,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
     private Consumer<calcite.game.Vec3> rocketHoneySound=at->{};
     void rocketHoneySound(calcite.game.Vec3 at){rocketHoneySound.accept(at);}
+    private Consumer<ResidentIdleAmbient.Sound> residentIdleAmbient=sound->{};
+    void residentIdleAmbient(ResidentIdleAmbient.Sound sound){residentIdleAmbient.accept(sound);}
     private Consumer<FixedFramePresentation.LoadSound> fixedFrameLoadSound=sound->{};
     void fixedFrameLoadSound(FixedFramePresentation.LoadSound sound){fixedFrameLoadSound.accept(sound);}
 
@@ -77,6 +82,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.notes.feedback(out,dimension,seeds);
         honeySound=at->out.itemHoneySound(dimension,at,seeds.getAsLong());
         rocketHoneySound=at->out.rocketHoneySound(dimension,at,seeds.getAsLong());
+        residentIdleAmbient=sound->out.residentIdleAmbient(dimension,sound,seeds.getAsLong());
         fixedFrameLoadSound=sound->out.fixedFrameLoadSound(dimension,sound.at(),sound.glow(),seeds.getAsLong());
     }
     public void bindSavedVibrations(LiveBlockPublications out,String dimension){
@@ -84,6 +90,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.notes.poweredVibrations(vibrations::notePowered);
         blocks.fenceGateVibrations(vibrations::fenceGatePowered);
         blocks.trapdoorVibrations(vibrations::poweredTrapdoorCandidate);
+        blocks.doorVibrations(vibrations::poweredDoorCandidate);
         blocks.stoneButtonVibrations(vibrations::stoneButtonReleased);
     }
     public LivePlayWorld world() { return world; }

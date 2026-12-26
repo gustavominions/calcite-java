@@ -94,7 +94,9 @@ public final class StockSavedVibrationOwnerTest {
         releasedStoneButton("polished_blackstone_button");
         poweredTrapdoor(false);
         poweredTrapdoor(true);
-        System.out.println("saved sculk listener: 16 physical held fixtures, 25 particle receipts, exact current/selector countdown, cold reload, active/cooldown/inactive queues, wet/no-audience/no-neighbor and resonator bounds");
+        poweredDoor(false);
+        poweredDoor(true);
+        System.out.println("saved sculk listener: 18 physical held fixtures, 30 particle receipts, exact current/selector countdown, cold reload, active/cooldown/inactive queues, wet/no-audience/no-neighbor and resonator bounds");
     }
     private static void reference(){
         for(String id:"block_activate block_attach block_change block_close block_deactivate block_destroy block_detach block_open block_place bounce container_close container_open drink eat elytra_glide entity_damage entity_die entity_dismount entity_interact entity_mount entity_place entity_action equip explode flap fluid_pickup fluid_place hit_ground instrument_play item_interact_finish item_interact_start jukebox_play jukebox_stop_play lightning_strike note_block_play prime_fuse projectile_land projectile_shoot sculk_sensor_tendrils_clicking shear shriek splash step swim teleport unequip resonate_1 resonate_2 resonate_3 resonate_4 resonate_5 resonate_6 resonate_7 resonate_8 resonate_9 resonate_10 resonate_11 resonate_12 resonate_13 resonate_14 resonate_15".split(" "))System.out.println("F|"+id+"|"+LiveGameEvents.frequency("minecraft:"+id));
@@ -639,6 +641,132 @@ public final class StockSavedVibrationOwnerTest {
             check(doc.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,EMPTY,wet?10:9)))),"physical source/arrival");
             check(saved.blocks().equals(List.of(new Saved(state(SENSOR),POS,30,0)))&&
                   saved.fluids().equals(wet?List.of(new Saved(1,trap,3,0)):List.of()),"physical receiver queue and wet source after-publication schedule "+saved);
+        }finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
+    }
+    private static int doorState(boolean open,boolean upper){
+        return state("oak_door","facing","north","half",upper?"upper":"lower","hinge","left",
+                "open",Boolean.toString(open),"powered",Boolean.toString(open));
+    }
+    private static CompoundTag doorEvent(BlockPos origin,boolean opened){
+        double dx=origin.x()-POS.x(),dy=origin.y()-POS.y(),dz=origin.z()-POS.z();
+        return new CompoundTag(Map.of("game_event",new StringTag(opened?"minecraft:block_open":"minecraft:block_close"),
+                "distance",new FloatTag((float)Math.sqrt(dx*dx+dy*dy+dz*dz)),
+                "pos",new ListTag(6,List.of(new DoubleTag(origin.x()+.5),new DoubleTag(origin.y()+.5),new DoubleTag(origin.z()+.5)))));
+    }
+    private static void poweredDoor(boolean upperSource)throws Exception {
+        BlockPos lower=new BlockPos(6,6,8),upper=lower.offset(0,1,0),trigger=upperSource?upper:lower;
+        int inactive=sense("inactive",0,false),strength=upperSource?11:12;
+        var opened=doorEvent(trigger,true);var closed=doorEvent(trigger,false);
+        var age=new AtomicLong(0);var dir=Files.createTempDirectory("door-vibration");
+        var refused=new AtomicBoolean(true);var combined=new AtomicInteger();
+        var disk=new Columns(dir,inactive,EMPTY,false,false,false,
+                Map.of(lower,doorState(false,false),upper,doorState(false,true),lower.offset(0,-1,0),state("stone")),List.of()){
+            @Override public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean allowed)throws IOException{
+                if(p.equals(CENTER)){
+                    int a=savedBlock(before,lower),b=savedBlock(after,lower),c=savedBlock(before,upper),d=savedBlock(after,upper);
+                    if(a!=b||c!=d){
+                        boolean open=b==doorState(true,false);
+                        check(a==doorState(!open,false)&&c==doorState(!open,true)&&b==doorState(open,false)&&d==doorState(open,true),"same physical intact pair");
+                        check(after.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,listener(null,0,open?opened:closed,age.get()),open?3:10)))),"same-column pair plus actual triggered-half candidate");
+                        if(refused.getAndSet(false))throw new IOException("expected pair plus vibration storage refusal");
+                        combined.incrementAndGet();
+                    }
+                }
+                super.save(p,before,after,allowed);
+            }
+        };
+        var particles=new ArrayList<PlayParticlePackets.Update>();var sounds=new ArrayList<String>();var ordering=new ArrayList<String>();var draws=new AtomicInteger();
+        var pubs=new LiveBlockPublications();
+        pubs.bindVibrationParticles((dimension,at,packet)->{
+            try{
+                var decoded=PlayParticlePackets.decode(packet);
+                var options=(PlayParticlePackets.BlockVibration)decoded.particle().options();
+                String expected=upperSource?
+                    "313b000000020000008006020000401a000000000000401e00000000000040210000000000000000000000000000000000000000000000000000000000000100":PARTICLE.get(options.arrivalTicks());
+                check(dimension.equals(DIM)&&HexFormat.of().formatHex(packet).equals(expected)&&options.arrivalTicks()==2,"native-format actual door half particle bytes");
+                particles.add(decoded);return true;
+            }catch(IOException e){throw new AssertionError(e);}
+        });
+        var random=new RandomGenerator(){
+            public long nextLong(){throw new AssertionError("unexpected level draw");}
+            public float nextFloat(){draws.incrementAndGet();return .25f;}
+        };
+        try{
+            var bref=new LiveBlockUpdates[1];var wref=new LivePlayWorld[1];var vref=new LiveSavedVibrations[1];var sref=new LiveStockStations[1];
+            try(var level=new TicketedStockLevel(2,1,disk,p->{throw new AssertionError("generation");},new Immediate(),false,TICKS,age::get,BOUNDS);
+                var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),
+                new TicketedStockSimulation.Hooks(){
+                    public void block(calcite.game.ScheduledBlockTicks.Owned t){bref[0].tick(t.tick().kind(),t.tick().position());}
+                    public void fluid(calcite.game.ScheduledBlockTicks.Owned t){throw new AssertionError("no fluid");}
+                    public void blockEntities(Set<BlockPos.ChunkPos> cols)throws IOException{sref[0].tick(cols,null,null,vref[0]);}
+                    public void save(BlockPos.ChunkPos p,SavedChunkTicks.Queues q,long t)throws IOException{wref[0].saveTicks(p,q,t,TICKS);}
+                    public void released(BlockPos.ChunkPos p){vref[0].unload(p);}
+                },age::get)){
+                level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.FORCED,31))));
+                for(var p:level.fullDemand())TicketedStockReadinessTest.install(level,p);
+                level.promoteWaitingBodies();level.settleBetweenTicks();
+                var world=new LivePlayWorld(level,false,e->{
+                    if(e.block()==null)return;var p=calcite.world.BlockPos.unpack(e.block().packedPosition());
+                    if(p.x()==lower.x()&&p.z()==lower.z()&&(p.y()==lower.y()||p.y()==upper.y())){
+                        check(wref[0].updateFlags()==2,"exact source door flags2");ordering.add(p.y()==trigger.y()?"trigger":"other");
+                    }
+                    bref[0].changed(e,wref[0].updateFlags());
+                });wref[0]=world;world.bind(sim);
+                var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                    public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
+                    public void event(BlockPos p,int id,int data){throw new AssertionError();}
+                    public void sound(BlockPos p,String id){throw new AssertionError();}
+                    public void blockChanged(BlockPos p){throw new AssertionError();}
+                    public void stockSound(BlockPos p,String id,float vol,float pitch){
+                        sounds.add(id);check(vol==1f,"native stock volume");
+                        if(p.equals(trigger)){
+                            ordering.add("sound");boolean open=ordering.size()==1;
+                            check(id.equals("minecraft:block.wooden_door."+(open?"open":"close"))&&
+                                Float.floatToRawIntBits(pitch)==Float.floatToRawIntBits(.25f*.1f+.9f),"native triggered-half sound");
+                            try{
+                                var saved=disk.read(CENTER).orElseThrow();
+                                check(savedBlock(saved,lower)==doorState(open,false)&&savedBlock(saved,upper)==doorState(open,true)&&
+                                    saved.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,listener(null,0,open?opened:closed,age.get()),open?3:10)))),"both halves and private candidate durable before feedback");
+                                check(particles.size()==(open?0:2),"no receiver processing during sound");
+                            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                        }else check(p.equals(POS)&&id.startsWith("minecraft:block.sculk_sensor.clicking")&&
+                                Float.floatToRawIntBits(pitch)==Float.floatToRawIntBits(.25f*.2f+.8f),"native dry sensor pitch");
+                    }
+                },random,1,2,false,false,false);
+                var blocks=new LiveBlockUpdates(world,n->R.blockStates().decode(new StringTag(n)),fluids,512);bref[0]=blocks;
+                var vibrations=new LiveSavedVibrations(level,world,blocks);vref[0]=vibrations;
+                vibrations.feedback((at,target,ticks)->pubs.vibration(DIM,at,target,ticks));blocks.doorVibrations(vibrations::poweredDoorCandidate);
+                sref[0]=new LiveStockStations(world,level,blocks,null);
+                sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
+                try{
+                    check(world.replace(trigger.offset(1,0,0),state("redstone_block")).isPresent(),"real triggered half power");
+                    throw new AssertionError("expected pair write refusal");
+                }catch(java.io.UncheckedIOException failure){
+                    check(failure.getCause().getMessage().contains("expected pair plus vibration storage refusal"),"actual pair storage refusal");
+                }
+                var failed=disk.read(CENTER).orElseThrow();
+                check(savedBlock(failed,lower)==doorState(false,false)&&savedBlock(failed,upper)==doorState(false,true)&&
+                      failed.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,EMPTY,3))))&&
+                      combined.get()==0&&draws.get()==0&&sounds.isEmpty()&&ordering.isEmpty()&&particles.isEmpty(),"failed pair leaves both halves and selector unchanged");
+                world.flush();world.flush();
+                receipt(world,false,listener(null,0,opened,0),3,inactive);
+                check(combined.get()==1&&draws.get()==1&&ordering.equals(List.of("sound","trigger","other")),"retry pair+selector and source feedback exactly once");
+                turn(sim,age);receipt(world,false,listener(opened,1,null,-1),3,inactive);
+                check(particles.size()==2&&particles.stream().allMatch(p->p.x()==6.5&&p.y()==trigger.y()+.5&&p.z()==8.5),"actual triggered half center");
+                turn(sim,age);receipt(world,false,EMPTY,10,sense("active",strength,false));
+                if(!upperSource){
+                    age.addAndGet(30);sim.tickAt(true,age.get(),0);receipt(world,false,EMPTY,10,sense("cooldown",0,false));
+                    age.addAndGet(10);sim.tickAt(true,age.get(),0);receipt(world,false,EMPTY,10,inactive);
+                    check(world.replace(trigger.offset(1,0,0),0).isPresent(),"real lower half closing edge");
+                    receipt(world,false,listener(null,0,closed,42),10,inactive);
+                    turn(sim,age);receipt(world,false,listener(closed,1,null,-1),10,inactive);particle(particles,2,6.5,2);
+                    turn(sim,age);receipt(world,false,EMPTY,9,sense("active",12,false));
+                    check(particles.size()==3&&combined.get()==2&&draws.get()==5&&ordering.equals(List.of("sound","trigger","other","sound","trigger","other")),"two actual atomic door source receipts");
+                }else check(particles.size()==2&&combined.get()==1&&draws.get()==2,"upper half source receipt");
+            }
+            var saved=disk.read(CENTER).orElseThrow();
+            check(saved.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,EMPTY,upperSource?10:9)))), "physical pair arrival");
+            check(TICKS.read(CENTER,saved.tag()).blocks().equals(List.of(new Saved(state(SENSOR),POS,30,0))),"actual pair sensor queue");
         }finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
     }
     private static void turn(TicketedStockSimulation sim,AtomicLong age)throws IOException{age.incrementAndGet();sim.tickAt(true,age.get(),0);}

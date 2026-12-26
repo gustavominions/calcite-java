@@ -1,6 +1,8 @@
 package calcite.runtime;
 
+import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
+import java.io.IOException;
 import java.util.*;
 
 /**
@@ -10,6 +12,7 @@ import java.util.*;
 final class StockSavedMapDecorations {
     private StockSavedMapDecorations(){}
     private static final int FRAME=1,BANNERS=10,MAX_ROWS=256,MAX_LABEL_UNITS=256*1024;
+    private static final int MAX_LABEL_WIRE=3*MAX_LABEL_UNITS+8*MAX_ROWS,MAX_ONE_LABEL=16384,MAX_NODES=512;
     record Mark(String key,int kind,int x,int z,double yaw,Optional<Tag> name){}
 
     /** Null is an unsupported row or bound, not an empty map. */
@@ -18,7 +21,7 @@ final class StockSavedMapDecorations {
         if(banners==null||frames==null||banners.size()>MAX_ROWS||frames.size()>MAX_ROWS-banners.size())return null;
         if(banners.isEmpty()&&frames.isEmpty())return List.of();
         var marks=new ArrayList<Mark>(banners.size()+frames.size());
-        int labelUnits=0;
+        int labelUnits=0,labelWire=0;
         for(var row:banners){
             if(!(row instanceof CompoundTag box))return null;
             var m=box.children();
@@ -31,11 +34,11 @@ final class StockSavedMapDecorations {
                 if(stock==null)return null;color=stock.ordinal();
             }
             Tag label=m.get("name");
-            // Bound the saved literal and total wire cost before building any packet.
-            // Modified UTF uses at most three bytes per UTF-16 code unit.
             if(label!=null){
-                if(!(label instanceof StringTag text)||text.value().length()>16384)return null;
-                labelUnits+=text.value().length();if(labelUnits>MAX_LABEL_UNITS)return null;
+                var display=passiveLabel(label);if(display==null)return null;
+                label=display.canonical();
+                labelUnits+=display.units();labelWire+=display.wire();
+                if(labelUnits>MAX_LABEL_UNITS||labelWire>MAX_LABEL_WIRE)return null;
             }
             marks.add(new Mark("banner-"+p[0]+","+p[1]+","+p[2],BANNERS+color,p[0],p[2],180.0,Optional.ofNullable(label)));
         }
@@ -47,6 +50,42 @@ final class StockSavedMapDecorations {
             marks.add(new Mark("frame-"+id.value(),FRAME,p[0],p[2],rot.value(),Optional.empty()));
         }
         return List.copyOf(marks);
+    }
+    private record Label(Tag canonical,int units,int wire){}
+    /** Native decoration_name parses a saved component and sends its
+     * Component.to_nbt, not the original compound. Share the existing
+     * source-proved passive literal/style projection; no commands, selectors,
+     * guest values or hover/click events can enter via this label. */
+    private static Label passiveLabel(Tag raw){
+        if(raw instanceof StringTag text){
+            int units=text.value().length();
+            // The old literal path needs no encoded scratch buffer; three
+            // bytes per UTF-16 code unit is a conservative modified UTF bound.
+            return units>MAX_ONE_LABEL?null:new Label(raw,units,3+3*units);
+        }
+        int[] budget={MAX_NODES,MAX_ONE_LABEL};
+        if(!bounded(raw,0,budget))return null;
+        try{
+            Tag label=StockTeamText.canonical(raw);
+            return new Label(label,MAX_ONE_LABEL-budget[1],NbtCodec.writeNetwork(label).length);
+        }catch(IllegalArgumentException|UnsupportedOperationException|IOException unsupported){return null;}
+    }
+    private static boolean bounded(Tag tag,int depth,int[] budget){
+        if(depth>32||--budget[0]<0)return false;
+        if(tag instanceof StringTag s)return (budget[1]-=s.value().length())>=0;
+        // Only exact ordinary NBT boolean style flags on this visual path.
+        if(tag instanceof ByteTag b)return b.value()==0||b.value()==1;
+        if(tag instanceof ListTag list){
+            for(var child:list.elements())if(!bounded(child,depth+1,budget))return false;
+            return true;
+        }
+        if(tag instanceof CompoundTag c){
+            for(var e:c.children().entrySet()){
+                if((budget[1]-=e.getKey().length())<0||!bounded(e.getValue(),depth+1,budget))return false;
+            }
+            return true;
+        }
+        return false;
     }
     private static List<Tag> list(Tag t){return t==null?List.of():t instanceof ListTag l?l.elements():null;}
     private static int[] pos(Tag t){

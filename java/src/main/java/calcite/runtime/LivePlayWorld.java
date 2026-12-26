@@ -366,23 +366,23 @@ public final class LivePlayWorld {
             throw new IOException("powered trapdoor lost the checked vibration receiver");
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
-        var replacement=candidate==null?edit.orElseThrow():withTrapdoorCandidate(edit.orElseThrow(),at,candidate);
+        var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
         queueReplacement(replacement,expected,2,new PowerFeedback(before,after));
         flush();
         return true;
     }
 
-    private LiveChunkEditor.Edit withTrapdoorCandidate(LiveChunkEditor.Edit edit,ChunkPos center,
+    private LiveChunkEditor.Edit withSourceLessCandidate(LiveChunkEditor.Edit edit,ChunkPos center,
                                                         LiveSavedVibrations.Candidate candidate)throws IOException{
         var changes=new ArrayList<LiveChunkEditor.Change>();
         boolean merged=false;
         for(var change:edit.changes()){
             if(!change.position().equals(center)){changes.add(change);continue;}
             var root=new LinkedHashMap<>(change.document().tag().children());
-            if(!(root.get("block_entities") instanceof ListTag old))throw new IOException("powered trapdoor omitted the checked receiver rows");
+            if(!(root.get("block_entities") instanceof ListTag old))throw new IOException("powered source omitted the checked receiver rows");
             var entries=new ArrayList<Tag>(old.elements());
             int index=entries.indexOf(candidate.expected());
-            if(index<0||entries.lastIndexOf(candidate.expected())!=index)throw new IOException("powered trapdoor lost the unique receiver row");
+            if(index<0||entries.lastIndexOf(candidate.expected())!=index)throw new IOException("powered source lost the unique receiver row");
             var fields=new LinkedHashMap<>(candidate.expected().children());
             fields.put("listener",candidate.listener());
             var receiver=new CompoundTag(fields);entries.set(index,receiver);
@@ -395,14 +395,14 @@ public final class LivePlayWorld {
             changes.add(new LiveChunkEditor.Change(center,updated,change.document().withTag(new CompoundTag(root))));
             merged=true;
         }
-        if(!merged)throw new IOException("powered trapdoor omitted its receiver column");
+        if(!merged)throw new IOException("powered source omitted its receiver column");
         return new LiveChunkEditor.Edit(edit.block(),changes,edit.lights());
     }
 
     /** The complete powered stock pair is a single same-column durable receipt;
      * outward publications remain the notified half then its shape-following half. */
     boolean replacePoweredDoorPair(BlockPos pos,int expected,int state,BlockPos other,int oldOther,int nextOther,
-                                   Runnable before)throws IOException{
+                                   Runnable before,java.util.function.Supplier<LiveSavedVibrations.Candidate> prepareCandidate)throws IOException{
         check();flush();
         var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
         int kind=registry.blockType(expected);
@@ -414,12 +414,19 @@ public final class LivePlayWorld {
         var loaded=level.editable(at);
         if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state)
                 ||!LiveChunkEditor.canReplace(loaded.get(),position(other),nextOther))return false;
+        // Native event originates at the triggering, still-old half. Fold a
+        // checked ordinary receiver into the same durable pair image.
+        var candidate=prepareCandidate==null?null:prepareCandidate.get();
+        if(candidate!=null&&(!candidate.target().chunk().equals(pos.chunk())||candidate.target().equals(pos)||candidate.target().equals(other)||
+                !blockEntity(candidate.target()).filter(candidate.expected()::equals).isPresent()))
+            throw new IOException("powered door lost the checked vibration receiver");
         var lighting=level.lighting();
         if(lighting.editBlock(position(pos),state)!=expected||lighting.editBlock(position(other),nextOther)!=oldOther)
             throw new IllegalStateException("intact powered door changed after preflight");
         var step=lighting.finishStep();
-        queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(pos.pack(),state),
-                step.changes(),step.lights()),expected,2,new PowerFeedback(before,null));
+        var first=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(pos.pack(),state),
+                step.changes(),step.lights());
+        queueReplacement(candidate==null?first:withSourceLessCandidate(first,at,candidate),expected,2,new PowerFeedback(before,null));
         queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(other.pack(),nextOther),
                 List.of(),List.of()),oldOther,2);
         flush();

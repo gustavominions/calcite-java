@@ -1261,6 +1261,9 @@ public final class LiveItemEntities {
         check();projectilePlayers.follow(id,entity,player,held);
         mobs.follow(id,entity,player,mainHand,offHand,sight,scoreboardName,naturalInLevel);
     }
+    void bindResidentIdleAmbient(java.util.function.Consumer<ResidentIdleAmbient.Sound> sink){
+        check();mobs.bindIdleAmbient(sink);
+    }
     void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){
         check();mobs.bindResidentTeams(save);
     }

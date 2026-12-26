@@ -168,6 +168,53 @@ public final class ChunkNbtDocument {
         return withTag(new CompoundTag(fields));
     }
 
+    /**
+     * Native read_section's light() treats a non-byte-array light tag as
+     * absent, but refuses a byte array of the wrong size. Restrict this
+     * detached recovery to a current existing stock FULL still awaiting
+     * real lighting: a saved true flag is never made trustworthy here.
+     * Keep all valid layer bytes/extension fields and raw physical CAS.
+     */
+    ChunkNbtDocument canonicalStockUnlitLightTags(int minSection,int count){
+        var flag=root.children().get("isLightOn");
+        if(flag!=null&&!(flag instanceof NbtCodec.ByteTag b&&b.value()==0)||
+                !new IntTag(DATA_VERSION_26_4_1).equals(root.children().get("DataVersion"))||
+                status().filter(s->s.equals("minecraft:full")||s.equals("full")).isEmpty()||
+                !new IntTag(minSection).equals(root.children().get("yPos"))||
+                !(root.children().get("sections") instanceof ListTag rows)||rows.elementType()!=10)
+            return this;
+        List<Tag> updated=null;
+        for(int i=0;i<rows.elements().size();i++){
+            if(!(rows.elements().get(i) instanceof CompoundTag row)||
+                    !(row.children().get("Y") instanceof NbtCodec.ByteTag y)||
+                    y.value()<minSection-1||y.value()>minSection+count)return this;
+            var block=row.children().get("BlockLight");
+            var sky=row.children().get("SkyLight");
+            boolean dropBlock=block!=null&&!(block instanceof NbtCodec.ByteArrayTag);
+            boolean dropSky=sky!=null&&!(sky instanceof NbtCodec.ByteArrayTag);
+            if(dropBlock||dropSky){
+                if(updated==null)updated=new ArrayList<>(rows.elements());
+                var fields=new LinkedHashMap<>(row.children());
+                if(dropBlock)fields.remove("BlockLight");
+                if(dropSky)fields.remove("SkyLight");
+                updated.set(i,new CompoundTag(fields));
+            }
+        }
+        if(updated==null)return this;
+        // Do not let a recovery of one field hide structural corruption
+        // in any sibling light array (including halo and no-sky layers).
+        // Only pay for array access in this rare recovery case.
+        for(var raw:rows.elements()){
+            var row=(CompoundTag)raw;
+            if(row.children().get("BlockLight") instanceof NbtCodec.ByteArrayTag b&&b.value().length!=NibbleLayer.BYTE_SIZE||
+                    row.children().get("SkyLight") instanceof NbtCodec.ByteArrayTag sky&&sky.value().length!=NibbleLayer.BYTE_SIZE)
+                return this;
+        }
+        var fields=new LinkedHashMap<>(root.children());
+        fields.put("sections",new ListTag(10,updated));
+        return withTag(new CompoundTag(fields));
+    }
+
     /** A detached field stage with the source version retained in the document. */
     public record HistoricalFields(ChunkNbtDocument document,int sourceVersion,int throughVersion) {}
 

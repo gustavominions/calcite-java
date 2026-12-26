@@ -32,6 +32,11 @@ def reference(repo):
         body += varint(0) + struct.pack(">q", pos) + varint(ticks) + bytes(2)
         body += struct.pack(">dddffffff", x, 6.5, 8.5, *([0.] * 6)) + varint(1) + varint(0)
         print(x, ticks, body.hex())
+    # Native powered door event on its upper half: same floor delay, exact different source y.
+    body = varint(packets.index("level_particles")) + varint(particles.index("vibration"))
+    body += varint(0) + struct.pack(">q", pos) + varint(2) + bytes(2)
+    body += struct.pack(">dddffffff", 6.5, 7.5, 8.5, *([0.] * 6)) + varint(1) + varint(0)
+    print("upper_door", body.hex())
     for i, (key, draw) in enumerate([("block.sculk_sensor.clicking", .25), ("block.sculk_sensor.clicking_stop", .75)], 1):
         pitch = f32(f32(draw * f32(.2)) + f32(.8))
         body = varint(packets.index("sound")) + varint(sounds.index(key) + 1) + varint(4)
