@@ -34,6 +34,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if(world.hasSky())daylight=new LiveDaylightDetectors(level,world,blocks,darkness,sunAngle);
     }
     private LivePrecipitation precipitation;
+    private java.util.function.LongSupplier stockLevelSoundSeeds;
+    java.util.function.LongSupplier stockLevelSoundSeeds(){return stockLevelSoundSeeds;}
     private Consumer<calcite.game.Vec3> honeySound=at->{};
     void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
     private Consumer<calcite.game.Vec3> rocketHoneySound=at->{};
@@ -67,6 +69,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.changed(edit, flags);
     }
     public void bindShulkerFeedback(LiveBlockPublications out,String dimension,RandomGenerator random,java.util.function.LongSupplier seeds){
+        stockLevelSoundSeeds=Objects.requireNonNull(seeds);
         world.lids.feedback(out,dimension,random,seeds);
         world.containers.feedback(out,dimension,random,seeds,blocks);
         blocks.notes.feedback(out,dimension,seeds);

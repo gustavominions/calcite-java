@@ -13,6 +13,9 @@ import java.io.UncheckedIOException;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +31,87 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final Map<ChunkPos,calcite.world.SavedStructureIndex> fetchedStarts=new HashMap<>();
     private final Map<ChunkPos,java.util.Set<String>> locatedStarts=new HashMap<>();
     private long locateEpoch,locateCacheVersion;
+    private final Set<ChunkPos> startsReadKnown=new HashSet<>();
+    private boolean startsReadKnownOverflow;
+    private PendingMapReads mapReadPhase;
+    enum MapReadOutcome { ALREADY_KNOWN, ACCEPTED_STAGE }
+    record MapReadReceipt(ChunkPos column,MapReadOutcome outcome){}
+    /** One private sequential native starts_read pass. Its only input is a real
+     * detached generator selection, never recorded packet bodies or arbitrary coordinates. */
+    final class PendingMapReads implements AutoCloseable {
+        private final long epoch=locateEpoch,cacheVersion=locateCacheVersion;
+        private final long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+        private final java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.MapReadSelection>> job;
+        private calcite.world.StockKnownLocate.MapReadSelection selected;
+        private final List<MapReadReceipt> receipts=new ArrayList<>();
+        private boolean waiting,finished,closed;
+        private ChunkDistanceManager.Demand readDemand;
+        private PendingMapReads(java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.MapReadSelection>> job){this.job=job;}
+        private void active(){check();if(closed||finished||mapReadPhase!=this)throw new IllegalStateException("map read phase unavailable");}
+        Optional<calcite.world.StockKnownLocate.MapReadSelection> selection(){check();return Optional.ofNullable(selected);}
+        List<MapReadReceipt> receipts(){check();return List.copyOf(receipts);}
+        /** At most one ordered read is admitted or retired per owner poll. */
+        boolean poll()throws IOException{
+            active();
+            try{
+                if(System.nanoTime()-deadline>=0||!chunks.supportsStartsStage()||startsReadKnownOverflow)
+                    throw new IOException("map read phase unavailable");
+                if(selected==null){
+                    if(!job.isDone())return false;
+                    if(epoch!=locateEpoch||cacheVersion!=locateCacheVersion)throw new IOException("stale map read selection");
+                    selected=job.get().orElseThrow(()->new IOException("unsupported map read selection"));
+                    // Saved.Load scans have no known starts and do not install a cache row.
+                    keepLocateScanList(selected.scans().stream().filter(s->s.structures().isPresent()).toList());
+                }
+                if(receipts.size()==selected.reads().size()){finished=true;return true;}
+                var at=selected.reads().get(receipts.size());
+                if(!waiting){
+                    // Source starts_known is tested immediately before each read,
+                    // including a start made or learned after the worker snapshot.
+                    if(startsKnownForRead(at)){receipts.add(new MapReadReceipt(at,MapReadOutcome.ALREADY_KNOWN));return false;}
+                    if(graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)
+                        throw new IOException("stronger unresolved loading demand");
+                    requestStructureStarts(at);
+                    readDemand=graph.startsDemand(at.pack()).orElseThrow(()->new IOException("map read has no starts demand"));
+                    waiting=true;return false;
+                }
+                // The admitted real demand must survive until its worker is accepted.
+                // A stronger holder that already knows its starts can satisfy the read.
+                if(graph.startsDemand(at.pack()).filter(readDemand::equals).isEmpty())
+                    throw new IOException("map read ticket withdrawn");
+                if(graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER){
+                    if(!startsKnownForRead(at))throw new IOException("unresolved stronger map read");
+                    receipts.add(new MapReadReceipt(at,MapReadOutcome.ALREADY_KNOWN));
+                }else{
+                    if(!pollStructureStarts(at)){
+                        if(chunks.startsDeclined(at))throw new IOException("map read stage refused");
+                        return false;
+                    }
+                    if(structureStarts(at).isEmpty())throw new IOException("map read has no accepted stage");
+                    receipts.add(new MapReadReceipt(at,MapReadOutcome.ACCEPTED_STAGE));
+                }
+                waiting=false;readDemand=null;return false;
+            }catch(InterruptedException interrupted){Thread.currentThread().interrupt();close();throw new IOException("map selection interrupted",interrupted);}
+            catch(java.util.concurrent.ExecutionException failed){close();throw failed.getCause() instanceof IOException io?io:new IOException("map selection failed",failed.getCause());}
+            catch(IOException|RuntimeException failure){close();throw failure;}
+        }
+        @Override public void close(){
+            check();if(closed)return;
+            closed=true;job.cancel(true);if(mapReadPhase==this)mapReadPhase=null;
+            // An already admitted UNKNOWN has ordinary ticket expiry. Never remove
+            // another request's same-type ticket or accept an abandoned worker.
+        }
+    }
+    Optional<PendingMapReads> submitMapReads(String structure,BlockPos from,ExecutorService worker)throws IOException{
+        check();if(mapReadPhase!=null||startsReadKnownOverflow)return Optional.empty();
+        var task=chunks.detachMapReads(structure,from,locatedStarts);
+        if(task.isEmpty())return Optional.empty();
+        mapReadPhase=new PendingMapReads(worker.submit(task.orElseThrow()));return Optional.of(mapReadPhase);
+    }
+    private boolean startsKnownForRead(ChunkPos at)throws IOException{
+        return startsReadKnown.contains(at)||chunks.locateStarts(at,locatedStarts.get(at),false).known().isPresent();
+    }
+
     /** Single-use owner admission for a detached physical saved-start scan. */
     final class PendingLocateScan implements AutoCloseable {
         private final long epoch=locateEpoch,cacheVersion=locateCacheVersion;
@@ -94,8 +178,11 @@ public final class TicketedStockLevel implements AutoCloseable {
     java.util.Set<String> knownLocateNames()throws IOException{check();return chunks.knownLocateNames();}
     private void keepLocateScans(LocateSearchTape.Found body){
         if(!body.reads().isEmpty())throw new IllegalStateException("locate receipt requires generated reads");
+        keepLocateScanList(body.scans());
+    }
+    private void keepLocateScanList(List<LocateSearchTape.Scan> scans){
         var accepted=new LinkedHashMap<ChunkPos,java.util.Set<String>>();
-        for(var scan:body.scans()){
+        for(var scan:scans){
             if(!scan.stored()||scan.failed()||scan.unavailable()
                     ||!(scan.structures().orElse(null) instanceof calcite.wire.NbtCodec.CompoundTag structures))
                 throw new IllegalStateException("locate receipt has unknown starts");
@@ -160,7 +247,13 @@ public final class TicketedStockLevel implements AutoCloseable {
         graph.viewDistance(view);graph.simulationDistance(simulation);
         chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds,this::becameFull,
                 edit->lightPublished.accept(edit));
-        chunks.onStartsChanged(at->{locateEpoch++;locatedStarts.remove(at);});
+        chunks.onStartsChanged(at->{
+            locateEpoch++;locatedStarts.remove(at);
+            if(chunks.startsStage(at).isPresent()){
+                if(startsReadKnown.size()>=131072&&!startsReadKnown.contains(at))startsReadKnownOverflow=true;
+                else startsReadKnown.add(at);
+            }
+        });
     }
 
     void bindStockReadyAudit(ReplayInputTape tape,String dimension){
@@ -666,9 +759,10 @@ public final class TicketedStockLevel implements AutoCloseable {
     @Override public void close(){
         check();
         if(closing)throw new IllegalStateException("chunk level already closing");
+        if(mapReadPhase!=null)mapReadPhase.close();
         closing=true;
         try { chunks.close(); } finally { closed=true; }
-        players.clear();blockBodies.clear();locatedStarts.clear();
+        players.clear();blockBodies.clear();locatedStarts.clear();startsReadKnown.clear();
         if (!fullExit.isEmpty()) fullAt.keySet().forEach(key -> leftFull(ChunkPos.unpack(key)));
         fullExit.clear();fullAt.clear();waitingSince.clear();
         awaitingEntityList.clear();entityList.clear();

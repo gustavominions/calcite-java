@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.IntFunction;
 
@@ -200,6 +201,18 @@ public final class StockMapScaling implements IntFunction<Integer> {
     @Override public Integer apply(int id) {
         MapData data = store.read(id);
         return data == null ? null : data.scale();
+    }
+
+    /** EmptyMapItem.use: the authoritative player's floored feet choose the
+     * 128-grid center; create via the same durable world-wide map family. */
+    Stack freshStockMap(String dimension,double x,double z){
+        if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
+                !Double.isFinite(x)||!Double.isFinite(z)||Math.abs(x)>30_000_000D||Math.abs(z)>30_000_000D)return null;
+        var d=new MapData(dimension,MapData.center((int)Math.floor(x),128),
+                MapData.center((int)Math.floor(z),128),0,true,false,false);
+        int id=store.create(d);
+        return new Stack(StockItemData.id("minecraft:filled_map"),1,List.of(
+                new Change(Component.MAP_ID,new NumberValue(id))));
     }
 
     /** Call once per successfully taken result, before placing or sending the stack. */

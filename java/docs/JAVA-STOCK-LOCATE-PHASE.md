@@ -131,3 +131,67 @@ renewal across the ordered map-pass read receipts, exact worker
 publication timing and general structures remain unported. Existing
 cached-only and detached saved-start paths are unchanged under their
 ordinary default. No arbitrary answer or output bytes are played back.
+
+## private ordered map read cut
+
+Native `nearest_spread/generating_at` (worldgen/locate.calx) collects the
+map search's chunk reads in its existing ring edge order (x outer, z
+inner), not the distance-sorted `nearest_structure` answer order.
+`network.starts_read` subsequently processes those coordinates in
+order, testing `starts_known` again just before each `read_at`.
+This slice adds a separate private map pass and sequential owner for this
+bounded stock-Nether, single-set, single-name path. The nearest-answer
+probe is deliberately not replaced by this map pass.
+
+The detached worker takes an immutable held/cache snapshot; then actual
+saved-start scans precede generation. A physically absent slot is
+`Made` for this purpose: it adds a read only if actual generate-starts
+contains the sought structure. A current physical `structure_starts`
+row requires a load before the generator is consulted (the scoped
+`Saved.Load` branch), even if generated starts don't contain the target.
+Known later saved keys and held starts bypass generation. An ambiguous
+physical input, earlier unimplemented proto, unavailable/custom
+context or search without a positive selection is refused. The retained
+physical scans are the ones actually observed, not reconstructed from
+an answer; only known saved keys can update the cache.
+
+The owner accepts a single-use future on the captured epoch/cache
+version and processes at most one read admission/receipt per poll.
+Each coordinate rechecks known held or saved starts, including a
+separate starts-stage acceptance that retired since selection.
+Otherwise it requests the real level-44 stage, retaining its actual
+holder/epoch until the worker result is accepted. A stronger known
+holder may satisfy the read, whereas a stronger unresolved holder,
+withdrawn demand, refused stage or expired private deadline fails
+closed. Only a real accepted stage or actual already-known check
+produces a local receipt. A capped (131,072) membership of accepted
+explicit starts retains the already-known test after ticket expiry;
+overflow refuses this private phase rather than silently dropping a
+known member. Close abandons the detached selection and does not
+observe an unaccepted stage; an admitted ordinary UNKNOWN ticket
+keeps its normal expiry.
+
+StockMapReadOwnerTest uses the actual stock Nether generator/Anvil
+owner, seed 42, fixed nether_wastes, 0..256, origin (415,64,415).
+Searching the map pass for bastion_remnant produces the source-defined
+ring-edge read list (0,0), (-15,-17), (-21,47); the first two are
+physical saved starts-only non-targets, (-5,12) is a known later
+saved non-target, and (-21,47) is actually generated. The three ordered
+receipts consist of two real worker admissions and one already-known
+skip after an independent actual stage admission and ordinary expiry.
+Four independent 0a957126 native `structures/starts` witnesses
+(70,825 inner starts bytes) match SHA-256; saved rows stay bytewise
+unchanged, generated target physically parks at expiry, and no FULL
+promotion occurs. A subsequent physical FULL containing the native
+target keys is found without loading or writing it. Stale worker
+selection and a present earlier unsupported row are refused.
+The ring/order behavior is source-backed; the native SHA witnesses
+are structure-start bodies, not a native server locate timing oracle.
+
+The map pass is intentionally bounded to the existing 26-sector
+positive proof. It is not a general unknown-candidate nearest-answer
+probe, no_starts_stored cache port, cross-dimension locator,
+map-reference claiming or native main-thread pass timing port. This
+private dependency is not called by live locate dispatch or public
+replay, and no tag-80 generated-read acceptance is enabled. Ordinary
+cached-only/physical positive search and replay guards remain intact.

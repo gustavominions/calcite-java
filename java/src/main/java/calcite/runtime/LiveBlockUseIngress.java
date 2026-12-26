@@ -51,6 +51,44 @@ public final class LiveBlockUseIngress {
     private final int craftingTable,observerItem;
     private final PlayBlockUseBinding<Stack,Void> binding;
     private LiveStockStations stations;
+    private StockMapScaling emptyMapOwner;
+    private String emptyMapDimension;
+    private java.util.function.LongSupplier emptyMapSoundSeed;
+    private Consumer<byte[]> emptyMapOtherSound;
+    private Consumer<Hand> emptyMapSwing;
+    void withEmptyMapUse(StockMapScaling owner,String dimension,java.util.function.LongSupplier levelSoundSeed,
+                         Consumer<byte[]> otherSound,Consumer<Hand> swing){
+        check();
+        if(emptyMapOwner!=null)throw new IllegalStateException("empty map owner already bound");
+        emptyMapOwner=Objects.requireNonNull(owner);emptyMapDimension=Objects.requireNonNull(dimension);
+        emptyMapSoundSeed=Objects.requireNonNull(levelSoundSeed);emptyMapOtherSound=Objects.requireNonNull(otherSound);
+        emptyMapSwing=Objects.requireNonNull(swing);
+    }
+    /** Ordinary one-map server-only use. No creative/full-inventory overflow or
+     * custom side effects are admitted by this route. */
+    private boolean emptyMapInAir(Hand hand,Snapshot current,Stack held,int slot,Consumer<byte[]> send){
+        if(emptyMapOwner==null||playerEntity<0||inventory.tableOpen()||held.count()!=1||!held.patch().isEmpty()
+                ||current.profile().mode()==calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
+        var at=current.position();
+        var map=emptyMapOwner.freshStockMap(emptyMapDimension,at.x(),at.z());
+        if(map==null)return false;
+        // The map family reached its durable owner before exposing the new ID.
+        // The ordinary sound and stat are native before the hand replacement.
+        inventory.countUsed(held.item());
+        try{
+            int id=calcite.wire.ScalarItemStacks.builtin().stockSoundId("minecraft:ui.cartography_table.take_result");
+            byte[] sound=new calcite.wire.PlaySoundPackets.FromEntity(new calcite.wire.PlaySoundPackets.Registered(id),
+                    calcite.wire.PlaySoundPackets.Source.PLAYERS,playerEntity,1F,1F,emptyMapSoundSeed.getAsLong()).encode();
+            send.accept(sound);emptyMapOtherSound.accept(sound);
+        }catch(ProtocolException failure){throw new UncheckedIOException(failure);}
+        if(!Objects.equals(inventory.inventory().menuSlot(slot),held))
+            throw new IllegalStateException("empty map hand changed during allocation");
+        inventory.inventory().setMenuSlot(slot,map);
+        // Native send_inventory advances menu state and forces the remote mirror.
+        inventory.ingress().repair(send);
+        emptyMapSwing.accept(hand);
+        return true;
+    }
     private PreparedWorldPlay.BlockPlacementHandler placement;
     private Predicate<PlayerBlockUse.Interaction<Stack>> bedUse;
     private Predicate<PlayerBlockUse.Interaction<Stack>> anchorUse;
@@ -120,6 +158,7 @@ public final class LiveBlockUseIngress {
         int slot=hand==Hand.OFF?45:36+inventory.selected();
         var held=carried.menuSlot(slot);
         if(held==null||inventory.cooling(held))return false;
+        if(StockItemData.name(held.item()).equals("minecraft:map"))return emptyMapInAir(hand,current,held,slot,send);
         if(StockItemData.name(held.item()).equals("minecraft:snowball")){
             if(items==null)return false;
             try{

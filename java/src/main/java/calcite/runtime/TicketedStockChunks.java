@@ -867,15 +867,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();
         if(!storage.stockLocateUnkeyed()||!(generate instanceof StockWorldGeneration stock)||!stock.knownLocateNames().contains(id))
             return Optional.empty();
-        var known=new HashMap<ChunkPos,java.util.Set<String>>();
-        cached.forEach((at,names)->known.put(at,java.util.Set.copyOf(names)));
-        for(var entry:work.entrySet()){
-            var at=entry.getKey();var current=entry.getValue();
-            if(current.full==null||current.readyOrder==0||(!current.pinned&&sendable(at)==null)||
-                    current.full.document()==null||current.editable==null)continue;
-            known.put(at,java.util.Set.copyOf(storage.structureIndex(current.editable.originalDocument()).startNames()));
-        }
-        for(var at:startsWork.keySet())startsStage(at).ifPresent(doc->known.put(at,storage.structureIndex(doc).startNames()));
+        var known=locateSnapshot(cached);
         var snapshot=Map.copyOf(known);var used=new java.util.concurrent.atomic.AtomicBoolean();
         return Optional.of(()->{
             if(Thread.currentThread()==owner||!used.compareAndSet(false,true))
@@ -886,6 +878,51 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 return starts==null?storage.locateStarts(at):StockLocateStarts.held(at,starts);
             });
         });
+    }
+
+    private Map<ChunkPos,java.util.Set<String>> locateSnapshot(Map<ChunkPos,java.util.Set<String>> cached){
+        var known=new HashMap<ChunkPos,java.util.Set<String>>();
+        cached.forEach((at,names)->known.put(at,java.util.Set.copyOf(names)));
+        for(var entry:work.entrySet()){
+            var at=entry.getKey();var current=entry.getValue();
+            if(current.full==null||current.readyOrder==0||(!current.pinned&&sendable(at)==null)||
+                    current.full.document()==null||current.editable==null)continue;
+            known.put(at,java.util.Set.copyOf(storage.structureIndex(current.editable.originalDocument()).startNames()));
+        }
+        for(var at:startsWork.keySet())startsStage(at).ifPresent(doc->known.put(at,storage.structureIndex(doc).startNames()));
+        return known;
+    }
+
+    /** Detached map-pass input: actual known names take priority, and only a real
+     * absent slot or supported physical starts-only row permits generation. */
+    Optional<java.util.concurrent.Callable<Optional<calcite.world.StockKnownLocate.MapReadSelection>>> detachMapReads(
+            String id,calcite.game.BlockPos from,Map<ChunkPos,java.util.Set<String>> cached)throws IOException{
+        check();if(!supportsStartsStage()||!(generate instanceof StockWorldGeneration stock)||
+                !stock.knownLocateNames().contains(id))return Optional.empty();
+        var snapshot=Map.copyOf(locateSnapshot(cached));var used=new AtomicBoolean();
+        return Optional.of(()->{
+            if(Thread.currentThread()==owner||!used.compareAndSet(false,true))
+                throw new IllegalStateException("map reads require a single detached worker");
+            return stock.locateMapReads(id,from,at->{
+                if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("map reads cancelled");
+                var held=snapshot.get(at);
+                var look=held!=null?StockLocateStarts.held(at,held):storage.locateStarts(at);
+                if(look.known().isPresent())return new calcite.world.StockKnownLocate.MapObservation(look,Optional.empty(),false);
+                // A mere unknown scan is NOT permission to regenerate a physical/unsupported row.
+                var physical=storage.readStartsStage(at);
+                boolean load=physical instanceof StartsRead.Loaded doc&&
+                        doc.document().status().filter("minecraft:structure_starts"::equals).isPresent()&&look.read().isPresent();
+                boolean missing=physical==StartsRead.Empty.MISSING&&look.read().isEmpty();
+                if(!load&&!missing)return new calcite.world.StockKnownLocate.MapObservation(look,Optional.empty(),false);
+                var generated=stock.freshLocateStarts(at).flatMap(doc->
+                        doc.tag().children().get("structures") instanceof CompoundTag tags
+                                ?calcite.world.SavedStructureIndex.rawStartNames(tags):Optional.empty());
+                return new calcite.world.StockKnownLocate.MapObservation(look,generated,load&&generated.isPresent());
+            });
+        });
+    }
+    boolean startsDeclined(ChunkPos at){
+        check();var current=startsWork.get(at);return current!=null&&current.declined;
     }
 
     java.util.Set<String> knownLocateNames()throws IOException{

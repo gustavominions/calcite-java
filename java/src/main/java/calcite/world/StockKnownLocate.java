@@ -67,6 +67,48 @@ public final class StockKnownLocate {
                 List.of(),List.of(),0,List.of(),List.of(),look.takeScans());
         return Optional.of(new Proof(answer,reads));
     }
+
+    /** One map-pass observation from an actual storage/generator worker. A forced
+     * load corresponds to native Saved.Load; missing/Made candidates only enter the
+     * reads list when real generation finds the requested start. */
+    public record MapObservation(StockLocateStarts look,Optional<Set<String>> generated,boolean load){
+        public MapObservation{
+            Objects.requireNonNull(look);generated=generated.map(Set::copyOf);
+            if(look.known().isPresent()&&(load||generated.isPresent())||
+                    load&&generated.isEmpty())throw new IllegalArgumentException("invalid map candidate");
+        }
+    }
+    @FunctionalInterface public interface MapLook { MapObservation at(ChunkPos column)throws IOException; }
+    public record MapReadSelection(ChunkPos found,List<ChunkPos> reads,List<Scan> scans){
+        public MapReadSelection{
+            Objects.requireNonNull(found);reads=List.copyOf(reads);scans=List.copyOf(scans);
+            if(new HashSet<>(reads).size()!=reads.size())throw new IllegalArgumentException("duplicate map reads");
+        }
+    }
+    /** Native nearest_spread/generating_at, ordered x edge then z, one stock set/name.
+     * Deliberately separate from nearest_structure's set-specific probing answer. */
+    static Optional<MapReadSelection> mapReads(long seed,StructurePlacements.RandomSpread place,String structure,
+                                               BlockPos from,MapLook look)throws IOException{
+        if(Math.abs((long)from.x())>=29_999_984||Math.abs((long)from.z())>=29_999_984)return Optional.empty();
+        var reads=new LinkedHashSet<ChunkPos>();var scans=new ArrayList<Scan>();
+        for(int r=0;r<PROBE_LIMIT;r++)for(var at:ring(seed,place,from.x()>>4,from.z()>>4,r)){
+            if(at.x()<-LIMIT||at.x()>=LIMIT||at.z()<-LIMIT||at.z()>=LIMIT)return Optional.empty();
+            var observed=look.at(at);
+            if(!observed.look().column().equals(at))throw new IOException("misrouted map starts observation");
+            observed.look().read().ifPresent(scans::add);
+            if(observed.look().known().isPresent()){
+                if(observed.look().known().orElseThrow().contains(structure))
+                    return Optional.of(new MapReadSelection(at,List.copyOf(reads),scans));
+                continue;
+            }
+            if(observed.generated().isEmpty())return Optional.empty();
+            if(observed.load())reads.add(at);
+            if(observed.generated().orElseThrow().contains(structure)){
+                reads.add(at);return Optional.of(new MapReadSelection(at,List.copyOf(reads),scans));
+            }
+        }
+        return Optional.empty();
+    }
     private static List<ChunkPos> ring(long seed,StructurePlacements.RandomSpread p,int cx,int cz,int r){
         var out=new ArrayList<ChunkPos>();
         for(int dx=-r;dx<=r;dx++) {

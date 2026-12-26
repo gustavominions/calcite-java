@@ -2338,7 +2338,7 @@ public final class SavedWorldStart implements AutoCloseable {
         // Missing schedules are safe; a present file must encode an empty queue.
         var schedule=storage.resolve("scheduled_events.dat");
         try {
-            var scheduled=SavedScheduledFunctions.load(Optional.of(readData(schedule,true,"scheduled_events")));
+            var scheduled=SavedScheduledFunctions.loadStrict(Optional.of(readData(schedule,true,"scheduled_events")));
             if(!scheduled.ids().isEmpty())throw new IOException("local clock preview does not run saved functions");
         }catch(NoSuchFileException missing){
             if(Files.exists(schedule,NOFOLLOW_LINKS))throw missing;

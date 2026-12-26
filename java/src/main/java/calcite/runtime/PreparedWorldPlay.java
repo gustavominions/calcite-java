@@ -1801,6 +1801,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 ticketWorld.liveItems(dimension).orElse(null),dimension.equals("minecraft:the_nether"),ticketShapes,peerId());
         use.withPlayerEntity(entry.join().entityId());
         use.withStations(hooks.stations());
+        var mapSoundSeeds=hooks.stockLevelSoundSeeds();
+        if(mapSoundSeeds!=null&&punch!=null)use.withEmptyMapUse(world.stockMapScaling(),dimension,mapSoundSeeds,
+                body->{if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));},
+                hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
         use.onPlaced(state->{if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.placed(state,advancementTime));});
         if(blockPlacement!=null)use.withPlacement(blockPlacement);
         use.withBedUse(click->useBed(dimension,hooks,click.hit().pos()));

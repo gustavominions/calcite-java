@@ -186,6 +186,8 @@ final class LiveResidentMobs {
         final calcite.world.StockMobHome home;
         int retaliationStamp;
         boolean retaliating;
+        // A native alert's setTarget is not the start of a TargetGoal.
+        boolean externallyAlerted;
         UUID alert; Vec3 alertAt;
         ResidentAttack pendingResidentAttack;
         int repath,attackDelay;
@@ -617,7 +619,10 @@ final class LiveResidentMobs {
         if(hurter!=null||residentHurter!=null)
             for(var ally:mobs.values())if(ally!=mob&&ally.name.equals(mob.name)&&ally.health>0
                     &&!players.containsKey(ally.target)&&residentTarget(ally,ally.target)==null
-                    &&mayTarget(ally,mob.alert,hurter)&&near.intersects(ally.box()))retarget(ally,mob.alert);
+                    &&mayTarget(ally,mob.alert,hurter)&&near.intersects(ally.box())){
+                boolean unowned=!ally.retaliating&&(ally.target==null||ally.externallyAlerted);
+                retarget(ally,mob.alert);ally.externallyAlerted=unowned;
+            }
         mob.alert=null;mob.alertAt=null;
     }
     private void finishResidentAttack(Mob mob,LiveItemEntities owner)throws IOException{
@@ -625,7 +630,7 @@ final class LiveResidentMobs {
         if(attack!=null)owner.residentMobMelee(attack.target(),attack.source(),attack.damage(),mob.uuid,mob.id);
     }
     private static void retarget(Mob mob,UUID attacker){
-        mob.target=attacker;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
+        mob.target=attacker;mob.externallyAlerted=false;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
     }
     void pushUp(BlockPos pos){
         double top=pos.y()+1;
@@ -912,7 +917,8 @@ final class LiveResidentMobs {
             boolean pursuing=false,eating=false;
             if(!m.noAi()){
                 if(m.noAction<Integer.MAX_VALUE)m.noAction++;
-                pursuing=m.hostile()&&difficulty>0&&pursue(m);
+                boolean stationary=stationaryAlertObserver(m,owner);
+                pursuing=m.hostile()&&difficulty>0&&pursue(m,stationary);
                 if(m.growth!=null){
                     if(m.panicTicks>0)pursuing=panicMovement(m);
                     else{
@@ -924,6 +930,10 @@ final class LiveResidentMobs {
                 eating=grazing(m,pursuing,activate);
                 if(!pursuing&&!eating)wanderMovement(m);
                 else m.wanderTarget=null;
+                // Only the dry, isolated, zero-speed attribute witness.
+                // Native MoveControl sets speed from the actual attribute,
+                // not Java's legacy hard-coded navigation speed.
+                if(stationary){m.dx=m.dz=0;m.path.clear();}
             }else{
                 m.dx=m.dz=0;
                 var v=m.velocity;
@@ -1631,25 +1641,67 @@ final class LiveResidentMobs {
         if(result==NaturalMobDistance.Result.RESET_IDLE)mob.noAction=0;
         return result==NaturalMobDistance.Result.DISCARD;
     }
-    private boolean pursue(Mob mob)throws IOException{
+    private static boolean plainStationaryZombieAttributes(Mob m){
+        if(!m.name.equals("minecraft:zombie")||m.baby()||m.wards!=null||!m.equipment.isEmpty())return false;
+        var fields=m.original.children();
+        if(!plainLifecycle(fields)||fields.containsKey("active_effects")||fields.containsKey("equipment")
+                ||fields.containsKey("ArmorItems")||fields.containsKey("HandItems")||fields.containsKey("RootVehicle")
+                ||fields.containsKey("Scale")||fields.containsKey("scale")||fields.containsKey("Pose")
+                ||fields.containsKey("NoPhysics")||fields.containsKey("FallFlying")||fields.containsKey("SleepingX")
+                ||EntityNumbers.byteOr(fields.get("IsChickenJockey"),0)!=0)return false;
+        if(!(fields.get("attributes") instanceof ListTag list)||list.elements().size()!=2)return false;
+        var names=new HashSet<String>();
+        for(var row:list.elements()){
+            if(!(row instanceof CompoundTag attr)||!(attr.children().get("id") instanceof StringTag id)
+                    ||!Set.of("minecraft:movement_speed","minecraft:follow_range").contains(id.value())
+                    ||!names.add(id.value())||!attr.children().keySet().equals(Set.of("id","base")))return false;
+        }
+        return ResidentAttributes.plainBase(fields,"minecraft:movement_speed",Double.NaN,0,1024)==0
+                &&ResidentAttributes.plainBase(fields,"minecraft:follow_range",Double.NaN,0,2048)==1
+                &&m.followRange==1;
+    }
+    private boolean stationaryAlertObserver(Mob m,LiveItemEntities owner){
+        // CAL-3171 called: the idle zombie has follow_range=1 and
+        // movement_speed=0, with no eligible ordinary prey on its cut.
+        // Do not extend this to general externally assigned movers.
+        if(!plainStationaryZombieAttributes(m)||!m.noGravity||m.home!=null||m.impulse!=null||m.fireTicks!=0
+                ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.fallDistance!=0
+                ||m.velocity.x()!=0||m.velocity.y()!=0||m.velocity.z()!=0||!players.isEmpty())return false;
+        var zero=new Vec3(0,0,0);
+        if(!owner.simpleCarryResidents(m.box(),zero)||world.simpleDryFloor(m.pos,m.width(),m.height(),zero,m.ground)==null)return false;
+        // The ordinary peer-size proof normally rejects any attributes.
+        // Here the only extra supported peer is the same fixed-size
+        // zombie with precisely movement_speed/follow_range bases.
+        var shell=LiveItemEntities.dryCarryShell(m.box()).inflate(0,1,0);
+        for(var peer:mobs.values())if(peer!=m){
+            if(!knownCarryPeer(peer)&&!plainStationaryZombieAttributes(peer))return false;
+            if(shell.intersects(peer.box()))return false;
+        }
+        for(var player:nearbyPlayers.values())if(shell.intersects(player.box()))return false;
+        return true;
+    }
+    private boolean pursue(Mob mob,boolean stationary)throws IOException{
         teams.refresh();
         if(mob.attackDelay>0)mob.attackDelay--;
         int tick=mob.age+1;
         boolean full=fullTargetTurn(tick,mob.id);
         Player target=players.get(mob.target);
         Mob resident=target==null?residentTarget(mob,mob.target):null;
+        boolean holdExternal=resident!=null&&mob.externallyAlerted&&!mob.retaliating&&stationary
+                &&distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange
+                &&!mob.meleeReach.meets(mob.box(),resident.box())&&mayTarget(mob,mob.target,null);
         if(target!=null&&(!mob.retaliating||full)){
             if(!mayTarget(mob,mob.target,target)||distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange)target=null;
             else if(canSee(mob,target))mob.unseen=0;
             else if(++mob.unseen>(mob.retaliating?150:60))target=null;
         }
-        if(resident!=null&&(!mob.retaliating||full)){
+        if(resident!=null&&!holdExternal&&(!mob.retaliating||full)){
             if(!mayTarget(mob,mob.target,null)||distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange)resident=null;
             else if(canSee(mob,resident))mob.unseen=0;
             else if(++mob.unseen>(mob.retaliating?150:60))resident=null;
         }
         if(target==null&&resident==null){
-            mob.retaliating=false;
+            mob.retaliating=false;mob.externallyAlerted=false;
             if(mob.target!=null){
                 mob.target=null;mob.path.clear();mob.dx=mob.dz=0;mob.repath=0;
             }
@@ -1663,7 +1715,7 @@ final class LiveResidentMobs {
             if(attackerPosition!=null&&(attacker==null||attacker.entity()!=mob.id)&&stamp!=mob.retaliationStamp&&(residentAttacker!=null||!universalAnger.getAsBoolean())
                     &&mayTarget(mob,mob.lastLivingAttacker,attacker)
                     &&(mob.home==null||mob.home.contains(attackerPosition))){
-                retarget(mob,mob.lastLivingAttacker);target=attacker;resident=residentAttacker;mob.retaliating=true;mob.retaliationStamp=stamp;
+                retarget(mob,mob.lastLivingAttacker);target=attacker;resident=residentAttacker;holdExternal=false;mob.retaliating=true;mob.retaliationStamp=stamp;
                 mob.alert=mob.target;mob.alertAt=mob.pos;
             }
         }
@@ -1679,6 +1731,13 @@ final class LiveResidentMobs {
                 }
                 if(target!=null){mob.unseen=0;mob.repath=0;mob.path.clear();}
             }
+        }
+        if(holdExternal){
+            // alertOther assigned a valid resident target, with no active
+            // TargetGoal to cancel it for range. This is not new path
+            // admission: the witnessed zero-speed observer cannot translate
+            // toward an out-of-reach target by ordinary movement input.
+            mob.dx=mob.dz=0;mob.path.clear();return true;
         }
         if(resident!=null&&mob.blaze==null){
             double dx=resident.pos.x()-mob.pos.x(),dz=resident.pos.z()-mob.pos.z();

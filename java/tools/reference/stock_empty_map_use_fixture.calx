@@ -1,0 +1,55 @@
+module rig.port_empty_map_use
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams,network_id}
+import world.maps.{MapData,Maps,filled_map,next_map_id}
+import server.counters.{Drawn}
+import world.stats.{PlayerStats}
+import world.item.{ItemStack,SentStack}
+import random.xoroshiro.{mix_stafford13}
+import protocol.play.{ClientboundSoundEntity,SoundHolder,ClientboundContainerSetContent,ClientboundSwingAnimation}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    let streams=Streams.new()
+    var maps=Maps{last:6,index_looked:true}
+    var ids=Drawn.alone(6)
+    // Native independent level sound sequence: two overworld events, first End.
+    let golden=-7046029254386353131i64
+    for (dimension,x,z,hand,entity,sound_seed) in [
+        (String("minecraft:overworld"),-64.01,63.99,0,11,mix_stafford13(golden)),
+        (String("minecraft:overworld"),63.99,-192.01,1,12,mix_stafford13(golden.wrapping_add(golden))),
+        (String("minecraft:the_end"),128.75,-0.01,0,13,mix_stafford13(golden))] {
+        let id=next_map_id(mut maps,mut ids,u64.wrap(i64(entity)))!
+        let d=MapData.fresh(x.floor(),z.floor(),0,true,false,dimension.copy())
+        var stats=PlayerStats{scoring:true}
+        stats.award(String("minecraft:used"),String("minecraft:map"),1)
+        assert(d.colors.all(|v|v==0),"native fresh blank raster")
+        println("{id} {d.dimension} {d.center_x} {d.center_z} {d.scale} {d.tracking} {d.unlimited} {d.locked} {d.colors.len()} {stats.value(String("minecraft:used"),String("minecraft:map"))}")
+        maps.set(id,d)
+        let sid=network_id(r,String("minecraft:sound_event"),String("minecraft:ui.cartography_table.take_result"))!
+        var sound=Writer.new()
+        write_packet(ClientboundSoundEntity{sound:SoundHolder{id:sid+1},source:7,entity:entity,volume:1.0f32,pitch:1.0f32,seed:sound_seed},State.Play,mut sound)
+        println("{hex(sound.into_bytes())}")
+        var slots=List<SentStack>()
+        for n in 0..46{
+            slots.push(if n==(if hand==0{36}else{45}){ItemStack.from_saved(filled_map(id)).sent(streams,r)}else{SentStack.empty()})
+        }
+        // Joining sent the first full container content (state 1). A
+        // successful EmptyMapItem.use calls send_inventory, state 2.
+        var inventory=Writer.new()
+        write_packet(ClientboundContainerSetContent{container_id:0,state_id:2,items:slots,carried:SentStack.empty()},State.Play,mut inventory)
+        println("{hex(inventory.into_bytes())}")
+        var swing=Writer.new()
+        write_packet(ClientboundSwingAnimation{entity_id:entity,hand:hand,kind:1,duration:6},State.Play,mut swing)
+        println("{hex(swing.into_bytes())}")
+    }
+    assert(maps.last==9 and maps.peek_saves().len()==4,"three map data and one index")
+}

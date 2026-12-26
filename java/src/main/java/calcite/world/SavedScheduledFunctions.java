@@ -8,6 +8,7 @@ import calcite.wire.NbtCodec.ListTag;
 import calcite.wire.NbtCodec.LongTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,27 +45,79 @@ public final class SavedScheduledFunctions {
 
     private SavedScheduledFunctions(boolean dirty) { this.dirty = dirty; }
 
-    /** Read a valid decoded `data` payload, preserving same-time order and ignoring duplicate names/times. */
+    /** Native TimerQueue.Packed's resultOrPartial, bounded to existing saved references. */
     public static SavedScheduledFunctions load(Optional<CompoundTag> data) {
-        if (data.isEmpty()) return new SavedScheduledFunctions(true);
-        var out = new SavedScheduledFunctions(false);
-        if (!(data.orElseThrow().children().get("events") instanceof ListTag events)) {
-            throw new IllegalArgumentException("scheduled events must be a list");
+        return load(data,message->System.getLogger(SavedScheduledFunctions.class.getName())
+                .log(System.Logger.Level.WARNING,message),false);
+    }
+
+    // The pose-only preview cannot run functions. Its existing admission
+    // refusal must not turn malformed schedules into a seemingly empty queue.
+    static SavedScheduledFunctions loadStrict(Optional<CompoundTag> data){
+        return load(data,ignored->{},true);
+    }
+
+    static SavedScheduledFunctions load(Optional<CompoundTag> data,Consumer<String> log){
+        return load(data,log,false);
+    }
+
+    private static SavedScheduledFunctions load(Optional<CompoundTag> data,Consumer<String> log,boolean strict){
+        if(data.isEmpty())return new SavedScheduledFunctions(true);
+        var fields=data.orElseThrow();
+        var tag=fields.children().get("events");
+        if(!(tag instanceof ListTag events)){
+            problem(tag==null?missing(fields,"events"):"Not a list: "+render(tag),log,strict);
+            return new SavedScheduledFunctions(true);
         }
-        for (int i = 0; i < events.elements().size(); i++) {
-            var fields = compound(ChunkSidecarNbt.item(events, i));
-            var time = ChunkSidecarNbt.number(fields.children().get("trigger_time"));
-            if (time == null) throw new IllegalArgumentException("missing scheduled time");
-            String name = text(fields, "id");
-            var callback = compound(fields.children().get("callback"));
-            var kind = switch (identifier(text(callback, "type"))) {
-                case "minecraft:function" -> Kind.FUNCTION;
-                case "minecraft:function_tag" -> Kind.FUNCTION_TAG;
-                default -> throw new IllegalArgumentException("unknown scheduled function type");
-            };
-            out.schedule(name, time.longValue(), new Callback(kind, text(callback, "id")));
+        var out=new SavedScheduledFunctions(false);
+        var errors=new ArrayList<String>();
+        for(int i=0;i<events.elements().size();i++){
+            try{
+                var event=readEvent(ChunkSidecarNbt.item(events,i));
+                // Loaded valid events run through schedule: duplicate name/time
+                // retains the first, and a nonempty queue is dirty for the next save.
+                out.schedule(event.name(),event.time(),event.callback());
+            }catch(IllegalArgumentException badEvent){errors.add(badEvent.getMessage());}
         }
+        if(!errors.isEmpty())problem(String.join("; ",errors.reversed()),log,strict);
         return out;
+    }
+
+    private static String render(Tag value){return ChunkSidecarNbt.render(value,false);}
+    private static String missing(CompoundTag fields,String key){
+        return "No key "+key+" in MapLike["+render(fields)+"]";
+    }
+    private static void problem(String error,Consumer<String> log,boolean strict){
+        if(strict)throw new IllegalArgumentException(error);
+        log.accept("Failed to parse saved data for 'SavedDataType[minecraft:scheduled_events]': "+error);
+    }
+    private record Loaded(long time,String name,Callback callback){}
+
+    private static Loaded readEvent(Tag value){
+        if(!(value instanceof CompoundTag fields))
+            throw new IllegalArgumentException("Not a map: "+render(value));
+        var errors=new ArrayList<String>(3);
+        var time=ChunkSidecarNbt.number(fields.children().get("trigger_time"));
+        if(time==null)errors.add(fields.children().containsKey("trigger_time")?"Not a number":missing(fields,"trigger_time"));
+        String name=null;
+        try{name=text(fields,"id");}catch(IllegalArgumentException bad){errors.add(bad.getMessage());}
+        Callback callback=null;
+        if(!fields.children().containsKey("callback"))errors.add(missing(fields,"callback"));
+        else try{callback=readCallback(fields.children().get("callback"));}
+        catch(IllegalArgumentException bad){errors.add(bad.getMessage());}
+        if(!errors.isEmpty())throw new IllegalArgumentException(String.join("; ",errors.reversed()));
+        return new Loaded(time.longValue(),name,callback);
+    }
+    private static Callback readCallback(Tag value){
+        if(!(value instanceof CompoundTag fields))
+            throw new IllegalArgumentException("Not a map: "+render(value));
+        var kindName=SavedIdentifierCodec.parse(text(fields,"type"));
+        var kind=switch(kindName){
+            case "minecraft:function" -> Kind.FUNCTION;
+            case "minecraft:function_tag" -> Kind.FUNCTION_TAG;
+            default -> throw new IllegalArgumentException("Unknown element id: "+kindName);
+        };
+        return new Callback(kind,SavedIdentifierCodec.parse(text(fields,"id")));
     }
 
     public boolean dirty() { return dirty; }
@@ -123,14 +176,10 @@ public final class SavedScheduledFunctions {
         return new CompoundTag(fields);
     }
 
-    private static CompoundTag compound(Tag value) {
-        if (value instanceof CompoundTag c) return c;
-        throw new IllegalArgumentException("scheduled event or callback must be a compound");
-    }
-
-    private static String text(CompoundTag data, String key) {
-        if (data.children().get(key) instanceof StringTag n) return n.value();
-        throw new IllegalArgumentException("missing scheduled " + key);
+    private static String text(CompoundTag data,String key){
+        var value=data.children().get(key);
+        if(value instanceof StringTag n)return n.value();
+        throw new IllegalArgumentException(value==null?missing(data,key):"Not a string");
     }
 
     private static String identifier(String value) {

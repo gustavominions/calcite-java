@@ -144,6 +144,13 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return Optional.of(ChunkNbtDocument.createStructureStarts(at,level.minY()>>4,level.height()>>4,tag));
     }
 
+    /** Stock generator's actual map pass, not a substitute for the nearest answer. */
+    public Optional<StockKnownLocate.MapReadSelection> locateMapReads(String id,calcite.game.BlockPos from,
+            StockKnownLocate.MapLook read)throws IOException{
+        var place=knownLocatePlacement(id);
+        return place.isEmpty()?Optional.empty():StockKnownLocate.mapReads(seed,place.orElseThrow(),id,from,read);
+    }
+
     /** Registry names backed by the actual pinned supported generator, not a guessed parser registry. */
     public Set<String> knownLocateNames(){
         var names=new java.util.HashSet<String>();
