@@ -70,7 +70,12 @@ public final class StockMapScaling implements IntFunction<Integer> {
                 if(!(row instanceof CompoundTag banner))return false;
                 var m=banner.children();
                 if(!Set.of("pos","color","name").containsAll(m.keySet())||
-                        !(m.get("pos") instanceof IntArrayTag p)||p.value().length!=3||!positions.add(p))return false;
+                        !(m.get("pos") instanceof IntArrayTag p)||p.value().length!=3)return false;
+                // Native MapData.read replaces a duplicate position's
+                // banner index value, preserving its existing key and
+                // live marker order. Only the scoped bounded cartography
+                // owner can retain that projected life after dedup pack.
+                if(!positions.add(p)&&(!cartography||frames!=null||list.elements().size()>StockSavedMapDecorations.MAX_ROWS))return false;
                 if(m.containsKey("color")&&(!(m.get("color") instanceof StringTag color)||
                         !BANNER_COLORS.contains(color.value())||color.value().equals("white")))return false;
                 if(m.containsKey("name")&&!(m.get("name") instanceof StringTag))rich=true;
@@ -102,7 +107,9 @@ public final class StockMapScaling implements IntFunction<Integer> {
                 // default HashMap resize, split and tree-bin ordering,
                 // and locked_copy copies its table structure. Inserting
                 // the same canonical ASCII position keys into a default
-                // HashMap recreates that order. Rich label copies still
+                // HashMap recreates that order, with the last raw banner
+                // at a repeated position replacing its prior value.
+                // Rich label copies still
                 // retain their separate seven-row bound.
                 var index=new java.util.HashMap<String,Tag>();
                 for(var row:list.elements()){

@@ -25,3 +25,15 @@ minecraft:shulker_box|minecraft:brown_shulker_box|{Items:[]}|{}
 minecraft:shulker_box|minecraft:green_shulker_box|{Items:[{Slot:2L,id:"stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}
 minecraft:shulker_box|minecraft:red_shulker_box|{Items:[]}|{}
 minecraft:shulker_box|minecraft:black_shulker_box|{Items:[{Slot:2L,id:"stone",count:1}]}|{Items:[{Slot:2b,count:1,id:"minecraft:stone"}]}
+minecraft:comparator|minecraft:comparator|{OutputSignal:12.75f}|{OutputSignal:12}
+minecraft:comparator|minecraft:comparator|{OutputSignal:4294967303L}|{OutputSignal:7}
+minecraft:comparator|minecraft:comparator|{}|{OutputSignal:0}
+minecraft:comparator|minecraft:comparator|{OutputSignal:-1.25d}|{OutputSignal:-2}
+minecraft:chiseled_bookshelf|minecraft:chiseled_bookshelf|{Items:[{Slot:5L,id:"book",count:1},{Slot:2.9f,id:"book",count:1},{Slot:2b,id:"writable_book",count:1},{id:"book"},{Slot:6b,id:"book",count:1},{Slot:-1b,id:"book"}],last_interacted_slot:4.9f}|{Items:[{Slot:0b,count:1,id:"minecraft:book"},{Slot:2b,count:1,id:"minecraft:writable_book"},{Slot:5b,count:1,id:"minecraft:book"}],last_interacted_slot:4}
+minecraft:chiseled_bookshelf|minecraft:chiseled_bookshelf|{}|{Items:[],last_interacted_slot:-1}
+minecraft:chiseled_bookshelf|minecraft:chiseled_bookshelf|{Items:[{Slot:5L,id:"book",count:1}],last_interacted_slot:4294967301L}|{Items:[{Slot:5b,count:1,id:"minecraft:book"}],last_interacted_slot:5}
+minecraft:shelf|minecraft:oak_shelf|{Items:[{Slot:2L,id:"stone",count:1},{Slot:1.9f,id:"apple",count:2},{Slot:1b,id:"stick",count:1},{id:"coal"},{Slot:3b,id:"stone",count:5},{Slot:-1b,id:"stone"}],align_items_to_bottom:256L}|{Items:[{Slot:0b,count:1,id:"minecraft:coal"},{Slot:1b,count:1,id:"minecraft:stick"},{Slot:2b,count:1,id:"minecraft:stone"}],align_items_to_bottom:0b}
+minecraft:shelf|minecraft:spruce_shelf|{Items:[],align_items_to_bottom:256.1f}|{Items:[],align_items_to_bottom:1b}
+minecraft:shelf|minecraft:bamboo_shelf|{align_items_to_bottom:.75d}|{Items:[],align_items_to_bottom:0b}
+minecraft:shelf|minecraft:cherry_shelf|{Items:[{Slot:1L,id:"stone",count:1}],align_items_to_bottom:-.1d}|{Items:[{Slot:1b,count:1,id:"minecraft:stone"}],align_items_to_bottom:1b}
+minecraft:shelf|minecraft:dark_oak_shelf|{}|{Items:[],align_items_to_bottom:0b}

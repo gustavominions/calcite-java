@@ -978,7 +978,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -1079,6 +1079,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             }else if(next>0&&next!=s)try{world.replace(pos,next,flags&2);}
             catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveConcreteContact.handles(s)){
+            if(LiveConcreteContact.touchesWater(d->{
+                var p=d.move(pos);int state=world.state(p).orElse(-1);
+                if(state<0)return -1;
+                if(fluids.liquid(state).id()!=fluids.waterFluid())return 0;
+                int full=fluids.growingPlantSupport(p,state,d.opposite());
+                return full<0?-1:full==0?1:0;
+            }))try{world.replace(pos,LiveConcreteContact.concrete(s),flags&2);}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
+            // Dry powder's FallingBlock scheduler/entity owner remains unported.
             return;
         }
         if(LiveFireShapes.handles(s)){

@@ -15,9 +15,10 @@ The earlier rich label limit of seven, canonical content checks,
 existing logical map/physical owner, source raster/marker/recipient
 gates and generic postprocess path are unchanged. Actual locked
 copy still retains its live decoration snapshot, and actual
-physical cold reopen hydrates the packed banner order. This does
-not enable any new field, source of map IDs, permissions, marker
-mutations or frame authority.
+physical cold reopen hydrates the packed banner order. This did not enable any new field, source of map IDs, permissions,
+marker mutations or frame authority. The later
+[JAVA-CARTOGRAPHY-DUPLICATE-SAVED-BANNER-LOCK.md](JAVA-CARTOGRAPHY-DUPLICATE-SAVED-BANNER-LOCK.md)
+cut proves bounded native replacement for duplicate position keys.
 
 `StockCartographyTrackingLockOwnerTest` adds four real FULL
 Anvil cartography cases: 13 and 49 distinct keys across load-factor

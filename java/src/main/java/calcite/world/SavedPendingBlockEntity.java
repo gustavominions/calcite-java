@@ -83,12 +83,13 @@ public final class SavedPendingBlockEntity {
     private static final Set<String> FRESH_FULL=Set.of("minecraft:hopper","minecraft:shulker_box",
             "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire");
 
-    /** Ordinary loaded stations and hopper/shulker/campfire bodies have a distinct
+    /** Ordinary loaded stock bodies have a distinct
      * waiting path: unlike DUMMY, their saved fields (even missing totals)
      * go through the loaded codec. Do not admit unsupported fields into a
      * path that would discard them on save, or extend the proto row reader. */
     private static final Set<String> FULL_LOADED_PACKED=Set.of("minecraft:hopper","minecraft:shulker_box","minecraft:furnace",
-            "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire");
+            "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
+            "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf");
     private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
     private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
@@ -101,9 +102,11 @@ public final class SavedPendingBlockEntity {
         var pos=position(row);if(pos==null||!pos.chunk().equals(doc.position()))return null;
         boolean heat=HEAT_STATIONS.contains(id.value()),brew=BREWING.equals(id.value());
         var timers=heat?HEAT_FIELDS:brew?BREW_FIELDS:id.value().equals("minecraft:hopper")?List.of("TransferCooldown"):List.<String>of();
+        String signal=savedSignalField(id.value());
+        if(COMPARATOR.equals(id.value())&&f.containsKey("Items"))return null;
         for(var key:f.keySet()){
             if(TYPED_META.contains(key))continue;
-            if(timers.contains(key)){
+            if(timers.contains(key)||key.equals(signal)){
                 var number=ChunkSidecarNbt.number(f.get(key));
                 if(number==null||!Double.isFinite(number.doubleValue()))return null;
             }else if((heat||brew)&&SPEED.equals(key)){
@@ -133,7 +136,7 @@ public final class SavedPendingBlockEntity {
     }
 
     /** The current FULL pending DUMMY is a fresh block entity of its real
-     * block, not a load of missing NBT. Keep the separate limited proto
+     * block, not a load of missing NBT. Keep the limited proto
      * completion separate from the typed-loaded path. */
     private static String freshPendingType(ChunkNbtDocument doc,int state){
         if(state<0||state>=ChunkProperties.vanilla26_4_1().stateCount())return null;
@@ -146,13 +149,21 @@ public final class SavedPendingBlockEntity {
         return fresh!=null&&FRESH_FULL.contains(fresh)?fresh:null;
     }
 
+    /** The typed loaded owner derives its kind from the actual held block,
+     * independently of the limited fresh constructor and proto set.
+     * typedPackedRow has already established the current FULL format. */
+    private static String loadedPendingType(int state){
+        if(state<0||state>=ChunkProperties.vanilla26_4_1().stateCount()||!BlockEntityStates.hasBlockEntity(state))return null;
+        return StockTemplateBlockEntities.typeForStockBlock(VanillaWorldRegistries.v26_4_1().blockType(state));
+    }
+
     private static Optional<CompoundTag> resolve(ChunkNbtDocument doc,WorldChunk body,CompoundTag row){
         var f=row.children();int x=((IntTag)f.get("x")).value(),y=((IntTag)f.get("y")).value(),z=((IntTag)f.get("z")).value();
         if(y<body.minY()||y>=body.maxYExclusive())return Optional.empty();
         int state=body.block(x&15,y,z&15);
         String id=((StringTag)f.get("id")).value();
         boolean loaded=FULL_LOADED_PACKED.contains(id);
-        String type=id.equals("DUMMY")||loaded?freshPendingType(doc,state):type(state);
+        String type=loaded?loadedPendingType(state):id.equals("DUMMY")?freshPendingType(doc,state):type(state);
         if(type==null)return Optional.empty();
         Map<String,Tag> out;
         if(loaded){

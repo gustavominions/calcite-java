@@ -235,7 +235,8 @@ final class LiveResidentMobs {
             var fields=original.children();
             mushroomType=name.equals("minecraft:mooshroom")&&fields.get("Type") instanceof StringTag t
                     &&t.value().equals("brown")?1:0;
-            mushroomStewEffects=name.equals("minecraft:mooshroom")?fields.get("stew_effects"):null;
+            mushroomStewEffects=name.equals("minecraft:mooshroom")
+                    ?calcite.world.SavedMooshroomStew.read(fields.get("stew_effects")):null;
             flags=(byte)((EntityNumbers.byteOr(fields.get("NoAI"),0)!=0?1:0)
                     |(EntityNumbers.byteOr(fields.get("LeftHanded"),0)!=0?2:0));
             hurtTime=EntityNumbers.shortOr(fields.get("HurtTime"),0);
@@ -856,8 +857,10 @@ final class LiveResidentMobs {
             default -> {return FlowerFeed.PASS;}
         }
         if(mob.mushroomStewEffects!=null)return FlowerFeed.ALREADY_FULL;
-        mob.mushroomStewEffects=new ListTag(10,List.of(new CompoundTag(Map.of(
-                "id",new StringTag("minecraft:"+effect),"duration",new IntTag(duration)))));
+        // The same stock canonical saved field, including NBT key order,
+        // is retained at the point this ordinary flower supplies it.
+        mob.mushroomStewEffects=calcite.world.SavedMooshroomStew.read(new ListTag(10,List.of(new CompoundTag(Map.of(
+                "id",new StringTag("minecraft:"+effect),"duration",new IntTag(duration))))));
         dirty.add(mob.column());
         return FlowerFeed.FED;
     }

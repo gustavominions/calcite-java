@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.game.BlockPos;
+import calcite.game.FlowingFluid.Direction;
+import calcite.game.MovementShapeCatalog;
 import calcite.game.ChunkDistanceManager;
 import calcite.game.ChunkTickets.*;
 import calcite.wire.NbtCodec.*;
@@ -23,7 +25,7 @@ public final class StockTypedPendingContainerTest {
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(-64,24,true);
     private static final TicketedStockChunks.Generate NO_GENERATION=p->{throw new AssertionError("unexpected generation");};
-    private static final BlockPos EDIT=new BlockPos(A.x()*16+1,Y,A.z()*16+9);
+    private static final BlockPos EDIT=new BlockPos(A.x()*16+1,Y,A.z()*16+15);
     private record Case(String id,String block,CompoundTag input,CompoundTag loaded){}
     private static List<Case> cases()throws IOException{
         var result=new ArrayList<Case>();
@@ -35,7 +37,7 @@ public final class StockTypedPendingContainerTest {
                 result.add(new Case(cols[0],cols[1],compound(cols[2]),compound(cols[3])));
             }
         }
-        assert result.size()==26;return List.copyOf(result);
+        assert result.size()==38;return List.copyOf(result);
     }
     private static CompoundTag compound(String snbt){
         var read=CommandSnbtPrefix.read(snbt,0).orElseThrow();assert read.translation()==null&&read.end()==snbt.length();
@@ -45,6 +47,9 @@ public final class StockTypedPendingContainerTest {
     private static int z(int n){return 1+2*(n/8);}
     private static int block(String name){return REG.blockStates().decode(new StringTag(name));}
     private static int state(String name){
+        if(name.equals("minecraft:comparator"))
+            return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag(name),
+                    "properties",new CompoundTag(Map.of("powered",new StringTag("true"),"facing",new StringTag("north"))))));
         if(name.endsWith("campfire")||name.endsWith("furnace")||name.endsWith("smoker"))
             return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag(name),
                     "properties",new CompoundTag(Map.of("lit",new StringTag("false"))))));
@@ -84,7 +89,7 @@ public final class StockTypedPendingContainerTest {
     private static ChunkNbtDocument known(ChunkPos at,List<Case> cases){
         var palette=palette();var rows=new ArrayList<Tag>();
         for(int n=0;n<cases.size();n++){palette.set(x(n),8,z(n),state(cases.get(n).block()));rows.add(packed(at,cases.get(n),x(n),z(n)));}
-        palette.set(1,8,9,block("minecraft:stone"));return body(at,palette,rows);
+        palette.set(1,8,15,block("minecraft:stone"));return body(at,palette,rows);
     }
     private static ChunkNbtDocument controls(List<Case> cases){
         var palette=palette();for(int n=0;n<16;n++)palette.set(x(n),8,z(n),block("minecraft:hopper"));
@@ -121,6 +126,19 @@ public final class StockTypedPendingContainerTest {
         rows.add(packed(B,shulker,x(20),z(20)));rows.add(packed(B,cases.get(10),x(20),z(20))); // duplicate
         rows.add(set(packed(B,shulker,x(21),z(21)),"Items",new StringTag("invalid")));
         rows.add(packed(B,shulker,x(22),z(22))); // wrong block
+        for(int n=23;n<27;n++)palette.set(x(n),8,z(n),state("minecraft:comparator"));
+        for(int n=27;n<31;n++)palette.set(x(n),8,z(n),state("minecraft:oak_shelf"));
+        palette.set(x(31),8,z(31),state("minecraft:chiseled_bookshelf"));
+        var comp=cases.get(26);var book=cases.get(30);var shelf=cases.get(33);
+        rows.add(set(packed(B,comp,x(23),z(23)),"OutputSignal",new StringTag("wrong")));
+        rows.add(set(packed(B,comp,x(24),z(24)),"OutputSignal",new FloatTag(Float.NaN)));
+        rows.add(set(packed(B,comp,x(25),z(25)),"Items",new ListTag(0,List.of()))); // comparator has no inventory
+        rows.add(set(packed(B,comp,x(26),z(26)),"fixture:extra",MARKER));
+        rows.add(set(packed(B,shelf,x(27),z(27)),"align_items_to_bottom",new StringTag("wrong")));
+        rows.add(set(packed(B,shelf,x(28),z(28)),"LootTable",new StringTag("minecraft:chests/simple_dungeon")));
+        rows.add(set(packed(B,shelf,x(29),z(29)),"Items",compound("{v:[{Slot:0b,id:\"minecraft:stone\",components:{}}]}").children().get("v")));
+        rows.add(packed(B,book,x(30),z(30))); // wrong block
+        rows.add(set(packed(B,book,x(31),z(31)),"last_interacted_slot",new DoubleTag(Double.NaN)));
         return body(B,palette,rows);
     }
     private static byte[] raw(Path folder,ChunkPos at)throws IOException{
@@ -143,7 +161,7 @@ public final class StockTypedPendingContainerTest {
             assert palette.get(x(n),8,z(n))==state(c.block());
         }
         assert SavedPendingBlockEntity.waiting(doc)==pending;
-        assert palette.get(1,8,9)==block(edit);
+        assert palette.get(1,8,15)==block(edit);
     }
     private static void verifyPacket(ChunkPacket packet,List<Case> cases){
         assert packet.blockEntities().size()==cases.size():packet.blockEntities();
@@ -183,6 +201,28 @@ public final class StockTypedPendingContainerTest {
                     }
                 }
             }
+        }
+    }
+    private static int kind(String name){return REG.blockType(REG.blockStates().decode(new StringTag(name)));}
+    private static void signals(LivePlayWorld world,List<Case> cases)throws IOException{
+        var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+            public void destroyWithDrops(BlockPos p,int limit){throw new AssertionError("unexpected fluid");}
+            public void event(BlockPos p,int id,int data){}
+            public void sound(BlockPos p,String id){}
+            public void blockChanged(BlockPos p){}
+        },new Random(7),1,2,false,false,false);
+        var blocks=new LiveBlockUpdates(world,StockTypedPendingContainerTest::kind,fluids,64);
+        var analog=new LiveAnalogOutputs(world,blocks::name,blocks::prop,blocks::conductor);
+        for(int n=26;n<29;n++){
+            var p=new BlockPos(A.x()*16+x(n),Y,A.z()*16+z(n));int st=world.state(p).orElseThrow();
+            int expected=numeric(cases.get(n).loaded().children(),"OutputSignal");
+            assert blocks.weak(st,p,Direction.NORTH,true)==expected&&blocks.strong(st,p,Direction.NORTH,true)==expected;
+            assert blocks.weak(st,p,Direction.SOUTH,true)==0;
+        }
+        for(int n=30;n<=32;n++){
+            var p=new BlockPos(A.x()*16+x(n),Y,A.z()*16+z(n));int st=world.state(p).orElseThrow();
+            int expected=numeric(cases.get(n).loaded().children(),"last_interacted_slot")+1;
+            assert analog.output(p,st,Direction.NORTH).orElseThrow()==expected;
         }
     }
     private static ChunkNbtDocument foreign(ChunkNbtDocument doc){
@@ -259,7 +299,7 @@ public final class StockTypedPendingContainerTest {
                             System.err.println("control "+k+" changed "+beforeRows.get(k)+" -> "+afterRows.get(k));
                     }
                     assert plan.isEmpty();
-                    var live=new LivePlayWorld(level,true,published->{});menus(live,level,cases,recipes);
+                    var live=new LivePlayWorld(level,true,published->{});menus(live,level,cases,recipes);signals(live,cases);
                     assert Arrays.equals(committed.bytes(),raw(folder,A)); // menu hydration is read-only
                     time.set(1362);owner.rescueTick(1362);assert live.replace(EDIT,block("minecraft:glass")).isPresent();
                     var edited=ChunkNbtDocument.read(raw(folder,A));verify(edited,cases,"minecraft:glass",false);
@@ -276,11 +316,11 @@ public final class StockTypedPendingContainerTest {
                 try(var level=new TicketedStockLevel(1,1,storage,NO_GENERATION,new Immediate(),true,TICKS,()->1363L,BOUNDS)){
                     level.restoreTickets(List.of(new TicketSavedData.Restored(A,new Ticket(Type.PREGEN,33))));
                     TicketedStockReadinessTest.install(level,A);assert !level.blocksTicking(A);
-                    verifyPacket(level.full(A).orElseThrow().packet(),cases);menus(new LivePlayWorld(level,true,published->{}),level,cases,recipes);
+                    verifyPacket(level.full(A).orElseThrow().packet(),cases);var live=new LivePlayWorld(level,true,published->{});menus(live,level,cases,recipes);signals(live,cases);
                 }
                 assert Arrays.equals(after,raw(folder,A))&&Arrays.equals(oldLog,Files.readAllBytes(log));
             }
-            System.out.println("stock typed pending container: 26 native loaded stock cases (17 shulker block colors), 25 untouched controls, read-only packet and actual block-body promotion/menus, exact durable journal/cold; no gameplay ticks or proto expansion");
+            System.out.println("stock typed pending container: 38 native loaded stock cases (17 shulker colors and 12 signals/shelves), 34 untouched controls, read-only packet and actual block-body promotion/menus, exact durable journal/cold; no gameplay ticks or proto expansion");
         }finally{try(var walk=Files.walk(tmp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

@@ -143,16 +143,18 @@ final class LiveSavedVibrations {
     static boolean takesCandidate(long oldTick,long now,float oldDistance,int oldFrequency,float distance,int frequency){
         return oldTick==now&&(distance<oldDistance||(!(distance>oldDistance)&&frequency>oldFrequency));
     }
-    private static boolean knownNoOccluder(ChunkNbtDocument doc,int minSection,int maxSection){
+    /** -1 invalid/unsupported palette, 0 positively no wool, 1 possible tagged wool. */
+    private static int occlusionPotential(ChunkNbtDocument doc,int minSection,int maxSection){
         try{
+            boolean wool=false;
             for(var section:doc.sections())if(section.y()>=minSection&&section.y()<=maxSection){
                 var palette=section.palette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates());
                 if(palette.isEmpty())continue;
                 for(int state:palette.orElseThrow().pack().palette())
-                    if(occludingStockBlock(R.blockName(R.blockType(state))))return false;
+                    if(occludingStockBlock(R.blockName(R.blockType(state))))wool=true;
             }
-            return true;
-        }catch(IllegalArgumentException|IllegalStateException invalid){return false;}
+            return wool?1:0;
+        }catch(IllegalArgumentException|IllegalStateException invalid){return -1;}
     }
 
     /** Source-water campfire post is native before its state change, with no source/state context. */
@@ -278,16 +280,18 @@ final class LiveSavedVibrations {
     static boolean calibratedAccepts(int input,int frequency){return input==0||input==frequency;}
     private Candidate prepareSourceLess(BlockPos from,String eventName,boolean calibratedBerry){
         // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_DEACTIVATE and BLOCK_CHANGE radius 16. Require every chunk in the source
-        // dispatch cube to be held and block-ticking, with no wool in the selected
-        // sections: native region_has_occluder is then false, with no ray shortcut.
-        CompoundTag receiver=null;BlockPos target=null;
+        // dispatch cube to be held and block-ticking. Other sources still require
+        // no wool; the actual berry source may prove native rays through held cells.
+        CompoundTag receiver=null;BlockPos target=null;boolean possibleWool=false;
         int minSy=(from.y()-NOTE_POST_RADIUS)>>4,maxSy=(from.y()+NOTE_POST_RADIUS)>>4;
         for(int cx=(from.x()-NOTE_POST_RADIUS)>>4;cx<=(from.x()+NOTE_POST_RADIUS)>>4;cx++)for(int cz=(from.z()-NOTE_POST_RADIUS)>>4;cz<=(from.z()+NOTE_POST_RADIUS)>>4;cz++){
             var pos=new ChunkPos(cx,cz);
             var full=level.full(pos);
             if(!level.blocksTicking(pos)||full.isEmpty()||full.orElseThrow().document()==null)return null;
             var doc=full.orElseThrow().document();
-            if(!knownNoOccluder(doc,minSy,maxSy))return null;
+            int potential=occlusionPotential(doc,minSy,maxSy);
+            if(potential<0||potential>0&&!calibratedBerry)return null;
+            possibleWool|=potential>0;
             Tag entityRows=doc.tag().children().get("block_entities");
             if(entityRows!=null&&!(entityRows instanceof ListTag))return null;
             if(entityRows instanceof ListTag rows)for(Tag raw:rows.elements()){
@@ -316,6 +320,16 @@ final class LiveSavedVibrations {
         long squared=dx*dx+dy*dy+dz*dz;
         if(squared==0||squared>radius*radius)return null;
         float distance=(float)Math.sqrt(squared);
+        if(possibleWool){
+            // Only the actual berry post accepts a native ray proof through
+            // the already checked held stock region. Unknown cells fail closed.
+            int occluded=LiveBerryOcclusion.allSix(from,target,p->{
+                var cell=world.state(p);
+                if(cell.isEmpty())return -1;
+                return occludingStockBlock(R.blockName(R.blockType(cell.getAsInt())))?1:0;
+            });
+            if(occluded!=0)return null;
+        }
         int frequency=LiveGameEvents.frequency(eventName);
         if(calibrated){
             var input=blocks.isolatedCalibratedBackSignal(target,st.getAsInt());
