@@ -1,0 +1,17 @@
+# ordinary scheduled air-column cauldron drip vibration
+
+Native source Calx `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`, `src/world/speleothem.calx` `cauldron_drip`, `tip_toward`, `free_hanging`, `fluid_above` and `receives`: a dry unmerged downwards tip within range, with an admitted source fluid above its root, fills the empty cauldron with water or lava, or increases the water cauldron level below 3. `set_block_limited` flags3, then source-less `BLOCK_CHANGE` with the **new** cauldron state, then local level event 1047 water / 1046 lava with data0. Full/mismatched/invalid fluid does not fill or notify.
+
+This slice connects the existing actual Java `LiveBlockUpdates.tickCauldron` scheduled stock air-column owner to the existing bounded held ordinary saved sensor. The Java transition table is checked against the native branch. No new generic game-event authority, no manual/bucket path, shaped nonair drip collision, mud-as-water root, growth/random drip scheduling, custom fluid, or custom/guest behavior. Existing unbound path is unchanged, and the new source only binds to the existing vanilla-only non-replay stock feedback gate. The pinned stock dampening/occlusion tags confirm all involved cauldron types are not dampening, including lava.
+
+A physical state replacement must succeed before flags3 publication; its pending feedback then posts the restricted same-column receiver candidate through the existing saved listener receipt, then sends the registered level event. A refused first state write publishes neither event nor candidate, and retry emits once at the existing native post/new-state order. The receiver save remains a second checked physical write, as for weather cauldrons; no claim of transaction atomicity across a later storage failure of that separate receiver write.
+
+## evidence
+
+`java/tools/reference/reproduce-stock-dripped-cauldron.sh` compiles the exact native cauldron fill, direction, source-fluid and receives bodies in a concrete trace-only fixture for a clear air path (the native air branch of `drip_through`). It asserts native `set,post,level` order and new-state event context. `StockDrippedCauldronVibrationTest --reference` uses the actual Java transition table, **13/13 byte-identical rows**, SHA-256 `5e03fba4d7b6334522dbde6f5a02c1b7585065774cfad59dc4ead2f505de99f1`: six current cauldron shapes × water/lava, plus event frequency and radii.
+
+`java/tools/reference/stock_dripped_cauldron_wire.py` independently encodes the four native-format local 1047/1046 level-event bodies with packet ID from the pinned native registry. Their exact physical witness SHA-256 `d659d57f7466ffdf9db4b58f45303c9062beae74516209b4eebb5734ae8ddf8b`.
+
+`calcite.runtime.StockDrippedCauldronVibrationTest` exercises **eight actual held Anvil saved scheduled block tick fixtures**: empty → water level1, empty → lava, water1→2, water2→3; four first physical state writes refused and retried, flags3 then actual receiver save then exact level-event bytes, eight exact vibration visual bodies and four exact dry arrival sounds through cold receiver reopen with physical sensor 30-tick queues. Full water, lava into water, flowing water and obstructed air-column controls produce no fill, post or level event. The original saved drip timer is consumed, not a detached helper call.
+
+This is not full speleothem, general event dispatch, arbitrary drip geometry or official-client parity.

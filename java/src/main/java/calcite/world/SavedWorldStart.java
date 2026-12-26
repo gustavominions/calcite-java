@@ -517,8 +517,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(indexSource==null) {
                             var image=WorldTimeFiles.Image.capture(index);
                             var saved=readData(index,false,"map_index").children().get("map");
-                            if(saved!=null&&!(saved instanceof IntTag))throw new IOException("invalid map index");
-                            int initial=saved instanceof IntTag value?value.value():-1;
+                            int initial=mapIndexValue(saved);
                             if(initial< -1)throw new IOException("invalid map index");
                             image.verify();
                             last=initial;indexSource=image;
@@ -4497,6 +4496,19 @@ public final class SavedWorldStart implements AutoCloseable {
             case LongTag v -> v.value();case IntTag v -> v.value();case ShortTag v -> v.value();case ByteTag v -> v.value();
             case null -> {if(required)throw new IOException("missing saved integer");yield 0;}
             default -> throw new IOException("expected saved integer");
+        };
+    }
+    /** MapIndex's Codec.INT uses Number.intValue. Preserve the
+     * existing nonnegative allocation/exhaustion, collision and image
+     * fences; this only decodes the authoritative existing numeric tag. */
+    private static int mapIndexValue(Tag t)throws IOException {
+        return switch(t){
+            case null -> -1;
+            case ByteTag n -> n.value();case ShortTag n -> n.value();case IntTag n -> n.value();
+            case LongTag n -> (int)n.value();
+            case FloatTag n -> {if(!Float.isFinite(n.value()))throw new IOException("invalid map index");yield (int)n.value();}
+            case DoubleTag n -> {if(!Double.isFinite(n.value()))throw new IOException("invalid map index");yield (int)n.value();}
+            default -> throw new IOException("invalid map index");
         };
     }
     private static int integer(Tag t,int fallback)throws IOException {

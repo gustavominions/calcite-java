@@ -103,6 +103,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.trapdoorVibrations(vibrations::poweredTrapdoorCandidate);
         blocks.doorVibrations(vibrations::poweredDoorCandidate);
         blocks.stoneButtonVibrations(vibrations::stoneButtonReleased);
+        blocks.drippedCauldronVibrations(vibrations::drippedCauldronFilled);
     }
     public LivePlayWorld world() { return world; }
     public void bindEyeblossomFeedback(LiveBlockPublications out,String dimension){
@@ -122,6 +123,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     }
     /** Bound only by the authenticated ordinary stock-only world factory. */
     public void bindStockCompost(){blocks.bindStockCompost();}
+    public void bindStockFlowerPots(){blocks.bindStockFlowerPots();}
     public LiveBlockUpdates blocks() { return blocks; }
     public calcite.game.FluidCurrents.Blocks currents() { return currents; }
 

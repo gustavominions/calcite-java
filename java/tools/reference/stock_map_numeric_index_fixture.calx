@@ -1,0 +1,76 @@
+module rig.port_stock_map_numeric_index
+import nbt.tag.{Tag}
+import json.tree.{Json}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams}
+import server.counters.{Drawn}
+import server.log.{Entry}
+import world.maps.{Maps,MapData,next_map_id,filled_map,index_id,map_id}
+import protocol.wire.{Writer}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes{out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn root(raw:Tag?)->JavaHashMap<String,Tag>{
+    var m=JavaHashMap<String,Tag>()
+    if let v=raw{m.insert(String("map"),v.copy())}
+    var r=JavaHashMap<String,Tag>()
+    r.insert(String("data"),Tag.Compound(m))
+    return r
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    var codecs=ItemCodecs.new(Shared(r.copy()));codecs.bind_defaults()
+    let streams=Streams.new()
+    let cases:List<(String,Tag?,i32)>=[
+        (String("absent"),none,-1),
+        (String("byte"),some(Tag.Byte(5)) ,5),
+        (String("short"),some(Tag.Short(32760)),32760),
+        (String("int"),some(Tag.Int(55)),55),
+        (String("long-wrap"),some(Tag.Long(4294967360)),64),
+        (String("negative-long-wrap"),some(Tag.Long(-4294967290)),6),
+        (String("float"),some(Tag.Float(19.75f32)),19),
+        (String("double"),some(Tag.Double(200.99)),200),
+        (String("negative-fraction"),some(Tag.Double(-1.75)),-1),
+        (String("negative-zero"),some(Tag.Float(-0.0f32)),0)]
+    for (name,raw,initial) in cases{
+        var maps=Maps{}
+        var logs=List<Entry>()
+        maps.read_index(some(root(raw)),mut logs)
+        assert(logs.is_empty() and maps.last==initial,"native Number.intValue index")
+        var ids=Drawn.alone(maps.last)
+        println("{name} {maps.last}")
+        for n in 0..3 {
+            let id=next_map_id(mut maps,mut ids,u64.wrap(n))!
+            assert(id==initial+n+1,"native next")
+            let data=MapData.fresh(-65.0,63.0,0,true,false,String("minecraft:overworld"))
+            maps.set(id,data)
+            let saves=maps.take_saves()
+            assert(saves.len()==2 and saves[0].0==index_id() and saves[1].0==map_id(id),"index precedes map")
+            let Tag.Compound(fields)=saves[0].1 else panic("index")
+            assert(fields[String("map")]==Tag.Int(id),"canonical index")
+            var index_bytes=List<u8>()
+            saves[0].1.write_any(mut index_bytes)!
+            var errors=List<String>()
+            let saved=MapData.read(saves[1].1,mut errors)!
+            assert(errors.is_empty(),"actual packed map")
+            var w=Writer.new()
+            streams.write_stack(some(filled_map(id)),Json.Null,r,mut w)
+            assert(w.problem()==none,"native filled map")
+            println("{id} {hex(index_bytes)} {hex(w.into_bytes())} {saved.dimension} {saved.center_x} {saved.center_z} {saved.scale} {saved.tracking} {saved.unlimited} {saved.locked} {saved.colors.len()}")
+            if n==1{
+                // Cold index owner reloads the canonical saved counter.
+                var cold=Maps{}
+                var rec=JavaHashMap<String,Tag>()
+                rec.insert(String("data"),saves[0].1.copy())
+                cold.read_index(some(rec),mut logs)
+                assert(logs.is_empty(),"cold index")
+                maps=cold
+                ids=Drawn.alone(maps.last)
+            }
+        }
+    }
+}

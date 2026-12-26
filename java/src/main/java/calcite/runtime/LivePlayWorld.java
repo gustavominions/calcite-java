@@ -529,6 +529,19 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** Real scheduled drip cauldron: native post and level event after flags3.
+     * Keep the actual feedback with the physical replacement through a retry. */
+    boolean replaceDrippedCauldron(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        if(!LiveBlockUpdates.validDrippedCauldron(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();return true;
+    }
+
     /** Stock weather fill: changes only a real cauldron layer and retains
      * its source-less post after the durable flags3 publication, including retry. */
     boolean replacePrecipitatedCauldron(BlockPos pos,int expected,int state,Runnable after)throws IOException{
@@ -702,6 +715,22 @@ public final class LivePlayWorld {
         queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
         flush();
         return true;
+    }
+
+    /** Plain stock flower pot replacement with the existing item receipt
+     * after the flags-3 publication. No detached inventory mutation. */
+    boolean replaceFlowerPot(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        if(expected==state||!StockFlowerPots.handles(expected)||!StockFlowerPots.handles(state)
+                ||(expected!=StockFlowerPots.EMPTY&&state!=StockFlowerPots.EMPTY)
+                ||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();return true;
     }
 
     /** Ordinary composter level receipt. Item/ready feedback follows the

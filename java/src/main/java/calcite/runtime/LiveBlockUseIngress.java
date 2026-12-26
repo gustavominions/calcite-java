@@ -291,6 +291,10 @@ public final class LiveBlockUseIngress {
         @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.hit().hand()==Hand.MAIN&&StockFlowerPots.handles(click.state())){
+                var result=blocks.fillFlowerPot(click.hit().pos(),click.state(),click.held(),player().mode(),inventory,effects);
+                if(result!=BlockResult.EMPTY)return result;
+            }
             if(click.hit().hand()==Hand.MAIN&&blocks.name(click.state()).equals("minecraft:composter")){
                 var fed=blocks.feedComposter(click.hit().pos(),click.held(),player().mode(),inventory);
                 if(fed!=BlockResult.EMPTY)return fed;
@@ -305,6 +309,10 @@ public final class LiveBlockUseIngress {
             return BlockResult.EMPTY;
         }
         @Override public BlockResult useWithoutItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.hit().hand()==Hand.MAIN&&StockFlowerPots.handles(click.state())){
+                var result=blocks.emptyFlowerPot(click.hit().pos(),click.state(),player().mode(),inventory,effects);
+                if(result!=BlockResult.PASS)return result;
+            }
             if(anchorUse!=null&&PlayerAnchorUse.charges(click.state()).isPresent()&&anchorUse.test(click))return BlockResult.DONE;
             if(bedUse!=null&&bedUse.test(click))return BlockResult.DONE;
             if(blocks.name(click.state()).equals("minecraft:note_block")&&blocks.useNote(click.hit().pos())) {

@@ -136,13 +136,14 @@ public final class SavedPendingBlockEntity {
     }
 
     private static final String COMPARATOR="minecraft:comparator",BOOKSHELF="minecraft:chiseled_bookshelf",SHELF="minecraft:shelf",
-            LECTERN="minecraft:lectern";
+            LECTERN="minecraft:lectern",SENSOR="minecraft:sculk_sensor",CALIBRATED="minecraft:calibrated_sculk_sensor";
     private static String savedSignalField(String id){
         return switch(id){
             case COMPARATOR -> "OutputSignal";
             case BOOKSHELF -> "last_interacted_slot";
             case SHELF -> "align_items_to_bottom";
             case LECTERN -> "Page";
+            case SENSOR,CALIBRATED -> "last_vibration_frequency";
             default -> null;
         };
     }
@@ -207,6 +208,7 @@ public final class SavedPendingBlockEntity {
                 !id.equals(StockTemplateBlockEntities.typeForStockBlock(registry.blockType(state))))return row;
         String signal=savedSignalField(id);
         if(id.equals(LECTERN))return activeLecternPage(row,registry.commandText(state).contains("has_book=true"));
+        if(id.equals(SENSOR)||id.equals(CALIBRATED))return activeIdleSensor(row);
         if(signal!=null)return activeSignalContainer(row,id,signal);
         var oldItems=fields.get("Items");var oldCooldown=fields.get("TransferCooldown");
         if(hopper){
@@ -273,6 +275,51 @@ public final class SavedPendingBlockEntity {
         var out=new LinkedHashMap<>(fields);
         if(canonical==null)out.remove("Page");else out.put("Page",canonical);
         return new CompoundTag(out);
+    }
+
+    private static final Set<String> IDLE_LISTENER_FIELDS=Set.of("selector","event_delay"),IDLE_SELECTOR_FIELDS=Set.of("tick");
+    /** Only the native idle listener has no event or selected candidate.
+     * Normalize its finite zero-delay fields before the existing sensor owner;
+     * do not rewrite, drop, promote or execute any carried/selected event. */
+    private static Tag activeIdleSensor(CompoundTag row){
+        var fields=row.children();String key="last_vibration_frequency";
+        var frequency=fields.get(key);var listener=fields.get("listener");
+        CompoundTag idle=null;
+        if(listener!=null){
+            if(!(listener instanceof CompoundTag c)||!IDLE_LISTENER_FIELDS.containsAll(c.children().keySet())||
+                    !(c.children().get("selector") instanceof CompoundTag selector)||
+                    !IDLE_SELECTOR_FIELDS.equals(selector.children().keySet()))return row;
+            var tick=ChunkSidecarNbt.number(selector.children().get("tick"));
+            if(tick==null||!Double.isFinite(tick.doubleValue()))return row;
+            if(c.children().containsKey("event_delay")){
+                var delay=ChunkSidecarNbt.number(c.children().get("event_delay"));
+                if(delay==null||!Double.isFinite(delay.doubleValue())||delay.intValue()!=0)return row;
+            }
+            idle=c;
+            if(frequency instanceof IntTag&&selector.children().get("tick").equals(new LongTag(-1))&&
+                    new IntTag(0).equals(c.children().get("event_delay")))return row;
+        }
+        var input=new HashMap<String,Tag>();
+        if(frequency!=null)input.put(key,frequency);
+        if(listener!=null)input.put("listener",listener);
+        Map<String,Tag> loaded;
+        try{loaded=BlockEntitySaveOracle.readPendingSensor(input);}
+        catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
+        if(loaded==null||!(loaded.get(key) instanceof IntTag canonical)||
+                !(loaded.get("listener") instanceof CompoundTag next)||
+                !(next.children().get("selector") instanceof CompoundTag selector)||
+                !selector.children().equals(Map.of("tick",new LongTag(-1)))||
+                !new IntTag(0).equals(next.children().get("event_delay"))||
+                next.children().size()!=2)return row;
+        var out=new LinkedHashMap<>(fields);out.put(key,canonical);
+        if(idle!=null){
+            var ordered=new LinkedHashMap<String,Tag>();
+            for(String old:idle.children().keySet())ordered.put(old,next.children().get(old));
+            next.children().forEach(ordered::putIfAbsent);
+            next=new CompoundTag(ordered);
+        }
+        out.put("listener",next);
+        return out.equals(fields)?row:new CompoundTag(out);
     }
 
     /** A matching stock comparator has a scalar output; bookshelves expose the

@@ -66,6 +66,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     final LiveNoteBlocks notes;
     private boolean stockCompost;
     void bindStockCompost(){stockCompost=true;}
+    private boolean stockFlowerPots;
+    void bindStockFlowerPots(){stockFlowerPots=true;}
     private LiveDaylightDetectors daylight;
     void daylight(LiveDaylightDetectors owner){daylight=Objects.requireNonNull(owner);}
     boolean useDaylight(BlockPos pos,calcite.game.AuthoritativeMovement.Mode mode){
@@ -285,6 +287,44 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         int state=registry.blockStates().decode(new StringTag(item));
         state=with(state,"rotation",Integer.toString(Math.floorMod((int)Math.floor(yaw*16F/360F+.5F),16)));
         return with(state,"powered",Boolean.toString(signals.hasNeighbor(p,true)));
+    }
+    private static boolean stockPlantUser(calcite.game.AuthoritativeMovement.Mode mode){
+        return mode==calcite.game.AuthoritativeMovement.Mode.SURVIVAL||mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE;
+    }
+    /** FlowerPotBlock.useItemOn for the ordinary held stock plant. */
+    PlayerBlockUse.BlockResult fillFlowerPot(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory,
+            PlayerBlockUse.Effects<calcite.wire.ScalarItemStacks.Stack> effects){
+        if(!stockFlowerPots||!StockFlowerPots.handles(expected))return PlayerBlockUse.BlockResult.EMPTY;
+        if(!stockPlantUser(mode)||!Objects.equals(held,inventory.held()))return PlayerBlockUse.BlockResult.REFUSED;
+        int next=StockFlowerPots.potted(held);
+        if(next<0)return PlayerBlockUse.BlockResult.EMPTY;
+        if(expected!=StockFlowerPots.EMPTY){effects.quiet();return PlayerBlockUse.BlockResult.DONE;}
+        if(held==null||!held.patch().isEmpty())return PlayerBlockUse.BlockResult.REFUSED;
+        Runnable finish=()->{
+            if(!Objects.equals(held,inventory.held()))throw new IllegalStateException("flower pot held stock changed");
+            inventory.countCustom("pot_flower");
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))
+                throw new IllegalStateException("flower pot item commit changed");
+        };
+        try{return world.replaceFlowerPot(pos,expected,next,finish)?PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** FlowerPotBlock.useWithoutItem with a validated ordinary inventory result. */
+    PlayerBlockUse.BlockResult emptyFlowerPot(BlockPos pos,int expected,calcite.game.AuthoritativeMovement.Mode mode,
+            StockPlayInventoryOwner inventory,PlayerBlockUse.Effects<calcite.wire.ScalarItemStacks.Stack> effects){
+        if(!stockFlowerPots||!StockFlowerPots.handles(expected))return PlayerBlockUse.BlockResult.PASS;
+        if(!stockPlantUser(mode))return PlayerBlockUse.BlockResult.REFUSED;
+        if(expected==StockFlowerPots.EMPTY){effects.quiet();return PlayerBlockUse.BlockResult.DONE;}
+        var plant=StockFlowerPots.plant(expected);
+        if(plant==null)return PlayerBlockUse.BlockResult.REFUSED;
+        var give=inventory.prepareGive(plant,1);
+        // Native discards the unfit remainder for infinite materials. Ordinary
+        // survival overflow needs the distinct player-toss owner, not this slice.
+        if(!give.overflow().isEmpty()&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return PlayerBlockUse.BlockResult.REFUSED;
+        try{return world.replaceFlowerPot(pos,expected,StockFlowerPots.EMPTY,give::commit)?
+                PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Main-hand ordinary stock compostable item use. Unknown provider
      * names/stack patches and custom packs never acquire an action. */
@@ -820,7 +860,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -902,6 +942,17 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(LiveSpecialVegetationSupport.handles(s)){
             if(LiveSpecialVegetationSupport.invalid(s,pos,world,fluids)&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
                 fluids.event(pos,2001,s);
+            return;
+        }
+        if(LiveMultifaceSupport.handles(s)){
+            boolean wet=fluids.waterlogged(s);
+            if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            int next=LiveMultifaceSupport.updated(s,pos,direction,neighbor,fluids);
+            if(next==0){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }else if(next>0&&next!=s)try{world.replace(pos,next,flags&2);}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
             return;
         }
         if(LivePaleMossCarpet.handles(s)){
@@ -1377,6 +1428,23 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             set(pos,with(s,"lit","true"));
         }
     }
+    @FunctionalInterface interface DrippedCauldronVibrations{void filled(BlockPos pos,int before,int after);}
+    private DrippedCauldronVibrations drippedCauldronVibrations;
+    void drippedCauldronVibrations(DrippedCauldronVibrations output){drippedCauldronVibrations=Objects.requireNonNull(output);}
+    static int drippedCauldronResult(int before,boolean water){
+        var r=VanillaWorldRegistries.v26_4_1();
+        if(before<0||before>=r.blockStates().size())return -1;
+        String kind=r.commandText(before);
+        if(kind.equals("minecraft:cauldron"))return r.blockStates().decode(new StringTag(water?"minecraft:water_cauldron":"minecraft:lava_cauldron"));
+        if(!water)return -1;
+        for(int n=1;n<3;n++)if(kind.equals("minecraft:water_cauldron[level="+n+"]"))
+            return r.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:water_cauldron"),
+                    "properties",new CompoundTag(Map.of("level",new StringTag(Integer.toString(n+1)))))));
+        return -1;
+    }
+    static boolean validDrippedCauldron(int before,int after){
+        return after>=0&&(after==drippedCauldronResult(before,true)||after==drippedCauldronResult(before,false));
+    }
     private boolean descendingSpeleothem(int s) {
         return "down".equals(prop(s,"vertical_direction"))
                 &&(is(s,"pointed_dripstone")||is(s,"icicle")||is(s,"sulfur_spike"));
@@ -1415,17 +1483,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(source==null||!source.source())return;
         boolean water=fluids.waterType(source.id());
         if(!water&&source.id()!=fluids.lavaFluid())return;
-        int next;
-        if(is(s,"cauldron")) {
-            String type=water?"minecraft:water_cauldron":"minecraft:lava_cauldron";
-            next=registry.blockStates().decode(new StringTag(type));
-        } else {
-            int level=Integer.parseInt(Objects.requireNonNullElse(prop(s,"level"),"3"));
-            if(!water||level>=3)return;
-            next=with(s,"level",Integer.toString(level+1));
-        }
+        int next=drippedCauldronResult(s,water);
+        if(next<0)return;
         try {
-            if(world.replace(pos,next,3).isPresent()) {
+            if(drippedCauldronVibrations!=null){
+                world.replaceDrippedCauldron(pos,s,next,()->{
+                    drippedCauldronVibrations.filled(pos,s,next);
+                    fluids.event(pos,water?1047:1046,0);
+                });
+            }else if(world.replace(pos,next,3).isPresent()) {
                 fluids.blockChanged(pos);
                 fluids.event(pos,water?1047:1046,0);
             }

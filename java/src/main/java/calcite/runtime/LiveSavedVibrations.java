@@ -183,6 +183,11 @@ final class LiveSavedVibrations {
                 LiveStockStations.ordinaryCompletedSlot(expected)<0||!world.uniqueBlockEntity(from,expected))return null;
         return prepareSourceLess(from,"minecraft:block_change");
     }
+    /** Only a committed ordinary scheduled water/lava drip fill, native new-state context. */
+    void drippedCauldronFilled(BlockPos from,int before,int after){
+        if(particle==null||!LiveBlockUpdates.validDrippedCauldron(before,after)||world.state(from).orElse(-1)!=after)return;
+        postSourceLess(from,"minecraft:block_change");
+    }
     /** Only an actual, durably published stock weather empty/layered cauldron fill. */
     void cauldronFilled(BlockPos from,int before,int after){
         if(particle==null||!LivePrecipitation.validFill(before,after)||world.state(from).orElse(-1)!=after)return;

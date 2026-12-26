@@ -124,6 +124,15 @@ public final class BlockEntitySaveOracle {
         return reader.problems.isEmpty()?out:null;
     }
 
+    /** Fully supported stock sensor load codec; the physical caller owns the
+     * separate idle-listener and real matching block restrictions. */
+    static Map<String,Tag> readPendingSensor(Map<String,Tag> fields){
+        var reader=new Reader(fields);
+        var out=new HashMap<String,Tag>();
+        BlockSavedSculk.listener(out,reader,false);
+        return reader.problems.isEmpty()?out:null;
+    }
+
     static HashMap<String,Tag> loadTemplateFields(String kind,HashMap<String,Tag> fields) {
         String type=kind.substring("minecraft:".length());
         var saved=new HashMap<String,Tag>();
