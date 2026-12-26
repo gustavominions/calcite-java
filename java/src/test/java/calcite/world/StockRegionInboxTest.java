@@ -91,7 +91,11 @@ public final class StockRegionInboxTest {
             assert rows.getFirst().key().endsWith("/c.1.0.chunk")&&rows.getLast().key().endsWith("/c.0.0.chunk");
             c.permit().set(true);
             finalC=c;finalD=d;
-            assert deep.saveOrdinaryRegion(List.of(d,c)); // ordinary actual owner's own worker path
+            var ready=deep.beginOrdinaryRegion(List.of(d,c)).orElseThrow(); // ordinary actual owner's own worker path
+            long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            while(!ready.done()&&System.nanoTime()<until)Thread.sleep(1);
+            assert ready.done()&&!owner.checkpointDrainedRescue(); // uncollected physical receipt holds the base barrier
+            assert ready.await();
             matches(root,DEEP,true,c,d);
             finalA=edit(over,A,333);finalB=edit(over,B,333);
             synchronized(owner){ // Nested calls must not wait for a worker needing this monitor.

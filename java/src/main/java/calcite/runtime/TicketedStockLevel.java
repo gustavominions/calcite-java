@@ -9,6 +9,7 @@ import calcite.world.SavedChunkFeed;
 import calcite.world.FreshStockLighting;
 import calcite.game.BlockPos;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.HashMap;
@@ -312,6 +313,8 @@ public final class TicketedStockLevel implements AutoCloseable {
     InhabitedCut inhabitCut(SpawnCandidates batch){check();return new InhabitedCut(batch);}
     java.util.OptionalLong inhabitedTime(ChunkPos at){check();return chunks.inhabitedTime(at);}
     void checkpointInhabited(long time)throws IOException{check();chunks.checkpointInhabited(time);}
+    boolean beginInhabitedCheckpoint(long time)throws IOException{check();return chunks.beginInhabitedCheckpoint(time);}
+    boolean pollInhabitedCheckpoint()throws IOException{check();return chunks.pollInhabitedCheckpoint();}
     SpawnCandidates spawnCandidates(){
         check();
         return spawnCandidates(players.values().stream().filter(Player::holds).map(Player::location).toList());
@@ -575,6 +578,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     /** Call once after all sessions have reported movement for this world tick. */
     public void settleBetweenTicks(){
         check();
+        try{chunks.pollInhabitedCheckpoint();}catch(IOException failure){throw new UncheckedIOException(failure);}
         if(!dirty) {
             chunks.reapWithdrawals();
             if(blockBodiesDirty)settleBlockBodies();

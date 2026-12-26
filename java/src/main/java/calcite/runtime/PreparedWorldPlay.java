@@ -1273,7 +1273,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     static java.util.Map<Long,List<byte[]>> collectItems(LiveItemEntities items,UUID player,int entity,
             calcite.game.Aabb contact,StockPlayInventoryOwner inventory)throws ProtocolException {
         var changes=new java.util.HashMap<Long,List<byte[]>>();
-        items.pickup(player,entity,contact,inventory.inventory(),inventory.selected(),pickup->{
+        items.pickup(player,entity,contact,inventory,pickup->{
             var packets=new ArrayList<byte[]>();
             inventory.broadcastCommandInventory(packets::add);
             changes.put(pickup.serial(),List.copyOf(packets));

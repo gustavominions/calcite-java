@@ -94,6 +94,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private VoidChunkFrontier voidFrontier;
     private final Set<String> stockStorageOpened=new HashSet<>();
     private final Set<TicketedStockChunks.Storage.RegionWrite> stagedStockRegions=new HashSet<>();
+    private final Set<TicketedStockChunks.Storage.RegionSave> awaitingStockRegionResults=new HashSet<>();
     final StockRegionInbox stockRegionInbox=new StockRegionInbox(); // one world lease's internal I/O lane
     private <T> T ordinaryRegionRead(String dimension,ChunkPos at,StockRegionInbox.Read<T> operation)throws IOException {
         // Nested operations already own the physical lock and cannot wait on the lane.
@@ -309,7 +310,7 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized boolean checkpointDrainedRescue()throws IOException {
         active();requireKnownSave();
         if(rescue==null)return false;
-        if((stockClockSave!=null&&stockClockSave.inFlight!=null)||!stagedStockRegions.isEmpty())return false;
+        if((stockClockSave!=null&&stockClockSave.inFlight!=null)||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())return false;
         synchronized(playerSessions){
             if(!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
         }
@@ -1620,17 +1621,44 @@ public final class SavedWorldStart implements AutoCloseable {
                         plan.publish();return true;
                     }catch(SupersededStockRegion stale){return false;}
                 }
-                StockRegionInbox.Pending pending;
+                var pending=beginOrdinaryRegion(requests).orElse(null);
+                return pending!=null&&pending.await();
+            }
+
+            @Override public Optional<TicketedStockChunks.Storage.RegionSave> beginOrdinaryRegion(
+                    List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException{
+                if(Thread.holdsLock(SavedWorldStart.this))return Optional.empty();
                 synchronized(SavedWorldStart.this){
                     var plan=stageOrdinaryRegion(requests).orElse(null);
-                    if(plan==null)return false;
+                    if(plan==null)return Optional.empty();
                     var captured=stagedRegion;
                     if(captured!=plan)throw new IllegalStateException("foreign stock region capture");
                     long bytes=captured.rows.stream().mapToLong(row->row.encoded.packed().length).sum();
-                    pending=stockRegionInbox.submit(new StockRegionInbox.Region(dimension,captured.rx,captured.rz),bytes,plan);
+                    var pending=stockRegionInbox.submit(new StockRegionInbox.Region(dimension,captured.rx,captured.rz),bytes,plan);
+                    var receipt=new TicketedStockChunks.Storage.RegionSave(){
+                        public boolean done(){return pending.done();}
+                        public boolean await()throws IOException{
+                            if(Thread.holdsLock(SavedWorldStart.this)&&!pending.done())
+                                throw new IOException("cannot wait for stock region under world monitor");
+                            try{
+                                boolean accepted;
+                                try{pending.await();accepted=true;}
+                                catch(SupersededStockRegion stale){accepted=false;}
+                                synchronized(SavedWorldStart.this){
+                                    active();
+                                    if(!awaitingStockRegionResults.remove(this))
+                                        throw new IOException("stock region result already retired");
+                                }
+                                return accepted;
+                            }finally{
+                                synchronized(SavedWorldStart.this){awaitingStockRegionResults.remove(this);}
+                            }
+                        }
+                    };
+                    // Even when the physical stage has finished, no rescue
+                    // base can overtake a result not yet collected by its owner.
+                    awaitingStockRegionResults.add(receipt);return Optional.of(receipt);
                 }
-                try{pending.await();return true;}
-                catch(SupersededStockRegion stale){return false;}
             }
 
             private final class OrdinaryRegionStage implements TicketedStockChunks.Storage.RegionWrite {
@@ -1972,7 +2000,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 Map<String,PreparedWorldBorder.Settings> borders,boolean drained)throws IOException {
             synchronized(SavedWorldStart.this){
                 active();requireKnownSave();
-                if(used||inFlight!=null||!stagedStockRegions.isEmpty())throw new IOException("stock clock save already used or awaiting publication");
+                if(used||inFlight!=null||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())throw new IOException("stock clock save already used or awaiting publication");
                 var ownedClocks=new HashSet<>(start.clocks().overrides().keySet());ownedClocks.addAll(authorizedClocks);
                 if(!ownedClocks.equals(clocks.overrides().keySet()))
                     throw new IOException("stock clock override ownership changed");
@@ -4121,6 +4149,7 @@ public final class SavedWorldStart implements AutoCloseable {
             stockRegionInbox.close();
             try(var channel=lockFile;var lease=lock;var journal=rescue){
                 for(var stage:List.copyOf(stagedStockRegions))stage.close();
+                awaitingStockRegionResults.clear();
                 if(firstFailure!=null)throw firstFailure;
                 if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
                 if(journal!=null&&uncertainSave!=null)

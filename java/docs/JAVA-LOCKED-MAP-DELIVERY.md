@@ -95,3 +95,39 @@ The fixture is placed in the matching Calx tree as
 `StockExplorerMapTargetOwnerTest --native-table`.
 No full exploration-loot generation, unlocked terrain drawing, live
 frame admission, guest marker API or full #1791/#1793 is claimed.
+
+
+### Transfer from a loaded physical dropped item
+
+The same existing provenance boundary now also accepts the exact target
+tuple read from a valid loaded loose item in a physical entity Anvil row.
+The real `PreparedWorldPlay.collectItems` calls its existing insertion
+owner with the collecting player's stock inventory. Only after that
+owner has actually inserted a positive amount does it deliver the
+loaded-item receipt to this same collecting player's map provenance set.
+A partial pickup grants only that exact tuple and retains its physical
+remainder; it still emits no full pickup notification. Failed insertion,
+an unreadable item, or a freshly created runtime dropped item grants
+nothing. The receipt has no serialization or client input channel.
+No matching physical holder means no new map recipient. The conservative
+refusals for unproven coordinates, runtime-only targets, earlier refused
+maps, same-level drawing, and live frames remain intact.
+
+`StockExplorerMapPickupOwnerTest` activates three physical item sidecars
+and uses the real collect-and-broadcast path. Full collection removes
+the loaded row; partial collection inserts one of two items into the
+collecting stack and leaves exactly one in the sidecar on cold readback.
+The complete/partial insertion flags and the two full native map
+packets (65,625-byte observation file) are byte-identical against
+`stock_explorer_map_pickup_fixture.calx`, which calls actual
+`ItemEntity.loaded`, `menu.pick_up`, `MapData.tick_carried_by`,
+`update_for` and the native packet writer. SHA-256:
+`acb359eeabc791e2d70b8baad59ec341b2853a1c41a04dc7f6977ee74da26459`.
+For the fixture, put it in matching source as
+`src/rig/port_explorer_map_pickup.calx`.
+The failed insertion and newly created runtime drop controls do not
+issue a target receipt or publish map data. All source map files are
+unchanged; ordinary item pickup/tracker and existing map tests pass.
+This is not full player-to-player live toss provenance or cartography
+result processing; a later physical saved-item load is the bounded
+source of this new receipt.

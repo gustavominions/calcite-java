@@ -348,19 +348,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return simpleDryCover(feet,width,height,new Vec3(0,dy,0));
     }
     private ColliderBounds simpleDryCover(Vec3 feet,double width,double height,Vec3 wanted){
-        if(!shapes.pinnedStock()||!Double.isFinite(wanted.x())||!Double.isFinite(wanted.y())||!Double.isFinite(wanted.z())
-                ||Math.abs(wanted.x())>10||Math.abs(wanted.y())>10||Math.abs(wanted.z())>10||residentFluids==null)return null;
+        if(!shapes.pinnedStock()||!LiveItemEntities.boundedDryCarry(wanted)||residentFluids==null)return null;
         var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
         var sweep=body.sweep(wanted.x(),wanted.y(),wanted.z());
-        var col=ChunkPos.containing(feet.x(),feet.z());
         // The native hard-collider search also reaches two blocks from the
-        // body's feet section. This witness stays inside the admitted owner.
-        double minX=col.x()*16.0,minZ=col.z()*16.0;
-        if(sweep.minX()-2<=minX||sweep.maxX()+2>=minX+16||sweep.minZ()-2<=minZ||sweep.maxZ()+2>=minZ+16)return null;
+        // body's feet section. The resident owner verifies the same whole
+        // shell across already admitted columns, not merely the source cell.
         var border=growthBorder.get();
         if(border==null||!border.contains(body)||border.close(feet.x(),feet.z(),sweep))return null;
         // Include projecting piston/lid/fence shell and endpoint rounding.
-        var cover=sweep.inflate(2.001,3.001,2.001);
+        var cover=LiveItemEntities.dryCarryShell(sweep);
         int x0=floor(cover.minX()),x1=floor(cover.maxX()),y0=floor(cover.minY()),y1=floor(cover.maxY()),
                 z0=floor(cover.minZ()),z1=floor(cover.maxZ());
         if(y0<minY||y1>=maxY)return null;
@@ -396,11 +393,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public LiveItemEntities.Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;
-        var col=ChunkPos.containing(feet.x(),feet.z());
-        // No unheld margin, mixed terrain, or inside/step effects can be
-        // admitted just because the destination body is unobstructed.
-        if((b.x0>>4)!=col.x()||(b.x1>>4)!=col.x()||(b.z0>>4)!=col.z()||(b.z1>>4)!=col.z()
-                ||!heldAirRows(b))return null;
+        // Every covered column must prove FULL stock air; the helper is
+        // read-only even across a signed X/Z seam or four-column corner.
+        if(!heldAirRows(b))return null;
         var moved=moveBody(feet,wanted,width,height);
         return !moved.onGround()&&moved.position().x()==feet.x()+wanted.x()
                 &&moved.position().y()==feet.y()+wanted.y()&&moved.position().z()==feet.z()+wanted.z()
@@ -419,11 +414,6 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private LiveItemEntities.DryFloor witnessDryFloor(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround,boolean surfaceVariants){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null||heldAirRows(b))return null;
-        var col=ChunkPos.containing(feet.x(),feet.z());
-        // With nonzero horizontal carry the swept support and hard-collider
-        // margin must stay in the same admitted owner, never just its endpoint.
-        if((wanted.x()!=0||wanted.z()!=0)&&((b.x0>>4)!=col.x()||(b.x1>>4)!=col.x()
-                ||(b.z0>>4)!=col.z()||(b.z1>>4)!=col.z()))return null;
         // Whole flat layers, never merely the feet's center cell. In
         // addition to neutral stone-like rows, this carry witness admits
         // stable packed/blue ice, and dry soul-sand/honey top layers.

@@ -77,8 +77,117 @@ public final class StockInhabitedPersistenceTest {
         assert age(disk.get(A))==2&&age(disk.get(B))==2;
         try{level.inhabitedTime(A);throw new AssertionError("closed owner reusable");}catch(IllegalStateException expected){}
     }
+    private static void asyncOwner()throws Exception{
+        var scratch=Files.createTempDirectory("stock-inhabited-owner-pass");
+        var root=Files.createDirectory(scratch.resolve("world"));var logs=Files.createDirectory(scratch.resolve("logs"));
+        try{
+            SavedWorldStartTest.setUp(root);StockLocalBlockCommandOwnerTest.seed(root);seed(root,A,10);seed(root,B,20);
+            var spec=new TicketedStockWorld.Spec(DIM,StockLocalBlockCommandOwnerTest.settings(root),SavedChunkTicks.stockOwner(),
+                    at->{throw new AssertionError("unexpected generation "+at);},w->new TicketedStockSimulation.Hooks(){
+                        public void block(ScheduledBlockTicks.Owned t){}
+                        public void fluid(ScheduledBlockTicks.Owned t){}
+                        public void save(BlockPos.ChunkPos pos,SavedChunkTicks.Queues queues,long time){}
+                    },2,2,true,1,1,()->true,t->{});
+            try(var save=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))){
+                var level=owner.level(DIM);load(level);var gates=new PhysicalRegionGate(save,root);
+                add(level,B,A);long cutTime=owner.gameTime();
+                try(var held=gates.hold()){
+                    assert level.beginInhabitedCheckpoint(cutTime):"actual owner did not hand off captured region";
+                    assert !level.pollInhabitedCheckpoint();
+                    assert age(disk(root,A))==10&&age(disk(root,B))==20;
+                    // The ordinary inhabited phase can accrue more work while
+                    // another region holds physical I/O. No document/write lease
+                    // is exposed, and no pending increment is acknowledged early.
+                    add(level,A);add(level,A,B);level.settleBetweenTicks();
+                    assert !level.pollInhabitedCheckpoint();
+                    assert level.inhabitedTime(A).orElseThrow()==13&&level.inhabitedTime(B).orElseThrow()==22;
+                    assert age(level.fullSnapshot(A).orElseThrow())==13;
+                    assert level.full(new ChunkPos(0,1)).isPresent(); // disjoint holder
+                    assert age(disk(root,A))==10&&age(disk(root,B))==20;
+                }
+                long until=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while(!level.pollInhabitedCheckpoint()&&System.nanoTime()<until)Thread.sleep(1);
+                assert level.pollInhabitedCheckpoint();
+                assert age(disk(root,A))==11&&age(disk(root,B))==21;
+                assert ((LongTag)disk(root,A).tag().children().get("LastUpdate")).value()==cutTime;
+                assert level.inhabitedTime(A).orElseThrow()==13&&level.inhabitedTime(B).orElseThrow()==22;
+                StockRegionPassTest.verifyCheckpoint(logs.resolve("journal-1.bin"),List.of(disk(root,B),disk(root,A)));
+                // The blocking checkpoint must persist only the post-capture
+                // increment, not the earlier accepted delta twice.
+                level.checkpointInhabited(cutTime);
+                assert age(disk(root,A))==13&&age(disk(root,B))==22;
+                StockRegionPassTest.verifyCheckpoint(logs.resolve("journal-1.bin"),List.of(disk(root,A),disk(root,B)));
+
+                // Clean physical CAS refusal: the worker may not accept a
+                // stale baseline even if its holder has not moved meanwhile.
+                add(level,A,B);byte[] changed;
+                try(var held=gates.hold()){
+                    assert level.beginInhabitedCheckpoint(cutTime);
+                    var folder=root.resolve("dimensions/minecraft/overworld/region");
+                    try(var region=AnvilRegionFile.open(folder,0,0,true)){
+                        var doc=ChunkNbtDocument.readFrom(region,A).orElseThrow();
+                        var tags=new LinkedHashMap<>(doc.tag().children());tags.put("LastUpdate",new LongTag(cutTime+1));
+                        changed=doc.withTag(new CompoundTag(tags)).bytes();
+                        region.write(A,changed,AnvilCompression.DEFLATE,9);
+                    }
+                }
+                until=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while(!level.pollInhabitedCheckpoint()&&System.nanoTime()<until)Thread.sleep(1);
+                assert level.pollInhabitedCheckpoint();
+                assert Arrays.equals(changed,disk(root,A).bytes())&&age(disk(root,B))==22;
+                assert level.inhabitedTime(A).orElseThrow()==14&&level.inhabitedTime(B).orElseThrow()==23;
+                // Restore the exact durable owned before-image then drain via
+                // the ordinary path; the refused pass cleared neither delta.
+                var folder=root.resolve("dimensions/minecraft/overworld/region");
+                try(var region=AnvilRegionFile.open(folder,0,0,true)){
+                    var doc=ChunkNbtDocument.readFrom(region,A).orElseThrow();
+                    var tags=new LinkedHashMap<>(doc.tag().children());tags.put("LastUpdate",new LongTag(cutTime));
+                    doc.withTag(new CompoundTag(tags)).writeTo(region,AnvilCompression.DEFLATE,9);
+                }
+                level.checkpointInhabited(cutTime);
+                assert age(disk(root,A))==14&&age(disk(root,B))==23;
+                add(level,B,A);
+                try(var held=gates.hold()){
+                    assert level.beginInhabitedCheckpoint(cutTime);
+                    add(level,A);
+                }
+                // Retirement must drain the actual in-flight receipt before
+                // withdrawing its permit and save any additional delta.
+                expire(level);
+                assert age(disk(root,A))==16&&age(disk(root,B))==24;
+                load(level);add(level,A,B);
+                var regionPath=root.resolve("dimensions/minecraft/overworld/region").resolve(A.regionFilename());
+                var backup=regionPath.resolveSibling("held-original.mca");
+                try{
+                    try(var held=gates.hold()){
+                        assert level.beginInhabitedCheckpoint(cutTime);
+                        Files.move(regionPath,backup);
+                    }
+                    until=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                    try{
+                        while(!level.pollInhabitedCheckpoint()&&System.nanoTime()<until)Thread.sleep(1);
+                        throw new AssertionError("missing physical region acknowledged");
+                    }catch(java.io.IOException expected){}
+                    assert Files.notExists(regionPath)&&level.inhabitedTime(A).orElseThrow()==17
+                            &&level.inhabitedTime(B).orElseThrow()==25;
+                }finally{if(Files.exists(backup))Files.move(backup,regionPath);}
+                // The missing-file failure did not consume the owner's cut.
+                // Close must wait for its resumed physical publication.
+                try(var held=gates.hold()){
+                    assert level.beginInhabitedCheckpoint(cutTime);
+                }
+            }
+            try(var save=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                    var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))){
+                load(owner.level(DIM));
+                assert owner.level(DIM).inhabitedTime(A).orElseThrow()==17&&owner.level(DIM).inhabitedTime(B).orElseThrow()==25 : owner.level(DIM).inhabitedTime(A)+ " " +owner.level(DIM).inhabitedTime(B);
+            }
+        }finally{try(var walk=Files.walk(scratch)){for(var path:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
+        System.out.println("owned async inhabited: physical held capture, live accrual, clean stale/missing-region refusal retains both deltas, retirement, close and cold reopen");
+    }
     public static void main(String[] args)throws Exception{
-        failures();
+        failures();asyncOwner();
         Path scratch=Files.createTempDirectory("stock-inhabited-owner");
         Path root=Files.createDirectory(scratch.resolve("world"));
         try{

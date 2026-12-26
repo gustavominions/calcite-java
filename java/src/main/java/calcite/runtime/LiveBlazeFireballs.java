@@ -15,6 +15,10 @@ import java.util.function.Supplier;
 final class LiveBlazeFireballs {
     record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch) {}
     record Shot(long serial,Vec3 position,byte[] sound) {}
+    record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible) {}
+    private record GoneSource(ResponsibleSource source,long at) {}
+    private static final long GONE_SOURCE_TICKS=100;
+    private final List<GoneSource> goneSources=new ArrayList<>();
     private static final class Ball {
         int age;
         final int id;
@@ -102,7 +106,7 @@ final class LiveBlazeFireballs {
         }
     }
     void tick(Set<ChunkPos> ticking,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,
-              LiveItemEntities owner)throws IOException{
+              LiveItemEntities owner,long gameTime)throws IOException{
         for(var ball:turns.snapshot(balls,relisted,Ball::column,b->ResidentTurns.section(b.pos.y()))){
             var from=ball.column();if(!ticking.contains(from))continue;
             var old=ball.velocity;
@@ -125,7 +129,7 @@ final class LiveBlazeFireballs {
                             shooter==null&&attacker>=0?ball.owner:null,velocity);
                 }else if(hit!=null)owner.smallFireballHit(hit.entity(),velocity,ball.owner);
                 else if(!block.border())world.ignite(block.block(),block.face());
-                dirty.add(from);balls.remove(ball.uuid);continue;
+                dirty.add(from);rememberImpact(ball,gameTime);balls.remove(ball.uuid);continue;
             }
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)||end.y()<world.minY()-64){
@@ -150,6 +154,24 @@ final class LiveBlazeFireballs {
             }
             dirty.add(from);dirty.add(to);
         }
+    }
+    private static ResponsibleSource source(Ball ball){return new ResponsibleSource(ball.id,ball.uuid,ball.owner,ball.owner);}
+    private void rememberImpact(Ball ball,long gameTime){
+        if(ball.owner==null)return;
+        if(!goneSources.isEmpty()&&goneSources.getLast().at()!=gameTime)
+            goneSources.removeIf(gone->gameTime-gone.at()>=GONE_SOURCE_TICKS);
+        goneSources.add(new GoneSource(source(ball),gameTime));
+    }
+    /** The owned stock projectile subset, resolved against the caller's current online roster. */
+    List<ResponsibleSource> responsibleSources(long gameTime,Set<UUID> online){
+        Objects.requireNonNull(online);
+        if(balls.isEmpty()&&(goneSources.isEmpty()||gameTime-goneSources.getLast().at()>=GONE_SOURCE_TICKS))
+            return List.of();
+        var out=new ArrayList<ResponsibleSource>();
+        for(var b:balls.values())if(b.owner!=null&&online.contains(b.owner))out.add(source(b));
+        for(var gone:goneSources)if(gameTime-gone.at()<GONE_SOURCE_TICKS&&online.contains(gone.source().owner()))
+            out.add(gone.source());
+        return List.copyOf(out);
     }
     private static Vec3 unit(Vec3 v){
         double length=Math.sqrt(v.x()*v.x()+v.y()*v.y()+v.z()*v.z());

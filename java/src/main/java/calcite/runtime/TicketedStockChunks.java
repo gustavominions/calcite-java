@@ -143,6 +143,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             void publish()throws IOException;
             @Override void close();
         }
+        interface RegionSave {
+            boolean done();
+            /** False only for a clean pre-publication refusal. */
+            boolean await()throws IOException;
+        }
+        default Optional<RegionSave> beginOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         default boolean groupsOrdinaryRegion(){return false;}
         default Optional<RegionWrite> stageOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         /** Implementations can keep their existing serialization monitor
@@ -230,6 +236,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final java.util.ArrayDeque<LiveChunkEditor.Edit> lightPublications=new java.util.ArrayDeque<>();
     private final Map<ChunkPos,Work> work=new HashMap<>();
     private final LinkedHashSet<ChunkPos> inhabitedDirty=new LinkedHashSet<>();
+    private InhabitedPass pendingInhabited;
     private final Map<ChunkPos,Future<?>> withdrawing=new HashMap<>();
     // Track writes while detached halo reads are outstanding. Old entries are bounded;
     // eviction forces a conservative reread for older snapshots.
@@ -585,6 +592,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     /** Admit the detached halo to this owner. Halo bodies are never exposed without a demand. */
     private void installHalo(ChunkPos at,Work current)throws IOException {
+        finishInhabited();
         if(staleHalo(current)) {
             var receipt=issueJob(StockWorkReceipt.JobKind.READ_HALO,at,current.demand);
             current.halo=Map.of();
@@ -657,6 +665,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(current.demand==null) {
                 if(demand==null&&!haloNeeded(at))retire(at,current);
             } else if(!current.demand.equals(demand)) {
+                if(pendingCapture(at)!=null)drainInhabitedUnchecked();
                 if(current.full!=null&&haloNeeded(at)) {
                     current.demand=null;current.readyOrder=0;
                 } else retire(at,current);
@@ -726,14 +735,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     public Optional<FreshStockLighting.Full> full(ChunkPos position){
-        check();var current=work.get(position);
+        check();try{drainInhabitedAt(position);}catch(IOException failure){throw new UncheckedIOException(failure);}
+        var current=work.get(position);
         return current==null||current.full==null||current.readyOrder==0||(!current.pinned&&ready(position).isEmpty())
                 ?Optional.empty():Optional.of(current.full);
     }
 
     /** Mutable world data belongs to the tick owner and is retired with its ticket. */
     Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos position)throws IOException {
-        check();
+        check();drainInhabitedAt(position);
         var current=work.get(position);
         if(current==null||current.full==null||current.readyOrder==0||(!current.pinned&&
                 tickets.fullDemand(position.pack()).filter(current.demand::equals).isEmpty()))return Optional.empty();
@@ -772,10 +782,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();return storage.savedStarts(at);
     }
 
-    LiveChunkLighting lighting(){check();return lighting;}
+    LiveChunkLighting lighting(){check();drainInhabitedUnchecked();return lighting;}
 
     private void collectLighting() throws IOException {
-        var step=lighting.finishStep();
+        finishInhabited();var step=lighting.finishStep();
         for(var change:step.changes()){
             var current=work.get(change.position());
             if(current==null||current.full==null)throw new IOException("light changed an unowned column");
@@ -858,6 +868,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     /** Shape edits use the existing light owner. Clear the marks only after its writes succeed. */
     void postProcess(ChunkPos at)throws IOException {
+        finishInhabited();
         check();
         if(!lightWrites.isEmpty())flushLighting();
         var full=full(at).orElseThrow();var column=editable(at).orElseThrow();
@@ -902,6 +913,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(body==null||body.full.document()==null||!body.permitted.get())
             throw new IOException("inhabited column is no longer a held FULL body");
         body.inhabitedDelta++;inhabitedDirty.add(at);
+        if(pendingInhabited!=null)pendingInhabited.nextDirty.add(at);
     }
     OptionalLong inhabitedTime(ChunkPos at){
         check();var body=sendable(at);
@@ -946,14 +958,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 new Storage.SaveRequest(position,before,after,current.permitted));
     }
 
-    private void acceptOwned(OwnedSave ready)throws IOException{
+    private void acceptOwned(OwnedSave ready)throws IOException{acceptOwned(ready,false);}
+    private void acceptOwned(OwnedSave ready,boolean accrued)throws IOException{
         var position=ready.position;var current=ready.current;var updated=ready.updated;var decoded=ready.decoded;
-        if(work.get(position)!=current||current.full!=ready.before||current.inhabitedDelta!=ready.delta
+        if(work.get(position)!=current||current.full!=ready.before||(!accrued&&current.inhabitedDelta!=ready.delta)
                 ||inhabitedDirty.contains(position)!=ready.dirty||!current.permitted.get())
             throw new IOException("stock save owner changed during commit");
         recordWrite(position);
         current.full=updated;
-        if(ready.dirty){current.inhabitedDelta=0;inhabitedDirty.remove(position);}
+        if(ready.dirty){
+            current.inhabitedDelta-=ready.delta;
+            if(current.inhabitedDelta==0)inhabitedDirty.remove(position);
+        }
         if(decoded!=null){
             var prior=current.editable;
             current.editable=new SavedChunkFeed.LoadedChunk(position,prior.world(),decoded.sky(),decoded.block(),
@@ -962,8 +978,85 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
     }
 
+    private record InhabitedPass(List<OwnedSave> captures,Storage.RegionSave receipt,LinkedHashSet<ChunkPos> nextDirty) {}
+    private OwnedSave pendingCapture(ChunkPos at){
+        if(pendingInhabited!=null)for(var capture:pendingInhabited.captures)if(capture.position.equals(at))return capture;
+        return null;
+    }
+    private boolean startInhabited(List<OwnedSave> captures)throws IOException{
+        if(pendingInhabited!=null)throw new IOException("stock inhabited pass already in flight");
+        var immutable=List.copyOf(captures);
+        var receipt=storage.beginOrdinaryRegion(immutable.stream().map(OwnedSave::request).toList()).orElse(null);
+        if(receipt==null)return false;
+        // If this cut commits, newly dirtied positions follow older
+        // uncaptured holders in the order their next increments arrive.
+        var nextDirty=new LinkedHashSet<>(inhabitedDirty);
+        for(var capture:immutable)nextDirty.remove(capture.position);
+        pendingInhabited=new InhabitedPass(immutable,receipt,nextDirty);return true;
+    }
+    private boolean finishInhabited()throws IOException{
+        var held=pendingInhabited;if(held==null)return false;
+        try{
+            if(!held.receipt.await())return false;
+            // Validate the whole owner cut before accepting any of its members.
+            for(var capture:held.captures){
+                var current=capture.current;var at=capture.position;
+                if(work.get(at)!=current||current.full!=capture.before||!current.permitted.get()||!inhabitedDirty.contains(at))
+                    throw new IOException("stock inhabited receipt no longer belongs to its holder");
+            }
+            for(var capture:held.captures)acceptOwned(capture,true);
+            held.nextDirty.retainAll(inhabitedDirty);
+            inhabitedDirty.clear();inhabitedDirty.addAll(held.nextDirty);
+            return true;
+        }finally{pendingInhabited=null;}
+    }
+    /** One bounded ordinary region capture can be submitted before waiting.
+     * The periodic replay/level metadata barrier still uses the blocking
+     * checkpoint below, and may not overtake this receipt. */
+    boolean beginInhabitedCheckpoint(long time)throws IOException{
+        check();
+        if(stockReadyTape!=null||pendingInhabited!=null||!storage.groupsOrdinaryRegion())return false;
+        flushLighting();
+        var ordered=List.copyOf(inhabitedDirty);
+        if(ordered.size()<2)return false;
+        var first=ordered.getFirst();var captures=new java.util.ArrayList<OwnedSave>();
+        for(var at:ordered){
+            if(captures.size()>=Storage.REGION_PASS_LIMIT||at.regionX()!=first.regionX()||at.regionZ()!=first.regionZ())break;
+            var current=work.get(at);
+            if(current==null||current.full==null||current.editable==null||current.readyOrder==0)return false;
+            captures.add(prepareOwned(at,current.full,time));
+        }
+        return captures.size()>1&&startInhabited(captures);
+    }
+    /** Does not wait for a slow worker. A clean refusal keeps the dirty
+     * delta for the next serial CAS. A failure cannot acknowledge the cut. */
+    boolean pollInhabitedCheckpoint()throws IOException{
+        check();if(pendingInhabited==null)return true;
+        if(!pendingInhabited.receipt.done())return false;
+        finishInhabited();return true;
+    }
+    private void drainInhabitedAt(ChunkPos at)throws IOException{
+        if(pendingCapture(at)!=null)finishInhabited();
+    }
+    private void drainInhabitedUnchecked(){
+        try{finishInhabited();}catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** A lighting/edit snapshot made before the metadata-only capture may
+     * still carry its old LastUpdate. Merge only that unchanged value. */
+    private FreshStockLighting.Full afterInhabited(ChunkPos at,FreshStockLighting.Full updated)throws IOException{
+        var capture=pendingCapture(at);
+        if(!finishInhabited()||capture==null||updated.document()==null)return updated;
+        var old=capture.before.document().tag().children().get("LastUpdate");
+        var next=capture.updated.document().tag().children().get("LastUpdate");
+        var fields=updated.document().tag().children();
+        if(!Objects.equals(old,fields.get("LastUpdate"))||Objects.equals(old,next))return updated;
+        var revised=new LinkedHashMap<>(fields);
+        if(next==null)revised.remove("LastUpdate");else revised.put("LastUpdate",next);
+        return new FreshStockLighting.Full(updated.packet(),updated.ticks(),updated.document().withTag(new CompoundTag(revised)));
+    }
+
     private void saveOwned(ChunkPos position,FreshStockLighting.Full updated,long saveTime)throws IOException{
-        var ready=prepareOwned(position,updated,saveTime);var request=ready.request;
+        var ready=prepareOwned(position,afterInhabited(position,updated),saveTime);var request=ready.request;
         storage.save(request.position(),request.expected(),request.updated(),request.permit());
         acceptOwned(ready);
     }
@@ -975,7 +1068,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         saveOwned(at,body.full,time);
     }
     void checkpointInhabited(long time)throws IOException{
-        check();flushLighting();Exception first=null;
+        check();finishInhabited();flushLighting();Exception first=null;
         var ordered=List.copyOf(inhabitedDirty);
         for(int i=0;i<ordered.size();){
             var at=ordered.get(i);int end=i+1;
@@ -995,8 +1088,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                         throw new IOException("inhabited holder lost before region save");
                     captures.add(prepareOwned(position,body.full,time));
                 }
-                grouped=storage.saveOrdinaryRegion(captures.stream().map(OwnedSave::request).toList());
-                if(grouped)for(var capture:captures)acceptOwned(capture);
+                if(startInhabited(captures))grouped=finishInhabited();
+                else {
+                    grouped=storage.saveOrdinaryRegion(captures.stream().map(OwnedSave::request).toList());
+                    if(grouped)for(var capture:captures)acceptOwned(capture);
+                }
             }catch(IOException|RuntimeException error){
                 failed=true;if(first==null)first=error;else if(first!=error)first.addSuppressed(error);
             }
@@ -1028,6 +1124,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
 
     private void retire(ChunkPos position,Work current){
+        drainInhabitedUnchecked();
         if(current.editable!=null){
             try {
                 flushLighting();

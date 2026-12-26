@@ -217,6 +217,12 @@ public final class LiveItemEntities {
     }
     record Pickup(long serial,UUID uuid,int entity,int collector,int amount,int itemId) {}
     @FunctionalInterface interface PickupDispatch { void complete(Pickup pickup)throws ProtocolException; }
+    /** Only a successfully decoded physical entity load can create this origin receipt. */
+    static final class LoadedExplorerReceipt {
+        private final StockLockedMapDelivery.ExplorerTarget target;
+        private LoadedExplorerReceipt(StockLockedMapDelivery.ExplorerTarget target){this.target=target;}
+        StockLockedMapDelivery.ExplorerTarget target(){return target;}
+    }
     private static final class Item {
         final int entity;
         final UUID uuid;
@@ -232,6 +238,7 @@ public final class LiveItemEntities {
         Vec3 position, velocity;
         final ResidentRotation rotation;
         final WorldgenRandom.Legacy bodyRandom;
+        LoadedExplorerReceipt loadedExplorer;
         boolean ground;
         int ticks,portalCooldown,unhurt;
         Item(int entity, UUID uuid, CompoundTag original, DroppedItem data, Vec3 position, Vec3 velocity,
@@ -679,6 +686,9 @@ public final class LiveItemEntities {
     List<LiveSnowballs.View> snowballViews(){check();return snowballs.views();}
     List<LiveBlazeFireballs.View> blazeFireballViews(){check();return mobs.fireballViews();}
     List<LiveBlazeFireballs.Shot> blazeFireballShots(){check();return mobs.fireballShots();}
+    List<LiveBlazeFireballs.ResponsibleSource> responsibleSmallFireballSources(long gameTime,Set<UUID> online){
+        check();return mobs.responsibleFireballSources(gameTime,online);
+    }
     void sunlight(java.util.function.ToDoubleFunction<calcite.game.BlockPos> source){check();mobs.sunlight(source);}
     void sunBurning(java.util.function.BooleanSupplier source){check();mobs.sunBurning(source);}
     void residentRain(java.util.function.Predicate<calcite.game.BlockPos> source){check();mobs.rain(source);}
@@ -1268,7 +1278,7 @@ public final class LiveItemEntities {
         orbs.tick(ticking,relisted,gameTime,this::activate);
         fireworks.tick(ticking,relisted,this::activate,gameTime);
         if(includeNatural&&spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
-        mobs.tick(ticking,relisted,listed,this::activate,difficulty,this);
+        mobs.tick(ticking,relisted,listed,this::activate,difficulty,this,gameTime);
         snowballs.tick(ticking,relisted,this::activate,this,gameTime);
         projectilePlayers.clear();
     }
@@ -1287,6 +1297,25 @@ public final class LiveItemEntities {
         check();
         var column=columns.get(pos);
         return column!=null&&column.untouched.isEmpty();
+    }
+    // Use the exact same sweep margin for the admitted entity owner proof
+    // and for the terrain geometry proof. No lookup loads or admits a column.
+    static Aabb dryCarryShell(Aabb swept){return swept.inflate(2.001,3.001,2.001);}
+    static boolean boundedDryCarry(Vec3 wanted){
+        return Double.isFinite(wanted.x())&&Double.isFinite(wanted.y())&&Double.isFinite(wanted.z())
+                &&Math.abs(wanted.x())<=10&&Math.abs(wanted.y())<=10&&Math.abs(wanted.z())<=10;
+    }
+    boolean simpleCarryResidents(Aabb body,Vec3 wanted){
+        check();
+        if(!boundedDryCarry(wanted))return false;
+        var shell=dryCarryShell(body.sweep(wanted.x(),wanted.y(),wanted.z()));
+        var low=ChunkPos.containing(shell.minX(),shell.minZ());
+        var high=ChunkPos.containing(shell.maxX(),shell.maxZ());
+        for(int z=low.z();z<=high.z();z++)for(int x=low.x();x<=high.x();x++){
+            var pos=new ChunkPos(x,z);
+            if(!world.available(pos)||!simpleVerticalResidents(pos))return false;
+        }
+        return true;
     }
     private long untouchedCount(String category){
         long count=0;
@@ -1331,6 +1360,14 @@ public final class LiveItemEntities {
 
     int pickup(UUID player,int collector,Aabb contact,PlayerInventory<Stack> inventory,int selected,
             PickupDispatch dispatch)throws ProtocolException {
+        return pickup(player,collector,contact,inventory,selected,dispatch,r->{});
+    }
+    /** The actual collecting player's owner receives provenance for a physical loaded item only. */
+    int pickup(UUID player,int collector,Aabb contact,StockPlayInventoryOwner inventory,PickupDispatch dispatch)throws ProtocolException {
+        return pickup(player,collector,contact,inventory.inventory(),inventory.selected(),dispatch,inventory::receivedLoadedExplorer);
+    }
+    private int pickup(UUID player,int collector,Aabb contact,PlayerInventory<Stack> inventory,int selected,
+            PickupDispatch dispatch,java.util.function.Consumer<LoadedExplorerReceipt> loadedTarget)throws ProtocolException {
         check(); Objects.requireNonNull(player); Objects.requireNonNull(contact); Objects.requireNonNull(inventory);
         Objects.requireNonNull(dispatch);
         int total=0;
@@ -1342,6 +1379,10 @@ public final class LiveItemEntities {
             if (remaining!=stack.count()) {
                 item.data.setCount(remaining); if (remaining==0) item.data.discard();
                 dirty.add(item.column()); pendingTransfers=true;
+                // Both complete and partial transfers insert into the real inventory.
+                // Grant just the exact stored tuple, not a client value or a new runtime drop.
+                if(item.loadedExplorer!=null&&item.loadedExplorer.target().equals(StockLockedMapDelivery.explorerTarget(stack)))
+                    loadedTarget.accept(item.loadedExplorer);
                 if (item.data.removed()){
                     remove(item);
                     if(collector>=0){
@@ -1446,7 +1487,10 @@ public final class LiveItemEntities {
         var rotation=ResidentRotation.load(f.get("Rotation"),birth==null?ResidentRotation.ZERO:new ResidentRotation(birth.yaw(),0));
         boolean gravity=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
-        return Optional.of(new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random()));
+        var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
+        var target=StockLockedMapDelivery.explorerTarget(decoded.stack());
+        if(target!=null)loaded.loadedExplorer=new LoadedExplorerReceipt(target);
+        return Optional.of(loaded);
     }
     private static int maximum(CompoundTag tag) {
         var decoded=StockItemData.fromSavedPlay(tag);

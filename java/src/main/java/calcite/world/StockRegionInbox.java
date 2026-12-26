@@ -34,6 +34,7 @@ final class StockRegionInbox implements AutoCloseable {
     static final class Pending {
         private final FutureTask<Void> task;
         private Pending(FutureTask<Void> task){this.task=task;}
+        boolean done(){return task.isDone();}
         void await()throws IOException{awaitResult(task);}
     }
     static final class PendingRead<T>{

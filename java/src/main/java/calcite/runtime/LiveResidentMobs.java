@@ -565,6 +565,9 @@ final class LiveResidentMobs {
     }
     List<LiveBlazeFireballs.View> fireballViews(){return fireballs.views();}
     List<LiveBlazeFireballs.Shot> fireballShots(){return fireballs.shots();}
+    List<LiveBlazeFireballs.ResponsibleSource> responsibleFireballSources(long gameTime,Set<UUID> online){
+        return fireballs.responsibleSources(gameTime,online);
+    }
     int entityId(UUID uuid){var mob=mobs.get(uuid);return mob==null?-1:mob.id;}
     Aabb ownerBox(UUID uuid){var mob=mobs.get(uuid);return mob==null?null:mob.box();}
     void hurtBy(UUID victim,UUID attacker,boolean player){
@@ -791,6 +794,10 @@ final class LiveResidentMobs {
     }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
               LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner)throws IOException{
+        tick(active,relisted,listed,activate,difficulty,owner,0);
+    }
+    void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,Set<ChunkPos> listed,
+              LiveExperienceOrbs.Activate activate,int difficulty,LiveItemEntities owner,long gameTime)throws IOException{
         var ticking=Set.copyOf(active);
         ArrayList<Mob> visibilityChanged=null;
         int darkening=Integer.MIN_VALUE; // level place.darken is one value for this world turn
@@ -900,8 +907,9 @@ final class LiveResidentMobs {
                 m.velocity=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
                 // Native NoAI skips travel, not finish_moves/inside_walk.
                 // Witness the dry stationary, nonlanding ordinary body.
-                if(!m.ground&&simpleVerticalBody(m,owner,from)&&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
-                    var still=new Vec3(0,0,0);
+                var still=new Vec3(0,0,0);
+                if(!m.ground&&simpleVerticalBody(m,owner,from)&&owner.simpleCarryResidents(m.box(),still)
+                        &&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
                     var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),
                             still,still,m.fallDistance,false);
                     m.fallDistance=inside.fall().pendingDistance();m.stuck=inside.stuck();
@@ -941,10 +949,12 @@ final class LiveResidentMobs {
                     &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
                 if(plainAsk.x()==0&&plainAsk.z()==0){
                     var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
-                    if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
-                    if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),request,entryGround);
+                    if(owner.simpleCarryResidents(m.box(),request)){
+                        if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
+                        if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),request,entryGround);
+                    }
                 }else if(m.stuck==LiveItemEntities.ResidentStuck.NONE
-                        &&mobs.size()==1&&nearbyPlayers.isEmpty()){
+                        &&mobs.size()==1&&nearbyPlayers.isEmpty()&&owner.simpleCarryResidents(m.box(),plainAsk)){
                     if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
                     if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
                 }
@@ -1032,7 +1042,7 @@ final class LiveResidentMobs {
             finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);dirty.add(to);
             if(m.pos.y()<world.minY()-64)remove(m);
         }
-        fireballs.tick(ticking,relisted,activate,owner);
+        fireballs.tick(ticking,relisted,activate,owner,gameTime);
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
         players.clear();nearbyPlayers.clear();despawnPlayers.clear();

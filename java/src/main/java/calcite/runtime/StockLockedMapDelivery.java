@@ -90,9 +90,13 @@ final class StockLockedMapDelivery {
         return list==null?List.of():list;
     }
 
-    // Only targets already read from this owner's physical saved inventory
-    // may add new marker coordinates, never a newly manufactured client stack.
+    // Only targets with a saved inventory or physical loaded-item receipt
+    // may add marker coordinates, never a newly manufactured client stack.
     record ExplorerTarget(int id,StockItemOrnaments.Mark target){}
+    static ExplorerTarget explorerTarget(Stack stack){
+        var row=map(stack);
+        return row==null||row.target()==null||row.unsupportedNamed()?null:new ExplorerTarget(row.id(),row.target());
+    }
     static Set<ExplorerTarget> savedExplorerTargets(PlayerInventory<Stack> inv,int selected){
         var out=new HashSet<ExplorerTarget>();
         for(var row:ordinary(inv,TICK,selected))
