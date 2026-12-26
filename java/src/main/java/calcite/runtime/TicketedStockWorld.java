@@ -449,7 +449,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
-        if(hooks instanceof LiveSimulationHooks live)live.blocks().bindFrameSignals(level,items);
+        if(hooks instanceof LiveSimulationHooks live){
+            live.blocks().bindFrameSignals(level,items);
+            items.bindFixedFrameTracking();
+        }
         items.sheepColors(StockSheepColors.stock(),simulation::nextSheepColor);
         items.sunWearRandom(simulation::nextSunWearFloat);
         items.bindOrbRoster(timeline.orbRoster,spec.dimension());
@@ -536,6 +539,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
         check();
         return spec.dimension().equals(dimension)?java.util.Optional.ofNullable(items):java.util.Optional.empty();
+    }
+
+    @Override public java.util.OptionalLong selectorItemCount(){
+        check();
+        if(items==null)return java.util.OptionalLong.empty();
+        // The published, currently demanded FULL holder is the existing
+        // stock accessibility boundary; don't consult full()/block data
+        // here (which may drain pending writes). If its resident rows
+        // have not been admitted the item owner refuses the whole count.
+        var accessible=new java.util.HashSet<calcite.world.ChunkPos>();
+        for(var pos:level.fullDemand())if(level.fullResident(pos))accessible.add(pos);
+        return items.selectorItemCount(accessible);
     }
 
     /** Own all dimension frontiers and advance the global time once per server tick. */
@@ -712,6 +727,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
             check();return world(dimension).liveItems(dimension);
+        }
+        @Override public java.util.OptionalLong selectorItemCount(){
+            check();
+            long count=0;
+            // A non-world-limited plain type=item selector visits all
+            // currently owned levels. A partial owner list is not zero.
+            for(var realm:dimensions.values()){
+                var n=realm.selectorItemCount();
+                if(n.isEmpty())return java.util.OptionalLong.empty();
+                count=Math.addExact(count,n.getAsLong());
+            }
+            return java.util.OptionalLong.of(count);
         }
         public void flushItemTransfers(String dimension)throws IOException {world(dimension).flushItemTransfers();}
         public void checkpointTickets()throws IOException {

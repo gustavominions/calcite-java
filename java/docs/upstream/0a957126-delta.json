@@ -143,7 +143,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Durable successful batch survives optional compaction create refusal, original prefix exact, retry on later save, hard fence if newer ordinal ambiguous. Actual failed batch async queue/provider lifecycle remains unported."
+      "java_evidence": "Durable successful batch survives optional compaction create refusal, original prefix exact, retry on later save, hard fence if newer ordinal ambiguous. Actual failed batch async queue/provider lifecycle remains unported. Actual ordinary/grouped/generated/coupled journal after-image preflight shares native typed cold terrain validator, three malformed LastUpdate variants clean-refused before files or sidecars, valid retry and exact ordered frames/cold terrain+entities. Nonjournaled raw APIs unchanged."
     },
     {
       "commit": "aa6bfadf165584efabb4c01f1cea9ef131914d57",
@@ -2003,7 +2003,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Existing stock player selector owner now preserves committed join and dimension entry/re-entry order. Actual admission ACK ordering, retirement/arrival transfer/respawn hooks, 29 native selector lists and 57 exact durable scoreboard command batches. Non-player/native regional map optimization and missing scopes remain."
+      "java_evidence": "Existing stock player selector owner now preserves committed join and dimension entry/re-entry order. Actual admission ACK ordering, retirement/arrival transfer/respawn hooks, 29 native selector lists and 57 exact durable scoreboard command batches. Non-player/native regional map optimization and missing scopes remain. Actual existing execute-if/unless entity plain stock item selector count across published FULL/admitted entity realms; terminal/redirected conditions, permission unchanged, stack partial vs removal, withdrawal/re-admission, opaque item/incomplete realm refuses entire count. Physical two-level stock owner, no ticket/generation or generic selector."
     },
     {
       "commit": "41ceaa0e2fb8a7e11d91eb9d553bd5121e420943",
@@ -2244,8 +2244,8 @@
         "src/world/entities.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Loaded fixed frame index projects comparator output, conflicts/orientation, unload and relist, physical Anvil unchanged. Actual fixed comparator anchor load normalized to native near block_pos/far fallback and number codecs, 1152 queries exact and physical rows unchanged. Nonfixed survival/removal and frame tracker ticking remain absent; no optimization claim."
+      "functional_port_audit": "partial",
+      "java_evidence": "Loaded fixed frame index projects comparator output, conflicts/orientation, unload and relist, physical Anvil unchanged. Actual fixed comparator anchor load normalized to native near block_pos/far fallback and number codecs, 1152 queries exact and physical rows unchanged. Nonfixed survival/removal and frame tracker ticking remain absent; no optimization claim. Actual passive fixed non-map frame tracker admits supported sidecar frames in native shared ID order, optional native seed reservation; pre-encoded native bundle/spawn metadata, all 46 complete packet bodies/6 directions/both types exact, 12 shared identities and physical reactivation, sent/listed/range and retirement, all 15 stored rows unchanged including nine unsupported. Stable per-column/view witness skips all 100 idle re-scans; no server TPS or nonfixed survival, drop, creative interaction or map tracking claim."
     },
     {
       "commit": "840ed1ac1582827c157a9dac815695f54b538d29",

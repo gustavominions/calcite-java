@@ -277,6 +277,7 @@ public final class LiveItemEntities {
         ItemEntityAnvil.Snapshot saved;
         final List<CompoundTag> untouched = new ArrayList<>();
         FixedFrameSignals frames;
+        FrameColumn frameIndex;
         Column(ItemEntityAnvil.Snapshot saved) { this.saved=saved; }
     }
     private final Thread owner = Thread.currentThread();
@@ -285,6 +286,12 @@ public final class LiveItemEntities {
     private final IntSupplier ids;
     private final Supplier<UUID> uuids;
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
+    private boolean trackFixedFrames;
+    private final HashSet<UUID> fixedFrameUuids=new HashSet<>();
+    void bindFixedFrameTracking(){
+        check();if(trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame tracker must bind before activation");
+        trackFixedFrames=true;
+    }
     private final Map<UUID,Item> items = new LinkedHashMap<>();
     private final Map<ChunkPos,java.util.TreeMap<Long,Item>> itemColumns=new HashMap<>();
     private long itemAdmission;
@@ -405,6 +412,16 @@ public final class LiveItemEntities {
         var column=new Column(snapshot);
         var loaded=new ArrayList<Item>();
         var seen=new HashSet<UUID>();
+        var seenFrames=new HashSet<UUID>();
+        var frameViews=new ArrayList<FixedFramePresentation.View>();
+        var duplicatedRoots=new HashSet<UUID>();
+        if(trackFixedFrames){
+            var roots=new HashSet<UUID>();
+            for(var row:snapshot.entities()){
+                var uuid=calcite.game.EntityUuids.read(row.children().get("UUID"));
+                if(uuid!=null&&!roots.add(uuid))duplicatedRoots.add(uuid);
+            }
+        }
         for (var row : snapshot.entities()) {
             if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
                 KeptRootIds.reserve(row,ids);
@@ -415,7 +432,17 @@ public final class LiveItemEntities {
             if(snowballs.load(row,pos))continue;
             if(mobs.load(row,pos))continue;
             var parsed=parse(row, pos);
-            if (parsed.isEmpty()) { column.untouched.add(row); continue; }
+            if (parsed.isEmpty()) {
+                column.untouched.add(row);
+                if(trackFixedFrames)FixedFramePresentation.read(pos,row,world.minY(),
+                        uuid->!duplicatedRoots.contains(uuid)&&!fixedFrameUuids.contains(uuid)&&
+                                !items.containsKey(uuid)&&mobs.entityId(uuid)<0&&seenFrames.add(uuid),()->{
+                            int id=ids.getAsInt();
+                            if(id>=0&&itemBodySeeds!=null)itemBodySeeds.applyAsLong(id);
+                            return id;
+                        }).ifPresent(frameViews::add);
+                continue;
+            }
             var item=parsed.orElseThrow();
             if (items.containsKey(item.uuid) || !seen.add(item.uuid))
                 throw new IOException("duplicate item UUID in entity section");
@@ -423,8 +450,22 @@ public final class LiveItemEntities {
         }
         // Read-only projection; the original rows remain untouched in the sidecar.
         column.frames=FixedFrameSignals.read(pos,column.untouched);
-        columns.put(pos,column);
+        if(!frameViews.isEmpty())column.frameIndex=new FrameColumn(pos,List.copyOf(frameViews));
+        columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
         for (var item : loaded) admit(item);
+    }
+    record FrameColumn(ChunkPos pos,List<FixedFramePresentation.View> views){}
+    List<FrameColumn> fixedFrameColumns(Vec3 viewer,double range,
+            java.util.function.Predicate<ChunkPos> sent,java.util.function.Predicate<ChunkPos> listed){
+        check();if(fixedFrameUuids.isEmpty())return List.of();
+        var found=new ArrayList<FrameColumn>();
+        int x0=ChunkPos.containing(viewer.x()-range,viewer.z()).x(),x1=ChunkPos.containing(viewer.x()+range,viewer.z()).x();
+        int z0=ChunkPos.containing(viewer.x(),viewer.z()-range).z(),z1=ChunkPos.containing(viewer.x(),viewer.z()+range).z();
+        for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++){
+            var at=new ChunkPos(x,z);var column=columns.get(at);
+            if(column!=null&&column.frameIndex!=null&&listed.test(at)&&sent.test(at))found.add(column.frameIndex);
+        }
+        return List.copyOf(found);
     }
     java.util.OptionalInt frameSignal(calcite.game.BlockPos pos,calcite.game.FlowingFluid.Direction dir){
         check();
@@ -638,6 +679,29 @@ public final class LiveItemEntities {
     public List<View> views() {
         check();
         return items.values().stream().filter(i->!i.data.removed()).map(this::view).toList();
+    }
+    /** #1789 plain type=item count on an already proven accessible cut.
+     * No item views, entity activation, loads or dirty publications here. */
+    java.util.OptionalLong selectorItemCount(Set<ChunkPos> accessible){
+        check();
+        for(var pos:accessible){
+            var column=columns.get(pos);
+            if(column==null)return java.util.OptionalLong.empty();
+            // An opaque item or nested/unknown entity root may hide another
+            // native accessible item. A known non-item stock root with no
+            // riders cannot contribute to this exact type count.
+            for(var row:column.untouched){
+                var f=row.children();
+                if(!(f.get("id") instanceof StringTag name)||name.value().equals("minecraft:item")
+                        ||name.value().equals("item")||f.containsKey("Passengers")||f.containsKey("RootVehicle")
+                        ||f.containsKey("Vehicle"))return java.util.OptionalLong.empty();
+                try{StatisticRegistry.VANILLA_26_4_1.entityTypeId(name.value());}
+                catch(IllegalArgumentException unknown){return java.util.OptionalLong.empty();}
+            }
+        }
+        long count=0;
+        for(var item:items.values())if(!item.data.removed()&&accessible.contains(item.column()))count++;
+        return java.util.OptionalLong.of(count);
     }
     List<View> visibleViews(Vec3 viewer,double range,java.util.function.Predicate<ChunkPos> sent) {
         check();
@@ -1477,7 +1541,9 @@ public final class LiveItemEntities {
     public void unload(ChunkPos pos) {
         check();
         if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
-        if (columns.remove(pos)!=null) {
+        var removed=columns.remove(pos);
+        if (removed!=null) {
+            if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views())fixedFrameUuids.remove(frame.uuid());
             var group=itemColumns.remove(pos);
             if(group!=null)for(var item:group.values())items.remove(item.uuid,item);
             orbs.unload(pos);fireworks.unload(pos);snowballs.unload(pos);mobs.unload(pos);

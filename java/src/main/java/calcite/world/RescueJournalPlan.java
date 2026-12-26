@@ -336,10 +336,7 @@ final class RescueJournalPlan {
                 if (!fields.containsKey("data")) throw new IOException("saved record is missing data");
             }
             case TERRAIN -> {
-                if (!new IntTag(target.position.x()).equals(fields.get("xPos")) ||
-                        !new IntTag(target.position.z()).equals(fields.get("zPos")) ||
-                        !(fields.get("LastUpdate") instanceof LongTag))
-                    throw new IOException("terrain position or LastUpdate does not match");
+                terrainTime(target.position,fields);
             }
             case POI -> {
                 if (!(fields.get("Sections") instanceof CompoundTag))
@@ -353,6 +350,17 @@ final class RescueJournalPlan {
         }
         if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
             throw new IOException("record data version does not match");
+    }
+
+    /** Native rescue.record_problem's terrain fields, also checked before
+     * an actual stock owner can append their recoverable after-image. */
+    static long terrainTime(ChunkPos at,Map<String,Tag> fields)throws IOException {
+        if(!new IntTag(at.x()).equals(fields.get("xPos"))||!new IntTag(at.z()).equals(fields.get("zPos"))
+                ||!(fields.get("LastUpdate") instanceof LongTag time))
+            throw new IOException("terrain position or LastUpdate does not match");
+        if(!new IntTag(VERSION).equals(fields.get("DataVersion")))
+            throw new IOException("record data version does not match");
+        return time.value();
     }
 
     // Native plan_digest: insertion order across file/region records, before grouping.

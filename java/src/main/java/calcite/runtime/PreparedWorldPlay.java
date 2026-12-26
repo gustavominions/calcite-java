@@ -253,6 +253,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private long advancementTime=System.currentTimeMillis();
     private LiveStockItemUseWorld itemUseWorld;
     private LiveItemTracker itemTracker;
+    private FixedFrameTracker fixedFrameTracker;
     private LiveOrbTracker orbTracker;
     private LiveFireworkTracker fireworkTracker;
     private LiveSnowballTracker snowballTracker;
@@ -723,6 +724,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if(inventoryClick!=null)stockInventory.withClickGate(listensForInventoryClick,inventoryClick);
             stockInventory.withItemTransfers(this::itemTransfers);
             itemTracker=new LiveItemTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:item"),64);
+            fixedFrameTracker=new FixedFrameTracker();
             orbTracker=new LiveOrbTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:experience_orb"));
             fireworkTracker=new LiveFireworkTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:firework_rocket"));
             snowballTracker=new LiveSnowballTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:snowball"));
@@ -1199,6 +1201,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     if(itemTracker!=null){
                         var packets=itemTracker.refresh(items,motion.position(),
                                 play::preparedViewContains,itemMenuChanges);
+                        if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                    }
+                    if(fixedFrameTracker!=null&&ticketLevel!=null){
+                        var packets=fixedFrameTracker.refresh(items,motion.position(),play.preparedViewRadius(),
+                                play::preparedViewContains,ticketLevel::entitiesListed);
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(!orbEffects.isEmpty())play.emitPreparedPeer(orbEffects);
@@ -1749,6 +1756,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(changeLevel&&blocks!=null)play.replaceTicketedBlocks(blocks,digging);
         releaseDeathHold();deathBed=null;deathSettled=false;deathCheckpointReady=false;respawnRequested=false;
         if(itemTracker!=null)itemTracker.reset();
+        if(fixedFrameTracker!=null)fixedFrameTracker.reset();
         if(orbTracker!=null)orbTracker.reset();
         if(fireworkTracker!=null)fireworkTracker.reset();
         if(snowballTracker!=null)snowballTracker.reset();
@@ -1971,7 +1979,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source,
                 null,ticketWorld.difficulty(request.dimension()).orElse(null));
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
-        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();if(orbTracker!=null)orbTracker.reset();if(fireworkTracker!=null)fireworkTracker.reset();if(snowballTracker!=null)snowballTracker.reset();if(blazeFireballTracker!=null)blazeFireballTracker.reset();if(residentMobTracker!=null)residentMobTracker.reset();
+        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();if(fixedFrameTracker!=null)fixedFrameTracker.reset();if(orbTracker!=null)orbTracker.reset();if(fireworkTracker!=null)fireworkTracker.reset();if(snowballTracker!=null)snowballTracker.reset();if(blazeFireballTracker!=null)blazeFireballTracker.reset();if(residentMobTracker!=null)residentMobTracker.reset();
             if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.dimension(source.dimension(),request.dimension(),advancementTime));
             if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks,targetDig);}
         return moved;

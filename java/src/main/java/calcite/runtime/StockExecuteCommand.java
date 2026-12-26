@@ -155,7 +155,17 @@ public final class StockExecuteCommand {
                 }
                 case "if","unless" -> {
                     String type=input.take();args.add(type);
-                    if(type.equals("entity"))selector(input,args);
+                    if(type.equals("entity")){
+                        String target=input.take();
+                        if(plainItemCountLimit(target).isPresent()){
+                            StockPlayerSelectors.validate(target);
+                            args.add(target);
+                            if(!input.more()){
+                                ops.add(new Op(kind,List.copyOf(args)));
+                                return new Plan(List.copyOf(ops),null,null);
+                            }
+                        }else playerSelector(target,args);
+                    }
                     else if(type.equals("block")) {
                         for(int i=0;i<3;i++)args.add(input.take());
                         coordinates(args.subList(1,4),true);
@@ -185,7 +195,30 @@ public final class StockExecuteCommand {
         throw new IllegalArgumentException();
     }
     private static void selector(Words input,List<String> args) {
-        String token=input.take();
+        playerSelector(input.take(),args);
+    }
+    // Native condition_count specializes only positive type=item, Alive
+    // and an optional selector limit. Do not allow this read-only count
+    // selector as an executor/position/slot target, or generalize it to
+    // other entity filters, including distance, tag, NBT and predicates.
+    private static java.util.OptionalInt plainItemCountLimit(String token){
+        if(!token.startsWith("@e[")||!token.endsWith("]"))return java.util.OptionalInt.empty();
+        boolean item=false,limited=false;
+        int limit=Integer.MAX_VALUE;
+        for(var part:token.substring(3,token.length()-1).split(",",-1)){
+            var field=part.split("=",-1);
+            if(field.length!=2)return java.util.OptionalInt.empty();
+            String key=field[0].trim(),value=field[1].trim();
+            if(key.equals("type")&&!item&&(value.equals("item")||value.equals("minecraft:item")||value.equals(":item")))item=true;
+            else if(key.equals("limit")&&!limited&&value.matches("[0-9]+")){
+                try{limit=Integer.parseInt(value);}catch(NumberFormatException invalid){return java.util.OptionalInt.empty();}
+                if(limit<=0)return java.util.OptionalInt.empty();
+                limited=true;
+            }else return java.util.OptionalInt.empty();
+        }
+        return item?java.util.OptionalInt.of(limit):java.util.OptionalInt.empty();
+    }
+    private static void playerSelector(String token,List<String> args){
         StockPlayerSelectors.validate(token);
         // Live entity selection currently supports players. Refuse entity selectors that can include mobs.
         if((token.startsWith("@e")||token.startsWith("@n"))&&!token.matches(".*(?:\\[|,)\\s*type\\s*=\\s*(?:minecraft:)?player\\s*(?:,|\\]).*"))
@@ -322,7 +355,26 @@ public final class StockExecuteCommand {
                                 packets.addAll(result.orElseThrow());
                                 continue;
                             }
-                        }else if(a.getFirst().equals("entity"))pass=!select(a.get(1),c,players).isEmpty();
+                        }else if(a.getFirst().equals("entity")){
+                            var limit=plainItemCountLimit(a.get(1));
+                            if(limit.isPresent()){
+                                if(world==null)throw new IllegalArgumentException();
+                                var countAll=world.selectorItemCount();
+                                if(countAll.isEmpty())throw new IllegalArgumentException("incomplete stock item selector cut");
+                                int count=(int)Math.min((long)limit.getAsInt(),countAll.getAsLong());
+                                pass=count>0;
+                                if(terminal){
+                                    if(++budget.branches>MAX_BRANCHES)throw new Limit();
+                                    boolean positive=op.kind.equals("if");
+                                    var result=positive?(pass?reply(feedback,false,"commands.execute.conditional.pass_count",number(count)):
+                                            reply(true,true,"commands.execute.conditional.fail")):
+                                            (pass?reply(true,true,"commands.execute.conditional.fail_count",number(count)):
+                                                    reply(feedback,false,"commands.execute.conditional.pass"));
+                                    packets.addAll(result.orElseThrow());
+                                    continue;
+                                }
+                            }else pass=!select(a.get(1),c,players).isEmpty();
+                        }
                         else {
                             var pos=position(a.subList(1,4),c,true);
                             var hooks=world.liveHooks(c.dimension);

@@ -55,7 +55,7 @@ final class FixedFrameSignals {
     /** Hanging.load_onto: its saved block within 16 of the floored body
      * wins. Otherwise it reattaches to that floored block. Keep this cut
      * confined to the physical column in which both candidates reside. */
-    private static BlockPos anchor(ChunkPos owner,Map<String,Tag> m){
+    static BlockPos anchor(ChunkPos owner,Map<String,Tag> m){
         var pos=SavedBodyMotion.vector(m.get("Pos"));
         if(pos==null||!Double.isFinite(pos.x())||!Double.isFinite(pos.y())||!Double.isFinite(pos.z())
                 ||Math.abs(pos.x())>3.0000512e7||Math.abs(pos.y())>2.0e7||Math.abs(pos.z())>3.0000512e7)return null;

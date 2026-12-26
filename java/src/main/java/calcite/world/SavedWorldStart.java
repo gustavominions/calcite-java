@@ -1470,6 +1470,9 @@ public final class SavedWorldStart implements AutoCloseable {
                     var existing=loaded(at);
                     if(existing.isPresent()){origin.accept(false);return existing;}
                     if(!permitted.get())return Optional.empty();
+                    var document=generated.document();
+                    if(!document.position().equals(at))throw new IOException("generated stock chunk position differs");
+                    if(rescue!=null)RescueJournalPlan.terrainTime(at,document.tag().children());
                     if(VoidChunkFrontier.read(poi,at).isPresent())
                         throw new IOException("missing terrain has an existing POI sidecar");
                     var entityStore=stockEntityStorage(dimension);
@@ -1479,8 +1482,6 @@ public final class SavedWorldStart implements AutoCloseable {
                     var generatedRows=generated.entities();
                     var mergedEntities=generatedRows.isEmpty()||priorEntities.digest().isEmpty()
                             ?generatedRows:prependGeneratedEntities(priorEntities,generatedRows);
-                    var document=generated.document();
-                    if(!document.position().equals(at))throw new IOException("generated stock chunk position differs");
                     var full=new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()),document);
                     byte[] bytes=document.bytes();
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
@@ -1553,7 +1554,7 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public boolean groupsOrdinaryRegion(){return true;}
 
             private record OrdinaryRow(TicketedStockChunks.Storage.SaveRequest request,byte[] before,
-                                       AnvilRegionFile.EncodedChunk encoded,long tick) {}
+                                       AnvilRegionFile.EncodedChunk encoded) {}
 
             @Override public Optional<TicketedStockChunks.Storage.RegionWrite> stageOrdinaryRegion(
                     List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException {
@@ -1577,6 +1578,12 @@ public final class SavedWorldStart implements AutoCloseable {
                         byte[] before=request.expected().bytes(),bytes=request.updated().bytes();
                         var verified=ChunkNbtDocument.read(bytes);
                         feed.fromDocument(verified);ticks.read(at,verified.tag());
+                        if(rescue!=null){
+                            // An unsupported group can still fall back to
+                            // individual preflighted saves for healthy siblings.
+                            try{RescueJournalPlan.terrainTime(at,verified.tag().children());}
+                            catch(IOException unjournalable){return Optional.empty();}
+                        }
                         byte[] packed=AnvilCompression.DEFLATE.compress(bytes);
                         // Existing ordinary inline slots only, with a bounded
                         // owner capture. External and larger passes keep direct save.
@@ -1584,8 +1591,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             return Optional.empty();
                         bytesHeld+=before.length+(long)bytes.length+packed.length;
                         if(bytesHeld>(16L<<20))return Optional.empty();
-                        long tick=verified.tag().children().get("LastUpdate") instanceof LongTag t?t.value():savedTick;
-                        rows.add(new OrdinaryRow(request,before,new AnvilRegionFile.EncodedChunk(at,packed),tick));
+                        rows.add(new OrdinaryRow(request,before,new AnvilRegionFile.EncodedChunk(at,packed)));
                     }
                     // Capture the actual stored source cut without any target
                     // creation or stage publication. The worker rechecks this.
@@ -1700,7 +1706,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 }
                                 permits();
                                 if(journal!=null)journal.terrainBatch(folder+"/region",rows.stream().map(row->
-                                        new StockWorldRescue.TerrainImage(row.request.position(),row.tick,row.encoded.packed())).toList(),
+                                        new StockWorldRescue.TerrainImage(row.request.position(),row.request.updated().tag(),row.encoded.packed())).toList(),
                                         savedTick,generation);
                                 writing=true;
                                 file.writePreflightBatch(rows.stream().map(OrdinaryRow::encoded).toList(),AnvilCompression.DEFLATE,timestamp);
@@ -1745,6 +1751,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     var verified=ChunkNbtDocument.read(bytes);
                     feed.fromDocument(verified);
                     ticks.read(at,verified.tag());
+                    if(rescue!=null)RescueJournalPlan.terrainTime(at,verified.tag().children());
                     byte[] before=sourceForPromotion.getOrDefault(expected,expected).bytes();
                     byte[] compressed=AnvilCompression.DEFLATE.compress(bytes);
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();

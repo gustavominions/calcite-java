@@ -161,12 +161,12 @@ final class StockWorldRescue implements AutoCloseable {
     }
 
     synchronized void terrain(String folder, ChunkPos pos, NbtCodec.CompoundTag root, byte[] bytes) throws IOException {
-        long savedTick = root.children().get("LastUpdate") instanceof NbtCodec.LongTag t ? t.value() : tick;
+        long savedTick=RescueJournalPlan.terrainTime(pos,root.children());
         var payload = compressed(AnvilCompression.DEFLATE.compress(bytes));
         append(List.of(new RescueJournalFrames.Record(1, savedTick, spatial(folder, pos), payload)));
     }
 
-    record TerrainImage(ChunkPos position,long tick,byte[] deflate){
+    record TerrainImage(ChunkPos position,NbtCodec.CompoundTag root,byte[] deflate){
         TerrainImage {deflate=deflate.clone();}
         @Override public byte[] deflate(){return deflate.clone();}
     }
@@ -178,14 +178,14 @@ final class StockWorldRescue implements AutoCloseable {
     synchronized void terrainBatch(String folder,List<TerrainImage> images,long savedTick,long acceptedGeneration)throws IOException{
         if(generation!=acceptedGeneration)throw new IOException("staged terrain region crossed a rescue base");
         var records=new ArrayList<RescueJournalFrames.Record>(images.size());
-        for(var image:images)records.add(new RescueJournalFrames.Record(1,image.tick,
+        for(var image:images)records.add(new RescueJournalFrames.Record(1,RescueJournalPlan.terrainTime(image.position,image.root.children()),
                 spatial(folder,image.position),compressed(image.deflate)));
         append(savedTick,records);
     }
 
     synchronized void generated(String folder, ChunkPos pos, ChunkNbtDocument document, byte[] bytes,
                                 List<NbtCodec.CompoundTag> entities) throws IOException {
-        long savedTick = document.tag().children().get("LastUpdate") instanceof NbtCodec.LongTag t ? t.value() : tick;
+        long savedTick=RescueJournalPlan.terrainTime(pos,document.tag().children());
         var records = new ArrayList<RescueJournalFrames.Record>();
         records.add(new RescueJournalFrames.Record(1, savedTick, spatial(folder+"/region",pos),
                 compressed(AnvilCompression.DEFLATE.compress(bytes))));
@@ -201,7 +201,7 @@ final class StockWorldRescue implements AutoCloseable {
     /** Commit the exact two preflighted replacement images in one checksummed journal frame. */
     synchronized void finishProto(String folder,ChunkPos pos,NbtCodec.CompoundTag terrain,byte[] terrainDeflate,
                                   byte[] entityDeflate)throws IOException {
-        long savedTick=terrain.children().get("LastUpdate") instanceof NbtCodec.LongTag t?t.value():tick;
+        long savedTick=RescueJournalPlan.terrainTime(pos,terrain.children());
         append(List.of(new RescueJournalFrames.Record(1,savedTick,spatial(folder+"/region",pos),compressed(terrainDeflate)),
                 new RescueJournalFrames.Record(1,tick,spatial(folder+"/entities",pos),compressed(entityDeflate))));
     }
