@@ -41,6 +41,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final Map<Integer, State> descriptions = new HashMap<>();
+    private record TorchToggle(BlockPos pos,long when){}
+    private final java.util.ArrayDeque<TorchToggle> torchToggles=new java.util.ArrayDeque<>();
+    private final Map<BlockPos,Integer> torchCounts=new HashMap<>();
     private final NeighborUpdates neighbors;
     private final SignalQueries signals;
     private final ComparatorLogic comparators;
@@ -617,17 +620,28 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(above.isPresent()&&fluids.liquid(above.getAsInt()).id()==fluid.id())return 1;
         return fluid.amount()/9.0;
     }
+    private int diodeInput(BlockPos pos,Direction facing){
+        var behind=facing.move(pos);
+        int power=signals.signal(behind,facing,true);
+        if(power<15){
+            int rear=read(behind);
+            if(is(rear,"redstone_wire"))power=Math.max(power,wirePower(rear));
+        }
+        return power;
+    }
+    private boolean diodePrioritized(BlockPos pos,Direction facing){
+        Direction front=facing.opposite();
+        int ahead=read(front.move(pos));
+        var kind=kind(ahead);
+        return (kind==SignalQueries.Kind.REPEATER||kind==SignalQueries.Kind.COMPARATOR)&&facing(ahead)!=front;
+    }
     private void checkRepeater(int s,BlockPos pos) {
         var facing=facing(s);
-        if(facing==null)return;
-        boolean locked=signals.repeaterLocked(pos,facing);
-        if(locked!=flag(s,"locked")){
-            s=with(s,"locked",Boolean.toString(locked));
-            set(pos,s);
-        }
-        if(locked)return;
-        boolean powered=flag(s,"powered"),input=signals.signal(facing.move(pos),facing,true)>0;
-        if(powered!=input)world.scheduleBlock(blockKind(s),pos,delay(s),powered?-2:-1);
+        if(facing==null||signals.repeaterLocked(pos,facing))return;
+        boolean powered=flag(s,"powered"),input=diodeInput(pos,facing)>0;
+        int kind=blockKind(s);
+        if(powered==input||world.willBlockTickThisTick(kind,pos))return;
+        world.scheduleBlock(kind,pos,delay(s),diodePrioritized(pos,facing)?-3:powered?-2:-1);
     }
     private int comparatorOutput(BlockPos pos) {
         var entity=world.blockEntity(pos);
@@ -646,12 +660,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private void checkComparator(int s,BlockPos pos) {
         var facing=facing(s);
         if(facing==null||facing==Direction.UP||facing==Direction.DOWN)return;
+        int kind=blockKind(s);
+        if(world.willBlockTickThisTick(kind,pos))return;
         var result=comparators.calculate(pos,facing,"subtract".equals(prop(s,"mode")));
         if(result.output()!=comparatorOutput(pos)||result.powered()!=flag(s,"powered")) {
-            var front=kind(read(facing.opposite().move(pos)));
-            boolean priority=(front==SignalQueries.Kind.REPEATER||front==SignalQueries.Kind.COMPARATOR)
-                    &&facing(read(facing.opposite().move(pos)))!=facing;
-            world.scheduleBlock(blockKind(s),pos,2,priority?-1:0);
+            world.scheduleBlock(kind,pos,2,diodePrioritized(pos,facing)?-1:0);
         }
     }
     private void tickComparator(int s,BlockPos pos) {
@@ -757,9 +770,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
-        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
+        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -808,6 +821,16 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(is(s,"repeater")){
+            var facing=facing(s);
+            var support=state(Direction.DOWN.move(pos));
+            // The ordinary held supported shape: perpendicular changes
+            // refresh the visible locked fact, not a general receiver edit.
+            if(facing!=null&&direction!=facing&&direction!=facing.opposite()
+                    &&support.isPresent()&&fluids.fullFace(support.getAsInt(),Direction.UP))
+                shapeFlag(pos,s,"locked",signals.repeaterLocked(pos,facing),flags);
+            return;
+        }
         if(stockDoor(s)){
             // SHAPE_DOOR: copy the opposite half's facts, keeping our own half.
             // This stock owner admits only the same type and opposite half;
@@ -826,6 +849,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(LiveSoilCover.handles(s)){
             if(direction==Direction.UP&&!LiveSoilCover.survives(s,neighbor,fluids))
                 world.scheduleBlock(blockKind(s),pos,1,0);
+            return;
+        }
+        if(LiveDoubleVegetation.handles(s)){
+            if(LiveDoubleVegetation.invalid(s,pos,direction,neighbor,world)&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
+                fluids.event(pos,2001,s);
             return;
         }
         if(LiveVegetationSupport.handles(s)){
@@ -1021,7 +1049,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         } else if (is(s,"hopper")) {
             checkHopperPower(s,pos);
         } else if (is(s,"redstone_torch") || is(s,"redstone_wall_torch")) {
-            world.scheduleBlock(blockKind(s), pos, 2, 0);
+            int kind=blockKind(s);
+            if(flag(s,"lit")==torchPowered(s,pos)&&!world.willBlockTickThisTick(kind,pos))
+                world.scheduleBlock(kind,pos,2,0);
         }
     }
     static boolean stockCopperBulbKind(int kind){return kind>=1214&&kind<=1221;}
@@ -1185,17 +1215,56 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         } else if (is(s,"repeater")) {
             Direction facing = facing(s);
             if (facing == null || signals.repeaterLocked(pos, facing)) return;
-            boolean input = signals.signal(facing.move(pos), facing, true) > 0;
+            boolean input = diodeInput(pos,facing)>0;
             boolean powered=flag(s,"powered");
-            if(powered&&!input)set(pos,with(s,"powered","false"));
-            else if(!powered){
-                set(pos,with(s,"powered","true"));
-                if(!input)world.scheduleBlock(kind,pos,delay(s),-2);
-            } else return;
+            if(powered&&input)return;
+            // Native DiodeBlock.tick changes the powered fact with flags 2,
+            // and its directed front follows before a short-pulse off tick.
+            try{
+                if(world.replace(pos,with(s,"powered",Boolean.toString(!powered)),2).isEmpty())return;
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
             diodeFront(s,pos);
+            if(!powered&&!input)world.scheduleBlock(kind,pos,delay(s),-2);
         } else if (is(s,"redstone_torch") || is(s,"redstone_wall_torch")) {
-            boolean off = signals.signal(Direction.DOWN.move(pos), Direction.DOWN, true) > 0;
-            if (flag(s,"lit") == off) set(pos, with(s,"lit",Boolean.toString(!off)));
+            tickTorch(s,pos);
+        }
+    }
+    /** RedstoneWallTorchBlock samples its actual support, not the floor. */
+    private boolean torchPowered(int s,BlockPos pos){
+        Direction back=Direction.DOWN;
+        if(is(s,"redstone_wall_torch")){
+            Direction f=facing(s);
+            if(f==null)return false;
+            back=f.opposite();
+        }
+        return signals.signal(back.move(pos),back,true)>0;
+    }
+    private void forgetTorchToggles(long now){
+        // The native history belongs to the level and discards an entry
+        // only when it is strictly older than 60 ticks.
+        while(!torchToggles.isEmpty()&&now-torchToggles.peekFirst().when()>60){
+            var gone=torchToggles.removeFirst().pos();
+            torchCounts.compute(gone,(p,n)->n==null||n==1?null:n-1);
+        }
+    }
+    private void torchTurnedOff(BlockPos pos){
+        long now=world.gameTime();forgetTorchToggles(now);
+        torchToggles.addLast(new TorchToggle(pos,now));
+        if(torchCounts.merge(pos,1,Integer::sum)>=8){
+            fluids.event(pos,1502,0);
+            var at=state(pos);
+            if(at.isPresent())world.scheduleBlock(blockKind(at.getAsInt()),pos,160,0);
+        }
+    }
+    private void tickTorch(int s,BlockPos pos){
+        boolean powered=torchPowered(s,pos);
+        forgetTorchToggles(world.gameTime());
+        if(flag(s,"lit")){
+            if(powered)try{
+                world.replaceTorchOff(pos,s,with(s,"lit","false"),()->torchTurnedOff(pos));
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
+        }else if(!powered&&torchCounts.getOrDefault(pos,0)<8){
+            set(pos,with(s,"lit","true"));
         }
     }
     private boolean descendingSpeleothem(int s) {

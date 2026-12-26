@@ -129,15 +129,19 @@ final class StockStorageMenu {
             }
         }
     }
+    private boolean shulkerOwner(BlockPos pos){
+        var state=world.state(pos);
+        if(state.isEmpty())return false;
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int block=state.getAsInt();
+        return block>=0&&block<registry.blockStates().size()&&registry.blockName(registry.blockType(block)).endsWith("shulker_box")
+                &&world.blockEntity(pos).filter(e->new StringTag("minecraft:shulker_box").equals(e.children().get("id"))).isPresent();
+    }
+
     /** Resolved ordinary shulker command admission; nested item-storage owners stay out. */
     boolean admitsCommandItems(){
         if(kind!=Kind.SHULKER)return true;
-        var pos=parts.getFirst();var state=world.state(pos);
-        if(state.isEmpty())return false;
-        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
-        if(!registry.blockName(registry.blockType(state.getAsInt())).endsWith("shulker_box")
-                ||world.blockEntity(pos).filter(e->new StringTag("minecraft:shulker_box").equals(e.children().get("id"))).isEmpty())
-            return false;
+        if(!shulkerOwner(parts.getFirst()))return false;
         for(Stack stack:slots)if(!ordinaryCommandStack(stack))return false;
         return true;
     }
@@ -156,10 +160,9 @@ final class StockStorageMenu {
     }
     boolean writeCommandItem(int slot,Stack stack)throws IOException{
         if(!ordinaryCommandStack(stack))return false;
-        set(slot,stack);save(true);return true;
+        set(slot,stack);save();return true;
     }
-    void save() throws IOException {save(false);}
-    private void save(boolean commandItem) throws IOException {
+    void save() throws IOException {
         int width=slots.length/parts.size();
         for(int p=0;p<parts.size();p++) {
             var rows=new ArrayList<Tag>();
@@ -171,9 +174,10 @@ final class StockStorageMenu {
                 fields.put("Slot",new ByteTag((byte)n));rows.add(new CompoundTag(fields));
             }
             // Native save of an empty shulker removes Items, unlike ordinary containers.
-            if(commandItem&&kind==Kind.SHULKER&&rows.isEmpty())
+            if(kind==Kind.SHULKER&&rows.isEmpty()){
+                if(!shulkerOwner(parts.get(p)))throw new ProtocolException("wrong shulker block entity");
                 world.blockEntityFields(parts.get(p),java.util.Map.of(),java.util.Set.of("Items"));
-            else world.blockEntityField(parts.get(p),"Items",new ListTag(rows.isEmpty()?0:10,rows));
+            }else world.blockEntityField(parts.get(p),"Items",new ListTag(rows.isEmpty()?0:10,rows));
         }
     }
     boolean mayPlace(Stack stack) {

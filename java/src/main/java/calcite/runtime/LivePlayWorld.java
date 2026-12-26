@@ -122,6 +122,7 @@ public final class LivePlayWorld {
     boolean fluidSections(int x,int z,int minY,int maxY) { check(); return level.fluidSections(x,z,minY,maxY); }
     int light(BlockPos pos, boolean sky) { check(); return level.light(pos, sky); }
     boolean hasBlockTick(int kind, BlockPos pos) { check(); return simulation().hasBlockTick(kind, pos); }
+    boolean willBlockTickThisTick(int kind,BlockPos pos){check();return simulation().willBlockTickThisTick(kind,pos);}
     /** Bind once after the dimension's simulation has been constructed. */
     public void bind(TicketedStockSimulation simulation) {
         check();
@@ -527,6 +528,24 @@ public final class LivePlayWorld {
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
         queueReplacement(edit.orElseThrow(),expected,3,sound==null?null:new PowerFeedback(sound,null));
+        flush();
+        return true;
+    }
+
+    /** A stock torch's off-edge history/event is owned by the durable
+     * flags-3 publication. A pending write retry must record it once. */
+    boolean replaceTorchOff(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int kind=registry.blockType(expected);
+        if(kind!=registry.blockTypeId("minecraft:redstone_torch")&&kind!=registry.blockTypeId("minecraft:redstone_wall_torch")
+                ||registry.blockType(state)!=kind||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
         flush();
         return true;
     }

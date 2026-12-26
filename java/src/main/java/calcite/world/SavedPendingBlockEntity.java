@@ -135,13 +135,14 @@ public final class SavedPendingBlockEntity {
         return new CompoundTag(normalized);
     }
 
-    /** Existing active stock hoppers are not pending container markers.
+    /** Existing active hopper/shulker rows are not pending container markers.
      * Leave unsupported loot/locked/custom item rows, malformed field types
      * and all packed rows to their existing ownership paths. */
-    private static CompoundTag activeHopperRow(ChunkNbtDocument doc,Tag candidate){
+    private static CompoundTag activePlainRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
         var fields=row.children();
-        if(!(fields.get("id") instanceof StringTag id)||!id.value().equals("minecraft:hopper")||
+        if(!(fields.get("id") instanceof StringTag id)||
+                !(id.value().equals("minecraft:hopper")||id.value().equals("minecraft:shulker_box"))||
                 !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
                 doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
                 fields.containsKey("LootTable")||fields.containsKey("LootTableSeed")||
@@ -152,7 +153,7 @@ public final class SavedPendingBlockEntity {
         var pos=position(row);
         if(pos==null||!pos.chunk().equals(doc.position()))return null;
         var cooldown=fields.get("TransferCooldown");
-        if(cooldown!=null){
+        if(id.value().equals("minecraft:hopper")&&cooldown!=null){
             var number=ChunkSidecarNbt.number(cooldown);
             if(number==null||!Double.isFinite(number.doubleValue()))return null;
         }
@@ -170,32 +171,41 @@ public final class SavedPendingBlockEntity {
         return row;
     }
 
-    private static Tag activeHopper(WorldChunk body,CompoundTag row){
+    private static Tag activePlainContainer(WorldChunk body,CompoundTag row){
         var pos=position(row);
         if(pos.y()<body.minY()||pos.y()>=body.maxYExclusive())return row;
         int state=body.block(pos.x()&15,pos.y(),pos.z()&15);
         var registry=VanillaWorldRegistries.v26_4_1();
-        if(state<0||state>=ChunkProperties.vanilla26_4_1().stateCount()||
-                !BlockEntityStates.hasBlockEntity(state)||registry.blockType(state)!=registry.blockTypeId("minecraft:hopper"))
+        if(state<0||state>=ChunkProperties.vanilla26_4_1().stateCount()||!BlockEntityStates.hasBlockEntity(state))
             return row;
-        var fields=row.children();
+        var fields=row.children();String id=((StringTag)fields.get("id")).value();
+        boolean hopper=id.equals("minecraft:hopper");
+        if(hopper?registry.blockType(state)!=registry.blockTypeId(id):
+                !id.equals(StockTemplateBlockEntities.typeForStockBlock(registry.blockType(state))))return row;
         var oldItems=fields.get("Items");var oldCooldown=fields.get("TransferCooldown");
-        if(oldCooldown instanceof IntTag&&oldItems instanceof ListTag list&&
-                (list.elements().isEmpty()?list.elementType()==0:canonicalSlots(list,5)))return row;
-        // Share HopperBlockEntity.loadAdditional's detached codec for
-        // slotted ItemStackWithSlot/ContainerHelper and NumericTag.intValue.
-        // Do not touch any other row fields, even when they are opaque.
+        if(hopper){
+            if(oldCooldown instanceof IntTag&&oldItems instanceof ListTag list&&
+                    (list.elements().isEmpty()?list.elementType()==0:canonicalSlots(list,5)))return row;
+        }else if(oldItems==null||oldItems instanceof ListTag list&&!list.elements().isEmpty()&&canonicalSlots(list,27)){
+            return row;
+        }
+        // Share the loaded container codec for slotted ItemStackWithSlot/
+        // ContainerHelper, including the hopper's NumericTag.intValue and
+        // the shulker's saveAllItems(..., false) empty-field omission.
         var input=new HashMap<String,Tag>();
         if(oldItems!=null)input.put("Items",oldItems);
-        if(oldCooldown!=null)input.put("TransferCooldown",oldCooldown);
+        if(hopper&&oldCooldown!=null)input.put("TransferCooldown",oldCooldown);
         Map<String,Tag> loaded;
-        try{loaded=BlockEntitySaveOracle.readPendingContainer("minecraft:hopper",input);}
+        try{loaded=BlockEntitySaveOracle.readPendingContainer(id,input);}
         catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
-        if(loaded==null||!(loaded.get("Items") instanceof ListTag items)||
-                !(loaded.get("TransferCooldown") instanceof IntTag cooldown))return row;
-        if(Objects.equals(oldItems,items)&&Objects.equals(oldCooldown,cooldown))return row;
+        if(loaded==null)return row;
+        var items=loaded.get("Items");var cooldown=loaded.get("TransferCooldown");
+        if(items!=null&&!(items instanceof ListTag)||
+                hopper&&(!(items instanceof ListTag)||!(cooldown instanceof IntTag)))return row;
+        if(Objects.equals(oldItems,items)&&(!hopper||Objects.equals(oldCooldown,cooldown)))return row;
         var canonical=new LinkedHashMap<>(fields);
-        canonical.put("Items",items);canonical.put("TransferCooldown",cooldown);
+        if(items==null)canonical.remove("Items");else canonical.put("Items",items);
+        if(hopper)canonical.put("TransferCooldown",cooldown);
         return new CompoundTag(canonical);
     }
 
@@ -224,14 +234,14 @@ public final class SavedPendingBlockEntity {
         List<Tag> next=null;
         for(int i=0;i<rows.elements().size();i++){
             var entry=rows.elements().get(i);var candidate=row(doc,entry,packed);
-            boolean hopper=false;
+            boolean plain=false;
             if(candidate==null&&!packed){
-                candidate=activeHopperRow(doc,entry);
-                hopper=candidate!=null;
+                candidate=activePlainRow(doc,entry);
+                plain=candidate!=null;
             }
             if(candidate==null||duplicates.contains(position(candidate)))continue;
             Tag normalized=packed?resolve(body,candidate).<Tag>map(t->t).orElse(entry):
-                    hopper?activeHopper(body,candidate):activeContainer(body,candidate);
+                    plain?activePlainContainer(body,candidate):activeContainer(body,candidate);
             if(normalized.equals(entry))continue;
             if(next==null)next=new ArrayList<>(rows.elements());
             next.set(i,normalized);

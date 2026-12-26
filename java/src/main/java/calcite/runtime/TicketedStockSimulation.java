@@ -83,6 +83,34 @@ public final class TicketedStockSimulation implements AutoCloseable {
     public boolean scheduleBlock(Tick tick){check();return blocks.schedule(tick);}
     public boolean scheduleFluid(Tick tick){check();return fluids.schedule(tick);}
     boolean hasBlockTick(int kind,calcite.game.BlockPos pos){check();return blocks.has(kind,pos);}
+    private record RunningBlock(int kind,calcite.game.BlockPos pos){}
+    private List<ScheduledBlockTicks.Owned> runningBlocks=List.of();
+    private int runningBlockAt;
+    private Set<RunningBlock> remainingBlocks;
+    /** Native willTickThisTick is the remaining collected batch, not
+     * future queued work. Construct membership only if a receiver asks. */
+    boolean willBlockTickThisTick(int kind,calcite.game.BlockPos pos){
+        check();
+        if(runningBlockAt>=runningBlocks.size())return false;
+        if(remainingBlocks==null){
+            remainingBlocks=new HashSet<>();
+            for(int i=runningBlockAt;i<runningBlocks.size();i++){
+                var t=runningBlocks.get(i).tick();
+                remainingBlocks.add(new RunningBlock(t.kind(),t.position()));
+            }
+        }
+        return remainingBlocks.contains(new RunningBlock(kind,pos));
+    }
+    private void drainBlocks(long time){
+        runningBlocks=blocks.collect(time,65_536,tickingNow());
+        try{
+            while(runningBlockAt<runningBlocks.size()){
+                var owned=runningBlocks.get(runningBlockAt++);var t=owned.tick();
+                if(remainingBlocks!=null)remainingBlocks.remove(new RunningBlock(t.kind(),t.position()));
+                hooks.block(owned);
+            }
+        }finally{runningBlocks=List.of();runningBlockAt=0;remainingBlocks=null;}
+    }
 
     /**
      * One owner turn's prepared scheduled-work receipt. Never a worker loan:
@@ -206,7 +234,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         if(turn.scheduled)throw new IllegalStateException("scheduled work already consumed");
         runPart(turn,()->{
             if(turn.normal){
-                blocks.collect(turn.gameTime,65_536,tickingNow()).forEach(hooks::block);
+                drainBlocks(turn.gameTime);
                 checks.check(turn.gameTime,turn.work);
                 fluids.collect(turn.gameTime,65_536,tickingNow()).forEach(hooks::fluid);
             }

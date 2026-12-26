@@ -1,0 +1,80 @@
+module rig.port_saved_map_numeric_markers
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import world.maps.{MapData,Carrier,Carriers,decoration_name}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn player(entity:i32,id:i32,dim:String,x:f64,z:f64)->Carrier{
+    return Carrier{entity:entity,serial:i64(entity),name:"p{entity}",dimension:dim.copy(),x:x,z:z,y_rot:135.0f32,maps:[(String("minecraft:filled_map"),id)],hidden:false}
+}
+fn step(data:mut MapData,me:Carrier,all:List<Carrier>,id:i32,time:i64){
+    let held=parse("\{id:\"minecraft:filled_map\",count:1,components:\{\"minecraft:map_id\":{id}\}\}")!
+    _=data.tick_carried_by(me.copy(),held,id,Carriers.of(all.copy()),time,none)
+    if let sent=data.update_for(me.entity,me.serial){
+        var pixels=MapPixels()
+        if let patch=sent.patch{pixels=MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}}
+        var marks=MapDecorationsShown()
+        if let dec=sent.decorations{
+            var out=List<MapDecorationShown>()
+            for d in dec {out.push(MapDecorationShown{kind:d.kind,x:d.x,y:d.y,rot:d.rot,name:decoration_name(d.name.copy())})}
+            marks=MapDecorationsShown{shown:some(out)}
+        }
+        var writer=Writer.new()
+        write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:marks,patch:pixels},State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    }else{println("-")}
+}
+fn made(dimension:String,tracking:bool,unlimited:bool)->MapData{
+    let Tag.Compound(base)=parse(String(#"{dimension:"minecraft:overworld",xCenter:0,zCenter:0,scale:1b,locked:1b}"#))! else panic("base")
+    var m=base
+    m.insert(String("dimension"),Tag.Str(dimension.copy()))
+    m.insert(String("trackingPosition"),Tag.Byte(if tracking {1i8}else{0i8}))
+    m.insert(String("unlimitedTracking"),Tag.Byte(if unlimited {1i8}else{0i8}))
+    var raster=List<i8>()
+    for i in 0..16384{raster.push(i8.wrap(i*73+11))}
+    m.insert(String("colors"),Tag.ByteArray(raster))
+    let banners:List<Tag>=[
+        parse(String(#"{pos:[B;-48b,64b,12b],color:'magenta?',name:'byte'}"#))!,
+        parse(String(#"{pos:[L;4294967256L,64L,12L],color:'orange',name:'wrapped long'}"#))!,
+        parse(String(#"{pos:[-30s,64s,12s],color:'yellow',name:'short list'}"#))!,
+        parse(String(#"{pos:[-20.75d,64.99d,12.9d],color:7b,name:'default white'}"#))!,
+        parse(String(#"{pos:[I;-10,64,12,77],color:'lime',name:'partial int'}"#))!,
+        parse(String(#"{pos:[L;0L,64L,12L,99L],color:'minecraft:red',name:'partial long'}"#))!,
+        parse(String(#"{pos:[B;10b,64b,12b,1b],color:'purple',name:'partial byte'}"#))!,
+        parse(String(#"{pos:[20.7d,64d,12d,0d],color:'pink',name:'partial number'}"#))!,
+        parse(String(#"{pos:[2147483648d,64d,-2147483649d],color:'cyan',name:'saturated'}"#))!,
+        parse(String(#"{pos:[I;-48,64,12],color:'red',name:'last byte key'}"#))!
+    ]
+    m.insert(String("banners"),Tag.List(banners))
+    let frames:List<Tag>=[
+        parse(String(#"{pos:[B;-22b,60b,-10b],rotation:-95s,entity_id:10b}"#))!,
+        parse(String(#"{pos:[L;4294967280L,60L,5L],rotation:4294967386L,entity_id:4294967307L}"#))!,
+        parse(String(#"{pos:[-8.75f,60.5f,-3.25f],rotation:-10.3f,entity_id:12.9d}"#))!,
+        parse(String(#"{pos:[I;-5,60,4,777],rotation:270,entity_id:13}"#))!,
+        parse(String(#"{pos:[L;4L,62L,10L],rotation:180d,entity_id:4294967306L}"#))!,
+        parse(String(#"{pos:[2147483648d,60d,-2147483649d],rotation:2147483648d,entity_id:-2147483649d}"#))!
+    ]
+    m.insert(String("frames"),Tag.List(frames))
+    var errors=List<String>()
+    let d=MapData.read(Tag.Compound(m),mut errors) ?? panic("read map")
+    assert(not errors.is_empty(),"native partial positions return data with diagnostics")
+    return d
+}
+pub fn main(){
+    var first=made(String("minecraft:overworld"),false,false)
+    let p=player(1,20,String("minecraft:overworld"),10.0,5.0)
+    step(mut first,p,[p.copy()],20,300)
+    step(mut first,p,[p.copy()],20,300)
+    var second=made(String("minecraft:the_nether"),true,true)
+    for i in 0..13{
+        let q=player(2,21,String("minecraft:the_nether"),f64(i)*8.5-40.0,16.0)
+        step(mut second,q,[q.copy()],21,i64(i)*19+700)
+    }
+}

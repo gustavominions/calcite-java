@@ -10,6 +10,8 @@ import java.util.Set;
 /** Stock VegetationBlock.updateShape on single, dry cells with tag-only support. */
 final class LiveVegetationSupport {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
+    private static final Set<Integer> NORMAL=types("coarse_dirt","dirt","farmland","grass_block","moss_block","mud",
+                "muddy_mangrove_roots","mycelium","pale_moss_block","podzol","rooted_dirt");
     private static final Map<Integer,Set<Integer>> SUPPORTS=groups();
 
     private LiveVegetationSupport(){}
@@ -31,8 +33,7 @@ final class LiveVegetationSupport {
     private static Map<Integer,Set<Integer>> groups(){
         // Exact recursively expanded 26.4.1 stock block tag contents. The
         // native shape/survival/placement class tables restrict the owners below.
-        var normal=types("coarse_dirt","dirt","farmland","grass_block","moss_block","mud",
-                "muddy_mangrove_roots","mycelium","pale_moss_block","podzol","rooted_dirt");
+        var normal=NORMAL;
         var dry=extend(normal,"sand","red_sand","suspicious_sand","terracotta",
                 "white_terracotta","orange_terracotta","magenta_terracotta","light_blue_terracotta",
                 "yellow_terracotta","lime_terracotta","pink_terracotta","gray_terracotta","light_gray_terracotta",
@@ -55,6 +56,7 @@ final class LiveVegetationSupport {
         return Map.copyOf(out);
     }
     static boolean handles(int state){return SUPPORTS.containsKey(R.blockType(state));}
+    static boolean ordinarySupportType(int soil){return NORMAL.contains(soil);}
     static boolean supportedTypes(int plant,int soil){
         var supports=SUPPORTS.get(plant);
         return supports!=null&&supports.contains(soil);
