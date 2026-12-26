@@ -65,6 +65,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             if(banners==null)return true;
             if(!(banners instanceof ListTag list))return false;
             var positions=new HashSet<IntArrayTag>();
+            boolean rich=false;
             for(var row:list.elements()){
                 if(!(row instanceof CompoundTag banner))return false;
                 var m=banner.children();
@@ -72,9 +73,23 @@ public final class StockMapScaling implements IntFunction<Integer> {
                         !(m.get("pos") instanceof IntArrayTag p)||p.value().length!=3||!positions.add(p))return false;
                 if(m.containsKey("color")&&(!(m.get("color") instanceof StringTag color)||
                         !BANNER_COLORS.contains(color.value())||color.value().equals("white")))return false;
-                // Native's packed literal component is a string. Do not guess the shape of
-                // a lenient rich component, and never admit a guest-owned mark as a stock one.
-                if(m.containsKey("name")&&!(m.get("name") instanceof StringTag))return false;
+                if(m.containsKey("name")&&!(m.get("name") instanceof StringTag))rich=true;
+            }
+            if(!rich)return true;
+            // Native locked_copy keeps raw banner-name tags but copies the
+            // existing decoration order. MapData.pack iterates the native
+            // JavaHashMap's banner index. Admit rich saved rows only where
+            // their original order already matches that packed order: at
+            // most seven distinct initial buckets, no collision or resize.
+            // Frames/guest marks are not part of this saved-only rich copy.
+            if(frames!=null||list.elements().size()>7||!StockSavedMapDecorations.copyableBannerLabels(banners))return false;
+            int previous=-1;
+            for(var row:list.elements()){
+                int[] at=((IntArrayTag)((CompoundTag)row).children().get("pos")).value();
+                int h=("banner-"+at[0]+","+at[1]+","+at[2]).hashCode();
+                int bucket=(h^(h>>>16))&15;
+                if(bucket<=previous)return false;
+                previous=bucket;
             }
             return true;
         }

@@ -35,6 +35,11 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     private final boolean staticStockFaces;
     private final Effects effects;
     private final RandomGenerator random;
+    @FunctionalInterface interface SourceCampfireVibrations {
+        LiveSavedVibrations.Candidate prepare(BlockPos pos,int before,int after);
+    }
+    private SourceCampfireVibrations sourceCampfireVibrations;
+    void sourceCampfireVibrations(SourceCampfireVibrations output){sourceCampfireVibrations=Objects.requireNonNull(output);}
     @FunctionalInterface interface SourceCandleVibrations {void doused(BlockPos pos,int before,int after);}
     private SourceCandleVibrations sourceCandleVibrations;
     void sourceCandleVibrations(SourceCandleVibrations output){sourceCandleVibrations=Objects.requireNonNull(output);}
@@ -272,6 +277,28 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public int withWaterlogged(int state) { return waterloggable(state) ? property(state, "waterlogged", "true") : state; }
     @Override public int withoutLit(int state) {
         return describe(state).properties().containsKey("lit") ? property(state, "lit", "false") : state;
+    }
+    static boolean validSourceCampfireDouse(int before,int after){
+        var r=VanillaWorldRegistries.v26_4_1();
+        if(before<0||after<0||before>=r.blockStates().size()||after>=r.blockStates().size())return false;
+        String block=r.blockName(r.blockType(before));
+        if(!block.equals("minecraft:campfire")&&!block.equals("minecraft:soul_campfire")||r.blockType(before)!=r.blockType(after))return false;
+        String b=r.commandText(before);
+        return b.contains(",lit=true,")&&b.contains(",waterlogged=false")&&
+                r.commandText(after).equals(b.replace(",lit=true,",",lit=false,").replace(",waterlogged=false",",waterlogged=true"));
+    }
+    @Override public void douseSourceCampfire(BlockPos pos,int before,int wetUnlit){
+        if(sourceCampfireVibrations==null){
+            FlowingFluid.World.super.douseSourceCampfire(pos,before,wetUnlit);
+            return;
+        }
+        if(!validSourceCampfireDouse(before,wetUnlit))return;
+        try{
+            world.replaceSourceDousedCampfire(pos,before,wetUnlit,
+                    ()->effects.stockSound(pos,"minecraft:entity.generic.extinguish_fire",1f,1f),
+                    ()->scheduleDefault(pos,water),
+                    ()->sourceCampfireVibrations.prepare(pos,before,wetUnlit));
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     static boolean validSourceCandleDouse(int before,int after){
         var r=VanillaWorldRegistries.v26_4_1();

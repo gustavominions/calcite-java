@@ -345,6 +345,38 @@ public final class LivePlayWorld {
         return edit;
     }
 
+    /** Source-water lit campfire: native sound/post before flags3,
+     * with the private candidate and same campfire block entity held in
+     * the same physical receipt and water scheduling after publication. */
+    boolean replaceSourceDousedCampfire(BlockPos pos,int expected,int state,Runnable before,Runnable after,
+                                        java.util.function.Supplier<LiveSavedVibrations.Candidate> prepareCandidate)throws IOException{
+        check();flush();
+        if(!LiveFluidWorld.validSourceCampfireDouse(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var campfire=blockEntity(pos);
+        if(campfire.isEmpty()||!new StringTag("minecraft:campfire").equals(campfire.orElseThrow().children().get("id"))||
+                !(loaded.orElseThrow().originalDocument().tag().children().get("block_entities") instanceof ListTag rows))return false;
+        int owners=0;
+        for(Tag raw:rows.elements())if(raw instanceof CompoundTag row){
+            var fields=row.children();
+            if(new IntTag(pos.x()).equals(fields.get("x"))&&new IntTag(pos.y()).equals(fields.get("y"))&&
+                    new IntTag(pos.z()).equals(fields.get("z"))&&(++owners!=1||!campfire.orElseThrow().equals(row)))return false;
+        }
+        if(owners!=1)return false;
+        var candidate=prepareCandidate.get();
+        if(candidate!=null&&(!candidate.target().chunk().equals(pos.chunk())||candidate.target().equals(pos)||
+                !blockEntity(candidate.target()).filter(candidate.expected()::equals).isPresent()))
+            throw new IOException("source-water campfire lost its checked vibration receiver");
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
+        queueReplacement(replacement,expected,3,new PowerFeedback(before,after));
+        flush();
+        return true;
+    }
+
     /** A scheduled source-water lit stock candle's wet/unlit flags11
      * replacement; retain sound, post and water schedule after durability. */
     boolean replaceSourceDousedCandle(BlockPos pos,int expected,int state,Runnable after)throws IOException{

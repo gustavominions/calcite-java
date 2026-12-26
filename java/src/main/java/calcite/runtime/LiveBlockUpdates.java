@@ -759,7 +759,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -839,6 +839,17 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             }else if(next!=s)try{world.replace(pos,next,flags&2);}
             catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveMangroveSupport.handles(s)){
+            // MangrovePropaguleBlock.updateShape schedules its contained
+            // water before the ordinary tag-based survival check.
+            boolean wet=fluids.waterlogged(s);
+            if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(LiveMangroveSupport.invalid(s,pos,world)){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }
             return;
         }
         if(LiveHangingMoss.handles(s)){

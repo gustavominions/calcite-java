@@ -1172,7 +1172,7 @@ final class LiveResidentMobs {
                 &&(m.growth==null||m.growth.age()==0&&m.growth.inLove()==0
                     &&m.growth.forcedAgeTimer()==0&&m.growth.lockParticleTicks()==0
                     &&EntityNumbers.intOr(f.get("ForcedAge"),0)==0)
-                &&(m.chickenEgg==null||m.eggTime>1)
+                &&(m.chickenEgg==null||m.eggTime>1||m.eggTime==1&&stockEggVariant(m))
                 &&(m.blaze!=null||!m.name.equals("minecraft:zombie")||sunBurning!=null&&!sunDue)
                 &&knownCarryPeer(m)&&plainLifecycle(f);
         if(!plain||owner==null||!owner.simpleCarryResidents(m.box(),zero)||!isolatedDryCarry(m,zero)
@@ -1193,6 +1193,13 @@ final class LiveResidentMobs {
         }
         var sound=m.ambient.tick(m.ambientKind,m.pos,m.aiRandom,m.presentation.silent());
         if(sound!=null)ambientSounds.accept(sound);
+    }
+    // The pinned stock gift table can produce exactly one egg of each admitted
+    // vanilla variant. Do not extend the seeded witness to a fallback/custom
+    // variant; its real table may not have a matching entry.
+    private static boolean stockEggVariant(Mob m){
+        var tag=m.original.children().get("variant");
+        return tag==null||tag instanceof StringTag&&m.appearance.variant().equals(Appearance.key(tag,""));
     }
     private static boolean simpleVerticalBody(Mob m,LiveItemEntities owner,ChunkPos from){
         // Detached fixtures have no held resident cut; refuse this witness.
@@ -1395,9 +1402,24 @@ final class LiveResidentMobs {
         if(!mob.ground&&v.y()<0)mob.velocity=new Vec3(v.x(),v.y()*.6,v.z());
         if(mob.health<=0||mob.baby()||mob.jockey)return;
         if(mob.eggTime>0&&--mob.eggTime>0)return;
-        if(!owner.layEgg(mob.pos,mob.chickenEgg))return;
+        // Only the continuously admitted explicit-seed idle body has a
+        // witnessed common sound sequence. Native shown_laid runs after
+        // baseTick, with its body pitch drawn after the egg is made.
+        boolean sequenced=mob.ambient!=null&&!mob.ambientUnproved;
+        boolean dropped=owner.layEgg(mob.pos,mob.chickenEgg);
+        if(!dropped){
+            // A failed owner admission is not evidence of an empty native
+            // gift roll. Retain the old path, and never restart a partial
+            // ambient clock after an unproved lay.
+            mob.ambientUnproved=true;
+            return;
+        }
         float pitch=(mob.growthRandom.nextFloat()-mob.growthRandom.nextFloat())*.2f+1;
-        if(!mob.presentation.silent()){mob.eggSound=owner.eggSound(mob.pos,pitch);mob.eggSequence++;}
+        if(!mob.presentation.silent()){
+            if(sequenced)ambientSounds.accept(ResidentIdleAmbient.chickenEgg(mob.pos,pitch));
+            else mob.eggSound=owner.eggSound(mob.pos,pitch);
+            mob.eggSequence++;
+        }
         mob.eggTime=6000+mob.growthRandom.nextInt(6000);
     }
     private void settleGrowth(Mob mob,float oldW,float oldH,LiveExperienceOrbs.Activate activate)throws IOException{

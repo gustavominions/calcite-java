@@ -94,6 +94,13 @@ public final class FlowingFluid {
         void event(BlockPos pos, int id, int data);
         void sound(BlockPos pos, String id);
         void blockChanged(BlockPos pos);
+        /** Exact source-water lit campfire path (sound and event before state). */
+        default void douseSourceCampfire(BlockPos pos,int before,int wetUnlit){
+            sound(pos,"entity.generic.extinguish_fire");
+            blockChanged(pos);
+            set(pos,wetUnlit,UPDATE_ALL,UPDATE_LIMIT);
+            scheduleDefault(pos,waterFluid());
+        }
         /** Exact source-water lit candle path; live stock may retain its
          * sound, source event and water scheduling with the committed cell. */
         default void douseSourceCandle(BlockPos pos,int before,int wetUnlit){
@@ -301,8 +308,8 @@ public final class FlowingFluid {
         int wet = world.withWaterlogged(state);
         if (world.campfire(state)) {
             if (world.lit(state)) {
-                world.sound(pos, "entity.generic.extinguish_fire");
-                world.blockChanged(pos);
+                world.douseSourceCampfire(pos,state,world.withoutLit(wet));
+                return;
             }
             world.set(pos, world.withoutLit(wet), UPDATE_ALL, UPDATE_LIMIT);
         } else if (world.candle(state) && world.lit(state)) {

@@ -11,6 +11,8 @@ final class ResidentIdleAmbient {
     record Kind(String name,PlaySoundPackets.Source source,float volume,int interval) {}
     record Sound(Kind kind,Vec3 at,float pitch) {}
     private int quiet;
+    private static final Kind CHICKEN_EGG=new Kind("minecraft:entity.chicken.egg",PlaySoundPackets.Source.NEUTRAL,1F,0);
+    static Sound chickenEgg(Vec3 at,float pitch){return new Sound(CHICKEN_EGG,at,pitch);}
     static Kind stock(String species,String variant){
         String name=switch(species){
             case "minecraft:cow" -> switch(variant){case "minecraft:classic"->"cow";case "minecraft:moody"->"cow_moody";default->null;};

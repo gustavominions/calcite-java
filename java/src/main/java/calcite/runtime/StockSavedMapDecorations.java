@@ -17,7 +17,13 @@ final class StockSavedMapDecorations {
 
     /** Null is an unsupported row or bound, not an empty map. */
     static List<Mark> read(StockMapScaling.SavedContents contents){
-        var banners=list(contents.banners());var frames=list(contents.frames());
+        return read(contents.banners(),contents.frames());
+    }
+    /** The locked saved-copy gate shares the same bounded passive label
+     * projection, not a separate wider component parser. */
+    static boolean copyableBannerLabels(Tag rows){return read(rows,null)!=null;}
+    private static List<Mark> read(Tag bannerRows,Tag frameRows){
+        var banners=list(bannerRows);var frames=list(frameRows);
         if(banners==null||frames==null||banners.size()>MAX_ROWS||frames.size()>MAX_ROWS-banners.size())return null;
         if(banners.isEmpty()&&frames.isEmpty())return List.of();
         var marks=new ArrayList<Mark>(banners.size()+frames.size());

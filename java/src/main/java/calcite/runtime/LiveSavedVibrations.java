@@ -155,6 +155,11 @@ final class LiveSavedVibrations {
         }catch(IllegalArgumentException|IllegalStateException invalid){return false;}
     }
 
+    /** Source-water campfire post is native before its state change, with no source/state context. */
+    Candidate sourceCampfireCandidate(BlockPos from,int before,int after){
+        if(particle==null||!LiveFluidWorld.validSourceCampfireDouse(before,after)||world.state(from).orElse(-1)!=before)return null;
+        return prepareSourceLess(from,"minecraft:block_change");
+    }
     /** Only the real stock source-water lit candle douse after its committed state and sound. */
     void sourceCandleDoused(BlockPos from,int before,int after){
         if(particle==null||!LiveFluidWorld.validSourceCandleDouse(before,after)||world.state(from).orElse(-1)!=after)return;
