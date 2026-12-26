@@ -1271,10 +1271,28 @@ public final class SavedWorldStart implements AutoCloseable {
                 // without starting a generator or writing the read. Keep the exact
                 // original record for the later owner save comparison.
                 var document=canonicalStarts(original);
-                if(document!=original)sourceForPromotion.put(document,original);
                 // A full column may still need lighting. The ticket owner admits it to the
                 // light engine before making its packet sendable.
-                var full=new FreshStockLighting.Full(feed.fromDocumentForLighting(document),ticks.read(at,document.tag()),document);
+                FreshStockLighting.Full full;
+                try{full=new FreshStockLighting.Full(feed.fromDocumentForLighting(document),ticks.read(at,document.tag()),document);}
+                catch(IOException invalid){
+                    if(!feed.usesVanillaRegistries()||dataPacks.hasWorldChanges())throw invalid;
+                    StockPaletteRecovery.Result recovered;
+                    try{
+                        recovered=StockPaletteRecovery.recover(document,realm.bounds());
+                        if(recovered.document()==document)throw invalid;
+                        document=recovered.document();
+                        full=new FreshStockLighting.Full(feed.fromDocumentForLighting(document),ticks.read(at,document.tag()),document);
+                    }catch(IOException repair){
+                        if(repair!=invalid)invalid.addSuppressed(repair);
+                        throw invalid;
+                    }
+                    var logger=System.getLogger(SavedWorldStart.class.getName());
+                    for(var message:recovered.diagnostics())logger.log(System.Logger.Level.ERROR,message);
+                }
+                // Keep the actual physical source bytes for the next ordinary
+                // owner's CAS; recovery is a detached read, not an early rewrite.
+                if(document!=original)sourceForPromotion.put(document,original);
                 if(!pendingPois.containsKey(at)){
                     var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,realm.bounds().sections(),document.sections());
                     repair.ifPresent(plan->pendingPois.put(at,plan));

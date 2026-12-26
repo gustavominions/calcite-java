@@ -548,9 +548,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         // stock accessibility boundary; don't consult full()/block data
         // here (which may drain pending writes). If its resident rows
         // have not been admitted the item owner refuses the whole count.
+        return items.selectorItemCount(selectorAccessibleCut());
+    }
+    @Override public java.util.OptionalLong selectorPigCount(List<String> tags){
+        check();
+        return items==null?java.util.OptionalLong.empty():items.selectorPigCount(selectorAccessibleCut(),tags);
+    }
+    private java.util.Set<calcite.world.ChunkPos> selectorAccessibleCut(){
         var accessible=new java.util.HashSet<calcite.world.ChunkPos>();
         for(var pos:level.fullDemand())if(level.fullResident(pos))accessible.add(pos);
-        return items.selectorItemCount(accessible);
+        return accessible;
     }
 
     /** Own all dimension frontiers and advance the global time once per server tick. */
@@ -735,6 +742,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             // currently owned levels. A partial owner list is not zero.
             for(var realm:dimensions.values()){
                 var n=realm.selectorItemCount();
+                if(n.isEmpty())return java.util.OptionalLong.empty();
+                count=Math.addExact(count,n.getAsLong());
+            }
+            return java.util.OptionalLong.of(count);
+        }
+        @Override public java.util.OptionalLong selectorPigCount(List<String> tags){
+            check();
+            long count=0;
+            for(var realm:dimensions.values()){
+                var n=realm.selectorPigCount(tags);
                 if(n.isEmpty())return java.util.OptionalLong.empty();
                 count=Math.addExact(count,n.getAsLong());
             }

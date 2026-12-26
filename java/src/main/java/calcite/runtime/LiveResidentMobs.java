@@ -1825,6 +1825,41 @@ final class LiveResidentMobs {
                 m.yaw,m.pitch,m.health,64|(m.ground?1:0)|(m.fireTicks>0?8:0)|(m.presentation.glowing()?32:0));
     }
 
+    /** #1789 selectors_in_place pig case. Native passed_over tests the
+     * type and tags before copying Picking; Alive excludes dying bodies.
+     * The stock resident has no tag mutation path, so its saved tags are
+     * the authoritative immutable body membership, including the 1024 cap. */
+    java.util.OptionalLong selectorPigCount(Set<ChunkPos> accessible,List<String> tests){
+        long count=0;
+        for(var m:mobs.values()){
+            if(!m.name.equals("minecraft:pig")||m.health<=0||!accessible.contains(m.column()))continue;
+            if(!tests.isEmpty()){
+                var raw=m.original.children().get("Tags");
+                var tags=new HashSet<String>();
+                if(raw!=null){
+                    if(!(raw instanceof ListTag list))return java.util.OptionalLong.empty();
+                    for(var entry:list.elements()){
+                        if(!(entry instanceof StringTag text))return java.util.OptionalLong.empty();
+                        tags.add(text.value());
+                    }
+                    // Conservative refusal of malformed or over-limit
+                    // source tags, rather than guessing partial decoding.
+                    if(list.elements().size()>1024)return java.util.OptionalLong.empty();
+                }
+                boolean pass=true;
+                for(var test:tests){
+                    boolean inverted=test.startsWith("!");
+                    String tag=inverted?test.substring(1):test;
+                    boolean found=tag.isEmpty()?tags.isEmpty():tags.contains(tag);
+                    if(found==inverted){pass=false;break;}
+                }
+                if(!pass)continue;
+            }
+            count++;
+        }
+        return java.util.OptionalLong.of(count);
+    }
+
     void pluginStates(java.util.function.Predicate<Vec3> inside,java.util.List<LiveItemEntities.EntityState> out){
         for(var m:mobs.values())if(inside.test(m.pos))out.add(pluginState(m.id));
     }

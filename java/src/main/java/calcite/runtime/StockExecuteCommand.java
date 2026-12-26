@@ -157,7 +157,7 @@ public final class StockExecuteCommand {
                     String type=input.take();args.add(type);
                     if(type.equals("entity")){
                         String target=input.take();
-                        if(plainItemCountLimit(target).isPresent()){
+                        if(plainResidentCount(target).isPresent()){
                             StockPlayerSelectors.validate(target);
                             args.add(target);
                             if(!input.more()){
@@ -197,26 +197,34 @@ public final class StockExecuteCommand {
     private static void selector(Words input,List<String> args) {
         playerSelector(input.take(),args);
     }
-    // Native condition_count specializes only positive type=item, Alive
-    // and an optional selector limit. Do not allow this read-only count
-    // selector as an executor/position/slot target, or generalize it to
-    // other entity filters, including distance, tag, NBT and predicates.
-    private static java.util.OptionalInt plainItemCountLimit(String token){
-        if(!token.startsWith("@e[")||!token.endsWith("]"))return java.util.OptionalInt.empty();
-        boolean item=false,limited=false;
+    // The native item fast count and selectors_in_place pig type/tag
+    // cases are narrowly read-only. Not an executor/position/slot target,
+    // and not a generic entity selector. No distance, NBT or predicates.
+    private record PlainResidentCount(boolean pig,int limit,List<String> tags){}
+    private static Optional<PlainResidentCount> plainResidentCount(String token){
+        if(!token.startsWith("@e[")||!token.endsWith("]"))return Optional.empty();
+        String family=null;
+        boolean limited=false;
         int limit=Integer.MAX_VALUE;
+        var tags=new ArrayList<String>();
         for(var part:token.substring(3,token.length()-1).split(",",-1)){
             var field=part.split("=",-1);
-            if(field.length!=2)return java.util.OptionalInt.empty();
+            if(field.length!=2)return Optional.empty();
             String key=field[0].trim(),value=field[1].trim();
-            if(key.equals("type")&&!item&&(value.equals("item")||value.equals("minecraft:item")||value.equals(":item")))item=true;
-            else if(key.equals("limit")&&!limited&&value.matches("[0-9]+")){
-                try{limit=Integer.parseInt(value);}catch(NumberFormatException invalid){return java.util.OptionalInt.empty();}
-                if(limit<=0)return java.util.OptionalInt.empty();
+            if(key.equals("type")&&family==null){
+                if(value.startsWith(":"))value="minecraft"+value;
+                if(value.startsWith("minecraft:"))value=value.substring("minecraft:".length());
+                if(!value.equals("item")&&!value.equals("pig"))return Optional.empty();
+                family=value;
+            }else if(key.equals("limit")&&!limited&&value.matches("[0-9]+")){
+                try{limit=Integer.parseInt(value);}catch(NumberFormatException invalid){return Optional.empty();}
+                if(limit<=0)return Optional.empty();
                 limited=true;
-            }else return java.util.OptionalInt.empty();
+            }else if(key.equals("tag")&&value.matches("!?[a-zA-Z0-9_.+-]*"))tags.add(value);
+            else return Optional.empty();
         }
-        return item?java.util.OptionalInt.of(limit):java.util.OptionalInt.empty();
+        if(family==null||family.equals("item")&&!tags.isEmpty())return Optional.empty();
+        return Optional.of(new PlainResidentCount(family.equals("pig"),limit,List.copyOf(tags)));
     }
     private static void playerSelector(String token,List<String> args){
         StockPlayerSelectors.validate(token);
@@ -356,12 +364,13 @@ public final class StockExecuteCommand {
                                 continue;
                             }
                         }else if(a.getFirst().equals("entity")){
-                            var limit=plainItemCountLimit(a.get(1));
-                            if(limit.isPresent()){
+                            var resident=plainResidentCount(a.get(1));
+                            if(resident.isPresent()){
                                 if(world==null)throw new IllegalArgumentException();
-                                var countAll=world.selectorItemCount();
-                                if(countAll.isEmpty())throw new IllegalArgumentException("incomplete stock item selector cut");
-                                int count=(int)Math.min((long)limit.getAsInt(),countAll.getAsLong());
+                                var query=resident.orElseThrow();
+                                var countAll=query.pig?world.selectorPigCount(query.tags):world.selectorItemCount();
+                                if(countAll.isEmpty())throw new IllegalArgumentException("incomplete stock resident selector cut");
+                                int count=(int)Math.min((long)query.limit,countAll.getAsLong());
                                 pass=count>0;
                                 if(terminal){
                                     if(++budget.branches>MAX_BRANCHES)throw new Limit();

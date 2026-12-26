@@ -287,6 +287,13 @@ public final class LiveItemEntities {
     private final Supplier<UUID> uuids;
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
     private boolean trackFixedFrames;
+    // No stock rider owner here. A nested saved root can migrate with its
+    // admitted carrier before any checkpoint; keep selector certainty false
+    // for this owner lifetime rather than losing that evidence on unload.
+    private boolean selectorRiderUncertainty;
+    private static boolean selectorNestedRoot(Map<String,Tag> fields){
+        return fields.containsKey("Passengers")||fields.containsKey("RootVehicle")||fields.containsKey("Vehicle");
+    }
     private final HashSet<UUID> fixedFrameUuids=new HashSet<>();
     void bindFixedFrameTracking(){
         check();if(trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame tracker must bind before activation");
@@ -423,6 +430,7 @@ public final class LiveItemEntities {
             }
         }
         for (var row : snapshot.entities()) {
+            if(selectorNestedRoot(row.children()))selectorRiderUncertainty=true;
             if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
                 KeptRootIds.reserve(row,ids);
                 column.untouched.add(row);continue;
@@ -684,24 +692,31 @@ public final class LiveItemEntities {
      * No item views, entity activation, loads or dirty publications here. */
     java.util.OptionalLong selectorItemCount(Set<ChunkPos> accessible){
         check();
-        for(var pos:accessible){
-            var column=columns.get(pos);
-            if(column==null)return java.util.OptionalLong.empty();
-            // An opaque item or nested/unknown entity root may hide another
-            // native accessible item. A known non-item stock root with no
-            // riders cannot contribute to this exact type count.
-            for(var row:column.untouched){
-                var f=row.children();
-                if(!(f.get("id") instanceof StringTag name)||name.value().equals("minecraft:item")
-                        ||name.value().equals("item")||f.containsKey("Passengers")||f.containsKey("RootVehicle")
-                        ||f.containsKey("Vehicle"))return java.util.OptionalLong.empty();
-                try{StatisticRegistry.VANILLA_26_4_1.entityTypeId(name.value());}
-                catch(IllegalArgumentException unknown){return java.util.OptionalLong.empty();}
-            }
-        }
+        if(!completeSelectorCut(accessible,"item"))return java.util.OptionalLong.empty();
         long count=0;
         for(var item:items.values())if(!item.data.removed()&&accessible.contains(item.column()))count++;
         return java.util.OptionalLong.of(count);
+    }
+    java.util.OptionalLong selectorPigCount(Set<ChunkPos> accessible,List<String> tags){
+        check();
+        return completeSelectorCut(accessible,"pig")?mobs.selectorPigCount(accessible,tags):java.util.OptionalLong.empty();
+    }
+    private boolean completeSelectorCut(Set<ChunkPos> accessible,String family){
+        if(selectorRiderUncertainty&&!accessible.isEmpty())return false;
+        for(var pos:accessible){
+            var column=columns.get(pos);
+            if(column==null)return false;
+            // An opaque matching type or nested/unknown entity root could
+            // conceal a native accessible entity of the exact queried type.
+            for(var row:column.untouched){
+                var f=row.children();
+                if(!(f.get("id") instanceof StringTag name)||name.value().equals("minecraft:"+family)
+                        ||name.value().equals(family)||name.value().equals(":"+family)||selectorNestedRoot(f))return false;
+                try{StatisticRegistry.VANILLA_26_4_1.entityTypeId(name.value());}
+                catch(IllegalArgumentException unknown){return false;}
+            }
+        }
+        return true;
     }
     List<View> visibleViews(Vec3 viewer,double range,java.util.function.Predicate<ChunkPos> sent) {
         check();

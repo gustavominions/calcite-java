@@ -480,6 +480,7 @@ public final class PreparedCohortService {
         default Optional<LiveItemEntities> liveItems(String dimension)throws IOException { return Optional.empty(); }
         /** Count all currently accessible stock loose items or refuse an incomplete owner cut. */
         default java.util.OptionalLong selectorItemCount(){return java.util.OptionalLong.empty();}
+        default java.util.OptionalLong selectorPigCount(List<String> tags){return java.util.OptionalLong.empty();}
         default void flushItemTransfers(String dimension)throws IOException {}
         /** Optional verified stock crafting catalog shared by all admitted players. */
         default Optional<StockCraftingRecipes> crafting() { return Optional.empty(); }
