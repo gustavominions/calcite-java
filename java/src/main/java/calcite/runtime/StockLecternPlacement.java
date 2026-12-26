@@ -29,14 +29,6 @@ final class StockLecternPlacement {
                 ||!(held.patch().getFirst().value() instanceof WritableBook)))return null;
         try{return StockItemData.toSavedPlay(held);}catch(calcite.wire.ProtocolException unsupported){return null;}
     }
-    static boolean noComparators(LivePlayWorld world,BlockPos pos){
-        for(int[] d:new int[][]{{1,0},{-1,0},{0,1},{0,-1}})
-            for(int step=1;step<=2;step++){
-                var cell=world.state(pos.offset(d[0]*step,0,d[1]*step));
-                if(cell.isEmpty()||R.blockName(R.blockType(cell.getAsInt())).equals("minecraft:comparator"))return false;
-            }
-        return true;
-    }
     static boolean row(BlockPos pos,CompoundTag row){
         var f=row.children();
         return Set.of("id","x","y","z","keepPacked").containsAll(f.keySet())

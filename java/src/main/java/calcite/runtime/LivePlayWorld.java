@@ -1001,12 +1001,16 @@ public final class LivePlayWorld {
 
     /** Commit the checked existing lectern row and has_book state in the
      * same held physical image. The sound/handover follow the state receipt. */
-    boolean insertLecternBook(BlockPos pos,int before,int state,CompoundTag old,CompoundTag book,Runnable after)throws IOException{
+    boolean insertLecternBook(BlockPos pos,int before,int state,CompoundTag old,CompoundTag book,
+                              java.util.function.Supplier<Runnable> prepareNotice,Runnable after)throws IOException{
         check();flush();
-        if(!StockLecternPlacement.next(before,state)||!StockLecternPlacement.noComparators(this,pos)||!StockLecternPlacement.row(pos,old)
+        if(!StockLecternPlacement.next(before,state)||level.block(pos).orElse(-1)!=before||!StockLecternPlacement.row(pos,old)
+                ||!uniqueBlockEntity(pos,old)
                 ||!new StringTag("minecraft:writable_book").equals(book.children().get("id"))
                 ||!new IntTag(1).equals(book.children().get("count")))return false;
-        return editStockBookRow(pos,before,state,old,StockLecternPlacement.insert(old,book),after);
+        var notice=prepareNotice.get();
+        if(notice==null)return false;
+        return editStockBookRow(pos,before,state,old,StockLecternPlacement.insert(old,book),notice,after);
     }
 
     boolean useChiseledBookshelf(BlockPos pos,int before,int state,CompoundTag old,int slot,CompoundTag book,Runnable after)throws IOException{
@@ -1016,10 +1020,10 @@ public final class LivePlayWorld {
         if(books==null)return false;
         var updated=books.changed(slot,book);
         if(StockChiseledBookshelf.read(pos,state,updated)==null)return false;
-        return editStockBookRow(pos,before,state,old,updated,after);
+        return editStockBookRow(pos,before,state,old,updated,null,after);
     }
 
-    private boolean editStockBookRow(BlockPos pos,int before,int state,CompoundTag old,CompoundTag updated,Runnable after)throws IOException{
+    private boolean editStockBookRow(BlockPos pos,int before,int state,CompoundTag old,CompoundTag updated,Runnable notice,Runnable after)throws IOException{
         var center=new ChunkPos(pos.x()>>4,pos.z()>>4);
         var loaded=level.editable(center);
         if(loaded.isEmpty()||level.block(pos).orElse(-1)!=before||!blockEntity(pos).filter(old::equals).isPresent()
@@ -1044,7 +1048,7 @@ public final class LivePlayWorld {
         }
         if(!combined)throw new IOException("held stock book edit omitted its column");
         var source=edit.orElseThrow();
-        queueReplacement(new LiveChunkEditor.Edit(source.block(),changes,source.lights()),before,3,new PowerFeedback(null,after));
+        queueReplacement(new LiveChunkEditor.Edit(source.block(),changes,source.lights()),before,3,new PowerFeedback(notice,after));
         flush();return true;
     }
 

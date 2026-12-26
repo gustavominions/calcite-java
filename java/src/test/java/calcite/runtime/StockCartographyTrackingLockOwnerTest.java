@@ -217,11 +217,40 @@ public final class StockCartographyTrackingLockOwnerTest {
         }
         return new ListTag(10,rows);
     }
+    private static ListTag combinedNumericBanners(String style,boolean packed){
+        if(style.equals("combined-normalized"))return packed?new ListTag(10,List.of(
+                raw("{pos:[I;-48,64,12],color:'red',name:'replacement'}"),
+                raw("{pos:[I;-40,64,12],color:'orange',name:'wrap'}"),
+                raw("{pos:[I;-30,64,12],name:'mixed'}"),
+                raw("{pos:[I;-10,64,12],name:'partial'}"),
+                raw("{pos:[I;-20,64,12],name:'namespaced dye'}"))):
+                new ListTag(10,List.of(
+                raw("{pos:[B;-48b,64b,12b],color:'magenta?',name:'byte'}"),
+                raw("{pos:[L;4294967256L,64L,12L],color:'orange',name:'wrap'}"),
+                raw("{pos:[-30s,64,12.9d],color:7b,name:'mixed'}"),
+                raw("{pos:[I;-10,64,12,77],color:'white',name:'partial'}"),
+                raw("{pos:[-20.75d,64.99f,12b],color:'minecraft:red',name:'namespaced dye'}"),
+                raw("{pos:[I;-48,64,12],color:'red',name:'replacement'}")));
+        if(style.equals("combined-duplicate"))return packed?new ListTag(10,List.of(
+                raw("{pos:[I;8,64,-8],name:'Last'}"),
+                raw("{pos:[I;16,64,10],color:'lime',name:'East'}"))):
+                new ListTag(10,List.of(
+                raw("{pos:[I;8,64,-8],name:'First'}"),
+                raw("{pos:[B;8b,64b,-8b],color:'red',name:'Second'}"),
+                raw("{pos:[I;16,64,10],color:'lime',name:'East'}"),
+                raw("{pos:[L;4294967304L,64L,-8L],color:7b,name:'Last'}")));
+        if(style.equals("combined-numeric"))return packed?new ListTag(10,List.of(
+                raw("{pos:[I;8,64,-8],name:'Numeric'}"))):
+                new ListTag(10,List.of(
+                raw("{pos:[B;8b,64b,-8b],color:'undefined',name:'Numeric'}")));
+        throw new AssertionError(style);
+    }
     private static ListTag combinedBanners(String style){
         if(style.equals("combined-rich"))return new ListTag(10,List.of(raw("{pos:[I;8,64,-8],name:{text:'Rich',bold:1b}}")));
-        if(style.equals("combined-numeric"))return new ListTag(10,List.of(raw("{pos:[B;8b,64b,-8b],name:'Numeric'}")));
-        if(style.equals("combined-duplicate"))return new ListTag(10,List.of(
-                raw("{pos:[I;8,64,-8],name:'First'}"),raw("{pos:[I;8,64,-8],name:'Second'}")));
+        if(style.equals("combined-short"))return new ListTag(10,List.of(raw("{pos:[I;1,2],name:'bad'}")));
+        if(style.equals("combined-extra"))return new ListTag(10,List.of(raw("{pos:[B;8b,64b,-8b],extra:1,name:'bad'}")));
+        if(style.equals("combined-badname"))return new ListTag(10,List.of(raw("{pos:[B;8b,64b,-8b],name:17}")));
+        if(Set.of("combined-normalized","combined-duplicate","combined-numeric").contains(style))return combinedNumericBanners(style,false);
         int count=switch(style){
             case "combined-three"->3;case "combined-thirteen"->13;case "combined-limit"->249;case "combined-wide"->250;
             default->throw new AssertionError(style);
@@ -312,7 +341,8 @@ public final class StockCartographyTrackingLockOwnerTest {
     private static String exercise(Path root,StockCraftingRecipes recipes,String scenario,String style)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         String extra="glass_pane";var step=StockItemTransient.MapStep.LOCK;
-        boolean frameMulti=Set.of("combined-three","combined-thirteen","combined-limit").contains(style);
+        boolean combinedNumeric=Set.of("combined-normalized","combined-duplicate","combined-numeric").contains(style);
+        boolean frameMulti=combinedNumeric||Set.of("combined-three","combined-thirteen","combined-limit").contains(style);
         boolean numericFrames=style.equals("saved-numeric-frames")||frameMulti;
         boolean extended=!style.equals("plain"),frameCopy=style.equals("saved-frames")||numericFrames,tracking=!scenario.equals("nontracking");
         long copiedFrameIcons=numericFrames?6L:3L;
@@ -465,7 +495,12 @@ public final class StockCartographyTrackingLockOwnerTest {
             owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(gui.id),ignored->{});
             if(named)eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
             var data=maps.snapshot(4);eq(data.locked(),true);eq(data.tracking(),tracking);
-            if(lenient){
+            if(combinedNumeric){
+                expectedBanner=(ListTag)data.contents().banners();
+                var canonical=combinedNumericBanners(style,true);
+                eq(expectedBanner.elements().size(),canonical.elements().size());
+                eq(new HashSet<>(expectedBanner.elements()),new HashSet<>(canonical.elements()));
+            }else if(lenient){
                 expectedBanner=(ListTag)data.contents().banners();
                 var canonical=lenientBanners(style,true);
                 eq(expectedBanner.elements().size(),canonical.elements().size());
@@ -586,7 +621,7 @@ public final class StockCartographyTrackingLockOwnerTest {
                 duplicates.append(exercise(root.resolve("duplicate-plain"),recipes,"passive","duplicate-plain"));
                 duplicates.append(exercise(root.resolve("duplicate-nontracking"),recipes,"nontracking","duplicate-rich"));
                 eq(exercise(root.resolve("duplicate-reactive-denied"),recipes,"fresh","duplicate-reactive"),"");
-                eq(exercise(root.resolve("duplicate-frames-denied"),recipes,"fresh","duplicate-frames"),"");
+                eq(exercise(root.resolve("duplicate-frames-denied"),recipes,"fresh","combined-rich"),"");
                 eq(exercise(root.resolve("duplicate-dynamic-denied"),recipes,"dynamic","duplicate-rich"),"");
                 if(args.length>2){System.out.print(duplicates);return;}
                 eq(digest(duplicates.toString()),"5e1198995bf49636f828f847d7d65d8e0caac302203db28c658bf5c5e3e5dfde");
@@ -596,8 +631,8 @@ public final class StockCartographyTrackingLockOwnerTest {
                 numeric.append(exercise(root.resolve("numeric-plain"),recipes,"fresh","numeric-plain"));
                 numeric.append(exercise(root.resolve("numeric-rich"),recipes,"passive","numeric-rich"));
                 numeric.append(exercise(root.resolve("numeric-single"),recipes,"nontracking","numeric-single"));
-                for(var denied:List.of("numeric-short","numeric-extra","numeric-reactive","numeric-wide","numeric-frames"))
-                    eq(exercise(root.resolve(denied),recipes,"fresh",denied),"");
+                for(var denied:List.of("numeric-short","numeric-extra","numeric-reactive","numeric-wide","combined-short"))
+                    eq(exercise(root.resolve("numeric-denied-"+denied),recipes,"fresh",denied),"");
                 eq(exercise(root.resolve("numeric-dynamic"),recipes,"dynamic","numeric-rich"),"");
                 if(args.length>2){System.out.print(numeric);return;}
                 eq(digest(numeric.toString()),"2a229ad4d325c8082453e9fde97e970e551ae9abf661ba336cb422bced1c12e5");
@@ -630,7 +665,7 @@ public final class StockCartographyTrackingLockOwnerTest {
                 combined.append(exercise(root.resolve("combined-three"),recipes,"fresh","combined-three"));
                 combined.append(exercise(root.resolve("combined-thirteen"),recipes,"passive","combined-thirteen"));
                 combined.append(exercise(root.resolve("combined-limit"),recipes,"nontracking","combined-limit"));
-                for(var denied:List.of("combined-wide","combined-rich","combined-duplicate","combined-numeric"))
+                for(var denied:List.of("combined-wide","combined-rich","combined-short","combined-extra","combined-badname"))
                     eq(exercise(root.resolve(denied),recipes,"fresh",denied),"");
                 for(var denied:List.of("frame","nested","dynamic"))
                     eq(exercise(root.resolve("combined-source-"+denied),recipes,denied,"combined-three"),"");
@@ -648,6 +683,16 @@ public final class StockCartographyTrackingLockOwnerTest {
                     eq(exercise(root.resolve("lenient-source-"+denied),recipes,denied,"lenient-three"),"");
                 if(args.length>2){System.out.print(lenient);return;}
                 eq(digest(lenient.toString()),"20da7ff3fcebf119904f8757a898e1a00f43aaf9a51ebf8667f9b635c7518784");
+            }
+            if(args.length<3||args[2].equals("--native-combined-numeric-banner-lock")){
+                var combinedNumeric=new StringBuilder();
+                combinedNumeric.append(exercise(root.resolve("combined-normalized"),recipes,"fresh","combined-normalized"));
+                combinedNumeric.append(exercise(root.resolve("combined-duplicate"),recipes,"passive","combined-duplicate"));
+                combinedNumeric.append(exercise(root.resolve("combined-numeric"),recipes,"nontracking","combined-numeric"));
+                for(var denied:List.of("frame","nested","dynamic"))
+                    eq(exercise(root.resolve("combined-normalized-source-"+denied),recipes,denied,"combined-normalized"),"");
+                if(args.length>2){System.out.print(combinedNumeric);return;}
+                eq(digest(combinedNumeric.toString()),"a7127d420396c9e79741b517e93b37431a6fda555013d335a97de45308edacac");
             }
             var frames=new StringBuilder();
             for(var scenario:List.of("fresh","passive","nontracking"))frames.append(exercise(root.resolve("frames-"+scenario),recipes,scenario,"saved-frames"));

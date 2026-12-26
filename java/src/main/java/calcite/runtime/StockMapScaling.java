@@ -65,7 +65,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             if(banners==null)return true;
             if(!(banners instanceof ListTag list))return false;
             var positions=new HashSet<IntArrayTag>();
-            boolean normalize=cartography&&frames==null&&list.elements().size()<=StockSavedMapDecorations.MAX_ROWS;
+            boolean normalize=cartography&&list.elements().size()<=StockSavedMapDecorations.MAX_ROWS;
             boolean rich=false;
             for(var row:list.elements()){
                 if(!(row instanceof CompoundTag banner))return false;
@@ -286,11 +286,12 @@ public final class StockMapScaling implements IntFunction<Integer> {
         if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
         var contents=data.contents();
         if(!(contents.frames() instanceof ListTag frames)||frames.elements().isEmpty()||frames.elements().size()>256)return false;
-        // The combined saved-frame copy may pack multiple canonical
-        // literal banners in native index order. Its independent
-        // copyableBanners gate still refuses rich, numeric-normalized
-        // or duplicate-position banner rows in this frame combination.
-        // Never exceed the strict combined saved display bound.
+        // The combined saved-frame copy may pack bounded literal
+        // banners through the same numeric position/dye normalization
+        // and duplicate-key replacement already proven for ordinary
+        // cartography. The independent copyableBanners gate still
+        // refuses rich/invalid name combinations with saved frames.
+        // Never exceed the strict combined raw display bound.
         if(contents.banners()!=null&&(!(contents.banners() instanceof ListTag banners)||
                 banners.elements().size()>StockSavedMapDecorations.MAX_ROWS-frames.elements().size()))return false;
         // The strict projection validates the entire row set (no
