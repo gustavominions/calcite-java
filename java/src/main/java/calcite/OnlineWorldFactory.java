@@ -194,7 +194,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         }
         var weather=new StockWeatherCycle(weatherStart,levelRandoms);
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
-        if(replaySeeds!=null&&replaySeeds.mode()==calcite.runtime.ReplayInputTape.Mode.RECORD&&replaySeeds.stockViewAudit())
+        if(replaySeeds!=null&&(replaySeeds.mode()==calcite.runtime.ReplayInputTape.Mode.RECORD||replaySeeds.stockAuditReplay())&&replaySeeds.stockViewAudit())
             world.bindStockReadyCapture(replaySeeds);
         world.bindRules(rules);
         world.bindRandomTicks(levelRandoms);

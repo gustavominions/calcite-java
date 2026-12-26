@@ -1,0 +1,111 @@
+solid stone 1 1 4294967241 983744 0
+solid sculk 1143 33076 4294967241 983744 0
+solid obsidian 237 4925 4294967241 983744 0
+solid deepslate 1266 35891 4294967241 983744 0
+tag 52 d83799df158d2ebd21b4ab6e0569ba542c65407f38fb498720f849443f6cd85f
+vein 1144 33079
+sound_id 988
+turn 1
+event 2 6 8 0
+sound 8 6 8
+draw 6 3
+draw 5 0
+draw 4 1
+draw 3 0
+draw 2 1
+draw 10 0
+draw 18 16
+draw 17 3
+draw 16 10
+draw 15 4
+draw 14 2
+draw 13 4
+draw 12 10
+draw 11 9
+draw 10 4
+draw 9 7
+draw 8 2
+draw 7 2
+draw 6 4
+draw 5 4
+draw 4 2
+draw 3 1
+draw 2 0
+draw 6 5
+draw 5 4
+draw 4 3
+draw 3 2
+draw 2 1
+draw 10 0
+event 12 6 8 0
+row 8 6 8 7 1 1 63
+event 8 6 8 127
+turn 2
+row 8 6 8 7 0 1 63
+event 8 6 8 127
+turn 3
+draw 6 0
+draw 5 4
+draw 4 0
+draw 3 0
+draw 2 0
+draw 10 0
+draw 18 7
+draw 17 3
+draw 16 5
+draw 15 13
+draw 14 13
+draw 13 8
+draw 12 1
+draw 11 6
+draw 10 3
+draw 9 7
+draw 8 5
+draw 7 6
+draw 6 1
+draw 5 3
+draw 4 1
+draw 3 1
+draw 2 1
+row 8 6 8 3 1 1 63
+event 8 6 8 127
+turn 4
+row 8 6 8 3 0 1 63
+event 8 6 8 127
+turn 5
+draw 6 2
+draw 5 3
+draw 4 2
+draw 3 2
+draw 2 0
+draw 10 0
+draw 18 3
+draw 17 3
+draw 16 11
+draw 15 12
+draw 14 9
+draw 13 5
+draw 12 3
+draw 11 6
+draw 10 7
+draw 9 3
+draw 8 3
+draw 7 2
+draw 6 3
+draw 5 2
+draw 4 3
+draw 3 0
+draw 2 1
+row 8 6 8 1 1 1 63
+event 8 6 8 127
+turn 6
+row 8 6 8 1 0 1 63
+event 8 6 8 127
+turn 7
+draw 6 4
+draw 5 2
+draw 4 0
+draw 3 1
+draw 2 0
+draw 10 0
+event 8 6 8 0

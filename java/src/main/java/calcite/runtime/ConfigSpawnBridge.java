@@ -24,6 +24,8 @@ public final class ConfigSpawnBridge implements LoginConfigurationSession.SpawnP
         /** Recheck current admission state after the client acknowledges, before allocating an ID. */
         void recheckAdmission(Result finalClientOptions) throws IOException;
         int nextEntityId();
+        default void beforePlacementPoll(Result initial)throws IOException{}
+        default void afterPlacementPoll(Result initial,PlayerPlacement.State state)throws IOException{}
         /** Build detached packet data, without activating a player. */
         Bootstrap bootstrap(Result finalClientOptions, PlayerPlacement.Join joined) throws IOException;
     }
@@ -121,7 +123,10 @@ public final class ConfigSpawnBridge implements LoginConfigurationSession.SpawnP
                 if(request.placement==null)request.placement=Objects.requireNonNull(host.begin(request.initial));
                 if(request.cancelled){dispose(request);continue;}
                 if(request.placement.state()==PlayerPlacement.State.COMMITTED)continue;
-                if(request.placement.tick()!=PlayerPlacement.State.READY)continue;
+                host.beforePlacementPoll(request.initial);
+                var state=request.placement.tick();
+                host.afterPlacementPoll(request.initial,state);
+                if(state!=PlayerPlacement.State.READY)continue;
                 request.ready.complete(null);  // releases ClientboundFinishConfiguration on wire thread
                 Result ack=request.ack.get();
                 if(ack!=null&&!request.cancelled){

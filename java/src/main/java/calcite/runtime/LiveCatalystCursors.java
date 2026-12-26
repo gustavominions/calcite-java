@@ -7,7 +7,7 @@ import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.*;
 
-/** Actual held catalyst cursor owner: delayed/expired/far and sealed solid active turns. */
+/** Actual held catalyst owner: delayed/expired/far, sealed and isolated full-vein turns. */
 final class LiveCatalystCursors {
     private static final int MAX_CHARGE=1000,MAX_CURSORS=32;
     private static final StringTag ID=new StringTag("minecraft:sculk_catalyst");
@@ -35,7 +35,15 @@ final class LiveCatalystCursors {
         // full-sturdy on all six faces. Test strictly the exact state IDs.
         return state==STONE||state==SCULK||state==OBSIDIAN||state==DEEPSLATE;
     }
-    private record Active(boolean sculk,int movement){}
+    private static final int AIR=stock("air"),FULL_VEIN=fullVein();
+    private static int fullVein(){
+        var props=new LinkedHashMap<String,Tag>();
+        for(String face:FACES)props.put(face,new StringTag("true"));
+        props.put("waterlogged",new StringTag("false"));
+        return REGISTRY.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_vein"),
+                "properties",new CompoundTag(props))));
+    }
+    private record Active(boolean sculk,int movement,boolean vein,boolean regrow){}
     private record Pending(Cursor cursor,Active active){}
     private final TicketedStockLevel level;
     private final LivePlayWorld world;
@@ -62,7 +70,9 @@ final class LiveCatalystCursors {
             return new CompoundTag(fields);
         }
     }
-    private record Event(BlockPos pos,int data){}
+    private record Event(BlockPos pos,int data,boolean spreadSound){
+        Event(BlockPos pos,int data){this(pos,data,false);}
+    }
     private static int ranged(Map<String,Tag> fields,String key,int max,int fallback){
         Tag raw=fields.get(key);
         return raw==null?fallback:raw instanceof IntTag n&&n.value()>=0&&n.value()<=max?n.value():-1;
@@ -106,12 +116,35 @@ final class LiveCatalystCursors {
             if(state.isEmpty()||!sealed(state.getAsInt()))return null;
             if(step.cardinal()&&state.getAsInt()==SCULK)candidates|=1<<i;
         }
-        return new Active(center.getAsInt()==SCULK,candidates);
+        return new Active(center.getAsInt()==SCULK,candidates,false,false);
     }
-    private Cursor updateSealed(Cursor c,Active active,BlockPos origin){
+    // Isolated cavity: all possible spread/movement cells are obsidian,
+    // a full attachment support that the pinned sculk_replaceable tag excludes.
+    // Regrow only with six known faces and a dry air origin; an existing
+    // six-faced dry vein also has no unoccupied direction into which to spread.
+    private Active isolatedVein(Cursor c,BlockPos origin){
+        var current=world.state(c.pos());
+        if(current.isEmpty())return null;
+        boolean regrow=current.getAsInt()==AIR&&c.faces()==63&&origin.chunk().equals(c.pos().chunk());
+        if(!regrow&&current.getAsInt()!=FULL_VEIN)return null;
+        if(regrow&&world.blockEntity(c.pos()).isPresent())return null;
+        for(var step:OFFSETS){
+            var pos=step.from(c.pos());
+            if(!BlockPos.unpack(pos.pack()).equals(pos))return null;
+            var state=world.state(pos);
+            if(state.isEmpty()||state.getAsInt()!=OBSIDIAN)return null;
+        }
+        return new Active(false,0,true,regrow);
+    }
+    private Cursor updateAdmitted(Cursor c,Active active,BlockPos origin){
         int charge=c.charge(),faces=c.faces(),decay=c.decay();
         var pos=c.pos();var random=fluids.random();
-        if(!active.sculk()){
+        if(active.vein()){
+            // place_sculk shuffles support faces even when none is a substrate.
+            // No swap result is needed here: ALL attached blocks are obsidian.
+            for(int i=6;i>1;i--)random.nextInt(i);
+            if(random.nextInt(10)==0)charge=(int)((float)charge*.5f);
+        }else if(!active.sculk()){
             if(decay==0)charge=0;
         }else if(random.nextInt(10)==0){
             // can_place_growth is false: the above cell was checked solid.
@@ -138,7 +171,8 @@ final class LiveCatalystCursors {
         for(int direction:shuffled)if((active.movement()&(1<<direction))!=0)move=direction;
         if(move>=0){pos=OFFSETS[move].from(pos);faces=0;}
         else if(active.sculk())faces=0;
-        return new Cursor(pos,charge,1,active.sculk()?1:Math.max(0,decay-1),faces);
+        else if(active.vein())faces=63;
+        return new Cursor(pos,charge,1,(active.sculk()||active.vein())?1:Math.max(0,decay-1),faces);
     }
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
         if(!ID.equals(row.children().get("id")))return false;
@@ -152,8 +186,9 @@ final class LiveCatalystCursors {
                 world.blockEntity(origin).filter(row::equals).isEmpty())return true;
 
         var pending=new ArrayList<Pending>(source.elements().size());
+        BlockPos regrow=null;
         // Preflight every row before saving, drawing RNG or emitting anything.
-        // Exposed/vein active cells remain unsupported, including mixed batches.
+        // Other exposed/vein cells remain unsupported, including mixed batches.
         for(var saved:source.elements()){
             var c=read(saved);if(c==null)return true;
             if(far(c.pos(),origin))continue;
@@ -161,7 +196,14 @@ final class LiveCatalystCursors {
             Active active=null;
             if(c.charge()>0&&c.delay()==0){
                 active=sealedTurn(c.pos());
+                if(active==null)active=isolatedVein(c,origin);
                 if(active==null)return true;
+                if(active.regrow()){
+                    // The one admitted terrain write and cursor row share one
+                    // physical column commit. Do not admit a second write.
+                    if(regrow!=null)return true;
+                    regrow=c.pos();
+                }
             }
             pending.add(new Pending(c,active));
         }
@@ -172,7 +214,8 @@ final class LiveCatalystCursors {
         for(var plan:pending){
             var c=plan.cursor();
             if(c.charge()<=0){events.add(new Event(c.pos(),0));continue;}
-            var next=plan.active()==null?c.afterDelay():updateSealed(c,plan.active(),origin);
+            if(plan.active()!=null&&plan.active().regrow())events.add(new Event(c.pos(),0,true));
+            var next=plan.active()==null?c.afterDelay():updateAdmitted(c,plan.active(),origin);
             if(next.charge()<=0){events.add(new Event(next.pos(),0));continue;}
             charges.add(next.pos(),next.charge());
             Integer index=representatives.get(next.pos());
@@ -200,8 +243,12 @@ final class LiveCatalystCursors {
         var after=new ListTag(tags.isEmpty()?0:10,tags);
         // The Java owner publishes effects only after successful physical
         // persistence; preserve native event order within the saved turn.
-        if(!after.equals(source)&&world.blockEntityField(origin,"cursors",after))
-            for(var event:events)fluids.eventFrom(event.pos(),3006,event.data(),-1);
+        if(!after.equals(source)&&(regrow==null?world.blockEntityField(origin,"cursors",after):
+                world.regrowCatalystVein(origin,row,after,regrow,FULL_VEIN)))
+            for(var event:events){
+                if(event.spreadSound())fluids.stockSound(event.pos(),"minecraft:block.sculk.spread",1f,1f);
+                else fluids.eventFrom(event.pos(),3006,event.data(),-1);
+            }
         return true;
     }
     void tick(Set<BlockPos.ChunkPos> columns)throws IOException{

@@ -217,7 +217,9 @@ public final class BoundedPlayTranscript {
         private LiveBlockUseIngress blockUse;
         private LiveDiggingIngress liveDigging;
 
-        private boolean sharedChunkBarrier(){return ticketLevel!=null&&peerCommand!=null;}
+        private boolean stockAuditChunkBarrier;
+        void withStockAuditChunkBarrier(){stockAuditChunkBarrier=true;}
+        private boolean sharedChunkBarrier(){return ticketLevel!=null&&(peerCommand!=null||stockAuditChunkBarrier);}
 
         /** Bind this fixed-dimension session to its shared level before the first Play tick. */
         public Session withTicketedPlayer(TicketedStockLevel level,int entity)throws ProtocolException{
@@ -618,6 +620,19 @@ public final class BoundedPlayTranscript {
     private java.util.function.Consumer<byte[]> ownerOutputObserver;
 
     /** Bind before the verified transport starts. The callback runs on the Play owner. */
+    private ReplayInputTape stockOpeningTape;
+    private long stockOpeningConnection;
+    void withStockPlayOpening(ReplayInputTape tape,long connection){
+        if(owner.get()!=null||lease.get()!=null||stockOpeningTape!=null)throw new IllegalStateException("stock Play opening already started");
+        stockOpeningTape=tape;stockOpeningConnection=connection;
+    }
+    private boolean stockOpening(Result source)throws IOException{
+        if(stockOpeningTape==null)return true;
+        var player=source.profile().id();
+        if(stockOpeningTape.stockAuditReplay()&&stockOpeningTape.peekStockPlay(stockOpeningConnection,player,StockPlayReceipt.Kind.OPEN).isEmpty())return false;
+        stockOpeningTape.stockPlay(new StockPlayReceipt(stockOpeningConnection,player,StockPlayReceipt.Kind.OPEN,new byte[0]));
+        return true;
+    }
     void observeOwnerPackets(java.util.function.Consumer<byte[]> observer){
         if(owner.get()!=null||lease.get()!=null||ownerPacketObserver!=null)
             throw new IllegalStateException("Play packet observer already bound or started");
@@ -1105,6 +1120,7 @@ public final class BoundedPlayTranscript {
         try{
             if(e.session==null){
                 if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
+                if(!stockOpening(e.authenticated))return;
                 e.session=Objects.requireNonNull(host.open(e.authenticated));
                 if(e.session.ordinaryHelp!=null&&(!e.session.ordinaryHelp.matches(e.authenticated)||e.reload!=null||e.chatSetup!=null))
                     throw new ProtocolException("ordinary help requires the same authenticated prepared exchange");
@@ -1594,8 +1610,15 @@ public final class BoundedPlayTranscript {
             }
         }finally{
             // Make the farewell visible only after the owner has captured the disconnect snapshot.
-            if(farewell!=null&&e.reported.get()==null)e.terminal=farewell;
-            e.finished=true;e.done.countDown();if(e.transportLeft)lease.compareAndSet(e,null);
+            try{
+                if(farewell!=null&&e.reported.get()==null){
+                    if(stockOpeningTape!=null&&e.outputObserver!=null){
+                        for(var body:farewell.preceding())e.outputObserver.accept(body);
+                        e.outputObserver.accept(farewell.body());
+                    }
+                    e.terminal=farewell;
+                }
+            }finally{e.finished=true;e.done.countDown();if(e.transportLeft)lease.compareAndSet(e,null);}
         }
     }
     /** Stop admitting connections and drain/cancel disk, view and owner state on the owner thread. */

@@ -6,4 +6,4 @@ Before a mixed batch takes any draws, preflight every active cursor: the center,
 
 `java/tools/stock_sealed_catalyst_reference.py` independently decodes Calx's block facts, block flags, fluid and state tables and models the source turn order for the sealed fixture; the committed witness SHA-256 is `80cf288ccaf381a7fce0892ea950252ec5d28aacb47f8bad8b801a8a685576d0`. Run `StockSealedCatalystTest` with assertions enabled. It passes 127 exact RNG bounds/results over three actual block-entity turns and 16 ordered packet bodies plus native integer-position event envelope. It checks near expiry, far 500→427 penalty and movement, delayed/merged charges, default expiry, no unrequested terrain spread, all-or-nothing refusal of a mixed exposed batch, and cold Anvil reopen of cursor data and an independent pending bloom release. Source-derived witness; no fresh native binary run.
 
-This does not port active exposed vein placement/discharge, sculk growth, death listeners or full #1753.
+See JAVA-STOCK-ISOLATED-CATALYST-REGROW.md for a bounded active dry vein slice. General open spreading/substrate conversion, sculk growth, death listeners and full #1753 remain separate.

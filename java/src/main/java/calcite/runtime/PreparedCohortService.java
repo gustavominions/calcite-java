@@ -1529,7 +1529,7 @@ public final class PreparedCohortService {
                         slot.landing=null;slot.transfer=null;
                     }
                 }
-                closeShutdownPeers(slots,afterTick,publishPlayers);
+                closeShutdownPeers(slots,afterTick,publishPlayers,tape);
                 if(worldFactory!=null&&!ticketed.isDone())
                     ticketed.completeExceptionally(new IOException("cohort stopped before world initialization"));
                 try{
@@ -1693,11 +1693,11 @@ public final class PreparedCohortService {
 
     private record ShutdownPeer(Slot slot,Player player) {}
 
-    private static calcite.wire.NbtCodec.Tag plainDisplayName(Player player) {
+    static calcite.wire.NbtCodec.Tag plainDisplayName(Player player) {
         return StockChatNames.player(player.id(),player.name(),Optional.empty(),Optional.empty());
     }
 
-    private static byte[] leftMessage(calcite.wire.NbtCodec.Tag name)throws IOException {
+    static byte[] leftMessage(calcite.wire.NbtCodec.Tag name)throws IOException {
         var content=new java.util.HashMap<String,calcite.wire.NbtCodec.Tag>();
         content.put("translate",new calcite.wire.NbtCodec.StringTag("multiplayer.player.left"));
         content.put("color",new calcite.wire.NbtCodec.StringTag("yellow"));
@@ -1711,12 +1711,15 @@ public final class PreparedCohortService {
      * acceptance (and preparation, authentication and Configuration) can be reordered.
      * Keep the existing independent storage drain and the ordinary egress bounds.
      */
-    private static void closeShutdownPeers(List<Slot> slots,AfterTick actions,boolean publishPlayers) {
+    private static void closeShutdownPeers(List<Slot> slots,AfterTick actions,boolean publishPlayers,ReplayInputTape tape) {
+        if(!publishPlayers&&tape!=null&&tape.stockViewAudit())tape.stockShutdown(false,List.of());
         if(publishPlayers) {
             var joined=new ArrayList<ShutdownPeer>();
             for(var slot:slots)if(slot.owner!=null&&!slot.closed&&!slot.finished&&slot.failure==null)
                 slot.owner.shutdownPlayer().ifPresent(player->joined.add(new ShutdownPeer(slot,player)));
             joined.sort(java.util.Comparator.comparingInt(peer->peer.player().entity()));
+            if(tape!=null&&tape.stockViewAudit())tape.stockShutdown(true,joined.stream().map(peer->
+                    new StockShutdownReceipt.Peer(peer.slot().sequence,peer.player().id(),peer.player().entity())).toList());
             var players=joined.stream().map(ShutdownPeer::player).toList();
             StockSignedMessageCommands.Names names;
             try{names=actions.shutdownNames(players);}

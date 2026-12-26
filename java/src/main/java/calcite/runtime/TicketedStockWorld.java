@@ -568,7 +568,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         /** Only the explicit diagnostic recorder may bind here; full replay remains refused. */
         public void bindStockReadyCapture(ReplayInputTape tape){
             check();
-            if(tape.mode()!=ReplayInputTape.Mode.RECORD||!tape.stockViewAudit())
+            if((tape.mode()!=ReplayInputTape.Mode.RECORD&&!tape.stockAuditReplay())||!tape.stockViewAudit())
                 throw new IllegalArgumentException("not a stock view diagnostic recorder");
             for(var entry:dimensions.entrySet()){
                 entry.getValue().level.bindStockReadyAudit(tape,entry.getKey());

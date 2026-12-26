@@ -111,8 +111,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void withCohortReplay(ReplayInputTape tape,long connection){
         if(peerUsed.get()||replayRandom!=null)throw new IllegalStateException("replay already bound or started");
         Objects.requireNonNull(tape);
-        if(tape.mode()==ReplayInputTape.Mode.RECORD&&tape.stockViewAudit()){
+        if(tape.stockViewAudit()&&(tape.mode()==ReplayInputTape.Mode.RECORD||tape.stockAuditReplay())){
             stockViewAudit=tape;stockViewConnection=connection;
+            play.withStockPlayOpening(tape,connection);
         }
         replayRandom=tape::randomLong;
         play.observeOwnerPackets(packet->tape.playPacket(connection,packet));
@@ -120,6 +121,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
             try{tape.sent(connection,packet);}
             catch(ProtocolException malformed){throw new IllegalStateException("invalid outbound Play packet",malformed);}
         });
+    }
+    private void stockPlay(StockPlayReceipt.Kind kind,byte[] fields)throws IOException{
+        if(stockViewAudit!=null)stockViewAudit.stockPlay(new StockPlayReceipt(stockViewConnection,admitted.profile().id(),kind,fields));
+    }
+    private Optional<StockPlayReceipt> peekStockPlay(StockPlayReceipt.Kind kind)throws IOException{
+        return stockViewAudit.peekStockPlay(stockViewConnection,admitted.profile().id(),kind);
     }
     private java.util.random.RandomGenerator gameplayRandom(){
         return replayRandom==null?java.util.concurrent.ThreadLocalRandom.current():replayRandom;
@@ -546,7 +553,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         this.freshRecipes = freshRecipes;
         editable = approvedSite == null ? null : new PreparedWorldEdit(world, admitted, lease, prepared, approvedSite);
         spawn = new ConfigSpawnBridge(new ConfigSpawnBridge.Host() {
-            @Override public PlayerPlacement begin(Result source) throws IOException { return prepared.begin(source, random); }
+            @Override public PlayerPlacement begin(Result source) throws IOException {
+                if(stockViewAudit!=null)stockPlay(StockPlayReceipt.Kind.BEGIN,new byte[0]);return prepared.begin(source,random);
+            }
+            @Override public void beforePlacementPoll(Result initial)throws IOException{
+                if(stockViewAudit!=null)stockPlay(StockPlayReceipt.Kind.POLL,new byte[0]);
+            }
+            @Override public void afterPlacementPoll(Result initial,PlayerPlacement.State state)throws IOException{
+                if(stockViewAudit!=null)stockPlay(StockPlayReceipt.Kind.POLLED,new byte[]{(byte)state.ordinal()});
+            }
             @Override public void recheckAdmission(Result source) throws IOException {
                 var acknowledged = finalized.get();
                 if (source != (acknowledged == null ? admitted : acknowledged.result()))
@@ -554,6 +569,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }
             @Override public int nextEntityId() { return entityIds.getAsInt(); }
             @Override public PlayJoinBootstrap.Bootstrap bootstrap(Result source, PlayerPlacement.Join joined) throws IOException {
+                if(stockViewAudit!=null)stockPlay(StockPlayReceipt.Kind.COMMIT,StockPlayReceipt.commit(source,joined));
                 return bindPlacement(source, joined, packets);
             }
         }, 1, WAIT);
@@ -826,7 +842,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
             }
             if (resourcePackStatus != null) session.withResourcePackStatus(resourcePackStatus);
             if (ticketLevel != null) {
-                if(stockViewAudit!=null)chunks.audit(new StockViewReceipt.Writer(stockViewAudit,stockViewConnection,joined.dimension()));
+                if(stockViewAudit!=null){
+                    chunks.audit(new StockViewReceipt.Writer(stockViewAudit,stockViewConnection,joined.dimension()));
+                    if(stockViewAudit.stockAuditReplay())session.withStockAuditChunkBarrier();
+                }
                 session.withTicketedPlayer(ticketLevel, joined.entityId());
                 if (stockInventory != null) {
                     fireworkDamage.bind(ticketWorld.liveItems(joined.dimension()).orElse(null));
@@ -2023,16 +2042,40 @@ public final class PreparedWorldPlay implements AutoCloseable {
         withCohortReplay(tape,connection);
         if(!peerUsed.compareAndSet(false,true))throw new IllegalStateException("recorded peer already used");
     }
+    private boolean recordedFinalSeen;
     void recordedFinalOptions(Result result)throws IOException{
         bindOwner();
-        if(replayTape==null||replayFinal!=null||!admitted.profile().equals(result.profile()))
+        if(replayTape==null||recordedFinalSeen||!admitted.profile().equals(result.profile())||
+                replayFinal!=null&&!java.util.Arrays.equals(ReplayAdmission.encode(replayFinal),ReplayAdmission.encode(result)))
             throw new IOException("recorded final options do not match the initial profile");
-        replayFinal=result;
+        recordedFinalSeen=true;replayFinal=result;
     }
     /** Advance the recorded spawn and Play on the same owner thread as the private world. */
     void recordedTick(long now)throws IOException{
         bindOwner();
         if(replayTape==null)throw new IllegalStateException("recorded replay not bound");
+        if(!replayStarted&&replayTape.stockAuditReplay()){
+            if(replayPlacement==null){
+                if(peekStockPlay(StockPlayReceipt.Kind.BEGIN).isEmpty())return;
+                stockPlay(StockPlayReceipt.Kind.BEGIN,new byte[0]);
+                replayPlacement=prepared.begin(admitted,replayTape::randomLong);
+            }
+            if(peekStockPlay(StockPlayReceipt.Kind.POLL).isEmpty())return;
+            stockPlay(StockPlayReceipt.Kind.POLL,new byte[0]);
+            var state=replayPlacement.tick();
+            stockPlay(StockPlayReceipt.Kind.POLLED,new byte[]{(byte)state.ordinal()});
+            var commit=peekStockPlay(StockPlayReceipt.Kind.COMMIT);
+            if(commit.isEmpty())return;
+            if(state!=PlayerPlacement.State.READY)throw new IOException("recorded spawn commit not ready");
+            var actual=commit.orElseThrow().admission();
+            if(!admitted.profile().equals(actual.profile())||replayFinal!=null&&
+                    !java.util.Arrays.equals(ReplayAdmission.encode(replayFinal),ReplayAdmission.encode(actual)))
+                throw new IOException("recorded placement admission changed");
+            replayFinal=actual;
+            var joined=replayPlacement.commit(replayEntityIds,OptionalInt.empty(),now);
+            stockPlay(StockPlayReceipt.Kind.COMMIT,StockPlayReceipt.commit(actual,joined));
+            bindPlacement(actual,joined,replayPackets);startRecordedPlay();
+        }
         if(!replayStarted){
             if(replayPlacement==null)replayPlacement=prepared.begin(admitted,replayTape::randomLong);
             var state=replayPlacement.tick();
@@ -2040,13 +2083,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if(state!=PlayerPlacement.State.READY)throw new IOException("recorded spawn is not ready");
             var joined=replayPlacement.commit(replayEntityIds,OptionalInt.empty(),now);
             bindPlacement(replayFinal,joined,replayPackets);
-            play.startReplay(replayFinal,()->{
-                try{return replayTape.peekPlayPacket(replayConnection);}
-                catch(ProtocolException failure){throw new IllegalStateException("invalid recorded Play packet",failure);}
-            });
-            replayStarted=true;
+            startRecordedPlay();
         }
         tick(now);
+    }
+    private void startRecordedPlay(){
+        play.startReplay(replayFinal,()->{
+            try{return replayTape.peekPlayPacket(replayConnection);}
+            catch(ProtocolException failure){throw new IllegalStateException("invalid recorded Play packet",failure);}
+        });
+        replayStarted=true;
     }
 
     boolean insertCommandLoot(Stack stack)throws IOException {

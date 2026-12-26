@@ -64,7 +64,12 @@ public final class ReplayInputTape implements AutoCloseable {
     private final SecureRandom random=new SecureRandom();
     private final Optional<List<ReplayPluginRoster.Plugin>> plugins;
     private final List<CalciteInputLog.PlayerFile> playerFiles;
-    private boolean stockViewAudit;
+    private boolean stockViewAudit,stockAuditReplay;
+    public boolean stockAuditReplay(){return stockAuditReplay;}
+    void enableStockAuditReplay(){
+        if(mode!=Mode.REPLAY||!stockViewAudit||owner!=null)throw new IllegalStateException("invalid private audit replay");
+        stockAuditReplay=true;
+    }
     private final int torn;
     private final boolean recordedParallelRegions;
     private final boolean recordedLocateAnswers;
@@ -86,7 +91,7 @@ public final class ReplayInputTape implements AutoCloseable {
         recordedParallelRegions=read!=null&&read.parallelRegions();
         boolean hasLocates=false;
         if(read!=null)for(var record:read.records()){
-            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG||record.tag()==StockCompletionReceipt.TAG)stockViewAudit=true;
+            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG||record.tag()==StockCompletionReceipt.TAG||record.tag()==StockPlayReceipt.TAG||record.tag()==StockShutdownReceipt.TAG)stockViewAudit=true;
             if(record.tag()==LOCATED)hasLocates=true;
             if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
@@ -111,8 +116,15 @@ public final class ReplayInputTape implements AutoCloseable {
     }
     public boolean stockViewAudit(){return stockViewAudit;}
     void stockView(StockViewReceipt receipt){
-        owner();if(mode!=Mode.RECORD||!stockViewAudit)throw new IllegalStateException("not recording stock view diagnostics");
-        add(StockViewReceipt.TAG,receipt.encode());
+        owner();if(!stockViewAudit)throw new IllegalStateException("stock view diagnostics not bound");
+        if(mode==Mode.RECORD){add(StockViewReceipt.TAG,receipt.encode());return;}
+        if(!stockAuditReplay)throw new IllegalStateException("whole stock audit replay not enabled");
+        var next=inputs.peek();
+        try{
+            if(next==null||next.tag()!=StockViewReceipt.TAG||!StockViewReceipt.decode(next.body()).equals(receipt))
+                throw new ProtocolException("different actual stock peer view observation at tick "+ticks+": "+receipt.kind());
+            inputs.remove();
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     void stockReady(StockReadyReceipt receipt){
         owner();if(mode!=Mode.RECORD||!stockViewAudit)throw new IllegalStateException("not recording stock FULL diagnostics");
@@ -167,6 +179,22 @@ public final class ReplayInputTape implements AutoCloseable {
     }
     void acceptStockCompletion(StockCompletionReceipt receipt)throws IOException{
         if(!peekStockCompletion().equals(receipt))throw new ProtocolException("different stock Future receipt");
+        inputs.remove();
+    }
+    Optional<StockPlayReceipt> peekStockPlay(long connection,java.util.UUID player,StockPlayReceipt.Kind kind)throws IOException{
+        owner();if(!stockAuditReplay)throw new IllegalStateException("private stock Play audit replay not enabled");
+        var next=inputs.peek();
+        if(next==null||next.tag()!=StockPlayReceipt.TAG)return Optional.empty();
+        var expected=StockPlayReceipt.decode(next.body());
+        if(expected.connection()!=connection||expected.kind()!=kind)return Optional.empty();
+        if(!expected.player().equals(player))throw new ProtocolException("different recorded stock Play identity");
+        return Optional.of(expected);
+    }
+    void stockPlay(StockPlayReceipt actual)throws IOException{
+        owner();if(!stockViewAudit)throw new IllegalStateException("stock Play audit not bound");
+        if(mode==Mode.RECORD){add(StockPlayReceipt.TAG,actual.encode());return;}
+        if(!peekStockPlay(actual.connection(),actual.player(),actual.kind()).filter(actual::matches).isPresent())
+            throw new ProtocolException("different stock placement/Play cut at tick "+ticks+": "+actual.kind());
         inputs.remove();
     }
     public static ReplayInputTape replay(Path path)throws IOException{
@@ -433,12 +461,27 @@ public final class ReplayInputTape implements AutoCloseable {
         catch(java.nio.charset.CharacterCodingException bad){throw new ProtocolException("invalid SAVED line UTF-8",bad);}
     }
     /** Drive a detached owner. This does not authenticate clients or open a world or listener. */
-    public void replayTicks(ReplayOwner target)throws IOException{
+    void stockShutdown(boolean healthy,List<StockShutdownReceipt.Peer> peers){
+        owner();if(mode!=Mode.RECORD||!stockViewAudit)throw new IllegalStateException("not recording stock shutdown");
+        add(StockShutdownReceipt.TAG,new StockShutdownReceipt(ticks,healthy,peers).encode());
+    }
+    @FunctionalInterface interface AuditShutdown{void drain(StockShutdownReceipt receipt)throws IOException;}
+    public void replayTicks(ReplayOwner target)throws IOException{replayTicks(target,null);}
+    void replayTicks(ReplayOwner target,AuditShutdown shutdown)throws IOException{
         owner();Objects.requireNonNull(target);
         if(mode!=Mode.REPLAY)throw new IllegalStateException("not replaying");
         while(!inputs.isEmpty()){
             replaySaved();
             if(inputs.isEmpty())break;
+            if(inputs.peek().tag()==StockShutdownReceipt.TAG){
+                if(!stockAuditReplay||shutdown==null)throw new ProtocolException("unsupported stock shutdown receipt");
+                var receipt=StockShutdownReceipt.decode(inputs.remove().body());
+                if(receipt.ticks()!=ticks||!receipt.healthy())throw new ProtocolException("stock audit requires healthy terminal drain");
+                shutdown.drain(receipt);
+                replaySaved();
+                if(!inputs.isEmpty())throw new ProtocolException("unconsumed input after stock shutdown "+inputs.peek().tag());
+                finishReplay();return;
+            }
             if(inputs.peek().tag()==StockReadyReceipt.TAG)
                 throw new ProtocolException("recorded FULL publication was not available in tick "+ticks+": "+
                         StockReadyReceipt.decode(inputs.peek().body()));
@@ -446,9 +489,12 @@ public final class ReplayInputTape implements AutoCloseable {
                 throw new ProtocolException("recorded stock work cut was not executed at tick "+ticks);
             if(inputs.peek().tag()==StockCompletionReceipt.TAG)
                 throw new ProtocolException("recorded stock Future observation not executed at tick "+ticks);
+            if(inputs.peek().tag()==StockPlayReceipt.TAG||inputs.peek().tag()==StockViewReceipt.TAG)
+                throw new ProtocolException("unexecuted stock Play/view receipt at tick "+ticks);
             var r=new PacketReader(answer(TICK));long now=r.varLong();r.finish();ticks++;
             target.tick(now,this);
         }
+        if(stockAuditReplay)throw new ProtocolException("missing stock shutdown receipt");
         finishReplay();
     }
 

@@ -40,18 +40,28 @@ public final class ReplayDriver {
     /** The destination must be new. The original snapshot is never opened for writes. */
     public static Report run(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory)
             throws IOException {
-        try(var tape=openWholeOwnerReplay(recording,privateWorld);
+        return run(recording,privateWorld,base,factory,false);
+    }
+    /** Explicit private fixture only; the public replay entry still rejects diagnostic tapes. */
+    static Report runStockAudit(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory)throws IOException{
+        return run(recording,privateWorld,base,factory,true);
+    }
+    private static Report run(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory,boolean audit)throws IOException{
+        try(var tape=openWholeOwnerReplay(recording,privateWorld,audit);
             var save=SavedWorldStart.openWithPlayerPoseContinuity(privateWorld);
             var env=factory.open(privateWorld,tape)) {
             save.enableTicketedBootstrap();
             var registries=save.registry(base);
-            try(var world=env.openWorld(save);
+            var world=env.openWorld(save);
+            boolean[] worldClosed={false};
+            try(var closeWorld=(AutoCloseWorld)()->{if(!worldClosed[0]){worldClosed[0]=true;world.close();}};
                 var storage=java.util.concurrent.Executors.newSingleThreadExecutor()) {
                 var ids=new StockEntityIds();
                 world.bindEntityIds(ids);
                 var packets=env.presentation(registries,world);
                 var peers=new TreeMap<Long,PreparedWorldPlay>();
                 var tracking=new PreparedPeerTracking();
+                var locator=new StockLocator();
                 var plates=new LivePressurePlates();
                 long[] ticks={0};
                 long[] freeze={env.rate().map(TickRate::freezeRevision).orElse(0L)};
@@ -149,6 +159,12 @@ public final class ReplayDriver {
                         }
                         env.afterPeers(tick,List.copyOf(live));
                         tracking.update(live);
+                        if(audit){
+                            boolean enabled;
+                            try{enabled=world.gameRule("locator_bar")!=0;}
+                            catch(UnsupportedOperationException unavailable){enabled=false;}
+                            locator.update(live,enabled);
+                        }
                         var players=new ArrayList<PreparedCohortService.Player>();
                         for(var peer:live)peer.peerState().ifPresent(p->players.add(new PreparedCohortService.Player(
                                 p.tab().id(),p.tab().name(),p.entity(),p.dimension(),p.motion(),p.level(),
@@ -172,7 +188,10 @@ public final class ReplayDriver {
                                 }
                             }
                         }
-                    });
+                    },audit?terminal->{
+                        drainAuditPeers(terminal,peers,storage);
+                        closeWorld.close();
+                    }:null);
                     for(var peer:peers.values())release(peer,storage);
                 } finally {
                     for(var peer:peers.values())peer.close();
@@ -182,11 +201,33 @@ public final class ReplayDriver {
         }
     }
 
-    private static ReplayInputTape openWholeOwnerReplay(Path recording,Path privateWorld)throws IOException{
+    @FunctionalInterface private interface AutoCloseWorld extends AutoCloseable{@Override void close()throws IOException;}
+    private record TerminalPeer(long connection,PreparedWorldPlay owner,PreparedCohortService.Player player){}
+    private static void drainAuditPeers(StockShutdownReceipt terminal,TreeMap<Long,PreparedWorldPlay> peers,
+                                        java.util.concurrent.ExecutorService storage)throws IOException{
+        var joined=new ArrayList<TerminalPeer>();
+        for(var entry:peers.entrySet())entry.getValue().shutdownPlayer().ifPresent(p->
+                joined.add(new TerminalPeer(entry.getKey(),entry.getValue(),p)));
+        joined.sort(java.util.Comparator.comparingInt(p->p.player().entity()));
+        var roster=joined.stream().map(p->new StockShutdownReceipt.Peer(p.connection(),p.player().id(),p.player().entity())).toList();
+        if(!terminal.peers().equals(roster))throw new IOException("recorded stock shutdown roster differs");
+        var preceding=new ArrayList<byte[]>();
+        for(var peer:joined){
+            peer.owner().closeForServerStop(preceding);
+            preceding.add(PreparedCohortService.leftMessage(PreparedCohortService.plainDisplayName(peer.player())));
+        }
+        for(var peer:peers.values())release(peer,storage);
+        peers.clear();
+    }
+
+    private static ReplayInputTape openWholeOwnerReplay(Path recording,Path privateWorld,boolean audit)throws IOException{
         var tape=ReplayInputTape.replay(recording);
         try{
             if(tape.recordedParallelRegions())throw new IOException("parallel-regions replay requires the regional world executor");
-            if(tape.stockViewAudit())throw new IOException("stock view audit requires authoritative chunk readiness replay");
+            if(tape.stockViewAudit()){
+                if(!audit)throw new IOException("stock view audit requires authoritative chunk readiness replay");
+                tape.enableStockAuditReplay();
+            }else if(audit)throw new IOException("private fixture requires stock audit input");
             if(tape.recordedLocateAnswers())throw new IOException("locate replay requires the live search and ordered chunk-read owner");
             ReplayWorldSnapshot.materialize(ReplayWorldSnapshot.beside(recording),privateWorld);
             return tape;

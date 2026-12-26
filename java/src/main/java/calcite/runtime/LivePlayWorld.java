@@ -181,6 +181,48 @@ public final class LivePlayWorld {
         level.save(at, new FreshStockLighting.Full(next, before.ticks(), before.document().withTag(new CompoundTag(root))));
         return true;
     }
+    /**
+     * A single isolated dry sculk-regrow edit and its catalyst cursor receipt.
+     * Both are projected into the same column document before normal commit
+     * and publication, leaving no split vein/charge save.
+     */
+    boolean regrowCatalystVein(BlockPos origin,CompoundTag expected,ListTag cursors,BlockPos vein,int state)throws IOException{
+        check();
+        if(!origin.chunk().equals(vein.chunk())||!new StringTag("minecraft:sculk_catalyst").equals(expected.children().get("id")))return false;
+        flush();
+        var at=new ChunkPos(origin.x()>>4,origin.z()>>4);
+        var loaded=level.editable(at);var current=level.block(vein);
+        if(loaded.isEmpty()||current.isEmpty()||current.getAsInt()!=0||
+                !blockEntity(origin).filter(expected::equals).isPresent()||
+                !LiveChunkEditor.canReplace(loaded.get(),position(vein),state))return false;
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        if(registry.blockType(state)!=registry.blockTypeId("minecraft:sculk_vein")||
+                registry.hasBlockEntity(state))throw new IllegalArgumentException("not ordinary sculk vein");
+        var edit=level.lighting().replace(position(vein),state);
+        if(edit.isEmpty())return false;
+        var changes=new ArrayList<LiveChunkEditor.Change>();
+        boolean combined=false;
+        for(var change:edit.get().changes()){
+            if(!change.position().equals(at)){changes.add(change);continue;}
+            var root=new LinkedHashMap<>(change.document().tag().children());
+            var rows=new ArrayList<Tag>(((ListTag)root.get("block_entities")).elements());
+            int index=rows.indexOf(expected);
+            if(index<0)throw new IllegalStateException("held catalyst vanished during regrow");
+            var fields=new LinkedHashMap<>(expected.children());
+            fields.put("cursors",cursors);var updated=new CompoundTag(fields);
+            rows.set(index,updated);root.put("block_entities",new ListTag(10,rows));
+            var packet=change.packet();var projected=new ArrayList<>(packet.blockEntities());
+            projected.removeIf(e->e.x()==(origin.x()&15)&&e.y()==origin.y()&&e.z()==(origin.z()&15));
+            FreshStockLighting.project(at,updated).ifPresent(projected::add);
+            var next=new ChunkPacket(at,packet.heightmaps(),packet.sections(),projected,packet.light());
+            changes.add(new LiveChunkEditor.Change(at,next,change.document().withTag(new CompoundTag(root))));
+            combined=true;
+        }
+        if(!combined)throw new IllegalStateException("regrow missing held column receipt");
+        var combinedEdit=new LiveChunkEditor.Edit(edit.get().block(),changes,edit.get().lights());
+        finishReplacement(combinedEdit,current.getAsInt(),3);
+        return true;
+    }
     /** Verify a trusted plugin binding refers to this live level. */
     public boolean owns(TicketedStockLevel candidate) { check(); return level == candidate; }
     private static calcite.world.BlockPos position(BlockPos pos) {
