@@ -118,6 +118,23 @@ public final class ChunkNbtDocument {
     public CompoundTag tag() { return root; }
     /** The parsed stock InhabitedTime value, without rewriting its saved tag. */
     public long inhabitedTime(){return ChunkSidecarNbt.longValue(root.children().get("InhabitedTime"),0L);}
+    /**
+     * Native current stock FULL parse reads isLightOn through NumericTag.byteValue
+     * (not Codec.BOOL), then stores Byte 1 only where light is correct. Detach
+     * this field alone; the physical owner retains the original CAS witness.
+     * No claim is made that a false or absent flag has already been relit.
+     */
+    ChunkNbtDocument canonicalStockLightFlag(){
+        if(!new IntTag(DATA_VERSION_26_4_1).equals(root.children().get("DataVersion"))||
+                status().filter(s->s.equals("minecraft:full")||s.equals("full")).isEmpty())return this;
+        var flag=root.children().get("isLightOn");
+        if(flag==null||flag instanceof NbtCodec.ByteTag b&&b.value()==1)return this;
+        var fields=new LinkedHashMap<>(root.children());
+        if(ChunkNbtSnapshot.nbtByte(flag)==0)fields.remove("isLightOn");
+        else fields.put("isLightOn",new NbtCodec.ByteTag((byte)1));
+        return withTag(new CompoundTag(fields));
+    }
+
     /** A detached field stage with the source version retained in the document. */
     public record HistoricalFields(ChunkNbtDocument document,int sourceVersion,int throughVersion) {}
 

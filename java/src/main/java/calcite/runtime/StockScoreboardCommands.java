@@ -20,8 +20,9 @@ import static calcite.runtime.StockCommandFeedback.*;
 
 /** Persistent server scoreboard and its stock command mutations. Owned by the tick thread. */
 public final class StockScoreboardCommands {
-    private static final Set<String> CUSTOM=Set.of("dummy","trigger","deathCount","playerKillCount","totalKillCount",
+    private static final List<String> CUSTOM_ORDER=List.of("dummy","trigger","deathCount","playerKillCount","totalKillCount",
             "health","food","air","armor","xp","level");
+    private static final Set<String> CUSTOM=Set.copyOf(CUSTOM_ORDER);
     private static final Set<String> READ_ONLY=Set.of("health","food","air","armor","xp","level");
     private static final List<String> COLORS=List.of("black","dark_blue","dark_green","dark_aqua","dark_red","dark_purple",
             "gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
@@ -255,10 +256,24 @@ public final class StockScoreboardCommands {
         if(arg.startsWith("@"))return StockPlayerSelectors.select(arg,source,players).stream().map(PreparedCohortService.Player::name).toList();
         return List.of(arg);
     }
-    /** The running stock scoreboard's suggestion owner. Team names are the
-     * current committed fastutil-order projection, never a client guess. */
+    // The immutable criteria vocabulary is only materialized on the first
+    // matching request, not per query or during ordinary scoreboard ticks.
+    private static final class CriteriaNames {
+        static final List<String> ALL=build();
+        private static List<String> build(){
+            var names=new ArrayList<>(CUSTOM_ORDER);
+            for(String color:COLORS)names.add("teamkill."+color);
+            for(String color:COLORS)names.add("killedByTeam."+color);
+            names.addAll(StatisticRegistry.VANILLA_26_4_1.criterionNames());
+            return List.copyOf(names);
+        }
+    }
+    /** The running stock scoreboard's suggestion owner. Objective/team
+     * names are the committed fastutil-order projection. */
     public synchronized calcite.wire.PlayCommandSuggestions.Response suggestions(
             PreparedCohortService.Player player,calcite.wire.PlayCommandSuggestions.Request request,int permission) {
+        var score=calcite.command.StockScoreboardSuggestions.suggestions(request,permission,suggestionNames::names,()->CriteriaNames.ALL);
+        if(score.isPresent())return score.orElseThrow();
         if(teams!=null){
             var team=calcite.command.StockTeamSuggestions.suggestions(request,permission,teams::names,StockTeamBoard.COLORS);
             if(team.isPresent())return team.orElseThrow();

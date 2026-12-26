@@ -79,9 +79,6 @@ public final class StockKnownLocate {
     public record NearestSelection(Found answer,List<Scan> scans){
         public NearestSelection{Objects.requireNonNull(answer);scans=List.copyOf(scans);}
     }
-    public record CommandSelection(NearestSelection nearest,MapReadSelection map){
-        public CommandSelection{Objects.requireNonNull(nearest);Objects.requireNonNull(map);}
-    }
     static Optional<NearestSelection> nearestProbe(long seed,StructurePlacements.RandomSpread place,String structure,
                                                  BlockPos from,ProbeLook look)throws IOException{
         if(Math.abs((long)from.x())>=29_999_984||Math.abs((long)from.z())>=29_999_984)return Optional.empty();

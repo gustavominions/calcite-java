@@ -142,6 +142,9 @@ public final class StockCommandTree {
         addSelected(nodes,children,378,clear::contains);
         // Membership and static visual text; no unsupported gameplay-policy branches.
         addSelected(nodes,children,2214,id->id>=2215&&id<=2235||id>=2255&&id<=2258);
+        // Existing stock scoreboard owner: the vanilla objective and
+        // player-score command paths, gated by the original operator root.
+        addSelected(nodes,children,2068,id->id>=2069&&id<=2137);
         nodes.set(base.root(),new CommandTreePacket.Node(root.kind(),root.executable(),root.restricted(),
                 children,root.redirect()));
         return new CommandTreePacket.Tree(nodes,base.root());
@@ -160,7 +163,16 @@ public final class StockCommandTree {
         var children=new ArrayList<Integer>();
         for(int child:spec.children())if(allowed.test(child))
             children.add(appendSelected(nodes,child,allowed,false));
-        nodes.set(index,new CommandTreePacket.Node(projectedKind(spec),spec.executable(),root,
+        var kind=projectedKind(spec);
+        // Pinned native custom ask_server flags on scoreboard holder and
+        // enable-objective arguments. Keep the ordinary generic objective
+        // and criteria argument parsers' absence of an explicit override.
+        if((original==2097||original==2099||original==2103||original==2106||original==2110||original==2114||
+                original==2117||original==2118||original==2121||original==2125||original==2133||original==2136)
+                &&kind instanceof CommandTreePacket.Argument a)
+            kind=new CommandTreePacket.Argument(a.name(),a.parser(),a.properties(),
+                    Optional.of(new CommandTreePacket.Suggestion(0,List.of())));
+        nodes.set(index,new CommandTreePacket.Node(kind,spec.executable(),root,
                 children,OptionalInt.empty()));
         return index;
     }
@@ -218,7 +230,12 @@ public final class StockCommandTree {
             case "resource" -> 43;
             case "resource_location" -> 44;
             case "rotation" -> 47;
+            case "objective" -> 37;
+            case "objective_criteria" -> 38;
+            case "operation" -> 39;
             case "score_holder" -> 48;
+            case "scoreboard_slot" -> 49;
+            case "style" -> 51;
             case "team" -> 54;
             case "word" -> 62;
             case "swizzle" -> 53;

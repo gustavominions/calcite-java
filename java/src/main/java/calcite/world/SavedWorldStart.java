@@ -1369,6 +1369,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 // without starting a generator or writing the read. Keep the exact
                 // original record for the later owner save comparison.
                 var document=canonicalStarts(original);
+                // Interpret the native saved numeric light flag only on this
+                // existing stock FULL read. Strict preview/generated/written
+                // document decoders remain unchanged.
+                if(feed.usesVanillaRegistries()&&!dataPacks.hasWorldChanges())
+                    document=document.canonicalStockLightFlag();
                 // A full column may still need lighting. The ticket owner admits it to the
                 // light engine before making its packet sendable.
                 FreshStockLighting.Full full;

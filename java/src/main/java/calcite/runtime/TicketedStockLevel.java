@@ -119,27 +119,43 @@ public final class TicketedStockLevel implements AutoCloseable {
         private final long epoch=locateEpoch,cacheVersion=locateCacheVersion;
         private final long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
         private final BlockPos from;
-        private final java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.CommandSelection>> job;
-        private calcite.world.StockKnownLocate.CommandSelection selected;
-        private long answerEpoch,answerCache;
+        private final ReplayInputTape diagnostic;
+        private final java.util.concurrent.CompletableFuture<Optional<calcite.world.StockKnownLocate.NearestSelection>> answer;
+        private final java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.MapReadSelection>> map;
+        private calcite.world.StockKnownLocate.NearestSelection selected;
+        private long answerEpoch,answerCache,readDeadline;
         private PendingMapReads reads;
         private boolean closed;
-        private PendingLocateCommand(BlockPos from,java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.CommandSelection>> job){
-            this.from=from;this.job=job;
+        private PendingLocateCommand(BlockPos from,
+                java.util.concurrent.CompletableFuture<Optional<calcite.world.StockKnownLocate.NearestSelection>> answer,
+                java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.MapReadSelection>> map,ReplayInputTape diagnostic){
+            this.from=from;this.answer=answer;this.map=map;this.diagnostic=diagnostic;
         }
         private void active(){check();if(closed||locateCommandPhase!=this)throw new IllegalStateException("locate command owner unavailable");}
         Optional<StockLocateCommand.Located> pollAnswer()throws IOException{
             active();if(selected!=null)throw new IllegalStateException("locate answer already accepted");
             try{
                 if(System.nanoTime()-deadline>=0||!chunks.supportsStartsStage())throw new IOException("locate command unavailable");
-                if(!job.isDone())return Optional.empty();
                 if(epoch!=locateEpoch||cacheVersion!=locateCacheVersion)throw new IOException("stale locate command selection");
-                selected=job.get().orElseThrow(()->new IOException("unsupported locate command selection"));
+                boolean replay=diagnostic!=null&&diagnostic.mode()==ReplayInputTape.Mode.REPLAY;
+                Optional<LocateSearchTape.Came> came=Optional.empty();
+                if(replay){
+                    came=diagnostic.locateCame(LocateSearchTape.Stage.ANSWERED,0,Optional.empty());
+                    if(came.isEmpty())return Optional.empty();
+                }else if(!answer.isDone())return Optional.empty();
+                selected=answer.get(10,java.util.concurrent.TimeUnit.SECONDS)
+                        .orElseThrow(()->new IOException("unsupported locate command selection"));
+                if(diagnostic!=null){
+                    if(!replay)came=diagnostic.locateCame(LocateSearchTape.Stage.ANSWERED,0,Optional.of(selected.answer()));
+                    matchCommandArrival(came,selected.answer());
+                }
                 // Native Saved.Load scans establish no known starts.
-                keepLocateScanList(selected.nearest().scans().stream().filter(s->s.structures().isPresent()).toList());
+                keepLocateScanList(selected.scans().stream().filter(s->s.structures().isPresent()).toList());
                 answerEpoch=locateEpoch;answerCache=locateCacheVersion;
-                return Optional.of(new StockLocateCommand.Located(from,selected.nearest().answer()));
-            }catch(InterruptedException interrupted){Thread.currentThread().interrupt();close();throw new IOException("locate command interrupted",interrupted);}
+                readDeadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+                return Optional.of(new StockLocateCommand.Located(from,selected.answer()));
+            }catch(java.util.concurrent.TimeoutException timeout){close();throw new IOException("actual locate answer not ready",timeout);}
+            catch(InterruptedException interrupted){Thread.currentThread().interrupt();close();throw new IOException("locate command interrupted",interrupted);}
             catch(java.util.concurrent.ExecutionException failed){close();throw failed.getCause() instanceof IOException io?io:new IOException("locate command failed",failed.getCause());}
             catch(IOException|RuntimeException failure){close();throw failure;}
         }
@@ -147,26 +163,51 @@ public final class TicketedStockLevel implements AutoCloseable {
             active();if(selected==null)throw new IllegalStateException("locate answer not yet accepted");
             try{
                 if(reads==null){
-                    if(answerEpoch!=locateEpoch||answerCache!=locateCacheVersion||mapReadPhase!=null)
-                        throw new IOException("stale locate reads before owner cut");
-                    // This is the actual completed worker's map selection, not a
-                    // fabricated answer, replay record or substitute for stage jobs.
-                    reads=new PendingMapReads(java.util.concurrent.CompletableFuture.completedFuture(Optional.of(selected.map())));
+                    if(answerEpoch!=locateEpoch||answerCache!=locateCacheVersion||mapReadPhase!=null||
+                            System.nanoTime()-readDeadline>=0||!chunks.supportsStartsStage())
+                        throw new IOException("stale or unavailable locate reads before owner cut");
+                    boolean replay=diagnostic!=null&&diagnostic.mode()==ReplayInputTape.Mode.REPLAY;
+                    Optional<LocateSearchTape.Came> came=Optional.empty();
+                    if(replay){
+                        came=diagnostic.locateCame(LocateSearchTape.Stage.READS,0,Optional.empty());
+                        if(came.isEmpty())return false;
+                    }else if(!map.isDone())return false;
+                    // The actual second worker arrival is validated, never replaced
+                    // by an answer or read list from the recording.
+                    if(diagnostic!=null){
+                        var result=map.get(10,java.util.concurrent.TimeUnit.SECONDS)
+                                .orElseThrow(()->new IOException("unsupported map read selection"));
+                        var found=mapArrival(result);
+                        if(!replay)came=diagnostic.locateCame(LocateSearchTape.Stage.READS,0,Optional.of(found));
+                        matchCommandArrival(came,found);
+                    }
+                    reads=new PendingMapReads(map);
                     mapReadPhase=reads;
                 }
                 return reads.poll();
-            }catch(IOException|RuntimeException failure){close();throw failure;}
+            }catch(java.util.concurrent.TimeoutException timeout){close();throw new IOException("actual map reads not ready",timeout);}
+            catch(InterruptedException interrupted){Thread.currentThread().interrupt();close();throw new IOException("map reads interrupted",interrupted);}
+            catch(java.util.concurrent.ExecutionException failed){close();throw failed.getCause() instanceof IOException io?io:new IOException("map reads failed",failed.getCause());}
+            catch(IOException|RuntimeException failure){close();throw failure;}
         }
         List<MapReadReceipt> receipts(){check();return reads==null?List.of():reads.receipts();}
         @Override public void close(){
             check();if(closed)return;
-            closed=true;job.cancel(true);if(reads!=null)reads.close();
+            closed=true;map.cancel(true);answer.cancel(true);if(reads!=null)reads.close();
             if(locateCommandPhase==this)locateCommandPhase=null;
         }
     }
     Optional<PendingLocateCommand> submitLocateCommand(String command,int permission,PreparedCohortService.Player source,
                                                         ExecutorService worker)throws IOException{
-        check();if(mapReadPhase!=null||locateCommandPhase!=null||startsReadKnownOverflow||
+        return submitLocateCommand(command,permission,source,worker,null,-1);
+    }
+    /** Private forced-late tag80 owner, one command at index zero. The normal stock
+     * view tape and general replay driver still cannot admit generated locate jobs. */
+    Optional<PendingLocateCommand> submitLocateCommand(String command,int permission,PreparedCohortService.Player source,
+            ExecutorService worker,ReplayInputTape diagnostic,int dimension)throws IOException{
+        check();if(diagnostic!=null&&(dimension<0||diagnostic.mode()==ReplayInputTape.Mode.LIVE||diagnostic.stockViewAudit()))
+            return Optional.empty();
+        if(mapReadPhase!=null||locateCommandPhase!=null||startsReadKnownOverflow||
                 !source.dimension().equals("minecraft:the_nether"))return Optional.empty();
         var requested=StockLocateCommand.requested(command,permission,knownLocateNames());
         if(requested.isEmpty())return Optional.empty();
@@ -177,8 +218,27 @@ public final class TicketedStockLevel implements AutoCloseable {
         var from=new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()),(int)Math.floor(p.z()));
         var task=chunks.detachLocateCommand(requested.orElseThrow(),from,locatedStarts);
         if(task.isEmpty())return Optional.empty();
-        locateCommandPhase=new PendingLocateCommand(from,worker.submit(task.orElseThrow()));
-        return Optional.of(locateCommandPhase);
+        var actual=task.orElseThrow();
+        locateCommandPhase=new PendingLocateCommand(from,actual.answer(),worker.submit(actual.reads()),diagnostic);
+        try{
+            if(diagnostic!=null&&diagnostic.locateCame(LocateSearchTape.Stage.ASKED,dimension,
+                    Optional.of(LocateSearchTape.Late.INSTANCE)).orElse(null)!=LocateSearchTape.Late.INSTANCE)
+                throw new calcite.wire.ProtocolException("private locate requires recorded late ask");
+            return Optional.of(locateCommandPhase);
+        }catch(IOException|RuntimeException failure){locateCommandPhase.close();throw failure;}
+    }
+
+    private static LocateSearchTape.Found mapArrival(calcite.world.StockKnownLocate.MapReadSelection result){
+        return new LocateSearchTape.Found(Optional.empty(),Optional.empty(),"",-1,false,false,
+                java.util.OptionalLong.empty(),List.of(),List.of(),0,List.of(),result.reads(),result.scans());
+    }
+    private static void matchCommandArrival(Optional<LocateSearchTape.Came> arrival,LocateSearchTape.Found actual)throws IOException{
+        if(!(arrival.orElse(null) instanceof LocateSearchTape.Found recorded))
+            throw new calcite.wire.ProtocolException("missing actual locate command arrival");
+        var same=new LocateSearchTape.Found(recorded.at(),recorded.chunk(),recorded.structure(),recorded.biome(),
+                recorded.invalid(),recorded.placed(),recorded.stoppedAt(),recorded.missing(),recorded.problems(),
+                actual.nanos(),recorded.logged(),recorded.reads(),recorded.scans());
+        if(!same.equals(actual))throw new calcite.wire.ProtocolException("recorded locate command differs from actual worker");
     }
 
     /** Single-use owner admission for a detached physical saved-start scan. */

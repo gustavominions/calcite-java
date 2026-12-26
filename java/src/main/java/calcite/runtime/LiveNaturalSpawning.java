@@ -68,6 +68,10 @@ final class LiveNaturalSpawning {
     /** Legacy caller while the exact candidate owner and earlier level phase are separate. */
     void tick(Set<ChunkPos> ticking,long time,int difficulty,LiveExperienceOrbs.Activate activate,
               ToLongFunction<String> untouched,RandomGenerator random)throws IOException{
+        tick(ticking,time,difficulty,activate,untouched,random,null);
+    }
+    private void tick(Set<ChunkPos> ticking,long time,int difficulty,LiveExperienceOrbs.Activate activate,
+              ToLongFunction<String> untouched,RandomGenerator random,Set<ChunkPos> fullCut)throws IOException{
         Objects.requireNonNull(random);
         var players=mobs.playerPositions();
         if(!spawnMobs.getAsBoolean()||players.isEmpty()||ticking.isEmpty())return;
@@ -79,7 +83,7 @@ final class LiveNaturalSpawning {
             if(playerIndex.nearChunk(chunk))chunks.add(chunk);
         }
         tickChunkOrder(tracked.size(),chunks,ticking,time,difficulty,activate,untouched,
-                random,players.size(),playerIndex,true,false);
+                random,players.size(),playerIndex,true,false,null,fullCut);
     }
 
     /** Ordered sendable candidates, already filtered by the authoritative
@@ -105,6 +109,11 @@ final class LiveNaturalSpawning {
     /** Actual owner phase. Only a proven shuffle-only native scope borrows the level stream. */
     void tickOwnedCandidates(int tracked,List<ChunkPos> ordered,Set<ChunkPos> listed,Set<ChunkPos> active,long time,int difficulty,
             LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator levelRandom,Inhabit inhabit)throws IOException{
+        tickOwnedCandidates(tracked,ordered,listed,active,time,difficulty,activate,untouched,levelRandom,inhabit,null);
+    }
+    void tickOwnedCandidates(int tracked,List<ChunkPos> ordered,Set<ChunkPos> listed,Set<ChunkPos> active,long time,int difficulty,
+            LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator levelRandom,
+            Inhabit inhabit,Set<ChunkPos> fullCut)throws IOException{
         Objects.requireNonNull(ordered);Objects.requireNonNull(listed);Objects.requireNonNull(active);Objects.requireNonNull(levelRandom);Objects.requireNonNull(inhabit);
         if(tracked<0)throw new IllegalArgumentException("negative natural spawn tracker count");
         if(phaseDifficulty!=null)throw new IllegalStateException("nested natural difficulty phase");
@@ -118,7 +127,7 @@ final class LiveNaturalSpawning {
                     tracked,difficulty,ordered,listed,active);
             if(storm){
                 for(var at:ordered)inhabit.tick(at);
-                tick(active,time,difficulty,activate,untouched,audit==null?ThreadLocalRandom.current():audit.legacy(ThreadLocalRandom.current()));
+                tick(active,time,difficulty,activate,untouched,audit==null?ThreadLocalRandom.current():audit.legacy(ThreadLocalRandom.current()),fullCut);
             }else if(shuffleOnly){
                 var shuffled=new ArrayList<>(ordered);shuffle(shuffled,levelRandom);for(var at:shuffled)inhabit.tick(at);
             }else{
@@ -126,7 +135,7 @@ final class LiveNaturalSpawning {
                 var players=mobs.playerPositions();
                 tickChunkOrder(tracked,new ArrayList<>(ordered),listed,time,difficulty,activate,untouched,
                         audit==null?ThreadLocalRandom.current():audit.legacy(ThreadLocalRandom.current()),players.size(),
-                        new SpawnPlayerIndex(players),true,true,inhabit);
+                        new SpawnPlayerIndex(players),true,true,inhabit,fullCut);
             }
             if(audit!=null)audit.end();
         }finally{phaseDifficulty=null;}
@@ -144,11 +153,11 @@ final class LiveNaturalSpawning {
     private void tickChunkOrder(int tracked,List<ChunkPos> chunks,Set<ChunkPos> ticking,long time,int difficulty,
                        LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator random,
                        int playerCount,SpawnPlayerIndex playerIndex,boolean enabled,boolean ownerOrdered)throws IOException{
-        tickChunkOrder(tracked,chunks,ticking,time,difficulty,activate,untouched,random,playerCount,playerIndex,enabled,ownerOrdered,null);
+        tickChunkOrder(tracked,chunks,ticking,time,difficulty,activate,untouched,random,playerCount,playerIndex,enabled,ownerOrdered,null,null);
     }
     private void tickChunkOrder(int tracked,List<ChunkPos> chunks,Set<ChunkPos> ticking,long time,int difficulty,
                        LiveExperienceOrbs.Activate activate,ToLongFunction<String> untouched,RandomGenerator random,
-                       int playerCount,SpawnPlayerIndex playerIndex,boolean enabled,boolean ownerOrdered,Inhabit inhabit)throws IOException{
+                       int playerCount,SpawnPlayerIndex playerIndex,boolean enabled,boolean ownerOrdered,Inhabit inhabit,Set<ChunkPos> fullCut)throws IOException{
         if(chunks.isEmpty())return;
         charges.clear();
         // ServerLevel.tickChunks filters globally once, before the shuffle.
@@ -159,7 +168,7 @@ final class LiveNaturalSpawning {
         int darkening=0;
         if(enabled){
             darkening=levelDarkening(time);
-            for(var resident:mobs.spawnDensity()){
+            for(var resident:mobs.spawnDensity(fullCut)){
                 var position=resident.position();
                 var pos=new BlockPos((int)Math.floor(position.x()),(int)Math.floor(position.y()),(int)Math.floor(position.z()));
                 var cost=world.biome(pos).map(biome->settings.cost(biome,resident.type())).orElse(null);
@@ -169,7 +178,7 @@ final class LiveNaturalSpawning {
                 if(category.equals("monster")&&(difficulty==0||!spawnMonsters.getAsBoolean())
                         ||category.equals("creature")&&time%400!=0)continue;
                 int cap=category.equals("monster")?70:10;
-                var population=mobs.population(category,settings);
+                var population=mobs.population(category,settings,fullCut);
                 long count=population.size()+untouched.applyAsLong(category);
                 int limit=cap*tracked/289;
                 if(count>=limit)continue;

@@ -82,6 +82,10 @@ public final class NaturalDeadPlayerRosterTest {
         eq(mobs.playerPositions(),List.of(left));
         mobs.follow(DEAD,11,player(right,Mode.SURVIVAL,false,true,false));mobs.forgetPlayer(11);
         eq(mobs.playerPositions(),List.of(left));
+        // A retired session can continue to publish a loaded, dead motion
+        // observation. Its actual ticketPlaced/entityInLevel false wins.
+        mobs.follow(DEAD,11,player(right,Mode.SURVIVAL,false,true,false),-1,-1,ResidentHostileSight.PLAIN,"Dead",false);
+        eq(mobs.playerPositions(),List.of(left));
         // Respawn same UUID, new runtime identity: old leave cannot
         // erase the newly observed player.
         mobs.follow(DEAD,12,player(ORIGIN,Mode.SURVIVAL,true,true,false));mobs.forgetPlayer(11);
@@ -113,7 +117,10 @@ public final class NaturalDeadPlayerRosterTest {
             o.followSnowballs(DEAD,11,player(far,Mode.SURVIVAL,false,false,false));phase(o,t,0);
             o.followSnowballs(DEAD,11,player(far,Mode.SURVIVAL,false,true,false));phase(o,t,1);
             o.forgetPlayer(11);phase(o,t,0);
-            o.followSnowballs(DEAD,12,player(far,Mode.SURVIVAL,true,true,false));phase(o,t,1);
+            o.followSnowballs(DEAD,11,player(far,Mode.SURVIVAL,false,true,false),-1,-1,ResidentHostileSight.PLAIN,null,"Dead",false);
+            phase(o,t,0); // still loaded, but actual session already retired from the level
+            o.followSnowballs(DEAD,12,player(far,Mode.SURVIVAL,true,true,false),-1,-1,ResidentHostileSight.PLAIN,null,"Dead",true);
+            phase(o,t,1);
             o.tickAfterNatural(List.of(COL),Map.of(COL,1L),400,1);phase(o,t,0);
             o.flush(1,()->{});eq(disk.read(COL).entities(),List.of());
         }

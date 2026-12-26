@@ -445,7 +445,7 @@ final class ChunkNbtSnapshot {
         return n == null ? 0 : floating(tag) ? (int) Math.floor(n.doubleValue()) : n.intValue();
     }
     private static long nbtLong(Tag tag) {return ChunkSidecarNbt.longValue(tag,0L);}
-    private static byte nbtByte(Tag tag) {
+    static byte nbtByte(Tag tag) {
         int value = nbtInt(tag);
         return (byte) (floating(tag) ? Math.clamp(value,Byte.MIN_VALUE,Byte.MAX_VALUE) : value);
     }

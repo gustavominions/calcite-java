@@ -937,47 +937,59 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     /** One real detached worker shares its physical look between the native
      * set-probe nearest pass and the separate full-start map-read pass. */
-    Optional<java.util.concurrent.Callable<Optional<calcite.world.StockKnownLocate.CommandSelection>>> detachLocateCommand(
+    record LocateTask(CompletableFuture<Optional<calcite.world.StockKnownLocate.NearestSelection>> answer,
+                      java.util.concurrent.Callable<Optional<calcite.world.StockKnownLocate.MapReadSelection>> reads){}
+    Optional<LocateTask> detachLocateCommand(
             String id,calcite.game.BlockPos from,Map<ChunkPos,java.util.Set<String>> cached)throws IOException{
         check();if(!supportsStartsStage()||!(generate instanceof StockWorldGeneration stock)||
                 !stock.knownLocateNames().contains(id))return Optional.empty();
         var snapshot=Map.copyOf(locateSnapshot(cached));var used=new AtomicBoolean();
-        return Optional.of(()->{
-            if(Thread.currentThread()==owner||!used.compareAndSet(false,true))
-                throw new IllegalStateException("locate command requires a single detached worker");
-            record Physical(StockLocateStarts look,boolean permit,boolean load){}
-            var seen=new HashMap<ChunkPos,Physical>();
-            class Look {
-                Physical at(ChunkPos at)throws IOException{
-                    if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("locate command cancelled");
-                    var prior=seen.get(at);
-                    if(prior!=null)return new Physical(new StockLocateStarts(at,prior.look().known(),Optional.empty()),prior.permit(),prior.load());
-                    var held=snapshot.get(at);var look=held!=null?StockLocateStarts.held(at,held):storage.locateStarts(at);
-                    if(look.known().isPresent()){var physical=new Physical(look,false,false);seen.put(at,physical);return physical;}
-                    var raw=storage.readStartsStage(at);
-                    boolean load=raw instanceof StartsRead.Loaded doc&&
-                            doc.document().status().filter("minecraft:structure_starts"::equals).isPresent()&&look.read().isPresent();
-                    boolean missing=raw==StartsRead.Empty.MISSING&&look.read().isEmpty();
-                    var physical=new Physical(look,load||missing,load);seen.put(at,physical);return physical;
+        var answer=new CompletableFuture<Optional<calcite.world.StockKnownLocate.NearestSelection>>();
+        return Optional.of(new LocateTask(answer,()->{
+            try{
+                if(Thread.currentThread()==owner||!used.compareAndSet(false,true))
+                    throw new IllegalStateException("locate command requires a single detached worker");
+                record Physical(StockLocateStarts look,boolean permit,boolean load){}
+                var seen=new HashMap<ChunkPos,Physical>();
+                class Look {
+                    Physical at(ChunkPos at)throws IOException{
+                        if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("locate command cancelled");
+                        var prior=seen.get(at);
+                        if(prior!=null)return new Physical(new StockLocateStarts(at,prior.look().known(),Optional.empty()),prior.permit(),prior.load());
+                        var held=snapshot.get(at);var look=held!=null?StockLocateStarts.held(at,held):storage.locateStarts(at);
+                        if(look.known().isPresent()){var physical=new Physical(look,false,false);seen.put(at,physical);return physical;}
+                        var raw=storage.readStartsStage(at);
+                        boolean load=raw instanceof StartsRead.Loaded doc&&
+                                doc.document().status().filter("minecraft:structure_starts"::equals).isPresent()&&look.read().isPresent();
+                        boolean missing=raw==StartsRead.Empty.MISSING&&look.read().isEmpty();
+                        var physical=new Physical(look,load||missing,load);
+                        // SavedLook.at does not keep clean absent slots or emit scans for them.
+                        if(!missing)seen.put(at,physical);
+                        return physical;
+                    }
                 }
+                var look=new Look();
+                var nearest=stock.locateNearestProbe(id,from,at->{
+                    var physical=look.at(at);var probed=physical.permit()?stock.probeLocateStarts(at):Optional.<java.util.Set<String>>empty();
+                    return new calcite.world.StockKnownLocate.ProbeObservation(physical.look(),probed);
+                });
+                // Native worker sends the actual nearest result before computing
+                // the separate vanilla map reads on this same captured look.
+                answer.complete(nearest);
+                if(nearest.isEmpty())return Optional.empty();
+                return stock.locateMapReads(id,from,at->{
+                    var physical=look.at(at);
+                    var generated=physical.permit()?stock.freshLocateStarts(at).flatMap(doc->
+                            doc.tag().children().get("structures") instanceof CompoundTag tags
+                                    ?calcite.world.SavedStructureIndex.rawStartNames(tags):Optional.empty())
+                            :Optional.<java.util.Set<String>>empty();
+                    return new calcite.world.StockKnownLocate.MapObservation(physical.look(),generated,
+                            physical.load()&&generated.isPresent());
+                });
+            }catch(IOException|RuntimeException|Error failure){
+                answer.completeExceptionally(failure);throw failure;
             }
-            var look=new Look();
-            var nearest=stock.locateNearestProbe(id,from,at->{
-                var physical=look.at(at);var probed=physical.permit()?stock.probeLocateStarts(at):Optional.<java.util.Set<String>>empty();
-                return new calcite.world.StockKnownLocate.ProbeObservation(physical.look(),probed);
-            });
-            if(nearest.isEmpty())return Optional.empty();
-            var map=stock.locateMapReads(id,from,at->{
-                var physical=look.at(at);
-                var generated=physical.permit()?stock.freshLocateStarts(at).flatMap(doc->
-                        doc.tag().children().get("structures") instanceof CompoundTag tags
-                                ?calcite.world.SavedStructureIndex.rawStartNames(tags):Optional.empty())
-                        :Optional.<java.util.Set<String>>empty();
-                return new calcite.world.StockKnownLocate.MapObservation(physical.look(),generated,
-                        physical.load()&&generated.isPresent());
-            });
-            return map.map(m->new calcite.world.StockKnownLocate.CommandSelection(nearest.orElseThrow(),m));
-        });
+        }));
     }
 
     boolean startsDeclined(ChunkPos at){

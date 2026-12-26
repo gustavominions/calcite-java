@@ -55,8 +55,9 @@ public final class StockLocateCommandOwnerTest {
                 }
                 if(!gen.probeLocateStarts(new ChunkPos(1,1)).equals(Optional.of(Set.of())))throw new AssertionError("non-placement probe");
                 byte[] a=raw(region,A).orElseThrow(),b=raw(region,B).orElseThrow(),k=raw(region,K).orElseThrow();
+                var mapGate=new GateStorage(storage);
                 try(var scan=Executors.newSingleThreadExecutor();var chunks=Executors.newSingleThreadExecutor();
-                    var level=new TicketedStockLevel(1,1,storage,gen,chunks,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false))){
+                    var level=new TicketedStockLevel(1,1,mapGate,gen,chunks,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false))){
                     if(level.submitLocateCommand(command,1,source,scan).isPresent()||
                             level.submitLocateCommand(command,4,player("minecraft:overworld"),scan).isPresent()||
                             level.submitLocateCommand("execute run "+command,4,source,scan).isPresent()||
@@ -81,14 +82,22 @@ public final class StockLocateCommandOwnerTest {
                                 !got.found().structure().equals(TARGET)||!got.found().reads().isEmpty()||
                                 !phase.receipts().isEmpty()||level.loadingLevel(MAP)<=44||level.loadingLevel(NEAREST)<=44)
                             throw new AssertionError("nearest probe answer not distinct from map reads "+got);
-                        var msg=PlayChatPresentation.decodeSystem(StockLocateCommand.response(got));
-                        var content=(CompoundTag)msg.content();var with=(ListTag)content.children().get("with");
-                        if(!((CompoundTag)with.elements().getFirst()).children().get("").equals(new StringTag(TARGET))||
-                                !((CompoundTag)with.elements().getLast()).children().get("").equals(new IntTag(128))||
-                                !content.children().get("translate").equals(new StringTag("commands.locate.structure.success")))
-                            throw new AssertionError("actual command component differs "+msg);
-                        boolean repeated=false;try{phase.pollAnswer();}catch(IllegalStateException expected){repeated=true;}
-                        if(!repeated)throw new AssertionError("nearest answer consumed twice");
+                        // Worker is now in a real physical lookup reached only by the
+                        // map pass. The answer is already available while that read waits.
+                        if(!mapGate.entered.await(10,TimeUnit.SECONDS))throw new AssertionError("did not reach real map-only lookup");
+                        try{
+                            if(phase.pollReads()||!phase.receipts().isEmpty()||
+                                    level.loadingLevel(A)<=44||level.loadingLevel(MAP)<=44)
+                                throw new AssertionError("map stage accepted before second arrival");
+                            var msg=PlayChatPresentation.decodeSystem(StockLocateCommand.response(got));
+                            var content=(CompoundTag)msg.content();var with=(ListTag)content.children().get("with");
+                            if(!((CompoundTag)with.elements().getFirst()).children().get("").equals(new StringTag(TARGET))||
+                                    !((CompoundTag)with.elements().getLast()).children().get("").equals(new IntTag(128))||
+                                    !content.children().get("translate").equals(new StringTag("commands.locate.structure.success")))
+                                throw new AssertionError("actual command component differs "+msg);
+                            boolean repeated=false;try{phase.pollAnswer();}catch(IllegalStateException expected){repeated=true;}
+                            if(!repeated)throw new AssertionError("nearest answer consumed twice");
+                        }finally{mapGate.release.countDown();}
                         await(phase::pollReads);
                         var receipts=phase.receipts();
                         if(!receipts.equals(List.of(
@@ -105,6 +114,47 @@ public final class StockLocateCommandOwnerTest {
                     if(!Arrays.equals(a,raw(region,A).orElseThrow())||!Arrays.equals(b,raw(region,B).orElseThrow())||
                             !Arrays.equals(k,raw(region,K).orElseThrow())||raw(region,NEAREST).isPresent())
                         throw new AssertionError("private command modified saved row/probe");
+                }
+                // Retiring another actual starts holder changes the source epoch
+                // after its nearest answer, while its second worker arrival is blocked.
+                var staleGate=new GateStorage(storage);
+                try(var scan=Executors.newSingleThreadExecutor();var chunks=Executors.newSingleThreadExecutor();
+                    var level=new TicketedStockLevel(1,1,staleGate,gen,chunks,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false));
+                    var phase=level.submitLocateCommand(command,4,source,scan).orElseThrow()){
+                    await(()->phase.pollAnswer().isPresent());
+                    if(!staleGate.entered.await(10,TimeUnit.SECONDS))throw new AssertionError("stale map lookup not blocked");
+                    level.requestStructureStarts(D);await(()->level.pollStructureStarts(D));
+                    for(int i=0;i<2;i++)level.ageTickets(true);
+                    if(level.loadingLevel(D)<=44)throw new AssertionError("fixture did not retire actual stage");
+                    boolean refused=false;try{phase.pollReads();}catch(IOException expected){refused=true;}
+                    if(!refused||!staleGate.cancelled.await(10,TimeUnit.SECONDS)||!phase.receipts().isEmpty()||
+                            level.loadingLevel(MAP)<=44||level.loadingLevel(A)<=44)
+                        throw new AssertionError("stale second arrival was admitted or worker not cancelled");
+                }
+                var cancelGate=new GateStorage(storage);
+                try(var scan=Executors.newSingleThreadExecutor();var chunks=Executors.newSingleThreadExecutor();
+                    var level=new TicketedStockLevel(1,1,cancelGate,gen,chunks,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false))){
+                    var phase=level.submitLocateCommand(command,4,source,scan).orElseThrow();
+                    await(()->phase.pollAnswer().isPresent());
+                    if(!cancelGate.entered.await(10,TimeUnit.SECONDS))throw new AssertionError("cancel map lookup not blocked");
+                    phase.close();
+                    if(!cancelGate.cancelled.await(10,TimeUnit.SECONDS)||!phase.receipts().isEmpty()||
+                            level.loadingLevel(MAP)<=44||level.loadingLevel(A)<=44)
+                        throw new AssertionError("closing command accepted reads or left worker running");
+                }
+                // The actual nearest result still arrives independently when a
+                // map-only physical row is outside this bounded implementation.
+                var mapBody=ChunkNbtDocument.read(raw(region,MAP).orElseThrow());
+                var mapFields=new LinkedHashMap<>(mapBody.tag().children());mapFields.put("status",new StringTag("minecraft:empty"));
+                write(region,mapBody.withTag(new CompoundTag(mapFields)));byte[] unsupportedMap=raw(region,MAP).orElseThrow();
+                try(var scan=Executors.newSingleThreadExecutor();var chunks=Executors.newSingleThreadExecutor();
+                    var level=new TicketedStockLevel(1,1,storage,gen,chunks,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false));
+                    var phase=level.submitLocateCommand(command,4,source,scan).orElseThrow()){
+                    await(()->phase.pollAnswer().isPresent());scan.submit(()->{}).get(20,TimeUnit.SECONDS);
+                    boolean refused=false;try{phase.pollReads();}catch(IOException expected){refused=true;}
+                    if(!refused||!phase.receipts().isEmpty()||level.loadingLevel(A)<=44||level.loadingLevel(MAP)<=44||
+                            !Arrays.equals(unsupportedMap,raw(region,MAP).orElseThrow()))
+                        throw new AssertionError("unsupported second arrival invented/installed reads");
                 }
                 // An unsupported early save must prevent the source answer itself,
                 // not become an invented negative or generate a replacement.
@@ -126,8 +176,37 @@ public final class StockLocateCommandOwnerTest {
                     if(level.submitLocateCommand(command,4,source,scan).isPresent())throw new AssertionError("unrecorded locate admitted");
                 }
             }
-            System.out.println("private actual operator locate: six exact native start witnesses, set probe and distinct nearest/map targets, native response formatter, 3 ordered actual stage admissions, no nearest write, early/audit/permission refused");
+            System.out.println("private actual operator locate: six exact native start witnesses, set probe and distinct nearest/map targets, native response formatter, 3 ordered actual stage admissions, separate real answer/map arrival, stale/retire/cancel and early/audit/permission refused");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+    }
+    private static final class GateStorage implements TicketedStockChunks.Storage {
+        final TicketedStockChunks.Storage actual;
+        final CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1),cancelled=new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicBoolean armed=new java.util.concurrent.atomic.AtomicBoolean(true);
+        GateStorage(TicketedStockChunks.Storage actual){this.actual=actual;}
+        @Override public StockLocateStarts locateStarts(ChunkPos at)throws IOException{
+            if(at.equals(MAP)&&armed.compareAndSet(true,false)){
+                entered.countDown();
+                try{release.await();}catch(InterruptedException stop){
+                    cancelled.countDown();Thread.currentThread().interrupt();throw new InterruptedIOException("actual map lookup cancelled");
+                }
+            }
+            return actual.locateStarts(at);
+        }
+        @Override public boolean supportsStartsStage()throws IOException{return actual.supportsStartsStage();}
+        @Override public boolean stockLocateUnkeyed()throws IOException{return actual.stockLocateUnkeyed();}
+        @Override public TicketedStockChunks.StartsRead readStartsStage(ChunkPos at)throws IOException{return actual.readStartsStage(at);}
+        @Override public Optional<TicketedStockChunks.StartsAcceptance> prepareStartsAcceptance(ChunkPos at,ChunkNbtDocument doc,
+                boolean generated,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
+            return actual.prepareStartsAcceptance(at,doc,generated,permitted);
+        }
+        @Override public boolean parkStartsStage(ChunkPos at,ChunkNbtDocument doc,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
+            return actual.parkStartsStage(at,doc,permitted);
+        }
+        @Override public SavedStructureIndex structureIndex(ChunkNbtDocument document){return actual.structureIndex(document);}
+        @Override public Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException{throw new AssertionError("map proof promoted FULL");}
+        @Override public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated data,
+                java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{throw new AssertionError("map proof published FULL");}
     }
     private static PreparedCohortService.Player player(String dim){
         var zeros=new Vec3(0,0,0);var position=new Vec3(415.5,64,415.75);

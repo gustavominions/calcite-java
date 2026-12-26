@@ -416,7 +416,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private void runNaturalTurn(java.util.random.RandomGenerator random)throws IOException{
         var batch=level.spawnCandidates();var cut=level.inhabitCut(batch);
         if(items!=null)items.tickOwnedNatural(batch,level.entityTickingColumns(),level.entityListing(),
-                timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal(),random,cut::accept);
+                timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal(),random,cut::accept,publishedFullEntityCut(level));
         else for(var at:batch.ordered())cut.accept(at);
         cut.finish();
     }
@@ -567,13 +567,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         // stock accessibility boundary; don't consult full()/block data
         // here (which may drain pending writes). If its resident rows
         // have not been admitted the item owner refuses the whole count.
-        return items.selectorItemCount(selectorAccessibleCut());
+        return items.selectorItemCount(publishedFullEntityCut(level));
     }
     @Override public java.util.OptionalLong selectorPigCount(List<String> tags){
         check();
-        return items==null?java.util.OptionalLong.empty():items.selectorPigCount(selectorAccessibleCut(),tags);
+        return items==null?java.util.OptionalLong.empty():items.selectorPigCount(publishedFullEntityCut(level),tags);
     }
-    private java.util.Set<calcite.world.ChunkPos> selectorAccessibleCut(){
+    /** Published FULL holders in the current demand cut. Read only:
+     * not a generation, storage drain, or resident admission. */
+    static java.util.Set<calcite.world.ChunkPos> publishedFullEntityCut(TicketedStockLevel level){
         var accessible=new java.util.HashSet<calcite.world.ChunkPos>();
         for(var pos:level.fullDemand())if(level.fullResident(pos))accessible.add(pos);
         return accessible;

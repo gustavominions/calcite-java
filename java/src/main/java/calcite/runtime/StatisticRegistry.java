@@ -122,6 +122,13 @@ public final class StatisticRegistry {
         return find(type, value).map(ignored -> name(type, value));
     }
 
+    /** Exact native stat type order followed by each value registry's ID order. */
+    List<String> criterionNames() {
+        var all=new java.util.ArrayList<String>();
+        for(String type:types)for(String value:names.get(registryOf(type)))all.add(name(type,value));
+        return List.copyOf(all);
+    }
+
     List<String> types() { return types; }
 
     String registryOf(String canonicalType) { return TYPE_REGISTRIES.get(lookup("stat_type", canonicalType)); }

@@ -551,11 +551,15 @@ final class LiveResidentMobs {
     // owner actually removes its row. This is independent of selectors,
     // hit targets and collision queries, which do test Alive.
     List<Vec3> population(String category,StockSpawnSettings settings){
-        return mobs.values().stream().filter(m->category.equals(settings.category(m.name))
-                &&!m.persistent()).map(m->m.pos).toList();
+        return population(category,settings,null);
     }
-    List<SpawnDensity> spawnDensity(){
-        return mobs.values().stream().filter(m->!m.persistent())
+    List<Vec3> population(String category,StockSpawnSettings settings,Set<ChunkPos> fullCut){
+        return mobs.values().stream().filter(m->(fullCut==null||fullCut.contains(m.column()))
+                &&category.equals(settings.category(m.name))&&!m.persistent()).map(m->m.pos).toList();
+    }
+    List<SpawnDensity> spawnDensity(){return spawnDensity(null);}
+    List<SpawnDensity> spawnDensity(Set<ChunkPos> fullCut){
+        return mobs.values().stream().filter(m->(fullCut==null||fullCut.contains(m.column()))&&!m.persistent())
                 .map(m->new SpawnDensity(m.name,m.pos)).toList();
     }
     void sunlight(java.util.function.ToDoubleFunction<BlockPos> source){sunlight=Objects.requireNonNull(source);}
@@ -696,8 +700,15 @@ final class LiveResidentMobs {
         follow(id,entity,player,mainHand,offHand,sight,null);
     }
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,ResidentHostileSight sight,String scoreboardName){
+        follow(id,entity,player,mainHand,offHand,sight,scoreboardName,true);
+    }
+    void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,
+                ResidentHostileSight sight,String scoreboardName,boolean naturalInLevel){
         var mode=player.profile().mode();
-        if(player.loaded()&&!player.profile().posture().changingDimension()
+        // A removed death-animation player can still have a loaded
+        // motion snapshot. Its actual session entity-presence flag, not
+        // the load/respawn posture, owns this natural cut.
+        if(naturalInLevel&&player.loaded()&&!player.profile().posture().changingDimension()
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
             naturalPlayers.put(id,new NaturalPlayer(entity,player.position()));
         else naturalPlayers.remove(id);

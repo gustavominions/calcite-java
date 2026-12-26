@@ -226,9 +226,9 @@ can be rendered by the existing native-format command response. A
 later explicit owner cut consumes its real map selection through the
 ordered level-44 stage owner. There is no map read ticket at answer
 acceptance. No captured output, synthetic structure body or arbitrary
-coordinate is inserted. The bounded worker currently completes both
-passes before handing its answer back; this is not evidence of native
-independent answer/reads arrival timing.
+coordinate is inserted. The worker now hands its actual nearest answer back before computing
+the second map-read pass, as described in the separate arrival proof
+below. No native packet-loop timing is implied.
 
 StockLocateCommandOwnerTest runs the actual stock fixed Nether seed 42,
 operator source (415.5,64,415.75), direct bastion_remnant command.
@@ -299,3 +299,91 @@ This is the bounded source-backed paired-read/repair prerequisite,
 not a native live POI-manager scheduling or independent POI-Future
 timing oracle. General empty/proto compatibility, orphan live POI
 state and public command/replay timing remain outside this cut.
+
+## separate actual nearest and map worker arrivals
+
+Native `GenTask.Locate` in chunk_jobs.calx sends `found` before the
+subsequent `locate_reads` computation, retaining that same saved look.
+The bounded private worker now completes its nearest future immediately
+after the real set-probe search; the executor's separate actual map
+future is the result of the later map pass on the same immutable
+captured known view and physical-observation cache. Neither future is
+filled with captured output or a generated substitute for the other.
+The owner can accept/render the actual answer while the map worker
+is still running, but the second owner cut remains pending until that
+actual map future arrives. Only then may it apply known scans and
+enter the sequential real level-44/POI stage owner. A failed map
+selection does not retract the already accepted answer or invent an
+empty successful read list.
+
+The command fixture now holds the actual worker at its physical
+map-only lookup of (-21,47). The nearest response (304,~ ,480)
+and existing component formatter complete while that lookup is
+blocked, and second-poll/actual ticket admission remain pending until
+release. The later source order of three actual stage admissions and
+all six independent native starts witnesses are unchanged. Separate
+runs change the source holder epoch by accepting and retiring a real
+unrelated stage while the map lookup waits, or close the command
+while it waits: each interrupts the actual worker and accepts no
+map read/ticket. A present unsupported map-only row also preserves
+the actual nearest answer but refuses the later read selection
+without writing the row or making up a successful map completion.
+This proves independent arrival on the private actual owner, not
+native packet-loop arrival/timing or whole replay. Public dispatch
+and recording/replay guards remain unchanged.
+
+## private actual generated-locate tag 80 cut
+
+The private direct command owner can explicitly take an ordinary
+record/replay tape, separate from the stock FULL/view/Play diagnostic
+tape. This bounded fixture forces late command admission (one actual
+verified operator command at queue index zero). It records the actual
+late Asked at the pinned dimension slot, real Answered only after its
+nearest worker arrival, and real Reads only after its separate map
+worker arrival. A replay asks the actual parser/source owner to submit
+the same command and computes both source results from the physical
+world and generator again. At a matching recorded cut it compares
+every result field except diagnostic elapsed nanos, including scans
+and the ordered read coordinates. It returns the actual independently
+generated answer; a recording never supplies a structure answer,
+map selection, packet body, chunk or POI repair. A later recorded
+cut cannot be made visible early even if the actual worker completed.
+
+Only a matching tag-80 arrival allows the private phase to proceed.
+If the recorded arrival precedes actual completion, a ten-second
+bounded wait is permitted solely on the already submitted real nearest
+or map future, never another command or arbitrary recorded coordinate.
+After the matched Reads it enters the existing actual ordered
+level-44/POI stage owner. Native SavedLook's clean absent-slot behavior
+is also preserved: it neither keeps that observation nor emits a scan,
+so the next pass actually checks that missing slot again.
+
+StockLocateCommandTag80Test records a real parsed late operator
+bastion_remnant command on physical seed-42 fixed Nether, then reopens
+two independent pre-command world snapshots. The first replay has
+actual results eager before their permitted cut; the second deliberately
+holds both real arrivals until the recorded cut, exercising both
+actual bounded waits. Three tag-80 records over four private fixture
+ticks are consumed in native Asked(dim 1), Answered(0), Reads(0)
+order. Both reconstructed command response buffers are 381 bytes,
+byte-for-byte equal and zero tape packet-hash differences. Both run
+three actual ordered level-44/POI stage admissions; ordinary expiry
+parks the exact same 45,196 decompressed document bytes, including
+43,295 native-oracle inner start bytes. The original physical slots
+remain unchanged and the nearest-only candidate never receives a
+ticket or save. A wrong recorded nearest position and a wrong
+recorded map-read coordinate each refuse before any stage is installed
+or generated body is written. These are negative test stimuli, not
+accepted replay data.
+
+These are private actual component/owner cuts, not an official client
+or full TCP replay. The fixture uses sent(17,actualResponse) to compare
+the actual formatter hash under a fixture connection label; no socket
+is opened. It explicitly invokes the same parsed command in each
+world, with no recorded raw command packet. Its ordered read turn
+drains actual jobs inside one fixture tick; native general main-thread
+packet-loop waits, level-44 asynchronous timing within a full stock
+recording, arbitrary interleaved commands and generalized contexts
+remain unproved. The ordinary stock-view diagnostic tape is refused
+by this owner and the general replay driver still identifies and
+refuses tag 80. Public cached-only locate dispatch is not expanded.

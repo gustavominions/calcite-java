@@ -1226,7 +1226,12 @@ public final class LiveItemEntities {
     }
     void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,
                          ResidentHostileSight sight,java.util.function.Supplier<Stack> held,String scoreboardName){
-        check();projectilePlayers.follow(id,entity,player,held);mobs.follow(id,entity,player,mainHand,offHand,sight,scoreboardName);
+        followSnowballs(id,entity,player,mainHand,offHand,sight,held,scoreboardName,true);
+    }
+    void followSnowballs(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,
+                         ResidentHostileSight sight,java.util.function.Supplier<Stack> held,String scoreboardName,boolean naturalInLevel){
+        check();projectilePlayers.follow(id,entity,player,held);
+        mobs.follow(id,entity,player,mainHand,offHand,sight,scoreboardName,naturalInLevel);
     }
     void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){
         check();mobs.bindResidentTeams(save);
@@ -1354,12 +1359,21 @@ public final class LiveItemEntities {
     }
     void tickOwnedNatural(TicketedStockLevel.SpawnCandidates candidates,Collection<ChunkPos> active,
             Map<ChunkPos,Long> listing,long time,int difficulty,java.util.random.RandomGenerator ownerRandom,LiveNaturalSpawning.Inhabit inhabit)throws IOException{
+        tickOwnedNatural(candidates,active,listing,time,difficulty,ownerRandom,inhabit,null);
+    }
+    void tickOwnedNatural(TicketedStockLevel.SpawnCandidates candidates,Collection<ChunkPos> active,
+            Map<ChunkPos,Long> listing,long time,int difficulty,java.util.random.RandomGenerator ownerRandom,
+            LiveNaturalSpawning.Inhabit inhabit,Set<ChunkPos> fullCut)throws IOException{
         check();
         if(spawning==null){for(var pos:candidates.ordered())inhabit.tick(pos);return;}
         var listed=java.util.Collections.unmodifiableSet(new LinkedHashSet<>(listing.keySet()));
         for(var pos:listed)if(world.available(pos))activate(pos);
+        // Capture the known physical resident count boundary separately
+        // from the ticking/ordered spawn candidates. Withdrawal can leave
+        // rows admitted until the end-of-turn save and unload.
+        var counted=fullCut==null?null:Set.copyOf(fullCut);
         spawning.tickOwnedCandidates(candidates.tracked(),candidates.ordered(),listed,new LinkedHashSet<>(active),
-                time,difficulty,this::activate,this::untouchedCount,ownerRandom,inhabit);
+                time,difficulty,this::activate,category->untouchedCount(category,counted),ownerRandom,inhabit,counted);
     }
     void tickAfterNatural(Collection<ChunkPos> ticking,Map<ChunkPos,Long> listing,long gameTime,int difficulty)throws IOException{
         var cut=prepareResidents(ticking,Objects.requireNonNull(listing));
@@ -1465,12 +1479,16 @@ public final class LiveItemEntities {
         }
         return true;
     }
-    private long untouchedCount(String category){
+    private long untouchedCount(String category){return untouchedCount(category,null);}
+    private long untouchedCount(String category,Set<ChunkPos> fullCut){
         long count=0;
-        for(var column:columns.values())for(var row:column.untouched){
-            var f=row.children();
-            if(f.get("PersistenceRequired") instanceof calcite.wire.NbtCodec.ByteTag p&&p.value()!=0)continue;
-            if(f.get("id") instanceof calcite.wire.NbtCodec.StringTag id&&category.equals(spawnSettings.category(id.value())))count++;
+        for(var entry:columns.entrySet()){
+            if(fullCut!=null&&!fullCut.contains(entry.getKey()))continue;
+            for(var row:entry.getValue().untouched){
+                var f=row.children();
+                if(f.get("PersistenceRequired") instanceof calcite.wire.NbtCodec.ByteTag p&&p.value()!=0)continue;
+                if(f.get("id") instanceof calcite.wire.NbtCodec.StringTag id&&category.equals(spawnSettings.category(id.value())))count++;
+            }
         }
         return count;
     }
