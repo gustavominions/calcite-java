@@ -35,6 +35,9 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     private final boolean staticStockFaces;
     private final Effects effects;
     private final RandomGenerator random;
+    @FunctionalInterface interface SourceCandleVibrations {void doused(BlockPos pos,int before,int after);}
+    private SourceCandleVibrations sourceCandleVibrations;
+    void sourceCandleVibrations(SourceCandleVibrations output){sourceCandleVibrations=Objects.requireNonNull(output);}
     private final int water, lava;
     private final boolean fastLava, waterSources, lavaSources;
     private final Map<Integer,State> states = new HashMap<>();
@@ -269,6 +272,29 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public int withWaterlogged(int state) { return waterloggable(state) ? property(state, "waterlogged", "true") : state; }
     @Override public int withoutLit(int state) {
         return describe(state).properties().containsKey("lit") ? property(state, "lit", "false") : state;
+    }
+    static boolean validSourceCandleDouse(int before,int after){
+        var r=VanillaWorldRegistries.v26_4_1();
+        if(before<0||after<0||before>=r.blockStates().size()||after>=r.blockStates().size())return false;
+        String block=r.blockName(r.blockType(before));
+        if(!block.equals("minecraft:candle")&&!block.endsWith("_candle")||r.blockType(before)!=r.blockType(after))return false;
+        String b=r.commandText(before);
+        return b.contains(",lit=true,")&&b.contains(",waterlogged=false")&&
+                r.commandText(after).equals(b.replace(",lit=true,",",lit=false,").replace(",waterlogged=false",",waterlogged=true"));
+    }
+    @Override public void douseSourceCandle(BlockPos pos,int before,int wetUnlit){
+        if(sourceCandleVibrations==null){
+            FlowingFluid.World.super.douseSourceCandle(pos,before,wetUnlit);
+            return;
+        }
+        if(!validSourceCandleDouse(before,wetUnlit))return;
+        try{
+            world.replaceSourceDousedCandle(pos,before,wetUnlit,()->{
+                effects.stockSound(pos,"minecraft:block.candle.extinguish",1f,1f);
+                sourceCandleVibrations.doused(pos,before,wetUnlit);
+                scheduleDefault(pos,water);
+            });
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     @Override public void set(BlockPos pos, int state, int flags, int limit) {
         try { world.replace(pos, state, flags & 3); } catch (IOException e) { throw new UncheckedIOException(e); }

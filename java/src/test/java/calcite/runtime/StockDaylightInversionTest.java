@@ -151,9 +151,9 @@ public final class StockDaylightInversionTest {
             }
             check(edits.equals(List.of(
                     new Edit(A,2,detector(15,true)),new Edit(A,3,detector(0,true)),
-                    new Edit(B,2,detector(0,false)),new Edit(B,3,detector(15,false)),new Edit(LAMP_B,3,lamp(true)),
-                    new Edit(C,2,detector(0,true)),new Edit(LAMP_A,3,lamp(false)),
-                    new Edit(A,2,detector(0,false)),new Edit(A,3,detector(3,false)),new Edit(LAMP_A,3,lamp(true)),
+                    new Edit(B,2,detector(0,false)),new Edit(B,3,detector(15,false)),new Edit(LAMP_B,2,lamp(true)),
+                    new Edit(C,2,detector(0,true)),new Edit(LAMP_A,2,lamp(false)),
+                    new Edit(A,2,detector(0,false)),new Edit(A,3,detector(3,false)),new Edit(LAMP_A,2,lamp(true)),
                     new Edit(B,2,detector(15,true)),new Edit(B,3,detector(4,true)),
                     new Edit(C,2,detector(0,false)),new Edit(C,3,detector(3,false)))),"ordered inversion/strength/receiver publications "+edits);
         }finally{try(var fs=Files.walk(dir)){for(var f:fs.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}

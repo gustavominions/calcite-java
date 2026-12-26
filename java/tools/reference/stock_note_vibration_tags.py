@@ -31,7 +31,9 @@ def emit(path):
             for key in values("block/"+name.removeprefix("minecraft:")):
                 result.update(expand(key[1:]) if key.startswith("#") else [key])
             return result
-        assert not ({"minecraft:cauldron","minecraft:water_cauldron","minecraft:powder_snow_cauldron"} & expand("dampens_vibrations"))
+        dampening=expand("dampens_vibrations")
+        assert not ({"minecraft:cauldron","minecraft:water_cauldron","minecraft:powder_snow_cauldron"} & dampening)
+        assert not any(name=="minecraft:candle" or name.endswith("_candle") for name in dampening)
         for key in sorted(values("block/wool")):
             print(key)
 

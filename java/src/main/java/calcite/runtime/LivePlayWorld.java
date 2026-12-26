@@ -345,6 +345,21 @@ public final class LivePlayWorld {
         return edit;
     }
 
+    /** A scheduled source-water lit stock candle's wet/unlit flags11
+     * replacement; retain sound, post and water schedule after durability. */
+    boolean replaceSourceDousedCandle(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        if(!LiveFluidWorld.validSourceCandleDouse(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,11,new PowerFeedback(null,after));
+        flush();
+        return true;
+    }
+
     /** Stock weather fill: changes only a real cauldron layer and retains
      * its source-less post after the durable flags3 publication, including retry. */
     boolean replacePrecipitatedCauldron(BlockPos pos,int expected,int state,Runnable after)throws IOException{
@@ -462,6 +477,24 @@ public final class LivePlayWorld {
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
         queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(sound,refresh));
+        flush();
+        return true;
+    }
+
+    /** A stock bulb receiver's rising feedback precedes the flags-3
+     * outward block publication, once that exact edit is durable. */
+    boolean replaceCopperBulbPower(BlockPos pos,int expected,int state,Runnable sound)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int kind=registry.blockType(expected);
+        if(!LiveBlockUpdates.stockCopperBulbKind(kind)||registry.blockType(state)!=kind
+                ||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,sound==null?null:new PowerFeedback(sound,null));
         flush();
         return true;
     }

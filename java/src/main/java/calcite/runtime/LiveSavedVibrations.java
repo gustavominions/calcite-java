@@ -155,6 +155,11 @@ final class LiveSavedVibrations {
         }catch(IllegalArgumentException|IllegalStateException invalid){return false;}
     }
 
+    /** Only the real stock source-water lit candle douse after its committed state and sound. */
+    void sourceCandleDoused(BlockPos from,int before,int after){
+        if(particle==null||!LiveFluidWorld.validSourceCandleDouse(before,after)||world.state(from).orElse(-1)!=after)return;
+        postSourceLess(from,"minecraft:block_change");
+    }
     /** Only an actual, durably published stock weather empty/layered cauldron fill. */
     void cauldronFilled(BlockPos from,int before,int after){
         if(particle==null||!LivePrecipitation.validFill(before,after)||world.state(from).orElse(-1)!=after)return;

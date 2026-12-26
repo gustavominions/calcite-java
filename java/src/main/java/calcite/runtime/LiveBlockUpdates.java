@@ -753,13 +753,13 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsNeighbor(int s) {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
-                || name(s).endsWith("copper_bulb")||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s);
+                || stockCopperBulbKind(registry.blockType(s))||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s);
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -838,6 +838,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(next==0){
                 if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             }else if(next!=s)try{world.replace(pos,next,flags&2);}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveHangingMoss.handles(s)){
+            try{LiveHangingMoss.shape(s,pos,flags,world,fluids,this::blockKind);}
             catch(IOException failure){throw new UncheckedIOException(failure);}
             return;
         }
@@ -992,14 +997,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 set(pos,with(s,"powered",Boolean.toString(powered)));
             }
         } else if (is(s, "redstone_lamp")) {
-            if (powered && !flag(s,"lit")) set(pos, with(s,"lit","true"));
+            if (powered && !flag(s,"lit")) lampLit(pos,s,true);
             else if (!powered && flag(s,"lit")) world.scheduleBlock(blockKind(s), pos, 4, 0);
-        } else if (name(s).endsWith("copper_bulb")) {
-            if (powered != flag(s,"powered")) {
-                int next = with(s,"powered",Boolean.toString(powered));
-                if (powered) next = with(next,"lit",Boolean.toString(!flag(s,"lit")));
-                set(pos, next);
-            }
+        } else if (stockCopperBulbKind(registry.blockType(s))) {
+            bulbPower(pos,s,powered);
         } else if (is(s, "redstone_wire")) {
             updateWire(pos,s);
         } else if (is(s,"repeater")) {
@@ -1011,6 +1012,26 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         } else if (is(s,"redstone_torch") || is(s,"redstone_wall_torch")) {
             world.scheduleBlock(blockKind(s), pos, 2, 0);
         }
+    }
+    static boolean stockCopperBulbKind(int kind){return kind>=1214&&kind<=1221;}
+    /** CopperBulbBlock.checkAndFlip: only a rising edge flips light and clicks. */
+    private void bulbPower(BlockPos pos,int s,boolean powered){
+        if(powered==flag(s,"powered"))return;
+        int next=with(s,"powered",Boolean.toString(powered));
+        Runnable sound=null;
+        if(powered){
+            boolean lit=!flag(s,"lit");
+            next=with(next,"lit",Boolean.toString(lit));
+            sound=()->fluids.stockSound(pos,lit?"minecraft:block.copper_bulb.turn_on":"minecraft:block.copper_bulb.turn_off",1f,1f);
+        }
+        try{world.replaceCopperBulbPower(pos,s,next,sound);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** RedstoneLampBlock receiver and tick both use UPDATE_CLIENTS only;
+     * shape propagation still runs, but not an unrelated neighbor notification. */
+    private void lampLit(BlockPos pos,int s,boolean lit){
+        try{world.replace(pos,with(s,"lit",Boolean.toString(lit)),2);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Dispatch after the scheduled kind has been checked against the current block. */
     public void tick(int kind, BlockPos pos) {
@@ -1053,6 +1074,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             soilPushUp.accept(pos);
             try{world.replace(pos,LiveSoilCover.DIRT,3);}
             catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveHangingMoss.handles(s)){
+            if(LiveHangingMoss.support(pos,world,fluids)==0
+                    &&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
+                fluids.event(pos,2001,s);
             return;
         }
         if(LiveGrowingPlants.handles(s)){
@@ -1141,7 +1168,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 if(is(s,"stone_button")||is(s,"polished_blackstone_button"))stoneButtonVibrations.accept(pos);
             }
         } else if (is(s,"redstone_lamp")) {
-            if (flag(s,"lit") && !signals.hasNeighbor(pos,true)) set(pos,with(s,"lit","false"));
+            if (flag(s,"lit") && !signals.hasNeighbor(pos,true)) lampLit(pos,s,false);
         } else if (is(s,"comparator")) {
             tickComparator(s,pos);
         } else if (is(s,"repeater")) {

@@ -106,7 +106,7 @@ public final class StockDaylightOwnerTest {
                     var world=new LivePlayWorld(level,true,e->{
                         if(e.block()==null)return;
                         var p=calcite.world.BlockPos.unpack(e.block().packedPosition());
-                        check(wref[0].updateFlags()==3,"native flags");edits.add(new Edit(new BlockPos(p.x(),p.y(),p.z()),e.block().stateId()));
+                        check(wref[0].updateFlags()==(R.blockType(e.block().stateId())==R.blockType(LAMP_KIND)?2:3),"native detector/lamp flags");edits.add(new Edit(new BlockPos(p.x(),p.y(),p.z()),e.block().stateId()));
                         bref[0].changed(e,wref[0].updateFlags());
                     });wref[0]=world;world.bind(sim);
                     var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){

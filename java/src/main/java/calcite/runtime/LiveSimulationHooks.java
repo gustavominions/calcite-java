@@ -87,6 +87,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     }
     public void bindSavedVibrations(LiveBlockPublications out,String dimension){
         vibrations.feedback((at,sensor,ticks)->out.vibration(dimension,at,sensor,ticks));
+        fluids.sourceCandleVibrations(vibrations::sourceCandleDoused);
         blocks.notes.poweredVibrations(vibrations::notePowered);
         blocks.fenceGateVibrations(vibrations::fenceGatePowered);
         blocks.trapdoorVibrations(vibrations::poweredTrapdoorCandidate);

@@ -202,10 +202,10 @@ public final class StockComparatorSwitchTest {
                 check(TICKS.read(CENTER,doc.tag()).blocks().isEmpty(),"no invented comparator or repeater ticks");
             }
             check(edits.equals(List.of(new Edit(A,2,comparator(true,true)),new Edit(A,2,comparator(true,false)),
-                    new Edit(B,2,comparator(true,true)),new Edit(B,2,comparator(false,true)),new Edit(LAMP_B,3,lamp(true)),
+                    new Edit(B,2,comparator(true,true)),new Edit(B,2,comparator(false,true)),new Edit(LAMP_B,2,lamp(true)),
                     new Edit(REPEATER,3,repeater(2)),new Edit(REPEATER,3,repeater(3)),new Edit(REPEATER,3,repeater(4)),new Edit(REPEATER,3,repeater(1)),
-                    new Edit(LAMP_A,3,lamp(false)),new Edit(A,2,comparator(false,false)),new Edit(A,2,comparator(false,true)),
-                    new Edit(LAMP_A,3,lamp(true)),new Edit(B,2,comparator(true,true)))),"exact ordered publications "+edits);
+                    new Edit(LAMP_A,2,lamp(false)),new Edit(A,2,comparator(false,false)),new Edit(A,2,comparator(false,true)),
+                    new Edit(LAMP_A,2,lamp(true)),new Edit(B,2,comparator(true,true)))),"exact ordered publications "+edits);
         }finally{try(var fs=Files.walk(dir)){for(var f:fs.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
         System.out.println("5 comparator switches, 5 exact actor-excluded registered bodies, immediate output+front refresh, 4 repeater delays, 14 ordered publications, 6 refusals, durable refusal/retry and Anvil reopen");
     }

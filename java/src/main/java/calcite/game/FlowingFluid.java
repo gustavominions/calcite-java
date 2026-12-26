@@ -94,6 +94,14 @@ public final class FlowingFluid {
         void event(BlockPos pos, int id, int data);
         void sound(BlockPos pos, String id);
         void blockChanged(BlockPos pos);
+        /** Exact source-water lit candle path; live stock may retain its
+         * sound, source event and water scheduling with the committed cell. */
+        default void douseSourceCandle(BlockPos pos,int before,int wetUnlit){
+            set(pos,wetUnlit,11,UPDATE_LIMIT);
+            sound(pos,"block.candle.extinguish");
+            blockChanged(pos);
+            scheduleDefault(pos,waterFluid());
+        }
     }
 
     private static final Rules VANILLA_RULES = new Rules() {};
@@ -298,9 +306,8 @@ public final class FlowingFluid {
             }
             world.set(pos, world.withoutLit(wet), UPDATE_ALL, UPDATE_LIMIT);
         } else if (world.candle(state) && world.lit(state)) {
-            world.set(pos, world.withoutLit(wet), 11, UPDATE_LIMIT);
-            world.sound(pos, "block.candle.extinguish");
-            world.blockChanged(pos);
+            world.douseSourceCandle(pos,state,world.withoutLit(wet));
+            return;
         } else {
             world.set(pos, wet, UPDATE_ALL, UPDATE_LIMIT);
             if (world.driedGhast(state)) {
