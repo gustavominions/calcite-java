@@ -111,9 +111,16 @@ public final class StockPlayerRecipes {
             Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
             Function<String,Consumer<List<Stack>>> specialReceipts, IntFunction<Integer> mapScales,
             Predicate<String> usable) {
+        return stacks(enabled,catalog,receipts,specialReceipts,mapScales,usable,
+                result->mapScales instanceof StockMapScaling maps?maps.process(result):result);
+    }
+    static PlayerCrafting.Stacks<Stack> stacks(Predicate<Recipe<Stack>> enabled, StockCraftingRecipes catalog,
+            Function<Recipe<Stack>,Consumer<List<Stack>>> receipts,
+            Function<String,Consumer<List<Stack>>> specialReceipts, IntFunction<Integer> mapScales,
+            Predicate<String> usable,java.util.function.UnaryOperator<Stack> postProcess) {
         return new PlayerCrafting.Stacks<>() {
             @Override public Stack craftedResult(Stack result) {
-                return mapScales instanceof StockMapScaling maps ? maps.process(result) : result;
+                return postProcess.apply(result);
             }
             @Override public Consumer<List<Stack>> recipeReceipt(Recipe<Stack> recipe) { return receipts.apply(recipe); }
             @Override public Consumer<List<Stack>> specialReceipt(String recipe) { return specialReceipts.apply(recipe); }

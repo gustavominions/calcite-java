@@ -1,0 +1,68 @@
+module rig.port_explorer_map_scale
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import json.tree.{Json}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams}
+import resources.identifier.{Identifier}
+import world.recipes.{Recipes,Recipe,Crafting,Ingredient}
+import world.crafting.{Input,result}
+import world.menu.{map_post_processed}
+import world.maps.{MapData,Carrier,Carriers}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn wire(stack:Tag?,streams:Streams,r:Registries)->String{
+    var w=Writer.new()
+    streams.write_stack(stack,Json.Null,r,mut w)
+    assert(w.problem()==none,"native stack wire")
+    return hex(w.into_bytes())
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    var codecs=ItemCodecs.new(Shared(r.copy()))
+    codecs.bind_defaults()
+    let streams=Streams.new()
+    // Exact pinned stock recipe declaration and its resolved extendable_maps
+    // tag (only filled_map). No network, server construction or broad build.
+    let kind=String("minecraft:crafting_special_mapextending")
+    let raw=parse(String("\{type:\"minecraft:crafting_special_mapextending\",map:\"#minecraft:extendable_maps\",material:\"minecraft:paper\",result:\{\}\}"))!
+    var maps=Set<String>();maps.insert(String("minecraft:filled_map"))
+    var papers=Set<String>();papers.insert(String("minecraft:paper"))
+    let recipes=Recipes{all:[Recipe{id:Identifier{namespace:String("minecraft"),path:String("map_extending")},kind:kind.copy(),value:raw}],
+        crafting:[Crafting{at:0,kind:kind,parts:[(String("map"),Ingredient{items:maps}),(String("material"),Ingredient{items:papers})]}]}
+    let map=parse(String(#"{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":3,"minecraft:map_decorations":{"+":{type:"minecraft:mansion",x:15d,z:20d,rotation:180f}}}}"#))!
+    let paper=parse(String(#"{id:"minecraft:paper",count:1}"#))!
+    var grid=List<Tag?>()
+    for i in 0..9{grid.push(some(if i==4{map.copy()}else{paper.copy()}))}
+    var input=Input.of(3,3,grid)
+    input.map_scales.push((3,0))
+    var warned=List<String>()
+    let preview=result(recipes,input,codecs,mut warned)!
+    assert(warned.is_empty(),"native recipe warnings")
+    println("{wire(some(preview.copy()),streams,r)}")
+    let idhash=codecs.component_hash(String("minecraft:map_id"),codecs.component(preview.copy(),String("minecraft:map_id"))!)
+    let markhash=codecs.component_hash(String("minecraft:map_decorations"),codecs.component(preview.copy(),String("minecraft:map_decorations"))!)
+    println("{idhash} {markhash}")
+    let (made,record)=map_post_processed(some(preview),codecs,[(3,0,false)],4)
+    assert(record==some((4,3,false)),"native fresh map ID")
+    println("{wire(made.copy(),streams,r)}")
+    let source=MapData.fresh(0.0,0.0,0,false,false,String("minecraft:overworld"))
+    var d=source.scaled()
+    let p=Carrier{entity:1,serial:1,name:String("collector"),dimension:String("minecraft:overworld"),x:0.0,z:0.0,y_rot:0.0f32,maps:[(String("minecraft:filled_map"),4)],hidden:false}
+    _=d.tick_carried_by(p.copy(),made!,4,Carriers.of([p.copy()]),0,none)
+    let sent=d.update_for(1,1)!
+    let patch=sent.patch!
+    var marks=List<MapDecorationShown>()
+    for m in sent.decorations!{marks.push(MapDecorationShown{kind:m.kind,x:m.x,y:m.y,rot:m.rot,name:none})}
+    var writer=Writer.new()
+    write_packet(ClientboundMapItemData{map:4,scale:sent.scale,locked:sent.locked,decorations:MapDecorationsShown{shown:some(marks)},patch:MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}},State.Play,mut writer)
+    println("{hex(writer.into_bytes())}")
+}

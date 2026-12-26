@@ -2140,6 +2140,11 @@ public final class StockItemData {
         return hashNormalized(normalizePlay(raw));
     }
 
+    /** Native click predictions hash the persistent result fields, not the wire-only SCALE. */
+    public static HashedStack hashVisibleMapResult(Stack preview)throws ProtocolException {
+        return hashNormalized(normalizePlay(REGISTRY.ordinaryMapResult(preview)));
+    }
+
     static HashedStack hashVisible(Stack raw, boolean detached) throws ProtocolException {
         return hashNormalized(normalize(raw, detached));
     }

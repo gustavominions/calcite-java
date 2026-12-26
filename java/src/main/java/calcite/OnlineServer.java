@@ -480,7 +480,7 @@ final class OnlineServer {
                                     return rules.known(name)&&!rules.number(name);
                                 });
                         if(scalar.isPresent())return scalar.orElseThrow();
-                        return java.util.Objects.requireNonNull(scoreboard.get()).triggerSuggestions(player,request);
+                        return java.util.Objects.requireNonNull(scoreboard.get()).suggestions(player,request,operatorLevel(player.id()));
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {

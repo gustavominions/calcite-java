@@ -855,7 +855,7 @@ final class LiveResidentMobs {
                 }
                 // isImmobile disables AI input, not ordinary residual motion. The
                 // dead body's living-only inside/landing effects remain skipped.
-                corpseTravel(m,from,activate);
+                corpseTravel(m,from,activate,owner);
                 m.endTurn();m.age++;dirty.add(from);
                 continue;
             }
@@ -1062,25 +1062,60 @@ final class LiveResidentMobs {
                 ||f.containsKey("RootVehicle")||f.containsKey("NoPhysics")||f.containsKey("FallFlying"))return false;
         return owner.simpleVerticalResidents(from);
     }
-    private void corpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate)throws IOException{
-        if(!m.ground||m.type.flying()||m.name.equals("minecraft:chicken")||m.noAi()||m.noGravity||m.wards!=null||!m.equipment.isEmpty())return;
+    private void corpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate,LiveItemEntities owner)throws IOException{
+        if(m.type.flying()||m.name.equals("minecraft:chicken")||m.noAi()||m.wards!=null||!m.equipment.isEmpty())return;
         var fields=m.original.children();
         if(fields.containsKey("attributes")||fields.containsKey("Passengers")||fields.containsKey("RootVehicle"))return;
         var v=m.velocity;
         var clipped=new Vec3(snapSmall(v.x()),snapSmall(v.y()),snapSmall(v.z()));
-        // On a witnessed neutral dry floor the ordinary default living travel
-        // applies, with no inputs or effects and no accumulated corpse fall.
-        var moved=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
-        if(moved==null)return;
+        // Keep the established default grounded neutral-floor death path.
+        if(m.ground&&!m.noGravity){
+            var old=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
+            if(old!=null){
+                finishCorpseTravel(m,from,activate,old,0);
+                return;
+            }
+        }
+        // CAL-3051: immobile suppresses all AI inputs, not travel. Restrict
+        // the new nonlanding/zero-fall carry to four unmodified adults and
+        // the existing pure air/neutral floor geometry owner. No custom
+        // body, sticky, water, peer or positive-fall effects are promoted.
+        if(m.growth==null||m.baby()||m.growth.age()!=0||m.growth.inLove()!=0||m.fireTicks!=0
+                ||m.impulse!=null||m.stuck!=LiveItemEntities.ResidentStuck.NONE
+                ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
+                ||fields.containsKey("active_effects")||!plainLifecycle(fields)
+                ||fields.containsKey("NoPhysics")||fields.containsKey("FallFlying")
+                ||!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")
+                        ||m.name.equals("minecraft:sheep")||m.name.equals("minecraft:mooshroom")))return;
+        var ask=new Vec3(clipped.x()+0.0,clipped.y()+0.0,clipped.z()+0.0);
+        if(!isolatedDryCarry(m,ask)||!owner.simpleCarryResidents(m.box(),ask))return;
+        boolean entryGround=m.ground;
+        var collision=!entryGround?world.simpleDryAir(m.pos,m.width(),m.height(),ask):null;
+        if(collision==null)collision=world.simpleDryFloor(m.pos,m.width(),m.height(),ask,entryGround);
+        if(collision==null)return;
+        double dy=collision.position().y()-m.pos.y();
+        // Positive-fall landing events/sounds need the full living fallOn
+        // owner even for a dying body. Do not extend that branch here.
+        if(collision.onGround()&&(m.fallDistance!=0||dy<0))return;
+        float friction=entryGround?1F-(1F-.6F)*1F:1F;
+        float across=friction*(1F-(1F-.91F)*1F),up=1F-(1F-.98F)*1F;
+        double gravity=m.noGravity?0:.08;
+        var carried=new Vec3(ask.x()*(double)across,
+                ((collision.onGround()?0:ask.y())-gravity)*(double)up,ask.z()*(double)across);
+        // Dead Mob.inside_walk passes an empty contact list, but still runs
+        // check_fall_dy. Pure dry air/neutral support cannot reset its fall
+        // along the native long-motion ray. Accumulate actual displacement.
+        double fall=m.fallDistance;
+        if(dy<0)fall-=dy;
+        if(collision.onGround())fall=0;
+        finishCorpseTravel(m,from,activate,new LiveItemEntities.Move(collision.position(),carried,collision.onGround()),fall);
+    }
+    private void finishCorpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate,LiveItemEntities.Move moved,double fall)throws IOException{
         var to=ChunkPos.containing(moved.position().x(),moved.position().z());
         if(!world.available(to))return;
         if(!from.equals(to))activate.at(to);
         relocate(m,moved.position());m.ground=moved.onGround();m.velocity=moved.velocity();
-        // CAL-3051 skips the dead body's inside walk, not check_fall_dy.
-        // The witnessed dry ordinary landing still resets the pending fall,
-        // and a corpse cannot be hurt again by that fall.
-        m.fallDistance=0;
-        dirty.add(to);
+        m.fallDistance=fall;dirty.add(to);
     }
     private static BlockPos eyesAt(Mob m){
         var p=m.pos;

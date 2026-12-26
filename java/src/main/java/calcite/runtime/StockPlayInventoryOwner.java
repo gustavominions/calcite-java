@@ -1363,6 +1363,17 @@ public final class StockPlayInventoryOwner {
             return;
         }
         if (!table.valid.getAsBoolean()) { closeInvalidTable(send); return; }
+        if(id==PlayContainerPackets.CLICK_ID&&table.grid[0]!=null&&
+                table.grid[0].patch().stream().anyMatch(c->c.component()==Component.MAP_POST_PROCESSING)){
+            var incoming=PlayContainerPackets.readHeader(body);var h=incoming.header();
+            // A map ID is durably allocated while taking the result. The
+            // existing throw/overflow path can fail after that allocation;
+            // do not activate that path without its own transactional owner.
+            if(h.slot()==0&&h.container()==table.id&&h.input()==PlayContainerPackets.Input.THROW){
+                PlayContainerPackets.readPredictions(incoming.payload(),new PlayContainerPackets.Bounds(items.itemCount(),items.componentCount()));
+                table.withOutput(send,table.menu::sendAll);return;
+            }
+        }
         table.withOutput(send, () -> table.binding.click(body));
     }
 
@@ -1531,13 +1542,14 @@ public final class StockPlayInventoryOwner {
         final InventoryMenu<Stack> menu;
         final PlayInventoryBinding<Stack> binding;
         Consumer<byte[]> output;
+        StockLockedMapDelivery.ExplorerTarget pendingCraftTarget;
         Table(int id, BooleanSupplier valid) {
             this.id = id; this.valid = Objects.requireNonNull(valid);
             menu = new InventoryMenu<>(this, 0, id);
             menu.installCrafting(StockPlayerRecipes.stacks(recipe -> true, catalog,
                     StockPlayInventoryOwner.this::recipeReceipt, StockPlayInventoryOwner.this::specialRecipeReceipt,
                     mapScaling == null ? ignored -> null : mapScaling,
-                    key->craftUsability.test(key)), recipes, PlayerCrafting.Layout.TABLE);
+                    key->craftUsability.test(key),this::processResult), recipes, PlayerCrafting.Layout.TABLE);
             binding = new PlayInventoryBinding<>(menu, new PlayContainerPackets.Bounds(items.itemCount(), items.componentCount()));
         }
         @FunctionalInterface interface Operation { void run() throws ProtocolException; }
@@ -1550,7 +1562,25 @@ public final class StockPlayInventoryOwner {
         @Override public boolean spectator(){return spectatorMode();}
         @Override public boolean infiniteMaterials(){return creativeMode();}
         @Override public void acted() {}
-        @Override public void crafted(Stack result,int counted) { countCraft(result,counted); }
+        private Stack processResult(Stack preview){
+            pendingCraftTarget=null;
+            if(mapScaling==null)return preview;
+            var source=StockLockedMapDelivery.explorerTarget(grid[5]);
+            var requested=StockLockedMapDelivery.explorerTarget(preview);
+            var result=mapScaling.process(preview);
+            var made=StockLockedMapDelivery.explorerTarget(result);
+            if(source!=null&&source.equals(requested)&&savedExplorerTarget(source)&&made!=null
+                    &&made.id()!=source.id()&&made.target().equals(source.target()))pendingCraftTarget=made;
+            return result;
+        }
+        @Override public void crafted(Stack result,int counted) {
+            var made=pendingCraftTarget;pendingCraftTarget=null;
+            if(made!=null&&made.equals(StockLockedMapDelivery.explorerTarget(result))
+                    &&(made.equals(StockLockedMapDelivery.explorerTarget(cursor))||
+                      StockLockedMapDelivery.savedExplorerTargets(inventory,selected).contains(made)))
+                savedExplorerTargets.add(made);
+            countCraft(result,counted);
+        }
         @Override public int craftingSelectedHotbar() { return selected; }
         @Override public Stack craftingTableOffhand() { return inventory.menuSlot(45); }
         @Override public void setCraftingTableOffhand(Stack stack) { inventory.setMenuSlot(45,stack); }
@@ -1590,15 +1620,19 @@ public final class StockPlayInventoryOwner {
         @Override public int slotMaximum(int n, Stack stack) { return itemMaximum(stack); }
         @Override public boolean quickMoveStackable(Stack stack) { return menuStackable(stack); }
         @Override public PlayContainerPackets.HashedStack hashVisible(Stack stack) {
-            try { return StockItemData.hashVisiblePlay(stack); } catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
+            try {
+                if(stack!=null&&sameMenuStack(grid[0],stack)&&stack.patch().stream().anyMatch(c->c.component()==Component.MAP_POST_PROCESSING))
+                    return StockItemData.hashVisibleMapResult(stack);
+                return StockItemData.hashVisiblePlay(stack);
+            } catch (ProtocolException failure) { throw new UncheckedIOException(failure); }
         }
         @Override public void sendFull(int state, List<Stack> slots, Stack carried) {
-            output.accept(encode(() -> PlayContainerPackets.writeContent(
-                    new PlayContainerPackets.ContentUpdate<>(id, state, slots, carried), items.stockMapCodec())));
+            output.accept(encode(() -> PlayContainerPackets.writeResultContent(
+                    new PlayContainerPackets.ContentUpdate<>(id, state, slots, carried), items.stockMapCodec(),items.stockMapResultCodec())));
         }
         @Override public void sendSlot(int state, int n, Stack stack) {
             output.accept(encode(() -> PlayContainerPackets.writeSlot(
-                    new PlayContainerPackets.SlotUpdate<>(id, state, (short)n, stack), items.stockMapCodec())));
+                    new PlayContainerPackets.SlotUpdate<>(id, state, (short)n, stack), n==0?items.stockMapResultCodec():items.stockMapCodec())));
         }
         @Override public void sendCursor(Stack stack) {
             output.accept(encode(() -> PlayContainerPackets.writeCursor(stack, items.stockMapCodec())));

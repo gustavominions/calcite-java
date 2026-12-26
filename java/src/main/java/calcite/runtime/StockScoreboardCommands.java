@@ -225,6 +225,16 @@ public final class StockScoreboardCommands {
         if(arg.startsWith("@"))return StockPlayerSelectors.select(arg,source,players).stream().map(PreparedCohortService.Player::name).toList();
         return List.of(arg);
     }
+    /** The running stock scoreboard's suggestion owner. Team names are the
+     * current committed fastutil-order projection, never a client guess. */
+    public synchronized calcite.wire.PlayCommandSuggestions.Response suggestions(
+            PreparedCohortService.Player player,calcite.wire.PlayCommandSuggestions.Request request,int permission) {
+        if(teams!=null){
+            var team=calcite.command.StockTeamSuggestions.suggestions(request,permission,teams::names,StockTeamBoard.COLORS);
+            if(team.isPresent())return team.orElseThrow();
+        }
+        return triggerSuggestions(player,request);
+    }
     public synchronized calcite.wire.PlayCommandSuggestions.Response triggerSuggestions(
             PreparedCohortService.Player player,calcite.wire.PlayCommandSuggestions.Request request) {
         var command=request.command();

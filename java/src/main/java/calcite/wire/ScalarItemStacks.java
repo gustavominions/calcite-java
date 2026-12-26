@@ -526,6 +526,49 @@ public final class ScalarItemStacks {
     /** Clientbound stock maps and the cosmetic saved-slot presentation projection. */
     public PlayContainerPackets.StackCodec<Stack> stockMapCodec() { return slotCodec(View.STOCK_MAP); }
 
+    /**
+     * The current stock map-extending result is a server-only preview.
+     * Validate every persistent field through the unchanged live slot codec.
+     * The transient SCALE is permitted only here, for a one-map result.
+     */
+    public Stack ordinaryMapResult(Stack preview)throws ProtocolException{
+        if(preview==null||preview.count()!=1||!knownItem(preview.item()).key().equals("minecraft:filled_map"))
+            throw new ProtocolException("invalid map-extending preview");
+        var ordinary=new ArrayList<Change>();
+        boolean scale=false,id=false;
+        for(var part:preview.patch()){
+            if(part.component()==Component.MAP_POST_PROCESSING){
+                if(scale||part.value()!=StockItemTransient.MapStep.SCALE)
+                    throw new ProtocolException("invalid transient map result");
+                scale=true;
+            }else {
+                if(part.component()==Component.MAP_ID){if(id||!(part.value() instanceof NumberValue n)||n.value()<0)
+                    throw new ProtocolException("invalid result map ID");id=true;}
+                ordinary.add(part);
+            }
+        }
+        if(!scale||!id||preview.patch().size()>PATCH_BUDGET)
+            throw new ProtocolException("missing map-extending result fields");
+        return normalize(new Stack(preview.item(),preview.count(),ordinary),View.STOCK_MAP);
+    }
+
+    /** Outbound result-slot codec only. Its read path remains ordinary stock. */
+    public PlayContainerPackets.StackCodec<Stack> stockMapResultCodec(){
+        return new PlayContainerPackets.StackCodec<>(){
+            @Override public Stack read(PacketReader r)throws ProtocolException{return stockMapCodec().read(r);}
+            @Override public void write(PacketWriter w,Stack value)throws ProtocolException{
+                if(value==null||value.patch().stream().noneMatch(c->c.component()==Component.MAP_POST_PROCESSING)){
+                    stockMapCodec().write(w,value);return;
+                }
+                var normal=ordinaryMapResult(value);
+                var patch=new ArrayList<>(normal.patch());
+                patch.add(new Change(Component.MAP_POST_PROCESSING,StockItemTransient.MapStep.SCALE));
+                var budget=new StockTree();budget.take(0);
+                writeNormalizedStack(w,new Stack(normal.item(),normal.count(),patch),false,View.STOCK_MAP,budget,0,false);
+            }
+        };
+    }
+
     /** ItemStackTemplate uses item before count and cannot represent an empty stack. */
     public PlayContainerPackets.StackCodec<Stack> stockTemplateCodec() {
         return new PlayContainerPackets.StackCodec<>() {
@@ -1216,6 +1259,10 @@ public final class ScalarItemStacks {
             throws ProtocolException {
         budget.take(depth);
         Stack stack = normalize(input, view, template && view == View.STOCK_MODELS);
+        writeNormalizedStack(w,stack,delimited,view,budget,depth,template);
+    }
+    private void writeNormalizedStack(PacketWriter w,Stack stack,boolean delimited,View view,StockTree budget,int depth,boolean template)
+            throws ProtocolException {
         if (stack == null) {
             if (template) throw new ProtocolException("empty stock item template");
             w.varInt(0);
