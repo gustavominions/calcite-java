@@ -83,7 +83,7 @@ public final class SavedPendingBlockEntity {
     private static final Set<String> FRESH_FULL=Set.of("minecraft:hopper","minecraft:shulker_box",
             "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
             "minecraft:chiseled_bookshelf","minecraft:shelf","minecraft:lectern","minecraft:decorated_pot",
-            "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor");
+            "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:daylight_detector");
 
     /** Ordinary loaded stock bodies have a distinct
      * waiting path: unlike DUMMY, their saved fields (even missing totals)
@@ -92,7 +92,7 @@ public final class SavedPendingBlockEntity {
     private static final Set<String> FULL_LOADED_PACKED=Set.of("minecraft:hopper","minecraft:shulker_box","minecraft:furnace",
             "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
             "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf",
-            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern","minecraft:banner");
+            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern","minecraft:banner","minecraft:daylight_detector");
     private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
     private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
@@ -108,7 +108,8 @@ public final class SavedPendingBlockEntity {
         String signal=savedSignalField(id.value());
         boolean pot=POT.equals(id.value()),sensor=SENSOR.equals(id.value())||CALIBRATED.equals(id.value());
         boolean lectern=LECTERN.equals(id.value()),banner=BANNER.equals(id.value());
-        if((COMPARATOR.equals(id.value())||pot||sensor||lectern||banner)&&f.containsKey("Items"))return null;
+        boolean daylight="minecraft:daylight_detector".equals(id.value());
+        if((COMPARATOR.equals(id.value())||pot||sensor||lectern||banner||daylight)&&f.containsKey("Items"))return null;
         for(var key:f.keySet()){
             if(TYPED_META.contains(key))continue;
             if(timers.contains(key)||key.equals(signal)){
@@ -222,7 +223,8 @@ public final class SavedPendingBlockEntity {
             // Only fully decoded families can leave this packed state;
             // malformed or unsupported rows retain their exact before-image.
             try{
-                if(type.equals(BANNER)){
+                if(type.equals("minecraft:daylight_detector"))out=new HashMap<>(); // native loaded has no additional fields
+                else if(type.equals(BANNER)){
                     out=readPackedBannerFields(f);
                 }else if(type.equals(LECTERN)){
                     var book=f.get("Book");
@@ -286,7 +288,7 @@ public final class SavedPendingBlockEntity {
             case "minecraft:shelf" -> {
                 out.put("Items",new ListTag(0,List.of()));out.put("align_items_to_bottom",new ByteTag((byte)0));
             }
-            case "minecraft:lectern","minecraft:decorated_pot" -> { /* Native empty fresh additional data. */ }
+            case "minecraft:lectern","minecraft:decorated_pot","minecraft:daylight_detector" -> { /* Native empty fresh additional data. */ }
             case "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor" -> {
                 out.put("last_vibration_frequency",new IntTag(0));
                 out.put("listener",new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0))));

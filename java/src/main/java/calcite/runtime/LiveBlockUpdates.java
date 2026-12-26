@@ -497,6 +497,35 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    boolean quietEmptyLectern(int state,calcite.game.AuthoritativeMovement.Mode mode){
+        return stockCakeCandles&&stockPlantUser(mode)&&StockLecternPlacement.empty(state);
+    }
+    /** Native LecternBlock.placeBook for ordinary writable book content.
+     * Its pre-state comparator notice has no target in the admitted geometry. */
+    PlayerBlockUse.BlockResult insertLecternBook(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
+        if(!stockCakeCandles||!StockLecternPlacement.empty(expected)||!StockLecternPlacement.book(held))
+            return PlayerBlockUse.BlockResult.EMPTY;
+        if(!stockPlantUser(mode)||flag(expected,"powered")||!Objects.equals(held,inventory.held()))return PlayerBlockUse.BlockResult.REFUSED;
+        // Native setChanged runs before has_book=true. Admit only known
+        // horizontal comparator-free cells, rechecked after flushing writes.
+        if(!StockLecternPlacement.noComparators(world,pos))return PlayerBlockUse.BlockResult.REFUSED;
+        try{
+            var book=StockLecternPlacement.bookTag(held);var old=world.blockEntity(pos);
+            if(book==null||old.isEmpty()||!StockLecternPlacement.row(pos,old.get()))return PlayerBlockUse.BlockResult.REFUSED;
+            int next=with(expected,"has_book","true");
+            Runnable finish=()->{
+                // The existing non-experimental source orientation consumes no RNG.
+                neighbors.around(Direction.DOWN.move(pos),blockKind(expected),pos,null,null);
+                fluids.stockSound(pos,"minecraft:item.book.put",1f,1f);
+                if(!Objects.equals(held,inventory.held()))throw new IllegalStateException("lectern held book changed before receipt");
+                if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))
+                    throw new IllegalStateException("lectern held book changed");
+            };
+            return world.insertLecternBook(pos,expected,next,old.get(),book,finish)?
+                    PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Native ComposterBlock.extractProduce on the actual seeded item owner. */
     PlayerBlockUse.BlockResult harvestComposter(BlockPos pos,int expected,calcite.game.AuthoritativeMovement.Mode mode,
             LiveItemEntities items){
@@ -1053,7 +1082,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveFaceSwitchSupport.handles(s)||LiveSignSupport.handles(s)||LiveBannerSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveFaceSwitchSupport.handles(s)||LivePressurePlateSupport.handles(s)||LiveSignSupport.handles(s)||LiveBannerSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -1296,6 +1325,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
                 if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
             }else if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            return;
+        }
+        if(LivePressurePlateSupport.handles(s)){
+            if(LivePressurePlateSupport.invalid(direction,()->fluids.plateSupport(pos.offset(0,-1,0),world.state(pos.offset(0,-1,0)).orElse(-1)))
+                    &&naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             return;
         }
         if(LiveFaceSwitchSupport.handles(s)){

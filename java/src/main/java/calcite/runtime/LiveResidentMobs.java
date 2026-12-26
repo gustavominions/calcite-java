@@ -967,6 +967,12 @@ final class LiveResidentMobs {
                 // isImmobile disables AI input, not ordinary residual motion. The
                 // dead body's living-only inside/landing effects remain skipped.
                 corpseTravel(m,from,activate,owner);
+                // Native tick_thinking_on still enters aiStep on a retained
+                // dying ordinary animal; immobile only suppresses its AI.
+                // Age progression is alive-only, but the late forced-age
+                // and lock particle clocks (and Animal.step love) still run
+                // until baseTick actually removes the body at deathTime 20.
+                tickAnimalGrowth(m,activate);
                 m.endTurn();m.age++;dirty.add(from);
                 continue;
             }
@@ -1411,7 +1417,7 @@ final class LiveResidentMobs {
         return true;
     }
 
-    private void tickAnimal(Mob mob,LiveItemEntities owner,LiveExperienceOrbs.Activate activate)throws IOException{
+    private void tickAnimalGrowth(Mob mob,LiveExperienceOrbs.Activate activate)throws IOException{
         if(mob.growth==null)return;
         float oldW=(float)mob.width(),oldH=(float)mob.height();
         // Fall or another late effect may have killed it after the early
@@ -1422,6 +1428,9 @@ final class LiveResidentMobs {
         if(tick.becameAdult())settleGrowth(mob,oldW,oldH,activate);
         mob.growthParticles=tick.particles();
         if(!mob.growthParticles.isEmpty())mob.growthSequence++;
+    }
+    private void tickAnimal(Mob mob,LiveItemEntities owner,LiveExperienceOrbs.Activate activate)throws IOException{
+        tickAnimalGrowth(mob,activate);
         if(mob.mate!=null&&!mob.canBreed())clearMate(mob);
         if(mob.chickenEgg==null)return;
         var v=mob.velocity;

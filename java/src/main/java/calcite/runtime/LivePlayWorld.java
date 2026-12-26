@@ -437,7 +437,7 @@ public final class LivePlayWorld {
             int off=ObserverStates.off(before);
             queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(()->observerPlacementFront.accept(pos,off),null));
             flush();
-        }else if(switchRemoval!=null&&(flags&1)!=0&&LiveFaceSwitchSupport.poweredRemoval(before,state)){
+        }else if(switchRemoval!=null&&(flags&1)!=0&&(LiveFaceSwitchSupport.poweredRemoval(before,state)||LivePressurePlateSupport.poweredRemoval(before,state))){
             int removed=before;
             queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(()->switchRemoval.accept(pos,removed),null));
             flush();
@@ -914,6 +914,41 @@ public final class LivePlayWorld {
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
         queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(harvest,null));
+        flush();return true;
+    }
+
+    /** Commit the checked existing lectern row and has_book state in the
+     * same held physical image. The sound/handover follow the state receipt. */
+    boolean insertLecternBook(BlockPos pos,int before,int state,CompoundTag old,CompoundTag book,Runnable after)throws IOException{
+        check();flush();
+        if(!StockLecternPlacement.next(before,state)||!StockLecternPlacement.noComparators(this,pos)||!StockLecternPlacement.row(pos,old)
+                ||!new StringTag("minecraft:writable_book").equals(book.children().get("id"))
+                ||!new IntTag(1).equals(book.children().get("count")))return false;
+        var center=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(center);
+        if(loaded.isEmpty()||level.block(pos).orElse(-1)!=before||!blockEntity(pos).filter(old::equals).isPresent()
+                ||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        var changes=new ArrayList<LiveChunkEditor.Change>();boolean combined=false;
+        for(var change:edit.orElseThrow().changes()){
+            if(!change.position().equals(center)){changes.add(change);continue;}
+            var root=new LinkedHashMap<>(change.document().tag().children());
+            var rows=new ArrayList<Tag>(((ListTag)root.get("block_entities")).elements());
+            int index=rows.indexOf(old);
+            if(index<0)throw new IOException("held lectern row vanished during insertion");
+            var updated=StockLecternPlacement.insert(old,book);
+            rows.set(index,updated);root.put("block_entities",new ListTag(10,rows));
+            var packet=change.packet();var projected=new ArrayList<>(packet.blockEntities());
+            projected.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
+            FreshStockLighting.project(center,updated).ifPresent(projected::add);
+            changes.add(new LiveChunkEditor.Change(center,new ChunkPacket(center,packet.heightmaps(),packet.sections(),projected,packet.light()),
+                    change.document().withTag(new CompoundTag(root))));
+            combined=true;
+        }
+        if(!combined)throw new IOException("held lectern insertion omitted its column");
+        var source=edit.orElseThrow();
+        queueReplacement(new LiveChunkEditor.Edit(source.block(),changes,source.lights()),before,3,new PowerFeedback(null,after));
         flush();return true;
     }
 

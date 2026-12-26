@@ -1,0 +1,9 @@
+/// Direct reference: compile in the pinned 0a957126 Calx module tree with compiler ff3db0faa923.
+module stock_daylight_pending_reference
+import nbt.tag.{Tag}
+import worldgen.block_entities.{fresh_of}
+pub fn main() {
+    let kind = String("minecraft:daylight_detector")
+    let data = fresh_of(kind.copy(), kind.copy()) ?? panic("missing native daylight detector")
+    println("fresh|{kind}|{Tag.Compound(data).to_snbt()}")
+}

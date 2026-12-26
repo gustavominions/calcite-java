@@ -13,7 +13,8 @@ final class LiveStockDripstone {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final int STONE=R.blockStates().decode(new StringTag("minecraft:stone")),
             EMPTY=R.blockStates().decode(new StringTag("minecraft:cauldron")),WATER_CAULDRON=R.blockTypeId("minecraft:water_cauldron"),
-            POINTED=R.blockTypeId("minecraft:pointed_dripstone");
+            POINTED=R.blockTypeId("minecraft:pointed_dripstone"),
+            WATER_BLOCK=R.blockTypeId("minecraft:water"),LAVA_BLOCK=R.blockTypeId("minecraft:lava");
     private final LivePlayWorld world;
     private final LiveFluidWorld fluids;
     private final IntUnaryOperator kind;
@@ -40,20 +41,28 @@ final class LiveStockDripstone {
     }
     static boolean transfers(float value,boolean water){return value<(water?.17578125f:.05859375f);}
     static int delay(int distance){if(distance<1||distance>10)throw new IllegalArgumentException("drip distance");return 50+distance;}
+    /** Native consumes transfer and growth draws even where a known stock
+     * stone-rooted geometry terminates transfer; growth stops at stone. */
+    private static boolean noTransfer(RandomGenerator random){random.nextFloat();random.nextFloat();return true;}
     boolean tick(int state,BlockPos at,RandomGenerator random){
         // Same-type downward dry chain, top rooted under ordinary stone. Native
         // growth immediately rejects this exact support before any further draw.
         if(!dryDownPointed(state)||world.state(at).orElse(-1)!=state||world.state(at.offset(0,1,0)).orElse(-1)!=STONE)return false;
         var source=world.state(at.offset(0,2,0));if(source.isEmpty())return false;
         var liquid=fluids.liquid(source.getAsInt());
-        if(!liquid.source())return false;
+        if(!liquid.source()){
+            int block=R.blockType(source.getAsInt());
+            // Positively known air or a plain flowing water/lava block: no
+            // source fluid, so native never looks for its tip on transfer.
+            return fluids.air(source.getAsInt())||block==WATER_BLOCK||block==LAVA_BLOCK?noTransfer(random):false;
+        }
         boolean water=fluids.waterType(liquid.id());if(!water&&liquid.id()!=fluids.lavaFluid())return false;
         int offset=tipOffset(state,i->world.state(at.offset(0,-i,0)).orElse(-1));
         if(offset==-2)return false;
         if(offset==-1){
             // Eleven known same-type non-tips: native bounded find_tip
             // cannot transfer; stone also rejects growth. Both draws remain.
-            random.nextFloat();random.nextFloat();return true;
+            return noTransfer(random);
         }
         BlockPos tip=at.offset(0,-offset,0);
         // Every scanned block is positively held and air until the first
@@ -63,9 +72,10 @@ final class LiveStockDripstone {
             var pos=tip.offset(0,-i,0);var cell=world.state(pos);if(cell.isEmpty())return false;
             int s=cell.getAsInt();
             if(receives(s,water)){target=pos;targetState=s;distance=i;break;}
+            if(s==STONE)return noTransfer(random); // positively solid to render
             if(!fluids.air(s))return false;
         }
-        if(target==null)return false;
+        if(target==null)return noTransfer(random); // all ten positively held and clear
         float value=random.nextFloat(); // native maybeTransferFluid
         if(transfers(value,water)){
             fluids.event(tip,1504,0);

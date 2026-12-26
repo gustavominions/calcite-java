@@ -31,8 +31,14 @@ final class StockSavedMapDecorations {
     static Projection readDirect(StockMapScaling.SavedContents contents){
         return read(contents.banners(),contents.frames(),true,true);
     }
-    /** The durable locked copy retains its existing bounded literal/style admission. */
-    static boolean copyableBannerLabels(Tag rows){return read(rows,null,false,false)!=null;}
+    /** Generic durable copy retains its bounded literal/style admission.
+     * Only the actual cartography preview/result owner may copy the
+     * already source-proved passive client labels. Neither path may
+     * take a partial display projection or interpret interactive text. */
+    static boolean copyableBannerLabels(Tag rows){return copyableBannerLabels(rows,false);}
+    static boolean copyableBannerLabels(Tag rows,boolean cartography){
+        return read(rows,null,cartography,false)!=null;
+    }
     private static Projection read(Tag bannerRows,Tag frameRows,boolean clientText,boolean partial){
         var banners=list(bannerRows);var frames=list(frameRows);
         int omittedBanners=0,omittedFrames=0;

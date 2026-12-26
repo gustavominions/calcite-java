@@ -88,7 +88,7 @@ public final class StockFreshPendingContainerTest {
     private static ChunkNbtDocument controls(){
         var palette=palette();for(int x=1;x<=15;x+=2)palette.set(x,8,1,block("minecraft:hopper"));
         palette.set(1,8,1,block("minecraft:stone"));palette.set(13,8,1,block("minecraft:shulker_box"));
-        palette.set(15,8,1,block("minecraft:daylight_detector"));
+        palette.set(15,8,1,block("minecraft:bell"));
         var rows=new ArrayList<Tag>();
         rows.add(dummy(B,1,1)); // not a block entity
         rows.add(dummy(B,3,1));rows.add(dummy(B,3,1)); // duplicate

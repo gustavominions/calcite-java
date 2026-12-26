@@ -92,7 +92,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             // Retain the existing rich limit and label/content gate.
             // Only the actual cartography owner can preserve a live
             // decoration projection distinct from the durable list order.
-            if(frames!=null||list.elements().size()>7||!StockSavedMapDecorations.copyableBannerLabels(banners))return false;
+            if(frames!=null||list.elements().size()>7||!StockSavedMapDecorations.copyableBannerLabels(banners,cartography))return false;
             if(cartography)return true;
             int previous=-1;
             for(var row:list.elements()){
@@ -112,7 +112,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         private SavedContents lockedCopy(boolean cartography){
             if(marks!=null||!copyableBanners(cartography))return null;
             Tag stored=banners;
-            if(cartography&&frames==null&&banners instanceof ListTag list&&!list.elements().isEmpty()&&list.elements().size()<=StockSavedMapDecorations.MAX_ROWS){
+            if(cartography&&banners instanceof ListTag list&&!list.elements().isEmpty()&&list.elements().size()<=StockSavedMapDecorations.MAX_ROWS){
                 // MapData.pack iterates the native JavaHashMap banner
                 // index. The native calx_jtable implements Java's
                 // default HashMap resize, split and tree-bin ordering,
@@ -285,9 +285,13 @@ public final class StockMapScaling implements IntFunction<Integer> {
         if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
         var contents=data.contents();
         if(!(contents.frames() instanceof ListTag frames)||frames.elements().isEmpty()||frames.elements().size()>256)return false;
-        // Retain the established one-banner durable packed order in
-        // this frame-copy slice; rich frame combinations stay refused.
-        if(contents.banners()!=null&&(!(contents.banners() instanceof ListTag banners)||banners.elements().size()>1))return false;
+        // The combined saved-frame copy may pack multiple canonical
+        // literal banners in native index order. Its independent
+        // copyableBanners gate still refuses rich, numeric-normalized
+        // or duplicate-position banner rows in this frame combination.
+        // Never exceed the strict combined saved display bound.
+        if(contents.banners()!=null&&(!(contents.banners() instanceof ListTag banners)||
+                banners.elements().size()>StockSavedMapDecorations.MAX_ROWS-frames.elements().size()))return false;
         // The strict projection validates the entire row set (no
         // omitted/partial unreadable markers, arbitrary extra fields,
         // or over-bound positions). Frame index collisions are immaterial
