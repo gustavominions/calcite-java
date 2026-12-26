@@ -15,6 +15,7 @@ public final class EnvironmentOracle {
     private final Map<String,EnvironmentAttributes.Sampler> skySamplers=new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String,EnvironmentAttributes.Sampler> sunSamplers=new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String,EnvironmentAttributes.Sampler> burnSamplers=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String,EnvironmentAttributes.Sampler> turtleEggSamplers=new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String,EnvironmentAttributes.Sampler> moonSamplers=new java.util.concurrent.ConcurrentHashMap<>();
     private EnvironmentOracle(EnvironmentAssets assets) { this.assets=assets; }
 
@@ -67,6 +68,15 @@ public final class EnvironmentOracle {
                     dimension.timelines(),true,assets::validClock);
         });
         return sampler.at(ticks,rain,thunder).flag();
+    }
+
+    /** Pinned stock turtle egg hatch chance; world packs with biome overrides are excluded by caller. */
+    public float turtleEggHatchChance(String type,long ticks,float rain,float thunder){
+        var sampler=turtleEggSamplers.computeIfAbsent(type,key->{
+            var dimension=assets.dimension(key);
+            return EnvironmentAttributes.compile("minecraft:gameplay/turtle_egg_hatch_chance",dimension.attributes(),dimension.timelines(),true,assets::validClock);
+        });
+        return sampler.at(ticks,rain,thunder).number();
     }
 
     /** Stock dimension moon phase from its effective overworld clock. */

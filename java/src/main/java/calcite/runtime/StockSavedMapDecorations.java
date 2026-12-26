@@ -17,10 +17,11 @@ final class StockSavedMapDecorations {
     private static final int MAX_LABEL_WIRE=3*MAX_LABEL_UNITS+8*MAX_ROWS,MAX_ONE_LABEL=16384,MAX_NODES=512,MAX_POSITION_VALUES=64;
     record Mark(String key,int kind,int x,int z,double yaw,Optional<Tag> name){}
 
-    record Projection(List<Mark> marks,int omittedBanners,int omittedFrames){
-        boolean partial(){return omittedBanners!=0||omittedFrames!=0;}
+    record Projection(List<Mark> marks,int omittedBanners,int omittedFrames,int omittedNames){
+        boolean omittedRows(){return omittedBanners!=0||omittedFrames!=0;}
+        boolean partial(){return omittedRows()||omittedNames!=0;}
     }
-    private static final Projection EMPTY=new Projection(List.of(),0,0);
+    private static final Projection EMPTY=new Projection(List.of(),0,0,0);
 
     /** Strict admission used for native saved-copy and fixed-frame
      * owners. Partial direct display is a separate read-only projection. */
@@ -41,7 +42,7 @@ final class StockSavedMapDecorations {
     }
     private static Projection read(Tag bannerRows,Tag frameRows,boolean clientText,boolean partial){
         var banners=list(bannerRows);var frames=list(frameRows);
-        int omittedBanners=0,omittedFrames=0;
+        int omittedBanners=0,omittedFrames=0,omittedNames=0;
         // Native optional list fields with the wrong physical kind retain
         // the other valid map fields and log a partial. Never interpret
         // their arbitrary tags as marker entries.
@@ -49,7 +50,7 @@ final class StockSavedMapDecorations {
         if(frames==null){if(!partial)return null;frames=List.of();omittedFrames++;}
         if(banners.size()>MAX_ROWS||frames.size()>MAX_ROWS-banners.size())return null;
         if(banners.isEmpty()&&frames.isEmpty())return omittedBanners==0&&omittedFrames==0?EMPTY:
-                new Projection(List.of(),omittedBanners,omittedFrames);
+                new Projection(List.of(),omittedBanners,omittedFrames,0);
         var marks=new ArrayList<Mark>(banners.size()+frames.size());
         int labelUnits=0,labelWire=0;
         for(var raw:banners){
@@ -74,10 +75,21 @@ final class StockSavedMapDecorations {
             }
             Tag label=m.get("name");
             if(label!=null){
-                var display=passiveLabel(label,clientText);if(display==null)return null;
-                label=display.canonical();
-                labelUnits+=display.units();labelWire+=display.wire();
-                if(labelUnits>MAX_LABEL_UNITS||labelWire>MAX_LABEL_WIRE)return null;
+                var display=passiveLabel(label,clientText);
+                if(display==null){
+                    // MapBanner.lenient_name omits an invalid optional
+                    // component without dropping its banner or logging a
+                    // row error. Only direct display admits definitely
+                    // invalid bounded non-component shapes. An unsupported
+                    // compound/list might be a valid interactive component
+                    // natively, so it must not be treated as absent here.
+                    if(!partial||!absentNativeName(label))return null;
+                    label=null;omittedNames++;
+                }else{
+                    label=display.canonical();
+                    labelUnits+=display.units();labelWire+=display.wire();
+                    if(labelUnits>MAX_LABEL_UNITS||labelWire>MAX_LABEL_WIRE)return null;
+                }
             }
             marks.add(new Mark("banner-"+p[0]+","+p[1]+","+p[2],BANNERS+color,p[0],p[2],180.0,Optional.ofNullable(label)));
         }
@@ -96,7 +108,26 @@ final class StockSavedMapDecorations {
             }
             marks.add(new Mark("frame-"+id,FRAME,p[0],p[2],rot,Optional.empty()));
         }
-        return new Projection(List.copyOf(marks),omittedBanners,omittedFrames);
+        return new Projection(List.copyOf(marks),omittedBanners,omittedFrames,omittedNames);
+    }
+    private static boolean absentNativeName(Tag tag){
+        // Native Component.from_nbt supports strings, nonempty
+        // component lists and component compounds; other physical
+        // tags are not components. Keep a separate conservative
+        // bound for any unused array, and reject nonfinite values.
+        return switch(tag){
+            case ByteTag b->true;
+            case ShortTag n->true;
+            case IntTag n->true;
+            case LongTag n->true;
+            case FloatTag n->Float.isFinite(n.value());
+            case DoubleTag n->Double.isFinite(n.value());
+            case ByteArrayTag a->a.value().length<=MAX_POSITION_VALUES;
+            case IntArrayTag a->a.value().length<=MAX_POSITION_VALUES;
+            case LongArrayTag a->a.value().length<=MAX_POSITION_VALUES;
+            case ListTag a->a.elements().isEmpty();
+            case null,default->false;
+        };
     }
     private static boolean positionOverBound(Tag t){
         return switch(t){

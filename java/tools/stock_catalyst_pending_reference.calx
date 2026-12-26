@@ -1,0 +1,9 @@
+/// Direct fresh cursor reference: pinned 0a957126 Calx source/compiler ff3db0faa923.
+module stock_catalyst_pending_reference
+import nbt.tag.{Tag}
+import worldgen.block_entities.{fresh_of}
+pub fn main() {
+    let kind = String("minecraft:sculk_catalyst")
+    let data = fresh_of(kind.copy(), kind.copy()) ?? panic("missing native catalyst")
+    println("fresh|{kind}|{Tag.Compound(data).to_snbt()}")
+}

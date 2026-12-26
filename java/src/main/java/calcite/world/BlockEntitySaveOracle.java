@@ -116,6 +116,14 @@ public final class BlockEntitySaveOracle {
         return reader.problems.isEmpty()?out:null;
     }
 
+    /** Fully decoded stock saved cursor list; the physical owner validates
+     * the narrower delayed/expired/far domain before materializing it. */
+    static Map<String,Tag> readPendingCatalyst(Map<String,Tag> fields){
+        var reader=new Reader(fields);var out=new HashMap<String,Tag>();
+        BlockSavedSculk.catalyst(out,reader);
+        return reader.problems.isEmpty()?out:null;
+    }
+
     /** Fully supported loaded lectern data for the physical stock owner.
      * Partial/unsupported book codecs remain outside this live path. */
     static Map<String,Tag> readPendingLectern(Map<String,Tag> fields){

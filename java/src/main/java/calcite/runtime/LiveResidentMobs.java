@@ -1246,11 +1246,19 @@ final class LiveResidentMobs {
         return owner.simpleVerticalResidents(from);
     }
     private void corpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate,LiveItemEntities owner)throws IOException{
-        if(m.type.flying()||m.name.equals("minecraft:chicken")||m.wards!=null||!m.equipment.isEmpty())return;
+        boolean chicken=m.name.equals("minecraft:chicken"),blaze=m.blaze!=null;
+        // These two ordinary retained bodies have a witnessed NO_AI-only
+        // phase. Active flyer travel/flapping and rider effects remain out.
+        boolean stillWings=m.noAi()&&(blaze||chicken&&m.chickenEgg!=null&&stockEggVariant(m)&&!m.jockey)
+                &&knownCarryPeer(m)&&LiveItemEntities.boundedDryCarry(m.velocity);
+        if((m.type.flying()||chicken)&&!stillWings||m.wards!=null||!m.equipment.isEmpty())return;
         var fields=m.original.children();
         if(fields.containsKey("attributes")||fields.containsKey("Passengers")||fields.containsKey("RootVehicle"))return;
         var v=m.velocity;
-        var clipped=new Vec3(snapSmall(v.x()),snapSmall(v.y()),snapSmall(v.z()));
+        // Native Blaze.aiStep scales a downward airborne retained delta
+        // BEFORE Living.ai_start_as snaps its small components.
+        double vy=blaze&&!m.ground&&v.y()<0?v.y()*.6:v.y();
+        var clipped=new Vec3(snapSmall(v.x()),snapSmall(vy),snapSmall(v.z()));
         // Keep the established default grounded neutral-floor death path.
         if(m.ground&&!m.noGravity&&!m.noAi()){
             var old=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
@@ -1265,9 +1273,9 @@ final class LiveResidentMobs {
         // its native burn_undead returns before any RNG if it isn't alive.
         boolean adultAnimal=m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0
                 &&(m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")
-                        ||m.name.equals("minecraft:sheep")||m.name.equals("minecraft:mooshroom"));
+                        ||m.name.equals("minecraft:sheep")||m.name.equals("minecraft:mooshroom")||chicken&&stillWings);
         boolean adultZombie=m.name.equals("minecraft:zombie");
-        if(!(adultAnimal||adultZombie)||m.baby()||m.fireTicks!=0
+        if(!(adultAnimal||adultZombie||blaze&&stillWings)||m.baby()||m.fireTicks!=0
                 ||m.impulse!=null||m.stuck!=LiveItemEntities.ResidentStuck.NONE
                 ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
                 ||fields.containsKey("active_effects")||!plainLifecycle(fields)
@@ -1283,7 +1291,11 @@ final class LiveResidentMobs {
             var witness=!m.ground?world.simpleDryAir(m.pos,m.width(),m.height(),still):null;
             if(witness==null)witness=world.simpleDryFloor(m.pos,m.width(),m.height(),still,m.ground);
             if(witness==null)return;
-            m.velocity=clipped;
+            // Native Chicken.aiStep scales the falling delta only AFTER
+            // the snap and (disabled here) travel. Its alive-only egg clock
+            // is not entered. No path moved, so no flap travel/event.
+            m.velocity=chicken&&!m.ground&&clipped.y()<0
+                    ?new Vec3(clipped.x(),clipped.y()*.6,clipped.z()):clipped;
             if(m.ground)m.fallDistance=0;
             return;
         }

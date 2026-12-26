@@ -41,6 +41,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void soilPushUp(java.util.function.Consumer<BlockPos> pushUp){soilPushUp=Objects.requireNonNull(pushUp);}
     private LiveBigDripleafTilt.Changed dripleafVibrations=(p,b,n)->{};
     void dripleafVibrations(LiveBigDripleafTilt.Changed output){dripleafVibrations=Objects.requireNonNull(output);}
+    private LiveSnifferEggs snifferEggs;
+    void snifferEggs(LiveSnifferEggs owner){snifferEggs=Objects.requireNonNull(owner);}
     private LiveDriedGhast driedGhast;
     void driedGhast(LiveDriedGhast owner){driedGhast=Objects.requireNonNull(owner);}
     private LiveEyeblossoms eyeblossoms;
@@ -106,6 +108,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         world.targetPlacementKind(()->ids.id("minecraft:target"));
         world.observerPlacement(()->ids.id("minecraft:observer"),(pos,state)->diodeFront(state,pos));
         world.switchRemoval(this::attachedNeighbours);
+        world.diodeRemoval((p,state)->diodeFront(state,p));
         waterBlocks = new LiveWaterBlocks(world, fluids, this::blockKind,
                 pos -> liquidChanged(pos, fluids.state(pos)));
         neighbors = new NeighborUpdates(this, maxUpdates);
@@ -1080,7 +1083,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
-        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
+        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||LiveDiodeSupport.handles(s)||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
                 ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveFaceSwitchSupport.handles(s)||LivePressurePlateSupport.handles(s)||LiveSignSupport.handles(s)||LiveBannerSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
@@ -1131,14 +1134,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
-        if(is(s,"repeater")){
-            var facing=facing(s);
-            var support=state(Direction.DOWN.move(pos));
-            // The ordinary held supported shape: perpendicular changes
-            // refresh the visible locked fact, not a general receiver edit.
-            if(facing!=null&&direction!=facing&&direction!=facing.opposite()
-                    &&support.isPresent()&&fluids.fullFace(support.getAsInt(),Direction.UP))
-                shapeFlag(pos,s,"locked",signals.repeaterLocked(pos,facing),flags);
+        if(LiveDiodeSupport.handles(s)){
+            if(direction==Direction.DOWN){
+                int support=fluids.rigidSupport(Direction.DOWN.move(pos),neighbor);
+                if(support<0)return;
+                if(support==0){
+                    if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
+                    return;
+                }
+            }
+            var face=facing(s);
+            if(is(s,"repeater")&&face!=null&&LiveDiodeSupport.refreshLock(face,direction))
+                shapeFlag(pos,s,"locked",signals.repeaterLocked(pos,face),flags);
             return;
         }
         if(stockDoor(s)){
@@ -1508,6 +1515,19 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             liquidChanged(pos,s);
             return;
         }
+        if(LiveDiodeSupport.handles(s)){
+            var current=world.state(pos);
+            if(current.isEmpty()||registry.blockType(current.getAsInt())!=registry.blockType(s))return;
+            var below=Direction.DOWN.move(pos);
+            int support=fluids.rigidSupport(below,world.state(below).orElse(-1));
+            if(support==1){if(is(s,"repeater"))checkRepeater(s,pos);else checkComparator(s,pos);}
+            else if(support==0&&naturalPlantRemoval.remove(pos,s,0,fluids.random())){
+                // Native neighborChanged uses dropResources + removeBlock,
+                // not destroyBlock's break particle, then six neighbor sets.
+                for(var d:Direction.values())neighbors.around(d.move(pos),blockKind(s),pos,null,null);
+            }
+            return;
+        }
         boolean powered = signals.hasNeighbor(pos, true);
         if(LiveBigDripleaf.leaf(s)){
             if(powered)runDripleafTilt(s,pos,true);
@@ -1552,10 +1572,6 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             bulbPower(pos,s,powered);
         } else if (is(s, "redstone_wire")) {
             updateWire(pos,s);
-        } else if (is(s,"repeater")) {
-            checkRepeater(s,pos);
-        } else if (is(s,"comparator")) {
-            checkComparator(s,pos);
         } else if (is(s,"hopper")) {
             checkHopperPower(s,pos);
         } else if (is(s,"redstone_torch") || is(s,"redstone_wall_torch")) {
@@ -1614,7 +1630,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
-        try{if(driedGhast!=null&&driedGhast.scheduled(s,pos))return;}
+        try{if(snifferEggs!=null&&snifferEggs.scheduled(s,pos))return;
+            if(driedGhast!=null&&driedGhast.scheduled(s,pos))return;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
         if(StockEmptyDispenser.kind(registry.blockType(s))){
             // dispense_from finds no nonempty slot: failure level event then activation post,

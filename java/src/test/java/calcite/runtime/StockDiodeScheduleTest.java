@@ -66,6 +66,9 @@ public final class StockDiodeScheduleTest {
     }
     private static int output(LivePlayWorld w,BlockPos p){return ((IntTag)w.blockEntity(p).orElseThrow().children().get("OutputSignal")).value();}
     public static void main(String[] args)throws Exception{
+        var asset=System.getenv("CALCITE_TEST_FEATURE_FACTS");
+        if(asset==null)throw new IllegalArgumentException("pinned stock feature facts required");
+        var facts=StockFluidFacts.open(Path.of(asset));
         var dir=Files.createTempDirectory("stock-diode-schedule");var disk=new Columns(dir);var age=new AtomicLong();
         var edits=new ArrayList<Edit>();var runs=new ArrayList<BlockPos>();
         var observed=Set.of(R0,R1,R2,C0,C1,L,RW,D1,DC0,DC1);
@@ -96,7 +99,7 @@ public final class StockDiodeScheduleTest {
                         if(observed.contains(pos))edits.add(new Edit(pos,wref[0].updateFlags(),e.block().stateId()));
                         bref[0].changed(e,wref[0].updateFlags());
                     });wref[0]=world;world.bind(sim);
-                    var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                    var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),facts,new LiveFluidWorld.Effects(){
                         public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
                         public void event(BlockPos p,int id,int data){throw new AssertionError();}
                         public void sound(BlockPos p,String id){throw new AssertionError();}

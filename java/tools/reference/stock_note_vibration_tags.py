@@ -43,6 +43,17 @@ def emit(path):
         assert not ({"minecraft:open_eyeblossom","minecraft:closed_eyeblossom"} & dampening)
         assert "minecraft:block_destroy" in values("game_event/vibrations")
         assert "minecraft:block_activate" in values("game_event/vibrations")
+        assert "minecraft:block_place" in values("game_event/vibrations")
+        assert "minecraft:turtle_egg" not in dampening
+        assert set(values("block/sand")) == {"minecraft:sand","minecraft:red_sand","minecraft:suspicious_sand"}
+        hatch="minecraft:gameplay/turtle_egg_hatch_chance"
+        day=json.loads(jar.read("data/minecraft/timeline/day.json"))
+        assert day["tracks"][hatch] == {"ease":"constant","keyframes":[{"ticks":21062,"value":1.0},{"ticks":21905,"value":0.002}],"modifier":"maximum"}
+        for name in jar.namelist():
+            if name.startswith("data/minecraft/worldgen/biome/") and name.endswith(".json"):
+                assert hatch not in json.loads(jar.read(name)).get("attributes",{})
+        assert "minecraft:sniffer_egg" not in dampening
+        assert values("block/sniffer_egg_hatch_boost") == ["minecraft:moss_block"]
         assert not ({"minecraft:dispenser","minecraft:dropper"} & dampening)
         assert not ({"minecraft:campfire","minecraft:soul_campfire"} & dampening)
         for key in sorted(values("block/wool")):

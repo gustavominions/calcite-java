@@ -285,6 +285,10 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         });
     }
     /** Full center support is not the same as a full collision face. */
+    int rigidSupport(BlockPos pos,int state){
+        if(plantCenterSupport(pos,state,FlowingFluid.Direction.UP)<0)return -1;
+        return facts.rigidSupport(state,FlowingFluid.Direction.UP.ordinal())?1:0;
+    }
     int plateSupport(BlockPos pos,int state){
         int center=plantCenterSupport(pos,state,FlowingFluid.Direction.UP);
         if(center<0)return -1;

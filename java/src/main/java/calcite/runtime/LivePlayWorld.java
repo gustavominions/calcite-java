@@ -72,6 +72,8 @@ public final class LivePlayWorld {
     private TicketedStockSimulation simulation;
     private Supplier<TicketedStockSimulation> simulationSource;
     private String dimension = "minecraft:overworld";
+    private LiveSnifferEggs snifferEggs;
+    void snifferEggs(LiveSnifferEggs owner){check();snifferEggs=Objects.requireNonNull(owner);}
     private java.util.function.IntSupplier targetPlacementKind;
     void targetPlacementKind(java.util.function.IntSupplier kind){check();targetPlacementKind=Objects.requireNonNull(kind);}
     private java.util.function.IntSupplier observerPlacementKind;
@@ -81,6 +83,8 @@ public final class LivePlayWorld {
     }
     private java.util.function.ObjIntConsumer<BlockPos> switchRemoval;
     void switchRemoval(java.util.function.ObjIntConsumer<BlockPos> output){check();switchRemoval=Objects.requireNonNull(output);}
+    private java.util.function.ObjIntConsumer<BlockPos> diodeRemoval;
+    void diodeRemoval(java.util.function.ObjIntConsumer<BlockPos> output){check();diodeRemoval=Objects.requireNonNull(output);}
     private static final class ObserverStates {
         private static final calcite.world.VanillaWorldRegistries R=calcite.world.VanillaWorldRegistries.v26_4_1();
         private static final int KIND=R.blockTypeId("minecraft:observer");
@@ -441,6 +445,14 @@ public final class LivePlayWorld {
             int removed=before;
             queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(()->switchRemoval.accept(pos,removed),null));
             flush();
+        }else if(diodeRemoval!=null&&(flags&1)!=0&&LiveDiodeSupport.removed(before,state)){
+            int removed=before;
+            queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(()->diodeRemoval.accept(pos,removed),null));
+            flush();
+        }else if(snifferEggs!=null&&snifferEggs.ordinaryPlacement(pos,before,state,flags)){
+            int egg=state;
+            queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(()->snifferEggs.placed(pos,egg),null));
+            flush();
         }else finishReplacement(edit.orElseThrow(), before, flags);
         return edit;
     }
@@ -636,6 +648,29 @@ public final class LivePlayWorld {
     boolean replaceDriedGhastStage(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{
         check();flush();
         if(!LiveDriedGhast.valid(expected,state)||LiveDriedGhast.wet(expected)!=(before!=null)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(before,after));
+        flush();return true;
+    }
+    /** First stock sniffer-egg crack: native crack sound and same-block onPlace
+     * (boost event, source post, new timer) before the outward flags2 publication. */
+    boolean replaceSnifferEggCrack(BlockPos pos,int expected,int state,Runnable before)throws IOException{
+        check();flush();
+        if(!LiveSnifferEggs.firstCrack(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(before,null));
+        flush();return true;
+    }
+    /** Actual stock turtle egg pre-hatch crack, native sound/onPlace then flags2 and old-state post. */
+    boolean replaceTurtleEggCrack(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{
+        check();flush();
+        if(!LiveTurtleEggs.valid(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
         var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
         if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
         var edit=level.lighting().replace(position(pos),state);

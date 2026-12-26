@@ -24,6 +24,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private final LiveRandomBlockTicks randomBlocks;
     private final LiveEyeblossoms eyeblossoms;
     private final LiveDriedGhast driedGhast;
+    private final LiveTurtleEggs turtleEggs;
+    private final LiveSnifferEggs snifferEggs;
     private final SavedChunkTicks codec;
     private final LiveBlockUpdates.BlockIds ids;
     private final IntUnaryOperator fluidFamily;
@@ -72,6 +74,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         randomBlocks.eyeblossoms(eyeblossoms);blocks.eyeblossoms(eyeblossoms);
         driedGhast=new LiveDriedGhast(world,fluids,blocks::blockKind);
         randomBlocks.driedGhast(driedGhast);blocks.driedGhast(driedGhast);
+        turtleEggs=new LiveTurtleEggs(world,fluids);randomBlocks.turtleEggs(turtleEggs);
+        snifferEggs=new LiveSnifferEggs(world,fluids,blocks::blockKind);world.snifferEggs(snifferEggs);blocks.snifferEggs(snifferEggs);
     }
     private void publish(Consumer<LiveChunkEditor.Edit> published, LiveChunkEditor.Edit edit) {
         int flags = world.updateFlags();
@@ -110,6 +114,8 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.drippedCauldronVibrations(vibrations::drippedCauldronFilled);
         eyeblossoms.vibrations(vibrations::eyeblossomTurned);
         driedGhast.vibrations(vibrations::driedGhastChanged);
+        turtleEggs.vibrations(vibrations::turtleEggCracked);
+        snifferEggs.vibrations(vibrations::snifferEggPlaced);
         randomBlocks.berryGrowthVibrations(vibrations::berryGrown);
         randomBlocks.soilDirtVibrations(vibrations::soilDirtChanged);
         blocks.soilDirtVibrations(vibrations::soilDirtChanged);
@@ -121,6 +127,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         eyeblossoms.feedback(update->out.particles(dimension,update));
     }
     void bindEyeblossomClock(IntSupplier intent){eyeblossoms.clock(intent);}
+    void bindTurtleEggClock(java.util.function.DoubleSupplier chance){turtleEggs.clock(chance);}
     /** Bind the shared stock recipe catalog before the dimension starts ticking. */
     public void bindStations(StockStationRecipes recipes) {
         if(stations!=null)throw new IllegalStateException("stations already bound");

@@ -203,6 +203,16 @@ final class LiveSavedVibrations {
         if(particle==null||!LiveDriedGhast.valid(before,after)||world.state(from).orElse(-1)!=after)return;
         postSourceLess(from,"minecraft:block_change");
     }
+    /** Real committed stock egg placement/first crack onPlace, source-less current-state post. */
+    void snifferEggPlaced(BlockPos from,int state){
+        if(particle==null||!LiveSnifferEggs.supportedPlacement(state)||world.state(from).orElse(-1)!=state)return;
+        postSourceLess(from,"minecraft:block_place");
+    }
+    /** Native source-less old-state BLOCK_CHANGE of an actual ordinary pre-hatch egg crack. */
+    void turtleEggCracked(BlockPos from,int before,int after){
+        if(particle==null||!LiveTurtleEggs.valid(before,after)||world.state(from).orElse(-1)!=after)return;
+        postSourceLess(from,"minecraft:block_change");
+    }
     /** Native source-less new-state BLOCK_CHANGE of actual random berry growth (CAL-1293). */
     void berryGrown(BlockPos from,int before,int after){
         if(particle==null||!LiveRandomBlockTicks.validBerryGrowth(before,after)||world.state(from).orElse(-1)!=after)return;
@@ -294,7 +304,7 @@ final class LiveSavedVibrations {
     private Candidate prepareSourceLess(BlockPos from,String eventName){return prepareSourceLess(from,eventName,false);}
     static boolean calibratedAccepts(int input,int frequency){return input==0||input==frequency;}
     private Candidate prepareSourceLess(BlockPos from,String eventName,boolean calibratedBerry){
-        // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_ACTIVATE/DEACTIVATE and BLOCK_CHANGE radius 16. Require every chunk in the source
+        // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_ACTIVATE/DEACTIVATE, BLOCK_PLACE and BLOCK_CHANGE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking. Other sources still require
         // no wool; the actual berry source may prove native rays through held cells.
         CompoundTag receiver=null;BlockPos target=null;boolean possibleWool=false;

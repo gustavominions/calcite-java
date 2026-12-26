@@ -774,6 +774,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                         return environment.sunAngle(realm.type(),clockTicks.getAsLong(),levels==null?0:levels.rainLevel(),
                                 levels==null?0:levels.thunderLevel());
                     });
+                    if(stockClock)live.bindTurtleEggClock(()->{
+                        long ticks=timeline.clocks.effective(realm.name()).clocks().stream().filter(c->c.name().equals("minecraft:overworld"))
+                                .mapToLong(calcite.world.SavedWorldClocks.Clock::totalTicks).findFirst().orElse(0);
+                        var levels=weather.levels(realm.name()).orElse(null);
+                        return environment.turtleEggHatchChance(realm.type(),ticks,levels==null?0:levels.rainLevel(),levels==null?0:levels.thunderLevel());
+                    });
                     live.bindEyeblossomClock(()->{
                         var clocks=timeline.clocks.effective(realm.name()).clocks();
                         var clock=clocks.stream().filter(c->c.name().equals("minecraft:overworld")).findFirst();

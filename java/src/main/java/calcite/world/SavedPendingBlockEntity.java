@@ -83,7 +83,7 @@ public final class SavedPendingBlockEntity {
     private static final Set<String> FRESH_FULL=Set.of("minecraft:hopper","minecraft:shulker_box",
             "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
             "minecraft:chiseled_bookshelf","minecraft:shelf","minecraft:lectern","minecraft:decorated_pot",
-            "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:daylight_detector");
+            "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:daylight_detector","minecraft:sculk_catalyst");
 
     /** Ordinary loaded stock bodies have a distinct
      * waiting path: unlike DUMMY, their saved fields (even missing totals)
@@ -92,7 +92,7 @@ public final class SavedPendingBlockEntity {
     private static final Set<String> FULL_LOADED_PACKED=Set.of("minecraft:hopper","minecraft:shulker_box","minecraft:furnace",
             "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
             "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf",
-            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern","minecraft:banner","minecraft:daylight_detector");
+            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern","minecraft:banner","minecraft:daylight_detector","minecraft:sculk_catalyst");
     private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
     private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
@@ -108,8 +108,8 @@ public final class SavedPendingBlockEntity {
         String signal=savedSignalField(id.value());
         boolean pot=POT.equals(id.value()),sensor=SENSOR.equals(id.value())||CALIBRATED.equals(id.value());
         boolean lectern=LECTERN.equals(id.value()),banner=BANNER.equals(id.value());
-        boolean daylight="minecraft:daylight_detector".equals(id.value());
-        if((COMPARATOR.equals(id.value())||pot||sensor||lectern||banner||daylight)&&f.containsKey("Items"))return null;
+        boolean daylight="minecraft:daylight_detector".equals(id.value()),catalyst="minecraft:sculk_catalyst".equals(id.value());
+        if((COMPARATOR.equals(id.value())||pot||sensor||lectern||banner||daylight||catalyst)&&f.containsKey("Items"))return null;
         for(var key:f.keySet()){
             if(TYPED_META.contains(key))continue;
             if(timers.contains(key)||key.equals(signal)){
@@ -137,11 +137,15 @@ public final class SavedPendingBlockEntity {
                 if(!allPlainSherds(f.get(key),false))return null;
             }else if(lectern&&key.equals("Book")){
                 if(!canonicalWritableBook(f.get(key)))return null;
+            }else if(catalyst&&key.equals("cursors")){
+                if(!plainCatalystCursors(f.get(key)))return null;
             }else if(banner&&(key.equals("CustomName")||key.equals("patterns"))){
                 // Full stock named-holder/literal validation at actual resolve.
             }else if(sensor&&key.equals("listener")){
-                // A pending sensor with any carried/selected event or actual
-                // nonzero delay is not this already supported idle owner.
+                // A canonical in-flight source-less ordinary block event can
+                // use the already supported saved sensor countdown. Nothing
+                // else may enter the separate idle path.
+                if(plainCarriedSensor(f.get(key),pos.x(),pos.y(),pos.z(),CALIBRATED.equals(id.value())?16:8))continue;
                 if(!(f.get(key) instanceof CompoundTag listener)||!IDLE_LISTENER_FIELDS.containsAll(listener.children().keySet())||
                         !(listener.children().get("selector") instanceof CompoundTag selector)||
                         !IDLE_SELECTOR_FIELDS.equals(selector.children().keySet()))return null;
@@ -164,6 +168,69 @@ public final class SavedPendingBlockEntity {
             }
         }
         return row;
+    }
+
+    /** Already decoded source-less stock block event with no selected
+     * candidate/UUID source or implicit payload changes. Match the existing
+     * saved sensor's exact geometric distance, radius and carried timer. */
+    private static boolean plainCarriedSensor(Tag raw,int x,int y,int z,int radius){
+        if(!(raw instanceof CompoundTag listener)||!listener.children().keySet().equals(Set.of("event","selector","event_delay")))return false;
+        var f=listener.children();
+        if(!new CompoundTag(Map.of("tick",new LongTag(-1))).equals(f.get("selector"))||
+                !(f.get("event_delay") instanceof IntTag delay)||delay.value()<1||
+                !(f.get("event") instanceof CompoundTag event)||!event.children().keySet().equals(Set.of("game_event","distance","pos")))return false;
+        var data=event.children();
+        if(!(data.get("game_event") instanceof StringTag kind)||
+                !kind.value().equals("minecraft:block_change")&&!kind.value().equals("minecraft:block_destroy")||
+                !(data.get("distance") instanceof FloatTag distance)||!Float.isFinite(distance.value())||
+                distance.value()<1||distance.value()>radius||delay.value()>(int)distance.value()||
+                !(data.get("pos") instanceof ListTag coordinates)||coordinates.elementType()!=6||coordinates.elements().size()!=3)return false;
+        double[] center={x+.5,y+.5,z+.5};double squared=0;
+        for(int i=0;i<3;i++){
+            if(!(coordinates.elements().get(i) instanceof DoubleTag axis)||!Double.isFinite(axis.value()))return false;
+            double delta=axis.value()-center[i];squared+=delta*delta;
+        }
+        return (float)Math.sqrt(squared)==distance.value();
+    }
+
+    private static final Set<String> CURSOR_FIELDS=Set.of("pos","charge","update_delay","decay_delay","facings");
+    private static final Set<String> CURSOR_FACES=Set.of("down","up","north","south","west","east");
+    private static boolean plainCatalystCursors(Tag value){
+        if(!(value instanceof ListTag list)||list.elements().size()>32||!list.elements().isEmpty()&&list.elementType()!=10)return false;
+        for(var raw:list.elements()){
+            if(!(raw instanceof CompoundTag cursor)||!CURSOR_FIELDS.containsAll(cursor.children().keySet())||
+                    !(cursor.children().get("pos") instanceof IntArrayTag pos)||pos.value().length!=3)return false;
+            var f=cursor.children();
+            for(var key:List.of("charge","update_delay","decay_delay"))if(f.containsKey(key)){
+                var number=ChunkSidecarNbt.number(f.get(key));
+                if(number==null||!Double.isFinite(number.doubleValue()))return false;
+            }
+            if(f.containsKey("facings")){
+                if(!(f.get("facings") instanceof ListTag faces)||faces.elements().size()>32||!faces.elements().isEmpty()&&faces.elementType()!=8)return false;
+                for(var face:faces.elements())if(!(face instanceof StringTag name)||!CURSOR_FACES.contains(name.value()))return false;
+            }
+        }
+        return true;
+    }
+
+    /** Only the existing no-spread saved delayed/expired/far owner is
+     * admitted here. An active near cursor or any undecoded field remains
+     * waiting, without turning this load into a new spread implementation. */
+    private static Map<String,Tag> readPackedCatalystFields(Map<String,Tag> fields,int x,int y,int z){
+        var out=BlockEntitySaveOracle.readPendingCatalyst(fields);
+        if(out==null||!(out.get("cursors") instanceof ListTag list)||
+                !plainCatalystCursors(list)||fields.get("cursors") instanceof ListTag old&&old.elements().size()!=list.elements().size())return null;
+        for(var raw:list.elements()){
+            var f=((CompoundTag)raw).children();int[] pos=((IntArrayTag)f.get("pos")).value();
+            int charge=f.get("charge") instanceof IntTag c?c.value():0;
+            int delay=f.get("update_delay") instanceof IntTag d?d.value():0;
+            boolean far=Math.abs((long)pos[0]-x)>1024||Math.abs((long)pos[1]-y)>1024||Math.abs((long)pos[2]-z)>1024;
+            if(!far){
+                var p=new calcite.game.BlockPos(pos[0],pos[1],pos[2]);
+                if(!calcite.game.BlockPos.unpack(p.pack()).equals(p)||charge>0&&delay==0)return null;
+            }
+        }
+        return out;
     }
 
     /** This bounded packed owner only admits a plain canonical writable book
@@ -224,6 +291,7 @@ public final class SavedPendingBlockEntity {
             // malformed or unsupported rows retain their exact before-image.
             try{
                 if(type.equals("minecraft:daylight_detector"))out=new HashMap<>(); // native loaded has no additional fields
+                else if(type.equals("minecraft:sculk_catalyst"))out=readPackedCatalystFields(f,x,y,z);
                 else if(type.equals(BANNER)){
                     out=readPackedBannerFields(f);
                 }else if(type.equals(LECTERN)){
@@ -236,9 +304,10 @@ public final class SavedPendingBlockEntity {
                 }else if(type.equals(SENSOR)||type.equals(CALIBRATED)){
                     out=BlockEntitySaveOracle.readPendingSensor(f);
                     if(out==null||!(out.get("last_vibration_frequency") instanceof IntTag)||
-                            !(out.get("listener") instanceof CompoundTag listener)||
-                            !listener.children().equals(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0))))
-                        return Optional.empty();
+                            !(out.get("listener") instanceof CompoundTag listener))return Optional.empty();
+                    boolean idle=listener.children().equals(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0)));
+                    boolean carried=plainCarriedSensor(f.get("listener"),x,y,z,CALIBRATED.equals(type)?16:8);
+                    if(carried?!listener.equals(f.get("listener")):!idle)return Optional.empty();
                 }else out=BlockEntitySaveOracle.readPendingContainer(type,f);
             }catch(IllegalArgumentException|UnsupportedOperationException unsupported){return Optional.empty();}
         }else out=ownFields(type,row);
@@ -289,6 +358,7 @@ public final class SavedPendingBlockEntity {
                 out.put("Items",new ListTag(0,List.of()));out.put("align_items_to_bottom",new ByteTag((byte)0));
             }
             case "minecraft:lectern","minecraft:decorated_pot","minecraft:daylight_detector" -> { /* Native empty fresh additional data. */ }
+            case "minecraft:sculk_catalyst" -> out.put("cursors",new ListTag(0,List.of()));
             case "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor" -> {
                 out.put("last_vibration_frequency",new IntTag(0));
                 out.put("listener",new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0))));

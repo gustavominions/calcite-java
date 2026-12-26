@@ -1,0 +1,4 @@
+# native 0a957126, compiler ff3db0faa923 fresh_of witness SHA 1def7789773d10d891758abdd49c4ca76db8d24866ecb19eda67a9073aaffb8c; loaded adapter SHA 0edddc567409746f16ac906a1e70221e5534662fbc7480fbfe6487c1675b9daf
+fresh|minecraft:sculk_catalyst|{cursors:[]}
+loaded|minecraft:sculk_catalyst|{cursors:[{pos:[I;2211,72,2209],charge:5s,update_delay:3L,decay_delay:1b},{pos:[I;2215,72,2209],charge:0b},{pos:[I;3236,72,2209],charge:7}]}|{cursors:[{charge:5,pos:[I;2211,72,2209],update_delay:3},{pos:[I;2215,72,2209]},{charge:7,pos:[I;3236,72,2209]}]}
+loaded|minecraft:sculk_catalyst|{}|{cursors:[]}
