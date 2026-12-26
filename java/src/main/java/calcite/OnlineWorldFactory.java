@@ -207,7 +207,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 if(replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla")))
                     live.bindCookedCampfirePublications(publications,dimension);
                 if(save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges()){
-                    live.bindStockCompost();live.bindStockFlowerPots();
+                    live.bindStockCompost();live.bindStockFlowerPots();live.bindStockCakeCandles();
                 }
                 live.bindNaturalLeafDecay(owner,liveLoot);
                 live.bindNaturalMelting(owner,liveLoot,realm.type().equals("minecraft:the_nether"));

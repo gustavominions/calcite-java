@@ -1,0 +1,86 @@
+module rig.port_stock_map_mixed_numeric_list
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import nbt.snbt.{parse}
+import world.maps.{MapData,Carrier,Carriers,decoration_name,filled_map}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes{out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn color(i:i32)->Tag{
+    let v=i*73+11
+    return match i%6{
+        0=>Tag.Byte(i8.wrap(v)),
+        1=>Tag.Short(i16.wrap(v+256)),
+        2=>Tag.Int(v-65536),
+        3=>Tag.Long(4294967296+i64(v)),
+        4=>Tag.Float(f32.nearest(v)+0.75f32),
+        _=>Tag.Double(-f64(v)-0.75),
+    }
+}
+fn mixed(n:i32,bad:i32)->Tag{
+    var items=List<Tag>()
+    for i in 0..n{
+        let item=if i==n-1 and bad!=0{
+            if bad==1{Tag.Str(String("bad"))}
+            else{
+                var invalid=JavaHashMap<String,Tag>()
+                invalid.insert(String(""),Tag.Int(17))
+                if bad==3{invalid.insert(String("extra"),Tag.Int(1))}
+                Tag.Compound(invalid)
+            }
+        }else{color(i)}
+        items.push(item)
+    }
+    return Tag.List(items)
+}
+// Actual file-form NBT round trip: native load unwraps the singleton
+// empty-key compounds written around heterogeneous list elements.
+fn map(n:i32,bad:i32,locked:bool,markers:bool)->MapData?{
+    let Tag.Compound(base)=parse(String(#"{dimension:"minecraft:overworld",xCenter:0,zCenter:0,scale:1b,trackingPosition:0b}"#))! else panic("base")
+    var m=base
+    m.insert(String("locked"),Tag.Byte(if locked{1i8}else{0i8}))
+    m.insert(String("colors"),mixed(n,bad))
+    if markers{
+        m.insert(String("banners"),Tag.List([parse(String(#"{pos:[-40s,64,12.8f],color:'red',name:'mixed'}"#))!]))
+        m.insert(String("frames"),Tag.List([parse(String(#"{pos:[4294967316L,60b,-10.6d],rotation:270,entity_id:19}"#))!]))
+    }
+    var file=List<u8>()
+    Tag.Compound(m).write_unnamed(mut file)
+    var at=0usize
+    var quota=Accounter.unlimited()
+    let read=read_unnamed(file,mut at,mut quota)!
+    assert(at==file.len(),"entire NBT file")
+    var errors=List<String>()
+    let d=MapData.read(read,mut errors)
+    assert(if bad==0{errors.is_empty() and d!=none}else{not errors.is_empty() and d==none},"native mixed number result")
+    return d
+}
+fn packet(data:mut MapData,id:i32){
+    let me=Carrier{entity:1,serial:1,name:String("holder"),dimension:String("minecraft:overworld"),x:0.0,z:0.0,y_rot:0.0f32,maps:[(String("minecraft:filled_map"),id)],hidden:false}
+    _=data.tick_carried_by(me.copy(),filled_map(id),id,Carriers.of([me.copy()]),0,none)
+    let sent=data.update_for(me.entity,me.serial)!
+    let patch=sent.patch!
+    var marks=List<MapDecorationShown>()
+    for d in sent.decorations!{marks.push(MapDecorationShown{kind:d.kind,x:d.x,y:d.y,rot:d.rot,name:decoration_name(d.name.copy())})}
+    var writer=Writer.new()
+    write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:MapDecorationsShown{shown:some(marks)},patch:MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}},State.Play,mut writer)
+    println("{hex(writer.into_bytes())}")
+}
+pub fn main(){
+    var first=map(16384,0,true,true)!
+    packet(mut first,1)
+    var second=map(7,0,true,false)!
+    packet(mut second,2)
+    for (n,bad) in [(16384,1),(7,2),(7,3)]{
+        assert(map(n,bad,true,false)==none,"invalid entire saved map")
+        println("-")
+    }
+    let source=map(16384,0,false,false)!
+    var locked=source.locked_copy()
+    packet(mut locked,7)
+}

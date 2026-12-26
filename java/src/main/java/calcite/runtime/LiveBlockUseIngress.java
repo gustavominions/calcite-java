@@ -291,6 +291,12 @@ public final class LiveBlockUseIngress {
         @Override public void afterItemUse(Hand hand,Stack original) { inventory.startUseCooldown(original,output); }
         @Override public Void preparePlacement(PlayerBlockUse.Interaction<Stack> click) { return null; }
         @Override public BlockResult useWithItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.hit().hand()==Hand.MAIN&&click.state()==StockCakeCandles.WHOLE){
+                var result=blocks.candleOnCake(click.hit().pos(),click.state(),click.held(),player().mode(),inventory);
+                if(result!=BlockResult.EMPTY)return result;
+            }
+            if(click.hit().hand()==Hand.MAIN&&click.held()==null&&blocks.manualExtinguish(click.hit().pos(),
+                    click.state(),click.hit().location().y(),player().mode()))return BlockResult.DONE;
             if(click.hit().hand()==Hand.MAIN&&StockFlowerPots.handles(click.state())){
                 var result=blocks.fillFlowerPot(click.hit().pos(),click.state(),click.held(),player().mode(),inventory,effects);
                 if(result!=BlockResult.EMPTY)return result;

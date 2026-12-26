@@ -136,7 +136,8 @@ public final class SavedPendingBlockEntity {
     }
 
     private static final String COMPARATOR="minecraft:comparator",BOOKSHELF="minecraft:chiseled_bookshelf",SHELF="minecraft:shelf",
-            LECTERN="minecraft:lectern",SENSOR="minecraft:sculk_sensor",CALIBRATED="minecraft:calibrated_sculk_sensor";
+            LECTERN="minecraft:lectern",SENSOR="minecraft:sculk_sensor",CALIBRATED="minecraft:calibrated_sculk_sensor",
+            POT="minecraft:decorated_pot";
     private static String savedSignalField(String id){
         return switch(id){
             case COMPARATOR -> "OutputSignal";
@@ -156,7 +157,7 @@ public final class SavedPendingBlockEntity {
         var fields=row.children();
         if(!(fields.get("id") instanceof StringTag id)||
                 !(id.value().equals("minecraft:hopper")||id.value().equals("minecraft:shulker_box")
-                        ||id.value().equals("minecraft:campfire")||savedSignalField(id.value())!=null)||
+                        ||id.value().equals("minecraft:campfire")||id.value().equals(POT)||savedSignalField(id.value())!=null)||
                 !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
                 doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
                 fields.containsKey("LootTable")||fields.containsKey("LootTableSeed")||
@@ -207,6 +208,7 @@ public final class SavedPendingBlockEntity {
         if(hopper?registry.blockType(state)!=registry.blockTypeId(id):
                 !id.equals(StockTemplateBlockEntities.typeForStockBlock(registry.blockType(state))))return row;
         String signal=savedSignalField(id);
+        if(id.equals(POT))return activePot(row);
         if(id.equals(LECTERN))return activeLecternPage(row,registry.commandText(state).contains("has_book=true"));
         if(id.equals(SENSOR)||id.equals(CALIBRATED))return activeIdleSensor(row);
         if(signal!=null)return activeSignalContainer(row,id,signal);
@@ -246,6 +248,67 @@ public final class SavedPendingBlockEntity {
         if(hopper)canonical.put("TransferCooldown",cooldown);
         if(campfire)for(String field:List.of("CookingTimes","CookingTotalTimes"))canonical.put(field,loaded.get(field));
         return new CompoundTag(canonical);
+    }
+
+    private static final Set<String> POT_SIDES=Set.of("back","left","right","front"),PLAIN_ITEM=Set.of("id","count");
+    private static boolean allPlainSherds(Tag raw,boolean canonical){
+        if(raw==null)return true;
+        if(!(raw instanceof CompoundTag sides))return false;
+        if(sides.children().isEmpty())return !canonical; // native saves no empty sherd map
+        if(!POT_SIDES.equals(sides.children().keySet()))return false;
+        for(var side:sides.children().values()){
+            StringTag name;
+            if(!canonical&&side instanceof StringTag id)name=id;
+            else if(side instanceof CompoundTag stack&&PLAIN_ITEM.containsAll(stack.children().keySet())&&
+                    stack.children().get("id") instanceof StringTag id){
+                if(stack.children().containsKey("count")){
+                    var count=ChunkSidecarNbt.number(stack.children().get("count"));
+                    if(canonical||count==null||!Double.isFinite(count.doubleValue())||count.intValue()!=1)return false;
+                }
+                name=id;
+            }else return false;
+            var parsed=BlockEntitySaveOracle.parseId(name.value());
+            if(parsed.id()==null||canonical&&!name.value().equals(parsed.id())||
+                    !calcite.wire.StockItemContents.Pot.stockSherd(parsed.id()))return false;
+        }
+        return true;
+    }
+
+    /** The existing stock pot analog/loot presentation supports one plain
+     * stack and four ordinary sherd templates, with no pending loot or absent
+     * custom item codecs. Do not turn any unsupported row into an active pot. */
+    private static Tag activePot(CompoundTag row){
+        var fields=row.children();var item=fields.get("item");var sherds=fields.get("sherds");
+        if(fields.containsKey("Items")||!allPlainSherds(sherds,false))return row;
+        boolean canonicalItem=true;
+        if(item!=null){
+            if(!(item instanceof CompoundTag stack)||!PLAIN_ITEM.containsAll(stack.children().keySet())||
+                    !(stack.children().get("id") instanceof StringTag name))return row;
+            var count=ChunkSidecarNbt.number(stack.children().get("count"));
+            if(stack.children().containsKey("count")&&(count==null||!Double.isFinite(count.doubleValue())))return row;
+            canonicalItem=name.value().startsWith("minecraft:")&&stack.children().get("count") instanceof IntTag n&&
+                    n.value()>=1&&n.value()<=99;
+        }
+        if(canonicalItem&&allPlainSherds(sherds,true))return row;
+        var input=new HashMap<String,Tag>();
+        if(item!=null)input.put("item",item);
+        if(sherds!=null)input.put("sherds",sherds);
+        Map<String,Tag> loaded;
+        try{loaded=BlockEntitySaveOracle.readPendingContainer(POT,input);}
+        catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
+        boolean emptySherds=sherds instanceof CompoundTag map&&map.children().isEmpty();
+        if(loaded==null||item!=null&&!(loaded.get("item") instanceof CompoundTag)||
+                emptySherds&&loaded.get("sherds")!=null||
+                sherds!=null&&!emptySherds&&(loaded.get("sherds")==null||!allPlainSherds(loaded.get("sherds"),true)))return row;
+        var out=new LinkedHashMap<>(fields);
+        if(item!=null)out.put("item",loaded.get("item"));
+        if(emptySherds)out.remove("sherds");
+        else if(sherds instanceof CompoundTag old&&loaded.get("sherds") instanceof CompoundTag decoded){
+            var ordered=new LinkedHashMap<String,Tag>();
+            for(String side:old.children().keySet())ordered.put(side,decoded.children().get(side));
+            out.put("sherds",new CompoundTag(ordered));
+        }
+        return out.equals(fields)?row:new CompoundTag(out);
     }
 
     /** A loaded canonical book determines the lectern's page bounds. Do not
@@ -520,7 +583,7 @@ public final class SavedPendingBlockEntity {
         return rewrite(doc,body,false);
     }
 
-    /** A campfire/shelf exposes its loaded fields in the existing public stock projection.
+    /** A campfire/shelf/pot exposes its loaded fields in the existing public stock projection.
      * Retain the exact packet order and all other projections; only replace a
      * visible entry that already matches the native stock before-image. */
     public static ChunkPacket projectNormalizedActive(ChunkPacket packet,ChunkNbtDocument before,ChunkNbtDocument after){
@@ -532,7 +595,7 @@ public final class SavedPendingBlockEntity {
             var old=oldRows.elements().get(i);var next=newRows.elements().get(i);
             if(old==next||!(old instanceof CompoundTag prior)||!(next instanceof CompoundTag normalized)||
                     !(prior.children().get("id") instanceof StringTag id)||
-                    !(id.value().equals("minecraft:campfire")||id.value().equals(SHELF))||
+                    !(id.value().equals("minecraft:campfire")||id.value().equals(SHELF)||id.value().equals(POT))||
                     !Objects.equals(prior.children().get("id"),normalized.children().get("id")))continue;
             var oldProjection=FreshStockLighting.project(packet.position(),prior);
             var newProjection=FreshStockLighting.project(packet.position(),normalized);

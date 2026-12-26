@@ -50,11 +50,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
             } else if(raw instanceof ListTag list) {
                 if(list.elements().size()!=PIXELS) {
                     // Native validates each element before treating a wrong length as blank.
-                    for(var t:list.elements())if(number(t)==null)return null;
+                    for(var t:list.elements())if(number(savedNumericListElement(t))==null)return null;
                     return BLANK;
                 }
                 for(int i=0;i<PIXELS;i++){
-                    var value=number(list.elements().get(i));if(value==null)return null;
+                    var value=number(savedNumericListElement(list.elements().get(i)));if(value==null)return null;
                     out[i]=value.byteValue();
                 }
             } else return null;
@@ -171,6 +171,14 @@ public final class StockMapScaling implements IntFunction<Integer> {
         private static int center(int coordinate, int size) {
             return (int)(Math.floorDiv((long)coordinate + 64, size) * size + size / 2 - 64);
         }
+    }
+
+    /** Native NbtOps heterogeneous lists use a sole empty-key compound
+     * wrapper around non-compound entries. NbtCodec retains that physical
+     * representation; numeric map list codecs unwrap one level only. */
+    static Tag savedNumericListElement(Tag tag){
+        if(tag instanceof CompoundTag c&&c.children().size()==1&&c.children().containsKey(""))return c.children().get("");
+        return tag;
     }
 
     private static Number number(Tag tag){

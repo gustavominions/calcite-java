@@ -24,6 +24,8 @@ final class LiveRandomBlockTicks {
     @FunctionalInterface interface LeafDecay { void remove(BlockPos pos,int before,int next,RandomGenerator random); }
     private LeafDecay leafDecay=(pos,before,next,random)->{};
     private LiveThermalMelt thermalMelt;
+    private LiveStockDripstone stockDripstone;
+    void stockDripstone(LiveStockDripstone owner){stockDripstone=Objects.requireNonNull(owner);}
     private LiveEyeblossoms eyeblossoms;
     void eyeblossoms(LiveEyeblossoms value){eyeblossoms=Objects.requireNonNull(value);}
     void thermalMelt(LiveThermalMelt melt){thermalMelt=Objects.requireNonNull(melt);}
@@ -76,6 +78,7 @@ final class LiveRandomBlockTicks {
         }
         try {
             if(thermalMelt!=null&&thermalMelt.tick(before,pos,random))return;
+            if(stockDripstone!=null&&stockDripstone.tick(before,pos,random))return;
             if(LiveChorusGrowth.tick(before,pos,level,world,fluids,random))return;
             if(LiveBambooGrowth.tick(before,pos,level,world,sky,random))return;
             if(LiveVineGrowth.vine(before)){LiveVineGrowth.tick(before,pos,level,world,fluids,vineSpread.getAsBoolean(),random);return;}

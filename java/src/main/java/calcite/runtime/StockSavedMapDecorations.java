@@ -204,7 +204,7 @@ final class StockSavedMapDecorations {
         if(t instanceof ListTag list&&boundedPosition(list.elements().size())){
             int[] p=new int[3];int i=0;
             for(var value:list.elements()){
-                Integer n=numberInt(value);if(n==null)return null;
+                Integer n=numberInt(StockMapScaling.savedNumericListElement(value));if(n==null)return null;
                 if(i<3)p[i]=n;
                 i++;
             }

@@ -471,6 +471,41 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Whole ordinary cake accepts one stock candle. Native sound precedes
+     * the flags-3 publication, but the save must already be durable. */
+    boolean placeCakeCandle(BlockPos pos,int expected,int state,Runnable sound,Runnable after)throws IOException{
+        check();flush();
+        if(expected!=StockCakeCandles.WHOLE||!StockCakeCandles.defaultCandleCake(state)
+                ||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(sound,after));
+        flush();return true;
+    }
+
+    /** Manual AbstractCandleBlock extinguish: flags 11 then the registered
+     * block sound, after the actual state is committed. */
+    boolean replaceManualCandle(BlockPos pos,int expected,int state,Runnable sound)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int kind=registry.blockType(expected);
+        if(!LiveBlockUpdates.stockCandleKind(kind)||registry.blockType(state)!=kind
+                ||level.block(pos).orElse(-1)!=expected)return false;
+        String before=registry.commandText(expected);
+        if(!before.contains("lit=true")||(kind<=1060&&!before.contains("waterlogged=false"))
+                ||!registry.commandText(state).equals(before.replace("lit=true","lit=false")))return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,11,new PowerFeedback(null,sound));
+        flush();return true;
+    }
+
     /** A scheduled source-water lit stock candle's wet/unlit flags11
      * replacement; retain sound, post and water schedule after durability. */
     boolean replaceSourceDousedCandle(BlockPos pos,int expected,int state,Runnable after)throws IOException{

@@ -68,6 +68,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void bindStockCompost(){stockCompost=true;}
     private boolean stockFlowerPots;
     void bindStockFlowerPots(){stockFlowerPots=true;}
+    private boolean stockCakeCandles;
+    void bindStockCakeCandles(){stockCakeCandles=true;}
     private LiveDaylightDetectors daylight;
     void daylight(LiveDaylightDetectors owner){daylight=Objects.requireNonNull(owner);}
     boolean useDaylight(BlockPos pos,calcite.game.AuthoritativeMovement.Mode mode){
@@ -324,6 +326,40 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(!give.overflow().isEmpty()&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return PlayerBlockUse.BlockResult.REFUSED;
         try{return world.replaceFlowerPot(pos,expected,StockFlowerPots.EMPTY,give::commit)?
                 PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Native CakeBlock.useItemOn: whole ordinary cake + stock candle. */
+    PlayerBlockUse.BlockResult candleOnCake(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
+        if(!stockCakeCandles||expected!=StockCakeCandles.WHOLE)return PlayerBlockUse.BlockResult.EMPTY;
+        int next=StockCakeCandles.cake(held);
+        if(next<0)return PlayerBlockUse.BlockResult.EMPTY;
+        if(!stockPlantUser(mode)||held==null||!held.patch().isEmpty()||!Objects.equals(held,inventory.held()))
+            return PlayerBlockUse.BlockResult.REFUSED;
+        Runnable finish=()->{
+            if(!Objects.equals(held,inventory.held()))throw new IllegalStateException("cake candle held stock changed");
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))
+                throw new IllegalStateException("cake candle item commit changed");
+            inventory.countUsed(held.item());
+        };
+        try{return world.placeCakeCandle(pos,expected,next,
+                ()->fluids.stockSound(pos,"minecraft:block.cake.add_candle",1f,1f),finish)?
+                PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    // The pinned 26.4.1 block registry holds 17 candle types followed
+    // by the corresponding 17 candle cake types.
+    static boolean stockCandleKind(int kind){return kind>=1044&&kind<=1077;}
+    boolean manualExtinguish(BlockPos pos,int expected,double hitY,calcite.game.AuthoritativeMovement.Mode mode){
+        if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
+        int kind=registry.blockType(expected);
+        if(!stockCandleKind(kind)||!flag(expected,"lit"))return false;
+        if(kind<=1060&&flag(expected,"waterlogged"))return false;
+        // CandleCakeBlock's candle hit is strictly above the middle of the cake.
+        if(kind>=1061&&!(hitY-pos.y()>.5))return false;
+        int next=with(expected,"lit","false");
+        try{return world.replaceManualCandle(pos,expected,next,
+                ()->fluids.stockSound(pos,"minecraft:block.candle.extinguish",1f,1f));}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Main-hand ordinary stock compostable item use. Unknown provider
@@ -860,7 +896,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -961,6 +997,23 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             }else if(next>0&&next!=s)try{world.replace(pos,next,flags&2);}
             catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveCrystalSupport.handles(s)){
+            boolean wet=LiveCrystalSupport.cluster(s)&&fluids.waterlogged(s);
+            if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
+            var face=facing(s);
+            if(face!=null&&LiveCrystalSupport.invalid(face,direction,()->fluids.growingPlantSupport(direction.move(pos),world.state(direction.move(pos)).orElse(-1),face))){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }
+            return;
+        }
+        if(LiveSnowLayerSupport.handles(s)){
+            var below=pos.offset(0,-1,0);
+            int support=world.state(below).orElse(-1);
+            if(fluids.snowLayerSupport(below,support)==0&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
+                fluids.event(pos,2001,s);
             return;
         }
         if(LiveGroundCover.handles(s)){
