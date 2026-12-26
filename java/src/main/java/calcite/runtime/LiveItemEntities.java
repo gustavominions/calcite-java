@@ -148,6 +148,10 @@ public final class LiveItemEntities {
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {}
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
+        /** Exact ordinary stock GroundPathNavigation target projection, where owned.
+         * Detached or unproved terrain adapters retain their previous navigation lane. */
+        default boolean stockGroundNavigation(){return false;}
+        default calcite.game.BlockPos groundNavigationTarget(calcite.game.BlockPos at){return null;}
         default boolean canStand(calcite.game.BlockPos at,double width,double height){return false;}
         default boolean canSpawnBody(calcite.game.BlockPos at,double width,double height){return canStand(at,width,height);}
         default boolean spawnFluidFree(Vec3 at,double width,double height){

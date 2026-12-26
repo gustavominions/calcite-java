@@ -471,6 +471,19 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Ordinary cake bite, including the last dry cake's removal to air. */
+    boolean bitePlainCake(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        if(StockCakeBites.next(expected)!=state||state<0||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();return true;
+    }
+
     /** Whole ordinary cake accepts one stock candle. Native sound precedes
      * the flags-3 publication, but the save must already be durable. */
     boolean placeCakeCandle(BlockPos pos,int expected,int state,Runnable sound,Runnable after)throws IOException{
@@ -539,6 +552,18 @@ public final class LivePlayWorld {
         if(edit.isEmpty())return false;
         var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
         queueReplacement(replacement,expected,3,new PowerFeedback(null,waterAfter));
+        flush();return true;
+    }
+
+    /** Actual random stock berry age increment: new-state post after flags2. */
+    boolean replaceGrownBerry(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        if(!LiveRandomBlockTicks.validBerryGrowth(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(null,after));
         flush();return true;
     }
 

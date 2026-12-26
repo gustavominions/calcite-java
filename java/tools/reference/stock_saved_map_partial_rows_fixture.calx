@@ -1,0 +1,72 @@
+module rig.port_stock_saved_map_partial_rows
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import nbt.snbt.{parse}
+import world.maps.{Maps,MapData,Carrier,Carriers,decoration_name,filled_map}
+import server.log.{Entry}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes{out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn map(id:i32,banners:Tag,frames:Tag?)->MapData{
+    let Tag.Compound(base)=parse(String(#"{dimension:"minecraft:overworld",xCenter:0,zCenter:0,scale:1b,trackingPosition:0b,locked:1b}"#))! else panic("base")
+    var fields=base
+    var raster=List<i8>()
+    for i in 0..16384{raster.push(i8.wrap(i*73+11))}
+    fields.insert(String("colors"),Tag.ByteArray(raster))
+    fields.insert(String("banners"),banners.copy())
+    if let fr=frames{fields.insert(String("frames"),fr.copy())}
+    var root=JavaHashMap<String,Tag>()
+    root.insert(String("data"),Tag.Compound(fields))
+    var file=List<u8>()
+    Tag.Compound(root).write_unnamed(mut file)
+    var at=0usize;var quota=Accounter.unlimited()
+    let Tag.Compound(read)=read_unnamed(file,mut at,mut quota)! else panic("root")
+    assert(at==file.len(),"full saved map file")
+    var maps=Maps{};var logs=List<Entry>()
+    maps.read(id,some(read),mut logs)
+    assert(logs.len()==1,"native resultOrPartial logs a parse failure")
+    return maps.lend(id)!
+}
+fn packet(data:mut MapData,id:i32,expected:i32){
+    let me=Carrier{entity:1,serial:1,name:String("holder"),dimension:String("minecraft:overworld"),x:0.0,z:0.0,y_rot:0.0f32,maps:[(String("minecraft:filled_map"),id)],hidden:false}
+    _=data.tick_carried_by(me.copy(),filled_map(id),id,Carriers.of([me.copy()]),0,none)
+    if let sent=data.update_for(me.entity,me.serial){
+        let patch=sent.patch!
+        var marks=List<MapDecorationShown>()
+        for d in sent.decorations!{marks.push(MapDecorationShown{kind:d.kind,x:d.x,y:d.y,rot:d.rot,name:decoration_name(d.name.copy())})}
+        assert(marks.len()==usize.wrap(expected),"native surviving markers")
+        var writer=Writer.new()
+        write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:MapDecorationsShown{shown:some(marks)},patch:MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}},State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    }else{assert(expected<0,"native silence");println("-")}
+}
+pub fn main(){
+    let banners=Tag.List([
+        parse(String(#"{pos:[I;-30,64,2],color:'red',name:'first'}"#))!,
+        parse(String(#"{pos:[I;0,64],name:'short'}"#))!,
+        Tag.Str(String("noncompound")),
+        parse(String(#"{pos:['x','y','z'],name:'bad'}"#))!,
+        parse(String(#"{color:'green'}"#))!,
+        parse(String(#"{pos:[I;5,64,4],color:'blue',name:'second'}"#))!,
+        parse(String(#"{pos:[I;-30,64,2],color:'white',name:'replacement'}"#))!])
+    let frames=Tag.List([
+        parse(String(#"{pos:[I;1,64,3],rotation:90,entity_id:11}"#))!,
+        parse(String(#"{pos:[I;2,64,3],rotation:'bad',entity_id:12}"#))!,
+        parse(String(#"{pos:[I;3,64,3],rotation:180}"#))!,
+        parse(String(#"{pos:[I;4,64],rotation:270,entity_id:14}"#))!,
+        Tag.Int(4),
+        parse(String(#"{pos:[I;5,64,3],rotation:180,entity_id:11}"#))!,
+        parse(String(#"{pos:[I;6,64,3],rotation:0,entity_id:15}"#))!])
+    var first=map(30,banners,some(frames))
+    packet(mut first,30,4)
+    packet(mut first,30,-1)
+    var second=map(31,Tag.Str(String("not-a-list")),some(Tag.List([parse(String(#"{pos:[I;-8,64,2],rotation:90,entity_id:7}"#))!])))
+    packet(mut second,31,1)
+    var third=map(32,Tag.List([parse(String(#"{pos:[I;1,64],name:'short'}"#))!]),none)
+    packet(mut third,32,0)
+}

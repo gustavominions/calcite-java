@@ -207,6 +207,7 @@ final class LiveResidentMobs {
         int parentRecalc;
         long parentRequests;
         BlockPos pathTarget;
+        boolean stockEntityPath;
         final ResidentTemptGoal tempt;
         Vec3 wanderTarget,panicTarget;
         ArrayDeque<calcite.game.BlockPos> path=new ArrayDeque<>();
@@ -1472,11 +1473,32 @@ final class LiveResidentMobs {
     private boolean navigate(Mob mob,Vec3 target,double speed){
         if(mob.repath--<=0){
             mob.path=navigation.path(mob.pos,target,mob.width(),mob.height());mob.repath=10;
-            mob.pathTarget=mob.baby()?navTarget(target):null;
+            mob.pathTarget=mob.baby()?navTarget(target):null;mob.stockEntityPath=false;
         }
         return steerPath(mob,target,speed);
     }
+    // The ordinary Tempt/Breed goals request moveTo(entity) on every full
+    // goal tick, not every eleventh call. The native request is normalized
+    // before its ground/update/reuse checks. This does not replace the
+    // existing walking evaluator, trim, stuck handling or MoveControl.
+    private boolean navigateToAnimalTarget(Mob mob,Vec3 target,double speed){
+        if(!world.stockGroundNavigation()||world.residentInWater(mob.box())||world.residentInLava(mob.box())
+                ||world.fluid(mob.pos)!=LiveItemEntities.Fluid.NONE)return navigate(mob,target,speed);
+        var goal=world.groundNavigationTarget(navTarget(target));
+        if(goal!=null&&mob.pos.y()>=world.minY()&&mob.ground){
+            if(mob.path.isEmpty()||!mob.stockEntityPath||!goal.equals(mob.pathTarget)){
+                mob.path=navigation.path(mob.pos,new Vec3(goal.x()+.5,goal.y(),goal.z()+.5),mob.width(),mob.height());
+                mob.pathTarget=goal;mob.stockEntityPath=true;mob.repath=0;
+            }
+        }
+        // A denied request keeps an unfinished path, but cannot invent one.
+        if(mob.path.isEmpty()){mob.dx=mob.dz=0;return false;}
+        return steerPath(mob,target,speed,false);
+    }
     private static boolean steerPath(Mob mob,Vec3 target,double speed){
+        return steerPath(mob,target,speed,true);
+    }
+    private static boolean steerPath(Mob mob,Vec3 target,double speed,boolean directFallback){
         double dx=target.x()-mob.pos.x(),dz=target.z()-mob.pos.z(),length=Math.hypot(dx,dz);
         while(!mob.path.isEmpty()){
             var next=mob.path.getFirst();
@@ -1487,7 +1509,7 @@ final class LiveResidentMobs {
         if(!mob.path.isEmpty()){
             var next=mob.path.getFirst();dx=next.x()+.5-mob.pos.x();dz=next.z()+.5-mob.pos.z();
             length=Math.hypot(dx,dz);
-        }else if(length>1.5){mob.dx=mob.dz=0;return false;}
+        }else if(!directFallback||length>1.5){mob.dx=mob.dz=0;return false;}
         mob.dx=length<1e-6?0:dx/length*speed;mob.dz=length<1e-6?0:dz/length*speed;
         if(length>=1e-6)mob.yaw=(float)Math.toDegrees(Math.atan2(-dx,dz));
         return true;
@@ -1714,7 +1736,7 @@ final class LiveResidentMobs {
                 var target=navTarget(adult.pos);
                 if(mob.path.isEmpty()||!target.equals(mob.pathTarget)){
                     mob.path=navigation.path(mob.pos,adult.pos,mob.width(),mob.height());
-                    mob.pathTarget=target;
+                    mob.pathTarget=target;mob.stockEntityPath=false;
                     mob.repath=0; // another goal may ask for a different target next
                 }
                 steerPath(mob,adult.pos,.085);
@@ -1734,7 +1756,7 @@ final class LiveResidentMobs {
         if(player==null)throw new IllegalStateException("tempt observer cut changed during selection");
         mob.look.at(player.position(),player.eyes(),95);
         if(distanceSquared(mob.pos,player.position())<6.25){mob.dx=mob.dz=0;mob.path.clear();}
-        else navigate(mob,player.position(),.10);
+        else navigateToAnimalTarget(mob,player.position(),.10);
         return true;
     }
     private UUID nearestTempt(Mob mob,ResidentTemptGoal.Kind kind){
@@ -1788,7 +1810,7 @@ final class LiveResidentMobs {
             mob.mate=other.uuid;mob.repath=0;
         }
         mob.look.at(other.pos,other.eyeHeight(),10);
-        navigate(mob,other.pos,.1);
+        navigateToAnimalTarget(mob,other.pos,.1);
         if(++mob.mateTicks>=30&&distanceSquared(mob.pos,other.pos)<9){
             // Pick the parent's coat before the experience roll; the child keeps its default voice.
             String variant;

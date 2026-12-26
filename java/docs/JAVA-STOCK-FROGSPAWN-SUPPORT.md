@@ -1,0 +1,5 @@
+# Stock frogspawn aquatic support shape
+
+Pinned Calx `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0` generated tables identify FrogspawnBlock as both shape and survival owner. Every `SHAPE_FROGSPAWN` notification calls `SURVIVE_FROGSPAWN`, which requires a supporting fluid/block below and no fluid in the frogspawn cell itself. Exact authenticated stock tags: `supports_frogspawn` blocks empty, fluids `minecraft:water` (the native fact fluid ID includes flowing/waterlogged water). Native extracted branches use a narrow static mock, including hypothetical wet frogspawn own cells, over 126 rows; `--owners` verifies the class.
+
+The actual stock factory regression authors seven frogspawn cells above air, source water, flowing water, waterlogged slab, lava, stone, and ice. Three initially valid cases survive the off-side shape notification until true support loss; every invalid placement or support loss removes with flags 3, emits a break event, and has no loot even with block_drops enabled. Cold Anvil verifies all seven removed cells. No hatching, mating, placement, or scheduled birth claim; these are separate source paths.

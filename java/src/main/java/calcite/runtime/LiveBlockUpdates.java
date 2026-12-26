@@ -328,6 +328,25 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** Native CakeBlock.eat on a validated ordinary player status owner. */
+    PlayerBlockUse.BlockResult eatPlainCake(BlockPos pos,int expected,calcite.game.AuthoritativeMovement.Mode mode,
+            StockPlayInventoryOwner inventory,StockPlayVitals vitals){
+        int next=StockCakeBites.next(expected);
+        if(next<0||vitals==null)return PlayerBlockUse.BlockResult.PASS;
+        if(!stockPlantUser(mode))return PlayerBlockUse.BlockResult.REFUSED;
+        var status=vitals.status();
+        if(status.health()<=0||mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&status.food()>=20)
+            return PlayerBlockUse.BlockResult.PASS;
+        int food=status.food();int saturation=Float.floatToRawIntBits(status.saturation());
+        Runnable finish=()->{
+            if(vitals.status()!=status||status.food()!=food||Float.floatToRawIntBits(status.saturation())!=saturation||status.health()<=0)
+                throw new IllegalStateException("cake player status changed before receipt");
+            inventory.countCustom("eat_cake_slice");
+            status.eat(2,.1f);
+        };
+        try{return world.bitePlainCake(pos,expected,next,finish)?PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Native CakeBlock.useItemOn: whole ordinary cake + stock candle. */
     PlayerBlockUse.BlockResult candleOnCake(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
             calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
@@ -896,7 +915,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -997,6 +1016,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             }else if(next>0&&next!=s)try{world.replace(pos,next,flags&2);}
             catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
+        if(LiveFrogspawnSupport.handles(s)){
+            int support=world.state(pos.offset(0,-1,0)).orElse(-1);
+            if(support>=0&&!LiveFrogspawnSupport.survives(fluids.liquid(support).id()==fluids.waterFluid(),fluids.liquid(s).id()==0)
+                    &&naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
+            return;
+        }
+        if(LiveCocoaSupport.handles(s)){
+            var face=facing(s);
+            if(face!=null&&LiveCocoaSupport.invalid(face,direction,()->world.state(direction.move(pos)).orElse(-1))
+                    &&naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             return;
         }
         if(LiveCrystalSupport.handles(s)){

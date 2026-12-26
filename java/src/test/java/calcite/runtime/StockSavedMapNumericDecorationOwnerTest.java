@@ -92,7 +92,14 @@ public final class StockSavedMapNumericDecorationOwnerTest {
                     pos.set(new StockLockedMapDelivery.Pose("peer2",NETHER,i*8.5-40,16,135,false,OptionalLong.of(i*19L+700)));
                     out.add(send(second,21));if(i==0)eq(out.getLast().equals("-"),false);eq(send(observer,21),"-");
                 }
-                for(int i=22;i<=25;i++){a.inventory().setSlot(0,0,map(i));eq(send(first,i),"-");}
+                // Native skips definitely unreadable saved rows, but the
+                // resource-bound refusal remains distinct and fail-closed.
+                for(int i=22;i<=24;i++){
+                    a.inventory().setSlot(0,0,map(i));var displayed=send(first,i);
+                    eq(displayed.equals("-"),false);
+                    eq(PlayMapPackets.decode(HexFormat.of().parseHex(displayed)).decorations().orElseThrow(),List.of());
+                }
+                a.inventory().setSlot(0,0,map(25));eq(send(first,25),"-");
             }
             // The raw saved data is not normalized by the read-only packet projection.
             eq(maps.snapshot(20).contents().banners(),new ListTag(10,banners));

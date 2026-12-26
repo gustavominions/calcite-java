@@ -199,10 +199,15 @@ final class StockLockedMapDelivery {
         if(old!=null){if(old.data==current)return old;state.remove(id);return null;}
         var copied=savedFrameLocks.get(id);
         if(copied!=null&&copied.data()!=current){refused.add(id);return null;}
-        var saved=copied==null?StockSavedMapDecorations.read(current.contents()):copied.initial();
-        if(saved==null){refused.add(id);return null;}
+        var projection=copied==null?StockSavedMapDecorations.readDirect(current.contents()):
+                new StockSavedMapDecorations.Projection(copied.initial(),0,0);
+        if(projection==null){refused.add(id);return null;}
         try{
-            var created=new MapState(id,current,saved);state.put(id,created);return created;
+            var created=new MapState(id,current,projection.marks(),projection.partial());
+            if(projection.partial())System.getLogger(StockLockedMapDelivery.class.getName()).log(System.Logger.Level.WARNING,
+                    "Saved map {0}: omitted unreadable banner/frame fields ({1}/{2}) from the read-only display",
+                    id,projection.omittedBanners(),projection.omittedFrames());
+            state.put(id,created);return created;
         }catch(IOException|IllegalArgumentException invalid){
             // A malformed or oversized saved marker must not turn a held map into
             // an owner/connection fault; keep the unsupported map out of this subset.
@@ -248,7 +253,7 @@ final class StockLockedMapDelivery {
         }
         var held=state.get(id);
         return held==null?StockSavedMapDecorations.read(data.contents())!=null:
-                held.data==data&&held.decorations.values().stream().toList().equals(held.initialDecorations);
+                !held.partialSavedRows&&held.data==data&&held.decorations.values().stream().toList().equals(held.initialDecorations);
     }
 
     private record FrameCarrier(Carrier carrier,Pose pose,boolean hasMap){}
@@ -297,8 +302,9 @@ final class StockLockedMapDelivery {
         final PlayMapPackets.ColorPatch raster;
         final List<byte[]> initialPacket;
         final List<PlayMapPackets.Decoration> initialDecorations;
-        MapState(int id,StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> saved)throws IOException{
-            this.id=id;this.data=data;
+        final boolean partialSavedRows;
+        MapState(int id,StockMapScaling.MapData data,List<StockSavedMapDecorations.Mark> saved,boolean partialSavedRows)throws IOException{
+            this.id=id;this.data=data;this.partialSavedRows=partialSavedRows;
             // Native reads its saved banners in list order, then saved frames. This
             // phase has no level even on the Nether, so it uses the stored yaw.
             for(var m:saved)decorate(m.key(),m.kind(),m.x(),m.z(),m.yaw(),m.name(),false,OptionalLong.empty());

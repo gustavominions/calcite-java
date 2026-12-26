@@ -157,6 +157,11 @@ public final class LiveBlockUseIngress {
         if(this.stations!=null)throw new IllegalStateException("stations already bound");
         this.stations=Objects.requireNonNull(stations);
     }
+    private java.util.function.Supplier<StockPlayVitals> cakeVitals;
+    void withCakeVitals(java.util.function.Supplier<StockPlayVitals> vitals){
+        check();if(cakeVitals!=null)throw new IllegalStateException("cake player status already bound");
+        cakeVitals=Objects.requireNonNull(vitals);
+    }
     void withBedUse(Predicate<PlayerBlockUse.Interaction<Stack>> handler) {
         check();if(bedUse!=null)throw new IllegalStateException("bed use already bound");
         bedUse=Objects.requireNonNull(handler);
@@ -315,6 +320,10 @@ public final class LiveBlockUseIngress {
             return BlockResult.EMPTY;
         }
         @Override public BlockResult useWithoutItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.hit().hand()==Hand.MAIN&&cakeVitals!=null&&StockCakeBites.handles(click.state())){
+                var result=blocks.eatPlainCake(click.hit().pos(),click.state(),player().mode(),inventory,cakeVitals.get());
+                if(result!=BlockResult.PASS)return result;
+            }
             if(click.hit().hand()==Hand.MAIN&&StockFlowerPots.handles(click.state())){
                 var result=blocks.emptyFlowerPot(click.hit().pos(),click.state(),player().mode(),inventory,effects);
                 if(result!=BlockResult.PASS)return result;

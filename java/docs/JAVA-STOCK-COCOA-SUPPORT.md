@@ -1,0 +1,5 @@
+# Stock cocoa support
+
+Pinned Calx `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0` identifies CocoaBlock as shape and survival owner. `SHAPE_COCOA` rechecks only when the notified direction equals cocoa facing (not the opposite). `SURVIVE_COCOA` reads `supports_cocoa` at that position; exact pinned bundle tag is `#minecraft:jungle_logs`, recursively four named log/wood types, including stripped variants, irrespective of axes. Reference script compiles these actual native branches and facing helper over static mock facts: 576 rows across all dozen cocoa states, six notification directions, and eight test supports. `--owners` checks generated class tables.
+
+Actual stock factory/physical Anvil regression covers all twelve age/facing states, twelve off-side retentions including malformed support, eight valid replacement tags, twelve flags3 support-loss removals and break events, twelve physical cocoa bean stacks containing twenty beans (age 2 gives three), with cold terrain/loot verification. Unavailable support does not prove invalidity. No growth or placement claim and no whole native world execution.

@@ -23,6 +23,17 @@ final class LiveRandomBlockTicks {
     private static final java.util.BitSet DECAYING=decayingStates();
     @FunctionalInterface interface LeafDecay { void remove(BlockPos pos,int before,int next,RandomGenerator random); }
     private LeafDecay leafDecay=(pos,before,next,random)->{};
+    @FunctionalInterface interface BerryGrowthVibrations{void grown(BlockPos pos,int before,int after);}
+    private BerryGrowthVibrations berryGrowthVibrations;
+    void berryGrowthVibrations(BerryGrowthVibrations output){berryGrowthVibrations=Objects.requireNonNull(output);}
+    static boolean validBerryGrowth(int before,int after){
+        var r=calcite.world.VanillaWorldRegistries.v26_4_1();
+        if(before<0||after<0||before>=r.blockStates().size()||after>=r.blockStates().size())return false;
+        String old=r.commandText(before),next=r.commandText(after);
+        for(int age=0;age<3;age++)if(old.equals("minecraft:sweet_berry_bush[age="+age+"]"))
+            return next.equals("minecraft:sweet_berry_bush[age="+(age+1)+"]");
+        return false;
+    }
     private LiveThermalMelt thermalMelt;
     private LiveStockDripstone stockDripstone;
     void stockDripstone(LiveStockDripstone owner){stockDripstone=Objects.requireNonNull(owner);}
@@ -77,6 +88,7 @@ final class LiveRandomBlockTicks {
             return;
         }
         try {
+            if(LiveRedstoneOreTick.tick(before,pos,world))return;
             if(thermalMelt!=null&&thermalMelt.tick(before,pos,random))return;
             if(stockDripstone!=null&&stockDripstone.tick(before,pos,random))return;
             if(LiveChorusGrowth.tick(before,pos,level,world,fluids,random))return;
@@ -116,7 +128,9 @@ final class LiveRandomBlockTicks {
                 sky ? level.light(pos.offset(0, 1, 0), true) : 0), random);
         if (age.state() != before) {
             try {
-                if (world.replace(pos, age.state(), 2).isPresent() && age.blockChangeEvent())
+                if(age.blockChangeEvent()&&berryGrowthVibrations!=null)
+                    world.replaceGrownBerry(pos,before,age.state(),()->berryGrowthVibrations.grown(pos,before,age.state()));
+                else if (world.replace(pos, age.state(), 2).isPresent() && age.blockChangeEvent())
                     fluids.waterGameEvent(pos, "block_change", age.state());
             } catch (IOException failure) { throw new UncheckedIOException(failure); }
             return;

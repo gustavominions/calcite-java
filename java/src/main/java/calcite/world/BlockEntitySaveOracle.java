@@ -133,6 +133,16 @@ public final class BlockEntitySaveOracle {
         return reader.problems.isEmpty()?out:null;
     }
 
+    /** Detached cosmetic sign fields, for already held plain stock signs.
+     * No operator-feature field may enter this path. */
+    static Map<String,Tag> readPendingSignText(Map<String,Tag> fields){
+        if(fields.containsKey("allow_op_features"))return null;
+        var reader=new Reader(fields);
+        var out=new HashMap<String,Tag>();
+        sign(out,reader);
+        return reader.problems.isEmpty()?out:null;
+    }
+
     static HashMap<String,Tag> loadTemplateFields(String kind,HashMap<String,Tag> fields) {
         String type=kind.substring("minecraft:".length());
         var saved=new HashMap<String,Tag>();

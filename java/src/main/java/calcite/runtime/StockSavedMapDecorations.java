@@ -16,24 +16,48 @@ final class StockSavedMapDecorations {
     private static final int MAX_LABEL_WIRE=3*MAX_LABEL_UNITS+8*MAX_ROWS,MAX_ONE_LABEL=16384,MAX_NODES=512,MAX_POSITION_VALUES=64;
     record Mark(String key,int kind,int x,int z,double yaw,Optional<Tag> name){}
 
-    /** Null is an unsupported row or bound, not an empty map. */
-    static List<Mark> read(StockMapScaling.SavedContents contents){
-        return read(contents.banners(),contents.frames(),true);
+    record Projection(List<Mark> marks,int omittedBanners,int omittedFrames){
+        boolean partial(){return omittedBanners!=0||omittedFrames!=0;}
     }
-    /** The durable locked copy retains its existing bounded literal/style
-     * admission; the expanded client-display types do not change it. */
-    static boolean copyableBannerLabels(Tag rows){return read(rows,null,false)!=null;}
-    private static List<Mark> read(Tag bannerRows,Tag frameRows,boolean clientText){
+    private static final Projection EMPTY=new Projection(List.of(),0,0);
+
+    /** Strict admission used for native saved-copy and fixed-frame
+     * owners. Partial direct display is a separate read-only projection. */
+    static List<Mark> read(StockMapScaling.SavedContents contents){
+        var projection=read(contents.banners(),contents.frames(),true,false);
+        return projection==null?null:projection.marks();
+    }
+    static Projection readDirect(StockMapScaling.SavedContents contents){
+        return read(contents.banners(),contents.frames(),true,true);
+    }
+    /** The durable locked copy retains its existing bounded literal/style admission. */
+    static boolean copyableBannerLabels(Tag rows){return read(rows,null,false,false)!=null;}
+    private static Projection read(Tag bannerRows,Tag frameRows,boolean clientText,boolean partial){
         var banners=list(bannerRows);var frames=list(frameRows);
-        if(banners==null||frames==null||banners.size()>MAX_ROWS||frames.size()>MAX_ROWS-banners.size())return null;
-        if(banners.isEmpty()&&frames.isEmpty())return List.of();
+        int omittedBanners=0,omittedFrames=0;
+        // Native optional list fields with the wrong physical kind retain
+        // the other valid map fields and log a partial. Never interpret
+        // their arbitrary tags as marker entries.
+        if(banners==null){if(!partial)return null;banners=List.of();omittedBanners++;}
+        if(frames==null){if(!partial)return null;frames=List.of();omittedFrames++;}
+        if(banners.size()>MAX_ROWS||frames.size()>MAX_ROWS-banners.size())return null;
+        if(banners.isEmpty()&&frames.isEmpty())return omittedBanners==0&&omittedFrames==0?EMPTY:
+                new Projection(List.of(),omittedBanners,omittedFrames);
         var marks=new ArrayList<Mark>(banners.size()+frames.size());
         int labelUnits=0,labelWire=0;
-        for(var row:banners){
-            if(!(row instanceof CompoundTag box))return null;
+        for(var raw:banners){
+            var row=partial?BlockSavedText.unwrap(raw):raw;
+            // This slice recognizes physical wrappers of unreadable
+            // non-compound rows only, not a new valid compound shape.
+            if(row!=raw&&row instanceof CompoundTag)return null;
+            if(!(row instanceof CompoundTag box)){if(!partial)return null;omittedBanners++;continue;}
             var m=box.children();
             if(!Set.of("pos","color","name").containsAll(m.keySet()))return null;
-            int[] p=pos(m.get("pos"));if(p==null)return null;
+            var position=m.get("pos");int[] p=pos(position);
+            if(p==null){
+                if(!partial||positionOverBound(position))return null;
+                omittedBanners++;continue;
+            }
             int color=0;
             // MapBanner's lenient optional dye defaults to white even
             // where the saved tag isn't a known dye name.
@@ -50,14 +74,31 @@ final class StockSavedMapDecorations {
             }
             marks.add(new Mark("banner-"+p[0]+","+p[1]+","+p[2],BANNERS+color,p[0],p[2],180.0,Optional.ofNullable(label)));
         }
-        for(var row:frames){
-            if(!(row instanceof CompoundTag box))return null;
-            var m=box.children();int[] p=pos(m.get("pos"));
+        for(var raw:frames){
+            var row=partial?BlockSavedText.unwrap(raw):raw;
+            // This slice recognizes physical wrappers of unreadable
+            // non-compound rows only, not a new valid compound shape.
+            if(row!=raw&&row instanceof CompoundTag)return null;
+            if(!(row instanceof CompoundTag box)){if(!partial)return null;omittedFrames++;continue;}
+            var m=box.children();var position=m.get("pos");int[] p=pos(position);
             Integer rot=numberInt(m.get("rotation")),id=numberInt(m.get("entity_id"));
-            if(p==null||!m.keySet().equals(Set.of("pos","rotation","entity_id"))||rot==null||id==null)return null;
+            if(!Set.of("pos","rotation","entity_id").containsAll(m.keySet()))return null;
+            if(p==null||rot==null||id==null){
+                if(!partial||positionOverBound(position))return null;
+                omittedFrames++;continue;
+            }
             marks.add(new Mark("frame-"+id,FRAME,p[0],p[2],rot,Optional.empty()));
         }
-        return List.copyOf(marks);
+        return new Projection(List.copyOf(marks),omittedBanners,omittedFrames);
+    }
+    private static boolean positionOverBound(Tag t){
+        return switch(t){
+            case IntArrayTag a->a.value().length>MAX_POSITION_VALUES;
+            case ByteArrayTag a->a.value().length>MAX_POSITION_VALUES;
+            case LongArrayTag a->a.value().length>MAX_POSITION_VALUES;
+            case ListTag l->l.elements().size()>MAX_POSITION_VALUES;
+            case null,default->false;
+        };
     }
     private record Label(Tag canonical,int units,int wire){}
     /** Native decoration_name parses a saved component and sends its

@@ -137,7 +137,7 @@ public final class SavedPendingBlockEntity {
 
     private static final String COMPARATOR="minecraft:comparator",BOOKSHELF="minecraft:chiseled_bookshelf",SHELF="minecraft:shelf",
             LECTERN="minecraft:lectern",SENSOR="minecraft:sculk_sensor",CALIBRATED="minecraft:calibrated_sculk_sensor",
-            POT="minecraft:decorated_pot";
+            POT="minecraft:decorated_pot",SIGN="minecraft:sign",HANGING_SIGN="minecraft:hanging_sign";
     private static String savedSignalField(String id){
         return switch(id){
             case COMPARATOR -> "OutputSignal";
@@ -157,7 +157,8 @@ public final class SavedPendingBlockEntity {
         var fields=row.children();
         if(!(fields.get("id") instanceof StringTag id)||
                 !(id.value().equals("minecraft:hopper")||id.value().equals("minecraft:shulker_box")
-                        ||id.value().equals("minecraft:campfire")||id.value().equals(POT)||savedSignalField(id.value())!=null)||
+                        ||id.value().equals("minecraft:campfire")||id.value().equals(POT)||id.value().equals(SIGN)||
+                        id.value().equals(HANGING_SIGN)||savedSignalField(id.value())!=null)||
                 !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
                 doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
                 fields.containsKey("LootTable")||fields.containsKey("LootTableSeed")||
@@ -209,6 +210,7 @@ public final class SavedPendingBlockEntity {
                 !id.equals(StockTemplateBlockEntities.typeForStockBlock(registry.blockType(state))))return row;
         String signal=savedSignalField(id);
         if(id.equals(POT))return activePot(row);
+        if(id.equals(SIGN)||id.equals(HANGING_SIGN))return activeSignText(row);
         if(id.equals(LECTERN))return activeLecternPage(row,registry.commandText(state).contains("has_book=true"));
         if(id.equals(SENSOR)||id.equals(CALIBRATED))return activeIdleSensor(row);
         if(signal!=null)return activeSignalContainer(row,id,signal);
@@ -248,6 +250,73 @@ public final class SavedPendingBlockEntity {
         if(hopper)canonical.put("TransferCooldown",cooldown);
         if(campfire)for(String field:List.of("CookingTimes","CookingTotalTimes"))canonical.put(field,loaded.get(field));
         return new CompoundTag(canonical);
+    }
+
+    private static final List<String> SIGN_FIELDS=List.of("front_text","back_text","is_waxed");
+    private static final Set<String> SIGN_SIDE=Set.of("messages","filtered_messages","color","has_glowing_text"),LITERAL=Set.of("text");
+
+    private static boolean plainSignLines(Tag value,boolean canonical){
+        if(!(value instanceof ListTag lines)||lines.elements().size()!=4||canonical&&lines.elementType()!=8)return false;
+        for(Tag raw:lines.elements()){
+            if(!canonical&&raw instanceof CompoundTag c&&LITERAL.equals(c.children().keySet()))raw=c.children().get("text");
+            if(!(raw instanceof StringTag text)||text.value().length()>1024)return false;
+        }
+        return true;
+    }
+
+    private static boolean flagByte(Tag value){
+        return value instanceof ByteTag b&&(b.value()==0||b.value()==1);
+    }
+
+    private static boolean plainSignSide(Tag value,boolean canonical){
+        if(value==null)return !canonical;
+        if(!(value instanceof CompoundTag side)||!SIGN_SIDE.containsAll(side.children().keySet())||
+                !plainSignLines(side.children().get("messages"),canonical))return false;
+        var fields=side.children();
+        if(fields.containsKey("filtered_messages")&&
+                (!plainSignLines(fields.get("filtered_messages"),canonical)||canonical&&Objects.equals(fields.get("messages"),fields.get("filtered_messages"))))
+            return false;
+        if(canonical)return fields.get("color") instanceof StringTag&&flagByte(fields.get("has_glowing_text"));
+        if(fields.containsKey("color")&&!(fields.get("color") instanceof StringTag))return false;
+        if(fields.containsKey("has_glowing_text")){
+            var glow=ChunkSidecarNbt.number(fields.get("has_glowing_text"));
+            if(glow==null||!Double.isFinite(glow.doubleValue()))return false;
+        }
+        return true;
+    }
+
+    /** Only the existing stock public literal text, dye and native numeric
+     * cosmetic flags. Refuse any operator-feature, rich/dynamic component or
+     * unfamiliar side field; there is no sign edit or command execution. */
+    private static Tag activeSignText(CompoundTag row){
+        var fields=row.children();
+        if(fields.containsKey("allow_op_features")||fields.containsKey("Items")||fields.containsKey("Book")||
+                !plainSignSide(fields.get("front_text"),false)||!plainSignSide(fields.get("back_text"),false))return row;
+        if(fields.containsKey("is_waxed")){
+            var wax=ChunkSidecarNbt.number(fields.get("is_waxed"));
+            if(wax==null||!Double.isFinite(wax.doubleValue()))return row;
+        }
+        if(flagByte(fields.get("is_waxed"))&&plainSignSide(fields.get("front_text"),true)&&plainSignSide(fields.get("back_text"),true))
+            return row;
+        var input=new HashMap<String,Tag>();
+        for(String key:SIGN_FIELDS)if(fields.containsKey(key))input.put(key,fields.get(key));
+        Map<String,Tag> loaded;
+        try{loaded=BlockEntitySaveOracle.readPendingSignText(input);}
+        catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
+        if(loaded==null||!flagByte(loaded.get("is_waxed"))||
+                !plainSignSide(loaded.get("front_text"),true)||!plainSignSide(loaded.get("back_text"),true))return row;
+        var out=new LinkedHashMap<>(fields);
+        for(String key:List.of("front_text","back_text")){
+            var next=(CompoundTag)loaded.get(key);
+            var ordered=new LinkedHashMap<String,Tag>();
+            if(fields.get(key) instanceof CompoundTag old)for(String field:old.children().keySet())
+                if(next.children().containsKey(field))ordered.put(field,next.children().get(field));
+            for(String field:List.of("messages","filtered_messages","color","has_glowing_text"))
+                if(next.children().containsKey(field))ordered.putIfAbsent(field,next.children().get(field));
+            out.put(key,new CompoundTag(ordered));
+        }
+        out.put("is_waxed",loaded.get("is_waxed"));
+        return out.equals(fields)?row:new CompoundTag(out);
     }
 
     private static final Set<String> POT_SIDES=Set.of("back","left","right","front"),PLAIN_ITEM=Set.of("id","count");
@@ -583,7 +652,7 @@ public final class SavedPendingBlockEntity {
         return rewrite(doc,body,false);
     }
 
-    /** A campfire/shelf/pot exposes its loaded fields in the existing public stock projection.
+    /** Campfires, shelves, pots and literal signs expose their loaded fields in the existing public stock projection.
      * Retain the exact packet order and all other projections; only replace a
      * visible entry that already matches the native stock before-image. */
     public static ChunkPacket projectNormalizedActive(ChunkPacket packet,ChunkNbtDocument before,ChunkNbtDocument after){
@@ -595,7 +664,8 @@ public final class SavedPendingBlockEntity {
             var old=oldRows.elements().get(i);var next=newRows.elements().get(i);
             if(old==next||!(old instanceof CompoundTag prior)||!(next instanceof CompoundTag normalized)||
                     !(prior.children().get("id") instanceof StringTag id)||
-                    !(id.value().equals("minecraft:campfire")||id.value().equals(SHELF)||id.value().equals(POT))||
+                    !(id.value().equals("minecraft:campfire")||id.value().equals(SHELF)||id.value().equals(POT)||
+                            id.value().equals(SIGN)||id.value().equals(HANGING_SIGN))||
                     !Objects.equals(prior.children().get("id"),normalized.children().get("id")))continue;
             var oldProjection=FreshStockLighting.project(packet.position(),prior);
             var newProjection=FreshStockLighting.project(packet.position(),normalized);

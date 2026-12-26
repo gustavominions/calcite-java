@@ -1815,6 +1815,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 hand->punch.feed(hand,false,entry.motion().snapshot().profile().body().alive(),ignored->{}));
         use.onPlaced(state->{if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.placed(state,advancementTime));});
         if(blockPlacement!=null)use.withPlacement(blockPlacement);
+        if(vitals!=null)use.withCakeVitals(()->vitals);
         use.withBedUse(click->useBed(dimension,hooks,click.hit().pos()));
         use.withAnchorUse(click->useAnchor(dimension,hooks,click));
         return use;

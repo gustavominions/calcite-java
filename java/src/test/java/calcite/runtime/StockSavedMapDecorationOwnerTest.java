@@ -87,7 +87,10 @@ public final class StockSavedMapDecorationOwnerTest {
                 out.add(send(i%2==0?a:b,8));eq(send(outsider,8),"-");
             }
             b.set(9);b.location("minecraft:overworld",10,5,-541);out.add(send(b,9));
-            a.set(10);eq(send(a,10),"-");a.set(11);eq(send(a,11),"-");
+            a.set(10);var partial=send(a,10);eq(partial.equals("-"),false);
+            // Native partial omits the unreadable frame but preserves banners and colors.
+            eq(PlayMapPackets.decode(HexFormat.of().parseHex(partial)).decorations().orElseThrow().size(),19);
+            a.set(11);eq(send(a,11),"-");
             a.receipt.close();b.receipt.close();outsider.receipt.close();
         }
         for(var e:originals.entrySet())eq(Arrays.equals(e.getValue(),Files.readAllBytes(e.getKey())),true);

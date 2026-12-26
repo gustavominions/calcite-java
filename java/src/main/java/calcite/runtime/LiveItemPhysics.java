@@ -689,6 +689,21 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return true;
     }
+    @Override public boolean stockGroundNavigation(){return shapes.pinnedStock();}
+    @Override public BlockPos groundNavigationTarget(BlockPos at){
+        // GroundPathNavigation.createPath first asks getChunkNow at min_y.
+        // Do not request/drain a missing holder, or scan unbounded coordinates.
+        var col=new ChunkPos(at.x()>>4,at.z()>>4);
+        if(!stockGroundNavigation()||!level.fullResident(col)||at.y()<minY-1||at.y()>maxY)return null;
+        try{
+            var body=level.editable(col).orElse(null);if(body==null)return null;
+            var world=body.world();
+            if(world.minY()!=minY||world.maxYExclusive()!=maxY)return null;
+            Integer y=ResidentGroundNavigation.surface(v->v<minY||v>=maxY?0:
+                    world.block(at.x()&15,v,at.z()&15),at.y(),minY,maxY-1);
+            return y==null?null:new BlockPos(at.x(),y,at.z());
+        }catch(IOException e){throw new IllegalStateException("could not read held ground navigation target",e);}
+    }
     @Override public boolean canStand(BlockPos at,double width,double height){
         double r=width/2;
         var body=new Aabb(at.x()+.5-r,at.y()+1e-5,at.z()+.5-r,at.x()+.5+r,at.y()+height,at.z()+.5+r);
