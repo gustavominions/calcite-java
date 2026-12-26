@@ -32,7 +32,7 @@ public final class StockLocateCommand {
         // The expiring access validates the original source, current operator level, name and command.
         if(!command.startsWith("locate "))return Optional.empty();
         var result=access.knownLocate(command);
-        if(result.isEmpty())return Optional.empty();
+        if(result.isEmpty())return access.queuePrivateLocate(command,feedback)?Optional.of(List.of()):Optional.empty();
         return Optional.of(feedback?List.of(response(result.orElseThrow())):List.of());
     }
     public record Located(BlockPos from,LocateSearchTape.Found found){}

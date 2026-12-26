@@ -96,6 +96,18 @@ public final class TicketedStockLevel implements AutoCloseable {
             catch(java.util.concurrent.ExecutionException failed){close();throw failed.getCause() instanceof IOException io?io:new IOException("map selection failed",failed.getCause());}
             catch(IOException|RuntimeException failure){close();throw failure;}
         }
+        /** Drain actual native ordered reads inside this one private TCP cut.
+         * The fixture does not interleave a normal world tick with a starts job. */
+        boolean drainLocateAudit()throws IOException{
+            active();chunks.beginLocateReadTurn();
+            try{
+                for(int step=0;step<8192;step++){
+                    if(poll())return true;
+                    if(waiting)chunks.awaitLocateStage(selected.reads().get(receipts.size()));
+                }
+                throw new IOException("private locate read cut budget");
+            }finally{chunks.endLocateReadTurn();}
+        }
         @Override public void close(){
             check();if(closed)return;
             closed=true;job.cancel(true);if(mapReadPhase==this)mapReadPhase=null;
@@ -184,7 +196,7 @@ public final class TicketedStockLevel implements AutoCloseable {
                     reads=new PendingMapReads(map);
                     mapReadPhase=reads;
                 }
-                return reads.poll();
+                return diagnostic!=null&&diagnostic.stockLocateAudit()?reads.drainLocateAudit():reads.poll();
             }catch(java.util.concurrent.TimeoutException timeout){close();throw new IOException("actual map reads not ready",timeout);}
             catch(InterruptedException interrupted){Thread.currentThread().interrupt();close();throw new IOException("map reads interrupted",interrupted);}
             catch(java.util.concurrent.ExecutionException failed){close();throw failed.getCause() instanceof IOException io?io:new IOException("map reads failed",failed.getCause());}
@@ -205,7 +217,7 @@ public final class TicketedStockLevel implements AutoCloseable {
      * view tape and general replay driver still cannot admit generated locate jobs. */
     Optional<PendingLocateCommand> submitLocateCommand(String command,int permission,PreparedCohortService.Player source,
             ExecutorService worker,ReplayInputTape diagnostic,int dimension)throws IOException{
-        check();if(diagnostic!=null&&(dimension<0||diagnostic.mode()==ReplayInputTape.Mode.LIVE||diagnostic.stockViewAudit()))
+        check();if(diagnostic!=null&&(dimension<0||diagnostic.mode()==ReplayInputTape.Mode.LIVE||diagnostic.stockViewAudit()&&!diagnostic.stockLocateAudit()))
             return Optional.empty();
         if(mapReadPhase!=null||locateCommandPhase!=null||startsReadKnownOverflow||
                 !source.dimension().equals("minecraft:the_nether"))return Optional.empty();
@@ -771,7 +783,7 @@ public final class TicketedStockLevel implements AutoCloseable {
      * Not called by locate command dispatch; the caller must poll its stage, not FULL. */
     boolean requestStructureStarts(ChunkPos at)throws IOException{
         check();
-        if(!chunks.supportsStartsStage()||graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return false;
+        if(!chunks.supportsStartsStage()||!chunks.permitsStartsAdmission()||graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return false;
         graph.addTicket(at.pack(),new calcite.game.ChunkTickets.Ticket(calcite.game.ChunkTickets.Type.UNKNOWN,ChunkDistanceManager.MAX_LOADED));
         dirty=true;settleBetweenTicks();return chunks.advanceStartsStage(at);
     }

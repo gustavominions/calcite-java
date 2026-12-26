@@ -264,6 +264,39 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return true;
         } catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
+    /** FenceGateBlock.useWithoutItem. Opening may turn the gate away from the player. */
+    public boolean useFenceGate(BlockPos pos,float yaw,int player) {
+        var current=state(pos);
+        if(current.isEmpty()||!fenceGate(current.getAsInt()))return false;
+        int s=current.getAsInt();
+        boolean open=!flag(s,"open");
+        int next=with(s,"open",Boolean.toString(open));
+        if(open){
+            // Direction.fromYRot, using the f32 player's yaw promoted to f64.
+            Direction looking=switch(((int)Math.floor((double)yaw/90.0+.5))&3){
+                case 0 -> Direction.SOUTH;
+                case 1 -> Direction.WEST;
+                case 2 -> Direction.NORTH;
+                default -> Direction.EAST;
+            };
+            if(facing(s)==looking.opposite())next=with(next,"facing",side(looking));
+        }
+        try {
+            if(world.replace(pos,next,10).isEmpty())return false;
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        fenceGateSound(pos,s,open,player);
+        return true;
+    }
+    private void fenceGateSound(BlockPos pos,int s,boolean open,int except){
+        String material=switch(registry.blockType(s)){
+            case 695 -> "cherry_wood_";
+            case 700 -> "bamboo_wood_";
+            case 993,994 -> "nether_wood_";
+            default -> "";
+        };
+        float pitch=fluids.random().nextFloat()*.1f+.9f;
+        fluids.stockSound(pos,"minecraft:block."+material+"fence_gate."+(open?"open":"close"),1f,pitch,except);
+    }
     /** Ordinary manually opened stock trapdoor; iron remains non-hand-operable. */
     public boolean useTrapdoor(BlockPos pos,int player) {
         var current=state(pos);
@@ -592,7 +625,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsNeighbor(int s) {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
-                || name(s).endsWith("copper_bulb")||is(s,"note_block");
+                || name(s).endsWith("copper_bulb")||is(s,"note_block")||fenceGate(s);
     }
     @Override public boolean needsShape(int s) {
         if(LivePairedPlants.handles(s))return true;
@@ -786,7 +819,17 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         boolean powered = signals.hasNeighbor(pos, true);
-        if(is(s,"note_block")){
+        if(fenceGate(s)){
+            // FenceGateBlock.neighborChanged. A changed power state sets both
+            // properties, before a sound, which is only emitted for an actual swing.
+            if(powered!=flag(s,"powered")){
+                int next=with(with(s,"powered",Boolean.toString(powered)),"open",Boolean.toString(powered));
+                try {
+                    if(world.replace(pos,next,2).isEmpty())return;
+                }catch(IOException failure){throw new UncheckedIOException(failure);}
+                if(flag(s,"open")!=powered)fenceGateSound(pos,s,powered,-1);
+            }
+        } else if(is(s,"note_block")){
             if(powered!=flag(s,"powered")){
                 if(powered)notes.play(pos,s);
                 set(pos,with(s,"powered",Boolean.toString(powered)));

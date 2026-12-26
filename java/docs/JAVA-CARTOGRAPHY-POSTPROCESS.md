@@ -3,9 +3,11 @@
 The real stock cartography owner now accepts paper for a filled map where
 saved scale is below 4 and the source is unlocked, using the pinned
 `extendable_maps` tag (only filled_map). Glass pane produces a LOCK
-preview only for an unlocked, non-tracking saved source without frame
-rows or guest marks, canonical banner data, and no prior refused raster
-or changed runtime decoration state. Native lock copies current raster,
+preview only for an unlocked saved source without frame rows or guest
+marks, canonical banner data, no observed held physical frame, and no
+prior refused raster or changed runtime decoration state. The tracking
+subset is admitted only in stock dimensions with a proven saved
+projection; see JAVA-CARTOGRAPHY-TRACKING-LOCK.md. Native lock copies current raster,
 decorations and banners, so a source whose real drawing/markers cannot
 be established must not be locked from stale saved data.
 

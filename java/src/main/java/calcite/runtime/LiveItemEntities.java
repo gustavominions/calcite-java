@@ -306,6 +306,7 @@ public final class LiveItemEntities {
     }
     private java.util.function.IntPredicate fixedMapEligible=id->false;
     private FixedMapTick fixedMapTick=stack->{};
+    private java.util.function.IntConsumer fixedMapObserved=id->{};
     private java.util.function.Consumer<FixedFramePresentation.LoadSound> fixedFrameLoadSound=sound->{};
     void bindFixedFrameLoadSounds(java.util.function.Consumer<FixedFramePresentation.LoadSound> sink){
         check();if(!trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame load sounds must bind before activation");
@@ -313,9 +314,32 @@ public final class LiveItemEntities {
     }
     void bindFixedFrameTracking(){bindFixedFrameTracking(id->false,stack->{});}
     void bindFixedFrameTracking(java.util.function.IntPredicate eligible,FixedMapTick tick){
+        bindFixedFrameTracking(eligible,tick,id->{});
+    }
+    void bindFixedFrameTracking(java.util.function.IntPredicate eligible,FixedMapTick tick,java.util.function.IntConsumer observed){
         check();if(trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame tracker must bind before activation");
         fixedMapEligible=Objects.requireNonNull(eligible);fixedMapTick=Objects.requireNonNull(tick);
+        fixedMapObserved=Objects.requireNonNull(observed);
         trackFixedFrames=true;
+    }
+    /** Read-only denial evidence from the held entity sidecar, even where
+     * unsupported nonfixed/frame-stack/passenger rows stay untouched. */
+    private void observePhysicalFrameMaps(CompoundTag row,int depth){
+        var fields=row.children();
+        if(fields.get("id") instanceof StringTag name&&
+                (name.value().equals("minecraft:item_frame")||name.value().equals("minecraft:glow_item_frame")||
+                 name.value().equals("item_frame")||name.value().equals("glow_item_frame"))&&
+                fields.get("Item") instanceof CompoundTag item&&item.children().get("components") instanceof CompoundTag patch){
+            // Codec.INT is Number.intValue: float/double truncate, long narrows.
+            int id=switch(patch.children().get("minecraft:map_id")){
+                case ByteTag n->n.value();case ShortTag n->n.value();case IntTag n->n.value();
+                case LongTag n->(int)n.value();case FloatTag n->(int)n.value();case DoubleTag n->(int)n.value();
+                case null,default->-1;
+            };
+            if(id>=0)fixedMapObserved.accept(id);
+        }
+        if(depth<64&&fields.get("Passengers") instanceof ListTag passengers)
+            for(var child:passengers.elements())if(child instanceof CompoundTag saved)observePhysicalFrameMaps(saved,depth+1);
     }
     private final Map<UUID,Item> items = new LinkedHashMap<>();
     private final Map<ChunkPos,java.util.TreeMap<Long,Item>> itemColumns=new HashMap<>();
@@ -448,6 +472,7 @@ public final class LiveItemEntities {
             }
         }
         for (var row : snapshot.entities()) {
+            if(trackFixedFrames)observePhysicalFrameMaps(row,0);
             if(selectorNestedRoot(row.children()))selectorRiderUncertainty=true;
             if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
                 KeptRootIds.reserve(row,ids);

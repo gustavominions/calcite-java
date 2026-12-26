@@ -64,11 +64,17 @@ public final class ReplayInputTape implements AutoCloseable {
     private final SecureRandom random=new SecureRandom();
     private final Optional<List<ReplayPluginRoster.Plugin>> plugins;
     private final List<CalciteInputLog.PlayerFile> playerFiles;
-    private boolean stockViewAudit,stockAuditReplay;
+    private boolean stockViewAudit,stockAuditReplay,stockLocateAudit;
     public boolean stockAuditReplay(){return stockAuditReplay;}
     void enableStockAuditReplay(){
         if(mode!=Mode.REPLAY||!stockViewAudit||owner!=null)throw new IllegalStateException("invalid private audit replay");
         stockAuditReplay=true;
+    }
+    boolean stockLocateAudit(){return stockLocateAudit;}
+    void enableStockLocateAudit(){
+        if(mode==Mode.LIVE||!stockViewAudit||stockLocateAudit||owner!=null||mode==Mode.REPLAY&&!stockAuditReplay)
+            throw new IllegalStateException("invalid private locate audit");
+        stockLocateAudit=true;
     }
     private final int torn;
     private final boolean recordedParallelRegions;

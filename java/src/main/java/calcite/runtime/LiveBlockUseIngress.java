@@ -318,7 +318,7 @@ public final class LiveBlockUseIngress {
                 if(openStation(pos,click.state()))return BlockResult.DONE;
                 if(openStorage(pos,click.state()))return BlockResult.DONE;
             } catch(calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
-            return blocks.useTrapdoor(pos,playerEntity) || blocks.useLever(pos) || blocks.useButton(pos,playerEntity) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
+            return blocks.useFenceGate(pos,motion.get().facing().yaw(),playerEntity) || blocks.useTrapdoor(pos,playerEntity) || blocks.useLever(pos) || blocks.useButton(pos,playerEntity) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
         }
         @Override public boolean openSpectatorMenu(PlayerBlockUse.Hit hit,int state){
             try{return openStorage(hit.pos(),state);}

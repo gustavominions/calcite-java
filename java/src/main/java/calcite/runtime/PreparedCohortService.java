@@ -128,6 +128,8 @@ public final class PreparedCohortService {
         }
         /** A complete no-read locate proof on the same direct operator command source. */
         default Optional<StockLocateCommand.Located> knownLocate(String command)throws IOException{return Optional.empty();}
+        /** Only the explicit private diagnostic fixture accepts a deferred generated locate. */
+        default boolean queuePrivateLocate(String command,boolean feedback)throws IOException{return false;}
         default int editRecipes(List<UUID> players,boolean give,String key)throws IOException {return -1;}
         default Optional<calcite.wire.ScalarItemStacks.Stack> commandHand(UUID player,boolean offhand)throws IOException {
             return Optional.empty();
@@ -693,6 +695,7 @@ public final class PreparedCohortService {
         var tickSamples=new TickDebugSamples<Slot>();
         var ticketed=new CompletableFuture<TicketedWorld>();
         var stockLocate=new AtomicReference<StockLiveLocate>();
+        var privateLocate=new AtomicReference<StockLocateTcpAudit>();
         var configurationEvents=new ConcurrentLinkedQueue<Runnable>();
         var shutdown=policy.shutdownStatus();
         shutdown.enter("saved world startup");
@@ -909,8 +912,9 @@ public final class PreparedCohortService {
                                   @Override public java.util.Set<String> commandRegistryNames(String registry){
                                     if(!registry.equals(StockLocateCommand.REGISTRY))return null;
                                     var locate=stockLocate.get();var source=owner.peerState().orElse(null);
-                                    if(locate==null||source==null||permission()<2||permission()>4)return null;
-                                    var names=locate.names(source.dimension());
+                                    var auditLocate=privateLocate.get();
+                                    if(locate==null&&auditLocate==null||source==null||permission()<2||permission()>4)return null;
+                                    var names=locate!=null?locate.names(source.dimension()):auditLocate.names(source.dimension());
                                     return names.isEmpty()?null:names;
                                   }
                                   @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(
@@ -966,6 +970,19 @@ public final class PreparedCohortService {
                                                     ||!current.motion().position().equals(source.motion().position()))return Optional.empty();
                                             int permission=afterTick.operatorLevel(current.tab().id());
                                             return locate.command(requested,permission,selectorPlayer(current,owner));
+                                        }
+                                        @Override public boolean queuePrivateLocate(String requested,boolean feedback)throws IOException{
+                                            check();
+                                            // Exactly the same source/identity/direct command constraints
+                                            // as the established known-only CommandAccess route.
+                                            if(tape==null||!tape.stockLocateAudit()||!requested.equals(command)||slot.finished||slot.closed)return false;
+                                            var locate=privateLocate.get();var current=owner.peerState().orElse(null);
+                                            if(locate==null||current==null||current.entity()!=source.entity()
+                                                    ||!current.tab().id().equals(source.tab().id())
+                                                    ||!current.dimension().equals(source.dimension())
+                                                    ||!current.motion().position().equals(source.motion().position()))return false;
+                                            int permission=afterTick.operatorLevel(current.tab().id());
+                                            return locate.queue(requested,permission,selectorPlayer(current,owner),owner,feedback);
                                         }
                                         @Override public void broadcast(List<byte[]> packets) {
                                             check();
@@ -1249,7 +1266,9 @@ public final class PreparedCohortService {
                                     });
                                     // Do not admit a new action into a recording that lacks the live
                                     // replay dispatcher for this command. The ordinary parser path remains.
-                                    if(tape==null){
+                                    if(tape!=null&&tape.stockLocateAudit()){
+                                        privateLocate.set(StockLocateTcpAudit.open(world,opened,tape));
+                                    }else if(tape==null){
                                         for(int dim=0;dim<world.realms().size();dim++){
                                             String name=world.realms().get(dim).name();
                                             if(name.equals("minecraft:the_nether")){
@@ -1446,6 +1465,7 @@ public final class PreparedCohortService {
                     // answers already shown to their source leave only zero-read map receipts.
                     var locate=stockLocate.get();
                     if(locate!=null)locate.afterPeers();
+                    var auditLocate=privateLocate.get();if(auditLocate!=null)auditLocate.afterPeers();
                     if(worldFactory!=null)finishSleeping(live,world,ticketed.getNow(null));
                     if(publications!=null){
                         var changes=publications.drain();
@@ -1560,6 +1580,10 @@ public final class PreparedCohortService {
                 var locate=stockLocate.getAndSet(null);
                 if(locate!=null)try{locate.close();}catch(RuntimeException failure){
                     tickFailure.compareAndSet(null,new IOException("locate owner close failed",failure));
+                }
+                var auditLocate=privateLocate.getAndSet(null);
+                if(auditLocate!=null)try{auditLocate.close();}catch(RuntimeException failure){
+                    tickFailure.compareAndSet(null,new IOException("private locate owner close failed",failure));
                 }
                 shutdown.enter("transfer and peer owner shutdown");
                 for(var slot:slots){

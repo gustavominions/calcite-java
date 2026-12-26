@@ -262,18 +262,19 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         StartsWork(ChunkDistanceManager.Demand demand){this.demand=demand;}
     }
     private final Map<ChunkPos,StartsWork> startsWork=new LinkedHashMap<>();
-    private boolean startsStageUsed;
+    private boolean startsStageUsed,locateReadTurn;
     private java.util.function.Consumer<ChunkPos> startsChanged=ignored->{};
     void onStartsChanged(java.util.function.Consumer<ChunkPos> changed){check();startsChanged=Objects.requireNonNull(changed);}
 
     boolean supportsStartsStage()throws IOException{
-        check();return stockReadyTape==null&&storage.supportsStartsStage()
+        check();return (stockReadyTape==null||stockReadyTape.stockLocateAudit())&&storage.supportsStartsStage()
                 &&generate instanceof StockWorldGeneration stock&&!stock.knownLocateNames().isEmpty();
     }
     /** Explicit level-44 owner turn. Ordinary FULL and light-border scheduling do not
      * launch these new workers, and diagnostic tapes still refuse this unported cut. */
     boolean advanceStartsStage(ChunkPos at)throws IOException{
-        check();if(stopping||!supportsStartsStage()||tickets.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return false;
+        check();if(stopping||!supportsStartsStage()||stockReadyTape!=null&&!locateReadTurn||
+                tickets.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return false;
         var demand=tickets.startsDemand(at.pack()).orElse(null);
         var current=startsWork.get(at);
         if(current!=null&&!current.demand.equals(demand)){retireStarts(at,current);current=null;}
@@ -315,6 +316,25 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             current.accepted=got;startsChanged.accept(at);return true;
         }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("starts worker interrupted",interrupted);}
         catch(ExecutionException failed){throw failed.getCause() instanceof IOException io?io:new IOException("starts worker failed",failed.getCause());}
+    }
+    boolean permitsStartsAdmission(){check();return stockReadyTape==null||locateReadTurn;}
+    /** Explicit synchronous private locate read cut. No ordinary queue turn
+     * may observe a pending unaudited starts Future. */
+    void beginLocateReadTurn(){
+        check();if(stockReadyTape==null||!stockReadyTape.stockLocateAudit()||locateReadTurn)
+            throw new IllegalStateException("invalid private locate read turn");
+        locateReadTurn=true;
+    }
+    void endLocateReadTurn(){check();locateReadTurn=false;}
+    void awaitLocateStage(ChunkPos at)throws IOException{
+        check();var current=startsWork.get(at);
+        if(!locateReadTurn||current==null||!current.permitted.get()||
+                tickets.startsDemand(at.pack()).filter(current.demand::equals).isEmpty())
+            throw new IOException("no admitted private locate starts job at "+at+" level "+tickets.loadingLevel(at.pack()));
+        try{current.job.get(10,java.util.concurrent.TimeUnit.SECONDS);}
+        catch(java.util.concurrent.TimeoutException timeout){throw new IOException("actual locate stage not ready",timeout);}
+        catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("locate stage interrupted",interrupted);}
+        catch(ExecutionException failed){throw failed.getCause() instanceof IOException io?io:new IOException("locate stage failed",failed.getCause());}
     }
     Optional<ChunkNbtDocument> startsStage(ChunkPos at){
         check();var current=startsWork.get(at);

@@ -40,14 +40,18 @@ public final class ReplayDriver {
     /** The destination must be new. The original snapshot is never opened for writes. */
     public static Report run(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory)
             throws IOException {
-        return run(recording,privateWorld,base,factory,false);
+        return run(recording,privateWorld,base,factory,false,false);
     }
     /** Explicit private fixture only; the public replay entry still rejects diagnostic tapes. */
     static Report runStockAudit(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory)throws IOException{
-        return run(recording,privateWorld,base,factory,true);
+        return run(recording,privateWorld,base,factory,true,false);
     }
-    private static Report run(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory,boolean audit)throws IOException{
-        try(var tape=openWholeOwnerReplay(recording,privateWorld,audit);
+    /** Distinct explicit private locate capture/replay fixture. */
+    static Report runStockLocateAudit(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory)throws IOException{
+        return run(recording,privateWorld,base,factory,true,true);
+    }
+    private static Report run(Path recording,Path privateWorld,PinnedVanillaRegistrySnapshot base,Factory factory,boolean audit,boolean locateAudit)throws IOException{
+        try(var tape=openWholeOwnerReplay(recording,privateWorld,audit,locateAudit);
             var save=SavedWorldStart.openWithPlayerPoseContinuity(privateWorld);
             var env=factory.open(privateWorld,tape)) {
             save.enableTicketedBootstrap();
@@ -55,7 +59,8 @@ public final class ReplayDriver {
             var world=env.openWorld(save);
             boolean[] worldClosed={false};
             try(var closeWorld=(AutoCloseWorld)()->{if(!worldClosed[0]){worldClosed[0]=true;world.close();}};
-                var storage=java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                var storage=java.util.concurrent.Executors.newSingleThreadExecutor();
+                var privateLocate=locateAudit?StockLocateTcpAudit.open(save,world,tape):null) {
                 var peers=new TreeMap<Long,PreparedWorldPlay>();
                 env.publications().ifPresent(publications->publications.bindFrameLoadSounds(sound->{
                     for(var peer:peers.values())if(peer.seesEffect(sound.dimension(),sound.effect(),sound.radius()))
@@ -117,6 +122,7 @@ public final class ReplayDriver {
                                                 calcite.command.StockCommandTree.withDialogs(stock,permission),permission);
                                     });
                                     env.configure(peer);
+                                    if(privateLocate!=null)privateLocate.bindReplay(peer,env::operatorLevel);
                                     peer.startRecordedReplay(input,key);
                                     peers.put(key,peer);
                                 } catch(IOException|RuntimeException failure){peer.close();throw failure;}
@@ -137,6 +143,7 @@ public final class ReplayDriver {
                             }
                             last=key;
                         }
+                        if(privateLocate!=null)privateLocate.afterPeers();
                         PreparedCohortService.finishSleeping(live,save,world);
                         if(env.publications().isPresent()){
                             var changes=env.publications().orElseThrow().drain();
@@ -193,6 +200,7 @@ public final class ReplayDriver {
                             }
                         }
                     },audit?terminal->{
+                        if(privateLocate!=null)privateLocate.close();
                         drainAuditPeers(terminal,peers,storage);
                         closeWorld.close();
                     }:null);
@@ -224,7 +232,7 @@ public final class ReplayDriver {
         peers.clear();
     }
 
-    private static ReplayInputTape openWholeOwnerReplay(Path recording,Path privateWorld,boolean audit)throws IOException{
+    private static ReplayInputTape openWholeOwnerReplay(Path recording,Path privateWorld,boolean audit,boolean locateAudit)throws IOException{
         var tape=ReplayInputTape.replay(recording);
         try{
             if(tape.recordedParallelRegions())throw new IOException("parallel-regions replay requires the regional world executor");
@@ -232,7 +240,11 @@ public final class ReplayDriver {
                 if(!audit)throw new IOException("stock view audit requires authoritative chunk readiness replay");
                 tape.enableStockAuditReplay();
             }else if(audit)throw new IOException("private fixture requires stock audit input");
-            if(tape.recordedLocateAnswers())throw new IOException("locate replay requires the live search and ordered chunk-read owner");
+            if(tape.recordedLocateAnswers()&&!locateAudit)throw new IOException("locate replay requires the live search and ordered chunk-read owner");
+            if(locateAudit){
+                if(!audit||!tape.recordedLocateAnswers())throw new IOException("private locate fixture requires recorded tag80");
+                tape.enableStockLocateAudit();
+            }
             ReplayWorldSnapshot.materialize(ReplayWorldSnapshot.beside(recording),privateWorld);
             return tape;
         }catch(IOException|RuntimeException|Error failure){tape.close();throw failure;}

@@ -387,3 +387,79 @@ recording, arbitrary interleaved commands and generalized contexts
 remain unproved. The ordinary stock-view diagnostic tape is refused
 by this owner and the general replay driver still identifies and
 refuses tag 80. Public cached-only locate dispatch is not expanded.
+
+## private real encrypted TCP locate capture and owner replay
+
+The explicitly enabled test-only stock-locate audit now joins the real
+stock TCP recorder's actual verified Play command and the existing
+private whole-owner replay. The ordinary recorder still refuses
+generated locate, the ordinary live command still uses its cached-only
+route, and the public replay entry still refuses stock readiness audit
+tapes before materializing a world. Even the previous general private
+stock-audit entry refuses tag 80; a distinct package-private locate
+fixture entry must be explicitly chosen and requires both stock audit
+input and recorded locate answers.
+
+The recorder uses the existing short-lived CommandAccess checks
+(same direct command, current connection/entity/UUID/dimension/source
+pose and operator permission), with a deferred response only for the
+explicit private owner. The replay attaches the same direct parser,
+current actual peer and operator permission to the recorded Play
+command. No default command permission or signed-chat verification is
+relaxed. The private owner processes its map-read queue before a newly
+accepted nearest answer, sends the actual nearest component to the
+same current peer with existing system-chat visibility handling, and
+processes the subsequent actual matched tag-80 read cut. This fixture
+supports one pending direct Nether locate; no arbitrary nested,
+cross-dimensional or general concurrent command route is claimed.
+
+The private read cut waits only on a real stage job admitted by the
+existing holder/epoch, permits and flight cap; the ordered level-44
+and POI reads finish within this cut before another normal owner turn
+can observe a pending starts Future. The explicit stage ticket
+admission is refused outside that cut while the stock view tape is
+bound. This is intentionally a verified isolated fixture, not the
+native general managed-block/source-pass implementation: normal
+interleaved border generation may occupy all flight slots, and the
+owner refuses rather than bypass that limit or fake a completed job.
+The test starts with actual saved player FULL and light-border ring
+columns (radius 5), waits actual demanded FULL bodies sendable and
+eight stable owner ticks, and leaves the unknown nearest candidate
+outside that physical region. Natural mobs are disabled explicitly
+for this fixture, not in the live default.
+
+StockLocateAuditTcpTest used real local encrypted TCP clients Alex
+(actual level-2 operator) and Steve (actual level-0 non-operator)
+with fixed Nether seed 42 and source near (415,64,415). The same
+native tag-80 late Asked slot 1, actual Answered 0 and Reads 0 are
+recorded; read body contains the ordered coordinates (0,0),
+(-15,-17), (-21,47) and arrives after the actual answer at (304,0,480).
+Steve's unauthorized locate is actually refused. The actual client
+receives the 381-byte response for the bastion; the two physical
+starts-only rows are read, the generated map target parks in its
+actual region, and the nearer probe-only candidate never parks. The
+whole private owner replays actual recorded Play events, stock
+readiness/work/completion/Play receipts, tag-80 arrivals, and terminal
+shutdown without playing back captured packets. Two independent
+captures/replays completed:
+
+* 48 ticks, 162 actual outbound packets, zero packet/log differences;
+  both saved-player NBT tag trees equal.
+* 51 ticks, 157 actual outbound packets, zero packet/log differences;
+  both saved-player tag trees and both raw saved player files equal.
+
+In both, the exact decompressed 45,196-byte parked target is identical
+across recording/replay, with the native 43,295-byte inner starts
+SHA-256 witness, original three physical rows unchanged and no
+nearest-probe save. Raw whole region timestamps/sector images are
+not asserted identical; the player semantic comparison never
+normalizes output or rewrites files. Public and ordinary private
+replay guard refusals happen before copying the world.
+
+This proves a complete private **captured TCP session → actual owner
+replay** of one bounded generated direct locate under the isolated
+configuration above. It is not an official Minecraft client or
+general native timing/POI/managed-pass oracle, not public/default
+generated locate, and not whole-server/source parity outside this
+fixture. The diagnostic flag is created only by the explicit private
+test entry and does not change normal stock admission or authentication.

@@ -36,13 +36,15 @@ final class StockLockedMapDelivery {
     // not everyone who holds the map or every peer on the server.
     private final ArrayList<Carrier> carriers=new ArrayList<>();
     private final Set<Integer> refused=new HashSet<>(),unreadable=new HashSet<>();
+    private final Set<Integer> observedPhysicalFrameMaps=new HashSet<>();
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("map recipient owner thread");}
+    void notePhysicalMapFrame(int id){check();if(id>=0)observedPhysicalFrameMaps.add(id);}
     boolean savedOnlyLockSource(int id){
         check();
         var current=state.get(id);
-        return !refused.contains(id)&&!unreadable.contains(id)&&
+        return !refused.contains(id)&&!unreadable.contains(id)&&!observedPhysicalFrameMaps.contains(id)&&
                 (current==null||current.decorations.values().stream().toList().equals(current.initialDecorations));
     }
     /** Use the actual negotiated stock tag, never a guessed equipment item. */
