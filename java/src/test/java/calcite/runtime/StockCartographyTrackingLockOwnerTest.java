@@ -155,7 +155,40 @@ public final class StockCartographyTrackingLockOwnerTest {
         }
         return new ListTag(10,rows);
     }
+    private static ListTag numericBanners(String style,boolean packed){
+        if(style.equals("numeric-plain")){
+            return packed?new ListTag(10,List.of(
+                    raw("{pos:[I;-48,64,12],color:'red',name:'replacement'}"),
+                    raw("{pos:[I;-40,64,12],color:'orange',name:'wrap'}"),
+                    raw("{pos:[I;-30,64,12],name:'mixed'}"),
+                    raw("{pos:[I;-10,64,12],name:'partial'}"),
+                    raw("{pos:[I;-20,64,12],name:'namespaced dye'}"))):
+                new ListTag(10,List.of(
+                    raw("{pos:[B;-48b,64b,12b],color:'magenta?',name:'byte'}"),
+                    raw("{pos:[L;4294967256L,64L,12L],color:'orange',name:'wrap'}"),
+                    raw("{pos:[-30s,64,12.9d],color:7b,name:'mixed'}"),
+                    raw("{pos:[I;-10,64,12,77],color:'white',name:'partial'}"),
+                    raw("{pos:[-20.75d,64.99f,12b],color:'minecraft:red',name:'namespaced dye'}"),
+                    raw("{pos:[I;-48,64,12],color:'red',name:'replacement'}")));
+        }
+        if(style.equals("numeric-rich")){
+            return packed?new ListTag(10,List.of(
+                    raw("{pos:[I;8,64,-8],name:{text:'Nørth 🧭',color:'#a0b1c2',italic:0b}}"),
+                    raw("{pos:[I;16,64,10],color:'lime',name:[' ~',{text:'★',underlined:1b,italic:0b}]}"),
+                    raw("{pos:[I;-12,64,14],name:{text:'[',color:'red',bold:1b,extra:[{text:'A',color:'gold'},'] ']}}"))):
+                new ListTag(10,List.of(
+                    raw("{pos:[B;8b,64b,-8b],color:'white',name:{text:'Nørth 🧭',color:'#a0b1c2',italic:0b}}"),
+                    raw("{pos:[L;4294967312L,64L,10L],color:'lime',name:[' ~',{text:'★',underlined:1b,italic:0b}]}"),
+                    raw("{pos:[I;-12,64,14,77],color:7b,name:{text:'[',color:'red',bold:1b,extra:[{text:'A',color:'gold'},'] ']}}")));
+        }
+        if(style.equals("numeric-short"))return new ListTag(10,List.of(raw("{pos:[I;1,2],name:'bad'}")));
+        if(style.equals("numeric-extra"))return new ListTag(10,List.of(raw("{pos:[B;8b,64b,-8b],extra:1,name:'bad'}")));
+        if(style.equals("numeric-reactive"))return new ListTag(10,List.of(raw("{pos:[B;8b,64b,-8b],name:{selector:'@a'}}")));
+        if(style.equals("numeric-wide"))return new ListTag(10,List.of(new CompoundTag(Map.of("pos",new IntArrayTag(new int[65]),"name",new StringTag("bound")))));
+        return new ListTag(10,List.of(packed?raw("{pos:[I;8,64,-8],name:'single'}"):raw("{pos:[B;8b,64b,-8b],color:'undefined',name:'single'}")));
+    }
     private static ListTag labels(String style){
+        if(style.startsWith("numeric-"))return numericBanners(style,false);
         if(style.startsWith("duplicate-"))return duplicateBanners(style);
         if(style.startsWith("plain-resize-")||style.equals("plain-tree-25"))return largePlain(style);
         if(style.equals("plain")||style.endsWith("frames"))return new ListTag(10,List.of(new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{8,64,-8}),
@@ -190,7 +223,8 @@ public final class StockCartographyTrackingLockOwnerTest {
         boolean extended=!style.equals("plain"),frameCopy=style.equals("saved-frames"),tracking=!scenario.equals("nontracking");
         boolean large=style.startsWith("plain-resize-")||style.equals("plain-tree-25");
         boolean duplicate=style.equals("duplicate-rich")||style.equals("duplicate-plain");
-        boolean ordered=large||duplicate||Set.of("reverse","collision","plain-reverse","seven-collision").contains(style);
+        boolean normalized=Set.of("numeric-plain","numeric-rich","numeric-single").contains(style);
+        boolean ordered=large||duplicate||normalized||Set.of("reverse","collision","plain-reverse","seven-collision").contains(style);
         boolean positive=(scenario.equals("fresh")||scenario.equals("passive")||scenario.equals("nontracking"))&&
                 (style.equals("plain")||style.equals("rich")||frameCopy||ordered)&&!style.equals("plain-resize-257");
         boolean named=!scenario.equals("passive");
@@ -198,7 +232,7 @@ public final class StockCartographyTrackingLockOwnerTest {
         var folder=root.resolve("data/minecraft/maps");var source=folder.resolve("3.dat");var index=folder.resolve("last_id.dat");
         byte[] pixels=new byte[16384];pixels[5]=42;pixels[16383]=(byte)215;
         var banner=labels(style);
-        var expectedBanner=large||duplicate?null:ordered?new ListTag(10,style.equals("collision")?
+        var expectedBanner=large||duplicate||normalized?null:ordered?new ListTag(10,style.equals("collision")?
                 List.of(banner.elements().get(0),banner.elements().get(3),banner.elements().get(1),banner.elements().get(2)):
                 style.equals("seven-collision")?java.util.stream.Stream.concat(java.util.stream.Stream.of(banner.elements().getLast()),
                         banner.elements().subList(0,6).stream()).toList():banner.elements().reversed()):banner;
@@ -207,7 +241,7 @@ public final class StockCartographyTrackingLockOwnerTest {
                 raw("{pos:[I;-12,60,9],rotation:-180,entity_id:100}"),
                 raw("{pos:[I;16,64,-15],rotation:270,entity_id:101}"))):
                 style.equals("malformed-frames")?new ListTag(10,List.of(raw("{pos:[I;4,64],rotation:90,entity_id:99}"))):
-                style.equals("duplicate-frames")?new ListTag(10,List.of(raw("{pos:[I;4,64,4],rotation:90,entity_id:99}"))):null;
+                (style.equals("duplicate-frames")||style.equals("numeric-frames"))?new ListTag(10,List.of(raw("{pos:[I;4,64,4],rotation:90,entity_id:99}"))):null;
         var sourceData=new StockMapScaling.MapData("minecraft:overworld",0,0,0,tracking,false,false,
                 new StockMapScaling.SavedContents(new ByteArrayTag(pixels),banner,frames,null));
         mapFile(source,sourceData.packedData());
@@ -312,7 +346,12 @@ public final class StockCartographyTrackingLockOwnerTest {
             owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(gui.id),ignored->{});
             if(named)eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
             var data=maps.snapshot(4);eq(data.locked(),true);eq(data.tracking(),tracking);
-            if(large||duplicate){
+            if(normalized){
+                expectedBanner=(ListTag)data.contents().banners();
+                var expectedRows=numericBanners(style,true);
+                eq(expectedBanner.elements().size(),expectedRows.elements().size());
+                eq(new HashSet<>(expectedBanner.elements()),new HashSet<>(expectedRows.elements()));
+            }else if(large||duplicate){
                 // Native packed order is the independent exact stdout
                 // witness below. Verify last raw banner per position
                 // (all of them for unique input) and the physical cold list.
@@ -426,6 +465,17 @@ public final class StockCartographyTrackingLockOwnerTest {
                 eq(exercise(root.resolve("duplicate-dynamic-denied"),recipes,"dynamic","duplicate-rich"),"");
                 if(args.length>2){System.out.print(duplicates);return;}
                 eq(digest(duplicates.toString()),"5e1198995bf49636f828f847d7d65d8e0caac302203db28c658bf5c5e3e5dfde");
+            }
+            if(args.length<3||args[2].equals("--native-numeric-banner-lock")){
+                var numeric=new StringBuilder();
+                numeric.append(exercise(root.resolve("numeric-plain"),recipes,"fresh","numeric-plain"));
+                numeric.append(exercise(root.resolve("numeric-rich"),recipes,"passive","numeric-rich"));
+                numeric.append(exercise(root.resolve("numeric-single"),recipes,"nontracking","numeric-single"));
+                for(var denied:List.of("numeric-short","numeric-extra","numeric-reactive","numeric-wide","numeric-frames"))
+                    eq(exercise(root.resolve(denied),recipes,"fresh",denied),"");
+                eq(exercise(root.resolve("numeric-dynamic"),recipes,"dynamic","numeric-rich"),"");
+                if(args.length>2){System.out.print(numeric);return;}
+                eq(digest(numeric.toString()),"2a229ad4d325c8082453e9fde97e970e551ae9abf661ba336cb422bced1c12e5");
             }
             var frames=new StringBuilder();
             for(var scenario:List.of("fresh","passive","nontracking"))frames.append(exercise(root.resolve("frames-"+scenario),recipes,scenario,"saved-frames"));

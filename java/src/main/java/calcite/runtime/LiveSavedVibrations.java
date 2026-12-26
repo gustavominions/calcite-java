@@ -188,6 +188,11 @@ final class LiveSavedVibrations {
         if(particle==null||!LiveBigDripleafTilt.valid(before,after)||world.state(from).orElse(-1)!=after)return;
         postSourceLess(from,"minecraft:block_change");
     }
+    /** Native source-less BLOCK_ACTIVATE after the real empty scheduled dispenser/dropper failure. */
+    void emptyDispenserFailed(BlockPos from,int state){
+        if(particle==null||world.state(from).orElse(-1)!=state||!StockEmptyDispenser.empty(world,from,state))return;
+        postSourceLess(from,"minecraft:block_activate");
+    }
     /** Native source-less old-state BLOCK_CHANGE of an actual unpotted flower turn. */
     void eyeblossomTurned(BlockPos from,int before,int after){
         if(particle==null||!LiveEyeblossoms.validTurn(before,after)||world.state(from).orElse(-1)!=after)return;
@@ -284,7 +289,7 @@ final class LiveSavedVibrations {
     private Candidate prepareSourceLess(BlockPos from,String eventName){return prepareSourceLess(from,eventName,false);}
     static boolean calibratedAccepts(int input,int frequency){return input==0||input==frequency;}
     private Candidate prepareSourceLess(BlockPos from,String eventName,boolean calibratedBerry){
-        // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_DEACTIVATE and BLOCK_CHANGE radius 16. Require every chunk in the source
+        // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_ACTIVATE/DEACTIVATE and BLOCK_CHANGE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking. Other sources still require
         // no wool; the actual berry source may prove native rays through held cells.
         CompoundTag receiver=null;BlockPos target=null;boolean possibleWool=false;

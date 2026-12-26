@@ -26,6 +26,10 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         default void sound(BlockPos pos, String id, float volume, float pitch) { sound(pos, id); }
         default void stockSound(BlockPos pos, String id,float volume,float pitch){sound(pos,id,volume,pitch);}
         default void stockSound(BlockPos pos,String id,float volume,float pitch,int except){stockSound(pos,id,volume,pitch);}
+        /** Distinct native PLAYERS category bound only to the real registered sound owner. */
+        default boolean stockPlayerCategorySoundBound(){return false;}
+        default void stockPlayerCategorySound(BlockPos pos,String id,float volume,float pitch){throw new IllegalStateException("stock player-category sound is not bound");}
+
         default void gameEvent(BlockPos pos, String event, int state) { blockChanged(pos); }
     }
     private record State(String name, Map<String,String> properties) {}
@@ -239,6 +243,9 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     void stockSound(BlockPos pos,String id,float volume,float pitch){effects.stockSound(pos,id,volume,pitch);}
     void eventFrom(BlockPos pos,int id,int data,int except){effects.eventFrom(pos,id,data,except);}
     void stockSound(BlockPos pos,String id,float volume,float pitch,int except){effects.stockSound(pos,id,volume,pitch,except);}
+    boolean stockPlayerCategorySoundBound(){return effects.stockPlayerCategorySoundBound();}
+    void stockPlayerCategorySound(BlockPos pos,String id,float volume,float pitch){effects.stockPlayerCategorySound(pos,id,volume,pitch);}
+
     void waterGameEvent(BlockPos pos, String event, int state) { effects.gameEvent(pos,event,state); }
     @Override public boolean fixedContainer(int state) {
         return fixedAquatic(describe(state).name());

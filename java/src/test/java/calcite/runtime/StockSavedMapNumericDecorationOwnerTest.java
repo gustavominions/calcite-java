@@ -104,9 +104,9 @@ public final class StockSavedMapNumericDecorationOwnerTest {
             // The raw saved data is not normalized by the read-only packet projection.
             eq(maps.snapshot(20).contents().banners(),new ListTag(10,banners));
             eq(maps.snapshot(20).contents().frames(),new ListTag(10,frames));
-            // This read-only codec does not widen the canonical saved-only
-            // source accepted by the physical cartography LOCK owner.
-            for(int i=26;i<=27;i++)eq(maps.savedOnlyLockSource(i,maps.snapshot(i)),false);
+            // The scoped native LOCK normalization now accepts the
+            // same bounded numeric positions and default-white dyes.
+            for(int i=26;i<=27;i++)eq(maps.savedOnlyLockSource(i,maps.snapshot(i)),true);
         }
         for(var e:originals.entrySet())eq(Arrays.equals(e.getValue(),Files.readAllBytes(e.getKey())),true);
         return String.join("\n",out)+"\n";

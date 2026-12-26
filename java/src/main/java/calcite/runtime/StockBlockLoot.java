@@ -49,6 +49,7 @@ public final class StockBlockLoot {
     private final Map<String,String> rejected;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
+    private final boolean sheepShearing;
     private final Map<String,Object> documents, predicates;
     private final Map<String,Set<Integer>> itemTags, blockTags, enchantTags;
     private final StockLootItemFacts itemFunctions;
@@ -65,6 +66,7 @@ public final class StockBlockLoot {
             Map<String,Set<Integer>> items,Map<String,Set<Integer>> blocks,Map<String,Set<Integer>> enchantments,
             StockLootItemFacts itemFunctions) {
         this.documents=Map.copyOf(documents);this.predicates=Map.copyOf(predicates);
+        sheepShearing=StockSheepShearingLoot.matches(this.documents);
         this.itemFunctions=itemFunctions;
         sequences=null;
         var names=new HashMap<String,String>();
@@ -112,7 +114,7 @@ public final class StockBlockLoot {
         documents=base.documents;predicates=base.predicates;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
-        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;
+        tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=java.util.Objects.requireNonNull(sequences);
     }
@@ -228,6 +230,14 @@ public final class StockBlockLoot {
     /** Immutable names in the item tag registry used by the executable predicate resolver. */
     public Set<String> itemTagNames(){return itemTags.keySet();}
     Set<Integer> enchantmentTagIds(String name){return tag(enchantTags,name);}
+
+    /** The existing stock sheep shear has its actual unsheared/color context
+     * checked by LiveResidentMobs. Lend the world's root named sequence
+     * only for the exact authenticated stock table shape. */
+    OptionalInt sheepShearingCount(){
+        if(!sheepShearing||sequences==null)return OptionalInt.empty();
+        return OptionalInt.of(sequences.get().withSequence(StockSheepShearingLoot.SEQUENCE,random->1+random.nextInt(3)));
+    }
 
     /** Roll a named stock table using the context supplied by a loot command. */
     public List<Stack> namedDrops(String name,Stack tool,RandomGenerator random) {

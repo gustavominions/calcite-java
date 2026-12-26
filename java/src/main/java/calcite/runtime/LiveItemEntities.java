@@ -967,10 +967,11 @@ public final class LiveItemEntities {
     ResidentSound milkSound(Vec3 player)throws IOException{
         check();return residentSoundAt(player,"minecraft:entity.cow.milk");
     }
-    private java.util.function.LongSupplier mooshroomSoundSeeds=this::nextResidentSoundSeed;
+    private java.util.function.LongSupplier residentInteractionSoundSeeds=this::nextResidentSoundSeed;
+    // Called by the stock level owner for its shared interaction sound sequence.
     void bindMooshroomSoundSeeds(java.util.function.LongSupplier seeds){
         check();if(!columns.isEmpty())throw new IllegalStateException("mooshroom sound owner already activated");
-        mooshroomSoundSeeds=Objects.requireNonNull(seeds);
+        residentInteractionSoundSeeds=Objects.requireNonNull(seeds);
     }
     record MushroomStew(Stack stack,Tag effects,LiveResidentMobs.MooshroomBody body) {}
     MushroomStew mushroomStew(LiveResidentMobs.Target target)throws IOException{
@@ -1003,7 +1004,7 @@ public final class LiveItemEntities {
             pendingTransfers=true;
         }else if(!mobs.ordinaryMushroomStew(target))throw new IllegalStateException("mooshroom stew changed");
         // Sound seed only when the reserved exchange has actually committed.
-        return ResidentInteractionFeedback.stew(result.body(),result.effects()!=null,mooshroomSoundSeeds);
+        return ResidentInteractionFeedback.stew(result.body(),result.effects()!=null,residentInteractionSoundSeeds);
     }
     record FlowerInteraction(LiveResidentMobs.FlowerFeed result,LiveResidentMobs.MooshroomBody body) {}
     FlowerInteraction feedMooshroomFlower(LiveResidentMobs.Target target,Stack stack)throws IOException{
@@ -1019,7 +1020,7 @@ public final class LiveItemEntities {
     ResidentInteractionFeedback finishMooshroomFlower(FlowerInteraction result)throws IOException{
         check();
         if(result.result()==LiveResidentMobs.FlowerFeed.PASS)return null;
-        return ResidentInteractionFeedback.flower(result.body(),result.result()==LiveResidentMobs.FlowerFeed.FED,mooshroomSoundSeeds);
+        return ResidentInteractionFeedback.flower(result.body(),result.result()==LiveResidentMobs.FlowerFeed.FED,residentInteractionSoundSeeds);
     }
     ResidentSound eggSound(Vec3 at,float pitch)throws IOException{
         check();return residentSoundAt(at,"minecraft:entity.chicken.egg",PlaySoundPackets.Source.NEUTRAL,pitch);
@@ -1034,6 +1035,9 @@ public final class LiveItemEntities {
         return new ResidentSound(at,packet);
     }
     ResidentSound shearSheep(LiveResidentMobs.Target target)throws IOException{
+        return shearSheep(target,null);
+    }
+    ResidentSound shearSheep(LiveResidentMobs.Target target,StockBlockLoot loot)throws IOException{
         check();
         var random=mobs.shearingRandom(target).orElse(null);
         if(random==null)return null;
@@ -1045,8 +1049,16 @@ public final class LiveItemEntities {
         int wool=StockItemData.id("minecraft:"+color+"_wool");
         var saved=StockItemData.toSavedPlay(new Stack(wool,1,List.of()));
         if(saved==null)return null;
-        // stock shearing/sheep/<color> rolls one wool per roll
-        int count=1+java.util.concurrent.ThreadLocalRandom.current().nextInt(3);
+        // Ordinary server player shearing calls the root shearing/sheep
+        // context; the nested color table draws from that same named
+        // random sequence. No independently seeded child/level RNG here.
+        int count;
+        if(loot!=null){
+            var rolled=loot.sheepShearingCount();
+            if(rolled.isEmpty())return null;
+            count=rolled.getAsInt();
+        }else count=1+java.util.concurrent.ThreadLocalRandom.current().nextInt(3); // legacy detached adapter
+
         var staged=new ArrayList<Item>(count);var reserved=new HashSet<UUID>();
         for(int i=0;i<count;i++){
             float vx=(random.nextFloat()-random.nextFloat())*.1f;
@@ -1061,16 +1073,19 @@ public final class LiveItemEntities {
             drop.velocity=new Vec3(drop.velocity.x()+vx,drop.velocity.y()+vy,drop.velocity.z()+vz);
             staged.add(drop);
         }
-        var sound=residentSound(target,"minecraft:entity.sheep.shear");
+        var sound=residentSound(target,"minecraft:entity.sheep.shear",loot==null?this::nextResidentSoundSeed:residentInteractionSoundSeeds);
         mobs.shear(target,random);
         new BlockDrops(column,staged).commit();
         return sound;
     }
     private ResidentSound residentSound(LiveResidentMobs.Target target,String sound)throws IOException{
+        return residentSound(target,sound,this::nextResidentSoundSeed);
+    }
+    private ResidentSound residentSound(LiveResidentMobs.Target target,String sound,java.util.function.LongSupplier seeds)throws IOException{
         var items=ScalarItemStacks.builtin();
         var holder=new PlaySoundPackets.Registered(items.stockBreakSoundId(sound));
         var packet=new PlaySoundPackets.FromEntity(holder,PlaySoundPackets.Source.PLAYERS,
-                target.entity(),1,1,nextResidentSoundSeed()).encode();
+                target.entity(),1,1,seeds.getAsLong()).encode();
         return new ResidentSound(target.position(),packet);
     }
     private long nextResidentSoundSeed(){return RegionCounters.mix(soundSeeds+=RegionCounters.GOLDEN);}

@@ -516,6 +516,12 @@ public final class LivePlayWorld {
     /** In-place stock fire charge lighting: native sound precedes the
      * outward flags3 state, with inventory handover after physical commit. */
     boolean chargeLight(BlockPos pos,int expected,int state,Runnable sound,Runnable after)throws IOException{
+        return lightStockBlock(pos,expected,state,3,sound,after);
+    }
+    boolean flintLight(BlockPos pos,int expected,int state,Runnable sound,Runnable after)throws IOException{
+        return lightStockBlock(pos,expected,state,11,sound,after);
+    }
+    private boolean lightStockBlock(BlockPos pos,int expected,int state,int flags,Runnable sound,Runnable after)throws IOException{
         check();flush();
         if(level.block(pos).orElse(-1)!=expected||!StockChargeLight.valid(this,pos,expected,state))return false;
         var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
@@ -523,7 +529,7 @@ public final class LivePlayWorld {
         if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
-        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(sound,after));
+        queueReplacement(edit.orElseThrow(),expected,flags,new PowerFeedback(sound,after));
         flush();return true;
     }
 

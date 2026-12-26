@@ -37,7 +37,7 @@ public final class StockTypedPendingContainerTest {
                 result.add(new Case(cols[0],cols[1],compound(cols[2]),compound(cols[3])));
             }
         }
-        assert result.size()==48;return List.copyOf(result);
+        assert result.size()==54;return List.copyOf(result);
     }
     private static CompoundTag compound(String snbt){
         var read=CommandSnbtPrefix.read(snbt,0).orElseThrow();assert read.translation()==null&&read.end()==snbt.length();
@@ -54,6 +54,13 @@ public final class StockTypedPendingContainerTest {
             return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag(name),
                     "properties",new CompoundTag(Map.of("lit",new StringTag("false"))))));
         return block(name);
+    }
+    private static int lecternState(boolean hasBook){
+        return REG.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:lectern"),
+                "properties",new CompoundTag(Map.of("has_book",new StringTag(Boolean.toString(hasBook)),"powered",new StringTag("false"))))));
+    }
+    private static int state(Case c){
+        return c.id().equals("minecraft:lectern")?lecternState(c.input().children().containsKey("Book")):state(c.block());
     }
     private static Tag i(int v){return new IntTag(v);}
     private static Tag b(int v){return new ByteTag((byte)v);}
@@ -88,7 +95,7 @@ public final class StockTypedPendingContainerTest {
     }
     private static ChunkNbtDocument known(ChunkPos at,List<Case> cases){
         var palette=palette();var rows=new ArrayList<Tag>();
-        for(int n=0;n<cases.size();n++){palette.set(x(n),8,z(n),state(cases.get(n).block()));rows.add(packed(at,cases.get(n),x(n),z(n)));}
+        for(int n=0;n<cases.size();n++){palette.set(x(n),8,z(n),state(cases.get(n)));rows.add(packed(at,cases.get(n),x(n),z(n)));}
         palette.set(1,8,15,block("minecraft:stone"));return body(at,palette,rows);
     }
     private static ChunkNbtDocument controls(List<Case> cases){
@@ -154,6 +161,24 @@ public final class StockTypedPendingContainerTest {
         rows.add(set(packed(B,sensor,x(39),z(39)),"last_vibration_frequency",new FloatTag(Float.NaN)));
         rows.add(set(packed(B,cal,x(40),z(40)),"listener",compound("{selector:{tick:1L},event_delay:wrong}"))); // wrong delay tag
         rows.add(set(packed(B,cal,x(41),z(41)),"Items",new ListTag(0,List.of())));
+        for(int n=42;n<51;n++)palette.set(x(n),8,z(n),lecternState(true));
+        palette.set(x(51),8,z(51),lecternState(false));
+        var lectern=cases.get(48);var emptyLectern=cases.get(52);
+        rows.add(set(packed(B,lectern,x(42),z(42)),"Book",new CompoundTag(Map.of("id",new StringTag("minecraft:written_book"),"count",i(1)))));
+        rows.add(set(packed(B,lectern,x(43),z(43)),"Book",compound("{id:writable_book,count:1}")));
+        rows.add(set(packed(B,lectern,x(44),z(44)),"Page",new StringTag("wrong")));
+        rows.add(set(packed(B,lectern,x(45),z(45)),"Book",new StringTag("wrong")));
+        rows.add(set(packed(B,lectern,x(46),z(46)),"fixture:extra",MARKER));
+        rows.add(set(packed(B,lectern,x(47),z(47)),"Items",new ListTag(0,List.of())));
+        rows.add(set(packed(B,lectern,x(48),z(48)),"components",new CompoundTag(Map.of("fixture:unknown",MARKER))));
+        rows.add(packed(B,lectern,x(49),z(49)));rows.add(packed(B,lectern,x(49),z(49))); // duplicates
+        rows.add(packed(B,emptyLectern,x(50),z(50))); // has_book true without Book
+        rows.add(packed(B,lectern,x(51),z(51))); // has_book false with Book
+        palette.set(x(52),8,z(52),lecternState(true));palette.set(x(53),8,z(53),lecternState(true));
+        var canonicalBook=(CompoundTag)lectern.input().children().get("Book");
+        rows.add(set(packed(B,lectern,x(52),z(52)),"Book",set(canonicalBook,"components",new CompoundTag(Map.of("fixture:opaque",MARKER)))));
+        rows.add(set(packed(B,lectern,x(53),z(53)),"Book",set(canonicalBook,"components",new CompoundTag(Map.of("minecraft:writable_book_content",
+                compound("{pages:[{raw:plain,filtered:alternate}]}")))))); // non-plain page
         return body(B,palette,rows);
     }
     private static byte[] raw(Path folder,ChunkPos at)throws IOException{
@@ -173,7 +198,7 @@ public final class StockTypedPendingContainerTest {
             var c=cases.get(n);var actual=(CompoundTag)rows.get(n);
             var want=pending?packed(A,c,x(n),z(n)):loaded(A,c,x(n),z(n));
             assert actual.equals(want): "pending typed "+n+": "+actual;
-            assert palette.get(x(n),8,z(n))==state(c.block());
+            assert palette.get(x(n),8,z(n))==state(c);
         }
         assert SavedPendingBlockEntity.waiting(doc)==pending;
         assert palette.get(1,8,15)==block(edit);
@@ -243,6 +268,11 @@ public final class StockTypedPendingContainerTest {
         for(int n=38;n<48;n++){
             var p=new BlockPos(A.x()*16+x(n),Y,A.z()*16+z(n));int st=world.state(p).orElseThrow();
             assert analog.output(p,st,Direction.NORTH).orElseThrow()==(n<43?pots[n-38]:0);
+        }
+        int[] lecterns={8,15,1,15,0,15};
+        for(int n=48;n<54;n++){
+            var p=new BlockPos(A.x()*16+x(n),Y,A.z()*16+z(n));int st=world.state(p).orElseThrow();
+            assert analog.output(p,st,Direction.NORTH).orElseThrow()==lecterns[n-48];
         }
     }
     private static ChunkNbtDocument foreign(ChunkNbtDocument doc){
@@ -340,7 +370,7 @@ public final class StockTypedPendingContainerTest {
                 }
                 assert Arrays.equals(after,raw(folder,A))&&Arrays.equals(oldLog,Files.readAllBytes(log));
             }
-            System.out.println("stock typed pending container: 48 native loaded stock cases (17 shulker colors, 12 signals/shelves, 10 pots/idle sensors), 44 untouched controls, read-only packet and actual block-body promotion/menus, exact durable journal/cold; no gameplay ticks or proto expansion");
+            System.out.println("stock typed pending container: 54 native loaded stock cases (17 shulker colors, 12 signals/shelves, 10 pots/idle sensors, 6 lecterns), 57 untouched controls, read-only packet and actual block-body promotion/menus, exact durable journal/cold; no gameplay ticks or proto expansion");
         }finally{try(var walk=Files.walk(tmp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

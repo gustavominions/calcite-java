@@ -62,6 +62,25 @@ public final class LiveChunkEditor {
         return registry.blockName(registry.blockType(state)).endsWith("_banner");
     }
 
+    /** Supported stock signs are passive saved rows; wall hanging support is not ported. */
+    private static String passiveSign(int state){
+        var r=VanillaWorldRegistries.v26_4_1();
+        if(state<0||state>=r.blockStates().size()||!BlockEntityStates.hasBlockEntity(state))return null;
+        String name=r.blockName(r.blockType(state));
+        if(!name.endsWith("_sign")||name.endsWith("_wall_hanging_sign"))return null;
+        return name.endsWith("_hanging_sign")?"minecraft:hanging_sign":"minecraft:sign";
+    }
+    private static boolean ownsPassiveSign(LoadedChunk middle,BlockPos pos,String kind){
+        if(!middle.entityPositions().contains(pos)||!(middle.originalDocument().tag().children().get("block_entities") instanceof ListTag rows))return false;
+        int count=0;
+        for(var raw:rows.elements())if(raw instanceof CompoundTag row&&at(row,pos)){
+            if(++count!=1||!new StringTag(kind).equals(row.children().get("id"))||!SavedPendingBlockEntity.plainPassiveSign(row))return false;
+        }
+        return count==1;
+    }
+    private static boolean signRemovalState(int state){
+        return state==0||VanillaWorldRegistries.v26_4_1().commandText(state).equals("minecraft:water[level=0]");
+    }
     /** Floor/wall skulls share a passive skull block entity, not a tick owner. */
     public static boolean skull(int state) {
         var registry=VanillaWorldRegistries.v26_4_1();
@@ -140,7 +159,8 @@ public final class LiveChunkEditor {
     public static Change projectEntityTransition(Change change, LoadedChunk prior, BlockPos pos, int old, int state) {
         String fromContainer=countedId(old),toContainer=countedId(state);
         if(comparator(old)==comparator(state)&&hopper(old)==hopper(state)&&skull(old)==skull(state)
-                &&Objects.equals(fromContainer,toContainer)&&!(state==0&&BlockEntityStates.hasBlockEntity(old)&&banner(old)))return change;
+                &&Objects.equals(fromContainer,toContainer)&&!(state==0&&BlockEntityStates.hasBlockEntity(old)&&banner(old))
+                &&!(passiveSign(old)!=null&&signRemovalState(state)))return change;
         var doc=change.document();
         var entities=new ArrayList<Tag>();
         if(doc.tag().children().get("block_entities") instanceof ListTag list)
@@ -198,6 +218,8 @@ public final class LiveChunkEditor {
         String priorContainer=countedId(old),nextContainer=countedId(state);
         if(priorContainer!=null&&!BlockEntityStates.hasBlockEntity(state))return emptyCounted(middle,pos,priorContainer);
         if(nextContainer!=null&&!BlockEntityStates.hasBlockEntity(old))return !middle.entityPositions().contains(pos);
+        String priorSign=passiveSign(old);
+        if(priorSign!=null&&signRemovalState(state))return ownsPassiveSign(middle,pos,priorSign);
         // Skull placement and removal use the passive entity lifecycle above.
         if(skull(old)&&!BlockEntityStates.hasBlockEntity(state))return ownsSkull(middle,pos);
         if(skull(state)&&!BlockEntityStates.hasBlockEntity(old))return !middle.entityPositions().contains(pos);

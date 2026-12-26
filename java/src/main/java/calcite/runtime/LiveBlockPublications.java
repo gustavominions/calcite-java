@@ -224,10 +224,19 @@ public final class LiveBlockPublications {
         if(id<0)throw new IllegalArgumentException("unknown stock sound "+key);
         blockSound(dimension,pos,new PlaySoundPackets.Registered(id),volume,pitch,seed,except);
     }
+    /** Native positional registered sound in PLAYERS, rather than BLOCKS. */
+    public void stockPlayerCategorySound(String dimension,calcite.game.BlockPos pos,String key,float volume,float pitch,long seed){
+        checkOwner();int id=ScalarItemStacks.builtin().stockSoundId(key);
+        if(id<0)throw new IllegalArgumentException("unknown stock sound "+key);
+        positionalSound(dimension,pos,new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.PLAYERS,volume,pitch,seed,-1);
+    }
     private void blockSound(String dimension,calcite.game.BlockPos pos,PlaySoundPackets.Holder holder,float volume,float pitch,long seed,int except){
+        positionalSound(dimension,pos,holder,PlaySoundPackets.Source.BLOCKS,volume,pitch,seed,except);
+    }
+    private void positionalSound(String dimension,calcite.game.BlockPos pos,PlaySoundPackets.Holder holder,PlaySoundPackets.Source source,float volume,float pitch,long seed,int except){
         var at=new BlockPos(pos.x(),pos.y(),pos.z());
         var packet=new PlaySoundPackets.At(holder,
-                PlaySoundPackets.Source.BLOCKS,PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5),
+                source,PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5),
                 volume,pitch,seed);
         try {
             effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),center(at),16*Math.max(1,volume),except));

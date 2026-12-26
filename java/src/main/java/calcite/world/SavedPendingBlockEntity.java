@@ -92,7 +92,7 @@ public final class SavedPendingBlockEntity {
     private static final Set<String> FULL_LOADED_PACKED=Set.of("minecraft:hopper","minecraft:shulker_box","minecraft:furnace",
             "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
             "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf",
-            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor");
+            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern");
     private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
     private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
@@ -107,7 +107,8 @@ public final class SavedPendingBlockEntity {
         var timers=heat?HEAT_FIELDS:brew?BREW_FIELDS:id.value().equals("minecraft:hopper")?List.of("TransferCooldown"):List.<String>of();
         String signal=savedSignalField(id.value());
         boolean pot=POT.equals(id.value()),sensor=SENSOR.equals(id.value())||CALIBRATED.equals(id.value());
-        if((COMPARATOR.equals(id.value())||pot||sensor)&&f.containsKey("Items"))return null;
+        boolean lectern=LECTERN.equals(id.value());
+        if((COMPARATOR.equals(id.value())||pot||sensor||lectern)&&f.containsKey("Items"))return null;
         for(var key:f.keySet()){
             if(TYPED_META.contains(key))continue;
             if(timers.contains(key)||key.equals(signal)){
@@ -133,6 +134,8 @@ public final class SavedPendingBlockEntity {
                 }
             }else if(pot&&key.equals("sherds")){
                 if(!allPlainSherds(f.get(key),false))return null;
+            }else if(lectern&&key.equals("Book")){
+                if(!canonicalWritableBook(f.get(key)))return null;
             }else if(sensor&&key.equals("listener")){
                 // A pending sensor with any carried/selected event or actual
                 // nonzero delay is not this already supported idle owner.
@@ -158,6 +161,27 @@ public final class SavedPendingBlockEntity {
             }
         }
         return row;
+    }
+
+    /** This bounded packed owner only admits a plain canonical writable book
+     * (already saved, no signed or written book or dynamic/rich components). The
+     * actual loaded codec must also round-trip the entire Book unchanged. */
+    private static boolean canonicalWritableBook(Tag value){
+        if(!(value instanceof CompoundTag book))return false;
+        var f=book.children();
+        if(!Set.of("id","count","components").containsAll(f.keySet())||
+                !new StringTag("minecraft:writable_book").equals(f.get("id"))||
+                !new IntTag(1).equals(f.get("count")))return false;
+        if(!f.containsKey("components"))return true;
+        if(!(f.get("components") instanceof CompoundTag patch)||patch.children().size()!=1||
+                !(patch.children().get("minecraft:writable_book_content") instanceof CompoundTag content)||
+                !content.children().keySet().equals(Set.of("pages"))||
+                !(content.children().get("pages") instanceof ListTag pages)||pages.elements().size()>100)return false;
+        for(var page:pages.elements()){
+            if(!(page instanceof CompoundTag plain)||!plain.children().keySet().equals(Set.of("raw"))||
+                    !(plain.children().get("raw") instanceof StringTag))return false;
+        }
+        return true;
     }
 
     /** The current FULL pending DUMMY is a fresh block entity of its real
@@ -196,7 +220,14 @@ public final class SavedPendingBlockEntity {
             // Only fully decoded families can leave this packed state;
             // malformed or unsupported rows retain their exact before-image.
             try{
-                if(type.equals(SENSOR)||type.equals(CALIBRATED)){
+                if(type.equals(LECTERN)){
+                    var book=f.get("Book");
+                    boolean hasBook=VanillaWorldRegistries.v26_4_1().commandText(state).contains("has_book=true");
+                    if(hasBook!=(book!=null))return Optional.empty();
+                    out=BlockEntitySaveOracle.readPendingLectern(f);
+                    if(out==null||!Objects.equals(book,out.get("Book"))||
+                            (book!=null?!(out.get("Page") instanceof IntTag):out.containsKey("Page")))return Optional.empty();
+                }else if(type.equals(SENSOR)||type.equals(CALIBRATED)){
                     out=BlockEntitySaveOracle.readPendingSensor(f);
                     if(out==null||!(out.get("last_vibration_frequency") instanceof IntTag)||
                             !(out.get("listener") instanceof CompoundTag listener)||
@@ -441,6 +472,12 @@ public final class SavedPendingBlockEntity {
     /** Only the existing stock public literal text, dye and native numeric
      * cosmetic flags. Refuse any operator-feature, rich/dynamic component or
      * unfamiliar side field; there is no sign edit or command execution. */
+    /** An ordinary canonical passive sign has no other live owner or retained payload. */
+    static boolean plainPassiveSign(CompoundTag row){
+        var fields=row.children();
+        return Set.of("id","x","y","z","front_text","back_text","is_waxed").equals(fields.keySet())
+                &&flagByte(fields.get("is_waxed"))&&plainSignSide(fields.get("front_text"),true)&&plainSignSide(fields.get("back_text"),true);
+    }
     private static Tag activeSignText(CompoundTag row){
         var fields=row.children();
         if(fields.containsKey("allow_op_features")||fields.containsKey("Items")||fields.containsKey("Book")||

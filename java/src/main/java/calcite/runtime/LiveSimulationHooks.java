@@ -103,6 +103,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.trapdoorVibrations(vibrations::poweredTrapdoorCandidate);
         blocks.doorVibrations(vibrations::poweredDoorCandidate);
         blocks.stoneButtonVibrations(vibrations::stoneButtonReleased);
+        blocks.emptyDispenserVibrations(vibrations::emptyDispenserFailed);
         blocks.drippedCauldronVibrations(vibrations::drippedCauldronFilled);
         eyeblossoms.vibrations(vibrations::eyeblossomTurned);
         randomBlocks.berryGrowthVibrations(vibrations::berryGrown);

@@ -2360,7 +2360,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if(flower!=null)return flower;
         }
         if(target.type().equals("minecraft:sheep")&&item.equals("minecraft:shears")){
-            var shorn=items.shearSheep(target);
+            var shorn=items.shearSheep(target,ticketWorld.blockLoot().orElse(null));
             if(shorn==null)return null;
             boolean changed=!creative&&stockInventory.wearInHand(hand,stack,1);
             play.emitPreparedPeer(changed?List.of(shorn.packet(),stockInventory.contentPacket()):List.of(shorn.packet()));

@@ -16,8 +16,10 @@ entity lookups. An unknown or nonstring saved banner dye uses the
 native lenient white default. Existing static label, row, recipient,
 guest-mark and raster gates remain in force. This only changes the
 read-only marker packet projection: the original raw map rows are
-not normalized or rewritten. The separately validated canonical
-saved-only cartography LOCK gate is unchanged.
+not normalized or rewritten. This original marker display cut did not change cartography LOCK.
+The later [JAVA-CARTOGRAPHY-NUMERIC-BANNER-NORMALIZATION.md](JAVA-CARTOGRAPHY-NUMERIC-BANNER-NORMALIZATION.md)
+cut proves native canonical packing of bounded numeric banner
+positions and default-white dyes at the actual cartography take.
 
 `StockSavedMapNumericDecorationOwnerTest` reads actual saved maps and
 player inventories through the ordinary live carrier. It covers ten

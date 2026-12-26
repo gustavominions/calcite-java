@@ -65,19 +65,27 @@ public final class StockMapScaling implements IntFunction<Integer> {
             if(banners==null)return true;
             if(!(banners instanceof ListTag list))return false;
             var positions=new HashSet<IntArrayTag>();
+            boolean normalize=cartography&&frames==null&&list.elements().size()<=StockSavedMapDecorations.MAX_ROWS;
             boolean rich=false;
             for(var row:list.elements()){
                 if(!(row instanceof CompoundTag banner))return false;
                 var m=banner.children();
-                if(!Set.of("pos","color","name").containsAll(m.keySet())||
-                        !(m.get("pos") instanceof IntArrayTag p)||p.value().length!=3)return false;
+                if(!Set.of("pos","color","name").containsAll(m.keySet()))return false;
+                IntArrayTag p;
+                if(m.get("pos") instanceof IntArrayTag canonical&&canonical.value().length==3)p=canonical;
+                else{
+                    // Use the same source-proved bounded numeric
+                    // BlockPos codec as ordinary map display.
+                    if(!normalize)return false;
+                    int[] at=StockSavedMapDecorations.pos(m.get("pos"));if(at==null)return false;
+                    p=new IntArrayTag(at);
+                }
                 // Native MapData.read replaces a duplicate position's
                 // banner index value, preserving its existing key and
                 // live marker order. Only the scoped bounded cartography
                 // owner can retain that projected life after dedup pack.
-                if(!positions.add(p)&&(!cartography||frames!=null||list.elements().size()>StockSavedMapDecorations.MAX_ROWS))return false;
-                if(m.containsKey("color")&&(!(m.get("color") instanceof StringTag color)||
-                        !BANNER_COLORS.contains(color.value())||color.value().equals("white")))return false;
+                if(!positions.add(p)&&!normalize)return false;
+                if(!normalize&&!canonicalBannerColor(m.get("color")))return false;
                 if(m.containsKey("name")&&!(m.get("name") instanceof StringTag))rich=true;
             }
             if(!rich)return true;
@@ -98,10 +106,13 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
         private static final Set<String> BANNER_COLORS=Set.of("white","orange","magenta","light_blue","yellow",
                 "lime","pink","gray","light_gray","cyan","purple","blue","brown","green","red","black");
+        private static boolean canonicalBannerColor(Tag color){
+            return color==null||color instanceof StringTag dye&&BANNER_COLORS.contains(dye.value())&&!dye.value().equals("white");
+        }
         private SavedContents lockedCopy(boolean cartography){
             if(marks!=null||!copyableBanners(cartography))return null;
             Tag stored=banners;
-            if(cartography&&banners instanceof ListTag list&&list.elements().size()>1&&list.elements().size()<=StockSavedMapDecorations.MAX_ROWS){
+            if(cartography&&frames==null&&banners instanceof ListTag list&&!list.elements().isEmpty()&&list.elements().size()<=StockSavedMapDecorations.MAX_ROWS){
                 // MapData.pack iterates the native JavaHashMap banner
                 // index. The native calx_jtable implements Java's
                 // default HashMap resize, split and tree-bin ordering,
@@ -113,8 +124,22 @@ public final class StockMapScaling implements IntFunction<Integer> {
                 // retain their separate seven-row bound.
                 var index=new java.util.HashMap<String,Tag>();
                 for(var row:list.elements()){
-                    int[] at=((IntArrayTag)((CompoundTag)row).children().get("pos")).value();
-                    index.put("banner-"+at[0]+","+at[1]+","+at[2],row);
+                    var fields=((CompoundTag)row).children();
+                    int[] at=StockSavedMapDecorations.pos(fields.get("pos"));
+                    // A successful bounded position/color projection
+                    // packs the native canonical INT[] position and
+                    // omits a default-white dye. Preserve the raw name.
+                    Tag packed=row;
+                    if(!(fields.get("pos") instanceof IntArrayTag canonical&&canonical.value().length==3)||
+                            !canonicalBannerColor(fields.get("color"))){
+                        var canonicalFields=new java.util.HashMap<String,Tag>();
+                        canonicalFields.put("pos",new IntArrayTag(at));
+                        if(fields.get("color") instanceof StringTag dye&&BANNER_COLORS.contains(dye.value())&&!dye.value().equals("white"))
+                            canonicalFields.put("color",dye);
+                        if(fields.containsKey("name"))canonicalFields.put("name",fields.get("name"));
+                        packed=new CompoundTag(canonicalFields);
+                    }
+                    index.put("banner-"+at[0]+","+at[1]+","+at[2],packed);
                 }
                 stored=new ListTag(10,List.copyOf(index.values()));
             }
@@ -246,9 +271,9 @@ public final class StockMapScaling implements IntFunction<Integer> {
         if(data==null||data.locked())return false;
         var packed=data.lockedCopy(true);if(packed==null)return false;
         if(data.contents().frames()!=null&&!canonicalSavedFrameSource(data))return false;
-        boolean orderChanged=!Objects.equals(data.contents().banners(),packed.contents().banners());
+        boolean packedRowsChanged=!Objects.equals(data.contents().banners(),packed.contents().banners());
         if(data.tracking()&&!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
-        if((data.tracking()||orderChanged)&&StockSavedMapDecorations.read(data.contents())==null)return false;
+        if((data.tracking()||packedRowsChanged)&&StockSavedMapDecorations.read(data.contents())==null)return false;
         return delivery==null||delivery.savedOnlyLockSource(id);
     }
 

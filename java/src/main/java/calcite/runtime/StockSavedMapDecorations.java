@@ -256,7 +256,7 @@ final class StockSavedMapDecorations {
     /** BlockPos.CODEC's bounded partial: first three of more numeric
      * values, after validating every element of a number list. This
      * projection never rewrites the original physical position tag. */
-    private static int[] pos(Tag t){
+    static int[] pos(Tag t){
         if(t instanceof IntArrayTag a){
             int[] p=a.value();return !boundedPosition(p.length)?null:p.length==3?p:Arrays.copyOf(p,3);
         }

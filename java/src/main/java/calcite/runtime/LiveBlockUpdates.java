@@ -89,6 +89,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private PoweredSwingVibrations doorVibrations=(p,s,o)->null;
     void doorVibrations(PoweredSwingVibrations output){doorVibrations=Objects.requireNonNull(output);}
     void trapdoorVibrations(PoweredSwingVibrations output){trapdoorVibrations=Objects.requireNonNull(output);}
+    private java.util.function.ObjIntConsumer<BlockPos> emptyDispenserVibrations=(p,s)->{};
+    void emptyDispenserVibrations(java.util.function.ObjIntConsumer<BlockPos> output){emptyDispenserVibrations=Objects.requireNonNull(output);}
     private java.util.function.Consumer<BlockPos> stoneButtonVibrations=p->{};
     void stoneButtonVibrations(java.util.function.Consumer<BlockPos> output){stoneButtonVibrations=Objects.requireNonNull(output);}
     private java.util.function.BiConsumer<BlockPos,Boolean> fenceGateVibrations=(p,opened)->{};
@@ -429,6 +431,32 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             inventory.countUsed(held.item());
         };
         try{return world.chargeLight(pos,expected,next,sound,finish);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Ordinarily worn, unenchanted stock flint/steel on an existing valid
+     * virtual lightable block. Breaking and enchanted wear remain distinct. */
+    boolean flintLight(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
+        if(!stockCakeCandles||!stockPlantUser(mode)||!fluids.stockPlayerCategorySoundBound()||held==null||held.count()!=1
+                ||!calcite.world.StockItemData.name(held.item()).equals("minecraft:flint_and_steel")
+                ||!Objects.equals(held,inventory.held())||!StockChargeLight.lightable(world,pos,expected))return false;
+        var codec=calcite.wire.ScalarItemStacks.builtin();
+        for(var change:held.patch())if(change.component()!=calcite.wire.ScalarItemStacks.Component.DAMAGE
+                ||!(change.value() instanceof calcite.wire.ScalarItemStacks.NumberValue))return false;
+        if(!(codec.effective(held,calcite.wire.ScalarItemStacks.Component.MAX_DAMAGE) instanceof calcite.wire.ScalarItemStacks.NumberValue max)
+                ||max.value()!=64)return false;
+        int damage=codec.effective(held,calcite.wire.ScalarItemStacks.Component.DAMAGE) instanceof calcite.wire.ScalarItemStacks.NumberValue n?n.value():0;
+        if(damage<0||damage>=max.value()||mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&damage>=max.value()-1)return false;
+        int next=with(expected,"lit","true");
+        Runnable sound=()->fluids.stockPlayerCategorySound(pos,"minecraft:item.flintandsteel.use",1f,
+                fluids.random().nextFloat()*.4f+.8f);
+        Runnable finish=()->{
+            if(!Objects.equals(held,inventory.held()))throw new IllegalStateException("held flint tool changed before receipt");
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.wearInHand(0,held,1))
+                throw new IllegalStateException("ordinary flint tool wear changed");
+            inventory.countUsed(held.item());
+        };
+        try{return world.flintLight(pos,expected,next,sound,finish);}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     boolean manualExtinguish(BlockPos pos,int expected,double hitY,calcite.game.AuthoritativeMovement.Mode mode){
@@ -999,7 +1027,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveSignSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -1224,6 +1252,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
                 if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
             }
+            return;
+        }
+        if(LiveSignSupport.handles(s)){
+            boolean wet=fluids.waterlogged(s);
+            var toward=LiveSignSupport.toward(s,facing(s));
+            if(LiveSignSupport.invalid(toward,direction,()->{
+                var support=toward.move(pos);int state=world.state(support).orElse(-1);
+                return LiveSignSupport.ceiling(s)?fluids.plantCenterSupport(support,state,Direction.DOWN):fluids.staticSolid(state);
+            })){
+                int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }else if(wet)fluids.scheduleDefault(pos,fluids.waterFluid());
             return;
         }
         if(LiveCakeSupport.handles(s)){
@@ -1502,9 +1542,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
         if(StockEmptyDispenser.kind(registry.blockType(s))){
-            // dispense_from finds no nonempty slot: one failure level event,
+            // dispense_from finds no nonempty slot: failure level event then activation post,
             // without a random selection or requiring the trigger still high.
-            if(StockEmptyDispenser.empty(world,pos,s))fluids.event(pos,1001,0);
+            if(StockEmptyDispenser.empty(world,pos,s)){
+                fluids.event(pos,1001,0);
+                emptyDispenserVibrations.accept(pos,s);
+            }
             return;
         }
 
