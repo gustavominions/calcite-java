@@ -28,6 +28,27 @@ public final class LiveFixedFrameSignalsTest {
         if(!empty)f.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:stick"),"count",new IntTag(1))));
         return new CompoundTag(f);
     }
+    private static CompoundTag loadRow(int id,boolean glow,int variant,boolean empty){
+        var m=new LinkedHashMap<>(frame(id,FRAME,Direction.EAST,5,glow,true,empty).children());
+        var body=FRAME.offset(2,3,1);
+        m.put("Pos",new ListTag(6,List.of(new DoubleTag(body.x()+.25),new DoubleTag(body.y()+.5),new DoubleTag(body.z()+.75))));
+        switch(variant){
+            case 0 -> {} // canonical anchor wins, not matching the saved body
+            case 1 -> m.put("block_pos",new IntArrayTag(new int[]{FRAME.x(),FRAME.y(),FRAME.z(),777}));
+            case 2 -> m.put("block_pos",new IntArrayTag(new int[]{FRAME.x(),body.y()+16,FRAME.z()}));
+            case 3 -> m.put("Facing",new IntTag(263)); // low byte 7 -> UP
+            case 4 -> m.put("Facing",new DoubleTag(-5.75)); // Number.intValue -> -5 -> EAST
+            case 5 -> m.remove("Facing");
+            case 6 -> m.put("Facing",new StringTag("unknown"));
+            case 7 -> {m.put("Fixed",new ShortTag((short)257));m.put("ItemRotation",new IntTag(25));}
+            case 8 -> {m.put("Fixed",new DoubleTag(1.75));m.put("ItemRotation",new DoubleTag(10.9));}
+            case 9 -> m.put("ItemRotation",new StringTag("unknown"));
+            case 10 -> m.put("ItemRotation",new DoubleTag(500.25)); // byte saturates to 127 -> rotation 7
+            case 11 -> m.put("ItemRotation",new ByteTag((byte)-8)); // signed %8 is zero
+            default -> throw new AssertionError();
+        }
+        return new CompoundTag(m);
+    }
     static final class Space implements LiveItemEntities.World,ExperienceOrb.World{
         public boolean available(ChunkPos p){return p.equals(CENTER);}
         public LiveItemEntities.Move move(Vec3 p,Vec3 v){throw new AssertionError();}
@@ -71,7 +92,7 @@ public final class LiveFixedFrameSignalsTest {
     }
     static void exercise(Path dir)throws Exception{
         var rows=new ArrayList<CompoundTag>();
-        rows.add(frame(1,FRAME,Direction.EAST,5,false,true,false));
+        rows.add(loadRow(1,false,4,false));
         rows.add(frame(2,FRAME,Direction.NORTH,4,true,true,false));
         var empty=FRAME.offset(0,0,1);rows.add(frame(3,empty,Direction.EAST,6,true,true,true));
         var dup=FRAME.offset(0,0,2);rows.add(frame(4,dup,Direction.EAST,0,true,true,false));rows.add(frame(5,dup,Direction.EAST,7,false,true,false));
@@ -101,6 +122,7 @@ public final class LiveFixedFrameSignalsTest {
             var blocks=new LiveBlockUpdates(world,id->R.blockType(R.blockStates().decode(new StringTag(id))),fluid,64);
             blocks.bindFrameSignals(level,owner);
             eq(signal(blocks,world),0);owner.activate(CENTER);eq(signal(blocks,world),6);
+            eq(owner.frameSignal(FRAME.offset(2,3,1),Direction.EAST),OptionalInt.empty());
             eq(owner.frameSignal(FRAME,Direction.NORTH),OptionalInt.of(5));eq(owner.frameSignal(FRAME,Direction.SOUTH),OptionalInt.empty());
             eq(owner.frameSignal(empty,Direction.EAST),OptionalInt.of(0));eq(owner.frameSignal(dup,Direction.EAST),OptionalInt.empty());
             eq(owner.frameSignal(other,Direction.UP),OptionalInt.empty());eq(owner.frameSignal(mixed,Direction.SOUTH),OptionalInt.empty());
@@ -130,13 +152,42 @@ public final class LiveFixedFrameSignalsTest {
         }
         return table.toString();
     }
+    static String nativeLoadRows(){
+        var table=new StringBuilder();
+        var body=FRAME.offset(2,3,1);
+        for(int k=0;k<2;k++)for(int mode=0;mode<12;mode++)for(int empty=0;empty<2;empty++){
+            var row=loadRow(1,k!=0,mode,empty!=0);
+            var alone=FixedFrameSignals.read(CENTER,List.of(row));
+            var dup=FixedFrameSignals.read(CENTER,List.of(row,loadRow(2,k!=0,mode,true)));
+            table.append(k).append(' ').append(mode).append(' ').append(empty);
+            for(var p:List.of(FRAME,body))for(var d:Direction.values()){
+                table.append(' ').append(alone.get(p,d).orElse(-1)).append(' ').append(dup.get(p,d).orElse(-1));
+            }
+            table.append('\n');
+        }
+        return table.toString();
+    }
+    static void refuseOdd(){
+        var row=loadRow(1,false,0,false);
+        var m=new LinkedHashMap<>(row.children());m.put("block_pos",new IntArrayTag(new int[]{16,67,3}));
+        eq(FixedFrameSignals.read(CENTER,List.of(new CompoundTag(m))),null);
+        m=new LinkedHashMap<>(row.children());m.put("Fixed",new FloatTag(.5f));
+        eq(FixedFrameSignals.read(CENTER,List.of(new CompoundTag(m))).get(FRAME,Direction.EAST),OptionalInt.empty());
+        m=new LinkedHashMap<>(row.children());m.put("ItemRotation",new DoubleTag(-3.5));
+        eq(FixedFrameSignals.read(CENTER,List.of(new CompoundTag(m))).get(FRAME,Direction.EAST),OptionalInt.empty());
+    }
     public static void main(String[] args)throws Exception{
         String nativeTable=nativeRows();
+        if(args.length==1&&args[0].equals("--load-table")){System.out.print(nativeLoadRows());return;}
+        refuseOdd();
+        eq(HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(nativeLoadRows().getBytes(java.nio.charset.StandardCharsets.UTF_8))),
+                "6b73896fe8de4194e503b7e1747354d69d177532684020f11b4715cbcf0951c1");
         if(args.length==1&&args[0].equals("--native-table")){System.out.print(nativeTable);return;}
         eq(HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                 .digest(nativeTable.getBytes(java.nio.charset.StandardCharsets.UTF_8))),"d3198a79d7cbe73f99d22aa7bcbaf812dc627647a6b154d993ed81c32138e45c");
         var temp=Files.createTempDirectory("fixed-frame-owner-");
         try{exercise(temp);}finally{try(var walk=Files.walk(temp)){for(var q:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(q);}}
-        System.out.println("stock fixed frame signals: physical Anvil, real comparator 0/6/0/6/0/6, same-face conflicts, other faces, empty and unsupported records, no saved changes");
+        System.out.println("stock fixed frame signals: physical Anvil, native saved anchor and number codecs, comparator 0/6/0/6/0/6, same-face conflicts, unsupported records, no saved changes");
     }
 }

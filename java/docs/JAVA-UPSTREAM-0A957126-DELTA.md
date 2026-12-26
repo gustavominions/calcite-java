@@ -867,3 +867,29 @@ supervisor support is claimed beyond the tested owner slices.
   303,016 bytes reconstructed from physical Anvil equal network.
   Replay of this audit refuses before copying because actual chunk
   readiness and full packet-phase order remain unported.
+
+## Forty-seventh implementation slice
+
+- #1811 actual ordinary region metadata pass handed to bounded world
+  FIFO storage worker; owner waits for definitive acceptance and
+  preserves interruption, withdrawn/closed leases, exact two-dimension
+  ordered physical commit and cold replay. No nonblocking tick or read
+  priority claim.
+- #1800 explicit native kept-armor-stand known-root/passenger ID-only
+  sequence (no body seed draw), 15 native rows and six physical
+  reopens exact. Default global entity counter still unchanged.
+- #1829 narrow dry neutral floor horizontal carry preserves native
+  input-OnGround friction, movement, post-gravity and actual landing:
+  seven trajectories/32 ticks, physical save/reopen and seven refusals.
+- #1793 actual fixed-frame comparator owner uses native saved anchor
+  normalization and field codecs. 1,152 native queries exact and
+  original physical entity rows untouched; nonfixed tracking absent.
+- #1749 opt-in authoritative FULL ready receipt, holder/epoch/order
+  and durable real body. Reversed worker completion in private Anvil:
+  three real publications/four exact owner cuts, late/mismatch refused.
+  Two local encrypted TCP peers, 70 recorded FULL before all view
+  observations, eleven batches/98 columns and 303,016 reconstructed
+  bytes exact. Full packet/worker-phase replay still refused.
+- Actual 15 button classes and stock lever registered sound packets,
+  32 source-wire bodies exact, button actor excluded on press and
+  included on release, actual persistence and native timer checks.

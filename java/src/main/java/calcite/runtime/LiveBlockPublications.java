@@ -29,8 +29,11 @@ import java.util.function.Consumer;
 /** Coalesces persisted block and light changes until the cohort's next publication phase. */
 public final class LiveBlockPublications {
     private record ColumnKey(String dimension, ChunkPos position) {}
-    record Packet(String dimension,ChunkPos column,boolean light,byte[] body,Vec3 effect,double radius) {
-        Packet(String dimension,ChunkPos column,boolean light,byte[] body) { this(dimension,column,light,body,null,0); }
+    record Packet(String dimension,ChunkPos column,boolean light,byte[] body,Vec3 effect,double radius,int except) {
+        Packet(String dimension,ChunkPos column,boolean light,byte[] body) { this(dimension,column,light,body,null,0,-1); }
+        Packet(String dimension,ChunkPos column,boolean light,byte[] body,Vec3 effect,double radius){
+            this(dimension,column,light,body,effect,radius,-1);
+        }
     }
     @FunctionalInterface interface Audience {
         boolean sees(String dimension,ChunkPos column,boolean light);
@@ -42,10 +45,15 @@ public final class LiveBlockPublications {
         return packetsFor(changes,audience,(dimension,pos,radius)->audience.sees(dimension,ChunkPos.containing(pos.x(),pos.z()),false));
     }
     static List<byte[]> packetsFor(List<Packet> changes,Audience audience,EffectAudience effects) {
+        return packetsFor(changes,-1,audience,effects);
+    }
+    static List<byte[]> packetsFor(List<Packet> changes,int viewer,Audience audience,EffectAudience effects){
         var bodies=new ArrayList<byte[]>();
-        for(var change:changes)if(change.effect()!=null
-                ?effects.sees(change.dimension(),change.effect(),change.radius())
-                :audience.sees(change.dimension(),change.column(),change.light()))bodies.add(change.body());
+        for(var change:changes){
+            if(change.except()>=0&&change.except()==viewer)continue;
+            if(change.effect()!=null?effects.sees(change.dimension(),change.effect(),change.radius())
+                    :audience.sees(change.dimension(),change.column(),change.light()))bodies.add(change.body());
+        }
         return bodies;
     }
     private final LinkedHashMap<ColumnKey,Column> columns=new LinkedHashMap<>();
@@ -149,21 +157,24 @@ public final class LiveBlockPublications {
     public void sound(String dimension,calcite.game.BlockPos pos,String id,float volume,float pitch,long seed) {
         checkOwner();
         String key=id.indexOf(':')<0?"minecraft:"+id:id;
-        blockSound(dimension,pos,new PlaySoundPackets.Direct(key,java.util.Optional.empty()),volume,pitch,seed);
+        blockSound(dimension,pos,new PlaySoundPackets.Direct(key,java.util.Optional.empty()),volume,pitch,seed,-1);
     }
     public void stockBlockSound(String dimension,calcite.game.BlockPos pos,String key,float volume,float pitch,long seed){
+        stockBlockSound(dimension,pos,key,volume,pitch,seed,-1);
+    }
+    public void stockBlockSound(String dimension,calcite.game.BlockPos pos,String key,float volume,float pitch,long seed,int except){
         checkOwner();
         int id=ScalarItemStacks.builtin().stockSoundId(key);
         if(id<0)throw new IllegalArgumentException("unknown stock sound "+key);
-        blockSound(dimension,pos,new PlaySoundPackets.Registered(id),volume,pitch,seed);
+        blockSound(dimension,pos,new PlaySoundPackets.Registered(id),volume,pitch,seed,except);
     }
-    private void blockSound(String dimension,calcite.game.BlockPos pos,PlaySoundPackets.Holder holder,float volume,float pitch,long seed){
+    private void blockSound(String dimension,calcite.game.BlockPos pos,PlaySoundPackets.Holder holder,float volume,float pitch,long seed,int except){
         var at=new BlockPos(pos.x(),pos.y(),pos.z());
         var packet=new PlaySoundPackets.At(holder,
                 PlaySoundPackets.Source.BLOCKS,PlaySoundPackets.Position.fromBlocks(pos.x()+.5,pos.y()+.5,pos.z()+.5),
                 volume,pitch,seed);
         try {
-            effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),center(at),16*Math.max(1,volume)));
+            effects.add(new Packet(dimension,at.chunk(),false,packet.encode(),center(at),16*Math.max(1,volume),except));
         } catch(IOException failure) { throw new java.io.UncheckedIOException(failure); }
     }
     /** Queue the visual result only; the world has already decided block changes and recipients use a 64-block radius. */

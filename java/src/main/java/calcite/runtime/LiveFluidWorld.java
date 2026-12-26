@@ -24,6 +24,7 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         void blockChanged(BlockPos pos);
         default void sound(BlockPos pos, String id, float volume, float pitch) { sound(pos, id); }
         default void stockSound(BlockPos pos, String id,float volume,float pitch){sound(pos,id,volume,pitch);}
+        default void stockSound(BlockPos pos,String id,float volume,float pitch,int except){stockSound(pos,id,volume,pitch);}
         default void gameEvent(BlockPos pos, String event, int state) { blockChanged(pos); }
     }
     private record State(String name, Map<String,String> properties) {}
@@ -212,6 +213,7 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     boolean evaporates() { return fastLava; }
     void waterSound(BlockPos pos, String id, float volume, float pitch) { effects.sound(pos,id,volume,pitch); }
     void stockSound(BlockPos pos,String id,float volume,float pitch){effects.stockSound(pos,id,volume,pitch);}
+    void stockSound(BlockPos pos,String id,float volume,float pitch,int except){effects.stockSound(pos,id,volume,pitch,except);}
     void waterGameEvent(BlockPos pos, String event, int state) { effects.gameEvent(pos,event,state); }
     @Override public boolean fixedContainer(int state) {
         return fixedAquatic(describe(state).name());

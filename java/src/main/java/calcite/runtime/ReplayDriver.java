@@ -127,7 +127,7 @@ public final class ReplayDriver {
                         if(env.publications().isPresent()){
                             var changes=env.publications().orElseThrow().drain();
                             for(var peer:live){
-                                var bodies=LiveBlockPublications.packetsFor(changes,peer::seesChunk,peer::seesEffect);
+                                var bodies=LiveBlockPublications.packetsFor(changes,peer.peerEntityId(),peer::seesChunk,peer::seesEffect);
                                 if(!bodies.isEmpty())peer.sendPeer(bodies);
                             }
                         }

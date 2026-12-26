@@ -237,6 +237,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private long revision,discardedRevision;
     private boolean stopping,closed;
     private long lastReadyOrder;
+    private ReplayInputTape stockReadyTape;
+    private boolean closingStockReplay;
+    private String stockReadyDimension;
+    void bindStockReadyAudit(ReplayInputTape tape,String dimension){
+        check();
+        if(stockReadyTape!=null||!work.isEmpty()||lastReadyOrder!=0||!tape.stockViewAudit())
+            throw new IllegalStateException("invalid stock FULL audit binding");
+        stockReadyTape=tape;stockReadyDimension=Objects.requireNonNull(dimension);
+    }
 
     public TicketedStockChunks(ChunkDistanceManager tickets,Storage storage,Generate generate,
                                ExecutorService workers,boolean sky,SavedChunkTicks tickCodec,LongSupplier gameTime){
@@ -742,26 +751,56 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         while(!lightPublications.isEmpty())lightPublished.accept(lightPublications.removeFirst());
         // A saved full column can wait for its 3×3 neighborhood to initialize. Publish only
         // after the light engine has finished and all resulting document writes have succeeded.
-        for(var entry:java.util.List.copyOf(work.entrySet())) {
-            var current=entry.getValue();
-            if(current.demand!=null&&tickets.fullDemand(entry.getKey().pack()).filter(current.demand::equals).isPresent()
-                    &&current.full!=null&&(current.full.document()==null||current.editable!=null)
-                    &&current.readyOrder==0&&!lighting.isAwaitingLight(entry.getKey())) {
-                if(current.full.document()!=null&&current.editable!=null){
-                    var typed=calcite.world.SavedPendingBlockEntity.normalizeActive(current.full.document(),current.editable.world());
-                    if(typed.isPresent()){
-                        // The supported ordinary containers expose only their type/position, not Items.
-                        saveOwned(entry.getKey(),new FreshStockLighting.Full(current.full.packet(),current.full.ticks(),typed.orElseThrow()));
-                    }
-                }
-                current.readyOrder=++lastReadyOrder;
-                current.halo=Map.of();
-                becameFull.accept(entry.getKey());
-                if (!current.beenFull) {
-                    current.beenFull=true;
-                    if(current.generated!=null)notice(entry.getKey(),current,current.generated);
-                }
+        if(stockReadyTape!=null&&stockReadyTape.mode()==ReplayInputTape.Mode.REPLAY){
+            if(closingStockReplay)return; // teardown must not consume an unexecuted recorded publication
+            // Hold early completions invisible. A recorded late completion remains pending
+            // until ordinary owner work admits it; leaving the tick with that receipt fails closed.
+            while(true){
+                var expected=stockReadyTape.peekStockReady(stockReadyDimension);
+                if(expected.isEmpty())return;
+                var receipt=expected.orElseThrow();var at=receipt.position();var current=work.get(at);
+                if(current==null||!canPublish(at,current))return;
+                if(!publication(at,current).equals(receipt))
+                    throw new calcite.wire.ProtocolException("different stock FULL holder or order: "+receipt);
+                publishFull(at,current);
             }
+        }
+        for(var entry:java.util.List.copyOf(work.entrySet()))
+            if(canPublish(entry.getKey(),entry.getValue()))publishFull(entry.getKey(),entry.getValue());
+    }
+
+    private boolean canPublish(ChunkPos at,Work current){
+        return current.demand!=null&&tickets.fullDemand(at.pack()).filter(current.demand::equals).isPresent()
+                &&current.full!=null&&(current.full.document()==null||current.editable!=null)
+                &&current.readyOrder==0&&!lighting.isAwaitingLight(at);
+    }
+    private StockReadyReceipt publication(ChunkPos at,Work current){
+        return new StockReadyReceipt(stockReadyDimension,at,current.demand.holderSerial(),
+                current.demand.epoch(),Math.incrementExact(lastReadyOrder));
+    }
+    private void publishFull(ChunkPos at,Work current)throws IOException{
+        if(current.full.document()!=null&&current.editable!=null){
+            var typed=calcite.world.SavedPendingBlockEntity.normalizeActive(current.full.document(),current.editable.world());
+            if(typed.isPresent()){
+                // The supported ordinary containers expose only their type/position, not Items.
+                saveOwned(at,new FreshStockLighting.Full(current.full.packet(),current.full.ticks(),typed.orElseThrow()));
+            }
+        }
+        // Validate the live holder and its normalized, successfully written body before committing
+        // the receipt. No packet or saved document comes from the recording.
+        if(stockReadyTape!=null){
+            if(current.full.document()==null||current.editable==null)
+                throw new calcite.wire.ProtocolException("stock FULL audit requires a durable admitted document");
+            var receipt=publication(at,current);
+            if(stockReadyTape.mode()==ReplayInputTape.Mode.REPLAY)stockReadyTape.acceptStockReady(receipt);
+            else stockReadyTape.stockReady(receipt);
+        }
+        current.readyOrder=++lastReadyOrder;
+        current.halo=Map.of();
+        becameFull.accept(at);
+        if(!current.beenFull){
+            current.beenFull=true;
+            if(current.generated!=null)notice(at,current,current.generated);
         }
     }
 
@@ -968,6 +1007,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     @Override public void close(){
         check();
         try {
+            closingStockReplay=true;
             checkpointInhabited(gameTime.getAsLong());
             for(var slot:List.copyOf(work.entrySet()))beforeEviction(slot.getKey(),slot.getValue());
         }

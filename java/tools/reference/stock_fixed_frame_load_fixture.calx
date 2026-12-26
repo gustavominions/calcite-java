@@ -1,0 +1,52 @@
+module rig.port_fixed_frame_load
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import world.entities.{Entities}
+import world.hanging.{FRAME,GLOW_FRAME,Hanging}
+
+fn loaded(id:i32,kind:i32,mode:i32,empty:bool)->Hanging{
+    let item: Tag?=if empty {none}else{some(parse(String(#"{id:"minecraft:stick",count:1}"#))!)}
+    var h=Hanging.frame(id,1i64,kind,(7,67,4),5)
+    let Tag.Compound(base)=parse(String(#"{UUID:[I;0,2026,0,1],Pos:[7.25d,67.5d,4.75d],block_pos:[I;5,64,3],Facing:5b,Fixed:1b,ItemRotation:5b}"#))! else panic("base")
+    var m=base
+    if mode==1 {m.insert(String("block_pos"),Tag.IntArray([5,64,3,777]))}
+    if mode==2 {m.insert(String("block_pos"),Tag.IntArray([5,83,3]))}
+    if mode==3 {m.insert(String("Facing"),Tag.Int(263))}
+    if mode==4 {m.insert(String("Facing"),Tag.Double(-5.75))}
+    if mode==5 {_=m.remove(String("Facing"))}
+    if mode==6 {m.insert(String("Facing"),Tag.Str(String("unknown")))}
+    if mode==7 {m.insert(String("Fixed"),Tag.Short(257i16));m.insert(String("ItemRotation"),Tag.Int(25))}
+    if mode==8 {m.insert(String("Fixed"),Tag.Double(1.75));m.insert(String("ItemRotation"),Tag.Double(10.9))}
+    if mode==9 {m.insert(String("ItemRotation"),Tag.Str(String("unknown")))}
+    if mode==10 {m.insert(String("ItemRotation"),Tag.Double(500.25))}
+    if mode==11 {m.insert(String("ItemRotation"),Tag.Byte(-8i8))}
+    m.insert(String("UUID"),Tag.IntArray([0,2026,0,id]))
+    var logs=List<Entry>()
+    assert(h.load_onto(m,item,List<u8>(),none,mut logs),"native read failed")
+    assert(h.fixed,"this fixture's rows are fixed")
+    return h
+}
+pub fn main(){
+    for kind in [FRAME,GLOW_FRAME]{
+        for mode in 0..12{
+            for empty in 0..2 {
+                var alone=Entities.new()
+                let row=loaded(1,kind,mode,empty!=0)
+                alone.add_hanging(row.copy())
+                var both=Entities.new()
+                both.add_hanging(row)
+                both.add_hanging(loaded(2,kind,mode,true))
+                var text="{kind} {mode} {empty}"
+                for p in [(5,64,3),(7,67,4)] {
+                    for face in 0..6{
+                        let a=alone.frame_output(p,face)??-1
+                        let b=both.frame_output(p,face)??-1
+                        text.push_str(" {a} {b}")
+                    }
+                }
+                println("{text}")
+            }
+        }
+    }
+}

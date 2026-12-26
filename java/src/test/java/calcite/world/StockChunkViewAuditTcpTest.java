@@ -36,12 +36,25 @@ public final class StockChunkViewAuditTcpTest {
             }
             var decoded=CalciteInputLog.decode(Files.readAllBytes(log));
             var batches=new TreeMap<Long,List<List<ChunkPos>>>();
-            int ticks=0,arrivals=0,misses=0,hits=0;
+            int ticks=0,arrivals=0,misses=0,hits=0,publications=0;
+            var readyByRealm=new HashMap<String,Map<ChunkPos,StockReadyReceipt>>();
+            var lastByRealm=new HashMap<String,Long>();
             for(var event:decoded.records()){
                 if(event.tag()==ReplayInputTape.TICK)ticks++;
+                if(event.tag()==StockReadyReceipt.TAG){
+                    var receipt=StockReadyReceipt.decode(event.body());
+                    long expected=lastByRealm.getOrDefault(receipt.dimension(),0L)+1L;
+                    if(receipt.order()!=expected||ticks==0)throw new AssertionError("bad FULL publication order");
+                    lastByRealm.put(receipt.dimension(),receipt.order());
+                    readyByRealm.computeIfAbsent(receipt.dimension(),k->new HashMap<>()).put(receipt.position(),receipt);
+                    publications++;continue;
+                }
                 if(event.tag()!=StockViewReceipt.TAG)continue;
                 var receipt=StockViewReceipt.decode(event.body());
                 if(ticks==0||receipt.epoch()!=0||!DIM.equals(receipt.dimension()))throw new AssertionError("wrong chunk view");
+                if(receipt.kind()!=StockViewReceipt.Kind.NOT_READY)
+                    for(var pos:receipt.positions())if(!readyByRealm.getOrDefault(receipt.dimension(),Map.of()).containsKey(pos))
+                        throw new AssertionError("view preceded genuine FULL publication: "+pos);
                 switch(receipt.kind()){
                     case READY->hits++;
                     case NOT_READY->misses++;
@@ -49,7 +62,7 @@ public final class StockChunkViewAuditTcpTest {
                     case ACCEPTED_BATCH->batches.computeIfAbsent(receipt.connection(),k->new ArrayList<>()).add(receipt.positions());
                 }
             }
-            if(hits==0||misses==0||arrivals==0||wire.size()!=2||batches.size()!=2)throw new AssertionError("missing real owner cuts");
+            if(publications==0||hits==0||misses==0||arrivals==0||wire.size()!=2||batches.size()!=2)throw new AssertionError("missing real owner cuts");
             int i=0;for(var observed:batches.values()){
                 var actual=wire.get(i++);if(actual.current!=null||actual.batches.size()<3||!actual.batches.equals(observed))
                     throw new AssertionError("owner accepted batch positions differ from actual socket "+i+" wire="+actual.batches+" owner="+observed);
@@ -68,6 +81,7 @@ public final class StockChunkViewAuditTcpTest {
                 throw new AssertionError("expected whole-driver refusal");
             }catch(java.io.IOException expected){if(!expected.getMessage().contains("authoritative chunk readiness"))throw expected;}
             if(Files.exists(untouched))throw new AssertionError("copied unadmitted world");
+            System.out.println(publications+" ordered authoritative FULL publications before all view hits, arrivals and batches");
             System.out.printf("2 peers; %d ticks, %d hits, %d misses, %d arrivals, %d exact accepted batches, %d columns%n",ticks,hits,misses,arrivals,
                     wire.stream().mapToInt(b->b.batches.size()).sum(),
                     wire.stream().flatMap(b->b.batches.stream()).mapToInt(List::size).sum());

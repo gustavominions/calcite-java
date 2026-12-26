@@ -45,6 +45,8 @@ public final class LiveBlockUseIngress {
     private final LiveBucketUse buckets;
     private final calcite.game.MovementShapeCatalog shapes;
     private final java.util.UUID playerId;
+    private int playerEntity=-1;
+    void withPlayerEntity(int entity){check();if(entity<0)throw new IllegalArgumentException("player entity");playerEntity=entity;}
     private final Map<Integer,Integer> cubes;
     private final int craftingTable,observerItem;
     private final PlayBlockUseBinding<Stack,Void> binding;
@@ -255,7 +257,7 @@ public final class LiveBlockUseIngress {
                 if(openStation(pos,click.state()))return BlockResult.DONE;
                 if(openStorage(pos,click.state()))return BlockResult.DONE;
             } catch(calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
-            return blocks.useLever(pos) || blocks.useButton(pos) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
+            return blocks.useLever(pos) || blocks.useButton(pos,playerEntity) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
         }
         @Override public boolean openSpectatorMenu(PlayerBlockUse.Hit hit,int state){
             try{return openStorage(hit.pos(),state);}

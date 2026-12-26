@@ -7,8 +7,8 @@ holder no longer listed or an unloaded entity column cannot supply a stale
 signal. No new ticket, disk read, entity ID, RNG draw or sidecar rewrite is
 performed by the query.
 
-This slice covers canonically anchored fixed stock item frames and glow item
-frames with a saved UUID, valid direction, and empty or supported saved item
+This slice covers same-column native-normalized fixed stock item frames and
+glow item frames with a saved UUID and empty or supported saved item
 stack. Empty is a present zero; a nonempty stack gives its rotation plus one.
 A second frame at the same position and facing invalidates the match even if
 its projection is unsupported. Other directions do not interfere. Frames with
@@ -34,3 +34,34 @@ The physical owner regression drives the stock comparator and reads its actual
 block entity's OutputSignal (0 → 6 → 0 → 6 → 0 → 6 across activation,
 successful ticket withdrawal/relist, sidecar unload/reload); the original
 sidecar digest and rows remain identical after cold reopen.
+
+
+For saved stock frame loading, native `Hanging.load_onto` first floors the
+body position. An int-array `block_pos` within 16 blocks (strict squared
+distance <256) supersedes it, including the partial first three entries
+of a longer array. Otherwise the floored body position is used. The
+projection now supports this within the *same physical Anvil column*;
+cross-column movement, nonfinite/clamped body positions, and other
+block-position encodings remain unadmitted. Duplicate checks use the
+normalized anchor, not the saved body position. The frame's actual
+bounding box after recalculation is inside that anchor (including a map
+frame's full-width box), so no neighboring block gets its signal.
+
+Facing reads Codec.BYTE (integer truncation then byte wrapping, absolute
+remainder six, default DOWN). Fixed and ItemRotation instead use
+NumericTag.byteValue (floor+saturate a floating tag); rotation is set
+using the signed remainder of eight. The projection accepts nonnegative
+normalized rotations and refuses unsupported negatives. No unknown item,
+nonfixed lifecycle or cross-column projection is introduced.
+
+The second native fixture `stock_fixed_frame_load_fixture.calx` invokes
+unmodified `Hanging.load_onto` and `Entities.frame_output` directly on
+48 rows (two types, twelve saved encodings, empty/filled). It compares
+the six facing queries at both possible anchors, alone and duplicated:
+1,152 matching integer observations. The physical regression now
+activates a saved frame whose stored body position differs in three
+axes from its near anchor, with a fractional negative Facing tag;
+the actual comparator still sees the proper six-signal at the stored
+anchor and no signal at its old body cell. The same real held-column
+withdraw/relist and cold sidecar-reopen test retains the exact saved
+rows and digest.

@@ -407,8 +407,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 &&moved.velocity().equals(wanted)?moved:null;
     }
     @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){
-        var b=simpleVerticalCover(feet,width,height,dy);
+        return simpleDryFloor(feet,width,height,new Vec3(0,dy,0),entryGround);
+    }
+    @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){
+        var b=simpleDryCover(feet,width,height,wanted);
         if(b==null||heldAirRows(b))return null;
+        var col=ChunkPos.containing(feet.x(),feet.z());
+        // With nonzero horizontal carry the swept support and hard-collider
+        // margin must stay in the same admitted owner, never just its endpoint.
+        if((wanted.x()!=0||wanted.z()!=0)&&((b.x0>>4)!=col.x()||(b.x1>>4)!=col.x()
+                ||(b.z0>>4)!=col.z()||(b.z1>>4)!=col.z()))return null;
         // A whole neutral layer, never merely the feet's center cell. All
         // other held shell cells must be actual air or neutral complete rows
         // below it. No step, hazard, fluid, overhang, rebound or missing read.
@@ -443,12 +451,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         double floor=top+1.0;
         if(entryGround&&feet.y()!=floor)return null;
         double gap=floor-feet.y();
-        boolean land=dy<gap;
-        double resolved=land?gap:dy;
+        boolean land=wanted.y()<gap;
+        double resolved=land?gap:wanted.y();
         // Preserve the source's exact-touch distinction: finishing at the
         // floor without changing the requested displacement is not landing.
-        var moved=moveBody(feet,new Vec3(0,dy,0),width,height);
-        if(moved.onGround()!=land||moved.position().x()!=feet.x()||moved.position().z()!=feet.z()
+        var moved=moveBody(feet,wanted,width,height);
+        if(moved.onGround()!=land||moved.position().x()!=feet.x()+wanted.x()||moved.position().z()!=feet.z()+wanted.z()
+                ||moved.velocity().x()!=wanted.x()||moved.velocity().z()!=wanted.z()
                 ||moved.position().y()!=feet.y()+resolved)return null;
         return moved;
     }

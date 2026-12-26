@@ -86,7 +86,7 @@ public final class ReplayInputTape implements AutoCloseable {
         recordedParallelRegions=read!=null&&read.parallelRegions();
         boolean hasLocates=false;
         if(read!=null)for(var record:read.records()){
-            if(record.tag()==StockViewReceipt.TAG)stockViewAudit=true;
+            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG)stockViewAudit=true;
             if(record.tag()==LOCATED)hasLocates=true;
             if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
@@ -109,10 +109,25 @@ public final class ReplayInputTape implements AutoCloseable {
     public static ReplayInputTape recordStockViewAudit(Path path)throws IOException{
         var tape=record(path);tape.stockViewAudit=true;return tape;
     }
-    boolean stockViewAudit(){return stockViewAudit;}
+    public boolean stockViewAudit(){return stockViewAudit;}
     void stockView(StockViewReceipt receipt){
         owner();if(mode!=Mode.RECORD||!stockViewAudit)throw new IllegalStateException("not recording stock view diagnostics");
         add(StockViewReceipt.TAG,receipt.encode());
+    }
+    void stockReady(StockReadyReceipt receipt){
+        owner();if(mode!=Mode.RECORD||!stockViewAudit)throw new IllegalStateException("not recording stock FULL diagnostics");
+        add(StockReadyReceipt.TAG,receipt.encode());
+    }
+    Optional<StockReadyReceipt> peekStockReady(String dimension)throws IOException{
+        owner();if(mode!=Mode.REPLAY||!stockViewAudit)throw new IllegalStateException("not replaying stock FULL diagnostics");
+        var next=inputs.peek();if(next==null||next.tag()!=StockReadyReceipt.TAG)return Optional.empty();
+        var expected=StockReadyReceipt.decode(next.body());
+        return dimension.equals(expected.dimension())?Optional.of(expected):Optional.empty();
+    }
+    void acceptStockReady(StockReadyReceipt receipt)throws IOException{
+        if(!peekStockReady(receipt.dimension()).filter(receipt::equals).isPresent())
+            throw new ProtocolException("stock FULL receipt mismatch "+receipt);
+        inputs.remove();
     }
     public static ReplayInputTape replay(Path path)throws IOException{
         var read=CalciteInputLog.decode(Files.readAllBytes(path));
@@ -384,6 +399,9 @@ public final class ReplayInputTape implements AutoCloseable {
         while(!inputs.isEmpty()){
             replaySaved();
             if(inputs.isEmpty())break;
+            if(inputs.peek().tag()==StockReadyReceipt.TAG)
+                throw new ProtocolException("recorded FULL publication was not available in tick "+ticks+": "+
+                        StockReadyReceipt.decode(inputs.peek().body()));
             var r=new PacketReader(answer(TICK));long now=r.varLong();r.finish();ticks++;
             target.tick(now,this);
         }

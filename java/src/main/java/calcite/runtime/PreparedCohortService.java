@@ -1405,7 +1405,7 @@ public final class PreparedCohortService {
                     if(publications!=null){
                         var changes=publications.drain();
                         for(var owner:live){
-                            var publishedPackets=LiveBlockPublications.packetsFor(changes,owner::seesChunk,owner::seesEffect);
+                            var publishedPackets=LiveBlockPublications.packetsFor(changes,owner.peerEntityId(),owner::seesChunk,owner::seesEffect);
                             if(!publishedPackets.isEmpty())owner.sendPeer(publishedPackets);
                         }
                     }

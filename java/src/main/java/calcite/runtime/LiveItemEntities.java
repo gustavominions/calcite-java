@@ -123,6 +123,8 @@ public final class LiveItemEntities {
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
+        /** Neutral flat support across the complete horizontal carry and landing sweep. */
+        default Move simpleDryFloor(Vec3 feet,double width,double height,Vec3 wanted,boolean entryGround){return null;}
 
         // A native body stream is required: detached worlds report no known escape.
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
@@ -342,6 +344,15 @@ public final class LiveItemEntities {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
     }
     private RegionCounters.Seeds bodySeedCounter;
+    private boolean keptArmorStandRoots;
+    /** Explicit Easy fixture of Calx's kept armor-stand route, when the living facts
+     * are not ready. Other Java-unported or malformed records do not imply that route. */
+    void bindKeptArmorStandRoots(){
+        check();
+        if(itemBodySeeds==null||!columns.isEmpty()||keptArmorStandRoots)
+            throw new IllegalStateException("bind kept-root reservations before admission and after the body seed source");
+        keptArmorStandRoots=true;
+    }
     private java.util.function.IntToLongFunction itemBodySeeds;
     /** Opt-in native body draw source; saved UUIDs still override the constructor UUID. */
     void bindBodySeeds(RegionCounters.Seeds seeds,java.util.function.LongSupplier now){
@@ -373,6 +384,10 @@ public final class LiveItemEntities {
         var loaded=new ArrayList<Item>();
         var seen=new HashSet<UUID>();
         for (var row : snapshot.entities()) {
+            if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
+                KeptRootIds.reserve(row,ids);
+                column.untouched.add(row);continue;
+            }
             if(orbs.load(row,pos))continue;
             if(fireworks.load(row,pos))continue;
             if(snowballs.load(row,pos))continue;

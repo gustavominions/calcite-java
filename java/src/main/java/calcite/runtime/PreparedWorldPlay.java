@@ -1772,6 +1772,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 ()->entry.motion().snapshot().profile().body().pose()==calcite.game.PlayerPose.CROUCHING,
                 realm.bounds().minY(),realm.bounds().maxY(),blockBorder(dimension),p->false,clearOfPlayers,hand->{},
                 ticketWorld.liveItems(dimension).orElse(null),dimension.equals("minecraft:the_nether"),ticketShapes,peerId());
+        use.withPlayerEntity(entry.join().entityId());
         use.withStations(hooks.stations());
         use.onPlaced(state->{if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.placed(state,advancementTime));});
         if(blockPlacement!=null)use.withPlacement(blockPlacement);
@@ -2001,6 +2002,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 mainhand==null?-1:mainhand.item(),offhand==null?-1:offhand.item(),sight,stockInventory::held);
     }
 
+    int peerEntityId(){return entry==null?-1:entry.join().entityId();}
     UUID peerId(){return admitted.profile().id();}
     calcite.wire.WireServer.PlayerSample statusSample(){
         return clientAppearance.allowsListing()?new calcite.wire.WireServer.PlayerSample(peerId(),admitted.profile().name())

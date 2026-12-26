@@ -930,9 +930,10 @@ final class LiveResidentMobs {
             var ask=new Vec3(v.x()*.5+m.dx,vy,v.z()*.5+m.dz);
             // Native ai_start_as clamps existing motion, and a zero-input
             // move_relative adds positive zero on each axis. Movement runs
-            // before default gravity and air drag. The stock-air carry lane
-            // excludes ground steps, sticking, peers and unknown colliders.
+            // before default gravity and air drag. The horizontal carry
+            // witnesses exclude sticking, peers and unknown colliders.
             LiveItemEntities.Move nativeMove=null;
+            boolean entryGround=m.ground;
             var plainAsk=new Vec3(snapSmall(v.x())+0.0,snapSmall(v.y())+0.0,snapSmall(v.z())+0.0);
             if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
                     &&simpleVerticalBody(m,owner,from)
@@ -941,9 +942,10 @@ final class LiveResidentMobs {
                     var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
                     if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
                     if(nativeMove==null)nativeMove=world.simpleDryFloor(m.pos,m.width(),m.height(),request.y(),m.ground);
-                }else if(!m.ground&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                }else if(m.stuck==LiveItemEntities.ResidentStuck.NONE
                         &&mobs.size()==1&&nearbyPlayers.isEmpty()){
-                    nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
+                    if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
+                    if(nativeMove==null)nativeMove=world.simpleDryFloor(m.pos,m.width(),m.height(),plainAsk,entryGround);
                 }
                 if(nativeMove!=null)ask=plainAsk;
             }
@@ -978,9 +980,11 @@ final class LiveResidentMobs {
                 // NoGravity changes gravity_now to zero, not the pre-move
                 // snap, the neutral restitution, or the f32 air drag.
                 double gravity=m.noGravity?0:.08;
-                // Nonzero horizontal native carry requires a witnessed
-                // airborne entry: friction is 1.0f32, then f32 air drag.
-                float across=1F-(1F-.91F)*1F;
+                // travel_in_air samples friction at entry, before the move.
+                // Landing from air does not apply the ground factor until the
+                // next turn; leaving the neutral support still applies it once.
+                float friction=entryGround?1F-(1F-.6F)*1F:1F;
+                float across=friction*(1F-(1F-.91F)*1F);
                 m.velocity=new Vec3(unstuck?0:plainAsk.x()*(double)across,
                         ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
                         unstuck?0:plainAsk.z()*(double)across);

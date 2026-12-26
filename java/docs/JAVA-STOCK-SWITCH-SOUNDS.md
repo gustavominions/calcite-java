@@ -1,0 +1,9 @@
+# stock button and lever feedback
+
+Pinned source: Calx `0a957126`, `world/block_use.calx:use_without_item` (ButtonBlock and LeverBlock branches), `world/sources.calx:button_check,click`, and `world/block_facts.calx:toggle_sound_blocks,toggle_sounds_on,toggle_sounds_off`.
+
+A lever pulls with flags 3, notifies both sets of neighbors, and clicks for everyone (volume .3, pitch .6 on / .5 off). A player presses an unpowered button with flags 3, notifies both sets, queues its 20/30-tick release, and clicks for everyone **except that player entity** (volume/pitch 1). Its scheduled release notifies both sets, then clicks for everyone. Repeated powered use is silent. Use the existing level's independent sound seed and registered holder path, preserving recipient exclusion by connection entity ID rather than account ID. The live and replay publication paths both retain their existing dimension and distance checks.
+
+With assertions enabled, `calcite.runtime.StockSwitchSoundsTest` drives real `UseItemOn` packets through the current gate/ack owner against 15 stock button types and a lever on held Anvil geometry. It verifies 32 complete source-format packet bodies, press/hold/release sequencing, protection and spectator refusals with prediction acknowledgements, shared sound seed order and initiating/near/far audience filtering. At tick 20 the stone buttons release, leaving 13 wood checks persisted with duration 10; at tick 29 after cold reopen no wood releases, and at tick 30 all release FIFO without leaving pending ticks. Registry IDs and packet fields are derived independently from `registry/builtin.calx`, `protocol/ids.calx`, `server/level.calx` and `server/network.calx`.
+
+Scope: ordinary button/lever sounds, physical state and queues, existing ingress and effect routes. Arrow-driven button hold/press, vibration listeners and source-entity game events remain separate; no official-client or whole-server parity claim is made.

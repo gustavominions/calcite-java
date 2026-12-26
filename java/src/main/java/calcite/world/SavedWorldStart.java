@@ -94,6 +94,11 @@ public final class SavedWorldStart implements AutoCloseable {
     private VoidChunkFrontier voidFrontier;
     private final Set<String> stockStorageOpened=new HashSet<>();
     private final Set<TicketedStockChunks.Storage.RegionWrite> stagedStockRegions=new HashSet<>();
+    private final StockRegionInbox stockRegionInbox=new StockRegionInbox();
+    /** Clean refusal before journal/region writes; serial per-slot CAS can still save eligible members. */
+    private static final class SupersededStockRegion extends IOException {
+        SupersededStockRegion(String message){super(message);}
+    }
     private record StockBootstrap(calcite.runtime.TicketedStockChunks.Generate generation,
             calcite.runtime.TicketedStockChunks.Storage storage, SavedChunkTicks ticks, boolean sky,
             java.util.function.LongSupplier time) {}
@@ -1588,16 +1593,27 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
             }
 
-            /** The actual periodic coordinator uses a single existing lease
-             * monitor across capture/write. Separate workers can only use an
-             * explicit stale-checked receipt; no new async ownership is granted. */
+            /** Live checkpoints submit a single captured region and wait
+             * until its physical acceptance is definitive. The calling
+             * thread may own live holders, never the worker. */
             @Override public boolean saveOrdinaryRegion(List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException{
-                synchronized(SavedWorldStart.this){
+                // A caller already holding the saved-world monitor cannot
+                // hand a receipt to another thread requiring that monitor.
+                // Keep the exact inline path for such nested storage calls.
+                if(Thread.holdsLock(SavedWorldStart.this)){
                     try(var plan=stageOrdinaryRegion(requests).orElse(null)){
                         if(plan==null)return false;
                         plan.publish();return true;
-                    }
+                    }catch(SupersededStockRegion stale){return false;}
                 }
+                StockRegionInbox.Pending pending;
+                synchronized(SavedWorldStart.this){
+                    var plan=stageOrdinaryRegion(requests).orElse(null);
+                    if(plan==null)return false;
+                    pending=stockRegionInbox.submit(plan);
+                }
+                try{pending.await();return true;}
+                catch(SupersededStockRegion stale){return false;}
             }
 
             private final class OrdinaryRegionStage implements TicketedStockChunks.Storage.RegionWrite {
@@ -1621,8 +1637,9 @@ public final class SavedWorldStart implements AutoCloseable {
                         boolean writing=false;
                         try{
                             check();
-                            if(epoch!=regionWriteEpoch||journal!=rescue)
-                                throw new IOException("stock region pass superseded by a newer storage acceptance");
+                            if(epoch!=regionWriteEpoch||journal!=rescue
+                                    ||journal!=null&&journal.captureTerrainGeneration()!=generation)
+                                throw new SupersededStockRegion("stock region pass superseded by a newer storage acceptance");
                             permits();
                             // Never recreate a disappeared region during preflight.
                             try(var file=AnvilRegionFile.openForReplay(region,rx,rz,false)){
@@ -1632,7 +1649,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                     if(!plainMetadata(row.request)||file.isExternal(at)
                                             ||Files.exists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS)
                                             ||!Arrays.equals(file.read(at).orElse(null),row.before))
-                                        throw new IOException("stock region pass changed before acceptance: "+at);
+                                        throw new SupersededStockRegion("stock region pass changed before acceptance: "+at);
                                     file.checkReplacePreflight(at);
                                     file.checkEncodedReplacePreflight(at,row.encoded.packed().length,AnvilCompression.DEFLATE);
                                 }
@@ -4084,9 +4101,10 @@ public final class SavedWorldStart implements AutoCloseable {
         if(!closed){
             var firstFailure=drainFirstLevel();
             closed=true;
+            stockRegionInbox.close();
             try(var channel=lockFile;var lease=lock;var journal=rescue){
-                if(firstFailure!=null)throw firstFailure;
                 for(var stage:List.copyOf(stagedStockRegions))stage.close();
+                if(firstFailure!=null)throw firstFailure;
                 if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
                 if(journal!=null&&uncertainSave!=null)
                     throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);

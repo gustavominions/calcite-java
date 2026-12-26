@@ -241,12 +241,14 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         try {
             if (world.replace(pos, with(s, "powered", Boolean.toString(!flag(s, "powered")))).isEmpty()) return false;
             attachedNeighbours(pos,s);
+            fluids.stockSound(pos,"minecraft:block.lever.click",.3f,flag(s,"powered")?.5f:.6f);
             return true;
         }
         catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
     /** Press a stock button and schedule its release on the level clock. */
-    public boolean useButton(BlockPos pos) {
+    public boolean useButton(BlockPos pos) {return useButton(pos,-1);}
+    public boolean useButton(BlockPos pos,int player) {
         var current = state(pos);
         if (current.isEmpty() || !button(current.getAsInt())) return false;
         int s = current.getAsInt();
@@ -255,6 +257,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if (world.replace(pos, with(s,"powered","true")).isEmpty()) return false;
             attachedNeighbours(pos,s);
             world.scheduleBlock(blockKind(s),pos,buttonDelay(s),0);
+            buttonClick(s,pos,true,player);
             return true;
         } catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
@@ -507,6 +510,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         // weighted plate changing between two nonzero strengths does not click.
         if((old>0)!=(power>0))plateClick(s,pos,power>0);
         if(power>0)world.scheduleBlock(blockKind(s),pos,weight==0?20:10,0);
+    }
+    private void buttonClick(int s,BlockPos pos,boolean on,int except) {
+        // CAL-2676 toggle sound table for the pinned stock button block ordinals.
+        String material=switch(registry.blockType(s)){
+            case 324,1039 -> "stone";
+            case 499,500,501,502,503,505,506,507,508 -> "wooden";
+            case 504 -> "cherry_wood";
+            case 509 -> "bamboo_wood";
+            case 997,998 -> "nether_wood";
+            default -> null;
+        };
+        if(material!=null)fluids.stockSound(pos,"minecraft:block."+material+"_button.click_"+(on?"on":"off"),1f,1f,except);
     }
     private int buttonDelay(int s) {
         return is(s,"stone_button") || is(s,"polished_blackstone_button") ? 20 : 30;
@@ -868,8 +883,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(platePower(s)>0)checkPlate(s,pos);
         } else if (button(s)) {
             if (flag(s,"powered")) {
-                set(pos,with(s,"powered","false"));
+                try {
+                    if(world.replace(pos,with(s,"powered","false"),3).isEmpty())return;
+                } catch(IOException failure){throw new UncheckedIOException(failure);}
                 attachedNeighbours(pos,s);
+                buttonClick(s,pos,false,-1);
             }
         } else if (is(s,"redstone_lamp")) {
             if (flag(s,"lit") && !signals.hasNeighbor(pos,true)) set(pos,with(s,"lit","false"));

@@ -162,6 +162,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     public void stockSound(BlockPos pos,String id,float volume,float pitch) {
                         publications.stockBlockSound(dimension,pos,id,volume,pitch,soundSeeds.getAsLong());
                     }
+                    public void stockSound(BlockPos pos,String id,float volume,float pitch,int except){
+                        publications.stockBlockSound(dimension,pos,id,volume,pitch,soundSeeds.getAsLong(),except);
+                    }
                     public void blockChanged(BlockPos pos) {
                         owner.liveHooks().ifPresent(live -> {
                             var state=live.world().state(pos);
@@ -185,6 +188,8 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         }
         var weather=new StockWeatherCycle(weatherStart,levelRandoms);
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
+        if(replaySeeds!=null&&replaySeeds.mode()==calcite.runtime.ReplayInputTape.Mode.RECORD&&replaySeeds.stockViewAudit())
+            world.bindStockReadyCapture(replaySeeds);
         world.bindRules(rules);
         world.bindRandomTicks(levelRandoms);
         try{world.restoreSavedTickets(save);}
