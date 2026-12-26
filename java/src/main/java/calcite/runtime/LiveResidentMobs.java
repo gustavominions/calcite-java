@@ -62,8 +62,16 @@ final class LiveResidentMobs {
             if(name instanceof CompoundTag compound&&compound.children().size()==1
                     &&compound.children().get("text") instanceof StringTag text)name=text;
             if(name instanceof StringTag text)return text.value().length()<=16384?text:null;
+            return passiveItemName(name);
+        }
+        private static Tag passiveItemName(Tag name) {
             var styled=StockItemLabel.project(name);
-            return styled!=null&&styled.error()==null?styled.tag():null;
+            if(styled==null||styled.error()!=null||styled.tag()==null)return null;
+            // Reuse the stock item codec's native component map order,
+            // including on hydration; semantic tag equality alone is
+            // not enough for exact metadata bytes.
+            try{return new StockItemLabel(styled.tag()).saved();}
+            catch(IllegalArgumentException outside){return null;}
         }
         void save(Map<String,Tag> fields) {
             if(name!=null)fields.put("CustomName",name);
@@ -786,11 +794,17 @@ final class LiveResidentMobs {
     void breedingSpawn(java.util.function.Predicate<LiveItemEntities.NaturalSpawn> gate){
         breedingGate=Objects.requireNonNull(gate);
     }
-    boolean name(Target target,StringTag name){
+    boolean name(Target target,StringTag name){return name(target,(Tag)name);}
+    boolean name(Target target,Tag name){
         var mob=mobs.get(target.uuid());
         if(mob==null||mob.id!=target.entity()||mob.health<=0)return false;
+        // The existing passive literal item component projection is the
+        // boundary. Native named_by copies that component to CustomName
+        // and metadata; don't introduce interactive/world-resolved text.
+        var projected=Presentation.passiveItemName(name);
+        if(projected==null)return false;
         var old=mob.presentation;
-        mob.presentation=new Presentation(name,old.visible(),old.silent(),old.glowing(),old.visualFire());
+        mob.presentation=new Presentation(projected,old.visible(),old.silent(),old.glowing(),old.visualFire());
         mob.namedPersistent=true;dirty.add(mob.column());return true;
     }
     AnimalGrowth.Feeding feed(Target target,int item,UUID player){

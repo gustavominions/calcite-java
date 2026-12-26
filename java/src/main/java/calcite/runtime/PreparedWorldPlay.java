@@ -2440,12 +2440,18 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if((hand!=0&&hand!=1)||observed==null||observed.item()!=calcite.world.StockItemData.id("minecraft:name_tag"))
             return false;
         var component=ScalarItemStacks.builtin().effective(observed,ScalarItemStacks.Component.CUSTOM_NAME);
-        if(!(component instanceof ScalarItemStacks.ItemLiteral literal)
-                ||!literal.siblings().isEmpty()||!ScalarItemStacks.itemLiteralAllowed(literal.text()))return false;
+        calcite.wire.NbtCodec.Tag name;
+        if(component instanceof ScalarItemStacks.ItemLiteral literal){
+            if(!ScalarItemStacks.itemLiteralAllowed(literal.text())
+                    ||literal.siblings().size()>ScalarItemStacks.ITEM_LITERAL_SIBLINGS
+                    ||!literal.siblings().stream().allMatch(ScalarItemStacks::itemLiteralAllowed))return false;
+            name=literal.saved();
+        }else if(component instanceof calcite.wire.StockItemLabel passive)name=passive.saved();
+        else return false;
         var inventory=owner.inventory();
         int slot=hand==1?45:36+owner.selected();
         if(!Objects.equals(inventory.menuSlot(slot),observed)||
-                !items.nameResident(target,new StringTag(literal.text())))return false;
+                !items.nameResident(target,name))return false;
         if(!creative)inventory.setMenuSlot(slot,observed.count()==1?null:
                 new Stack(observed.item(),observed.count()-1,observed.patch()));
         return true;

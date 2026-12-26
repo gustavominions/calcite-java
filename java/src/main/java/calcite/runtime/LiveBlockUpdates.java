@@ -590,6 +590,18 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** The actual pose cycle only: axe revival/wax/scrape remain separate. */
+    PlayerBlockUse.BlockResult cycleStatuePose(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
+        if(!stockCakeCandles||!StockStatuePose.handles(expected))return PlayerBlockUse.BlockResult.EMPTY;
+        if(StockStatuePose.passes(expected,held))return PlayerBlockUse.BlockResult.PASS;
+        if(!stockPlantUser(mode)||!Objects.equals(held,inventory.held()))return PlayerBlockUse.BlockResult.REFUSED;
+        var pose=StockStatuePose.next(prop(expected,"copper_golem_pose"));if(pose==null)return PlayerBlockUse.BlockResult.REFUSED;
+        try{return world.cycleStatuePose(pos,expected,with(expected,"copper_golem_pose",pose),
+                ()->fluids.stockSound(pos,"minecraft:entity.copper_golem_become_statue",1f,1f))?
+                PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Main-hand ordinary stock compostable item use. Unknown provider
      * names/stack patches and custom packs never acquire an action. */
     PlayerBlockUse.BlockResult feedComposter(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
@@ -1122,7 +1134,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
-        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||LiveDiodeSupport.handles(s)||LiveStairShape.handles(s)||LiveFencePaneSupport.handles(s)||leaves(s)||livingCoral(s)!=null
+        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||LiveDiodeSupport.handles(s)||LiveStairShape.handles(s)||LiveWallShape.handles(s)||LiveFencePaneSupport.handles(s)||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
                 ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveFaceSwitchSupport.handles(s)||LivePressurePlateSupport.handles(s)||LiveSignSupport.handles(s)||LiveBannerSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
@@ -1181,6 +1193,27 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                     LiveFencePaneSupport.pane(neighbor)||fluids.wallJoin(neighbor)==1;
             int next=LiveFencePaneSupport.join(linked,fluids.connectionException(neighbor),()->fluids.growingPlantSupport(direction.move(pos),neighbor,direction.opposite()));
             if(next>=0)shapeFlag(pos,s,side(direction),next==1,flags);
+            return;
+        }
+        if(LiveWallShape.handles(s)){
+            if(fluids.waterlogged(s))fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(direction==Direction.DOWN)return;
+            var abovePos=pos.offset(0,1,0);
+            int above=direction==Direction.UP?neighbor:world.state(abovePos).orElse(-1);
+            int cover=fluids.wallCover(abovePos,above);
+            if(cover<0)return;
+            boolean post=LiveWallShape.handles(above)&&LiveWallShape.post(above);
+            int override=fluids.wallPostOverride(above);
+            if(override<0)return;
+            int join=0;
+            if(direction!=Direction.UP){
+                boolean linked=fluids.wallJoin(neighbor)==1||LiveFencePaneSupport.pane(neighbor)||
+                        fenceGate(neighbor)&&LiveFencePaneSupport.gateAcross(facing(neighbor),direction);
+                join=LiveFencePaneSupport.join(linked,fluids.connectionException(neighbor),()->fluids.growingPlantSupport(direction.move(pos),neighbor,direction.opposite()));
+                if(join<0)return;
+            }
+            int next=LiveWallShape.updated(s,direction,cover,join==1,post,override==1);
+            if(next!=s)try{world.replace(pos,next,flags&2);}catch(IOException failure){throw new UncheckedIOException(failure);}
             return;
         }
         if(LiveStairShape.handles(s)){

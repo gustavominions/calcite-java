@@ -7,7 +7,7 @@ import java.util.Set;
 /** Pinned state facts and tags used by live fluid simulation. */
 public final class StockFluidFacts {
     private final FeatureFacts facts;
-    private final boolean[] blockers, ice, holds, connectionExceptions, walls;
+    private final boolean[] blockers, ice, holds, connectionExceptions, walls, wallPosts;
     private final boolean[] swimmable = new boolean[8];
 
     private StockFluidFacts(FeatureFacts facts) {
@@ -29,14 +29,16 @@ public final class StockFluidFacts {
         }
         Set<String> shulkers=facts.hasTag("block","minecraft:shulker_boxes")?Set.copyOf(facts.resolve("block","#minecraft:shulker_boxes")):Set.of();
         Set<String> wallTypes=facts.hasTag("block","minecraft:walls")?Set.copyOf(facts.resolve("block","#minecraft:walls")):Set.of();
+        Set<String> postTypes=facts.hasTag("block","minecraft:wall_post_override")?Set.copyOf(facts.resolve("block","#minecraft:wall_post_override")):Set.of();
         Set<String> never=Set.of("minecraft:barrier","minecraft:carved_pumpkin","minecraft:jack_o_lantern","minecraft:melon","minecraft:pumpkin");
         int count=LightStates.vanilla26_4_1().stateCount();
-        blockers=new boolean[count]; ice=new boolean[count]; holds=new boolean[count]; connectionExceptions=new boolean[count]; walls=new boolean[count];
+        blockers=new boolean[count]; ice=new boolean[count]; holds=new boolean[count]; connectionExceptions=new boolean[count]; walls=new boolean[count]; wallPosts=new boolean[count];
         for(int state=0;state<count;state++) {
             String name=FeatureFacts.block(state);
             blockers[state]=blocked.contains(name);
             connectionExceptions[state]=never.contains(name)||shulkers.contains(name)||facts.shape(state).equals("LeavesBlock");
             walls[state]=wallTypes.contains(name);
+            wallPosts[state]=postTypes.contains(name);
             String text=VanillaWorldRegistries.v26_4_1().commandText(state);
             holds[state]=washed.contains(name)||text.contains("waterlogged=")
                     ||switch(name) {
@@ -54,6 +56,8 @@ public final class StockFluidFacts {
     public int amount(int state) { return facts.fluidAmount(state); }
     public boolean source(int state) { return facts.fluidSource(state); }
     public boolean connectionException(int state){return connectionExceptions[state];}
+    public int wallCover(int state,int x,int y,int z){return StockVerticalFaces.wallMask(facts,state,new FeatureRegion.Pos(x,y,z));}
+    public boolean wallPostOverride(int state){return wallPosts[state];}
     public boolean wallJoin(int state){return walls[state];}
     public boolean fireFuel(int state){return facts.canBurn(state);}
     public boolean solid(int state) { return facts.solid(state); }

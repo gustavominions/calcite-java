@@ -320,6 +320,10 @@ public final class LiveBlockUseIngress {
                 var result=blocks.useChiseledBookshelf(click.hit(),click.state(),click.held(),player().mode(),inventory,false,effects);
                 if(result!=BlockResult.EMPTY)return result;
             }
+            if(click.hit().hand()==Hand.MAIN&&StockStatuePose.handles(click.state())){
+                var result=blocks.cycleStatuePose(click.hit().pos(),click.state(),click.held(),player().mode(),inventory);
+                if(result!=BlockResult.EMPTY)return result;
+            }
             if(click.hit().hand()==Hand.MAIN&&click.state()==StockCakeCandles.WHOLE){
                 var result=blocks.candleOnCake(click.hit().pos(),click.state(),click.held(),player().mode(),inventory);
                 if(result!=BlockResult.EMPTY)return result;

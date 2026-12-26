@@ -94,10 +94,19 @@ public final class SavedPendingBlockEntity {
             "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf",
             "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern","minecraft:banner","minecraft:daylight_detector","minecraft:sculk_catalyst","minecraft:sign","minecraft:hanging_sign");
     private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
+    private static boolean namedStockContainer(String id,Map<String,Tag> fields){
+        return fields.containsKey("CustomName")&&(CONTAINERS.contains(id)||
+                id.equals("minecraft:hopper")||id.equals("minecraft:shulker_box")||HEAT_STATIONS.contains(id)||BREWING.equals(id));
+    }
+    private static StringTag literalName(Tag raw){
+        if(raw instanceof CompoundTag c&&LITERAL.equals(c.children().keySet()))raw=c.children().get("text");
+        return raw instanceof StringTag name&&name.value().length()<=1024?name:null;
+    }
     private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
         var f=row.children();
-        if(!(f.get("id") instanceof StringTag id)||!FULL_LOADED_PACKED.contains(id.value())||
+        if(!(f.get("id") instanceof StringTag id)||
+                !FULL_LOADED_PACKED.contains(id.value())&&!namedStockContainer(id.value(),f)||
                 !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
                 doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
                 !(f.get("keepPacked") instanceof ByteTag packed)||packed.value()==0||
@@ -141,6 +150,8 @@ public final class SavedPendingBlockEntity {
                 if(!allPlainSherds(f.get(key),false))return null;
             }else if(lectern&&key.equals("Book")){
                 if(!canonicalWritableBook(f.get(key)))return null;
+            }else if(namedStockContainer(id.value(),f)&&key.equals("CustomName")){
+                if(literalName(f.get(key))==null)return null;
             }else if(sign&&SIGN_FIELDS.contains(key)){
                 if(key.equals("is_waxed")){
                     var wax=ChunkSidecarNbt.number(f.get(key));
@@ -290,7 +301,8 @@ public final class SavedPendingBlockEntity {
         if(y<body.minY()||y>=body.maxYExclusive())return Optional.empty();
         int state=body.block(x&15,y,z&15);
         String id=((StringTag)f.get("id")).value();
-        boolean loaded=FULL_LOADED_PACKED.contains(id);
+        boolean namedContainer=namedStockContainer(id,f);
+        boolean loaded=FULL_LOADED_PACKED.contains(id)||namedContainer;
         String type=loaded?loadedPendingType(state):id.equals("DUMMY")?freshPendingType(doc,state):type(state);
         if(type==null)return Optional.empty();
         Map<String,Tag> out;
@@ -322,6 +334,8 @@ public final class SavedPendingBlockEntity {
                     boolean carried=plainCarriedSensor(f.get("listener"),x,y,z,CALIBRATED.equals(type)?16:8);
                     if(carried?!listener.equals(f.get("listener")):!idle)return Optional.empty();
                 }else out=BlockEntitySaveOracle.readPendingContainer(type,f);
+                if(namedContainer&&(out==null||!Objects.equals(literalName(f.get("CustomName")),out.get("CustomName"))))
+                    return Optional.empty();
             }catch(IllegalArgumentException|UnsupportedOperationException unsupported){return Optional.empty();}
         }else out=ownFields(type,row);
         if(out==null)return Optional.empty();

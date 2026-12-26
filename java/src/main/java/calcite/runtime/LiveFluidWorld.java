@@ -256,6 +256,14 @@ public final class LiveFluidWorld implements FlowingFluid.World {
     @Override public boolean doubleSlab(int state) { return "double".equals(describe(state).properties().get("type")); }
     @Override public boolean liquidBlock(int state) { return named(state, "water") || named(state, "lava"); }
     int connectionException(int state){return state<0||facts==null?-1:facts.connectionException(state)?1:0;}
+    int wallCover(BlockPos pos,int above){
+        if(above<0||facts==null)return -1;
+        // Moving piston and offset collision owners remain outside this static wall shape slice.
+        String name=describe(above).name();
+        if(name.equals("moving_piston")||name.equals("bamboo")||name.equals("pointed_dripstone")||name.equals("sulfur_spike"))return -1;
+        return facts.wallCover(above,pos.x(),pos.y(),pos.z());
+    }
+    int wallPostOverride(int state){return state<0||facts==null?-1:facts.wallPostOverride(state)?1:0;}
     int wallJoin(int state){return state<0||facts==null?-1:facts.wallJoin(state)?1:0;}
     int fireFuel(int state){return state<0||facts==null?-1:facts.fireFuel(state)?1:0;}
     /** Ordinary held support; dynamic lid/piston/offset support needs its owner. */

@@ -403,6 +403,10 @@ public final class LivePlayWorld {
         if (loaded.isEmpty() || !LiveChunkEditor.canReplace(loaded.orElseThrow(), position(pos), state))
             return Optional.empty();
         int before = level.block(pos).orElseThrow(() -> new IOException("edited block lost its ticket"));
+        if(wetSpongePlacement!=null){
+            var single=wetSpongePlacement.singleSourceSponge(pos,before,state,flags);
+            if(single!=null)return replaceSingleSourceSponge(pos,single,wetSpongePlacement);
+        }
         boolean driedSponge=wetSpongePlacement!=null&&wetSpongePlacement.normalizeWetSponge(pos,before,state,flags);
         if(driedSponge)state=wetSpongePlacement.sponge();
         // TargetBlock.onPlace rewrites a newly placed powered target to power 0,
@@ -462,6 +466,28 @@ public final class LivePlayWorld {
             flush();
         }else finishReplacement(edit.orElseThrow(), before, flags);
         return edit;
+    }
+
+    /** Native ordinary cold sponge onPlace with exactly one held source.
+     * The source-water air and final wet sponge share one physical receipt;
+     * outward flags11 water removal precedes flags2 wet sponge and sound. */
+    private Optional<LiveChunkEditor.Edit> replaceSingleSourceSponge(BlockPos pos,BlockPos water,LiveWaterBlocks owner)throws IOException{
+        if(!water.equals(owner.singleSourceSponge(pos,owner.air(),owner.sponge(),3)))return Optional.empty();
+        int air=owner.air(),wet=owner.wetSponge(),source=owner.water();
+        var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(center);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),wet)
+                ||!LiveChunkEditor.canReplace(loaded.get(),position(water),air)
+                ||level.block(pos).orElse(-1)!=air||level.block(water).orElse(-1)!=source)return Optional.empty();
+        var lighting=level.lighting();
+        if(lighting.editBlock(position(water),air)!=source||lighting.editBlock(position(pos),wet)!=air)
+            throw new IllegalStateException("single source sponge changed after preflight");
+        var step=lighting.finishStep();
+        var waterEdit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(water.pack(),air),step.changes(),step.lights());
+        var wetUpdate=new calcite.wire.PlayBlockActionPackets.Update(pos.pack(),wet);
+        queueReplacement(waterEdit,source,11);
+        queueReplacement(new LiveChunkEditor.Edit(wetUpdate,List.of(),List.of()),air,2,new PowerFeedback(null,()->owner.normalizedSpongeAbsorbed(pos)));
+        flush();
+        return Optional.of(new LiveChunkEditor.Edit(wetUpdate,step.changes(),step.lights()));
     }
 
     /** Source-water lit campfire: native sound/post before flags3,
@@ -555,6 +581,20 @@ public final class LivePlayWorld {
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
         queueReplacement(edit.orElseThrow(),expected,flags,new PowerFeedback(sound,after));
+        flush();return true;
+    }
+
+    /** Preserve the actual physical statue entity and all non-pose properties. */
+    boolean cycleStatuePose(BlockPos pos,int expected,int state,Runnable sound)throws IOException{
+        check();flush();
+        if(!StockStatuePose.valid(expected,state)||level.block(pos).orElse(-1)!=expected
+                ||blockEntity(pos).filter(row->StockStatuePose.row(pos,row)).isEmpty())return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(sound,null));
         flush();return true;
     }
 

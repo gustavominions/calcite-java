@@ -1,0 +1,11 @@
+# native 0a957126 loaded adapter SHA 0edddc567409746f16ac906a1e70221e5534662fbc7480fbfe6487c1675b9daf; plain literal names and slots.
+minecraft:chest|minecraft:chest|{CustomName:{text:"Stone cache"},Items:[{Slot:26b,id:"stone",count:2},{Slot:0b,id:"apple"},{Slot:0b,id:"coal",count:3}]}|{CustomName:"Stone cache",Items:[{Slot:0b,count:3,id:"minecraft:coal"},{Slot:26b,count:2,id:"minecraft:stone"}]}
+minecraft:trapped_chest|minecraft:trapped_chest|{CustomName:"Red cache"}|{CustomName:"Red cache",Items:[]}
+minecraft:barrel|minecraft:barrel|{CustomName:{text:"ação"},Items:[{Slot:2L,id:"minecraft:iron_ingot",count:5}]}|{CustomName:"ação",Items:[{Slot:2b,count:5,id:"minecraft:iron_ingot"}]}
+minecraft:dispenser|minecraft:dispenser|{CustomName:"Fixture dispenser",Items:[{Slot:8b,id:"stone"},{Slot:9b,id:"stick",count:2}]}|{CustomName:"Fixture dispenser",Items:[{Slot:8b,count:1,id:"minecraft:stone"}]}
+minecraft:dropper|minecraft:dropper|{CustomName:{text:"Fixture dropper"},Items:[{Slot:1.9f,id:"dirt"},{Slot:1b,id:"glass",count:3}]}|{CustomName:"Fixture dropper",Items:[{Slot:1b,count:3,id:"minecraft:glass"}]}
+minecraft:hopper|minecraft:hopper|{CustomName:"Fixture hopper",TransferCooldown:-12.75d,Items:[{Slot:4b,id:"coal",count:8}]}|{CustomName:"Fixture hopper",Items:[{Slot:4b,count:8,id:"minecraft:coal"}],TransferCooldown:-13}
+minecraft:shulker_box|minecraft:shulker_box|{CustomName:{text:"Empty box"},Items:[]}|{CustomName:"Empty box"}
+minecraft:shulker_box|minecraft:red_shulker_box|{CustomName:"Red box",Items:[{Slot:26L,id:"stone",count:3}]}|{CustomName:"Red box",Items:[{Slot:26b,count:3,id:"minecraft:stone"}]}
+minecraft:chest|minecraft:chest|{CustomName:"",Items:[]}|{CustomName:"",Items:[]}
+minecraft:barrel|minecraft:barrel|{CustomName:"Second barrel",Items:[{Slot:0b,id:"minecraft:apple"}]}|{CustomName:"Second barrel",Items:[{Slot:0b,count:1,id:"minecraft:apple"}]}

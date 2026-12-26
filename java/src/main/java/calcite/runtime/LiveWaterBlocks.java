@@ -81,6 +81,33 @@ final class LiveWaterBlocks implements WaterBlocks.World {
         float pitch=(1f+fluids.random().nextFloat()*.2f)*.7f;
         fluids.stockSound(pos,"minecraft:block.wet_sponge.dries",1f,pitch);
     }
+    /** Ordinary cold placement whose complete native BFS takes exactly one
+     * held plain source-water block, with all other frontier cells air/stone. */
+    BlockPos singleSourceSponge(BlockPos pos,int before,int after,int flags){
+        if(before!=air||after!=sponge||flags!=3||fluids.evaporates())return null;
+        BlockPos found=null;
+        for(var side:calcite.game.FlowingFluid.Direction.values()){
+            var at=side.move(pos);var cell=world.state(at);
+            if(cell.isEmpty())return null;
+            int current=cell.getAsInt();
+            if(current==water()){
+                if(found!=null||!at.chunk().equals(pos.chunk()))return null;
+                found=at;
+            }else if(current!=air&&current!=stone)return null;
+        }
+        if(found==null)return null;
+        for(var side:calcite.game.FlowingFluid.Direction.values()){
+            var at=side.move(found);
+            if(at.equals(pos))continue;
+            var cell=world.state(at);
+            if(cell.isEmpty()||cell.getAsInt()!=air&&cell.getAsInt()!=stone)return null;
+        }
+        return found;
+    }
+    void normalizedSpongeAbsorbed(BlockPos pos){
+        if(world.state(pos).orElse(-1)!=wet)throw new IllegalStateException("normalized sponge lost wet state");
+        fluids.stockSound(pos,"minecraft:block.sponge.absorb",1f,1f);
+    }
     void placed(BlockPos pos, int state) {
         switch (kind(state)) {
             case SPONGE -> WaterBlocks.absorb(this, pos);

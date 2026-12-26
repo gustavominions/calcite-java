@@ -121,14 +121,14 @@ public final class StockTypedPendingContainerTest {
         rows.add(set(packed(B,cases.get(2),x(11),z(11)),"RecipesUsed",new CompoundTag(Map.of("Invalid recipe",i(1)))));
         rows.add(set(packed(B,cases.get(7),x(12),z(12)),"CookingTimes",new LongArrayTag(new long[]{1})));
         rows.add(set(packed(B,cases.get(5),x(13),z(13)),"speed_multiplier",new DoubleTag(Double.POSITIVE_INFINITY)));
-        rows.add(set(packed(B,cases.get(4),x(14),z(14)),"CustomName",new StringTag("saved name")));
+        rows.add(set(packed(B,cases.get(4),x(14),z(14)),"CustomName",compound("{text:literal,color:red}"))); // rich station name unsupported
         rows.add(loaded(B,hopper,x(15),z(15))); // already active canonical row
         for(int n=16;n<23;n++)palette.set(x(n),8,z(n),block("minecraft:purple_shulker_box"));
         palette.set(x(22),8,z(22),block("minecraft:chest"));
         var shulker=cases.get(9);
         rows.add(set(packed(B,shulker,x(16),z(16)),"LootTable",new StringTag("minecraft:chests/simple_dungeon")));
         rows.add(set(packed(B,shulker,x(17),z(17)),"lock",new CompoundTag(Map.of())));
-        rows.add(set(packed(B,shulker,x(18),z(18)),"CustomName",new StringTag("unsupported")));
+        rows.add(set(packed(B,shulker,x(18),z(18)),"CustomName",compound("{text:literal,color:red}"))); // rich name remains unsupported
         rows.add(set(packed(B,shulker,x(19),z(19)),"Items",compound("{v:[{Slot:0b,id:\"minecraft:stone\",components:{}}]}").children().get("v")));
         rows.add(packed(B,shulker,x(20),z(20)));rows.add(packed(B,cases.get(10),x(20),z(20))); // duplicate
         rows.add(set(packed(B,shulker,x(21),z(21)),"Items",new StringTag("invalid")));

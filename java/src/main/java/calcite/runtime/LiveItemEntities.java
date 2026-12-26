@@ -929,7 +929,8 @@ public final class LiveItemEntities {
     Optional<LiveResidentMobs.Target> mobTarget(int entity){check();return mobs.target(entity);}
     List<LiveResidentMobs.Target> mobTargetsIn(calcite.game.Aabb area){check();return mobs.targetsIn(area);}
     void igniteMob(UUID target,int ticks){check();mobs.igniteTarget(target,ticks);}
-    boolean nameResident(LiveResidentMobs.Target target,StringTag name){
+    boolean nameResident(LiveResidentMobs.Target target,StringTag name){return nameResident(target,(Tag)name);}
+    boolean nameResident(LiveResidentMobs.Target target,Tag name){
         check();
         if(!mobs.name(target,name))return false;
         pendingTransfers=true;return true;
