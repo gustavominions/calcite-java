@@ -29,7 +29,8 @@ predicate, validates the known-only payload against that level's proof
 legacy synchronous search, generated STRUCTURE_STARTS read, provider,
 new authority or raw arbitrary recorded answer is admitted.
 
-The general live locate worker and whole-server replay are still absent.
+The general live locate command scheduler and whole-server tag-80 replay are still absent.
+The detached positive saved-start worker described below is a distinct bounded prerequisite.
 See JAVA-STOCK-LIVE-KNOWN-LOCATE.md for the subsequently bound narrower
 ordinary live cached-only subset, whose second receipt has no reads to
 apply. The whole-server tag-80 guard remains in place. This explicit
@@ -52,3 +53,29 @@ tickets or region writes occur; the original six physical observations
 remain the source. Stale generation, wrong-thread level/phase access,
 wrong recorded coordinate and repeated/premature receipt consumption
 are refused.
+
+## detached physical saved-start scan
+
+An explicit phase API can now snapshot actual held-start names and accepted saved-start cache
+entries on the level owner, then submit a single-use read task to its storage worker. No mutable
+holder, player or generator queue is shared. The detached search uses the real stock generator's
+known-start placement proof and, where the captured start view lacks a candidate, the world's
+actual read-only `Storage.locateStarts` against Anvil. The storage read cannot create a ticket
+or publish a generated body.
+
+The phase keeps at most eight worker requests. Poll is nonblocking; when a Future really completes,
+the original holder epoch **and** accepted-start cache version must still match before the proof
+can enter the existing single-use Asked/Reads/Answered receipt owner. Concurrent cache or holder
+changes refuse the result, even if the detached computation was positive. Shutdown cancels waiting
+scans. Missing, early-proto or otherwise unknown starts still produce no acceptance. This is not
+a negative search result, and the live cached-only command's behavior has not been changed.
+
+The fixture holds a real worker behind a latch, verifies the owner poll returns pending, releases
+it, and checks the six ordered physical Anvil scans and the two actual positive stage receipts.
+A freshly reopened world and independent detached worker reproduce those same receipts without
+using a captured answer as a substitute for the search. Concurrent cache and holder changes,
+unknown structures, in-flight bounds and cancellation are exercised; no candidate is promoted
+and the physical region images remain unchanged. This is not proof of native asynchronous command
+arrival timing. In particular, native unknown candidate generation probes a particular structure
+set and the map pass can require a real STRUCTURE_STARTS ticket/read; the Java FULL ticket owner
+still does not admit that stage. No synthetic generated read or public replay activation is added.

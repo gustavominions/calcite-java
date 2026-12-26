@@ -451,7 +451,7 @@ public final class LivePlayWorld {
         var fields = new LinkedHashMap<>(document.tag().children());
         fields.putAll(codec.pack(gameTime, queues).children());
         var updated = document.withTag(new calcite.wire.NbtCodec.CompoundTag(fields));
-        level.save(at, new FreshStockLighting.Full(before.packet(), queues, updated));
+        level.saveAt(at, new FreshStockLighting.Full(before.packet(), queues, updated),gameTime);
     }
     private void check() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("live world belongs to its tick owner");

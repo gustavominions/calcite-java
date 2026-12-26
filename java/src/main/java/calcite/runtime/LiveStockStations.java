@@ -40,10 +40,13 @@ public final class LiveStockStations {
     }
     void drops(Drops sink) { drops=java.util.Objects.requireNonNull(sink); }
     /** Create the per-view state of a station without a block entity. */
-    StockStationMenu virtual(StockStationMenu.Kind kind) {
+    StockStationMenu virtual(StockStationMenu.Kind kind){return virtual(kind,null);}
+    StockStationMenu virtual(StockStationMenu.Kind kind,StockMapScaling maps) {
         if(!kind.virtual())throw new IllegalArgumentException("station requires a block entity");
-        return new StockStationMenu(kind,recipes);
+        return new StockStationMenu(kind,recipes,maps);
     }
+    long gameTime(){return world.gameTime();}
+    void cartographySound(BlockPos pos){blocks.cartographySound(pos);}
     private static boolean campfire(CompoundTag tag) {
         return new StringTag("minecraft:campfire").equals(tag.children().get("id"));
     }

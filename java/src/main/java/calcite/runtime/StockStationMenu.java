@@ -17,15 +17,15 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.random.RandomGenerator;
 
-/** Slot rules and processing for the stock stonecutter, smithing table and cooking stands.
+/** Slot rules and processing for stock crafting stations and cooking stands.
  * A block-backed instance belongs to the world and can be shared by several menu viewers.
- * A stonecutter or smithing instance belongs to one open screen.
+ * A stonecutter, smithing or cartography instance belongs to one open screen.
  */
 public final class StockStationMenu {
     public enum Kind {
         BLAST_FURNACE(11,3,Heat.BLASTING,"blast_furnace"), BREWING_STAND(12,5,null,"brewing"),
         FURNACE(15,3,Heat.SMELTING,"furnace"), SMITHING(22,4,null,"upgrade"),
-        SMOKER(23,3,Heat.SMOKING,"smoker"), STONECUTTER(25,2,null,"stonecutter");
+        SMOKER(23,3,Heat.SMOKING,"smoker"), CARTOGRAPHY(24,3,null,"cartography_table"), STONECUTTER(25,2,null,"stonecutter");
         private final int menu,slots;
         private final Heat heat;
         private final String title;
@@ -34,7 +34,7 @@ public final class StockStationMenu {
         }
         public int slots() { return slots; }
         public int menuId() { return menu; }
-        public boolean virtual() { return this==SMITHING || this==STONECUTTER; }
+        public boolean virtual() { return this==SMITHING || this==STONECUTTER || this==CARTOGRAPHY; }
         public boolean furnace() { return heat!=null; }
         public String title() { return "container."+title; }
         public byte[] open(int id) throws ProtocolException {
@@ -97,6 +97,7 @@ public final class StockStationMenu {
 
     private final Kind kind;
     private final StockStationRecipes recipes;
+    private final StockMapScaling maps;
     private final Stack[] slots;
     private final LinkedHashMap<String,Integer> used=new LinkedHashMap<>();
     private int selected, burn, burnTotal, progress, total=200, brewFuel, totalBrew=400, totalFuel=20;
@@ -104,8 +105,10 @@ public final class StockStationMenu {
     private String brewingItem;
     private String resultRecipe;
 
-    public StockStationMenu(Kind kind,StockStationRecipes recipes) {
-        this.kind=Objects.requireNonNull(kind);this.recipes=Objects.requireNonNull(recipes);
+    public StockStationMenu(Kind kind,StockStationRecipes recipes){this(kind,recipes,null);}
+    StockStationMenu(Kind kind,StockStationRecipes recipes,StockMapScaling maps) {
+        this.kind=Objects.requireNonNull(kind);this.recipes=Objects.requireNonNull(recipes);this.maps=maps;
+        if(kind==Kind.CARTOGRAPHY&&maps==null)throw new IllegalArgumentException("cartography requires its saved map owner");
         slots=new Stack[kind.slots()];
     }
     public Kind kind() { return kind; }
@@ -115,12 +118,13 @@ public final class StockStationMenu {
         return switch(kind) {
             case STONECUTTER -> 1;
             case SMITHING -> 3;
-            case FURNACE,BLAST_FURNACE,SMOKER -> 2;
+            case FURNACE,BLAST_FURNACE,SMOKER,CARTOGRAPHY -> 2;
             default -> -1;
         };
     }
     public boolean mayPlace(int n,Stack s) {
         if (n<0||n>=size()||s==null||n==resultSlot()) return false;
+        if(kind==Kind.CARTOGRAPHY)return n==0?mapId(s)!=null:n==1&&StockItemData.name(s.item()).equals("minecraft:map");
         if (kind==Kind.SMITHING) {
             for (var r:recipes.smiths()) {
                 var ingredient=switch(n) { case 0->r.template();case 1->r.base();case 2->r.addition();default->null; };
@@ -157,6 +161,7 @@ public final class StockStationMenu {
             if(recipes.acceptsBottle(stack))return List.of(0,1,2);
             return List.of();
         }
+        if(kind==Kind.CARTOGRAPHY)return mayPlace(0,stack)?List.of(0):mayPlace(1,stack)?List.of(1):List.of();
         if(kind==Kind.STONECUTTER)return recipes.cutsFor(stack).isEmpty()?List.of():List.of(0);
         var targets=new ArrayList<Integer>();
         for(int i=0;i<3;i++)if(mayPlace(i,stack))targets.add(i);
@@ -210,8 +215,29 @@ public final class StockStationMenu {
         for(var entry:first.entrySet())if(!calcite.wire.StockComponentEquality.component(entry.getKey(),entry.getValue(),second.get(entry.getKey())))return false;
         return true;
     }
+    private static Integer mapId(Stack stack){
+        if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:filled_map"))return null;
+        var id=ScalarItemStacks.builtin().effective(stack,Component.MAP_ID);
+        return id instanceof ScalarItemStacks.NumberValue n&&n.value()>=0?n.value():null;
+    }
+    private void refreshCartography(){
+        slots[2]=null;
+        var id=mapId(slots[0]);
+        if(id==null||slots[1]==null||!mayPlace(1,slots[1])||maximum(0,slots[0])<2)return;
+        try{
+            // Native requires a real saved map, even for a clone; locked
+            // copies are allowed, sharing the original ID. No allocation.
+            if(maps.snapshot(id)!=null)slots[2]=new Stack(slots[0].item(),2,slots[0].patch());
+        }catch(java.io.UncheckedIOException unavailable){/* unsupported saved map */}
+    }
+    void consumeCartographyCopy(){
+        if(kind!=Kind.CARTOGRAPHY||slots[0]==null||slots[1]==null)
+            throw new IllegalStateException("cartography copy without inputs");
+        slots[0]=shrink(slots[0],1);slots[1]=shrink(slots[1],1);refreshCartography();
+    }
     private void refresh() {
-        if(kind==Kind.STONECUTTER) {
+        if(kind==Kind.CARTOGRAPHY)refreshCartography();
+        else if(kind==Kind.STONECUTTER) {
             var cuts=recipes.cutsFor(slots[0]);
             if(selected>=cuts.size())selected=-1;
             slots[1]=selected<0?null:cuts.get(selected).result();

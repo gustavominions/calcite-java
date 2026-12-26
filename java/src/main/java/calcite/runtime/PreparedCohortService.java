@@ -1222,6 +1222,9 @@ public final class PreparedCohortService {
                                     }
                                 }
                                 catch(IOException|RuntimeException failure){try{opened.close();}catch(IOException close){failure.addSuppressed(close);}throw failure;}
+                                // Passive release record only after the real locked world factory
+                                // succeeded. Dev or replay-fixture startup does not write it.
+                                if(tape==null)calcite.world.WorldBuildRecord.noteRunning(path,System.err::println);
                                 ticketed.complete(opened);
                             }
                             catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}

@@ -27,7 +27,37 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final TicketedStockChunks chunks;
     private final Map<ChunkPos,calcite.world.SavedStructureIndex> fetchedStarts=new HashMap<>();
     private final Map<ChunkPos,java.util.Set<String>> locatedStarts=new HashMap<>();
-    private long locateEpoch;
+    private long locateEpoch,locateCacheVersion;
+    /** Single-use owner admission for a detached physical saved-start scan. */
+    final class PendingLocateScan implements AutoCloseable {
+        private final long epoch=locateEpoch,cacheVersion=locateCacheVersion;
+        private final java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.Proof>> result;
+        private boolean consumed;
+        private PendingLocateScan(java.util.concurrent.Future<Optional<calcite.world.StockKnownLocate.Proof>> result){this.result=result;}
+        boolean ready(){
+            check();if(consumed)throw new IllegalStateException("consumed locate scan");return result.isDone();
+        }
+        Optional<PendingLocate> take()throws IOException{
+            check();if(consumed||!result.isDone())throw new IllegalStateException("locate scan not ready or consumed");
+            consumed=true;
+            if(epoch!=locateEpoch||cacheVersion!=locateCacheVersion)return Optional.empty();
+            try{return result.get().map(PendingLocate::new);}
+            catch(java.util.concurrent.CancellationException cancelled){return Optional.empty();}
+            catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("locate scan interrupted",interrupted);}
+            catch(java.util.concurrent.ExecutionException failed){
+                throw failed.getCause() instanceof IOException io?io:new IOException("locate scan failed",failed.getCause());
+            }
+        }
+        @Override public void close(){
+            if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign locate scan close");
+            if(!consumed){consumed=true;result.cancel(true);}
+        }
+    }
+    Optional<PendingLocateScan> submitLocateScan(String structure,BlockPos from,ExecutorService worker)throws IOException{
+        check();
+        var task=chunks.detachLocateScan(structure,from,locatedStarts);
+        return task.isEmpty()?Optional.empty():Optional.of(new PendingLocateScan(worker.submit(task.orElseThrow())));
+    }
     /** A proof from this level's actual read owner, never a worker's mutable world reference. */
     final class PendingLocate {
         private final calcite.world.StockKnownLocate.Proof proof;
@@ -73,7 +103,11 @@ public final class TicketedStockLevel implements AutoCloseable {
                     .orElseThrow(()->new IllegalStateException("locate receipt has no saved start keys"));
             accepted.put(scan.column(),names);
         }
+        // A detached scan's read cut must not be admitted after another search
+        // established any previously unknown cache entry.
+        boolean changed=accepted.entrySet().stream().anyMatch(e->!e.getValue().equals(locatedStarts.get(e.getKey())));
         locatedStarts.putAll(accepted);
+        if(changed)locateCacheVersion=Math.incrementExact(locateCacheVersion);
     }
     private java.util.function.Consumer<calcite.world.LiveChunkEditor.Edit> lightPublished=ignored->{};
     private boolean lightBound;
@@ -155,6 +189,10 @@ public final class TicketedStockLevel implements AutoCloseable {
     public Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos at)throws IOException{check();return chunks.editable(at);}
     public void save(ChunkPos at,FreshStockLighting.Full updated)throws IOException{
         check();try{chunks.save(at,updated);}finally{locateEpoch++;locatedStarts.remove(at);}
+    }
+    /** A queue snapshot's delays and LastUpdate must share its captured save time. */
+    void saveAt(ChunkPos at,FreshStockLighting.Full updated,long saveTime)throws IOException{
+        check();try{chunks.save(at,updated,saveTime);}finally{locateEpoch++;locatedStarts.remove(at);}
     }
     public OptionalInt block(BlockPos at){
         check();Objects.requireNonNull(at);

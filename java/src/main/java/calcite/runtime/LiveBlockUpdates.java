@@ -82,6 +82,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         hoppers = new LiveHoppers(world,this);
         notes = new LiveNoteBlocks(this,world);
     }
+    void cartographySound(BlockPos pos){
+        fluids.stockSound(pos,"minecraft:ui.cartography_table.take_result",1F,1F);
+    }
     private State describe(int state) {
         return descriptions.computeIfAbsent(state, id -> {
             String text = registry.commandText(id);

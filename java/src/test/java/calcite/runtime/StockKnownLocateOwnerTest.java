@@ -188,8 +188,99 @@ public final class StockKnownLocateOwnerTest {
                     eq(tape.differences(),0L);
                 }
             }
+            // Detached positive-only scan reads the same genuine unheld Anvil starts;
+            // owner cache changes invalidate the second in-flight proof before admission.
+            Path detachedLog=root.resolve("detached-scan.input");
+            var unchangedImages=images(region);
+            try(var scanWorld=SavedWorldStart.open(root)){
+                var gen=scanWorld.stockGeneration(DIM,SurfaceAssets.open(Path.of(surface)),CarverAssets.open(Path.of(carver)),Path.of(facts),assets);
+                var ticks=SavedChunkTicks.stockOwner();
+                var storage=scanWorld.openStockChunkStorage(DIM,settings,ticks,FreshStockLighting::project);
+                try(var pool=Executors.newSingleThreadExecutor();
+                    var level=new TicketedStockLevel(1,1,storage,gen,pool,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false));
+                    var tape=ReplayInputTape.record(detachedLog);
+                    var phase=new StockLocatePhase(tape,Map.of(1,level))){
+                    var permit=new CountDownLatch(1);pool.submit(()->{permit.await();return null;});
+                    tape.tick(800);
+                    long first=phase.submitSavedScan(1,FORT,FROM,pool).orElseThrow();
+                    long stale=phase.submitSavedScan(1,FORT,FROM,pool).orElseThrow();
+                    try{
+                        eq(phase.pollSavedScan(first,true),new StockLocatePhase.ScanPoll(false,Optional.empty()));
+                        if(level.available(CLOSE))throw new AssertionError("scan acquired live holder");
+                    }finally{permit.countDown();}
+                    var answer=awaitScan(phase,first).accepted().orElseThrow().immediate().orElseThrow();
+                    eq(answer.at().orElseThrow(),new BlockPos(304,0,480));
+                    eq(answer.scans().stream().map(LocateSearchTape.Scan::column).toList(),List.of(CENTER,CLOSE));
+                    eq(awaitScan(phase,stale).accepted(),Optional.empty());
+                    tape.tick(850);
+                    eq(phase.advance((stage,id)->true).reads(),List.of(1L));
+                    long unknown=phase.submitSavedScan(1,"minecraft:bastion_remnant",FROM,pool).orElseThrow();
+                    eq(awaitScan(phase,unknown).accepted(),Optional.empty());
+                    if(level.available(CLOSE)||level.editable(CLOSE).isPresent()||level.loadingLevel(CLOSE)<=33)
+                        throw new AssertionError("detached scan promoted a ticket");
+                }
+            }
+            // Reopen physical world storage and replay the same two accepted stage inputs
+            // against a fresh real worker proof, not a captured structure answer.
+            try(var scanWorld=SavedWorldStart.open(root)){
+                var gen=scanWorld.stockGeneration(DIM,SurfaceAssets.open(Path.of(surface)),CarverAssets.open(Path.of(carver)),Path.of(facts),assets);
+                var ticks=SavedChunkTicks.stockOwner();
+                var storage=scanWorld.openStockChunkStorage(DIM,settings,ticks,FreshStockLighting::project);
+                try(var pool=Executors.newSingleThreadExecutor();
+                    var level=new TicketedStockLevel(1,1,storage,gen,pool,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false));
+                    var tape=ReplayInputTape.replay(detachedLog);var phase=new StockLocatePhase(tape,Map.of(1,level))){
+                    tape.replayTicks((ms,in)->{
+                        if(ms==800){
+                            long token=phase.submitSavedScan(1,FORT,FROM,pool).orElseThrow();
+                            eq(awaitScan(phase,token).accepted().orElseThrow().immediate().orElseThrow().at(),Optional.of(new BlockPos(304,0,480)));
+                        }else eq(phase.advance((stage,id)->{throw new AssertionError("polled recorded readiness");}).reads(),List.of(1L));
+                    });
+                    eq(tape.differences(),0L);
+                }
+            }
+            // Holder changes also invalidate a detached proof, while a saturated
+            // phase refuses extra work and close cancels queued requests.
+            try(var scanWorld=SavedWorldStart.open(root)){
+                var gen=scanWorld.stockGeneration(DIM,SurfaceAssets.open(Path.of(surface)),CarverAssets.open(Path.of(carver)),Path.of(facts),assets);
+                var ticks=SavedChunkTicks.stockOwner();var storage=scanWorld.openStockChunkStorage(DIM,settings,ticks,FreshStockLighting::project);
+                try(var pool=Executors.newSingleThreadExecutor();var scanPool=Executors.newSingleThreadExecutor();
+                    var level=new TicketedStockLevel(1,1,storage,gen,pool,false,ticks,()->0L,new SavedChunkFeed.Dimension(0,16,false));
+                    var tape=ReplayInputTape.live()){
+                    try(var phase=new StockLocatePhase(tape,Map.of(1,level))){
+                        var permit=new CountDownLatch(1);scanPool.submit(()->{permit.await();return null;});
+                        long token=phase.submitSavedScan(1,FORT,FROM,scanPool).orElseThrow();
+                        try{
+                            level.restoreTickets(List.of(new TicketSavedData.Restored(HELD,new Ticket(Type.PREGEN,33))));
+                            level.startWork(HELD,true);pool.submit(()->{}).get(10,TimeUnit.SECONDS);level.startWork(HELD,false);
+                            if(!level.available(HELD))throw new AssertionError("holder generation did not change");
+                        }finally{permit.countDown();}
+                        eq(awaitScan(phase,token).accepted(),Optional.empty());
+                    }
+                    var permit=new CountDownLatch(1);scanPool.submit(()->{permit.await();return null;});
+                    try{
+                        try(var phase=new StockLocatePhase(tape,Map.of(1,level))){
+                            eq(phase.submitSavedScan(1,"minecraft:stronghold",FROM,scanPool),OptionalLong.empty());
+                            for(int i=0;i<8;i++)if(phase.submitSavedScan(1,FORT,FROM,scanPool).isEmpty())throw new AssertionError("premature scan cap");
+                            eq(phase.submitSavedScan(1,FORT,FROM,scanPool),OptionalLong.empty());
+                        }
+                    }finally{permit.countDown();}
+                    scanPool.submit(()->{}).get(10,TimeUnit.SECONDS);
+                }
+            }
+            unchanged(unchangedImages,images(region));
+            var detachedRecords=CalciteInputLog.decode(Files.readAllBytes(detachedLog)).records();
+            eq(detachedRecords.stream().filter(r->r.tag()==ReplayInputTape.LOCATED).count(),2L);
+            System.out.println("detached Anvil locate: nonblocking worker, six exact ordered scans, two accepted stage receipts; stale cache/holder, unknown and scan cap refused; no scan writes or candidate promotion");
             System.out.println("real Anvil known locate: 6 ordered scans; 9 phase records/4 ticks, cache, out-of-order and stopped replay; stale/mismatch/reuse refused; no reads/tickets/writes");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+    }
+    private static StockLocatePhase.ScanPoll awaitScan(StockLocatePhase phase,long token)throws IOException{
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+        while(true){
+            var polled=phase.pollSavedScan(token,true);if(polled.ready())return polled;
+            if(System.nanoTime()>=end)throw new IOException("detached locate scan did not complete");
+            try{Thread.sleep(2);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
+        }
     }
     private static void phaseTurn(TicketedStockLevel level,StockLocatePhase phase,long ms,boolean replay)throws IOException{
         StockLocatePhase.Ready eligibility=(stage,id)->{

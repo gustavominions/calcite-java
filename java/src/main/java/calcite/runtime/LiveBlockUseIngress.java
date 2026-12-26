@@ -430,6 +430,7 @@ public final class LiveBlockUseIngress {
             case "minecraft:smoker" -> StockStationMenu.Kind.SMOKER;
             case "minecraft:brewing_stand" -> StockStationMenu.Kind.BREWING_STAND;
             case "minecraft:smithing_table" -> StockStationMenu.Kind.SMITHING;
+            case "minecraft:cartography_table" -> StockStationMenu.Kind.CARTOGRAPHY;
             case "minecraft:stonecutter" -> StockStationMenu.Kind.STONECUTTER;
             default -> null;
         };

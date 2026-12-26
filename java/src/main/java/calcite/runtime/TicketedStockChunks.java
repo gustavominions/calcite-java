@@ -758,6 +758,36 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return stock.knownLocate(id,at,read);
     }
 
+    /**
+     * Snapshot only starts already visible to this owner; the worker may read saved starts
+     * through the same storage lease, but cannot inspect a mutable holder or publish a result.
+     * Missing/early/unsupported starts remain unknown to the positive-only search.
+     */
+    Optional<java.util.concurrent.Callable<Optional<calcite.world.StockKnownLocate.Proof>>> detachLocateScan(
+            String id,calcite.game.BlockPos from,Map<ChunkPos,java.util.Set<String>> cached)throws IOException{
+        check();
+        if(!storage.stockLocateUnkeyed()||!(generate instanceof StockWorldGeneration stock)||!stock.knownLocateNames().contains(id))
+            return Optional.empty();
+        var known=new HashMap<ChunkPos,java.util.Set<String>>();
+        cached.forEach((at,names)->known.put(at,java.util.Set.copyOf(names)));
+        for(var entry:work.entrySet()){
+            var at=entry.getKey();var current=entry.getValue();
+            if(current.full==null||current.readyOrder==0||(!current.pinned&&sendable(at)==null)||
+                    current.full.document()==null||current.editable==null)continue;
+            known.put(at,java.util.Set.copyOf(storage.structureIndex(current.editable.originalDocument()).startNames()));
+        }
+        var snapshot=Map.copyOf(known);var used=new java.util.concurrent.atomic.AtomicBoolean();
+        return Optional.of(()->{
+            if(Thread.currentThread()==owner||!used.compareAndSet(false,true))
+                throw new IllegalStateException("locate scan requires a single detached worker");
+            return stock.knownLocate(id,from,at->{
+                if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("locate scan cancelled");
+                var starts=snapshot.get(at);
+                return starts==null?storage.locateStarts(at):StockLocateStarts.held(at,starts);
+            });
+        });
+    }
+
     java.util.Set<String> knownLocateNames()throws IOException{
         check();
         return storage.stockLocateUnkeyed()&&generate instanceof StockWorldGeneration stock
@@ -893,11 +923,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     /** Publish an edited document and packet after the storage comparison succeeds. */
     void save(ChunkPos position,FreshStockLighting.Full updated)throws IOException {
+        check();save(position,updated,gameTime.getAsLong());
+    }
+    void save(ChunkPos position,FreshStockLighting.Full updated,long saveTime)throws IOException {
         check();var current=work.get(position);
         if(current==null||current.full==null||current.readyOrder==0||(!current.pinned&&
                 !current.demand.equals(tickets.fullDemand(position.pack()).orElse(null))))
             throw new IOException("stock chunk is no longer held by its ticket");
-        saveOwned(position,updated);
+        saveOwned(position,updated,saveTime);
     }
 
     private static long inhabited(ChunkNbtDocument doc){return doc.inhabitedTime();}
@@ -938,11 +971,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             throw new IOException("edited stock chunk lacks a matching document");
         if(!current.permitted.get())throw new IOException("stock save permit withdrawn");
         boolean dirty=inhabitedDirty.contains(position);
-        Tag wanted=dirty?new LongTag(inhabited(before)+current.inhabitedDelta):before.tag().children().get("InhabitedTime");
-        if(dirty||!Objects.equals(after.tag().children().get("InhabitedTime"),wanted)){
+        // Native Level's saved Whole always supplies its game time and
+        // current inhabited value, not the possibly stale/raw NBT tags that
+        // an edit or light snapshot carried from loading the source column.
+        var wanted=new LongTag(inhabited(before)+(dirty?current.inhabitedDelta:0));
+        var time=new LongTag(saveTime);
+        if(!Objects.equals(after.tag().children().get("InhabitedTime"),wanted)
+                ||!Objects.equals(after.tag().children().get("LastUpdate"),time)){
             var fields=new LinkedHashMap<>(after.tag().children());
-            if(wanted==null)fields.remove("InhabitedTime");else fields.put("InhabitedTime",wanted);
-            if(dirty)fields.put("LastUpdate",new LongTag(saveTime));
+            fields.put("InhabitedTime",wanted);fields.put("LastUpdate",time);
             after=after.withTag(new CompoundTag(fields));updated=new FreshStockLighting.Full(updated.packet(),updated.ticks(),after);
         }
         SavedChunkFeed.LoadedChunk decoded=null;
@@ -1034,22 +1071,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private void drainInhabitedUnchecked(){
         try{finishInhabited();}catch(IOException failure){throw new UncheckedIOException(failure);}
     }
-    /** A lighting/edit snapshot made before the metadata-only capture may
-     * still carry its old LastUpdate. Merge only that unchanged value. */
-    private FreshStockLighting.Full afterInhabited(ChunkPos at,FreshStockLighting.Full updated)throws IOException{
-        var capture=pendingCapture(at);
-        if(!finishInhabited()||capture==null||updated.document()==null)return updated;
-        var old=capture.before.document().tag().children().get("LastUpdate");
-        var next=capture.updated.document().tag().children().get("LastUpdate");
-        var fields=updated.document().tag().children();
-        if(!Objects.equals(old,fields.get("LastUpdate"))||Objects.equals(old,next))return updated;
-        var revised=new LinkedHashMap<>(fields);
-        if(next==null)revised.remove("LastUpdate");else revised.put("LastUpdate",next);
-        return new FreshStockLighting.Full(updated.packet(),updated.ticks(),updated.document().withTag(new CompoundTag(revised)));
-    }
-
     private void saveOwned(ChunkPos position,FreshStockLighting.Full updated,long saveTime)throws IOException{
-        var ready=prepareOwned(position,afterInhabited(position,updated),saveTime);var request=ready.request;
+        // Resolve the earlier owner cut before constructing the next exact
+        // before-image. Both metadata fields below come from the live holder,
+        // even if the edit/light document was made before that earlier save.
+        finishInhabited();
+        var ready=prepareOwned(position,updated,saveTime);var request=ready.request;
         storage.save(request.position(),request.expected(),request.updated(),request.permit());
         acceptOwned(ready);
     }

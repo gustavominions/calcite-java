@@ -1004,7 +1004,8 @@ public final class StockPlayInventoryOwner {
         check();
         if(table!=null||storage!=null||station!=null||cursor!=null||!ready.getAsBoolean()||!valid.getAsBoolean())return false;
         for(int n=0;n<=4;n++)if(inventory.menuSlot(n)!=null)return false;
-        var contents=kind.virtual()?stations.virtual(kind):stations.menu(pos).orElse(null);
+        if(kind==StockStationMenu.Kind.CARTOGRAPHY&&mapScaling==null)return false;
+        var contents=kind.virtual()?stations.virtual(kind,mapScaling):stations.menu(pos).orElse(null);
         if(contents==null||contents.kind()!=kind)return false;
         nextContainer=nextContainer%100+1;
         station=new Station(nextContainer,stations,pos,contents,valid);
@@ -1063,6 +1064,7 @@ public final class StockPlayInventoryOwner {
         final PlayInventoryBinding<Stack> binding;
         Consumer<byte[]> output;
         int[] sentData;
+        long cartographySounded;
         Station(int id,LiveStockStations stations,calcite.game.BlockPos pos,StockStationMenu contents,BooleanSupplier valid) {
             this.id=id;this.stations=stations;this.pos=pos;this.contents=contents;this.valid=valid;
             menu=new InventoryMenu<>(this,0,id);
@@ -1151,6 +1153,12 @@ public final class StockPlayInventoryOwner {
         @Override public void sendCursor(Stack s){output.accept(encode(()->PlayContainerPackets.writeCursor(s,items.stockMapCodec())));}
         @Override public void taken(int n,Stack stack) {
             if(n!=contents.resultSlot())return;
+            if(contents.kind()==StockStationMenu.Kind.CARTOGRAPHY){
+                contents.consumeCartographyCopy();
+                long now=stations.gameTime();
+                if(now!=cartographySounded){stations.cartographySound(pos);cartographySounded=now;}
+                return;
+            }
             if(contents.kind().furnace()) {
                 boolean hadRecipes=!contents.recipesUsed().isEmpty();
                 var cooked=contents.claimCooked(stationRandom.get());
@@ -1198,8 +1206,23 @@ public final class StockPlayInventoryOwner {
             }
             return left;
         }
+        private boolean wholeCopyFits(Stack stack,List<Integer> targets){
+            int room=0;
+            for(int n:targets){
+                Stack here=slot(n);
+                if(mayPlace(n,stack)&&(here==null||sameComponents(here,stack)&&menuStackable(stack)))
+                    room+=Math.max(0,Math.min(itemMaximum(stack),slotMaximum(n,stack))-(here==null?0:here.count()));
+                if(room>=stack.count())return true;
+            }
+            return false;
+        }
         @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h) {
             int source=h.slot();
+            boolean copying=contents.kind()==StockStationMenu.Kind.CARTOGRAPHY;
+            // Only whole, committed copies. Do not run the generic partial
+            // result, throw or hotbar-swap paths on this new virtual owner.
+            if(copying&&source==contents.resultSlot()&&h.input()!=PlayContainerPackets.Input.PICKUP&&h.input()!=PlayContainerPackets.Input.QUICK_MOVE)
+                return InventoryMenu.ActionOutcome.DONE;
             if(h.input()==PlayContainerPackets.Input.QUICK_MOVE) {
                 if(source<0||source>=menuSize()||(h.button()!=0&&h.button()!=1))return InventoryMenu.ActionOutcome.DONE;
                 Stack stack=slot(source);
@@ -1209,6 +1232,7 @@ public final class StockPlayInventoryOwner {
                     var targets=new ArrayList<Integer>();
                     for(int n=menuSize()-1;n>=start();n--)targets.add(n);
                     while(stack!=null&&stack.item()==item) {
+                        if(copying&&!wholeCopyFits(stack,targets))break;
                         int left=move(stack,stack.count(),targets);
                         if(left==stack.count())break;
                         setSlot(source,left==0?null:withCount(stack,left));
@@ -1224,6 +1248,7 @@ public final class StockPlayInventoryOwner {
                 } else targets.addAll(contents.quickTargets(stack));
                 int left=move(stack,stack.count(),targets);
                 if(left==stack.count()&&source>=start()) {
+                    if(copying&&!targets.isEmpty())return InventoryMenu.ActionOutcome.DONE;
                     targets.clear();
                     int split=start()+27;
                     for(int n=source<split?split:start();n<(source<split?menuSize():split);n++)targets.add(n);
