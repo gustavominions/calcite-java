@@ -339,6 +339,11 @@ public final class LiveItemEntities {
     private final LiveResidentMobs mobs;
     private StockSpawnSettings spawnSettings;
     private LiveNaturalSpawning spawning;
+    private StockNaturalAudit naturalAudit;
+    void bindNaturalAudit(StockNaturalAudit audit){
+        check();if(naturalAudit!=null||spawning!=null)throw new IllegalStateException("natural audit already bound");
+        naturalAudit=Objects.requireNonNull(audit);
+    }
     private java.util.function.BooleanSupplier spawnMobs=()->true,spawnMonsters=()->true;
     void universalAnger(java.util.function.BooleanSupplier rule){check();mobs.universalAnger(rule);}
     public void spawnRules(java.util.function.BooleanSupplier mobs,java.util.function.BooleanSupplier monsters){
@@ -1022,6 +1027,7 @@ public final class LiveItemEntities {
     public void spawnSettings(StockSpawnSettings settings){
         check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");
         spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
+        if(naturalAudit!=null)spawning.audit(naturalAudit);
         spawning.rules(spawnMobs,spawnMonsters);
         spawning.gate(naturalSpawnGate);
     }

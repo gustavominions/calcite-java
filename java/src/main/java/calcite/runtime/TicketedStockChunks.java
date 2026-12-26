@@ -900,14 +900,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         saveOwned(position,updated);
     }
 
-    private static long inhabited(ChunkNbtDocument doc){
-        return switch(doc.tag().children().get("InhabitedTime")){
-            case LongTag n -> n.value(); case IntTag n -> n.value();
-            case ShortTag n -> n.value(); case ByteTag n -> n.value();
-            case DoubleTag n -> (long)n.value(); case FloatTag n -> (long)n.value();
-            case null,default -> 0L;
-        };
-    }
+    private static long inhabited(ChunkNbtDocument doc){return doc.inhabitedTime();}
     void inhabit(ChunkPos at)throws IOException{
         check();var body=sendable(at);
         if(body==null||body.full.document()==null||!body.permitted.get())

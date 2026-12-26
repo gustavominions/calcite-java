@@ -87,6 +87,8 @@ public final class ChunkNbtDocument {
 
     String rootName() { return name; }
     public CompoundTag tag() { return root; }
+    /** The parsed stock InhabitedTime value, without rewriting its saved tag. */
+    public long inhabitedTime(){return ChunkSidecarNbt.longValue(root.children().get("InhabitedTime"),0L);}
     /** A detached field stage with the source version retained in the document. */
     public record HistoricalFields(ChunkNbtDocument document,int sourceVersion,int throughVersion) {}
 

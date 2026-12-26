@@ -443,10 +443,7 @@ final class ChunkNbtSnapshot {
         var n = ChunkSidecarNbt.number(tag);
         return n == null ? 0 : floating(tag) ? (int) Math.floor(n.doubleValue()) : n.intValue();
     }
-    private static long nbtLong(Tag tag) {
-        var n = ChunkSidecarNbt.number(tag);
-        return n == null ? 0 : floating(tag) ? (long) Math.floor(n.doubleValue()) : n.longValue();
-    }
+    private static long nbtLong(Tag tag) {return ChunkSidecarNbt.longValue(tag,0L);}
     private static byte nbtByte(Tag tag) {
         int value = nbtInt(tag);
         return (byte) (floating(tag) ? Math.clamp(value,Byte.MIN_VALUE,Byte.MAX_VALUE) : value);

@@ -124,6 +124,14 @@ final class ChunkSidecarNbt {
                 elements.size() != count ? "Input is not a list of " + count + " ints" : null);
     }
 
+    /** Native NumericTag.longValue: floating NBT is floored then
+     * saturated, as storage/chunk.calx long_or reads chunk metadata. */
+    static long longValue(Tag tag,long fallback) {
+        var n=number(tag);
+        if(n==null)return fallback;
+        return tag instanceof FloatTag||tag instanceof DoubleTag?(long)Math.floor(n.doubleValue()):n.longValue();
+    }
+
     static Number number(Tag tag) {
         return switch (tag) {
             case ByteTag b -> b.value();

@@ -452,11 +452,15 @@ final class LiveResidentMobs {
                     farm==null?null:farm.variant(),false,farm,zombie,blaze,birth);
         }
     }
-    NaturalMob constructor(String name)throws IOException{
+    NaturalMob constructor(String name)throws IOException{return constructor(name,null,null);}
+    NaturalMob constructor(String name,StockNaturalAudit audit,StockNaturalAudit.Site site)throws IOException{
         if(type(name)==null)return null;
         if(bodySeeds!=null){int id=ids.getAsInt();long seed=bodySeeds.applyAsLong(id);var r=new WorldgenRandom.Legacy(seed);
-            var uuid=ResidentBodyRandom.uuid(r);return checkedIdentity(name,id,uuid,ResidentBodyRandom.afterUuid(name,r.snapshot()));}
-        UUID uuid=uuids.get();int id=ids.getAsInt();
+            var uuid=ResidentBodyRandom.uuid(r);
+            if(audit!=null)audit.allocation(site,id,uuid,java.util.OptionalLong.of(seed));
+            return checkedIdentity(name,id,uuid,ResidentBodyRandom.afterUuid(name,r.snapshot()));}
+        UUID uuid=audit==null?uuids.get():audit.uuid(site,uuids);int id=ids.getAsInt();
+        if(audit!=null)audit.allocation(site,id,uuid,java.util.OptionalLong.empty());
         return checkedIdentity(name,id,uuid,null);
     }
     /** Regional constructor draws IDs/seeds in its own stride even if later rejected. */

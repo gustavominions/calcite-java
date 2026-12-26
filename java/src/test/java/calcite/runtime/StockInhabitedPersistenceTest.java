@@ -186,8 +186,49 @@ public final class StockInhabitedPersistenceTest {
         }finally{try(var walk=Files.walk(scratch)){for(var path:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
         System.out.println("owned async inhabited: physical held capture, live accrual, clean stale/missing-region refusal retains both deltas, retirement, close and cold reopen");
     }
+    private static void numericMetadata()throws Exception{
+        var scratch=Files.createTempDirectory("stock-inhabited-numeric");
+        var root=Files.createDirectory(scratch.resolve("world"));var logs=Files.createDirectory(scratch.resolve("logs"));
+        try{
+            SavedWorldStartTest.setUp(root);StockLocalBlockCommandOwnerTest.seed(root);
+            var regionPath=root.resolve("dimensions/minecraft/overworld/region");
+            try(var file=AnvilRegionFile.open(regionPath,0,0,true)){
+                for(var row:Map.of(A,new FloatTag(-1.25f),B,new DoubleTag(-2.75)).entrySet()){
+                    var doc=ChunkNbtDocument.readFrom(file,row.getKey()).orElseThrow();
+                    var fields=new LinkedHashMap<>(doc.tag().children());fields.put("InhabitedTime",row.getValue());
+                    doc.withTag(new CompoundTag(fields)).writeTo(file,AnvilCompression.DEFLATE,1);
+                }
+            }
+            var spec=new TicketedStockWorld.Spec(DIM,StockLocalBlockCommandOwnerTest.settings(root),SavedChunkTicks.stockOwner(),
+                    at->{throw new AssertionError("unexpected generation "+at);},w->new TicketedStockSimulation.Hooks(){
+                        public void block(ScheduledBlockTicks.Owned t){}
+                        public void fluid(ScheduledBlockTicks.Owned t){}
+                        public void save(BlockPos.ChunkPos pos,SavedChunkTicks.Queues queues,long time){}
+                    },2,2,true,1,1,()->true,t->{});
+            try(var save=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                    var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))){
+                var level=owner.level(DIM);load(level);
+                assert level.inhabitedTime(A).orElseThrow()==-2&&level.inhabitedTime(B).orElseThrow()==-3;
+                byte[] beforeA=disk(root,A).bytes(),beforeB=disk(root,B).bytes();
+                add(level,B,A);
+                assert age(level.fullSnapshot(A).orElseThrow())==-1&&age(level.fullSnapshot(B).orElseThrow())==-2;
+                assert Arrays.equals(beforeA,disk(root,A).bytes())&&Arrays.equals(beforeB,disk(root,B).bytes());
+                owner.checkpointChunks();
+                assert age(disk(root,A))==-1&&age(disk(root,B))==-2;
+                assert ((LongTag)disk(root,A).tag().children().get("LastUpdate")).value()==owner.gameTime();
+                StockRegionPassTest.verifyCheckpoint(logs.resolve("journal-1.bin"),List.of(disk(root,B),disk(root,A)));
+            }
+            try(var save=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                    var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))){
+                load(owner.level(DIM));assert owner.level(DIM).inhabitedTime(A).orElseThrow()==-1
+                        &&owner.level(DIM).inhabitedTime(B).orElseThrow()==-2;
+            }
+        }finally{try(var walk=Files.walk(scratch)){for(var path:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
+        System.out.println("actual Anvil numeric InhabitedTime: negative float/double floor, live delta, exact ordered journal and cold reopen");
+    }
+
     public static void main(String[] args)throws Exception{
-        failures();asyncOwner();
+        failures();asyncOwner();numericMetadata();
         Path scratch=Files.createTempDirectory("stock-inhabited-owner");
         Path root=Files.createDirectory(scratch.resolve("world"));
         try{

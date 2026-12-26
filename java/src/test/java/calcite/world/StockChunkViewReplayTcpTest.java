@@ -21,6 +21,8 @@ public final class StockChunkViewReplayTcpTest {
     public static void main(String[] args)throws Exception{
         String conf=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(conf==null)StandaloneSkip.missing("stock play assets");
         Path assets=Path.of(conf),root=Files.createTempDirectory("stock-locate-tcp");
+        boolean mobs=args.length>0&&(args[0].equals("mobs")||args[0].equals("mobs-short"));
+        int additionalTicks=mobs&&args[0].equals("mobs-short")?35:80;
         try{
             Path world=root.resolve("world");StockWorldInitializer.createFlat(world,assets,42);
             Path settingPath=world.resolve("data/minecraft/world_gen_settings.dat");
@@ -31,7 +33,7 @@ public final class StockChunkViewReplayTcpTest {
             data.put("generate_structures",new ByteTag((byte)1));
             var fields=new LinkedHashMap<>(original.children());fields.put("data",new CompoundTag(data));
             try(var out=new GZIPOutputStream(Files.newOutputStream(settingPath))){out.write(NbtCodec.writeNamed(new Named("",new CompoundTag(fields))));}
-            fill(world);
+            fill(world,mobs?6:4);
             var saves=new PlayerSaveFiles(world.resolve("players/data"),Clock.systemUTC());
             for(var p:List.of(OP,OTHER))saves.save(p.id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of("playerGameType",new IntTag(1))),DIM,
                     new SavedPlayerPosition.Position(.5,64,.5),new SavedPlayerPosition.Rotation(0,0)));
@@ -39,10 +41,10 @@ public final class StockChunkViewReplayTcpTest {
             ReplayWorldSnapshot.capture(world,ReplayWorldSnapshot.beside(log));
             var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
             try(var tape=ReplayInputTape.recordStockViewAudit(log)){
-                tape.startupPlugins(List.of());exercise(world,assets,registry,tape);
+                tape.startupPlugins(List.of());exercise(world,assets,registry,tape,mobs,additionalTicks);
             }
             var decoded=CalciteInputLog.decode(Files.readAllBytes(log));
-            int commits=0,opens=0,shutdowns=0;
+            int commits=0,opens=0,shutdowns=0,draws=0,allocations=0,uuids=0;
             for(var rec:decoded.records()){
                 if(rec.tag()==StockPlayReceipt.TAG){
                     var cut=StockPlayReceipt.decode(rec.body());
@@ -50,6 +52,24 @@ public final class StockChunkViewReplayTcpTest {
                     if(cut.kind()==StockPlayReceipt.Kind.OPEN)opens++;
                 }
                 if(rec.tag()==253)shutdowns++;
+                if(rec.tag()==StockNaturalReceipt.TAG){
+                    var natural=StockNaturalReceipt.decode(rec.body());
+                    switch(natural.kind()){
+                        case INT,FLOAT,DOUBLE->draws++;
+                        case UUID->uuids++;
+                        case ALLOCATION->{
+                            allocations++;
+                            var site=new PacketReader(natural.key());
+                            String type=site.string(256);var at=new calcite.game.BlockPos(site.i32(),site.i32(),site.i32());
+                            long holder=site.varLong(),epoch=site.varLong();site.finish();
+                            var values=new PacketReader(natural.value());int id=values.varInt();UUID uuid=values.uuid();
+                            boolean seeded=values.bool();String seed=seeded?Long.toString(values.i64()):"uuid entropy";values.finish();
+                            System.out.printf("natural constructor %s %s holder=%d epoch=%d time=%d id=%d uuid=%s seed=%s%n",
+                                    natural.dimension(),type+" "+at,holder,epoch,natural.gameTime(),id,uuid,seed);
+                        }
+                        default->{}
+                    }
+                }
             }
             if(commits!=2||opens!=2||shutdowns!=1||decoded.records().stream().noneMatch(r->r.tag()==StockViewReceipt.TAG))
                 throw new AssertionError("expected real placement, view and final-drain receipts");
@@ -59,7 +79,8 @@ public final class StockChunkViewReplayTcpTest {
                 throw new AssertionError("public replay must remain refused");
             }catch(java.io.IOException expected){if(!expected.getMessage().contains("authoritative chunk readiness"))throw expected;}
             if(Files.exists(refused))throw new AssertionError("public replay copied the world");
-            var report=replay(root,assets,registry,log);
+            if(mobs&&(draws==0||allocations==0||uuids==0))throw new AssertionError("mob fixture did not exercise actual natural constructor inputs");
+            var report=replay(root,assets,registry,log,mobs);
             long packets=decoded.records().stream().filter(r->r.tag()==ReplayInputTape.SENT).count();
             long logs=decoded.records().stream().filter(r->r.tag()==ReplayInputTape.LOGGED).count();
             if(report.differences()!=0||report.compared()!=packets+logs||packets==0)throw new AssertionError("whole owner replay "+report);
@@ -72,9 +93,10 @@ public final class StockChunkViewReplayTcpTest {
                 if(!playerData(before).equals(playerData(after)))throw new AssertionError("different saved player NBT "+player.id());
                 if(Arrays.equals(Files.readAllBytes(before),Files.readAllBytes(after)))rawEqual++;
             }
-            System.out.printf("stock audit (mobs disabled): %d ticks; %d owner packets + %d logs, %d differences; "+
+            System.out.printf("stock audit (mobs %s): %d ticks; %d owner packets + %d logs, %d differences; "+
                     "2/2 semantic player saves, %d/2 byte-identical save files; 2 commits/openings; terminal drain%n",
-                    report.ticks(),packets,logs,report.differences(),rawEqual);
+                    mobs?"enabled":"disabled",report.ticks(),packets,logs,report.differences(),rawEqual);
+            System.out.printf("%d legacy natural RNG draws, %d UUID inputs and %d actual allocated IDs%n",draws,uuids,allocations);
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static Tag playerData(Path path)throws Exception{
@@ -82,7 +104,7 @@ public final class StockChunkViewReplayTcpTest {
             return NbtCodec.readNamed(in.readAllBytes(),NbtCodec.DEFAULT_LIMITS).tag();
         }
     }
-    private static void fill(Path world)throws Exception{
+    private static void fill(Path world,int radius)throws Exception{
         var region=Files.createDirectories(world.resolve("dimensions/minecraft/the_nether/region"));
         var blocks=VanillaWorldRegistries.v26_4_1().blockStates();
         var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,blocks.size(),0);
@@ -91,7 +113,7 @@ public final class StockChunkViewReplayTcpTest {
         var floor=ChunkSectionNbt.create(3).withPalette(RuntimePalette.Kind.BLOCK_STATES,blocks,palette);
         var box=new CompoundTag(Map.of("id",new StringTag("minecraft:nebcr"),"BB",new IntArrayTag(new int[]{0,32,0,5,48,5}),"O",new IntTag(0),"GD",new IntTag(0)));
         var start=new CompoundTag(Map.of("ChunkX",new IntTag(0),"ChunkZ",new IntTag(0),"references",new IntTag(0),"Children",new ListTag(10,List.of(box))));
-        for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++){
+        for(int x=-radius;x<=radius;x++)for(int z=-radius;z<=radius;z++){
             var at=new ChunkPos(x,z);var doc=ChunkNbtDocument.createFull(at,0).withSection(floor);
             var data=new LinkedHashMap<>(doc.tag().children());data.put("isLightOn",new ByteTag((byte)1));
             data.put("structures",new CompoundTag(Map.of("starts",new CompoundTag(x==0&&z==0?Map.of(FORT,start):Map.of()))));
@@ -100,21 +122,23 @@ public final class StockChunkViewReplayTcpTest {
             }
         }
     }
-    private static void exercise(Path world,Path assets,PinnedVanillaRegistrySnapshot registry,ReplayInputTape tape)throws Exception{
+    private static void exercise(Path world,Path assets,PinnedVanillaRegistrySnapshot registry,ReplayInputTape tape,boolean mobs,int additionalTicks)throws Exception{
         var rate=new TickRate();var tab=new PlayRecipePackets.BookTab(false,false);var empty=PlayRecipePackets.RegistryEntries.empty();
         var recipes=new PreparedJoinPresentation.Recipes(new PlayRecipePackets.Update(List.of(),empty),new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
         var effects=new PlayerEffectPresentation.Snapshot(List.of(),List.of(),new PlayerEffectPresentation.Appearance(false,false,List.of(),null));
         var policy=new PreparedCohortService.Policy("locate-fixture",SERVER,32,true,rate,()->17L,2,1200,Duration.ofSeconds(8));
-        var stop=new AtomicBoolean();var playing=new AtomicReference<List<PreparedCohortService.Player>>(List.of());var requests=new AtomicInteger();
+        var stop=new AtomicBoolean();var turns=new AtomicLong();var stopAfter=new AtomicLong(Long.MAX_VALUE);var playing=new AtomicReference<List<PreparedCohortService.Player>>(List.of());var requests=new AtomicInteger();
         var observer=new PreparedCohortService.AfterTick(){
             public void worldOpened(PreparedCohortService.TicketedWorld owner)throws java.io.IOException{
-                owner.setGameRule("spawn_mobs",0); // this fixture isolates the chunk/session owner
-                if(owner.gameRule("spawn_mobs")!=0)throw new AssertionError("fixture spawn rule failed");
+                owner.setGameRule("spawn_mobs",mobs?1:0);
+                if(owner.gameRule("spawn_mobs")!=(mobs?1:0))throw new AssertionError("fixture spawn rule failed");
                 var commands=new StockFunctionCommands();
                 owner.bindFunctionRunner(callback->commands.scheduled(callback,owner.functions().orElseThrow(),
                         (cmd,permission)->{throw new AssertionError("fixture invoked "+cmd);}));
             }
-            public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players){playing.set(players);return !stop.get();}
+            public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players){
+                turns.set(tick);playing.set(players);return !stop.get()&&tick<stopAfter.get();
+            }
             public int operatorLevel(UUID id){return id.equals(OP.id())?2:0;}
             public Optional<ReplayInputTape> inputTape(){return Optional.of(tape);}
             public CommandTreePacket.Tree commandTree(PreparedCohortService.Player p,CommandTreePacket.Tree stock){
@@ -142,7 +166,8 @@ public final class StockChunkViewReplayTcpTest {
                 SavedWorldTcpAdmissionTest.until(()->playing.get().size()==2);
                 consumeBatch(a);consumeBatch(b);consumeBatch(a);consumeBatch(b);
                 // Let both actual peer views finish the current publication turn before stop.
-                stop.set(true);drain(a);drain(b);
+                if(mobs)stopAfter.set(turns.get()+additionalTicks);else stop.set(true);
+                drain(a);drain(b);
             }finally{
                 stop.set(true);
                 var result=drive.get(30,TimeUnit.SECONDS);
@@ -151,14 +176,14 @@ public final class StockChunkViewReplayTcpTest {
             }
         }
     }
-    private static ReplayDriver.Report replay(Path root,Path assets,PinnedVanillaRegistrySnapshot registry,Path log)throws Exception{
+    private static ReplayDriver.Report replay(Path root,Path assets,PinnedVanillaRegistrySnapshot registry,Path log,boolean mobs)throws Exception{
         return StockAuditFixture.run(log,root.resolve("replayed"),registry,(privateWorld,tape)->new ReplayDriver.Environment(){
             final TickRate rate=new TickRate();
             final LiveBlockPublications out=new LiveBlockPublications();
             public PreparedCohortService.TicketedWorld openWorld(SavedWorldStart save)throws java.io.IOException{
                 var world=LocatorStockWorldFixture.recordingFactory(assets,registry,out,rate,tape).open(save);
-                world.setGameRule("spawn_mobs",0);
-                if(world.gameRule("spawn_mobs")!=0)throw new AssertionError("fixture spawn rule failed");
+                world.setGameRule("spawn_mobs",mobs?1:0);
+                if(world.gameRule("spawn_mobs")!=(mobs?1:0))throw new AssertionError("fixture spawn rule failed");
                 var commands=new StockFunctionCommands();
                 world.bindFunctionRunner(callback->commands.scheduled(callback,world.functions().orElseThrow(),
                         (cmd,permission)->{throw new AssertionError("fixture invoked "+cmd);}));

@@ -91,7 +91,7 @@ public final class ReplayInputTape implements AutoCloseable {
         recordedParallelRegions=read!=null&&read.parallelRegions();
         boolean hasLocates=false;
         if(read!=null)for(var record:read.records()){
-            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG||record.tag()==StockCompletionReceipt.TAG||record.tag()==StockPlayReceipt.TAG||record.tag()==StockShutdownReceipt.TAG)stockViewAudit=true;
+            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG||record.tag()==StockCompletionReceipt.TAG||record.tag()==StockPlayReceipt.TAG||record.tag()==StockShutdownReceipt.TAG||record.tag()==StockNaturalReceipt.TAG)stockViewAudit=true;
             if(record.tag()==LOCATED)hasLocates=true;
             if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
@@ -196,6 +196,16 @@ public final class ReplayInputTape implements AutoCloseable {
         if(!peekStockPlay(actual.connection(),actual.player(),actual.kind()).filter(actual::matches).isPresent())
             throw new ProtocolException("different stock placement/Play cut at tick "+ticks+": "+actual.kind());
         inputs.remove();
+    }
+    byte[] stockNatural(StockNaturalReceipt actual)throws IOException{
+        owner();if(!stockViewAudit)throw new IllegalStateException("stock natural audit not bound");
+        if(mode==Mode.RECORD){add(StockNaturalReceipt.TAG,actual.encode());return actual.value();}
+        var next=inputs.peek();
+        if(mode!=Mode.REPLAY||next==null||next.tag()!=StockNaturalReceipt.TAG)
+            throw new ProtocolException("missing natural owner input at tick "+ticks+": "+actual.kind());
+        var expected=StockNaturalReceipt.decode(next.body());
+        if(!expected.sameInput(actual))throw new ProtocolException("different natural owner input at tick "+ticks+": "+actual.kind());
+        inputs.remove();return expected.value();
     }
     public static ReplayInputTape replay(Path path)throws IOException{
         var read=CalciteInputLog.decode(Files.readAllBytes(path));
@@ -491,6 +501,8 @@ public final class ReplayInputTape implements AutoCloseable {
                 throw new ProtocolException("recorded stock Future observation not executed at tick "+ticks);
             if(inputs.peek().tag()==StockPlayReceipt.TAG||inputs.peek().tag()==StockViewReceipt.TAG)
                 throw new ProtocolException("unexecuted stock Play/view receipt at tick "+ticks);
+            if(inputs.peek().tag()==StockNaturalReceipt.TAG)
+                throw new ProtocolException("recorded natural owner input not consumed at tick "+ticks);
             var r=new PacketReader(answer(TICK));long now=r.varLong();r.finish();ticks++;
             target.tick(now,this);
         }

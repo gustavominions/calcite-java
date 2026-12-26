@@ -68,6 +68,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private java.util.function.DoubleSupplier localMoon;
     private final calcite.world.PreparedWorldBorder border;
     private LiveItemEntities items;
+    private StockNaturalAudit naturalAudit;
     private SavedWorldStart itemSave;
     private int itemTicks;
     private boolean stopping,closed;
@@ -447,6 +448,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             physics.rocketHoneySound(live::rocketHoneySound);
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
+        if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
         if(hooks instanceof LiveSimulationHooks live)live.blocks().bindFrameSignals(level,items);
         items.sheepColors(StockSheepColors.stock(),simulation::nextSheepColor);
         items.sunWearRandom(simulation::nextSunWearFloat);
@@ -573,6 +575,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             for(var entry:dimensions.entrySet()){
                 entry.getValue().level.bindStockReadyAudit(tape,entry.getKey());
                 entry.getValue().level.bindStockCompletionAudit();
+                entry.getValue().naturalAudit=new StockNaturalAudit(tape,entry.getKey(),entry.getValue().level::naturalAuditHolder);
             }
         }
         public void bindRules(calcite.world.StockGameRules rules){

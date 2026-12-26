@@ -502,6 +502,10 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();var demand=(stage==StockWorkReceipt.Stage.START_BORDER?graph.borderDemand(at.pack()):graph.fullDemand(at.pack())).orElseThrow();
         workReceipt(new StockWorkReceipt.Attempt(stage,at,demand.holderSerial(),demand.epoch()));
     }
+    ChunkDistanceManager.Demand naturalAuditHolder(ChunkPos at){
+        check();if(!chunks.ready(at).isPresent())throw new IllegalStateException("natural constructor without FULL holder");
+        return graph.fullDemand(at.pack()).orElseThrow();
+    }
     boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
     boolean hasWork(ChunkPos at){check();return chunks.hasWork(at);}
     int inFlight(){check();return chunks.inFlight();}

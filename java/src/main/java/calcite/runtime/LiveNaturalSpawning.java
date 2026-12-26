@@ -17,6 +17,8 @@ final class LiveNaturalSpawning {
     private final LiveItemEntities.World world;
     private final LiveResidentMobs mobs;
     private final StockSpawnSettings settings;
+    private StockNaturalAudit audit;
+    void audit(StockNaturalAudit audit){if(this.audit!=null)throw new IllegalStateException("natural audit already bound");this.audit=Objects.requireNonNull(audit);}
     private Predicate<LiveItemEntities.NaturalSpawn> gate=ignored->true;
     private IntSupplier skyDarkening;
     private java.util.function.BooleanSupplier spawnMobs=()->true,spawnMonsters=()->true;
@@ -109,14 +111,24 @@ final class LiveNaturalSpawning {
         phaseDifficulty=Objects.requireNonNull(difficultySource.apply(difficulty));
         try{
             // Native thunder interleaves strike and per-chunk spawning draws.
-            if(thundering.getAsBoolean()){for(var at:ordered)inhabit.tick(at);tick(active,time,difficulty,activate,untouched);return;}
-            final boolean enabled=spawnMobs.getAsBoolean();
-            boolean shuffleOnly=!enabled||ordered.stream().noneMatch(listed::contains);
-            if(shuffleOnly){var shuffled=new ArrayList<>(ordered);shuffle(shuffled,levelRandom);for(var at:shuffled)inhabit.tick(at);return;}
-            // Unported category/cap/constructor draws must not consume the authoritative stream.
-            var players=mobs.playerPositions();
-            tickChunkOrder(tracked,new ArrayList<>(ordered),listed,time,difficulty,activate,untouched,
-                    ThreadLocalRandom.current(),players.size(),new SpawnPlayerIndex(players),true,true,inhabit);
+            boolean storm=thundering.getAsBoolean();
+            boolean shuffleOnly=!storm&&(!spawnMobs.getAsBoolean()||ordered.stream().noneMatch(listed::contains));
+            if(audit!=null)audit.begin(time,storm?StockNaturalAudit.Route.THUNDER_LEGACY:
+                    shuffleOnly?StockNaturalAudit.Route.LEVEL_SHUFFLE:StockNaturalAudit.Route.LEGACY_SPAWNS,
+                    tracked,difficulty,ordered,listed,active);
+            if(storm){
+                for(var at:ordered)inhabit.tick(at);
+                tick(active,time,difficulty,activate,untouched,audit==null?ThreadLocalRandom.current():audit.legacy(ThreadLocalRandom.current()));
+            }else if(shuffleOnly){
+                var shuffled=new ArrayList<>(ordered);shuffle(shuffled,levelRandom);for(var at:shuffled)inhabit.tick(at);
+            }else{
+                // Unported category/cap/constructor draws must not consume the authoritative stream.
+                var players=mobs.playerPositions();
+                tickChunkOrder(tracked,new ArrayList<>(ordered),listed,time,difficulty,activate,untouched,
+                        audit==null?ThreadLocalRandom.current():audit.legacy(ThreadLocalRandom.current()),players.size(),
+                        new SpawnPlayerIndex(players),true,true,inhabit);
+            }
+            if(audit!=null)audit.end();
         }finally{phaseDifficulty=null;}
     }
 
@@ -284,7 +296,9 @@ final class LiveNaturalSpawning {
                 if(!world.canSpawnBody(pos,type.width(),type.height()))continue;
                 var cost=settings.cost(biome,selected.type());
                 if(!canCharge(pos,cost))continue;
-                var constructed=draws==null?mobs.constructor(selected.type()):mobs.constructor(selected.type(),draws);
+                var site=audit==null?null:audit.site(selected.type(),pos);
+                var constructed=draws==null?(audit==null?mobs.constructor(selected.type()):mobs.constructor(selected.type(),audit,site)):
+                        mobs.constructor(selected.type(),draws);
                 if(constructed==null)return made;
                 float yaw=random.nextFloat()*360;
                 if(!spawnWalkTarget(selected.type(),pos,darkening)
@@ -293,10 +307,12 @@ final class LiveNaturalSpawning {
                 LiveResidentMobs.Spawn reserved;
                 if(selected.type().equals("minecraft:zombie")&&difficulty==1){
                     // On Easy the local special multiplier is zero for every age, moon and inhabited time.
-                    var day=java.time.LocalDate.now();
+                    boolean halloween;
+                    if(audit==null){var day=java.time.LocalDate.now();halloween=day.getMonthValue()==10&&day.getDayOfMonth()==31;}
+                    else halloween=audit.halloween(site,()->{var day=java.time.LocalDate.now();return day.getMonthValue()==10&&day.getDayOfMonth()==31;});
                     var difficultyAt=phaseDifficulty==null?Optional.<calcite.game.LocalDifficulty>empty():phaseDifficulty.apply(pos);
                     var zero=difficultyAt.orElseGet(()->calcite.game.LocalDifficulty.at(calcite.game.LocalDifficulty.Base.EASY,0,0,0));
-                    var zombie=calcite.world.StockZombieSpawn.draw(zero,packBaby,day.getMonthValue()==10&&day.getDayOfMonth()==31,random);
+                    var zombie=calcite.world.StockZombieSpawn.draw(zero,packBaby,halloween,random);
                     packBaby=zombie.baby();
                     if(zombie.rider()==calcite.world.StockZombieSpawn.Rider.NEW_CHICKEN
                             ||zombie.rider()==calcite.world.StockZombieSpawn.Rider.NEARBY_CHICKEN&&mobs.chickenNear(at))break;
