@@ -1108,18 +1108,33 @@ final class LiveResidentMobs {
             // witnesses exclude sticking, peers and unknown colliders.
             LiveItemEntities.Move nativeMove=null;
             LiveItemEntities.DryFloor nativeFloor=null;
+            boolean nativeClimbExit=false;
             boolean entryGround=m.ground;
             var plainAsk=new Vec3(snapSmall(v.x())+0.0,snapSmall(v.y())+0.0,snapSmall(v.z())+0.0);
             if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
                     &&simpleVerticalBody(m,owner,from)
                     &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
-                if(plainAsk.x()==0&&plainAsk.z()==0){
+                // Native climb_clamp resets fall and caps the current
+                // zero-input carry on a stock climbable before self travel.
+                // Only unblocked airborne exits into air are proved (no
+                // jump, sticking, climb step sound, ground or wing effects).
+                if(!entryGround&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                        &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0){
+                    double most=(double).15F;
+                    var clamped=new Vec3(Math.clamp(plainAsk.x(),-most,most),Math.max(plainAsk.y(),-most),
+                            Math.clamp(plainAsk.z(),-most,most));
+                    var climb=world.simpleDryClimbExit(m.pos,m.width(),m.height(),clamped);
+                    if(climb!=null&&knownCarryPeer(m)&&isolatedDryCarry(m,clamped)&&owner.simpleCarryResidents(m.box(),clamped)){
+                        nativeMove=climb;plainAsk=clamped;nativeClimbExit=true;
+                    }
+                }
+                if(nativeMove==null&&plainAsk.x()==0&&plainAsk.z()==0){
                     var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
                     if(owner.simpleCarryResidents(m.box(),request)){
                         if(!m.ground)nativeMove=world.simpleDryVertical(m.pos,m.width(),m.height(),request.y());
                         if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),request,entryGround);
                     }
-                }else if(m.stuck==LiveItemEntities.ResidentStuck.NONE
+                }else if(nativeMove==null&&m.stuck==LiveItemEntities.ResidentStuck.NONE
                         &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
                     if(!entryGround)nativeMove=world.simpleDryAir(m.pos,m.width(),m.height(),plainAsk);
                     if(nativeMove==null)nativeFloor=world.simpleDryFloorCarry(m.pos,m.width(),m.height(),plainAsk,entryGround);
@@ -1154,7 +1169,8 @@ final class LiveResidentMobs {
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
-            var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,m.fallDistance,moved.onGround()&&m.blaze==null);
+            var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
+                    nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null);
             var fall=inside.fall();m.fallDistance=fall.pendingDistance();
             if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();

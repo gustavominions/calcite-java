@@ -438,6 +438,34 @@ final class WorldTimeFiles {
         }
     }
 
+    /** Publish the validated previous level while preserving the exact old
+     * name and a corrupt primary archive. Uses the same forced temporary
+     * images, compare-before-publish and directory-fence owner as metadata
+     * saves; no rotation of a damaged primary into the valid backup. */
+    static void publishPreviousLevel(Image primary,Image previous,Path archive)throws IOException {
+        if(previous.bytes()==null||(primary.bytes()==null)!=(archive==null))
+            throw new IOException("invalid previous level publication images");
+        var archiveBefore=archive==null?null:Image.capture(archive);
+        if(archiveBefore!=null&&archiveBefore.bytes()!=null)throw new IOException("previous level archive already exists");
+        try(var kept=archive==null?null:Stage.copy(archive,primary.bytes());
+            var next=Stage.copy(primary.path(),previous.bytes())){
+            if(!Arrays.equals(next.image().bytes(),previous.bytes())||
+                    kept!=null&&!Arrays.equals(kept.image().bytes(),primary.bytes()))
+                throw new IOException("previous level staged image differs");
+            primary.verify();previous.verify();
+            if(kept!=null){
+                archiveBefore.verify();kept.publishMetadata(ignored->{});
+                if(!Objects.equals(primary.digest(),Image.capture(archive).digest()))
+                    throw new IOException("corrupt level archive differs");
+            }
+            primary.verify();previous.verify();
+            next.publishMetadata(ignored->{});
+            previous.verify();
+            if(!Objects.equals(previous.digest(),Image.capture(primary.path()).digest()))
+                throw new IOException("published previous level differs");
+        }
+    }
+
     /** The native reopened current-version first level's immutable source and
      * replacement. No temp files or target writes are made by its capture. */
     static FirstLevelPlan prepareFirstLevel(Path world,LevelData expected,long lastPlayed)throws IOException{

@@ -258,7 +258,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             // native neighbor/shape owners, including still-present sources
             // whose final held palette is now air. Reproduce their native
             // water scheduling attempts; no other block effect is due here.
-            for(var at:spongeWaterTicks)fluids.scheduleDefault(at,fluids.waterFluid());
+            // A reentrant wet publication carries a deferred receipt for
+            // the existing after-publication sound hook to replay between
+            // the inner and outer sounds, not before the inner sound here.
+            if(next!=waterBlocks.wetSponge())waterBlocks.replaySpongeWaterTicks(spongeWaterTicks);
             return;
         }
         if ((flags & 1) != 0) neighbors.around(pos, blockKind(edit.block().stateId()), pos, null, null);

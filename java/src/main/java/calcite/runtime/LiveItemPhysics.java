@@ -420,6 +420,59 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         }
         return ResidentFallContact.afterStillLivingEffects(residentFluids,body,feet,width,height,prior);
     }
+    @Override public LiveItemEntities.Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 wanted){
+        if(residentFluids==null||!shapes.pinnedStock())return null;
+        // Ordinary air/floor stays on its existing path: don't build
+        // the expanded shell unless the held feet cell is climbable.
+        var entry=level.block(new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z())));
+        if(entry.isEmpty()||!ResidentFallContact.stockClimbableState(entry.getAsInt()))return null;
+        var cover=simpleDryCover(feet,width,height,wanted);
+        if(cover==null||wanted.equals(new Vec3(0,0,0)))return null;
+        double most=(double).15F;
+        if(Math.abs(wanted.x())>most||Math.abs(wanted.z())>most||wanted.y() < -most)return null;
+        var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
+        var sweep=body.sweep(wanted.x(),wanted.y(),wanted.z());
+        var end=new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z());
+        try(var reads=new HeldCollisionReads(level)){
+            var start=reads.state(new BlockPos(floor(feet.x()),floor(feet.y()),floor(feet.z())));
+            if(start.isEmpty()||!ResidentFallContact.stockClimbableState(start.getAsInt()))return null;
+            // Native movement emission uses on_pos at 1e-5F. A full
+            // unblocked airborne exit has no supporting block; require
+            // both actual feet and the standing offset in air, avoiding
+            // unported climbing step sounds/events regardless of counters.
+            var exit=reads.state(new BlockPos(floor(end.x()),floor(end.y()),floor(end.z())));
+            var standing=reads.state(new BlockPos(floor(end.x()),floor(end.y()-(double)1.0e-5F),floor(end.z())));
+            if(exit.isEmpty()||standing.isEmpty()||!climbExitAir(exit.getAsInt())||!climbExitAir(standing.getAsInt()))return null;
+            for(int z=cover.z0;z<=cover.z1;z++)for(int y=cover.y0;y<=cover.y1;y++)for(int x=cover.x0;x<=cover.x1;x++){
+                var value=reads.state(new BlockPos(x,y,z));
+                if(value.isEmpty())return null;
+                int id=value.getAsInt();
+                if(id<0||id>=shapes.stateCount())return null;
+                if(climbExitAir(id))continue;
+                if(residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return null;
+                String key=registry.commandText(id);
+                int type=registry.blockType(id);
+                boolean climbable=ResidentFallContact.stockClimbableState(id)
+                        &&type!=registry.blockTypeId("minecraft:scaffolding");
+                boolean inert=key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
+                        ||key.equals("minecraft:grass_block[snowy=false]");
+                if(!(climbable||inert&&ResidentSpawnPosition.fullCollision(id))
+                        ||shapes.factors(type).speedFactor()!=1F)return null;
+                // No projected/contextual scaffold, wall/step collision,
+                // special restitution or unknown body geometry is admitted.
+                for(var box:shapes.byState(id).boxes())if(sweep.intersects(box.move(x,y,z)))return null;
+            }
+        }
+        var moved=moveBody(feet,wanted,width,height);
+        return !moved.onGround()&&moved.position().equals(end)&&moved.velocity().equals(wanted)?moved:null;
+    }
+    private boolean climbExitAir(int state){
+        if(state==0)return true;
+        if(state<0||state>=shapes.stateCount())return false;
+        String key=registry.commandText(state);
+        return (key.equals("minecraft:air")||key.equals("minecraft:cave_air")||key.equals("minecraft:void_air"))
+                &&shapes.byState(state).boxes().isEmpty();
+    }
     @Override public LiveItemEntities.Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;

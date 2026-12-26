@@ -25,7 +25,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             "min_section",new IntTag(0),"max_section",new IntTag(16)));
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
 
-    private static void settings(Path root)throws Exception{
+    private static void settings(Path root,boolean emptyInitialSpawn)throws Exception{
         var file=root.resolve("data/minecraft/world_gen_settings.dat");
         var image=WorldTimeFiles.Image.capture(file);
         var prior=(CompoundTag)((CompoundTag)WorldTimeFiles.document(image).tag()).children().get("data");
@@ -42,7 +42,7 @@ public final class InterruptedBelowZeroRetrogenTest {
         for(;;seed++){
             var random=WorldgenRandom.legacy(0);
             random.setDecorationSeed(seed,0,0);
-            if(random.nextFloat()<0.1f)break;
+            if((random.nextFloat()>=0.1f)==emptyInitialSpawn)break;
         }
         fields.put("seed",new LongTag(seed));
         WorldTimeFiles.writeSavedData(image,new CompoundTag(fields),ignored->{});
@@ -113,13 +113,28 @@ public final class InterruptedBelowZeroRetrogenTest {
         return before.withTag(new CompoundTag(f));
     }
 
+    private static void nativeSpawnCut()throws Exception{
+        var table=new StringBuilder();int refused=0;
+        var positions=List.of(new ChunkPos(0,0),new ChunkPos(1,-1),new ChunkPos(-17,31),
+                new ChunkPos(173,-291),new ChunkPos(-10000,10000));
+        for(long seed=-32;seed<32;seed++)for(var at:positions){
+            boolean empty=LegacyProtoCompletion.initialStockSpawnEmpty(seed,at);
+            if(!empty)refused++;
+            table.append(seed).append('|').append(at.x()).append('|').append(at.z()).append('|').append(empty).append('\n');
+        }
+        String digest=HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(table.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assert digest.equals("007519a983484a1d4d58c8f522dc36cbbb0d19eb047a5ec0cba1beb2fca81466")&&refused==36;
+        System.out.println("CAL-3243 native spawn cut: 320 exact first-draw rows, 36 refused");
+    }
     public static void main(String[] args)throws Exception{
+        nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
         var carvers=CarverAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_CARVER_ASSETS"))));
         var facts=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_FEATURE_FACTS")));
         var root=Files.createTempDirectory("interrupted-below-zero");
         try {
-            SavedWorldStartTest.setUp(root);settings(root);
+            SavedWorldStartTest.setUp(root);settings(root,false);
             var folder=root.resolve("dimensions/minecraft/overworld/region");
             var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
             var previous=new HashMap<ChunkPos,ByteBuffer>();
@@ -263,6 +278,71 @@ public final class InterruptedBelowZeroRetrogenTest {
                     assert Arrays.equals(disk.load(CENTER).orElseThrow().document().bytes(),expected.bytes());
                 }
             }
+            // Past features and past spawn are separate native flags. Before SPAWN the
+            // original mob step is due, so the unsafe original seed must refuse this target.
+            var earlyTarget=new LinkedHashMap<>(RETRO.children());earlyTarget.put("target_status",new StringTag("minecraft:features"));
+            var early=with(original,"retrogen",new CompoundTag(earlyTarget));
+            assert LegacyProtoCompletion.parkedRetrogen(early,-64,24)&&LegacyProtoCompletion.parkedNeedsSpawnProof(early);
+            write(folder,early);byte[] beforeEarly=read(folder,CENTER);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                assert disk.borderProbe().orElseThrow().inspect(CENTER)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("unproven mob step accepted");}
+                catch(IOException refused){assert refused.getMessage().contains("unsupported retrogen");}
+                try{generator.resume(CENTER,disk.neighbors(CENTER));throw new AssertionError("unproven direct generation accepted");}
+                catch(UnsupportedOperationException refused){assert refused.getMessage().contains("initial-mob generation");}
+                assert Arrays.equals(beforeEarly,read(folder,CENTER));
+            }
+            // Same actual saved terrain, new stock settings whose exact first draw is
+            // empty. Make a full spawn-target baseline under that seed, then compare
+            // each earlier target that is strictly ahead of the interrupted stage.
+            settings(root,true);
+            write(folder,original);
+            ChunkNbtDocument safeFull,safeDecorated;
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                while(resumed.cohort().advance()){}
+                var columns=resumed.cohort().take().orElseThrow();
+                safeDecorated=parkedFeatures(original,columns.get(CENTER));
+                safeFull=resumed.finish().save(columns).orElseThrow().document();
+            }
+            var safeInitialized=with(safeDecorated,"status",new StringTag("minecraft:initialize_light"));
+            var matrix=List.of(original,safeDecorated,safeInitialized);
+            var targets=List.of("features","initialize_light","light");
+            int admitted=0,rejected=0;
+            for(int stage=0;stage<3;stage++)for(int target=0;target<3;target++){
+                var raw=new LinkedHashMap<>(RETRO.children());
+                raw.put("target_status",new StringTag("minecraft:"+targets.get(target)));
+                var input=with(matrix.get(stage),"retrogen",new CompoundTag(raw));
+                boolean want=stage<=target;
+                assert LegacyProtoCompletion.parkedRetrogen(input,-64,24)==want;
+                if(!want){rejected++;continue;} // native marker has already reached target
+                admitted++;
+                write(folder,input);
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    assert disk.borderProbe().orElseThrow().inspect(CENTER) instanceof TicketedStockChunks.TerrainInput;
+                    var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                    int passes=0;
+                    for(;;){
+                        if(resumed.cohort().nextDecoration()!=null)passes++;
+                        if(!resumed.cohort().advance())break;
+                    }
+                    assert passes==(stage==0?1:0):"past-features replay "+passes;
+                    var completed=resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow().document();
+                    assert Arrays.equals(completed.bytes(),safeFull.bytes());
+                    assert Arrays.equals(read(folder,CENTER),safeFull.bytes());
+                    for(var pos:required)if(!pos.equals(CENTER))assert previous.get(pos).equals(ByteBuffer.wrap(read(folder,pos))):pos;
+                    int[] old=SavedTerrainColumns.blocks(original,LEVEL),now=SavedTerrainColumns.blocks(completed,LEVEL);
+                    for(int at=64*256;at<old.length;at++)assert old[at]==now[at];
+                }
+            }
+            assert admitted==6&&rejected==3;
+            System.out.println("CAL-3243 past-features/pre-SPAWN: six physical earlier-target resumes exact "+safeFull.bytes().length+" FULL bytes, three reached-target refusals, unproved seed refused by disk and direct generation");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 }

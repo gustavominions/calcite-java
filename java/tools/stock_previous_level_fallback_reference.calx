@@ -1,0 +1,42 @@
+/// Native stock loader reference; current 0a957126, compiler ff3db0faa923.
+module stock_previous_level_fallback_reference
+import nbt.tag.{Tag}
+import server.log.{Entry}
+import std.fs.{make_dir_all, read, remove_dir_all, remove_file, temp_dir, write}
+import std.time.{DateTime}
+import storage.world.{WorldFolder, exists}
+
+fn data(name: String) -> Tag {
+    var tags = JavaHashMap<String, Tag>()
+    tags.insert(String("LevelName"), Tag.Str(name.copy()))
+    return Tag.Compound(tags)
+}
+
+fn witness(universe: String, damaged: bool) {
+    make_dir_all(universe.copy())!
+    var lines = List<Entry>()
+    let world = WorldFolder.open(universe, String("world"), mut lines)!
+    world.save_level(data("first"), mut lines)
+    world.save_level(data("second"), mut lines)
+    let current = world.resource(String("level.dat"))
+    let previous = world.resource(String("level.dat_old"))
+    let old = read(previous.copy())!
+    if damaged { write(current.copy(), [1, 2, 3])! }
+    else { remove_file(current.copy())! }
+    let now = DateTime { year: 2026, month: 10, day: 30, hour: 9, minute: 5, second: 7, milli: 0 }
+    let loaded = world.load_level(now, mut lines) ?? panic("previous level missing")
+    assert(loaded["LevelName"].to_snbt() == "\"first\"" and read(current)! == old, "previous primary differs")
+    assert(not exists(previous), "native fallback consumes old name")
+    let archive = world.resource(String("level.dat_corrupted_2026-10-30_09-05-07"))
+    if damaged { assert(read(archive)! == [1,2,3], "corrupt bytes differ") }
+    else { assert(not exists(archive), "missing primary made archive") }
+    world.close(mut lines)
+    println("native fallback damaged={damaged}: exact previous primary, old consumed")
+}
+
+pub fn main() {
+    let dir = temp_dir()!
+    witness("{dir}/missing", false)
+    witness("{dir}/damaged", true)
+    remove_dir_all(dir)!
+}

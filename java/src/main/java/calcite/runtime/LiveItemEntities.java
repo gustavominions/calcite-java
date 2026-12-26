@@ -129,6 +129,8 @@ public final class LiveItemEntities {
         /** Witness only a dry, collision-free ordinary vertical travel. */
         default Move simpleDryVertical(Vec3 feet,double width,double height,double dy){return null;}
         /** Collision-free stock-air sweep for an otherwise isolated dry adult body. */
+        /** Exact unblocked zero-input carry out of a dry stock climbable into air. */
+        default Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 clamped){return null;}
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}

@@ -8,6 +8,11 @@ import java.io.UTFDataFormatException;
 import java.util.zip.ZipException;
 import calcite.wire.ProtocolException;
 import java.nio.file.Files;
+import java.nio.channels.FileLock;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.Objects;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -18,6 +23,9 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** Narrow CAL-3121 missing/damaged primary recovery, using the journal's own hash proof. */
 final class RescueLevelIdentity {
     private record Source(byte[] bytes, boolean previous) {}
+    /** Actual captured input identities retained until the exclusive startup publishes the fallback. */
+    record Fallback(String primaryDigest,String previousDigest) {}
+    private static final DateTimeFormatter ARCHIVE_DATE=DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss",java.util.Locale.ROOT);
     private RescueLevelIdentity() {}
 
     private static boolean absent(Path path)throws IOException {
@@ -100,8 +108,9 @@ final class RescueLevelIdentity {
      * missing or damaged one. Preserve it and its logs for explicit inspection.
      * If the primary needs a journal replacement, the writer must not start
      * with the fallback identity or an unreadable file as its new base. */
-    static boolean beforeRetirement(Path world,Path rescue)throws IOException {
-        if(!source(world).previous())return false;
+    static Fallback beforeRetirement(Path world,Path rescue)throws IOException {
+        var source=source(world);
+        if(!source.previous())return null;
         for(String name:new String[]{"retiring.bin","retiring.bin.part"}){
             Path marker=rescue.resolve(name);
             try{
@@ -111,11 +120,46 @@ final class RescueLevelIdentity {
                 // The retirement marker was not present.
             }
         }
-        return true;
+        var primary=WorldTimeFiles.Image.capture(world.resolve("level.dat"));
+        var previous=WorldTimeFiles.Image.capture(world.resolve("level.dat_old"));
+        if(!Arrays.equals(previous.bytes(),source.bytes())||
+                primary.bytes()!=null&&!damaged(primary.bytes()))
+            throw new IOException("fallback level source changed during capture");
+        return new Fallback(primary.digest(),previous.digest());
     }
 
-    static void requireRestoredPrimary(Path world)throws IOException {
-        if(source(world).previous())throw new IOException("missing or damaged level.dat requires a pending journal level write");
+    /** Native recovery may leave missing/damaged primary untouched when
+     * its journal has no level write. Only after replay has finished, the
+     * actual level loader publishes the already validated previous data.
+     * Keep the valid previous bytes at their old name as well (copy-first),
+     * and durably archive a corrupt primary before its name is replaced. */
+    static void finishFallback(Path world,Fallback fallback,FileLock lease)throws IOException {
+        if(fallback==null)return;
+        if(!lease.isValid()||lease.isShared())throw new IOException("level fallback requires the exclusive world lease");
+        var chosen=source(world);
+        if(!chosen.previous()){
+            // A pending current level record or a preceding fallback stage
+            // has already published the primary; never replace it again.
+            requireCurrent(chosen.bytes(),"level.dat");
+            return;
+        }
+        var primary=WorldTimeFiles.Image.capture(world.resolve("level.dat"));
+        var previous=WorldTimeFiles.Image.capture(world.resolve("level.dat_old"));
+        if(!Objects.equals(primary.digest(),fallback.primaryDigest())||
+                !Objects.equals(previous.digest(),fallback.previousDigest())||
+                !Arrays.equals(previous.bytes(),chosen.bytes())||
+                primary.bytes()!=null&&!damaged(primary.bytes()))
+            throw new IOException("fallback level source changed before publication");
+        Path archive=null;
+        if(primary.bytes()!=null){
+            String prefix="level.dat_corrupted_"+ARCHIVE_DATE.format(LocalDateTime.now());
+            archive=world.resolve(prefix);
+            // Do not replace a prior corruption archive. Same-second cuts
+            // can keep another exact before-image with a private suffix.
+            if(!absent(archive))archive=world.resolve(prefix+"_"+java.util.UUID.randomUUID().toString());
+        }
+        WorldTimeFiles.publishPreviousLevel(primary,previous,archive);
+        requireCurrent(read(primary.path()),"level.dat");
     }
 
     static RescueJournalPlan.Plan plan(Path world,String level,Map<String,byte[]> journals,
@@ -125,11 +169,12 @@ final class RescueLevelIdentity {
         if(plan.allPastMark()!=null)RescuePastMarks.requireAll(world,plan.allPastMark());
         if(plan.timedPastMark()!=null)plan=plan.withTimed(RescuePastMarks.requireTimed(world,plan.timedPastMark()));
         if(original.previous()){
-            // Do not implicitly restore a backup or retire a journal that cannot restore the primary.
-            // The known bytes must identify the world and a current pending level write must be present.
+            // Native recovery leaves the primary as-is when there is no
+            // level record. Exact journal identity still uses the known
+            // valid backup; the actual startup loader handles fallback later.
+            if(plan.batches()==0)throw new IOException("no complete journal batches for previous level recovery");
             var replacement=plan.files().stream().filter(row->row.key().equals("level.dat")).findFirst();
-            if(replacement.isEmpty())throw new IOException("missing or damaged level.dat requires a pending journal level write");
-            requireCurrent(replacement.orElseThrow().payload(),"journal level.dat");
+            if(replacement.isPresent())requireCurrent(replacement.orElseThrow().payload(),"journal level.dat");
         }
         return plan;
     }

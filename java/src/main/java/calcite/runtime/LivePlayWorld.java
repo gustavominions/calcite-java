@@ -405,6 +405,11 @@ public final class LivePlayWorld {
             return Optional.empty();
         int before = level.block(pos).orElseThrow(() -> new IOException("edited block lost its ticket"));
         if(wetSpongePlacement!=null){
+            var nested=activePublication==null?wetSpongePlacement.reentrantSourceSponge(pos,before,state,flags):null;
+            if(nested!=null){
+                if(!nested.equals(wetSpongePlacement.reentrantSourceSponge(pos,before,state,flags)))return Optional.empty();
+                return commitSourceSponge(pos,nested.removals(),wetSpongePlacement,nested.deferredTimers());
+            }
             var plan=wetSpongePlacement.sourceSponge(pos,before,state,flags);
             if(plan!=null)return replaceSourceSponge(pos,plan,wetSpongePlacement);
         }
@@ -473,6 +478,9 @@ public final class LivePlayWorld {
      * ordered source-water flags11, final wet flags2, then registered sound. */
     private Optional<LiveChunkEditor.Edit> replaceSourceSponge(BlockPos pos,List<LiveWaterBlocks.WaterRemoval> plan,LiveWaterBlocks owner)throws IOException{
         if(plan.isEmpty()||!plan.equals(owner.sourceSponge(pos,owner.air(),owner.sponge(),3)))return Optional.empty();
+        return commitSourceSponge(pos,plan,owner,null);
+    }
+    private Optional<LiveChunkEditor.Edit> commitSourceSponge(BlockPos pos,List<LiveWaterBlocks.WaterRemoval> plan,LiveWaterBlocks owner,List<BlockPos> deferredTimers)throws IOException{
         int air=owner.air(),wet=owner.wetSponge(),source=owner.water();
         var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(center);
         if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),wet)||level.block(pos).orElse(-1)!=air)return Optional.empty();
@@ -490,7 +498,16 @@ public final class LivePlayWorld {
             queueReplacement(waterEdit,source,11,null,removal.nativeTimerAttempts());first=false;
         }
         var wetUpdate=new calcite.wire.PlayBlockActionPackets.Update(pos.pack(),wet);
-        queueReplacement(new LiveChunkEditor.Edit(wetUpdate,List.of(),List.of()),air,2,new PowerFeedback(null,()->owner.normalizedSpongeAbsorbed(pos)));
+        queueReplacement(new LiveChunkEditor.Edit(wetUpdate,List.of(),List.of()),air,2,new PowerFeedback(null,()->{
+            owner.normalizedSpongeAbsorbed(pos);
+            if(deferredTimers!=null){
+                owner.replaySpongeWaterTicks(deferredTimers);
+                // Native outer BFS took its first water before reentry. Its
+                // same-state wet set sends no redundant block update, but
+                // sponge_absorb_with_notice still emits the second sound.
+                owner.normalizedSpongeAbsorbed(pos);
+            }
+        }),deferredTimers);
         flush();
         return Optional.of(new LiveChunkEditor.Edit(wetUpdate,step.changes(),step.lights()));
     }
@@ -500,7 +517,8 @@ public final class LivePlayWorld {
     List<BlockPos> spongeWaterTicks(BlockPos pos,int state,int flags){
         check();var active=activePublication;
         if(active==null||active.spongeWaterTicks()==null)return null;
-        if(flags!=11||state!=wetSpongePlacement.air()||active.edit().block()==null||active.edit().block().packedPosition()!=pos.pack())
+        if((flags!=11||state!=wetSpongePlacement.air())&&(flags!=2||state!=wetSpongePlacement.wetSponge())
+                ||active.edit().block()==null||active.edit().block().packedPosition()!=pos.pack())
             throw new IllegalStateException("wrong sponge water publication");
         return active.spongeWaterTicks();
     }

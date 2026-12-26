@@ -46,26 +46,42 @@ final class LegacyProtoCompletion {
         return pastSpawnRetrogen(retro);
     }
 
-    private static boolean pastSpawnRetrogen(CompoundTag retro) {
+    private static final List<String> RETRO_STAGE=List.of("terrain","features","initialize_light","light","spawn","full");
+    private static String retrogenTarget(CompoundTag retro) {
         var decoded=ChunkNbtSnapshot.savedRetrogen(retro);
-        if(decoded==null)return false;
+        if(decoded==null)return "";
         var r=decoded.children();
+        String target=path(r.get("target_status"));
         if(!(r.get("has_below_zero_retrogen") instanceof ByteTag flag)||flag.value()==0
-                ||!Set.of("spawn","full").contains(path(r.get("target_status")))
-                ||!(r.get("statuses_to_rerun") instanceof ListTag stages))return false;
+                ||RETRO_STAGE.indexOf(target)<1
+                ||!(r.get("statuses_to_rerun") instanceof ListTag stages))return "";
         var seen=new HashSet<String>();
         for(var entry:stages.elements()) {
             String stage=path(entry);
-            if(!STAGES.contains(stage)||!seen.add(stage))return false;
+            if(!STAGES.contains(stage)||!seen.add(stage))return "";
         }
-        return seen.contains("terrain")&&seen.contains("features");
+        return seen.contains("terrain")&&seen.contains("features")?target:"";
+    }
+    private static boolean pastSpawnRetrogen(CompoundTag retro) {
+        return Set.of("spawn","full").contains(retrogenTarget(retro));
+    }
+    // Only use this after parkedRetrogen/savedPrefix validation. Before SPAWN the
+    // native initial-mob step is still due unless the existing stock seed proves empty.
+    static boolean parkedNeedsSpawnProof(ChunkNbtDocument doc){
+        return doc.tag().children().get("retrogen") instanceof CompoundTag r
+                &&Set.of("features","initialize_light","light").contains(path(r.children().get("target_status")));
+    }
+    static boolean initialStockSpawnEmpty(long seed,ChunkPos at){
+        var random=WorldgenRandom.legacy(0);
+        random.setDecorationSeed(seed,at.x()<<4,at.z()<<4);
+        return random.nextFloat()>=0.1f;
     }
 
     /**
      * CAL-3243: a parked below-zero chunk is not a new retrogen job. The saved terrain,
      * biome inputs and pending work must survive, and the FEATURES pass must not be
-     * repeated if it was already parked decorated (FEATURES or INITIALIZE_LIGHT). Both supported targets imply past
-     * features and past spawn. This admission is intentionally only for the unlit,
+     * repeated if it was already parked decorated (FEATURES or INITIALIZE_LIGHT). All supported targets imply past features;
+     * targets before SPAWN additionally require the ordinary stock empty-spawn proof. This admission is intentionally only for the unlit,
      * structure/entity-free stock Overworld prefix; the cohort supplies FULL dependencies.
      */
     static boolean parkedRetrogen(ChunkNbtDocument doc,int minY,int sections) {
@@ -74,7 +90,8 @@ final class LegacyProtoCompletion {
         if(!(f.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||!Set.of("terrain","features","initialize_light").contains(path(f.get("status")))
                 ||!(f.get("retrogen") instanceof CompoundTag r)
-                ||!pastSpawnRetrogen(r)||!emptyStructures(f.get("structures")))return false;
+                ||RETRO_STAGE.indexOf(retrogenTarget(r))<=RETRO_STAGE.indexOf(path(f.get("status")))
+                ||!emptyStructures(f.get("structures")))return false;
         var raw=r.children();
         // A parked modern record has typed, already serialized metadata. Do not repair
         // ambiguous records at admission (the historical datafixer owns normalization).
@@ -82,6 +99,9 @@ final class LegacyProtoCompletion {
                 ||!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8)
             return false;
         for(var stage:stages.elements())if(!STAGES.contains(path(stage)))return false;
+        if(parkedNeedsSpawnProof(doc)&&(!new ByteTag((byte)1).equals(raw.get("has_below_zero_retrogen"))
+                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(raw.keySet())))
+            return false;
         if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
                 ||words.value().length>4))return false;
         for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;

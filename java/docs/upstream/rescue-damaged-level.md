@@ -20,11 +20,45 @@ private copy (unchanged source), raw damaged primary archived under
 untouched neighboring chunk and second cold reopen. An actual denied
 POSIX read leaves the world and journal untouched, and a subsequent
 readable start recovers. Wrong/invalid backup, readable wrong root,
-bounded decoder refusal, no pending level write, no journal and pending
-retirement are conservative refusals.
+bounded decoder refusal and pending retirement remain conservative
+refusals.
 
-The native no-pending-level case can finish recovery while leaving the
-damaged primary and reading the previous metadata later. Java still
-requires a pending current primary replacement. Native time/size-only
-identity, timed retry and provider-specific recovery are not claimed.
-No storage authorization or rejoin behavior changes.
+## No-pending level write and actual startup fallback
+
+Native `storage.world.WorldFolder.load_level` reads the previous metadata
+after replay has left a missing or damaged primary. The direct pinned
+native witness `java/tools/stock_previous_level_fallback_reference.calx`
+(source SHA-256
+`71ebc3ed320e7b4264721bd3bd1fd253aa3d297713811555643e99f1862cb24a`,
+executable SHA-256
+`a60916e573d5993815c5a787550160219bbd0a25390a4db945d042bd27f1595f`)
+confirmed both missing and damaged cases: exact previous bytes become
+primary, old name is consumed, raw damaged bytes are archived.
+
+Java now allows exact-known backup identity when a complete journal
+does not contain a level write. A journal-only private copy still leaves
+the primary untouched; it applies only the actual recorded targets. The
+ordinary rescue-enabled startup under its exclusive lease then publishes
+the verified previous metadata before opening the new journal writer.
+The same fallback handles a standalone missing/damaged primary after a
+cut with no active logs.
+
+The Java metadata owner durably archives an existing damaged primary
+before atomically publishing the previous bytes. It deliberately
+retains the exact valid backup at `level.dat_old` (copy-first, like Java's
+other metadata writers), rather than consuming that filename as native
+does. This is exact primary/archive recovery, **not** raw directory
+equivalence to the native move sequence. No existing corruption archive
+is overwritten.
+
+The physical tests include missing/damaged/marked no-pending startup,
+journal-only private copy plus subsequent boot, no-log fallback,
+existing archive preserved, an actual denied folder/next retry, the
+ordinary metadata save and the existing reopened first-level saver;
+exact primary/archive/backup bytes and untouched physical Anvil sibling
+are checked at their respective publication cuts, then on cold reopen.
+A denied read, readable incompatible data, decoder quota, invalid
+previous metadata, mismatched journal identity or an ambiguous
+retirement remains refused. Native time/size-only identity, timed
+retry and provider-specific recovery are not claimed. No storage
+authorization or rejoin behavior changes.

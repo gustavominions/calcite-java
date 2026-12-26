@@ -1096,12 +1096,8 @@ public final class SavedWorldStart implements AutoCloseable {
         if(!(type.equals(OVERWORLD)&&noise.equals(OVERWORLD)||type.equals(NETHER)&&noise.equals("minecraft:nether"))
                 ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())return at->false;
         long seed=longValue(settings.children().get("seed"),true);
-        return at->{
-            // Even nonempty creature lists cannot start a pack above the largest stock biome chance.
-            var random=WorldgenRandom.legacy(0);
-            random.setDecorationSeed(seed,at.x()<<4,at.z()<<4);
-            return random.nextFloat()>=0.1f;
-        };
+        // Even nonempty creature lists cannot start a pack above the largest stock biome chance.
+        return at->LegacyProtoCompletion.initialStockSpawnEmpty(seed,at);
     }
 
     // CAL-2966: report failed writes on the storage lane itself. A quiet level may
@@ -1372,7 +1368,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 active();requireKnownSave();
                 if(!readData(settings,true,"world_gen_settings").equals(expectedSettings))throw new IOException("stock generation settings changed");
             }
-            private boolean litRetrogenOwner(){
+            private boolean guardedRetrogenOwner(){
                 return savedNoise&&OVERWORLD.equals(dimension)&&OVERWORLD.equals(realm.type())
                         &&new StringTag("minecraft:overworld").equals(generatorSettings.get("settings"))
                         &&feed.usesVanillaRegistries()&&!dataPacks.hasWorldChanges();
@@ -1380,7 +1376,9 @@ public final class SavedWorldStart implements AutoCloseable {
             private boolean resumableTerrain(ChunkNbtDocument doc){
                 return savedNoise&&(LegacyProtoCompletion.terrain(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&emptySpawn.test(doc.position())||OVERWORLD.equals(realm.type())
-                        &&LegacyProtoCompletion.parkedRetrogen(doc,realm.bounds().minY(),realm.bounds().sections()));
+                        &&LegacyProtoCompletion.parkedRetrogen(doc,realm.bounds().minY(),realm.bounds().sections())
+                        &&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)
+                        ||guardedRetrogenOwner()&&emptySpawn.test(doc.position())));
             }
             public Optional<TicketedStockChunks.BorderProbe> borderProbe(){
                 return Optional.of(new TicketedStockChunks.BorderProbe(){
@@ -1397,7 +1395,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 // The level-34 holder still carries the exact
                                 // physical source, not a normalized receipt.
                                 var marked=canonicalExistingProtoMarks(doc);
-                                if(!(marked.tag().children().containsKey("retrogen")&&litRetrogenOwner()&&LegacyProtoCompletion.litRetrogen(marked,realm.bounds()))
+                                if(!(marked.tag().children().containsKey("retrogen")&&guardedRetrogenOwner()&&LegacyProtoCompletion.litRetrogen(marked,realm.bounds()))
                                         &&!LegacyProtoCompletion.readyToPromote(marked,
                                         emptySpawn.test(at),!named(doc).isEmpty(),realm.bounds()))return TicketedStockChunks.BorderSlot.OCCUPIED;
                                 return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
@@ -1546,7 +1544,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     normalized=version==ChunkNbtDocument.DATA_VERSION_26_4_1?canonicalExistingProtoMarks(input):input;
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
                     var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
-                    if(promotion.isEmpty()&&normalized.tag().children().containsKey("retrogen")&&litRetrogenOwner()){
+                    if(promotion.isEmpty()&&normalized.tag().children().containsKey("retrogen")&&guardedRetrogenOwner()){
                         var lit=LegacyProtoCompletion.promoteLitRetrogen(normalized,realm.bounds());
                         if(lit.isPresent()){
                             if(!(generator instanceof StockWorldGeneration stock)

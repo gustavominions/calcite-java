@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Finite fresh-world stock feature cohort. Work is owner-confined and
@@ -127,6 +128,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         saved=Map.copyOf(byPosition);
         var centerInput=saved.get(center);
         savedTerrain=centerInput!=null&&LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16);
+        if(savedTerrain&&LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)
+                &&(!name.equals("minecraft:overworld")||!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
+            throw new UnsupportedOperationException("parked retrogen still requires an initial-mob generation step");
         savedRetroDecorated=savedTerrain&&centerInput.status().filter(s->s.equals("features")||s.equals("minecraft:features")||s.equals("initialize_light")||s.equals("minecraft:initialize_light")).isPresent();
         blendRegion=new LegacyTerrainBlender.Region(saved.values());
         this.seed=seed;
@@ -350,7 +354,12 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 ||flag.value()==0) return false;
         if(!(retro.children().get("target_status") instanceof StringTag target)) return false;
         String status=target.value().replace("minecraft:","");
-        return status.equals("spawn")||status.equals("full");
+        if(status.equals("spawn")||status.equals("full"))return true;
+        // A structurally admitted parked prefix with a pre-SPAWN target still
+        // had features in its original chunk. Its new decoration is below zero.
+        return Set.of("features","initialize_light","light").contains(status)
+                &&document.status().map(s->s.replace("minecraft:",""))
+                .filter(s->Set.of("terrain","features","initialize_light").contains(s)).isPresent();
     }
 
     private static boolean rerunsBiomes(ChunkNbtDocument document) {

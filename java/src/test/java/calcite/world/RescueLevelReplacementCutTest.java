@@ -30,21 +30,30 @@ public final class RescueLevelReplacementCutTest {
                 startup(temp.resolve("marked"),true);
                 damagedStartup(temp.resolve("damaged-unmarked"),false);
                 damagedStartup(temp.resolve("damaged-marked"),true);
+                previousOnlyStartup(temp.resolve("previous-only-missing"),false,false);
+                previousOnlyStartup(temp.resolve("previous-only-damaged"),true,false);
+                previousOnlyStartup(temp.resolve("previous-only-marked"),true,true);
+                fallbackThenSave(temp.resolve("fallback-then-save"));
+                fallbackReopenedStartup(temp.resolve("fallback-reopened"));
             }
             if(args.length==0||args[0].equals("copy")){
                 copy(temp.resolve("copy"));
                 damagedCopy(temp.resolve("damaged-copy"));
+                previousOnlyCopy(temp.resolve("previous-only-copy"),true);
+                previousOnlyCopy(temp.resolve("previous-only-missing-copy"),false);
             }
             if(args.length==0){
                 reject(temp.resolve("other-primary"),"other-primary");
                 reject(temp.resolve("unknown-previous"),"unknown-previous");
-                reject(temp.resolve("without-pending-level"),"without-pending-level");
-                reject(temp.resolve("damaged-without-pending"),"damaged-without-pending");
+                // Native no-pending replacement now has dedicated positive cases above.
                 reject(temp.resolve("damaged-unknown-previous"),"damaged-unknown-previous");
                 reject(temp.resolve("damaged-invalid-previous"),"damaged-invalid-previous");
                 reject(temp.resolve("readable-wrong-root"),"readable-wrong-root");
                 reject(temp.resolve("depth-budget"),"depth-budget");
-                damagedWithoutJournal(temp.resolve("damaged-without-journal"));
+                fallbackWithoutJournal(temp.resolve("damaged-without-journal"),true);
+                fallbackWithoutJournal(temp.resolve("missing-without-journal"),false);
+                deniedFallbackDirectory(temp.resolve("denied-fallback-dir"));
+                archiveCollision(temp.resolve("archive-collision"));
                 deniedPrimary(temp.resolve("denied-primary"));
                 reject(temp.resolve("directory-primary"),"directory-primary");
                 reject(temp.resolve("invalid-previous"),"invalid-previous");
@@ -58,7 +67,7 @@ public final class RescueLevelReplacementCutTest {
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
-        System.out.println("RescueLevelReplacementCutTest: native missing/damaged primary, exact backup hash, pending metadata, marked startup/private copy and conservative denial controls");
+        System.out.println("RescueLevelReplacementCutTest: native missing/damaged primary, exact backup hash, pending and no-pending journal, previous-level startup, marked/private copy and conservative denial controls");
     }
 
     private static Fixture fixture(Path parent,boolean withLevel)throws Exception {
@@ -178,14 +187,189 @@ public final class RescueLevelReplacementCutTest {
         check(Arrays.equals(f.journal,Files.readAllBytes(f.rescue.resolve(NAME))),"source journal changed");
     }
 
-    private static void damagedWithoutJournal(Path parent)throws Exception{
-        var f=fixture(parent,true);var damaged=Arrays.copyOf(f.next,12);
-        Files.write(f.world.resolve("level.dat"),damaged,StandardOpenOption.CREATE_NEW);Files.delete(f.rescue.resolve(NAME));
-        refuses(()->{try(var ignored=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){}});
-        check(Arrays.equals(damaged,Files.readAllBytes(f.world.resolve("level.dat"))),"no-journal startup modified primary");
-        check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"no-journal startup modified backup");
-        check(Arrays.equals(f.raw,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"no-journal startup modified region");
-        try(var entries=Files.list(f.rescue)){check(entries.count()==0,"damaged primary became a fresh journal identity");}
+    private static List<Path> corruptionArchives(Path world)throws IOException{
+        try(var entries=Files.newDirectoryStream(world,"level.dat_corrupted_*")){
+            var result=new java.util.ArrayList<Path>();for(var p:entries)result.add(p);return List.copyOf(result);
+        }
+    }
+
+    private static void checkPreviousPublished(Path world,Fixture f,byte[] corrupt,boolean terrainReplayed)throws Exception{
+        check(Arrays.equals(f.old,Files.readAllBytes(world.resolve("level.dat"))),"previous metadata not restored exactly");
+        check(Arrays.equals(f.old,Files.readAllBytes(world.resolve("level.dat_old"))),"valid previous backup changed");
+        var archives=corruptionArchives(world);
+        if(corrupt==null)check(archives.isEmpty(),"missing primary manufactured corruption archive");
+        else{
+            check(archives.size()==1,"expected one raw primary archive: "+archives);
+            check(Arrays.equals(corrupt,Files.readAllBytes(archives.getFirst())),"damaged primary archive differs");
+        }
+        if(terrainReplayed){
+            try(var file=AnvilRegionFile.openReadOnly(world.resolve(REGION),0,0)){
+                check(Arrays.equals(f.update,file.readJournalRecord(AT).orElseThrow()),"no-pending journal terrain not recovered");
+                check(Arrays.equals(f.sibling,file.readJournalRecord(OTHER).orElseThrow()),"no-pending untouched sibling differs");
+            }
+        }else check(Arrays.equals(f.raw,Files.readAllBytes(world.resolve(REGION).resolve(AT.regionFilename()))),"standalone fallback changed terrain");
+    }
+
+    /** Native recover() replays terrain without inventing a level write;
+     * the real startup loader then publishes its known previous metadata. */
+    private static void previousOnlyStartup(Path parent,boolean damaged,boolean marked)throws Exception{
+        var f=fixture(parent,false);byte[] corrupt=damaged?Arrays.copyOf(f.next,12):null;
+        if(corrupt!=null)Files.write(f.world.resolve("level.dat"),corrupt,StandardOpenOption.CREATE_NEW);
+        Path marker=null;
+        if(marked){
+            try(var lock=FileChannel.open(f.world.resolve("session.lock"),StandardOpenOption.WRITE);var held=lock.lock()){
+                marker=NativeRecoveryAttempt.mark(f.world,f.rescue,"world",held,Map.of(NAME,f.journal));
+                check(marker!=null,"no-pending attempt missing");
+            }
+            if(corrupt!=null)check(Arrays.equals(corrupt,Files.readAllBytes(f.world.resolve("level.dat"))),"mark wrote primary");
+            else check(Files.notExists(f.world.resolve("level.dat")),"mark created missing primary");
+        }
+        long expected;
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            expected=owner.metadata().time();
+            check(expected!=123,"nonexistent journal level write was invented");
+        }
+        checkPreviousPublished(f.world,f,corrupt,true);
+        Path archive;
+        try(var entries=Files.newDirectoryStream(f.rescue,"applied-*")){
+            var it=entries.iterator();check(it.hasNext(),"no-pending journal archive missing");
+            archive=it.next();check(!it.hasNext(),"ambiguous journal archive");
+        }
+        check(Arrays.equals(f.journal,Files.readAllBytes(archive.resolve(NAME))),"no-pending journal archive changed");
+        check(Files.notExists(archive.resolve("replaced/level.dat")),"replay manufactured a level target");
+        check(Arrays.equals(f.raw,Files.readAllBytes(archive.resolve("replaced").resolve(REGION).resolve(AT.regionFilename()))),"no-pending raw region before-image");
+        if(marker!=null)check(Files.notExists(marker),"no-pending changing marker not completed");
+        var complete=Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()));
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()==expected,"no-pending second startup read different metadata");
+        }
+        checkPreviousPublished(f.world,f,corrupt,true);
+        check(Arrays.equals(complete,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"no-pending cold reopen changed region");
+    }
+
+    /** The ordinary metadata owner can immediately save after fallback,
+     * rotating the restored valid bytes rather than the damaged primary. */
+    private static void fallbackThenSave(Path parent)throws Exception{
+        var f=fixture(parent,false);var corrupt=Arrays.copyOf(f.next,12);
+        Files.write(f.world.resolve("level.dat"),corrupt,StandardOpenOption.CREATE_NEW);
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            checkPreviousPublished(f.world,f,corrupt,true);
+            var save=owner.prepareStockClockSave();
+            owner.rescueTick(4567);save.flush(4567,save.start().clocks(),2222);
+            check(LevelDatFile.readCurrent(f.world).time()==4567,"ordinary clock owner cannot save after fallback");
+            check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"first ordinary save rotated corrupt rather than valid previous");
+        }
+        var archives=corruptionArchives(f.world);check(archives.size()==1&&Arrays.equals(corrupt,Files.readAllBytes(archives.getFirst())),"ordinary save changed corrupt archive");
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()==4567,"ordinary saved time did not reopen");
+        }
+    }
+
+    /** Real reopened stock startup hands the now-valid previous data to its
+     * already existing first metadata saver, with no new writer before it. */
+    private static void fallbackReopenedStartup(Path parent)throws Exception{
+        var f=fixture(parent,false);var corrupt=Arrays.copyOf(f.next,12);
+        Files.write(f.world.resolve("level.dat"),corrupt,StandardOpenOption.CREATE_NEW);
+        try(var owner=SavedWorldStart.openForReopenedStockStartup(f.world,f.rescue,"world",16L<<20,2333);
+                var lane=java.util.concurrent.Executors.newSingleThreadExecutor()){
+            checkPreviousPublished(f.world,f,corrupt,true);
+            try(var logs=Files.newDirectoryStream(f.rescue,"journal-*.bin")){check(!logs.iterator().hasNext(),"startup journal named before first metadata saver");}
+            check(owner.enqueueStockFirstLevel(lane),"no first level saver after fallback");
+            check(owner.prepareStockClockSave().start().metadata().equals(LevelDatFile.readCurrent(f.world)),"refreshed fallback metadata differs");
+            check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"first saver lost valid fallback backup");
+            var archives=corruptionArchives(f.world);check(archives.size()==1&&Arrays.equals(corrupt,Files.readAllBytes(archives.getFirst())),"first saver changed corrupt primary archive");
+            try(var logs=Files.newDirectoryStream(f.rescue,"journal-*.bin")){
+                var it=logs.iterator();check(it.hasNext(),"new journal absent");
+                var read=RescueJournalFrames.read(Files.readAllBytes(it.next()));
+                check(read.header().levelHash().equals(SavedWorldWritePlan.digest(Files.readAllBytes(f.world.resolve("level.dat")))),"new journal named corrupt fallback identity");
+                check(!it.hasNext(),"ambiguous new journal");
+            }
+        }
+        var opened=Files.readAllBytes(f.world.resolve("level.dat"));
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(Arrays.equals(opened,Files.readAllBytes(f.world.resolve("level.dat"))),"refreshed fallback changed on cold reopen");
+        }
+    }
+
+    /** Pure offline replay leaves the primary untouched, as native recover()
+     * does. Its subsequent ordinary rescue-enabled startup consumes the same
+     * current validated backup, without changing the original source. */
+    private static void previousOnlyCopy(Path parent,boolean damaged)throws Exception{
+        var f=fixture(parent,false);byte[] corrupt=damaged?Arrays.copyOf(f.next,12):null;
+        if(corrupt!=null)Files.write(f.world.resolve("level.dat"),corrupt,StandardOpenOption.CREATE_NEW);
+        var preview=OfflineWorldRecovery.preview(f.world,f.rescue,"world");
+        check(preview.files()==0&&preview.records()==1,"no-pending preview invented level file");
+        Path dest=parent.resolve("copy");
+        check(OfflineWorldRecovery.recover(f.world,f.rescue,dest,"world",57).equals(new StockRescueReplay.Applied(0,1)),"no-pending copy replay");
+        if(corrupt==null)check(Files.notExists(dest.resolve("level.dat")),"offline replay created level without record");
+        else check(Arrays.equals(corrupt,Files.readAllBytes(dest.resolve("level.dat"))),"offline replay changed damaged primary");
+        check(Arrays.equals(f.old,Files.readAllBytes(dest.resolve("level.dat_old"))),"offline replay changed previous");
+        check(corruptionArchives(dest).isEmpty(),"offline replay prematurely archived primary");
+        Path newRescue=Files.createDirectory(parent.resolve("copy-rescue"));
+        try(var owner=SavedWorldStart.openWithRescueJournal(dest,newRescue,"world",16L<<20)){
+            check(owner.metadata().time()!=123,"copy loader invented level record");
+        }
+        checkPreviousPublished(dest,f,corrupt,true);
+        if(corrupt==null)check(Files.notExists(f.world.resolve("level.dat")),"source changed by private copy");
+        else check(Arrays.equals(corrupt,Files.readAllBytes(f.world.resolve("level.dat"))),"source damaged primary changed");
+        check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"source backup changed");
+        check(Arrays.equals(f.raw,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"source region changed");
+        check(Arrays.equals(f.journal,Files.readAllBytes(f.rescue.resolve(NAME))),"source journal changed");
+    }
+
+    /** An interrupted loader may start with no active logs and the previous
+     * file still present; the same native fallback must finish this cut. */
+    private static void fallbackWithoutJournal(Path parent,boolean damaged)throws Exception{
+        var f=fixture(parent,false);byte[] corrupt=damaged?Arrays.copyOf(f.next,12):null;
+        if(corrupt!=null)Files.write(f.world.resolve("level.dat"),corrupt,StandardOpenOption.CREATE_NEW);
+        Files.delete(f.rescue.resolve(NAME));
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()!=123,"standalone fallback derived a nonexistent journal level");
+        }
+        checkPreviousPublished(f.world,f,corrupt,false);
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()!=123,"standalone fallback cold reopen time");
+        }
+        checkPreviousPublished(f.world,f,corrupt,false);
+    }
+
+    private static void deniedFallbackDirectory(Path parent)throws Exception{
+        var f=fixture(parent,false);var corrupt=Arrays.copyOf(f.next,12);
+        Files.write(f.world.resolve("level.dat"),corrupt,StandardOpenOption.CREATE_NEW);Files.delete(f.rescue.resolve(NAME));
+        if(!Files.getFileStore(f.world).supportsFileAttributeView("posix"))return;
+        var permissions=Files.getPosixFilePermissions(f.world);
+        boolean denied=false;
+        try{
+            Files.setPosixFilePermissions(f.world,java.nio.file.attribute.PosixFilePermissions.fromString("r-x------"));
+            try{var probe=Files.createTempFile(f.world,"fallback-probe-",".tmp");Files.delete(probe);}
+            catch(java.nio.file.AccessDeniedException refused){denied=true;}
+            if(!denied)return;
+            refuses(()->{try(var ignored=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){}});
+            check(Arrays.equals(corrupt,Files.readAllBytes(f.world.resolve("level.dat"))),"denied fallback changed primary");
+            check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"denied fallback changed backup");
+            try(var entries=Files.list(f.rescue)){check(entries.count()==0,"denied fallback started writer");}
+        }finally{Files.setPosixFilePermissions(f.world,permissions);}
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()!=123,"retry after denied fallback failed");
+        }
+        checkPreviousPublished(f.world,f,corrupt,false);
+        System.out.println("actual denied fallback directory left inputs intact; next startup completed");
+    }
+
+    private static void archiveCollision(Path parent)throws Exception{
+        var f=fixture(parent,false);var corrupt=Arrays.copyOf(f.next,12);
+        Files.write(f.world.resolve("level.dat"),corrupt,StandardOpenOption.CREATE_NEW);Files.delete(f.rescue.resolve(NAME));
+        var prefix="level.dat_corrupted_"+java.time.LocalDateTime.now().format(
+                java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss",java.util.Locale.ROOT));
+        var existing=f.world.resolve(prefix);byte[] sentinel={9,8,7};Files.write(existing,sentinel,StandardOpenOption.CREATE_NEW);
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()!=123,"archive collision fallback failed");
+        }
+        check(Arrays.equals(sentinel,Files.readAllBytes(existing)),"older corruption archive overwritten");
+        var archives=corruptionArchives(f.world);check(archives.size()==2,"expected prior and new archives");
+        for(var archive:archives)if(!archive.equals(existing))check(Arrays.equals(corrupt,Files.readAllBytes(archive)),"new raw archive differs");
+        check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat"))),"archive collision changed level");
+        check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"archive collision changed backup");
     }
 
     private static void deniedPrimary(Path parent)throws Exception{

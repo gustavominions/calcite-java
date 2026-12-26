@@ -152,6 +152,85 @@ final class LiveWaterBlocks implements WaterBlocks.World {
         }
         return List.copyOf(plan);
     }
+    record ReentrantSponge(List<WaterRemoval> removals,List<BlockPos> deferredTimers){}
+    /** Multiple direct plain sources: the first outer removal wakes the
+     * native collecting neighbor updater. Its reentrant search takes the
+     * other sources, queues their updates, and turns the sponge wet before
+     * those queued neighbor/shape updates observe the final inner palette.
+     * Accept only a proved same-column footprint whose outer search cannot
+     * take another source after the inner search returns. */
+    ReentrantSponge reentrantSourceSponge(BlockPos pos,int before,int after,int flags){
+        if(!boundedBfsReplay||before!=air||after!=sponge||flags!=3||fluids.evaporates())return null;
+        var removed=new HashSet<BlockPos>();
+        var preview=new SpongePreview(pos,removed);BlockPos first=null;int throats=0;
+        for(var side:VISIT){
+            var at=side.move(pos);int cell=preview.source(at);
+            if(cell<0)return null;
+            if(cell>0){if(first==null)first=at;throats++;}
+        }
+        if(throats<2)return null;
+        removed.add(first);
+        var firstTimers=new ArrayList<BlockPos>();
+        // The original Multi update pauses at the sponge itself.
+        for(var side:NEIGHBORS){
+            var at=side.move(first);if(at.equals(pos))break;
+            if(!preview.timer(at,firstTimers))return null;
+        }
+        var removals=new ArrayList<WaterRemoval>();removals.add(new WaterRemoval(first,List.copyOf(firstTimers)));
+        var inner=new ArrayList<BlockPos>();var queue=new ArrayDeque<Visit>();var seen=new HashSet<BlockPos>();
+        queue.addLast(new Visit(pos,0));
+        while(!queue.isEmpty()){
+            var visit=queue.removeFirst();var at=visit.pos();if(!seen.add(at))continue;
+            if(!at.equals(pos)){
+                int cell=preview.source(at);
+                if(cell<0)return null;
+                if(cell==0)continue;
+                removed.add(at);inner.add(at);
+                if(inner.size()==64)break;
+            }
+            if(visit.depth()<6)for(var side:VISIT)queue.addLast(new Visit(side.move(at),visit.depth()+1));
+        }
+        if(inner.isEmpty())return null;
+        for(var at:inner)removals.add(new WaterRemoval(at,List.of()));
+        // The outer search has only taken its first source. If its pending
+        // origin/first-source frontier contains water after reentry, that
+        // more complicated outer continuation is intentionally not admitted.
+        for(var side:VISIT)
+            if(preview.source(side.move(pos))!=0||preview.source(side.move(first))!=0)return null;
+        // While the original Multi is running, each inner removal adds one
+        // Multi and six Shape updates. Wet adds six shape updates, for at
+        // most 455 chained updates (including the outer Multi). Native
+        // runUpdates pushes the added entries in reverse, so execution order
+        // is insertion order, sampling the final inner palette.
+        var deferred=new ArrayList<BlockPos>();
+        for(var at:inner)for(var order:List.of(NEIGHBORS,SHAPES))for(var side:order)
+            if(!preview.timer(side.move(at),deferred))return null;
+        // Wet's queued shapes and the rest of the original Multi/Shape
+        // cannot touch water, as the two frontiers were just proved dry.
+        return new ReentrantSponge(List.copyOf(removals),List.copyOf(deferred));
+    }
+    private final class SpongePreview {
+        private final BlockPos origin;
+        private final HashSet<BlockPos> removed;
+        SpongePreview(BlockPos origin,HashSet<BlockPos> removed){this.origin=origin;this.removed=removed;}
+        // 1: ordinary held same-column source; 0: proved plain/no water;
+        // -1: unknown, remote source or any unsupported neighbor fact.
+        int source(BlockPos at){
+            if(at.equals(origin)||removed.contains(at))return 0;
+            var cell=world.state(at);if(cell.isEmpty())return -1;
+            int state=cell.getAsInt();
+            if(state!=water())return plainDry(state)?0:-1;
+            return at.chunk().equals(origin.chunk())?1:-1;
+        }
+        boolean timer(BlockPos at,List<BlockPos> output){
+            int cell=source(at);if(cell<0)return false;if(cell==0)return true;
+            for(var side:VISIT)if(source(side.move(at))<0)return false;
+            output.add(at);return true;
+        }
+    }
+    void replaySpongeWaterTicks(List<BlockPos> timers){
+        for(var at:timers)fluids.scheduleDefault(at,fluids.waterFluid());
+    }
     void normalizedSpongeAbsorbed(BlockPos pos){
         if(world.state(pos).orElse(-1)!=wet)throw new IllegalStateException("normalized sponge lost wet state");
         fluids.stockSound(pos,"minecraft:block.sponge.absorb",1f,1f);

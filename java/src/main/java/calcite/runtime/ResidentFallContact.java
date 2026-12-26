@@ -54,6 +54,9 @@ final class ResidentFallContact {
         var still=new Vec3(0,0,0);
         return afterLivingEffects(cells,body,feet,width,height,still,still,prior,false,true);
     }
+    static boolean stockClimbableState(int state){
+        return state>0&&state<REG.blockStates().size()&&CLIMBABLE[REG.blockType(state)];
+    }
     static boolean stationaryResetBlock(int state){
         if(state<=0||state>=REG.blockStates().size())return false;
         int type=REG.blockType(state);
