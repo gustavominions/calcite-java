@@ -1,5 +1,6 @@
 package calcite;
 
+import calcite.world.VerifiedVanillaBundle;
 import calcite.game.BlockPos;
 import calcite.game.MovementShapeCatalog;
 import calcite.runtime.LiveFluidWorld;
@@ -78,6 +79,21 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                        BiConsumer<String,LiveChunkEditor.Edit> publish,
                        java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps,boolean loadLanguage,
                        java.util.function.ToLongFunction<String> levelSeeds)throws IOException {
+        this(assets,wireRegistry,publications,publish,runsNormally,broadcastConsoleToOps,loadLanguage,
+                levelSeeds,VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar")));
+    }
+
+    OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
+                       BiConsumer<String,LiveChunkEditor.Edit> publish,
+                       java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps,boolean loadLanguage,
+                       VerifiedVanillaBundle bundle)throws IOException {
+        this(assets,wireRegistry,publications,publish,runsNormally,broadcastConsoleToOps,loadLanguage,entropySeeds(),bundle);
+    }
+
+    private OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
+                       BiConsumer<String,LiveChunkEditor.Edit> publish,
+                       java.util.function.BooleanSupplier runsNormally,boolean broadcastConsoleToOps,boolean loadLanguage,
+                       java.util.function.ToLongFunction<String> levelSeeds,VerifiedVanillaBundle bundle)throws IOException {
         this.levelSeeds=java.util.Objects.requireNonNull(levelSeeds);
         this.publish=publish;
         this.publications=java.util.Objects.requireNonNull(publications);
@@ -87,7 +103,6 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
         facts = assets.resolve("features.gz");
         fluidFacts = calcite.world.StockFluidFacts.open(facts);
-        var bundle = assets.resolve("server-26.4.1.jar");
         crafting = StockCraftingRecipes.load(bundle, wireRegistry);
         advancements = calcite.runtime.StockAdvancementCatalog.load(bundle, wireRegistry);
         blockLoot = calcite.runtime.StockBlockLoot.load(bundle, wireRegistry);

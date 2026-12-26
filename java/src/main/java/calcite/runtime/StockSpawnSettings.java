@@ -1,18 +1,15 @@
 package calcite.runtime;
 
+import calcite.world.VerifiedVanillaBundle;
 import calcite.data.JsonReader;
 import calcite.world.StockClimateNoise;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.security.*;
+import java.nio.file.Path;
 import java.util.*;
-import java.util.zip.ZipInputStream;
 
 /** Biome spawn weights from the pinned server data pack. */
 public final class StockSpawnSettings {
-    private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
-    private static final String INNER="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
     public record Entry(String type,int weight,int min,int max,boolean uniform) {
         public Entry(String type,int weight,int min,int max){this(type,weight,min,max,min!=max);}
         int sample(java.util.random.RandomGenerator random){return uniform?min+random.nextInt(max-min+1):min;}
@@ -41,22 +38,17 @@ public final class StockSpawnSettings {
         this.biomes=Map.copyOf(biomes);this.categories=Map.copyOf(categories);this.climates=Map.copyOf(climates);this.structures=Map.copyOf(structures);this.costs=Map.copyOf(costs);this.dimensionLights=Map.copyOf(dimensionLights);
     }
     public static StockSpawnSettings load(Path bundle)throws IOException{
-        byte[] outer=Files.readAllBytes(bundle);
-        if(!sha(outer).equals(SHA))throw new IOException("unverified spawn settings bundle");
-        byte[] server=null;
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(outer))){
-            for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry())if(e.getName().equals("META-INF/versions/26.4.1/server-26.4.1.jar")){
-                server=zip.readNBytes((32<<20)+1);break;
-            }
-        }
-        if(server==null||server.length>32<<20||!sha(server).equals(INNER))throw new IOException("unverified spawn settings archive");
+        return load(VerifiedVanillaBundle.open(bundle));
+    }
+
+    public static StockSpawnSettings load(VerifiedVanillaBundle bundle)throws IOException{
         var biomes=new HashMap<String,Map<String,List<Entry>>>();var categories=new HashMap<String,String>();
         var climates=new HashMap<String,Climate>();
         var structures=new HashMap<String,Map<String,SpawnOverride>>();
         var costs=new HashMap<String,Map<String,SpawnCost>>();
         var dimensionLights=new HashMap<String,MonsterLight>();
         String prefix="data/minecraft/worldgen/biome/";
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
+        try(var zip=bundle.serverEntries()){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
                 String name=e.getName();
                 String dimensionPrefix="data/minecraft/dimension_type/";
@@ -191,8 +183,4 @@ public final class StockSpawnSettings {
     }
 
     private static int number(Object n){if(n instanceof JsonReader.NumberToken t)return Integer.parseInt(t.text());throw new IllegalArgumentException("number");}
-    private static String sha(byte[] bytes){
-        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
-        catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
-    }
 }

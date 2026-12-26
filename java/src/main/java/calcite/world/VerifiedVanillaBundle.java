@@ -1,0 +1,73 @@
+package calcite.world;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.zip.ZipInputStream;
+
+/**
+ * One boot's immutable, checksum-verified local stock archive.
+ * No retained outer archive, disk cache, extraction or network fallback.
+ * Each consumer gets an independent reader over the same authenticated bytes.
+ */
+public final class VerifiedVanillaBundle {
+    private static final int OUTER_BYTES=64_187_408, INNER_LIMIT=32<<20, GSON_LIMIT=1<<20;
+    private static final String OUTER_SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
+    private static final String SERVER="META-INF/versions/26.4.1/server-26.4.1.jar";
+    private static final String INNER_SHA="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
+    private static final String GSON="META-INF/libraries/com/google/code/gson/gson/2.15.0/gson-2.15.0.jar";
+    private static final String GSON_SHA="96d3dd843dc2911de01cdabcd50064cb9e860353102a0a78c96fd833d396fc7d";
+    private final byte[] server,gson;
+
+    private VerifiedVanillaBundle(byte[] server,byte[] gson) {
+        this.server=server;this.gson=gson;
+    }
+
+    public static VerifiedVanillaBundle open(Path supplied) throws IOException {
+        if(!Files.isRegularFile(supplied)||Files.size(supplied)!=OUTER_BYTES)
+            throw new IOException("SHA-256 verification requires the pinned official 26.4.1 bundle");
+        byte[] outer=new byte[OUTER_BYTES];
+        try(var input=Files.newInputStream(supplied)){
+            if(input.readNBytes(outer,0,outer.length)!=outer.length||input.read()!=-1)
+                throw new IOException("SHA-256 verification requires the pinned official 26.4.1 bundle");
+        }
+        if(!OUTER_SHA.equals(sha(outer)))
+            throw new IOException("SHA-256 verification requires the pinned official 26.4.1 bundle");
+        // Only the bytes authenticated above are interpreted. Never reopen the pathname.
+        byte[] server=null,gson=null;
+        try(var zip=new ZipInputStream(new ByteArrayInputStream(outer))){
+            for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
+                if(e.getName().equals(SERVER))server=bounded(zip,INNER_LIMIT);
+                else if(e.getName().equals(GSON))gson=bounded(zip,GSON_LIMIT);
+                if(server!=null&&gson!=null)break;
+            }
+        }
+        if(server==null||!INNER_SHA.equals(sha(server)))
+            throw new IOException("nested server JAR differs from pinned bundle");
+        if(gson==null||!GSON_SHA.equals(sha(gson)))
+            throw new IOException("bundled Gson differs from pinned build");
+        return new VerifiedVanillaBundle(server,gson);
+    }
+
+    public ZipInputStream serverEntries(){
+        return new ZipInputStream(new ByteArrayInputStream(server));
+    }
+
+    byte[] gsonBytes(){return gson.clone();}
+
+    private static byte[] bounded(InputStream input,int limit)throws IOException{
+        byte[] bytes=input.readNBytes(limit+1);
+        if(bytes.length>limit)throw new IOException("stock bundle member exceeds bound");
+        return bytes;
+    }
+
+    private static String sha(byte[] bytes){
+        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));}
+        catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
+    }
+}

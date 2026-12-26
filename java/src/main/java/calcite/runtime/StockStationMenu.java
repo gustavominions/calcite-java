@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Objects;
 import java.util.random.RandomGenerator;
@@ -124,7 +125,7 @@ public final class StockStationMenu {
     }
     public boolean mayPlace(int n,Stack s) {
         if (n<0||n>=size()||s==null||n==resultSlot()) return false;
-        if(kind==Kind.CARTOGRAPHY)return n==0?mapId(s)!=null:n==1&&StockItemData.name(s.item()).equals("minecraft:map");
+        if(kind==Kind.CARTOGRAPHY)return n==0?mapId(s)!=null:n==1&&Set.of("minecraft:map","minecraft:paper","minecraft:glass_pane").contains(StockItemData.name(s.item()));
         if (kind==Kind.SMITHING) {
             for (var r:recipes.smiths()) {
                 var ingredient=switch(n) { case 0->r.template();case 1->r.base();case 2->r.addition();default->null; };
@@ -223,16 +224,31 @@ public final class StockStationMenu {
     private void refreshCartography(){
         slots[2]=null;
         var id=mapId(slots[0]);
-        if(id==null||slots[1]==null||!mayPlace(1,slots[1])||maximum(0,slots[0])<2)return;
+        if(id==null||slots[1]==null||!mayPlace(1,slots[1]))return;
         try{
-            // Native requires a real saved map, even for a clone; locked
-            // copies are allowed, sharing the original ID. No allocation.
-            if(maps.snapshot(id)!=null)slots[2]=new Stack(slots[0].item(),2,slots[0].patch());
-        }catch(java.io.UncheckedIOException unavailable){/* unsupported saved map */}
+            var source=maps.snapshot(id);
+            if(source==null)return;
+            String extra=StockItemData.name(slots[1].item());
+            if(extra.equals("minecraft:map")){
+                if(maximum(0,slots[0])>=2)slots[2]=new Stack(slots[0].item(),2,slots[0].patch());
+                return;
+            }
+            if(source.locked()||maximum(0,slots[0])<1)return;
+            calcite.wire.StockItemTransient.MapStep step;
+            if(extra.equals("minecraft:paper")&&source.scale()<4)step=calcite.wire.StockItemTransient.MapStep.SCALE;
+            else if(extra.equals("minecraft:glass_pane")&&maps.savedOnlyLockSource(id,source))
+                step=calcite.wire.StockItemTransient.MapStep.LOCK;
+            else return;
+            var patch=new ArrayList<>(slots[0].patch());
+            patch.add(new ScalarItemStacks.Change(Component.MAP_POST_PROCESSING,step));
+            var preview=new Stack(slots[0].item(),1,patch);
+            ScalarItemStacks.builtin().ordinaryCartographyResult(preview);
+            slots[2]=preview;
+        }catch(java.io.UncheckedIOException | ProtocolException unavailable){/* unsupported saved map */}
     }
-    void consumeCartographyCopy(){
+    void consumeCartographyResult(){
         if(kind!=Kind.CARTOGRAPHY||slots[0]==null||slots[1]==null)
-            throw new IllegalStateException("cartography copy without inputs");
+            throw new IllegalStateException("cartography result without inputs");
         slots[0]=shrink(slots[0],1);slots[1]=shrink(slots[1],1);refreshCartography();
     }
     private void refresh() {

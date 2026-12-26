@@ -30,6 +30,10 @@ public final class EnvironmentOracle {
         return new EnvironmentOracle(EnvironmentAssets.load(verifiedLocalBundle,language,density));
     }
 
+    public static EnvironmentOracle open(VerifiedVanillaBundle bundle,boolean language) throws IOException {
+        return new EnvironmentOracle(EnvironmentAssets.load(bundle,language,false));
+    }
+
     public StockDensityAssets stockDensity() { return assets.stockDensity(); }
 
     /** Sample the dimension's gameplay sky light using its clock and current weather. */

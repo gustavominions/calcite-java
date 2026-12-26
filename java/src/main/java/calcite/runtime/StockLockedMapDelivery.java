@@ -35,6 +35,12 @@ final class StockLockedMapDelivery {
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("map recipient owner thread");}
+    boolean savedOnlyLockSource(int id){
+        check();
+        var current=state.get(id);
+        return !refused.contains(id)&&!unreadable.contains(id)&&
+                (current==null||current.decorations.values().stream().toList().equals(current.initialDecorations));
+    }
     /** Use the actual negotiated stock tag, never a guessed equipment item. */
     static Set<Integer> hiddenEquipment(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException{
         if(registry==null)return null;

@@ -562,6 +562,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         blockBodiesDirty=true;
     }
     void stopLaunching(){check();chunks.stopLaunching();}
+    void abortLaunching(){check();chunks.abortLaunching();}
 
     void enter(int entity,AuthoritativeMovement.Snapshot player){
         check();var at=position(player);

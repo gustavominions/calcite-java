@@ -7,26 +7,18 @@ import calcite.wire.NbtCodec.*;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.ZipInputStream;
 
 /** Verified stock template and processor-list data. Template NBT is decoded on demand. */
 public final class StockStructureTemplates {
-    private static final int BUNDLE_BYTES=64_187_408, ENTRY_LIMIT=2<<20, TOTAL_LIMIT=128<<20;
-    private static final String BUNDLE_SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
-    private static final String INNER_SHA="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
-    private static final String INNER="META-INF/versions/26.4.1/server-26.4.1.jar";
+    private static final int ENTRY_LIMIT=2<<20, TOTAL_LIMIT=128<<20;
     private static final String TEMPLATES="data/minecraft/structure/", PROCESSORS="data/minecraft/worldgen/processor_list/";
 
     // 26.4.1 Block.hasDynamicShape from world.block_facts.dynamic_shape_blocks.
@@ -55,19 +47,13 @@ public final class StockStructureTemplates {
 
     /** Open the pinned official bundle without extracting files. */
     public static StockStructureTemplates open(Path bundle) throws IOException {
-        byte[] outer;
-        try(var in=Files.newInputStream(bundle)) { outer=in.readNBytes(BUNDLE_BYTES+1); }
-        if(outer.length!=BUNDLE_BYTES||!BUNDLE_SHA.equals(sha(outer))) throw new IOException("unverified stock structure bundle");
-        byte[] inner=null;
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(outer))) {
-            for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()) if(e.getName().equals(INNER)) {
-                inner=bounded(zip,32<<20); break;
-            }
-        }
-        if(inner==null||!INNER_SHA.equals(sha(inner))) throw new IOException("unverified nested stock structure bundle");
+        return open(VerifiedVanillaBundle.open(bundle));
+    }
+
+    public static StockStructureTemplates open(VerifiedVanillaBundle bundle)throws IOException{
         var raw=new HashMap<String,byte[]>(); var processors=new HashMap<String,Object>();
         int total=0;
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(inner))) {
+        try(var zip=bundle.serverEntries()) {
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()) {
                 String path=e.getName();
                 if(path.startsWith(TEMPLATES)&&path.endsWith(".nbt")) {
@@ -161,9 +147,5 @@ public final class StockStructureTemplates {
         byte[] bytes=in.readNBytes(limit+1);
         if(bytes.length>limit) throw new IOException("stock structure resource exceeds bound");
         return bytes;
-    }
-    private static String sha(byte[] bytes) {
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
-        catch(NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 }

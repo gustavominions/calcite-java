@@ -1065,6 +1065,7 @@ public final class StockPlayInventoryOwner {
         Consumer<byte[]> output;
         int[] sentData;
         long cartographySounded;
+        StockLockedMapDelivery.ExplorerTarget pendingCartographyTarget;
         Station(int id,LiveStockStations stations,calcite.game.BlockPos pos,StockStationMenu contents,BooleanSupplier valid) {
             this.id=id;this.stations=stations;this.pos=pos;this.contents=contents;this.valid=valid;
             menu=new InventoryMenu<>(this,0,id);
@@ -1136,25 +1137,37 @@ public final class StockPlayInventoryOwner {
         @Override public int slotMaximum(int n,Stack s){return n>=0&&n<start()?contents.maximum(n,s):itemMaximum(s);}
         @Override public int maximum(int n,Stack s){return slotMaximum(n,s);}
         @Override public PlayContainerPackets.HashedStack hashVisible(Stack s){
-            try{return StockItemData.hashVisiblePlay(s);}catch(ProtocolException failure){throw new UncheckedIOException(failure);}
+            try{
+                if(contents.kind()==StockStationMenu.Kind.CARTOGRAPHY&&sameMenuStack(slot(contents.resultSlot()),s)&&postProcessed(s))
+                    return StockItemData.hashVisibleCartographyResult(s);
+                return StockItemData.hashVisiblePlay(s);
+            }catch(ProtocolException failure){throw new UncheckedIOException(failure);}
         }
         @Override public boolean fitsItemEntity(Stack s){return canThrow();}
         @Override public boolean commitCursorThrow(Stack s){return throwCursor(s);}
         @Override public boolean commitSlotThrow(int n,Stack before,Stack taken,Stack rest){return throwSlot(this,n,before,taken,rest);}
         @Override public void cursorThrown(Stack s){countDrop(s);}
         @Override public void sendFull(int state,List<Stack> slots,Stack carried){
-            output.accept(encode(()->PlayContainerPackets.writeContent(
-                    new PlayContainerPackets.ContentUpdate<>(id,state,slots,carried),items.stockMapCodec())));
+            output.accept(encode(()->PlayContainerPackets.writeResultContent(
+                    new PlayContainerPackets.ContentUpdate<>(id,state,slots,carried),items.stockMapCodec(),
+                    contents.kind()==StockStationMenu.Kind.CARTOGRAPHY?items.stockCartographyResultCodec():items.stockMapCodec(),
+                    contents.resultSlot())));
         }
         @Override public void sendSlot(int state,int n,Stack s){
             output.accept(encode(()->PlayContainerPackets.writeSlot(
-                    new PlayContainerPackets.SlotUpdate<>(id,state,(short)n,s),items.stockMapCodec())));
+                    new PlayContainerPackets.SlotUpdate<>(id,state,(short)n,s),
+                    contents.kind()==StockStationMenu.Kind.CARTOGRAPHY&&n==contents.resultSlot()?items.stockCartographyResultCodec():items.stockMapCodec())));
         }
         @Override public void sendCursor(Stack s){output.accept(encode(()->PlayContainerPackets.writeCursor(s,items.stockMapCodec())));}
         @Override public void taken(int n,Stack stack) {
             if(n!=contents.resultSlot())return;
             if(contents.kind()==StockStationMenu.Kind.CARTOGRAPHY){
-                contents.consumeCartographyCopy();
+                var made=pendingCartographyTarget;pendingCartographyTarget=null;
+                if(made!=null&&made.equals(StockLockedMapDelivery.explorerTarget(stack))&&
+                        (made.equals(StockLockedMapDelivery.explorerTarget(cursor))||
+                         StockLockedMapDelivery.savedExplorerTargets(inventory,selected).contains(made)))
+                    savedExplorerTargets.add(made);
+                contents.consumeCartographyResult();
                 long now=stations.gameTime();
                 if(now!=cartographySounded){stations.cartographySound(pos);cartographySounded=now;}
                 return;
@@ -1182,12 +1195,43 @@ public final class StockPlayInventoryOwner {
             if(!contents.kind().virtual()||n!=contents.resultSlot())return null;
             Stack result=slot(n),carried=cursor;
             if(result==null)return InventoryMenu.ActionOutcome.DONE;
+            if(postProcessed(result)){
+                // A fresh map ID cannot merge with the preview's source ID.
+                if(carried!=null)return InventoryMenu.ActionOutcome.DONE;
+                result=processCartography(result);
+                if(result==null)return InventoryMenu.ActionOutcome.DONE;
+            }
             if(carried!=null&&(!sameComponents(carried,result)||
                     carried.count()+result.count()>itemMaximum(carried)))return InventoryMenu.ActionOutcome.DONE;
             setSlot(n,null);
             cursor=carried==null?result:withCount(carried,carried.count()+result.count());
             taken(n,result);
             return InventoryMenu.ActionOutcome.DONE;
+        }
+        private boolean postProcessed(Stack stack){
+            return stack!=null&&stack.patch().stream().anyMatch(c->c.component()==Component.MAP_POST_PROCESSING);
+        }
+        private Stack processCartography(Stack preview){
+            pendingCartographyTarget=null;
+            if(contents.kind()!=StockStationMenu.Kind.CARTOGRAPHY||mapScaling==null)return null;
+            // Revalidate current authoritative source before allocating. Ordinary
+            // inputs cannot contain this transient, and only result slot two calls this.
+            var sourceId=items.effective(contents.slot(0),Component.MAP_ID);
+            if(!(sourceId instanceof NumberValue n)||n.value()<0)return null;
+            var source=mapScaling.snapshot(n.value());
+            var step=items.effective(preview,Component.MAP_POST_PROCESSING);
+            if(source==null||source.locked()||
+                    (step==calcite.wire.StockItemTransient.MapStep.SCALE?source.scale()>=4:
+                     step!=calcite.wire.StockItemTransient.MapStep.LOCK||!mapScaling.savedOnlyLockSource(n.value(),source)))return null;
+            var target=StockLockedMapDelivery.explorerTarget(contents.slot(0));
+            var requested=StockLockedMapDelivery.explorerTarget(preview);
+            var result=mapScaling.process(preview);
+            var nextId=items.effective(result,Component.MAP_ID);
+            if(!(nextId instanceof NumberValue next)||next.value()==n.value())return null;
+            var made=StockLockedMapDelivery.explorerTarget(result);
+            if(target!=null&&target.equals(requested)&&savedExplorerTarget(target)&&made!=null
+                    &&made.id()!=target.id()&&made.target().equals(target.target()))pendingCartographyTarget=made;
+            return result;
         }
         private int move(Stack stack,int left,List<Integer> targets) {
             if(menuStackable(stack))for(int n:targets) {
@@ -1232,7 +1276,16 @@ public final class StockPlayInventoryOwner {
                     var targets=new ArrayList<Integer>();
                     for(int n=menuSize()-1;n>=start();n--)targets.add(n);
                     while(stack!=null&&stack.item()==item) {
-                        if(copying&&!wholeCopyFits(stack,targets))break;
+                        if(copying){
+                            if(postProcessed(stack)){
+                                // Preflight the new one-map ID, not the old preview ID.
+                                boolean empty=false;
+                                for(int n:targets)if(slot(n)==null&&mayPlace(n,stack)&&slotMaximum(n,stack)>=1){empty=true;break;}
+                                if(!empty)break;
+                                stack=processCartography(stack);
+                                if(stack==null)break;
+                            }else if(!wholeCopyFits(stack,targets))break;
+                        }
                         int left=move(stack,stack.count(),targets);
                         if(left==stack.count())break;
                         setSlot(source,left==0?null:withCount(stack,left));

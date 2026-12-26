@@ -67,25 +67,14 @@ public final class StructureAssets {
 
     /** Load the structure-set tags from the same pinned server bundle as the templates. */
     public static StructureAssets open(Path local,Path bundle) throws IOException {
+        return open(local,VerifiedVanillaBundle.open(bundle));
+    }
+
+    public static StructureAssets open(Path local,VerifiedVanillaBundle bundle)throws IOException {
         var result=open(local);
-        try {
-            var digest=MessageDigest.getInstance("SHA-256");
-            try(var in=new java.security.DigestInputStream(Files.newInputStream(bundle),digest)) {
-                in.transferTo(java.io.OutputStream.nullOutputStream());
-            }
-            if(!HexFormat.of().formatHex(digest.digest()).equals("ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"))
-                throw new IOException("unverified structure-set tag bundle");
-        }catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
-        byte[] server;
-        try(var zip=new java.util.zip.ZipFile(bundle.toFile())){
-            var entry=zip.getEntry("META-INF/versions/26.4.1/server-26.4.1.jar");
-            if(entry==null)throw new IOException("missing structure-set tag server");
-            try(var in=zip.getInputStream(entry)){server=in.readNBytes((32<<20)+1);}
-        }
-        if(server.length>32<<20)throw new IOException("structure-set tag server exceeds limit");
         String prefix="data/minecraft/tags/worldgen/structure_set/";
         var tags=new HashMap<String,Object>();
-        try(var zip=new java.util.zip.ZipInputStream(new ByteArrayInputStream(server))){
+        try(var zip=bundle.serverEntries()){
             for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()){
                 String name=entry.getName();
                 if(!name.startsWith(prefix)||!name.endsWith(".json"))continue;

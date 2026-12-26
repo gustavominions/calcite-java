@@ -1,33 +1,25 @@
 package calcite.runtime;
 
+import calcite.world.VerifiedVanillaBundle;
 import calcite.data.JsonReader;
 import calcite.data.JsonReader.NumberToken;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.PinnedVanillaRegistrySnapshot;
 import calcite.world.StockItemData;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.zip.ZipInputStream;
 import calcite.wire.ScalarItemStacks;
 import calcite.wire.ScalarItemStacks.Stack;
 
 /** Verified stock advancement definitions and supported inventory predicates. */
 public final class StockAdvancementCatalog {
-    private static final String SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
-    private static final String SERVER="META-INF/versions/26.4.1/server-26.4.1.jar";
     record Criterion(String name,String trigger,Map<?,?> conditions) {}
     record Definition(String id,List<Criterion> criteria,List<List<String>> requirements,int experience,List<String> recipes) {
         boolean done(Set<String> obtained) {
@@ -49,22 +41,13 @@ public final class StockAdvancementCatalog {
     }
     public static StockAdvancementCatalog load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
         if(!registry.verifiedExport())throw new IOException("advancements require the verified stock registry");
-        try {
-            var digest=MessageDigest.getInstance("SHA-256");
-            try(var in=new DigestInputStream(Files.newInputStream(bundle),digest)){
-                in.transferTo(java.io.OutputStream.nullOutputStream());
-            }
-            if(!SHA.equals(HexFormat.of().formatHex(digest.digest())))throw new IOException("unverified advancement bundle");
-        }catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
-        byte[] server;
-        try(var zip=new java.util.zip.ZipFile(bundle.toFile())){
-            var entry=zip.getEntry(SERVER);
-            if(entry==null)throw new IOException("missing stock server");
-            try(var in=zip.getInputStream(entry)){server=in.readNBytes((32<<20)+1);}
-            if(server.length>32<<20)throw new IOException("stock server exceeds limit");
-        }
+        return load(VerifiedVanillaBundle.open(bundle),registry);
+    }
+
+    public static StockAdvancementCatalog load(VerifiedVanillaBundle bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
+        if(!registry.verifiedExport())throw new IOException("advancements require the verified stock registry");
         var defs=new java.util.LinkedHashMap<String,Definition>();
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
+        try(var zip=bundle.serverEntries()){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
                 String path=e.getName(),prefix="data/minecraft/advancement/";
                 if(!path.startsWith(prefix)||!path.endsWith(".json"))continue;

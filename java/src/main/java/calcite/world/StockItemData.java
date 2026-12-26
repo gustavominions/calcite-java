@@ -2145,6 +2145,10 @@ public final class StockItemData {
         return hashNormalized(normalizePlay(REGISTRY.ordinaryMapResult(preview)));
     }
 
+    public static HashedStack hashVisibleCartographyResult(Stack preview)throws ProtocolException {
+        return hashNormalized(normalizePlay(REGISTRY.ordinaryCartographyResult(preview)));
+    }
+
     static HashedStack hashVisible(Stack raw, boolean detached) throws ProtocolException {
         return hashNormalized(normalize(raw, detached));
     }

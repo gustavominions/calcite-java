@@ -149,12 +149,17 @@ public final class PlayContainerPackets {
     /** Write only slot zero with the server-authoritative crafting result codec. */
     public static <S> byte[] writeResultContent(ContentUpdate<S> content,StackCodec<S> stacks,StackCodec<S> result)
             throws ProtocolException {
+        return writeResultContent(content,stacks,result,0);
+    }
+    /** Alternate result index for a known server-authored virtual station. */
+    public static <S> byte[] writeResultContent(ContentUpdate<S> content,StackCodec<S> stacks,StackCodec<S> result,int resultSlot)
+            throws ProtocolException {
         if (content.slots().size() > MAX_SLOTS || content.state() < 0 || content.state() > 0x7fff) {
             throw new ProtocolException("container content outside bounds");
         }
         var w = new PacketWriter().varInt(CONTENT).varInt(content.container()).varInt(content.state()).varInt(content.slots().size());
         for (int i=0;i<content.slots().size();i++) {
-            (i==0?result:stacks).write(w,content.slots().get(i));
+            (i==resultSlot?result:stacks).write(w,content.slots().get(i));
             if (w.size() > MAX_PAYLOAD) throw new ProtocolException("container content exceeds wire budget");
         }
         stacks.write(w, content.cursor());

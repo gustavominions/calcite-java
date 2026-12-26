@@ -532,13 +532,21 @@ public final class ScalarItemStacks {
      * The transient SCALE is permitted only here, for a one-map result.
      */
     public Stack ordinaryMapResult(Stack preview)throws ProtocolException{
+        return ordinaryMapResult(preview,false);
+    }
+    /** Server-authored cartography slot two may carry SCALE or LOCK, never an ingress value. */
+    public Stack ordinaryCartographyResult(Stack preview)throws ProtocolException{
+        return ordinaryMapResult(preview,true);
+    }
+    private Stack ordinaryMapResult(Stack preview,boolean cartography)throws ProtocolException{
         if(preview==null||preview.count()!=1||!knownItem(preview.item()).key().equals("minecraft:filled_map"))
             throw new ProtocolException("invalid map-extending preview");
         var ordinary=new ArrayList<Change>();
         boolean scale=false,id=false;
         for(var part:preview.patch()){
             if(part.component()==Component.MAP_POST_PROCESSING){
-                if(scale||part.value()!=StockItemTransient.MapStep.SCALE)
+                if(scale||part.value()!=StockItemTransient.MapStep.SCALE&&
+                        !(cartography&&part.value()==StockItemTransient.MapStep.LOCK))
                     throw new ProtocolException("invalid transient map result");
                 scale=true;
             }else {
@@ -554,15 +562,21 @@ public final class ScalarItemStacks {
 
     /** Outbound result-slot codec only. Its read path remains ordinary stock. */
     public PlayContainerPackets.StackCodec<Stack> stockMapResultCodec(){
+        return stockMapResultCodec(false);
+    }
+    public PlayContainerPackets.StackCodec<Stack> stockCartographyResultCodec(){
+        return stockMapResultCodec(true);
+    }
+    private PlayContainerPackets.StackCodec<Stack> stockMapResultCodec(boolean cartography){
         return new PlayContainerPackets.StackCodec<>(){
             @Override public Stack read(PacketReader r)throws ProtocolException{return stockMapCodec().read(r);}
             @Override public void write(PacketWriter w,Stack value)throws ProtocolException{
                 if(value==null||value.patch().stream().noneMatch(c->c.component()==Component.MAP_POST_PROCESSING)){
                     stockMapCodec().write(w,value);return;
                 }
-                var normal=ordinaryMapResult(value);
+                var normal=ordinaryMapResult(value,cartography);
                 var patch=new ArrayList<>(normal.patch());
-                patch.add(new Change(Component.MAP_POST_PROCESSING,StockItemTransient.MapStep.SCALE));
+                patch.add(new Change(Component.MAP_POST_PROCESSING,effective(value,Component.MAP_POST_PROCESSING)));
                 var budget=new StockTree();budget.take(0);
                 writeNormalizedStack(w,new Stack(normal.item(),normal.count(),patch),false,View.STOCK_MAP,budget,0,false);
             }

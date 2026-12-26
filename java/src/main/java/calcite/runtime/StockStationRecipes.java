@@ -1,5 +1,6 @@
 package calcite.runtime;
 
+import calcite.world.VerifiedVanillaBundle;
 import calcite.data.JsonReader;
 import calcite.game.PlayerCrafting.Ingredient;
 import calcite.wire.ConfigurationPackets;
@@ -13,25 +14,16 @@ import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.StockItemOrnaments;
 import calcite.wire.StockPotionContents;
 import calcite.wire.StockRecipeUpdate.Heat;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.zip.ZipFile;
-import java.util.zip.ZipInputStream;
 
 import static calcite.runtime.StockCraftingRecipes.ingredient;
 import static calcite.runtime.StockCraftingRecipes.result;
@@ -40,8 +32,6 @@ import static calcite.runtime.StockCraftingRecipes.integer;
 
 /** Executable stock station recipes in the server's recipe registry order. */
 public final class StockStationRecipes {
-    private static final String BUNDLE_SHA = "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
-    private static final String INNER = "META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String ROOT = "data/minecraft/recipe/";
 
     public record Cut(String id, Ingredient<Stack> input, Stack result) {}
@@ -131,25 +121,18 @@ public final class StockStationRecipes {
     public static StockStationRecipes load(Path bundle,PinnedVanillaRegistrySnapshot registry) throws IOException {
         Objects.requireNonNull(registry);
         if (!registry.verifiedExport()) throw new ProtocolException("station recipes require the verified stock registry");
-        try {
-            var digest=MessageDigest.getInstance("SHA-256");
-            try (var in=new DigestInputStream(Files.newInputStream(bundle),digest)) { in.transferTo(OutputStream.nullOutputStream()); }
-            if (!BUNDLE_SHA.equals(HexFormat.of().formatHex(digest.digest())))
-                throw new ProtocolException("unverified stock station recipe bundle");
-        } catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+        return load(VerifiedVanillaBundle.open(bundle),registry);
+    }
+
+    public static StockStationRecipes load(VerifiedVanillaBundle bundle,PinnedVanillaRegistrySnapshot registry) throws IOException {
+        Objects.requireNonNull(registry);
+        if (!registry.verifiedExport()) throw new ProtocolException("station recipes require the verified stock registry");
         var tags=new HashMap<String,List<Integer>>();
         for (var group:ConfigurationPackets.readTags(registry.tagPacket()))
             if (group.registry().equals("minecraft:item"))
                 for (var tag:group.tags()) tags.put(tag.name(),tag.ids());
-        byte[] server;
-        try (var zip=new ZipFile(bundle.toFile())) {
-            var entry=zip.getEntry(INNER);
-            if (entry==null) throw new ProtocolException("stock server archive missing");
-            try (var in=zip.getInputStream(entry)) { server=in.readNBytes((32<<20)+1); }
-        }
-        if (server.length>32<<20) throw new ProtocolException("stock server archive exceeds limit");
         var docs=new TreeMap<String,String>();
-        try (var zip=new ZipInputStream(new ByteArrayInputStream(server))) {
+        try (var zip=bundle.serverEntries()) {
             for (var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()) {
                 String path=e.getName();
                 if (!path.startsWith(ROOT)||!path.endsWith(".json")) continue;

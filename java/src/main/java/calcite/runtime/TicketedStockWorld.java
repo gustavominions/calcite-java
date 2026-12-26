@@ -881,7 +881,21 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
     private void stopLaunching(){
         check();if(stopping)return;
-        level.stopLaunching();workers.shutdown();stopping=true;
+        // A failing owner cut must not be attempted again by the subsequent store drain.
+        stopping=true;
+        try{level.stopLaunching();workers.shutdown();}
+        catch(RuntimeException|Error failure){
+            // Revoking detached permits does not consume receipts, admit results or
+            // replace the first error. Interrupt outstanding generation before waiting.
+            try{level.abortLaunching();}catch(RuntimeException|Error cleanup){
+                if(cleanup!=failure)failure.addSuppressed(cleanup);
+            }finally{
+                try{workers.shutdownNow();}catch(RuntimeException|Error cleanup){
+                    if(cleanup!=failure)failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
     }
 
     @Override public void close() throws IOException {
@@ -890,10 +904,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         var portalTimers=portalSave==null?null:level.portalTicketTimers();
         StopAction stores=()->drainStores(simulation::close,this::flushItems,level::close);
         try(stores) {
-            stopLaunching();
-            while(!workers.isTerminated()) {
-                try{workers.awaitTermination(1,TimeUnit.SECONDS);}
-                catch(InterruptedException stop){interrupted=true;}
+            try{stopLaunching();}
+            finally{
+                // Even a rejected cut must fence its real workers before stores/lease close.
+                while(!workers.isTerminated()) {
+                    try{workers.awaitTermination(1,TimeUnit.SECONDS);}
+                    catch(InterruptedException stop){interrupted=true;}
+                }
             }
         } finally{closed=true;if(interrupted)Thread.currentThread().interrupt();}
         if(portalSave!=null)portalSave.checkpoint(portalTimers);

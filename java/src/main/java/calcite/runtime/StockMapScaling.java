@@ -179,6 +179,14 @@ public final class StockMapScaling implements IntFunction<Integer> {
     /** The same cached map source used by crafting; no detached color or decoration copy. */
     public MapData snapshot(int id){return store.read(id);}
 
+    // Locked copy includes native current drawing/decoration state. Our
+    // stock subset cannot copy a previously active raster or runtime frame
+    // index; only a known saved-only source is eligible here.
+    boolean savedOnlyLockSource(int id,MapData data){
+        if(data==null||data.tracking()||data.locked()||data.contents().frames()!=null||data.lockedCopy()==null)return false;
+        return delivery==null||delivery.savedOnlyLockSource(id);
+    }
+
     /** Returns no scale for missing maps. Crafting checks the scale of the saved map. */
     @Override public Integer apply(int id) {
         MapData data = store.read(id);

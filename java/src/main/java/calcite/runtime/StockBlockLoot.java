@@ -1,5 +1,6 @@
 package calcite.runtime;
 
+import calcite.world.VerifiedVanillaBundle;
 import calcite.data.JsonReader;
 import calcite.wire.ConfigurationPackets;
 import calcite.wire.NbtCodec.*;
@@ -16,37 +17,26 @@ import calcite.world.CommandSnbtPrefix;
 import calcite.world.StockItemData;
 import calcite.world.SavedRandomSequences;
 import calcite.world.VanillaWorldRegistries;
-import java.io.ByteArrayInputStream;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.function.IntPredicate;
 import java.util.Set;
-import java.util.zip.ZipFile;
-import java.util.zip.ZipInputStream;
 import java.util.random.RandomGenerator;
 import java.util.function.Supplier;
 
 /** Ordinary, non-explosive block loot. Unsupported tables are rejected before a block is changed. */
 public final class StockBlockLoot {
-    private static final String SHA = "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
-    private static final String SERVER = "META-INF/versions/26.4.1/server-26.4.1.jar";
     private static final String TABLES = "data/minecraft/loot_table/";
     private static final String PREDICATES = "data/minecraft/predicate/";
     private static final String ENCHANTMENTS = "data/minecraft/enchantment/";
@@ -132,20 +122,14 @@ public final class StockBlockLoot {
 
     public static StockBlockLoot load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
         if(!registry.verifiedExport())throw new IOException("block loot requires verified stock registries");
-        try{
-            var digest=MessageDigest.getInstance("SHA-256");
-            try(var in=new DigestInputStream(Files.newInputStream(bundle),digest)){in.transferTo(OutputStream.nullOutputStream());}
-            if(!SHA.equals(HexFormat.of().formatHex(digest.digest())))throw new IOException("unverified stock loot bundle");
-        }catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
-        byte[] server;
-        try(var zip=new ZipFile(bundle.toFile())){
-            var entry=zip.getEntry(SERVER);if(entry==null)throw new IOException("stock server archive missing");
-            try(var in=zip.getInputStream(entry)){server=in.readNBytes((32<<20)+1);}
-        }
-        if(server.length>32<<20)throw new IOException("stock server archive exceeds limit");
+        return load(VerifiedVanillaBundle.open(bundle),registry);
+    }
+
+    public static StockBlockLoot load(VerifiedVanillaBundle bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
+        if(!registry.verifiedExport())throw new IOException("block loot requires verified stock registries");
         var tables=new HashMap<String,Object>();var predicates=new HashMap<String,Object>();
         var enchantDocs=new HashMap<String,Object>();var smeltingDocs=new HashMap<String,Object>();
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(server))){
+        try(var zip=bundle.serverEntries()){
             for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()){
                 String name=entry.getName();
                 String prefix=name.startsWith(TABLES)?TABLES:name.startsWith(PREDICATES)?PREDICATES:

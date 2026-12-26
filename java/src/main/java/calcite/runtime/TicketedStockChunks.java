@@ -686,6 +686,15 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
     }
 
+    /** Failure during the stop cut: revoke uninstalled work without observing another
+     * Future or publishing a newly ready replay body. Already installed bodies keep
+     * the ordinary independent durable-store drain. */
+    void abortLaunching(){
+        check();stopping=true;closingStockReplay=true;
+        for(var b:borders.values())b.permit.set(false);
+        for(var w:work.values())if(w.full==null)w.permitted.set(false);
+    }
+
     public int buffered(){check();return work.size();}
 
     boolean hasWork(ChunkPos position){

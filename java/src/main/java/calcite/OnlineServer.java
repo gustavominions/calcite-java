@@ -282,13 +282,15 @@ final class OnlineServer {
                 calcite.wire.TrustedChatKeys.load(opts.chatKeys),seconds(properties,"chat-spam-threshold-seconds"),
                 seconds(properties,"command-spam-threshold-seconds"));
         var broadcast=properties.get("broadcast-console-to-ops");
+        var bootBundle=calcite.world.VerifiedVanillaBundle.open(opts.assets.resolve("server-26.4.1.jar"));
         var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
-                rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty());
+                rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty(),bootBundle);
         if (opts.createSeed != null || opts.createFlatSeed != null) {
-            if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed,opts.bonusChest);
+            if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed,opts.bonusChest,bootBundle);
             else calcite.world.StockWorldInitializer.createFlat(opts.world, opts.assets, opts.createFlatSeed,opts.bonusChest);
             System.out.println("Created world: " + opts.world);
         }
+        bootBundle=null;
         if(opts.recordReplay!=null){
             if(Files.exists(opts.recordReplay,java.nio.file.LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("recording already exists: "+opts.recordReplay);

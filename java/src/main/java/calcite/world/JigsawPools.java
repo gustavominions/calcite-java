@@ -10,27 +10,19 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.ZipInputStream;
 
 /** Read-only pool and connector projection for authenticated stock 26.4.1 jigsaw starts. */
 public final class JigsawPools {
-    private static final int BUNDLE_BYTES=64_187_408, INNER_LIMIT=32<<20, ENTRY_LIMIT=1<<20, TEMPLATE_LIMIT=2<<20;
-    private static final String BUNDLE_SHA="ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96";
-    private static final String INNER_SHA="806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f";
-    private static final String SERVER="META-INF/versions/26.4.1/server-26.4.1.jar";
+    private static final int ENTRY_LIMIT=1<<20, TEMPLATE_LIMIT=2<<20;
     private static final String POOLS="data/minecraft/worldgen/template_pool/";
     private static final String TEMPLATES="data/minecraft/structure/";
     static final String EMPTY="minecraft:empty";
@@ -140,20 +132,17 @@ public final class JigsawPools {
     }
 
     private static JigsawPools open(Path localBundle,Set<String> families) throws IOException {
-        byte[] outer;
-        try (var input=Files.newInputStream(localBundle)) { outer=input.readNBytes(BUNDLE_BYTES+1); }
-        if (outer.length!=BUNDLE_BYTES || !BUNDLE_SHA.equals(sha(outer)))
-            throw new IOException("jigsaw assets require the pinned official 26.4.1 bundle");
-        byte[] inner=null;
-        try (var zip=new ZipInputStream(new ByteArrayInputStream(outer))) {
-            for (var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()) {
-                if (entry.getName().equals(SERVER)) { inner=bounded(zip,INNER_LIMIT);break; }
-            }
-        }
-        if (inner==null || !INNER_SHA.equals(sha(inner))) throw new IOException("nested jigsaw asset archive fingerprint differs");
+        return open(VerifiedVanillaBundle.open(localBundle),families);
+    }
+
+    public static JigsawPools openStock(VerifiedVanillaBundle bundle)throws IOException{
+        return open(bundle,STOCK);
+    }
+
+    private static JigsawPools open(VerifiedVanillaBundle bundle,Set<String> families)throws IOException {
         var pools=new HashMap<String,Pool>();
         var templates=new HashMap<String,Template>();
-        try (var zip=new ZipInputStream(new ByteArrayInputStream(inner))) {
+        try (var zip=bundle.serverEntries()) {
             for (var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()) {
                 String path=entry.getName();
                 if (path.startsWith(POOLS) && path.endsWith(".json")) {
@@ -405,9 +394,5 @@ public final class JigsawPools {
         byte[] result=input.readNBytes(limit+1);
         if (result.length>limit) throw new IOException("jigsaw asset exceeds verified bound");
         return result;
-    }
-    private static String sha(byte[] content) {
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)); }
-        catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 }

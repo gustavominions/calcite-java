@@ -38,7 +38,19 @@ public final class StockWorldInitializer {
         create(destination, assets, seed, false, bonusChest);
     }
 
+    // Keep the first-world catalogs independent of the live factory's mutable
+    // decode caches, but read them from the same authenticated boot archive.
+    public static void createNormal(Path destination,Path assets,long seed,boolean bonusChest,
+                                    VerifiedVanillaBundle bundle)throws IOException{
+        create(destination,assets,seed,false,bonusChest,java.util.Objects.requireNonNull(bundle));
+    }
+
     private static void create(Path destination, Path assets, long seed, boolean flatWorld, boolean bonusChest) throws IOException {
+        create(destination,assets,seed,flatWorld,bonusChest,null);
+    }
+
+    private static void create(Path destination,Path assets,long seed,boolean flatWorld,boolean bonusChest,
+                               VerifiedVanillaBundle bundle)throws IOException{
         Path target = destination.toAbsolutePath().normalize();
         Path parent = target.getParent();
         if (parent == null || target.getFileName() == null) throw new IOException("invalid world destination");
@@ -52,7 +64,7 @@ public final class StockWorldInitializer {
         CompoundTag settings = settings(seed, flatWorld, bonusChest);
         StockWorldGeneration.Structures structures = null;
         if (!flatWorld) {
-            var bundle = assets.resolve("server-26.4.1.jar");
+            if(bundle==null)bundle=VerifiedVanillaBundle.open(assets.resolve("server-26.4.1.jar"));
             structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"), bundle),
                     JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
         }
