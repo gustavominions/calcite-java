@@ -11,8 +11,8 @@ import java.util.*;
 public record StockWorkReceipt(String dimension,Cut cut) {
     public static final int TAG=250;
     private static final int MAX_POSITIONS=131072;
-    public enum Stage { POLL_FULL, START_FULL, START_BORDER }
-    public enum JobKind { FULL, BORDER, READ_HALO }
+    public enum Stage { POLL_FULL, START_FULL, START_BORDER, POLL_BORDER }
+    public enum JobKind { FULL, BORDER, READ_HALO, STARTS }
     public sealed interface Cut permits Begin,Attempt,Job,Result,Capacity,End {}
     public record Begin(int budget,List<ChunkPos> demand) implements Cut {
         public Begin {if(budget<0)throw new IllegalArgumentException("negative work budget");demand=positions(demand);}

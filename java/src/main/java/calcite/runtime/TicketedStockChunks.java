@@ -258,11 +258,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         final AtomicBoolean permitted=new AtomicBoolean(true);
         Future<Optional<StartsBody>> job;
         StartsBody accepted;
-        boolean declined;
+        boolean declined,audited;
         StartsWork(ChunkDistanceManager.Demand demand){this.demand=demand;}
     }
     private final Map<ChunkPos,StartsWork> startsWork=new LinkedHashMap<>();
-    private boolean startsStageUsed,locateReadTurn;
+    private boolean startsStageUsed,locateReadTurn,recordedManagedTurn;
     private java.util.function.Consumer<ChunkPos> startsChanged=ignored->{};
     void onStartsChanged(java.util.function.Consumer<ChunkPos> changed){check();startsChanged=Objects.requireNonNull(changed);}
 
@@ -284,7 +284,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             var prior=withdrawing.get(at);
             if(prior!=null){if(!prior.isDone())return false;withdrawing.remove(at);}
             var stock=(StockWorldGeneration)generate;var made=new StartsWork(demand);
-            made.job=workers.submit(()->{
+            made.audited=recordedManagedTurn;
+            var issued=made.audited?issueJob(StockWorkReceipt.JobKind.STARTS,at,demand):null;
+            Future<Optional<StartsBody>> job=workers.submit(()->{
                 if(!made.permitted.get())return Optional.empty();
                 var read=storage.readStartsStage(at);
                 if(!made.permitted.get())return Optional.empty();
@@ -301,10 +303,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 return storage.prepareStartsAcceptance(at,doc,generated,made.permitted)
                         .filter(ignored->made.permitted.get()).map(accept->new StartsBody(doc,generated,accept));
             });
+            made.job=made.audited?ownJob(issued,job):job;
             startsWork.put(at,made);startsStageUsed=true;return false;
         }
         if(current.accepted!=null)return true;
-        if(current.declined||!current.job.isDone())return false;
+        if(current.declined||!startsDone(current))return false;
         try{
             var body=current.job.get();
             if(body.isEmpty()){current.declined=true;return false;}
@@ -312,6 +315,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(!got.document().position().equals(at)||!(got.document().tag().children().get("structures") instanceof CompoundTag)||
                     got.generated()&&!got.document().status().filter("minecraft:structure_starts"::equals).isPresent())
                 throw new IOException("invalid detached starts body");
+            if(recordedManagedTurn&&stockReadyTape.mode()==ReplayInputTape.Mode.REPLAY)
+                stockReadyTape.requireManagedLocateEnd();
             if(!got.acceptance().accept()){current.declined=true;return false;}
             current.accepted=got;startsChanged.accept(at);return true;
         }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("starts worker interrupted",interrupted);}
@@ -324,6 +329,24 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     boolean hasBorderWork(ChunkPos at){
         check();var border=borders.get(at);
         return border!=null&&tickets.borderDemand(at.pack()).filter(border.demand::equals).isPresent();
+    }
+    private boolean startsDone(StartsWork current){
+        // Close aborts uninstalled work without consuming another observation.
+        return current.audited&&!closingStockReplay?observedDone(current.job):current.job.isDone();
+    }
+    boolean supportsRecordedManagedStarts()throws IOException{
+        check();return stockReadyTape!=null&&stockReadyTape.stockLocateAudit()&&completionAudit!=null&&supportsStartsStage();
+    }
+    void beginRecordedManagedTurn()throws IOException{
+        if(!supportsRecordedManagedStarts()||locateReadTurn)throw new IOException("unavailable private recorded managed owner");
+        locateReadTurn=true;recordedManagedTurn=true;
+    }
+    void recordManagedPass(boolean reached)throws IOException{
+        check();if(!recordedManagedTurn)throw new IllegalStateException("no recorded managed pass");
+        stockReadyTape.managedLocatePass(reached);
+    }
+    void endRecordedManagedTurn(){
+        check();recordedManagedTurn=false;locateReadTurn=false;
     }
     boolean permitsStartsAdmission(){check();return stockReadyTape==null||locateReadTurn;}
     /** Explicit synchronous private locate read cut. No ordinary queue turn
@@ -358,7 +381,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }catch(IOException failure){throw new UncheckedIOException(failure);}
         finally{
             current.permitted.set(false);
-            if(startsWork.remove(at,current)&&!current.job.isDone())withdrawing.put(at,current.job);
+            if(startsWork.remove(at,current)&&!startsDone(current))withdrawing.put(at,current.job);
             if(current.accepted!=null)startsChanged.accept(at);
         }
     }
@@ -839,7 +862,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         for(var current:work.values())if(!observedDone(current.job))count++;
         for(var border:borders.values())if(!observedDone(border.job))count++;
         for(var job:withdrawing.values())if(!observedDone(job))count++;
-        for(var s:startsWork.values())if(!s.job.isDone())count++;
+        for(var s:startsWork.values())if(!startsDone(s))count++;
         return count;
     }
 

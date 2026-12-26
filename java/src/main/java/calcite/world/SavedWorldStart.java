@@ -1330,7 +1330,10 @@ public final class SavedWorldStart implements AutoCloseable {
                                 var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                                 if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                                 if(resumableTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
-                                if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at),!named(doc).isEmpty(),realm.bounds()))return TicketedStockChunks.BorderSlot.OCCUPIED;
+                                // The level-34 holder still carries the exact
+                                // physical source, not a normalized receipt.
+                                if(!LegacyProtoCompletion.readyToPromote(canonicalExistingProtoMarks(doc),
+                                        emptySpawn.test(at),!named(doc).isEmpty(),realm.bounds()))return TicketedStockChunks.BorderSlot.OCCUPIED;
                                 return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
                                         ?new TicketedStockChunks.SavedSpawn(doc):realm.flat()?new TicketedStockChunks.SavedFlatDecoration(doc)
                                         :new TicketedStockChunks.SavedDecoration(doc);
@@ -1338,6 +1341,10 @@ public final class SavedWorldStart implements AutoCloseable {
                         });
                     }
                 });
+            }
+            private ChunkNbtDocument canonicalExistingProtoMarks(ChunkNbtDocument document) {
+                return feed.usesVanillaRegistries()&&!dataPacks.hasWorldChanges()
+                        ?SavedPostProcessing.canonicalExistingProto(document,realm.bounds()):document;
             }
             private ChunkNbtDocument canonicalStarts(ChunkNbtDocument document) {
                 if(savedTemplateGeometry==null||!new IntTag(MinecraftProtocol.DATA_VERSION).equals(document.tag().children().get("DataVersion")))
@@ -1466,7 +1473,8 @@ public final class SavedWorldStart implements AutoCloseable {
                     // Older nested Level layouts need a separate region migration.
                     int version=integer(original.tag().children().get("DataVersion"),-1);
                     if(version<2844)return new SavedRead.Loaded(load(at,permitted));
-                    normalized=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
+                    var input=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
+                    normalized=version==ChunkNbtDocument.DATA_VERSION_26_4_1?canonicalExistingProtoMarks(input):input;
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
                     var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
                     if(promotion.isPresent()) {

@@ -773,7 +773,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     void endChunkWorkAudit(){check();chunks.endWorkAudit();}
     void workReceipt(StockWorkReceipt.Cut cut){check();chunks.workReceipt(cut);}
     void workAttempt(StockWorkReceipt.Stage stage,ChunkPos at){
-        check();var demand=(stage==StockWorkReceipt.Stage.START_BORDER?graph.borderDemand(at.pack()):graph.fullDemand(at.pack())).orElseThrow();
+        check();var demand=(stage==StockWorkReceipt.Stage.START_BORDER||stage==StockWorkReceipt.Stage.POLL_BORDER?graph.borderDemand(at.pack()):graph.fullDemand(at.pack())).orElseThrow();
         workReceipt(new StockWorkReceipt.Attempt(stage,at,demand.holderSerial(),demand.epoch()));
     }
     ChunkDistanceManager.Demand naturalAuditHolder(ChunkPos at){
@@ -788,10 +788,13 @@ public final class TicketedStockLevel implements AutoCloseable {
         private final ChunkDistanceManager.Demand demand;
         private final PlayerChunkWorkQueue existing=new PlayerChunkWorkQueue(TicketedStockLevel.this);
         private final long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
-        private boolean finished,closed;
-        private ManagedStartsRead(ChunkPos target,ChunkDistanceManager.Demand demand){this.target=target;this.demand=demand;}
+        private final boolean recorded,passOpened;
+        private boolean finished,closed,turnEnded;
+        private ManagedStartsRead(ChunkPos target,ChunkDistanceManager.Demand demand,boolean recorded,boolean passOpened){
+            this.target=target;this.demand=demand;this.recorded=recorded;this.passOpened=passOpened;
+        }
         private void current()throws IOException{
-            if(!chunks.supportsManagedStarts()||System.nanoTime()-deadline>=0||
+            if(!(recorded?chunks.supportsRecordedManagedStarts():chunks.supportsManagedStarts())||System.nanoTime()-deadline>=0||
                     graph.loadingLevel(target.pack())<=ChunkDistanceManager.LIGHT_BORDER||
                     graph.startsDemand(target.pack()).filter(demand::equals).isEmpty())
                 throw new IOException("managed starts demand unavailable");
@@ -802,24 +805,32 @@ public final class TicketedStockLevel implements AutoCloseable {
             check();if(closed||finished||managedStartsRead!=this)throw new IllegalStateException("managed starts owner unavailable");
             try{
                 current();
-                if(chunks.advanceStartsStage(target)){finished=true;return true;}
+                if(chunks.advanceStartsStage(target))return finishReached();
                 if(chunks.startsDeclined(target))throw new IOException("managed starts stage refused");
+                if(recorded)chunks.recordManagedPass(false);
                 settleBetweenTicks();current();
                 var failures=new ArrayList<IOException>();
-                existing.advance(0,(at,failure)->failures.add(failure));
-                for(var at:borderDemand())if(chunks.hasBorderWork(at))try{chunks.advance(at,false);}
-                    catch(IOException error){failures.add(error);}
+                existing.pollManaged((at,failure)->failures.add(failure));
                 if(!failures.isEmpty()){
                     var failure=failures.getFirst();for(int n=1;n<failures.size();n++)failure.addSuppressed(failures.get(n));
                     throw failure;
                 }
                 settleBetweenTicks();current();
-                if(chunks.advanceStartsStage(target)){finished=true;return true;}
+                if(chunks.advanceStartsStage(target))return finishReached();
                 if(chunks.startsDeclined(target))throw new IOException("managed starts stage refused");
                 return false;
             }catch(IOException|RuntimeException failure){close();throw failure;}
         }
-        @Override public void close(){check();if(closed)return;closed=true;if(managedStartsRead==this)managedStartsRead=null;}
+        private boolean finishReached()throws IOException{
+            if(recorded&&passOpened)chunks.recordManagedPass(true);
+            if(recorded){chunks.endRecordedManagedTurn();turnEnded=true;}
+            finished=true;return true;
+        }
+        @Override public void close(){
+            check();if(closed)return;
+            closed=true;if(recorded&&!turnEnded){chunks.endRecordedManagedTurn();turnEnded=true;}
+            if(managedStartsRead==this)managedStartsRead=null;
+        }
     }
     Optional<ManagedStartsRead> beginManagedStarts(ChunkPos at)throws IOException{
         check();if(managedStartsRead!=null||mapReadPhase!=null||locateCommandPhase!=null||
@@ -827,7 +838,22 @@ public final class TicketedStockLevel implements AutoCloseable {
         requestStructureStarts(at);
         var demand=graph.startsDemand(at.pack());
         if(demand.isEmpty())return Optional.empty();
-        managedStartsRead=new ManagedStartsRead(at,demand.orElseThrow());return Optional.of(managedStartsRead);
+        managedStartsRead=new ManagedStartsRead(at,demand.orElseThrow(),false,false);return Optional.of(managedStartsRead);
+    }
+
+    /** Explicit private recorded source pass. A real admitted target opens the
+     * pass only if its status is not already reached. The enclosing fixture
+     * keeps all steps inside the same tick. */
+    Optional<ManagedStartsRead> beginRecordedManagedStarts(ChunkPos at)throws IOException{
+        check();if(managedStartsRead!=null||mapReadPhase!=null||locateCommandPhase!=null||
+                !chunks.supportsRecordedManagedStarts()||graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return Optional.empty();
+        chunks.beginRecordedManagedTurn();
+        try{
+            boolean reached=requestStructureStarts(at);
+            var demand=graph.startsDemand(at.pack()).orElseThrow(()->new IOException("no actual recorded starts demand"));
+            managedStartsRead=new ManagedStartsRead(at,demand,true,!reached);
+            return Optional.of(managedStartsRead);
+        }catch(IOException|RuntimeException failure){chunks.endRecordedManagedTurn();throw failure;}
     }
 
     /** Explicit server-thread read request at the real UNKNOWN level-44 loading ticket.

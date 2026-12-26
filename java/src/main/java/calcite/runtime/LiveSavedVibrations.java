@@ -183,7 +183,25 @@ final class LiveSavedVibrations {
                 !"false".equals(blocks.prop(source.getAsInt(),"powered")))return;
         postSourceLess(from,"minecraft:block_deactivate");
     }
+    record Candidate(BlockPos target,CompoundTag expected,CompoundTag listener){}
+    Candidate poweredTrapdoorCandidate(BlockPos from,int expected,boolean opened){
+        if(particle==null)return null;
+        var source=world.state(from);
+        if(source.isEmpty()||source.getAsInt()!=expected||
+                LiveBlockUpdates.trapdoorMaterial(R.blockType(expected))==null||
+                Boolean.toString(opened).equals(blocks.prop(expected,"powered"))||
+                Boolean.toString(opened).equals(blocks.prop(expected,"open")))return null;
+        return prepareSourceLess(from,opened?"minecraft:block_open":"minecraft:block_close");
+    }
     private void postSourceLess(BlockPos from,String eventName){
+        var candidate=prepareSourceLess(from,eventName);
+        if(candidate==null)return;
+        try{
+            if(!world.blockEntityField(candidate.target(),"listener",candidate.listener()))
+                throw new IOException("stock redstone event candidate lost its checked owner");
+        }catch(IOException e){throw new UncheckedIOException(e);}
+    }
+    private Candidate prepareSourceLess(BlockPos from,String eventName){
         // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE and BLOCK_DEACTIVATE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking, with no wool in the selected
         // sections: native region_has_occluder is then false, with no ray shortcut.
@@ -192,46 +210,43 @@ final class LiveSavedVibrations {
         for(int cx=(from.x()-NOTE_POST_RADIUS)>>4;cx<=(from.x()+NOTE_POST_RADIUS)>>4;cx++)for(int cz=(from.z()-NOTE_POST_RADIUS)>>4;cz<=(from.z()+NOTE_POST_RADIUS)>>4;cz++){
             var pos=new ChunkPos(cx,cz);
             var full=level.full(pos);
-            if(!level.blocksTicking(pos)||full.isEmpty()||full.orElseThrow().document()==null)return;
+            if(!level.blocksTicking(pos)||full.isEmpty()||full.orElseThrow().document()==null)return null;
             var doc=full.orElseThrow().document();
-            if(!knownNoOccluder(doc,minSy,maxSy))return;
+            if(!knownNoOccluder(doc,minSy,maxSy))return null;
             Tag entityRows=doc.tag().children().get("block_entities");
-            if(entityRows!=null&&!(entityRows instanceof ListTag))return;
+            if(entityRows!=null&&!(entityRows instanceof ListTag))return null;
             if(entityRows instanceof ListTag rows)for(Tag raw:rows.elements()){
-                if(!(raw instanceof CompoundTag row))return;
+                if(!(raw instanceof CompoundTag row))return null;
                 if(row.children().get("id")!=null&&OTHER.contains(row.children().get("id"))){
                     // A single ordinary saved receiver in the source's own
                     // column, no other recipient or calibration/attribution.
                     var f=row.children();
                     if(receiver!=null||!SENSOR.equals(f.get("id"))||
-                            !(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return;
+                            !(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return null;
                     target=new BlockPos(x.value(),y.value(),z.value());
-                    if(!target.chunk().equals(from.chunk())||target.x()>>4!=cx||target.z()>>4!=cz)return;
+                    if(!target.chunk().equals(from.chunk())||target.x()>>4!=cx||target.z()>>4!=cz)return null;
                     receiver=row;
                 }
             }
         }
-        if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target)||!isolated(target))return;
+        if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target)||!isolated(target))return null;
         var st=world.state(target);
-        if(st.isEmpty()||!stateMatches(st.getAsInt(),SENSOR)||!blocks.savedSensorInactive(st.getAsInt()))return;
+        if(st.isEmpty()||!stateMatches(st.getAsInt(),SENSOR)||!blocks.savedSensorInactive(st.getAsInt()))return null;
         var data=carried(receiver.children().get("listener"),NOTE_LISTENER_RADIUS);
-        if(data==null||data.current!=null||!plausible(data.candidate,target))return;
+        if(data==null||data.current!=null||!plausible(data.candidate,target))return null;
         long dx=(long)from.x()-target.x(),dy=(long)from.y()-target.y(),dz=(long)from.z()-target.z();
-        if(Math.abs(dx)>NOTE_LISTENER_RADIUS||Math.abs(dy)>NOTE_LISTENER_RADIUS||Math.abs(dz)>NOTE_LISTENER_RADIUS)return;
+        if(Math.abs(dx)>NOTE_LISTENER_RADIUS||Math.abs(dy)>NOTE_LISTENER_RADIUS||Math.abs(dz)>NOTE_LISTENER_RADIUS)return null;
         long squared=dx*dx+dy*dy+dz*dz;
-        if(squared==0||squared>NOTE_LISTENER_RADIUS*NOTE_LISTENER_RADIUS)return;
+        if(squared==0||squared>NOTE_LISTENER_RADIUS*NOTE_LISTENER_RADIUS)return null;
         float distance=(float)Math.sqrt(squared);
         int frequency=LiveGameEvents.frequency(eventName);
         long now=world.gameTime();
-        if(data.candidate!=null&&!takesCandidate(data.chosenAt,now,data.candidate.distance,data.candidate.frequency,distance,frequency))return;
+        if(data.candidate!=null&&!takesCandidate(data.chosenAt,now,data.candidate.distance,data.candidate.frequency,distance,frequency))return null;
         var origin=new Vec3(from.x()+.5,from.y()+.5,from.z()+.5);
         var raw=new CompoundTag(Map.of("game_event",new StringTag(eventName),"distance",new FloatTag(distance),
                 "pos",new ListTag(6,List.of(new DoubleTag(origin.x()),new DoubleTag(origin.y()),new DoubleTag(origin.z())))));
         var event=new Event(raw,origin,distance,frequency);
-        try{
-            if(!world.blockEntityField(target,"listener",tag(null,0,event,now)))
-                throw new IOException("stock redstone event candidate lost its checked owner");
-        }catch(IOException e){throw new UncheckedIOException(e);}
+        return new Candidate(target,receiver,tag(null,0,event,now));
     }
 
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{

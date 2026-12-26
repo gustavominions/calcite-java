@@ -63,11 +63,29 @@ final class PlayerChunkWorkQueue {
         }
         return full;
     }
+    /** Native managed-pass prerequisite: poll only actual existing jobs,
+     * retaining the ordinary audit cut and never admitting unrelated centers. */
+    Set<ChunkPos> pollManaged(BiConsumer<ChunkPos,IOException> unavailable){
+        boolean audit=level.beginChunkWorkAudit();
+        try{
+            var demand=level.fullDemand();var full=new LinkedHashSet<ChunkPos>();
+            if(audit)level.workReceipt(new StockWorkReceipt.Begin(0,demand));
+            for(var at:demand)if(level.hasWork(at))
+                attempt(StockWorkReceipt.Stage.POLL_FULL,at,unavailable,full,audit);
+            for(var at:level.borderDemand())if(level.hasBorderWork(at))
+                attempt(StockWorkReceipt.Stage.POLL_BORDER,at,unavailable,full,audit);
+            if(audit){
+                level.workReceipt(new StockWorkReceipt.Capacity(level.flightLimit(),level.inFlight(),0));
+                level.workReceipt(new StockWorkReceipt.End(List.copyOf(full)));
+            }
+            return full;
+        }finally{if(audit)level.endChunkWorkAudit();}
+    }
     private boolean attempt(StockWorkReceipt.Stage stage,ChunkPos at,BiConsumer<ChunkPos,IOException> unavailable,
                             Set<ChunkPos> full,boolean audit){
         if(audit)level.workAttempt(stage,at);
         boolean started=false,failed=false;
-        try{started=level.startWork(at,stage!=StockWorkReceipt.Stage.POLL_FULL);}
+        try{started=level.startWork(at,stage==StockWorkReceipt.Stage.START_FULL||stage==StockWorkReceipt.Stage.START_BORDER);}
         catch(IOException failure){failed=true;unavailable.accept(at,failure);}
         boolean ready=stage==StockWorkReceipt.Stage.POLL_FULL&&level.available(at);
         if(ready)full.add(at);

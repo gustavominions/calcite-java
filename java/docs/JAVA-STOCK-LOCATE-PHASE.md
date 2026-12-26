@@ -515,3 +515,62 @@ policy, post-process/event/visibility cross-cut ordering, and native
 pass stepped recording and replay remain to be integrated. The
 private TCP synchronous read cut is unchanged. No public locate
 activation or replay-guard change is made.
+
+## private recorded target-level PASS/PASSED source steps
+
+The separate explicit managed-starts owner has a private recorded mode.
+Native link.pass_step/link.pass_end use tags 34/35; we admit only their
+empty-body, no-plugin-terrain form, at the actual incomplete/reached
+decisions of this bounded target-level pass. The requested live
+UNKNOWN-44 demand exists before stepping. Each incomplete cut records
+a PASS before the ordinary real existing-work reception: settle the
+actual target graph, poll existing FULL and LIGHT_BORDER jobs at zero
+new-center budget, settle again and retry the actual target stage.
+PASSED is emitted only for the reached real stage. On replay the
+terminal marker is also checked before making the actual stage or
+its detached POI plan visible. This owner does not fabricate a step,
+job, readiness, holder, POI, generated body or completion from tape.
+
+The existing private stock work/actual Future receipt codecs extend
+their enums at the end for POLL_BORDER and STARTS. The former observes
+the real existing border owner only, with canStart=false. STARTS is
+issued/admitted against the actual level-44 holder serial and
+uninterrupted starts epoch, and its genuine Future is owned by the
+existing stock completion audit. Pending, succeeded/failed and
+withdrawn observations use that audit instead of direct wall-time
+readiness. Thus an early actual Future on replay remains pending
+until the recorded owner observation; a recorded terminal observation
+waits only for the already admitted actual job. The actual pass
+uses these observations and verifies step/end markers, not a
+recorded substitute for a worker result. Ordinary private synchronous
+stable TCP locate capture is unchanged and does not acquire this
+recorded managed-pass mode.
+
+RecordedManagedStartsOwnerTest physically starts the same saturated
+saved FULL fixture and the separate mixed existing LIGHT_BORDER/FULL
+fixture, with real worker gates and a real starts demand in each
+pass. A fresh snapshot replay deliberately has the original actual
+workers ready early, yet consumes the same owner pending cuts,
+POLL_BORDER and STARTS identities, and actual pass-step count. Three
+independent captures/replays completed with 22, 20, and 22 actual
+PASS steps, respectively, each with exactly two PASSED ends and two
+actual STARTS issue/admissions with distinct holder/epoch identities.
+The two physical parked starts documents are bytewise identical
+(53,464 decompressed bytes total, including 49,662 native-oracle
+inner starts bytes); existing FULL/border files remain unchanged,
+no unrelated new center or normal simulation time is advanced, and
+the real empty-peer terminal owner drain completes. Earlier PASSED,
+nonempty PASS terrain payload, and a nonempty actual terminal PASSED
+all refuse without exposing/parking a target. In particular the
+late malformed end is rejected before installing the detached stage
+or POI acceptance. A separate ordinary private whole-driver guard
+rejects recordings containing native managed-pass tags before
+materializing any destination.
+
+This is private recorded **existing-work source reception** inside
+one explicit managed pass cut, not a native complete managedBlock or
+Play/TCP managed replay. It does not record actual plugin terrain,
+general dispatch/priority changes, arbitrary interleaved commands,
+post-process/event visibility or native source-pass callback timing.
+Public/default managed locate scheduling remains disabled, and all
+whole-driver entries continue rejecting managed-pass tape tags.

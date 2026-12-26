@@ -240,6 +240,7 @@ public final class ReplayDriver {
                 if(!audit)throw new IOException("stock view audit requires authoritative chunk readiness replay");
                 tape.enableStockAuditReplay();
             }else if(audit)throw new IOException("private fixture requires stock audit input");
+            if(tape.recordedManagedPasses())throw new IOException("managed pass replay requires the exact live pass owner");
             if(tape.recordedLocateAnswers()&&!locateAudit)throw new IOException("locate replay requires the live search and ordered chunk-read owner");
             if(locateAudit){
                 if(!audit||!tape.recordedLocateAnswers())throw new IOException("private locate fixture requires recorded tag80");

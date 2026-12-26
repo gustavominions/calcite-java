@@ -92,7 +92,9 @@ public final class StockSavedVibrationOwnerTest {
         poweredGate();
         releasedStoneButton("stone_button");
         releasedStoneButton("polished_blackstone_button");
-        System.out.println("saved sculk listener: 14 physical held fixtures, 20 particle receipts, exact current/selector countdown, cold reload, active/cooldown/inactive queues, wet/no-audience/no-neighbor and resonator bounds");
+        poweredTrapdoor(false);
+        poweredTrapdoor(true);
+        System.out.println("saved sculk listener: 16 physical held fixtures, 25 particle receipts, exact current/selector countdown, cold reload, active/cooldown/inactive queues, wet/no-audience/no-neighbor and resonator bounds");
     }
     private static void reference(){
         for(String id:"block_activate block_attach block_change block_close block_deactivate block_destroy block_detach block_open block_place bounce container_close container_open drink eat elytra_glide entity_damage entity_die entity_dismount entity_interact entity_mount entity_place entity_action equip explode flap fluid_pickup fluid_place hit_ground instrument_play item_interact_finish item_interact_start jukebox_play jukebox_stop_play lightning_strike note_block_play prime_fuse projectile_land projectile_shoot sculk_sensor_tendrils_clicking shear shriek splash step swim teleport unequip resonate_1 resonate_2 resonate_3 resonate_4 resonate_5 resonate_6 resonate_7 resonate_8 resonate_9 resonate_10 resonate_11 resonate_12 resonate_13 resonate_14 resonate_15".split(" "))System.out.println("F|"+id+"|"+LiveGameEvents.frequency("minecraft:"+id));
@@ -520,11 +522,130 @@ public final class StockSavedVibrationOwnerTest {
             }
         }finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
     }
+    private static int trapState(boolean open,boolean wet){
+        return state("oak_trapdoor","facing","north","half","bottom","open",Boolean.toString(open),
+            "powered",Boolean.toString(open),"waterlogged",Boolean.toString(wet));
+    }
+    private static int savedBlock(ChunkNbtDocument doc,BlockPos at)throws IOException{
+        return SavedChunkFeed.decodeStock(doc,BOUNDS).world().block(at.x()&15,at.y(),at.z()&15);
+    }
+    private static void poweredTrapdoor(boolean wet)throws Exception {
+        BlockPos trap=new BlockPos(6,6,8);int inactive=sense("inactive",0,false);
+        var opened=gateEvent(trap,true);var closed=gateEvent(trap,false);
+        var age=new AtomicLong(0);
+        var dir=Files.createTempDirectory("trapdoor-vibration");
+        var refused=new AtomicBoolean(true);var combined=new AtomicInteger();
+        var disk=new Columns(dir,inactive,EMPTY,false,false,false,Map.of(trap,trapState(false,wet),trap.offset(0,-1,0),state("stone")),List.of()){
+            @Override public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean allowed)throws IOException{
+                if(p.equals(CENTER)){
+                    int a=savedBlock(before,trap),b=savedBlock(after,trap);
+                    if(a!=b){
+                        boolean open=b==trapState(true,wet);
+                        check(after.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,listener(null,0,open?opened:closed,age.get()),open?3:10)))),"same-column trapdoor plus checked candidate");
+                        if(refused.getAndSet(false))throw new IOException("expected trapdoor plus vibration storage refusal");
+                        combined.incrementAndGet();
+                    }
+                }
+                super.save(p,before,after,allowed);
+            }
+        };
+        var particles=new ArrayList<PlayParticlePackets.Update>();var sounds=new ArrayList<String>();var ordering=new ArrayList<String>();var draws=new AtomicInteger();
+        var pubs=new LiveBlockPublications();
+        pubs.bindVibrationParticles((dimension,at,packet)->{
+            try{
+                var decoded=PlayParticlePackets.decode(packet);var ticks=((PlayParticlePackets.BlockVibration)decoded.particle().options()).arrivalTicks();
+                check(dimension.equals(DIM)&&HexFormat.of().formatHex(packet).equals(PARTICLE.get(ticks)),"source-format trapdoor vibration");
+                particles.add(decoded);return true;
+            }catch(IOException e){throw new AssertionError(e);}
+        });
+        var random=new RandomGenerator(){
+            public long nextLong(){throw new AssertionError("unexpected level draw");}
+            public float nextFloat(){draws.incrementAndGet();return .25f;}
+        };
+        try{
+            var bref=new LiveBlockUpdates[1];var wref=new LivePlayWorld[1];var vref=new LiveSavedVibrations[1];var sref=new LiveStockStations[1];
+            try(var level=new TicketedStockLevel(2,1,disk,p->{throw new AssertionError("generation");},new Immediate(),false,TICKS,age::get,BOUNDS);
+                var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),
+                new TicketedStockSimulation.Hooks(){
+                    public void block(calcite.game.ScheduledBlockTicks.Owned t){bref[0].tick(t.tick().kind(),t.tick().position());}
+                    public void fluid(calcite.game.ScheduledBlockTicks.Owned t){throw new AssertionError("no water turn in fixture");}
+                    public void blockEntities(Set<BlockPos.ChunkPos> cols)throws IOException{sref[0].tick(cols,null,null,vref[0]);}
+                    public void save(BlockPos.ChunkPos p,SavedChunkTicks.Queues q,long t)throws IOException{wref[0].saveTicks(p,q,t,TICKS);}
+                    public void released(BlockPos.ChunkPos p){vref[0].unload(p);}
+                },age::get)){
+                level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.FORCED,31))));
+                for(var p:level.fullDemand())TicketedStockReadinessTest.install(level,p);
+                level.promoteWaitingBodies();level.settleBetweenTicks();
+                var world=new LivePlayWorld(level,false,e->{
+                    if(e.block()==null)return;
+                    var p=calcite.world.BlockPos.unpack(e.block().packedPosition());
+                    if(p.x()==trap.x()&&p.y()==trap.y()&&p.z()==trap.z()){
+                        check(wref[0].updateFlags()==2&&!ordering.isEmpty()&&ordering.getLast().equals("sound"),"sound before trapdoor state publication");
+                        ordering.add("edit");
+                    }
+                    bref[0].changed(e,wref[0].updateFlags());
+                });wref[0]=world;world.bind(sim);
+                var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                    public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
+                    public void event(BlockPos p,int id,int data){throw new AssertionError();}
+                    public void sound(BlockPos p,String id){throw new AssertionError();}
+                    public void stockSound(BlockPos p,String id,float vol,float pitch){
+                        sounds.add(id);check(vol==1f,"native stock volume");
+                        if(p.equals(trap)){
+                            ordering.add("sound");
+                            check(Float.floatToRawIntBits(pitch)==Float.floatToRawIntBits(.25f*.1f+.9f),"native trapdoor pitch");
+                            try{
+                                boolean open=ordering.size()==1;
+                                var doc=disk.read(CENTER).orElseThrow();
+                                check(savedBlock(doc,trap)==trapState(open,wet)&&
+                                     doc.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,listener(null,0,open?opened:closed,age.get()),open?3:10)))),"both persisted before feedback");
+                                check(particles.size()==(open?0:2),"no receiver processing during pre-publication sound");
+                            }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+                        }else check(p.equals(POS)&&id.startsWith("minecraft:block.sculk_sensor.clicking")&&
+                            Float.floatToRawIntBits(pitch)==Float.floatToRawIntBits(.25f*.2f+.8f),"native sensor pitch");
+                    }
+                    public void blockChanged(BlockPos p){throw new AssertionError();}
+                },random,1,2,false,false,false);
+                var blocks=new LiveBlockUpdates(world,n->R.blockStates().decode(new StringTag(n)),fluids,512);bref[0]=blocks;
+                var vibrations=new LiveSavedVibrations(level,world,blocks);vref[0]=vibrations;
+                vibrations.feedback((at,target,ticks)->pubs.vibration(DIM,at,target,ticks));blocks.trapdoorVibrations(vibrations::poweredTrapdoorCandidate);
+                sref[0]=new LiveStockStations(world,level,blocks,null);
+                sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
+                try{
+                    power(world,trap,true);throw new AssertionError("expected combined write refusal");
+                }catch(java.io.UncheckedIOException failure){
+                    check(failure.getCause().getMessage().contains("expected trapdoor plus vibration storage refusal"),"actual storage refusal");
+                }
+                var failed=disk.read(CENTER).orElseThrow();
+                check(savedBlock(failed,trap)==trapState(false,wet)&&
+                      failed.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,EMPTY,3))))&&
+                      combined.get()==0&&draws.get()==0&&sounds.isEmpty()&&ordering.isEmpty()&&particles.isEmpty(),"failed write publishes neither candidate nor source");
+                world.flush();world.flush();
+                receipt(world,false,listener(null,0,opened,0),3,inactive);
+                check(world.state(trap).orElseThrow()==trapState(true,wet)&&combined.get()==1&&draws.get()==1&&ordering.equals(List.of("sound","edit")),"retry publishes both and feedback once");
+                turn(sim,age);receipt(world,false,listener(opened,1,null,-1),3,inactive);
+                particle(particles,0,6.5,2);particle(particles,1,6.5,2);
+                turn(sim,age);receipt(world,false,EMPTY,10,sense("active",12,false));
+                if(!wet){
+                    age.addAndGet(30);sim.tickAt(true,age.get(),0);receipt(world,false,EMPTY,10,sense("cooldown",0,false));
+                    age.addAndGet(10);sim.tickAt(true,age.get(),0);receipt(world,false,EMPTY,10,inactive);
+                    power(world,trap,false);receipt(world,false,listener(null,0,closed,42),10,inactive);
+                    turn(sim,age);receipt(world,false,listener(closed,1,null,-1),10,inactive);particle(particles,2,6.5,2);
+                    turn(sim,age);receipt(world,false,EMPTY,9,sense("active",12,false));
+                    check(particles.size()==3&&combined.get()==2&&draws.get()==5&&ordering.equals(List.of("sound","edit","sound","edit")),"two durable actual trapdoor source receipts");
+                }else check(particles.size()==2&&combined.get()==1&&draws.get()==2,"wet source and sensor receipt");
+            }
+            var doc=disk.read(CENTER).orElseThrow();var saved=TICKS.read(CENTER,doc.tag());
+            check(doc.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,EMPTY,wet?10:9)))),"physical source/arrival");
+            check(saved.blocks().equals(List.of(new Saved(state(SENSOR),POS,30,0)))&&
+                  saved.fluids().equals(wet?List.of(new Saved(1,trap,3,0)):List.of()),"physical receiver queue and wet source after-publication schedule "+saved);
+        }finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
+    }
     private static void turn(TicketedStockSimulation sim,AtomicLong age)throws IOException{age.incrementAndGet();sim.tickAt(true,age.get(),0);}
     private static void particle(List<PlayParticlePackets.Update> particles,int i,double x,int delay){
         var p=particles.get(i);check(p.x()==x&&p.y()==6.5&&p.z()==8.5&&((PlayParticlePackets.BlockVibration)p.particle().options()).arrivalTicks()==delay,"particle interpolation "+p);
     }
-    private static final class Columns implements TicketedStockChunks.Storage {
+    private static class Columns implements TicketedStockChunks.Storage {
         private final Path dir;
         private final int initial;private final CompoundTag listener;private final boolean resonator,calibrated,duplicate;
         private final Map<BlockPos,Integer> extra;private final List<Saved> first;

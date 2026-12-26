@@ -54,6 +54,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LivePistons pistons;
     private final LiveHoppers hoppers;
     final LiveNoteBlocks notes;
+    @FunctionalInterface interface TrapdoorVibrations {
+        LiveSavedVibrations.Candidate prepare(BlockPos pos,int expected,boolean opened);
+    }
+    private TrapdoorVibrations trapdoorVibrations=(p,s,o)->null;
+    void trapdoorVibrations(TrapdoorVibrations output){trapdoorVibrations=Objects.requireNonNull(output);}
     private java.util.function.Consumer<BlockPos> stoneButtonVibrations=p->{};
     void stoneButtonVibrations(java.util.function.Consumer<BlockPos> output){stoneButtonVibrations=Objects.requireNonNull(output);}
     private java.util.function.BiConsumer<BlockPos,Boolean> fenceGateVibrations=(p,opened)->{};
@@ -324,7 +329,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             if(state(other).orElse(-1)!=with(next,"half",opposite))
                 throw new IOException("stock door counterpart not updated");
         }catch(IOException failure){throw new UncheckedIOException(failure);}
+        doorSound(pos,s,open,player);
+        return true;
+    }
+    private void doorSound(BlockPos pos,int s,boolean open,int except){
         String material=switch(registry.blockType(s)){
+            case 308 -> "iron";
             case 715 -> "cherry_wood";
             case 720 -> "bamboo_wood";
             case 999,1000 -> "nether_wood";
@@ -332,15 +342,33 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             default -> "wooden";
         };
         float pitch=fluids.random().nextFloat()*.1f+.9f;
-        fluids.stockSound(pos,"minecraft:block."+material+"_door."+(open?"open":"close"),1f,pitch,player);
-        return true;
+        fluids.stockSound(pos,"minecraft:block."+material+"_door."+(open?"open":"close"),1f,pitch,except);
     }
-    private boolean stockDoor(int s){
-        return switch(registry.blockType(s)){
+    private boolean stockDoor(int s){return stockDoorKind(registry.blockType(s));}
+    static boolean stockDoorKind(int kind){
+        return switch(kind){
             case 265,308,711,712,713,714,715,716,717,718,719,720,999,1000,
                  1190,1191,1192,1193,1194,1195,1196,1197 -> true;
             default -> false;
         };
+    }
+    /** Native DoorBlock.neighborChanged for an intact, fully held stock pair. */
+    private void doorPower(BlockPos pos,int s,int source,boolean poweredHere){
+        if(source==blockKind(s))return;
+        boolean lower="lower".equals(prop(s,"half"));
+        var other=pos.offset(0,lower?1:-1,0);
+        String opposite=lower?"upper":"lower";
+        int oldOther=with(s,"half",opposite);
+        if(state(other).orElse(-1)!=oldOther)return; // Refuse missing or inconsistent halves.
+        var support=state(pos.offset(0,lower?-1:-2,0));
+        if(support.isEmpty()||!fluids.fullFace(support.getAsInt(),Direction.UP))return;
+        boolean powered=poweredHere||signals.hasNeighbor(other,true);
+        if(powered==flag(s,"powered"))return;
+        int next=with(with(s,"powered",Boolean.toString(powered)),"open",Boolean.toString(powered));
+        int nextOther=with(next,"half",opposite);
+        Runnable before=flag(s,"open")==powered?null:()->doorSound(pos,s,powered,-1);
+        try{world.replacePoweredDoorPair(pos,s,next,other,oldOther,nextOther,before);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Ordinary manually opened stock trapdoor; iron remains non-hand-operable. */
     public boolean useTrapdoor(BlockPos pos,int player) {
@@ -380,9 +408,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         // Native orders sound before the block's publication and water after it.
         // Keep callbacks with the one durable stock receipt so a failed write
         // cannot consume the float, emit the sound or lose the pending water check.
-        Runnable before=flag(s,"open")==powered?null:()->trapdoorSound(pos,material,powered,-1);
+        boolean swing=flag(s,"open")!=powered;
+        Runnable before=swing?()->trapdoorSound(pos,material,powered,-1):null;
         Runnable after=flag(next,"waterlogged")?()->fluids.scheduleDefault(pos,fluids.waterFluid()):null;
-        try{world.replacePoweredTrapdoor(pos,s,next,before,after);}
+        try{world.replacePoweredTrapdoor(pos,s,next,before,after,swing?()->trapdoorVibrations.prepare(pos,s,powered):null);}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     boolean copperTrapdoorItem(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
@@ -688,7 +717,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsNeighbor(int s) {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
-                || name(s).endsWith("copper_bulb")||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null;
+                || name(s).endsWith("copper_bulb")||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s);
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
@@ -898,7 +927,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         boolean powered = signals.hasNeighbor(pos, true);
         String trapdoor=trapdoorMaterial(registry.blockType(s));
-        if(trapdoor!=null){
+        if(stockDoor(s)){
+            doorPower(pos,s,source,powered);
+        } else if(trapdoor!=null){
             trapdoorPower(pos,s,powered,trapdoor);
         } else if(fenceGate(s)){
             // FenceGateBlock.neighborChanged. A changed power state sets both

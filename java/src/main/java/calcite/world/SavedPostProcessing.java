@@ -42,6 +42,49 @@ public final class SavedPostProcessing {
         for(var section:sections.elements())if(!(section instanceof ListTag offsets)||!offsets.elements().isEmpty())return true;
         return false;
     }
+    /**
+     * Native storage.chunk.offsets reads numeric entries through short_value.
+     * Only a physical current stock LIGHT/SPAWN source uses this detached
+     * normalization before the ordinary promotion gate. Keep the section
+     * list and duplicate offset order, and refuse ambiguous nonnumbers,
+     * nonfinite numbers and converted offsets outside the 12-bit coordinates.
+     * Existing shape checks and strict/generated/late-decoration inputs
+     * still use offsets() below, and the storage owner keeps the raw receipt.
+     */
+    static ChunkNbtDocument canonicalExistingProto(ChunkNbtDocument source,SavedChunkFeed.Dimension dim){
+        var fields=source.tag().children();
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(fields.get("DataVersion"))||
+                !source.status().filter(s->s.equals("spawn")||s.equals("minecraft:spawn")||s.equals("light")||s.equals("minecraft:light")).isPresent()||
+                !new IntTag(dim.minSection()).equals(fields.get("yPos"))||
+                !(fields.get("PostProcessing") instanceof ListTag sections)||sections.elementType()!=9||
+                sections.elements().size()>dim.sections())return source;
+        ArrayList<Tag> normalized=null;
+        for(int i=0;i<sections.elements().size();i++){
+            if(!(sections.elements().get(i) instanceof ListTag row))return source;
+            if(row.elements().isEmpty())continue;
+            ArrayList<Tag> converted=null;
+            for(int j=0;j<row.elements().size();j++){
+                var raw=row.elements().get(j);
+                var number=ChunkSidecarNbt.number(raw);
+                if(number==null||!Double.isFinite(number.doubleValue()))return source;
+                short offset=ChunkNbtSnapshot.nbtShort(raw);
+                if(offset<0||offset>4095)return source;
+                if(!(raw instanceof ShortTag)){
+                    if(converted==null)converted=new ArrayList<>(row.elements());
+                    converted.set(j,new ShortTag(offset));
+                }
+            }
+            if(converted!=null){
+                if(normalized==null)normalized=new ArrayList<>(sections.elements());
+                normalized.set(i,new ListTag(2,converted));
+            }
+        }
+        if(normalized==null)return source;
+        var replacement=new LinkedHashMap<>(fields);
+        replacement.put("PostProcessing",new ListTag(9,normalized));
+        return source.withTag(new CompoundTag(replacement));
+    }
+
     static List<List<Integer>> offsets(ChunkNbtDocument doc,int minY,int count){
         var rows=new ArrayList<List<Integer>>(count);
         if(!(doc.tag().children().get("PostProcessing") instanceof ListTag sections)

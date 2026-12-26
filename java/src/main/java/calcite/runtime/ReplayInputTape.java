@@ -25,7 +25,7 @@ import java.util.function.LongSupplier;
 /** Owner-thread input and output tape using the Calx version 9 framing. */
 public final class ReplayInputTape implements AutoCloseable {
     public static final int ACCEPTED=1, RECEIVED=2, CLOSED=3, TICK=4, SWEEP=5,
-            CLOCK=6, COMMAND=7, HALT=8, SAVED=11, READ=16, PEER=17, RANDOM=18, SENT=32, LOGGED=33, LOCATED=80;
+            CLOCK=6, COMMAND=7, HALT=8, SAVED=11, READ=16, PEER=17, RANDOM=18, SENT=32, LOGGED=33, PASS=34, PASSED=35, LOCATED=80;
     /** Java extension for a decoded Play body consumed by the world owner. */
     public static final int JAVA_PLAY_PACKET=240;
     public static final int JAVA_PLAY_JOIN=241, JAVA_PLAY_LEAVE=242, JAVA_PLAY_ADMISSION=243,
@@ -78,7 +78,7 @@ public final class ReplayInputTape implements AutoCloseable {
     }
     private final int torn;
     private final boolean recordedParallelRegions;
-    private final boolean recordedLocateAnswers;
+    private final boolean recordedLocateAnswers,recordedManagedPasses;
     private Thread owner;
     private long ticks, compared, differences;
     private Difference first;
@@ -95,16 +95,17 @@ public final class ReplayInputTape implements AutoCloseable {
         playerFiles=read==null?List.of():read.playerFiles();
         torn=read==null?0:read.torn();
         recordedParallelRegions=read!=null&&read.parallelRegions();
-        boolean hasLocates=false;
+        boolean hasLocates=false,hasPasses=false;
         if(read!=null)for(var record:read.records()){
             if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG||record.tag()==StockCompletionReceipt.TAG||record.tag()==StockPlayReceipt.TAG||record.tag()==StockShutdownReceipt.TAG||record.tag()==StockNaturalReceipt.TAG)stockViewAudit=true;
             if(record.tag()==LOCATED)hasLocates=true;
+            if(record.tag()==PASS||record.tag()==PASSED)hasPasses=true;
             if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
             else if(record.tag()==LOGGED)lines.add(record);
             else inputs.add(record);
         }
-        recordedLocateAnswers=hasLocates;
+        recordedLocateAnswers=hasLocates;recordedManagedPasses=hasPasses;
     }
 
     public static ReplayInputTape live(){return new ReplayInputTape(Mode.LIVE,null,null);}
@@ -334,6 +335,26 @@ public final class ReplayInputTape implements AutoCloseable {
         return seeds;
     }
 
+    boolean recordedManagedPasses(){return recordedManagedPasses;}
+    /** Native empty-body PASS/PASSED, only for the explicit private managed owner.
+     * No plugin terrain or raw recorded result enters the actual source step. */
+    /** Check the expected actual terminal before exposing a stage or its POI
+     * repair on replay. The owner still consumes PASSED only after acceptance. */
+    void requireManagedLocateEnd()throws IOException{
+        owner();if(mode!=Mode.REPLAY||!stockLocateAudit)throw new IllegalStateException("not replaying managed pass");
+        var next=inputs.peek();
+        if(next==null||next.tag()!=PASSED||next.body().length!=0)
+            throw new ProtocolException("different actual managed locate pass end");
+    }
+    void managedLocatePass(boolean reached)throws IOException{
+        owner();if(!stockLocateAudit||mode==Mode.LIVE)throw new IllegalStateException("private managed locate tape not bound");
+        int tag=reached?PASSED:PASS;
+        if(mode==Mode.RECORD){add(tag,new byte[0]);return;}
+        var next=inputs.peek();
+        if(next==null||next.tag()!=tag||next.body().length!=0)
+            throw new ProtocolException("different actual managed locate pass "+(reached?"end":"step"));
+        inputs.remove();
+    }
     public boolean recordedLocateAnswers(){return recordedLocateAnswers;}
 
     /** Optional native worker result at this exact position. A different stage, earlier answer

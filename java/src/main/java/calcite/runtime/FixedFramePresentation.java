@@ -86,7 +86,7 @@ final class FixedFramePresentation {
             var result=StockItemData.fromSavedPlay(item);
             if(result.status()!=StockItemData.Read.DecodedStatus.OK||result.partial()||result.stack()==null)return Optional.empty();
             var savedStack=result.stack();
-            boolean filled=StockItemData.name(savedStack.item()).equals("minecraft:filled_map");
+            boolean filled=ScalarItemStacks.stockFilledMap(StockItemData.name(savedStack.item()));
             var mapId=ITEMS.effective(savedStack,ScalarItemStacks.Component.MAP_ID);
             if(filled||mapId!=null){
                 // Only an ordinary admitted saved map can enter the actual

@@ -193,7 +193,7 @@ final class StockLockedMapDelivery {
         check();Objects.requireNonNull(dimension);
         // The physical fixed-frame admission has normalized count to one.
         // No user/guest named coordinates ever enter through this route.
-        if(stack==null||stack.count()!=1||stack.item()!=FILLED_MAP||stack.patch().size()!=1)return;
+        if(stack==null||stack.count()!=1||!mapItem(stack.item())||stack.patch().size()!=1)return;
         var row=map(stack);
         if(row==null||!fixedFrameMapEligible(row.id()))return;
         var current=new ArrayList<FrameCarrier>();

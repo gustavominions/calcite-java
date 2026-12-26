@@ -1,0 +1,106 @@
+module rig.port_fixed_map_variant_frames
+import nbt.snbt.{parse}
+import nbt.tag.{Tag}
+import json.tree.{Json}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams,network_id}
+import server.log.{Entry}
+import world.hanging.{FRAME,Hanging,data_2d}
+import world.item_tracker.{Tracker}
+import world.menu.{with_count}
+import world.maps.{is_filled_map}
+import world.maps.{MapData,MapSent,Carrier,Carriers}
+import protocol.play.{ClientboundBundleDelimiter,ClientboundAddEntity,ClientboundSetEntityData,ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Packet,Wire,Writer,write_packet}
+
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn wire(sent:MapSent?)->String{
+    let value=sent else return String("-")
+    let pixels=if let p=value.patch{MapPixels{width:u8.wrap(p.width),height:u8.wrap(p.height),x:u8.wrap(p.x),y:u8.wrap(p.y),colors:p.colors.copy()}}
+        else{MapPixels{width:0,height:0,x:0,y:0,colors:[]}}
+    var decorations:List<MapDecorationShown>?=none
+    if let shown=value.decorations{
+        var marks=List<MapDecorationShown>()
+        for m in shown{marks.push(MapDecorationShown{kind:m.kind,x:m.x,y:m.y,rot:m.rot,name:none})}
+        decorations=some(marks)
+    }
+    var w=Writer.new()
+    write_packet(ClientboundMapItemData{map:7,scale:value.scale,locked:value.locked,decorations:MapDecorationsShown{shown:decorations},patch:pixels},State.Play,mut w)
+    return hex(w.into_bytes())
+}
+fn pair<T:Wire+Packet>(packet:T){
+    var w=Writer.new()
+    write_packet(packet,State.Play,mut w)
+    assert(w.problem()==none,"native pair")
+    println("pair {hex(w.into_bytes())}")
+}
+fn map_stack(kind:String,codecs:ItemCodecs)->Tag{
+    let Tag.Compound(orig)=parse(String(#"{id:"minecraft:filled_map",count:3,components:{"minecraft:map_id":7}}"#))! else panic("map")
+    var m=orig.copy()
+    m.insert(String("id"),Tag.Str(kind.copy()))
+    let read=codecs.stack(Tag.Compound(m),true)!
+    return with_count(read.copy(),1)!
+}
+fn person(id:i32,name:String,dimension:String,kind:String?,x:f64)->Carrier{
+    let maps:List<(String,i32)>=if let k=kind{[(k.copy(),7)]}else{[]}
+    return Carrier{entity:id,serial:1,name:name.copy(),dimension:dimension.copy(),x:x,z:x,y_rot:0.0f32,
+        maps:maps,hidden:false}
+}
+fn variant(kind:String,r:Registries,codecs:ItemCodecs,streams:Streams){
+    println("{kind}")
+    let framed=map_stack(kind.copy(),codecs.copy())
+    assert(is_filled_map(some(framed.copy())),"native stock map class")
+    let wrong=map_stack(String("minecraft:filled_map"),codecs.copy())
+    let overworld=String("minecraft:overworld")
+    let near=person(1,String("peer1"),overworld.copy(),some(kind.copy()),4.0)
+    let far=person(2,String("peer2"),overworld.copy(),some(String("minecraft:filled_map")),800.0)
+    let other=person(3,String("peer3"),String("minecraft:the_end"),none,4.0)
+    var d=MapData.fresh(64.0,64.0,1,false,false,overworld.copy());d.locked=true
+    for i in 0..16384{_=d.set_pixel(i,u8.wrap(i*73+11))}
+    _=d.tick_carried_by(near.copy(),framed.copy(),7,Carriers.of([near.copy()]),0,none)
+    println("inventory near {wire(d.update_for(1,1))}")
+    _=d.tick_carried_by(far.copy(),wrong.copy(),7,Carriers.of([near.copy(),far.copy()]),0,none)
+    println("inventory far {wire(d.update_for(2,1))}")
+
+    let Tag.Compound(row)=parse(String(#"{UUID:[I;0,2026,0,104],Pos:[4.5d,64.5d,4.5d],block_pos:[I;4,64,4],Facing:5b,Fixed:1b}"#))! else panic("frame")
+    var stack=Writer.new()
+    streams.write_stack(some(framed.copy()),Json.Null,r.copy(),mut stack)
+    assert(stack.problem()==none,"frame item encoding")
+    var h=Hanging.frame(101,1i64,FRAME,(0,0,0),3)
+    var logs=List<Entry>()
+    assert(h.load_onto(row,some(framed.copy()),stack.into_bytes(),none,mut logs),"native loaded frame")
+    let tid=network_id(r.copy(),String("minecraft:entity_type"),h.type_name())!
+    let (x,y,z)=h.at
+    pair(ClientboundBundleDelimiter{})
+    pair(ClientboundAddEntity{entity_id:h.body.id,body:Tracker.add_entity_at_with(h.body,tid,f64(x),f64(y),f64(z),h.dir)})
+    pair(ClientboundSetEntityData{entity_id:h.body.id,items:h.data.pack_non_default()!})
+    pair(ClientboundBundleDelimiter{})
+    let frame=some((h.body.id,h.at,data_2d(h.dir)*90))
+    let players=Carriers.of([near.copy(),far.copy(),other.copy()])
+    for step in 0..6{
+        let run=step*10
+        let settled=d.tick_carried_by(near.copy(),framed.copy(),7,players,i64(run),frame)
+        println("frame {run} near {wire(d.update_for(1,1))}")
+        _=d.tick_carried_by(far.copy(),framed.copy(),7,players,i64(run),frame,settled)
+        println("frame {run} far {wire(d.update_for(2,1))}")
+    }
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    var codecs=ItemCodecs.new(Shared(r.copy()));codecs.bind_defaults()
+    let streams=Streams.new()
+    let variants:List<String>=[
+        String("minecraft:ocean_monument_map"),String("minecraft:woodland_mansion_map"),String("minecraft:buried_trial_chambers_map"),
+        String("minecraft:jungle_pyramid_map"),String("minecraft:swamp_hut_map"),String("minecraft:desert_village_map"),String("minecraft:plains_village_map"),
+        String("minecraft:savanna_village_map"),String("minecraft:snowy_village_map"),String("minecraft:taiga_village_map"),String("minecraft:buried_treasure_map"),
+        String("minecraft:buried_ancient_city_map"),String("minecraft:buried_mineshaft_map"),String("minecraft:desert_pyramid_map"),
+        String("minecraft:abandoned_camp_map"),String("minecraft:warm_ocean_ruins_map")]
+    for kind in variants{variant(kind,r.copy(),codecs.copy(),streams.copy())}
+}
