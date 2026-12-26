@@ -112,6 +112,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         world.diodeRemoval((p,state)->diodeFront(state,p));
         waterBlocks = new LiveWaterBlocks(world, fluids, this::blockKind,
                 pos -> liquidChanged(pos, fluids.state(pos)));
+        waterBlocks.spongeNeighborBudget(maxUpdates);
         neighbors = new NeighborUpdates(this, maxUpdates);
         ordinaryNotices=maxUpdates!=0;
         analog = new LiveAnalogOutputs(world, this::name, this::prop, this::conductor);
@@ -251,6 +252,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         // ComposterBlock.onPlace: the level-seven transition owns its ready tick.
         if(is(next,"composter")&&"7".equals(prop(next,"level")))
             world.scheduleBlock(blockKind(next),pos,20,0);
+        var spongeWaterTicks=world.spongeWaterTicks(pos,next,flags);
+        if(spongeWaterTicks!=null){
+            // This scoped atomic source-water receipt already proved all six
+            // native neighbor/shape owners, including still-present sources
+            // whose final held palette is now air. Reproduce their native
+            // water scheduling attempts; no other block effect is due here.
+            for(var at:spongeWaterTicks)fluids.scheduleDefault(at,fluids.waterFluid());
+            return;
+        }
         if ((flags & 1) != 0) neighbors.around(pos, blockKind(edit.block().stateId()), pos, null, null);
         if ((flags & 1) != 0 && (analog.output(pos,world.previousState(),Direction.NORTH).isPresent()
                 || analog.output(pos,next,Direction.NORTH).isPresent())) analogChanged(pos);

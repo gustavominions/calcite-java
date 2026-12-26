@@ -46,9 +46,24 @@ final class ResidentFallContact {
      * do not implement weaving, growing berries' damage or powder freezing. */
     static LiveItemEntities.LivingFall afterLivingEffects(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,
                                                          Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand){
+        return afterLivingEffects(cells,body,feet,width,height,ask,moved,prior,resetsOnLand,false);
+    }
+    // Native SweetBerryBushBlock hurts only where Body.moved_across.
+    // The actual held NoAI stationary witness proves there is no move.
+    static LiveItemEntities.LivingFall afterStillLivingEffects(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,double prior){
+        var still=new Vec3(0,0,0);
+        return afterLivingEffects(cells,body,feet,width,height,still,still,prior,false,true);
+    }
+    static boolean stationaryResetBlock(int state){
+        if(state<=0||state>=REG.blockStates().size())return false;
+        int type=REG.blockType(state);
+        return CLIMBABLE[type]||type==WEB||type==BERRY;
+    }
+    private static LiveItemEntities.LivingFall afterLivingEffects(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,
+                                                                  Vec3 ask,Vec3 moved,double prior,boolean resetsOnLand,boolean stillBerry){
         var before=FluidCurrents.at(cells,body,true,null);
         boolean wet=before.waterDepth()>0||touchesWater(cells,body,ask,moved);
-        var walk=new Walk(cells,WalkMode.LIVING);
+        var walk=new Walk(cells,WalkMode.LIVING,stillBerry);
         livingWalk(walk,feet,width,height,ask,moved);
         if(walk.resetFall)prior=0;
         return new LiveItemEntities.LivingFall(BodyKinematics.fall(prior,moved.y(),wet,before.lavaDepth()>0,resetsOnLand),
@@ -102,11 +117,13 @@ final class ResidentFallContact {
         final HashSet<BlockPos> visited=new HashSet<>();
         int left=16;
         final WalkMode mode;
+        final boolean stillBerry;
         Vec3 feet;
         boolean resetFall,unsupportedStick;
         LiveItemEntities.ResidentStuck stuck=LiveItemEntities.ResidentStuck.NONE;
         Walk(FluidCurrents.Blocks cells){this(cells,WalkMode.WATER);}
-        Walk(FluidCurrents.Blocks cells,WalkMode mode){this.cells=cells;this.mode=mode;}
+        Walk(FluidCurrents.Blocks cells,WalkMode mode){this(cells,mode,false);}
+        Walk(FluidCurrents.Blocks cells,WalkMode mode,boolean stillBerry){this.cells=cells;this.mode=mode;this.stillBerry=stillBerry;}
         boolean leg(Aabb start,int axis,double delta){return leg(start,shift(start,axis,delta),null,axis,delta);}
         boolean leg(Aabb start,Aabb target,Vec3 feet,int axis,double delta){
             this.feet=feet;
@@ -189,7 +206,7 @@ final class ResidentFallContact {
                 }else if(type==BERRY){
                     // The age > 0 hurt branch needs a separate damage/living
                     // effect owner. Don't issue an incomplete mixed multiplier.
-                    if(REG.commandText(state).equals("minecraft:sweet_berry_bush[age=0]")){
+                    if(stillBerry||REG.commandText(state).equals("minecraft:sweet_berry_bush[age=0]")){
                         resetFall=true;stuck=LiveItemEntities.ResidentStuck.YOUNG_BERRY;
                     }else unsupportedStick=true;
                 }else if(type==POWDER)unsupportedStick=true;

@@ -7,6 +7,10 @@ import calcite.world.LightStates;
 import calcite.world.VanillaWorldRegistries;
 import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -81,28 +85,72 @@ final class LiveWaterBlocks implements WaterBlocks.World {
         float pitch=(1f+fluids.random().nextFloat()*.2f)*.7f;
         fluids.stockSound(pos,"minecraft:block.wet_sponge.dries",1f,pitch);
     }
-    /** Ordinary cold placement whose complete native BFS takes exactly one
-     * held plain source-water block, with all other frontier cells air/stone. */
-    BlockPos singleSourceSponge(BlockPos pos,int before,int after,int flags){
+    private record Visit(BlockPos pos,int depth){}
+    record WaterRemoval(BlockPos pos,List<BlockPos> nativeTimerAttempts){}
+    private static final calcite.game.FlowingFluid.Direction[] VISIT=calcite.game.FlowingFluid.Direction.values(),
+            NEIGHBORS={calcite.game.FlowingFluid.Direction.WEST,calcite.game.FlowingFluid.Direction.EAST,
+                    calcite.game.FlowingFluid.Direction.DOWN,calcite.game.FlowingFluid.Direction.UP,
+                    calcite.game.FlowingFluid.Direction.NORTH,calcite.game.FlowingFluid.Direction.SOUTH},
+            SHAPES={calcite.game.FlowingFluid.Direction.WEST,calcite.game.FlowingFluid.Direction.EAST,
+                    calcite.game.FlowingFluid.Direction.NORTH,calcite.game.FlowingFluid.Direction.SOUTH,
+                    calcite.game.FlowingFluid.Direction.DOWN,calcite.game.FlowingFluid.Direction.UP};
+    private boolean boundedBfsReplay;
+    void spongeNeighborBudget(int maxUpdates){boundedBfsReplay=maxUpdates<0||maxUpdates>=512;}
+    private boolean plainDry(int state){return state==air||state==stone;}
+    /** Ordinary cold placement with a single source-water throat adjacent to
+     * the sponge. The native reentrant inner search then sees no source.
+     * One bounded plain-source BFS, every taken/scheduled source same column. */
+    List<WaterRemoval> sourceSponge(BlockPos pos,int before,int after,int flags){
         if(before!=air||after!=sponge||flags!=3||fluids.evaporates())return null;
-        BlockPos found=null;
-        for(var side:calcite.game.FlowingFluid.Direction.values()){
+        int source=water();BlockPos throat=null;
+        for(var side:VISIT){
             var at=side.move(pos);var cell=world.state(at);
             if(cell.isEmpty())return null;
-            int current=cell.getAsInt();
-            if(current==water()){
-                if(found!=null||!at.chunk().equals(pos.chunk()))return null;
-                found=at;
-            }else if(current!=air&&current!=stone)return null;
+            if(cell.getAsInt()==source){
+                if(throat!=null||!at.chunk().equals(pos.chunk()))return null;
+                throat=at;
+            }else if(!plainDry(cell.getAsInt()))return null;
         }
-        if(found==null)return null;
-        for(var side:calcite.game.FlowingFluid.Direction.values()){
-            var at=side.move(found);
-            if(at.equals(pos))continue;
-            var cell=world.state(at);
-            if(cell.isEmpty()||cell.getAsInt()!=air&&cell.getAsInt()!=stone)return null;
+        if(throat==null)return null;
+        var queue=new ArrayDeque<Visit>();var seen=new HashSet<BlockPos>();var taken=new ArrayList<BlockPos>();
+        queue.add(new Visit(pos,0));
+        while(!queue.isEmpty()){
+            var visit=queue.removeFirst();var at=visit.pos();
+            if(!seen.add(at))continue;
+            if(!at.equals(pos)){
+                var cell=world.state(at);if(cell.isEmpty())return null;
+                if(cell.getAsInt()!=source){if(!plainDry(cell.getAsInt()))return null;continue;}
+                if(!at.chunk().equals(pos.chunk()))return null;
+                taken.add(at);
+                if(taken.size()==64)break; // native most 65 including the origin
+            }
+            if(visit.depth()<6)for(var side:VISIT)queue.addLast(new Visit(side.move(at),visit.depth()+1));
         }
-        return found;
+        if(taken.isEmpty()||!taken.getFirst().equals(throat)||taken.size()>1&&!boundedBfsReplay)return null;
+        // Source removal's neighbor and shape hooks see the intermediate
+        // still-present water, even sources about to be removed by this very
+        // BFS. Record those native stale timer attempts in exact order.
+        var removed=new HashSet<BlockPos>();var plan=new ArrayList<WaterRemoval>();
+        for(var at:taken){
+            removed.add(at);var timers=new ArrayList<BlockPos>();
+            for(var order:List.of(NEIGHBORS,SHAPES))for(var side:order){
+                var neighbor=side.move(at);if(neighbor.equals(pos)||removed.contains(neighbor))continue;
+                var cell=world.state(neighbor);if(cell.isEmpty())return null;
+                if(cell.getAsInt()!=source){if(!plainDry(cell.getAsInt()))return null;continue;}
+                if(!boundedBfsReplay||!neighbor.chunk().equals(pos.chunk()))return null;
+                // Positively known plain context for liquid neighbor contact,
+                // no blue ice, bubble maker or another block-side effect.
+                for(var face:VISIT){
+                    var contact=face.move(neighbor);if(contact.equals(pos)||removed.contains(contact))continue;
+                    var adjacent=world.state(contact);if(adjacent.isEmpty())return null;
+                    if(adjacent.getAsInt()!=source&&!plainDry(adjacent.getAsInt())||
+                            adjacent.getAsInt()==source&&!contact.chunk().equals(pos.chunk()))return null;
+                }
+                timers.add(neighbor);
+            }
+            plan.add(new WaterRemoval(at,List.copyOf(timers)));
+        }
+        return List.copyOf(plan);
     }
     void normalizedSpongeAbsorbed(BlockPos pos){
         if(world.state(pos).orElse(-1)!=wet)throw new IllegalStateException("normalized sponge lost wet state");

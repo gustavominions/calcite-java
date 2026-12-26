@@ -64,7 +64,7 @@ final class LegacyProtoCompletion {
     /**
      * CAL-3243: a parked below-zero chunk is not a new retrogen job. The saved terrain,
      * biome inputs and pending work must survive, and the FEATURES pass must not be
-     * repeated if it was already parked decorated. Both supported targets imply past
+     * repeated if it was already parked decorated (FEATURES or INITIALIZE_LIGHT). Both supported targets imply past
      * features and past spawn. This admission is intentionally only for the unlit,
      * structure/entity-free stock Overworld prefix; the cohort supplies FULL dependencies.
      */
@@ -72,7 +72,7 @@ final class LegacyProtoCompletion {
         if(minY!=-64||sections!=24)return false;
         var f=doc.tag().children();
         if(!(f.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
-                ||!Set.of("terrain","features").contains(path(f.get("status")))
+                ||!Set.of("terrain","features","initialize_light").contains(path(f.get("status")))
                 ||!(f.get("retrogen") instanceof CompoundTag r)
                 ||!pastSpawnRetrogen(r)||!emptyStructures(f.get("structures")))return false;
         var raw=r.children();

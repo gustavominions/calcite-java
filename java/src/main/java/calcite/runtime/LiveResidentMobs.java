@@ -1064,11 +1064,21 @@ final class LiveResidentMobs {
                 // Native NoAI skips travel, not finish_moves/inside_walk.
                 // Witness the dry stationary, nonlanding ordinary body.
                 var still=new Vec3(0,0,0);
-                if(!m.ground&&simpleVerticalBody(m,owner,from)&&owner.simpleCarryResidents(m.box(),still)
+                LiveItemEntities.LivingFall inside=null;
+                if(!m.ground&&simpleStillLivingBody(m,owner,still)){
+                    inside=world.stillDryResidentContact(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
+                }
+                // Preserve the previously admitted vertical witness on
+                // worlds/owners that cannot certify the expanded still cut.
+                if(inside==null&&!m.ground&&simpleVerticalBody(m,owner,from)&&owner.simpleCarryResidents(m.box(),still)
                         &&world.simpleDryVertical(m.pos,m.width(),m.height(),0)!=null){
-                    var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),
-                            still,still,m.fallDistance,false);
-                    m.fallDistance=inside.fall().pendingDistance();m.stuck=inside.stuck();
+                    inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,false);
+                }
+                if(inside!=null){
+                    m.fallDistance=inside.fall().pendingDistance();
+                    // No self move consumes the native one-use Body.stuck;
+                    // a later air-only still turn must not erase it.
+                    if(inside.stuck()!=LiveItemEntities.ResidentStuck.NONE)m.stuck=inside.stuck();
                 }
                 if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
                 else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
@@ -1246,6 +1256,17 @@ final class LiveResidentMobs {
     private static boolean stockEggVariant(Mob m){
         var tag=m.original.children().get("variant");
         return tag==null||tag instanceof StringTag&&m.appearance.variant().equals(Appearance.key(tag,""));
+    }
+    private boolean simpleStillLivingBody(Mob m,LiveItemEntities owner,Vec3 still){
+        // Native ordinary active body inside effects also run with NoAI
+        // after its disabled travel, even for the chicken/zombie/blaze.
+        if(owner==null||m.baby()||m.jockey||m.wards!=null||m.impulse!=null||!m.equipment.isEmpty()
+                ||m.fireTicks!=0||m.protection!=null||m.hurtTime!=0||m.lastLivingAttacker!=null||m.lastPlayer!=null
+                ||m.panicTicks!=0||!Double.isFinite(m.fallDistance)||m.fallDistance<0)return false;
+        if(m.growth!=null&&(m.growth.age()!=0||m.growth.inLove()!=0))return false;
+        if(m.name.equals("minecraft:chicken")&&(m.chickenEgg==null||!stockEggVariant(m)))return false;
+        return knownCarryPeer(m)&&plainLifecycle(m.original.children())&&isolatedDryCarry(m,still)
+                &&owner.simpleCarryResidents(m.box(),still);
     }
     private static boolean simpleVerticalBody(Mob m,LiveItemEntities owner,ChunkPos from){
         // Detached fixtures have no held resident cut; refuse this witness.

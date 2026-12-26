@@ -173,27 +173,38 @@ public final class InterruptedBelowZeroRetrogenTest {
                 for(var p:required)if(!p.equals(CENTER))assert previous.get(p).equals(ByteBuffer.wrap(read(folder,p))):p;
                 System.out.println("CAL-3243 terrain resume: "+differences+" changed below-zero blocks, 81920 old above-zero blocks retained; FULL "+full.bytes().length+" bytes");
             }
-            // Physical save at FEATURES, then a new owner: no regeneration, no replay of
-            // the center's own decoration, no new mobs, same completed body.
-            write(folder,decorated);
-            assert ChunkNbtDocument.read(read(folder,CENTER)).tag().children().get("retrogen").equals(RETRO);
-            try(var owner=SavedWorldStart.open(root)){
-                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
-                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
-                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
-                int passes=0;
-                for(;;){
-                    if(resumed.cohort().nextDecoration()!=null)passes++;
-                    if(!resumed.cohort().advance())break;
+            // The native level-34 holder parks an already decorated body at
+            // INITIALIZE_LIGHT; this is also a Saved.Decorated prefix, not fresh terrain.
+            var initialized=with(decorated,"status",new StringTag("minecraft:initialize_light"));
+            assert LegacyProtoCompletion.parkedRetrogen(initialized,-64,24);
+            expectRejected(with(initialized,"isLightOn",new ByteTag((byte)1)));
+            expectRejected(with(initialized,"status",new StringTag("minecraft:light")));
+            expectRejected(with(initialized,"status",new StringTag("minecraft:spawn")));
+            var initializedFull=with(initialized,"retrogen",new CompoundTag(fullTarget));
+            assert LegacyProtoCompletion.parkedRetrogen(initializedFull,-64,24);
+            for(var stage:List.of(decorated,initialized,initializedFull)){
+                write(folder,stage);
+                assert ChunkNbtDocument.read(read(folder,CENTER)).tag().children().get("retrogen")
+                        .equals(stage.tag().children().get("retrogen"));
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    assert disk.borderProbe().orElseThrow().inspect(CENTER) instanceof TicketedStockChunks.TerrainInput;
+                    var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                    int passes=0;
+                    for(;;){
+                        if(resumed.cohort().nextDecoration()!=null)passes++;
+                        if(!resumed.cohort().advance())break;
+                    }
+                    assert passes==0:"parked features replayed a decoration job";
+                    var columns=resumed.cohort().take().orElseThrow();
+                    var completed=resumed.finish().save(columns).orElseThrow().document();
+                    assert completed.tag().equals(full.tag()):"decorated restart differs";
+                    assert Arrays.equals(completed.bytes(),full.bytes());
+                    for(var p:required)if(!p.equals(CENTER))assert previous.get(p).equals(ByteBuffer.wrap(read(folder,p))):p;
+                    assert Arrays.equals(completed.bytes(),read(folder,CENTER));
+                    System.out.println("CAL-3243 "+stage.status().orElseThrow()+" target "+((CompoundTag)stage.tag().children().get("retrogen")).children().get("target_status")+" restart: same FULL bytes "+completed.bytes().length+", no feature replay, "+(required.size()-1)+" unchanged FULL neighbors");
                 }
-                assert passes==0:"parked features replayed a decoration job";
-                var columns=resumed.cohort().take().orElseThrow();
-                var completed=resumed.finish().save(columns).orElseThrow().document();
-                assert completed.tag().equals(full.tag()):"decorated restart differs";
-                assert Arrays.equals(completed.bytes(),full.bytes());
-                for(var p:required)if(!p.equals(CENTER))assert previous.get(p).equals(ByteBuffer.wrap(read(folder,p))):p;
-                assert Arrays.equals(completed.bytes(),read(folder,CENTER));
-                System.out.println("CAL-3243 features restart: same FULL bytes "+completed.bytes().length+", no feature replay, "+(required.size()-1)+" unchanged FULL neighbors");
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }

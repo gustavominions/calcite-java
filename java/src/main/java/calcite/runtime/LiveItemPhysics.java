@@ -391,6 +391,35 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return !moved.onGround()&&moved.position().x()==feet.x()&&moved.position().z()==feet.z()
                 &&moved.position().y()==feet.y()+dy?moved:null;
     }
+    @Override public LiveItemEntities.LivingFall stillDryResidentContact(Aabb body,Vec3 feet,float width,float height,double prior){
+        var b=simpleDryCover(feet,width,height,new Vec3(0,0,0));
+        if(b==null)return null;
+        // No collision-travel request is invented. Body.finish_moves on
+        // a stationary body still visits its deflated endpoint cells;
+        // certify every covered stock state and refuse waterlogged or
+        // unknown contacts, and any other block overlapping the body.
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
+                var state=reads.state(new BlockPos(x,y,z));
+                if(state.isEmpty())return null;
+                int id=state.getAsInt();
+                if(id<0||id>=shapes.stateCount())return null;
+                if(id==0)continue;
+                if(residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return null;
+                String name=registry.commandText(id);
+                if((name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air"))
+                        &&shapes.byState(id).boxes().isEmpty())continue;
+                if(ResidentFallContact.stationaryResetBlock(id))continue;
+                // Only inert full-cube support outside the actual body;
+                // a projecting/inside collider could need another effect.
+                boolean neutral=name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
+                        ||name.equals("minecraft:grass_block[snowy=false]");
+                if(!neutral||!ResidentSpawnPosition.fullCollision(id)
+                        ||body.intersects(new Aabb(x,y,z,x+1.0,y+1.0,z+1.0)))return null;
+            }
+        }
+        return ResidentFallContact.afterStillLivingEffects(residentFluids,body,feet,width,height,prior);
+    }
     @Override public LiveItemEntities.Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null)return null;

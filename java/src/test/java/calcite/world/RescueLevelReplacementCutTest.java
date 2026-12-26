@@ -28,17 +28,29 @@ public final class RescueLevelReplacementCutTest {
             if(args.length==0||args[0].equals("startup")){
                 startup(temp.resolve("unmarked"),false);
                 startup(temp.resolve("marked"),true);
+                damagedStartup(temp.resolve("damaged-unmarked"),false);
+                damagedStartup(temp.resolve("damaged-marked"),true);
             }
-            if(args.length==0||args[0].equals("copy"))copy(temp.resolve("copy"));
+            if(args.length==0||args[0].equals("copy")){
+                copy(temp.resolve("copy"));
+                damagedCopy(temp.resolve("damaged-copy"));
+            }
             if(args.length==0){
                 reject(temp.resolve("other-primary"),"other-primary");
                 reject(temp.resolve("unknown-previous"),"unknown-previous");
                 reject(temp.resolve("without-pending-level"),"without-pending-level");
-                reject(temp.resolve("corrupt-primary"),"corrupt-primary");
+                reject(temp.resolve("damaged-without-pending"),"damaged-without-pending");
+                reject(temp.resolve("damaged-unknown-previous"),"damaged-unknown-previous");
+                reject(temp.resolve("damaged-invalid-previous"),"damaged-invalid-previous");
+                reject(temp.resolve("readable-wrong-root"),"readable-wrong-root");
+                reject(temp.resolve("depth-budget"),"depth-budget");
+                damagedWithoutJournal(temp.resolve("damaged-without-journal"));
+                deniedPrimary(temp.resolve("denied-primary"));
                 reject(temp.resolve("directory-primary"),"directory-primary");
                 reject(temp.resolve("invalid-previous"),"invalid-previous");
                 reject(temp.resolve("linked-previous"),"linked-previous");
-                retirement(temp.resolve("retirement"));
+                retirement(temp.resolve("retirement"),false);
+                retirement(temp.resolve("damaged-retirement"),true);
                 damagedSibling(temp.resolve("damaged-sibling"));
             }
         }finally{
@@ -46,7 +58,7 @@ public final class RescueLevelReplacementCutTest {
                 for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
         }
-        System.out.println("RescueLevelReplacementCutTest: exact backup hash, pending metadata, marked startup and private copy");
+        System.out.println("RescueLevelReplacementCutTest: native missing/damaged primary, exact backup hash, pending metadata, marked startup/private copy and conservative denial controls");
     }
 
     private static Fixture fixture(Path parent,boolean withLevel)throws Exception {
@@ -116,6 +128,90 @@ public final class RescueLevelReplacementCutTest {
                 "second startup changed a completed region");
     }
 
+    /** Native CAL-3121 damaged(): truncated readable gzip, known previous
+     * metadata and a pending current level write. The raw damaged primary
+     * belongs in the attempt's before-image, never in the valid backup. */
+    private static void damagedStartup(Path parent,boolean marked)throws Exception{
+        var f=fixture(parent,true);
+        var damaged=Arrays.copyOf(f.next,12);
+        Files.write(f.world.resolve("level.dat"),damaged,StandardOpenOption.CREATE_NEW);
+        Path marker=null;
+        if(marked){
+            try(var lock=FileChannel.open(f.world.resolve("session.lock"),StandardOpenOption.WRITE);var held=lock.lock()){
+                marker=NativeRecoveryAttempt.mark(f.world,f.rescue,"world",held,Map.of(NAME,f.journal));
+                check(marker!=null,"damaged primary recovery attempt not marked");
+            }
+            check(Arrays.equals(damaged,Files.readAllBytes(f.world.resolve("level.dat"))),"mark modified damaged primary");
+        }
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()==123,"new pending level not restored after damage");
+        }
+        verifyRecovered(f.world,f);
+        if(marker!=null)check(Files.notExists(marker),"marked damaged recovery not archived");
+        Path archive;
+        try(var entries=Files.newDirectoryStream(f.rescue,"applied-*")){
+            var it=entries.iterator();check(it.hasNext(),"damaged primary recovery archive missing");
+            archive=it.next();check(!it.hasNext(),"ambiguous archive");
+        }
+        check(Arrays.equals(damaged,Files.readAllBytes(archive.resolve("replaced/level.dat"))),"corrupt primary before-image lost");
+        check(Arrays.equals(f.journal,Files.readAllBytes(archive.resolve(NAME))),"journal changed in archive");
+        check(Arrays.equals(f.raw,Files.readAllBytes(archive.resolve("replaced").resolve(REGION).resolve(AT.regionFilename()))),"terrain before-image lost");
+        var complete=Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()));
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()==123,"second startup after damaged recovery");
+        }
+        check(Arrays.equals(complete,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"cold reopen changed region");
+        verifyRecovered(f.world,f);
+    }
+
+    private static void damagedCopy(Path parent)throws Exception{
+        var f=fixture(parent,true);var damaged=Arrays.copyOf(f.next,12);
+        Files.write(f.world.resolve("level.dat"),damaged,StandardOpenOption.CREATE_NEW);
+        var preview=OfflineWorldRecovery.preview(f.world,f.rescue,"world");
+        check(preview.files()==1&&preview.records()==1,"damaged source preview");
+        var dest=parent.resolve("copy");
+        check(OfflineWorldRecovery.recover(f.world,f.rescue,dest,"world",57).equals(new StockRescueReplay.Applied(1,1)),"damaged private copy");
+        verifyRecovered(dest,f);
+        check(Arrays.equals(damaged,Files.readAllBytes(f.world.resolve("level.dat"))),"source damaged primary changed");
+        check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"source valid backup changed");
+        check(Arrays.equals(f.raw,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"source region changed");
+        check(Arrays.equals(f.journal,Files.readAllBytes(f.rescue.resolve(NAME))),"source journal changed");
+    }
+
+    private static void damagedWithoutJournal(Path parent)throws Exception{
+        var f=fixture(parent,true);var damaged=Arrays.copyOf(f.next,12);
+        Files.write(f.world.resolve("level.dat"),damaged,StandardOpenOption.CREATE_NEW);Files.delete(f.rescue.resolve(NAME));
+        refuses(()->{try(var ignored=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){}});
+        check(Arrays.equals(damaged,Files.readAllBytes(f.world.resolve("level.dat"))),"no-journal startup modified primary");
+        check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"no-journal startup modified backup");
+        check(Arrays.equals(f.raw,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"no-journal startup modified region");
+        try(var entries=Files.list(f.rescue)){check(entries.count()==0,"damaged primary became a fresh journal identity");}
+    }
+
+    private static void deniedPrimary(Path parent)throws Exception{
+        var f=fixture(parent,true);var primary=f.world.resolve("level.dat");
+        var damaged=Arrays.copyOf(f.next,12);Files.write(primary,damaged,StandardOpenOption.CREATE_NEW);
+        if(!Files.getFileStore(primary).supportsFileAttributeView("posix"))return;
+        var permissions=Files.getPosixFilePermissions(primary);boolean denied=false;
+        try{
+            Files.setPosixFilePermissions(primary,java.util.Set.of());
+            try{Files.readAllBytes(primary);}catch(java.nio.file.AccessDeniedException unread){denied=true;}
+            if(!denied)return; // e.g. privileged test runner: no physical refusal proved
+            refuses(()->OfflineWorldRecovery.preview(f.world,f.rescue,"world"));
+            refuses(()->{try(var ignored=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){}});
+            check(Arrays.equals(f.journal,Files.readAllBytes(f.rescue.resolve(NAME))),"denied primary retired journal");
+            try(var entries=Files.list(f.rescue)){check(entries.count()==1,"denied primary created attempt or retirement");}
+        }finally{Files.setPosixFilePermissions(primary,permissions);}
+        check(Arrays.equals(damaged,Files.readAllBytes(primary)),"denied primary mutated");
+        check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"denied primary changed backup");
+        check(Arrays.equals(f.raw,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"denied primary changed region");
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+            check(owner.metadata().time()==123,"next readable startup failed");
+        }
+        verifyRecovered(f.world,f);
+        System.out.println("actual POSIX denied primary retained, next readable startup recovered");
+    }
+
     private static void copy(Path parent)throws Exception {
         var f=fixture(parent,true);
         var preview=OfflineWorldRecovery.preview(f.world,f.rescue,"world");
@@ -131,7 +227,7 @@ public final class RescueLevelReplacementCutTest {
     }
 
     private static void reject(Path parent,String kind)throws Exception {
-        var f=fixture(parent,!kind.equals("without-pending-level"));
+        var f=fixture(parent,!kind.equals("without-pending-level")&&!kind.equals("damaged-without-pending"));
         Path primary=f.world.resolve("level.dat"),previous=f.world.resolve("level.dat_old");
         switch(kind){
             case "other-primary" -> {
@@ -143,7 +239,28 @@ public final class RescueLevelReplacementCutTest {
                 LevelDatFile.saveCurrent(f.world,LevelDatFile.readCurrent(f.world).withTime(997),1234);
                 Files.move(primary,previous,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
-            case "corrupt-primary" -> Files.write(primary,new byte[]{1,2,3},StandardOpenOption.CREATE_NEW);
+            case "damaged-without-pending" -> Files.write(primary,Arrays.copyOf(f.next,12),StandardOpenOption.CREATE_NEW);
+            case "damaged-unknown-previous" -> {
+                Files.write(primary,f.old,StandardOpenOption.CREATE_NEW);
+                LevelDatFile.saveCurrent(f.world,LevelDatFile.readCurrent(f.world).withTime(997),1234);
+                Files.move(primary,previous,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.write(primary,Arrays.copyOf(f.next,12),StandardOpenOption.CREATE_NEW);
+            }
+            case "damaged-invalid-previous" -> {
+                Files.write(primary,Arrays.copyOf(f.next,12),StandardOpenOption.CREATE_NEW);
+                Files.write(previous,new byte[]{1,2,3});
+            }
+            case "readable-wrong-root" -> Files.write(primary,AnvilCompression.GZIP.compress(
+                    NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of("unrelated",new IntTag(1)))))),
+                    StandardOpenOption.CREATE_NEW);
+            case "depth-budget" -> {
+                var bytes=new java.io.ByteArrayOutputStream();
+                var out=new java.io.DataOutputStream(bytes);
+                out.writeByte(10);out.writeShort(0);
+                for(int i=0;i<NbtCodec.DEFAULT_LIMITS.depth()+2;i++){out.writeByte(10);out.writeShort(0);}
+                for(int i=0;i<NbtCodec.DEFAULT_LIMITS.depth()+3;i++)out.writeByte(0);
+                Files.write(primary,AnvilCompression.GZIP.compress(bytes.toByteArray()),StandardOpenOption.CREATE_NEW);
+            }
             case "directory-primary" -> Files.createDirectory(primary);
             case "invalid-previous" -> Files.write(previous,new byte[]{1,2,3});
             case "linked-previous" -> {
@@ -193,14 +310,16 @@ public final class RescueLevelReplacementCutTest {
         }
     }
 
-    private static void retirement(Path parent)throws Exception {
+    private static void retirement(Path parent,boolean damaged)throws Exception {
         var f=fixture(parent,true);
+        if(damaged)Files.write(f.world.resolve("level.dat"),Arrays.copyOf(f.next,12),StandardOpenOption.CREATE_NEW);
         try(var lock=FileChannel.open(f.world.resolve("session.lock"),StandardOpenOption.WRITE);var held=lock.lock()){
             RescueRetirement.mark(f.rescue,"world",held,Map.of(NAME,f.journal));
         }
         byte[] marker=Files.readAllBytes(f.rescue.resolve("retiring.bin"));
         refuses(()->{try(var ignored=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){}});
-        check(Files.notExists(f.world.resolve("level.dat")),"retirement recreated primary");
+        if(damaged)check(Arrays.equals(Arrays.copyOf(f.next,12),Files.readAllBytes(f.world.resolve("level.dat"))),"retirement changed damaged primary");
+        else check(Files.notExists(f.world.resolve("level.dat")),"retirement recreated primary");
         check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"retirement changed backup");
         check(Arrays.equals(f.raw,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"retirement changed region");
         check(Arrays.equals(f.journal,Files.readAllBytes(f.rescue.resolve(NAME))),"retirement discarded pending journal");

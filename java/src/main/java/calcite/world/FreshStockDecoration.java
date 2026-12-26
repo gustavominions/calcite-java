@@ -127,7 +127,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         saved=Map.copyOf(byPosition);
         var centerInput=saved.get(center);
         savedTerrain=centerInput!=null&&LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16);
-        savedRetroDecorated=savedTerrain&&centerInput.status().filter(s->s.equals("features")||s.equals("minecraft:features")).isPresent();
+        savedRetroDecorated=savedTerrain&&centerInput.status().filter(s->s.equals("features")||s.equals("minecraft:features")||s.equals("initialize_light")||s.equals("minecraft:initialize_light")).isPresent();
         blendRegion=new LegacyTerrainBlender.Region(saved.values());
         this.seed=seed;
         this.level=Objects.requireNonNull(level);

@@ -47,7 +47,7 @@ final class StockWorldRescue implements AutoCloseable {
                 throw new IOException("rescue path is not a real directory: " + p);
         }
         Files.createDirectories(directory);
-        RescueLevelIdentity.beforeRetirement(world,directory);
+        boolean replacingLevel=RescueLevelIdentity.beforeRetirement(world,directory);
         RescuePastMarks.beforeRetirement(world,directory);
         RescueRetirement.resume(directory,level,lease);
         NativeRecoveryAttempt.resume(world,directory,level,lease);
@@ -60,6 +60,7 @@ final class StockWorldRescue implements AutoCloseable {
             StockRescueReplay.applyOwned(world, lease, level, journals, (int) java.time.Instant.now().getEpochSecond());
             RescueRetirement.retire(directory,level,lease,journals);
         }
+        if(replacingLevel)RescueLevelIdentity.requireRestoredPrimary(world);
         return new Recovered(world,directory,level,maxBytes,lease);
     }
 

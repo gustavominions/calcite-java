@@ -64,7 +64,8 @@ public final class LivePlayWorld {
     private final Consumer<LiveChunkEditor.Edit> changed;
     private final LinkedHashMap<ChunkPos, FreshStockLighting.Full> pending = new LinkedHashMap<>();
     private record PowerFeedback(Runnable before, Runnable after) {}
-    private record Publication(LiveChunkEditor.Edit edit, int flags, int previousState, PowerFeedback feedback) {}
+    private record Publication(LiveChunkEditor.Edit edit, int flags, int previousState, PowerFeedback feedback,List<BlockPos> spongeWaterTicks) {}
+    private Publication activePublication;
     private final ArrayDeque<Publication> publications = new ArrayDeque<>();
     private int updateFlags = 3;
     private int previousState;
@@ -404,8 +405,8 @@ public final class LivePlayWorld {
             return Optional.empty();
         int before = level.block(pos).orElseThrow(() -> new IOException("edited block lost its ticket"));
         if(wetSpongePlacement!=null){
-            var single=wetSpongePlacement.singleSourceSponge(pos,before,state,flags);
-            if(single!=null)return replaceSingleSourceSponge(pos,single,wetSpongePlacement);
+            var plan=wetSpongePlacement.sourceSponge(pos,before,state,flags);
+            if(plan!=null)return replaceSourceSponge(pos,plan,wetSpongePlacement);
         }
         boolean driedSponge=wetSpongePlacement!=null&&wetSpongePlacement.normalizeWetSponge(pos,before,state,flags);
         if(driedSponge)state=wetSpongePlacement.sponge();
@@ -468,26 +469,40 @@ public final class LivePlayWorld {
         return edit;
     }
 
-    /** Native ordinary cold sponge onPlace with exactly one held source.
-     * The source-water air and final wet sponge share one physical receipt;
-     * outward flags11 water removal precedes flags2 wet sponge and sound. */
-    private Optional<LiveChunkEditor.Edit> replaceSingleSourceSponge(BlockPos pos,BlockPos water,LiveWaterBlocks owner)throws IOException{
-        if(!water.equals(owner.singleSourceSponge(pos,owner.air(),owner.sponge(),3)))return Optional.empty();
+    /** Native single-throat cold sponge BFS: one same-column physical receipt,
+     * ordered source-water flags11, final wet flags2, then registered sound. */
+    private Optional<LiveChunkEditor.Edit> replaceSourceSponge(BlockPos pos,List<LiveWaterBlocks.WaterRemoval> plan,LiveWaterBlocks owner)throws IOException{
+        if(plan.isEmpty()||!plan.equals(owner.sourceSponge(pos,owner.air(),owner.sponge(),3)))return Optional.empty();
         int air=owner.air(),wet=owner.wetSponge(),source=owner.water();
         var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(center);
-        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),wet)
-                ||!LiveChunkEditor.canReplace(loaded.get(),position(water),air)
-                ||level.block(pos).orElse(-1)!=air||level.block(water).orElse(-1)!=source)return Optional.empty();
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),wet)||level.block(pos).orElse(-1)!=air)return Optional.empty();
+        for(var removal:plan){var water=removal.pos();
+            if(!LiveChunkEditor.canReplace(loaded.get(),position(water),air)||level.block(water).orElse(-1)!=source)return Optional.empty();
+        }
         var lighting=level.lighting();
-        if(lighting.editBlock(position(water),air)!=source||lighting.editBlock(position(pos),wet)!=air)
-            throw new IllegalStateException("single source sponge changed after preflight");
-        var step=lighting.finishStep();
-        var waterEdit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(water.pack(),air),step.changes(),step.lights());
+        for(var removal:plan)if(lighting.editBlock(position(removal.pos()),air)!=source)
+            throw new IllegalStateException("source sponge water changed after preflight");
+        if(lighting.editBlock(position(pos),wet)!=air)throw new IllegalStateException("source sponge changed after preflight");
+        var step=lighting.finishStep();boolean first=true;
+        for(var removal:plan){
+            var waterEdit=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(removal.pos().pack(),air),
+                    first?step.changes():List.of(),first?step.lights():List.of());
+            queueReplacement(waterEdit,source,11,null,removal.nativeTimerAttempts());first=false;
+        }
         var wetUpdate=new calcite.wire.PlayBlockActionPackets.Update(pos.pack(),wet);
-        queueReplacement(waterEdit,source,11);
         queueReplacement(new LiveChunkEditor.Edit(wetUpdate,List.of(),List.of()),air,2,new PowerFeedback(null,()->owner.normalizedSpongeAbsorbed(pos)));
         flush();
         return Optional.of(new LiveChunkEditor.Edit(wetUpdate,step.changes(),step.lights()));
+    }
+    /** Read only the currently publishing proved plain-water receipt. Its
+     * native neighbor/shape scheduling is replayed by the existing block owner
+     * after outward publication, instead of sampling the already final palette. */
+    List<BlockPos> spongeWaterTicks(BlockPos pos,int state,int flags){
+        check();var active=activePublication;
+        if(active==null||active.spongeWaterTicks()==null)return null;
+        if(flags!=11||state!=wetSpongePlacement.air()||active.edit().block()==null||active.edit().block().packedPosition()!=pos.pack())
+            throw new IllegalStateException("wrong sponge water publication");
+        return active.spongeWaterTicks();
     }
 
     /** Source-water lit campfire: native sound/post before flags3,
@@ -1232,11 +1247,14 @@ public final class LivePlayWorld {
         queueReplacement(edit,before,flags,null);
     }
     private void queueReplacement(LiveChunkEditor.Edit edit, int before, int flags,PowerFeedback feedback) throws IOException {
+        queueReplacement(edit,before,flags,feedback,null);
+    }
+    private void queueReplacement(LiveChunkEditor.Edit edit, int before, int flags,PowerFeedback feedback,List<BlockPos> spongeWaterTicks) throws IOException {
         for (var delta : edit.changes()) {
             var prior = level.full(delta.position()).orElseThrow(() -> new IOException("edited column lost its ticket"));
             pending.put(delta.position(), new FreshStockLighting.Full(delta.packet(), prior.ticks(), delta.document()));
         }
-        publications.addLast(new Publication(edit, flags, before,feedback));
+        publications.addLast(new Publication(edit, flags, before,feedback,spongeWaterTicks));
     }
     /** Retry outstanding writes before releasing the owner. Failed entries remain pending. */
     public void flush() throws IOException {
@@ -1248,6 +1266,7 @@ public final class LivePlayWorld {
         // Remove before calling out because neighbor updates may themselves edit the world.
         while (!publications.isEmpty()) {
             var publication = publications.removeFirst();
+            var previousPublication=activePublication;activePublication=publication;
             int previous = updateFlags;
             int oldState = previousState;
             updateFlags = publication.flags();
@@ -1259,7 +1278,7 @@ public final class LivePlayWorld {
                 if(publication.feedback()!=null&&publication.feedback().before()!=null)publication.feedback().before().run();
                 changed.accept(publication.edit());
                 if(publication.feedback()!=null&&publication.feedback().after()!=null)publication.feedback().after().run();
-            } finally { updateFlags = previous; previousState = oldState; }
+            } finally { updateFlags = previous; previousState = oldState; activePublication=previousPublication; }
         }
     }
     /** Flags for the publication currently being delivered to the live simulation hooks. */

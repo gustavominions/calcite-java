@@ -194,6 +194,8 @@ public final class LiveItemEntities {
                                                   Vec3 ask,Vec3 moved,double prior,boolean land){
             return new LivingFall(residentLivingFall(box,feet,width,height,ask,moved,prior,land),ResidentStuck.NONE);
         }
+        /** Null where a complete stationary dry inside witness is unavailable. */
+        default LivingFall stillDryResidentContact(Aabb box,Vec3 feet,float width,float height,double prior){return null;}
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){return 0;}
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier,
                                   java.util.function.DoubleUnaryOperator effective){
