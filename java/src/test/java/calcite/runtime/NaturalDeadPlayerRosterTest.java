@@ -60,7 +60,7 @@ public final class NaturalDeadPlayerRosterTest {
         eq(new SpawnPlayerIndex(mobs.playerPositions()).spawnBand(ORIGIN),SpawnPlayerIndex.SpawnBand.BLOCKED);
         pack(spawning,t,mobs,0);
         if(baseline)return;
-        check(!mobs.overlapsSpawn(edge,.2,.2),"dead natural observer was passed to collision/AI roster");
+        check(mobs.overlapsSpawn(edge,.2,.2),"native dead player still blocks natural spawn room");
         var beyond=new Vec3(Math.nextUp(edge.x()),64,8.5);
         mobs.follow(DEAD,11,player(beyond,Mode.SURVIVAL,false,true,false));
         eq(new SpawnPlayerIndex(mobs.playerPositions()).spawnBand(ORIGIN),SpawnPlayerIndex.SpawnBand.WITHIN);

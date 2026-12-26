@@ -1,0 +1,106 @@
+module rig.port_cartography_retained_made
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import json.tree.{Json}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import registry.registry.{Tag as RegistryTag}
+import resources.identifier.{Identifier}
+import registry.streams.{Streams,network_id}
+import world.inventory.{Inventory}
+import world.menu.{Menu,Slots,Clicker,Effect,CARTOGRAPHY_MENU,SWAP,QUICK_MOVE,PICKUP}
+import random.xoroshiro.{mix_stafford13}
+import protocol.play.{ClientboundSound,SoundHolder}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn wire(stack:Tag?,streams:Streams,r:Registries)->String{
+    var w=Writer.new()
+    streams.write_stack(stack,Json.Null,r,mut w)
+    assert(w.problem()==none,"native stack wire")
+    return hex(w.into_bytes())
+}
+pub fn main(){
+    var r=Registries{synced:[],builtin:builtin_registries()}
+    let item_reg=r.find_builtin(String("item"))!
+    let map_id=network_id(r,String("minecraft:item"),String("minecraft:filled_map"))!
+    r.builtin[item_reg].tags.push(RegistryTag{name:Identifier{namespace:String("minecraft"),path:String("extendable_maps")},values:[map_id]})
+    for (scenario,lock) in [(String("pickup"),false),(String("quick"),true),(String("replace"),false),(String("close"),true)]{
+        run(r.copy(),scenario.copy(),lock)
+    }
+}
+fn run(r:Registries,scenario:String,lock:bool){
+    var codecs=ItemCodecs.new(Shared(r.copy()));codecs.bind_defaults()
+    let streams=Streams.new()
+    println("{scenario}")
+    let map=parse(String(#"{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":3,"minecraft:map_decorations":{"+":{type:"minecraft:mansion",x:15d,z:20d,rotation:180f}}}}"#))!
+    let empty=parse(String(if lock {#"{id:"minecraft:glass_pane",count:1}"#} else {#"{id:"minecraft:paper",count:1}"#}))!
+    var s=Slots{inv:Inventory.empty(),kind:CARTOGRAPHY_MENU,container:[none,none,none],map_facts:[(3,0,false)],next_map:4}
+    s.inv.set_item_raw(0,some(map));s.inv.set_item_raw(1,some(empty))
+    var menu=Menu();var fx=List<Effect>()
+    _=menu.click(mut s,codecs,Clicker{selected:8},0,0,SWAP,mut fx)
+    _=menu.click(mut s,codecs,Clicker{selected:8},1,1,SWAP,mut fx)
+    let preview=s.container[2].copy()!
+    println("{wire(some(preview.copy()),streams,r)}")
+    let stone=parse(String(#"{id:"minecraft:stone",count:64}"#))!
+    for n in 0..36{s.inv.set_item_raw(usize.wrap(n),some(stone.copy()))}
+    _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+    var retained=s.container[2].copy()!
+    assert(s.made_maps==[(4,3,lock)] and s.container[0]!=none and s.container[1]!=none,"made retained, inputs untouched")
+    println("{wire(some(retained.copy()),streams,r)}")
+    _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+    assert(s.made_maps==[(4,3,lock)] and s.container[2]==some(retained.copy()),"repeated full move no allocation")
+    println("{wire(s.container[2],streams,r)}")
+    if scenario=="replace"{
+        s.inv.set_item_raw(0,none)
+        _=menu.click(mut s,codecs,Clicker{selected:8},0,0,SWAP,mut fx)
+        assert(s.container[0]==none and s.container[2]==none,"input cleared made output")
+        println("-")
+        _=menu.click(mut s,codecs,Clicker{selected:8},0,0,SWAP,mut fx)
+        assert(s.container[2]==some(preview.copy()),"ordinary preview restored")
+        println("{wire(s.container[2],streams,r)}")
+        s.inv.set_item_raw(0,some(stone.copy()))
+        _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+        retained=s.container[2].copy()!
+        assert(s.made_maps==[(4,3,lock),(5,3,lock)],"fresh result only after input refresh")
+        println("{wire(some(retained.copy()),streams,r)}")
+    }
+    if scenario=="close"{
+        s.inv.set_item_raw(0,none);s.inv.set_item_raw(1,none)
+        menu.close(mut s,codecs,Clicker{selected:8},mut fx)
+        assert(s.container[0]==none and s.container[1]==none and s.container[2]==none,"close discards retained output")
+        println("{wire(s.inv.slot(0,8),streams,r)}")
+        println("{wire(s.inv.slot(1,8),streams,r)}")
+        var charted=0
+        for e in fx{if let Effect.Charted=e{charted+=1}}
+        assert(charted==0 and s.made_maps==[(4,3,lock)],"no charted effect, only already made ID")
+        println("-")
+        return
+    }
+    if scenario=="pickup"{
+        _=menu.click(mut s,codecs,Clicker{selected:8},2,1,PICKUP,mut fx)
+        assert(menu.carried==some(retained.copy()),"whole cursor takes same retained result")
+        s.inv.set_item_raw(8,none)
+    }else{
+        s.inv.set_item_raw(8,none)
+        _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+        assert(s.inv.slot(8,8)==some(retained.copy()),"reverse inventory takes same retained result")
+    }
+    assert(s.container[0]==none and s.container[1]==none and s.container[2]==none,"native inputs consumed once")
+    assert(s.made_maps.len()==if scenario=="replace"{2}else{1},"no further allocation")
+    println("{wire(some(retained.copy()),streams,r)}")
+    var charted=0
+    for e in fx{if let Effect.Charted=e{charted+=1}}
+    assert(charted==1,"charted once after actual take")
+    menu.close(mut s,codecs,Clicker{selected:8},mut fx)
+    assert(s.inv.slot(8,8)==some(retained.copy()),"actual result returned only once")
+    let sid=network_id(r,String("minecraft:sound_event"),String("minecraft:ui.cartography_table.take_result"))!
+    var sound=Writer.new()
+    write_packet(ClientboundSound{sound:SoundHolder{id:sid+1},source:4,x:44,y:52,z:44,volume:1.0f32,pitch:1.0f32,seed:mix_stafford13(-7046029254386353131)},State.Play,mut sound)
+    println("{hex(sound.into_bytes())}")
+}

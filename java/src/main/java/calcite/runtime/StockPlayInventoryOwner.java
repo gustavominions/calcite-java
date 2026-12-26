@@ -1126,7 +1126,13 @@ public final class StockPlayInventoryOwner {
         }
         @Override public Stack get(int n){return slot(n);}
         @Override public void setSlot(int n,Stack s) {
-            if(n>=0&&n<start())contents.setSlot(n,s);
+            if(n>=0&&n<start()){
+                // Any input write refreshes/replaces a retained made result.
+                // A pending target receipt can no longer belong to that slot.
+                if(contents.kind()==StockStationMenu.Kind.CARTOGRAPHY&&n!=contents.resultSlot())
+                    pendingCartographyTarget=null;
+                contents.setSlot(n,s);
+            }
             else if(n>=start()&&n<start()+36)inventory.setMenuSlot(9+n-start(),s);
             else if(n==start()+36)inventory.setMenuSlot(45,s);
         }
@@ -1292,18 +1298,24 @@ public final class StockPlayInventoryOwner {
                     var targets=new ArrayList<Integer>();
                     for(int n=menuSize()-1;n>=start();n--)targets.add(n);
                     while(stack!=null&&stack.item()==item) {
+                        boolean newlyMade=false;
                         if(copying){
                             if(postProcessed(stack)){
-                                // Preflight the new one-map ID, not the old preview ID.
-                                boolean empty=false;
-                                for(int n:targets)if(slot(n)==null&&mayPlace(n,stack)&&slotMaximum(n,stack)>=1){empty=true;break;}
-                                if(!empty)break;
+                                // CAL-1069: native post-processes the result
+                                // before trying the reverse inventory move.
                                 stack=processCartography(stack);
                                 if(stack==null)break;
+                                newlyMade=true;
                             }else if(!wholeCopyFits(stack,targets))break;
                         }
                         int left=move(stack,stack.count(),targets);
-                        if(left==stack.count())break;
+                        if(left==stack.count()){
+                            // Native retains the actual newly made normal result
+                            // in slot two when its destination is full. Neither
+                            // inputs nor sound nor recipient provenance advance.
+                            if(newlyMade)setSlot(source,stack);
+                            break;
+                        }
                         setSlot(source,left==0?null:withCount(stack,left));
                         taken(source,withCount(stack,stack.count()-left));
                         stack=slot(source);

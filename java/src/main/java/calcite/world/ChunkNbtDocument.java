@@ -135,6 +135,39 @@ public final class ChunkNbtDocument {
         return withTag(new CompoundTag(fields));
     }
 
+    /**
+     * Existing stock FULL section identity, as read_section's byte_or reads
+     * an explicit numeric Y. Keep this local to a known dimension and its
+     * lighting halo; do not guess missing/nonnumeric/nonfinite identities.
+     * Feed decoding still rejects every duplicate after conversion, bad
+     * palette or malformed light array. Strict section/new-save APIs remain
+     * unchanged, and no other section fields or order are reinterpreted.
+     */
+    ChunkNbtDocument canonicalStockSectionY(int minSection,int count){
+        if(!new IntTag(DATA_VERSION_26_4_1).equals(root.children().get("DataVersion"))||
+                status().filter(s->s.equals("minecraft:full")||s.equals("full")).isEmpty()||
+                !(root.children().get("sections") instanceof ListTag rows)||rows.elementType()!=10)
+            return this;
+        List<Tag> updated=null;
+        for(int i=0;i<rows.elements().size();i++){
+            if(!(rows.elements().get(i) instanceof CompoundTag section))return this;
+            var raw=section.children().get("Y");
+            if(raw instanceof NbtCodec.ByteTag)continue;
+            var number=ChunkSidecarNbt.number(raw);
+            if(number==null||!Double.isFinite(number.doubleValue()))return this;
+            byte y=ChunkNbtSnapshot.nbtByte(raw);
+            if(y<minSection-1||y>minSection+count)return this;
+            if(updated==null)updated=new ArrayList<>(rows.elements());
+            var fields=new LinkedHashMap<>(section.children());
+            fields.put("Y",new NbtCodec.ByteTag(y));
+            updated.set(i,new CompoundTag(fields));
+        }
+        if(updated==null)return this;
+        var fields=new LinkedHashMap<>(root.children());
+        fields.put("sections",new ListTag(10,updated));
+        return withTag(new CompoundTag(fields));
+    }
+
     /** A detached field stage with the source version retained in the document. */
     public record HistoricalFields(ChunkNbtDocument document,int sourceVersion,int throughVersion) {}
 

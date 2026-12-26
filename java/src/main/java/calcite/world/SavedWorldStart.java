@@ -1373,7 +1373,8 @@ public final class SavedWorldStart implements AutoCloseable {
                 // existing stock FULL read. Strict preview/generated/written
                 // document decoders remain unchanged.
                 if(feed.usesVanillaRegistries()&&!dataPacks.hasWorldChanges())
-                    document=document.canonicalStockLightFlag();
+                    document=document.canonicalStockLightFlag()
+                            .canonicalStockSectionY(realm.bounds().minSection(),realm.bounds().sections());
                 // A full column may still need lighting. The ticket owner admits it to the
                 // light engine before making its packet sendable.
                 FreshStockLighting.Full full;

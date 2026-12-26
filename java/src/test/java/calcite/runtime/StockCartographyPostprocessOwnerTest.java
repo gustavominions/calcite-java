@@ -170,11 +170,18 @@ public final class StockCartographyPostprocessOwnerTest {
                 try{StockItemData.hashVisibleMapResult(preview);throw new AssertionError("crafting lock hash");}
                 catch(ProtocolException expected){}
             }
-            // Refuse a full destination and unsupported result routes without spending an ID.
+            // Full QUICK_MOVE creates native's retained ordinary result,
+            // but doesn't spend either input or authorize its target.
             for(int i=0;i<PlayerInventory.SLOTS;i++)owner.inventory().setSlot(i,8,item("stone",64));
+            gui.click(2,0,Input.QUICK_MOVE);
+            var retained=gui.slots[2];
+            eq(ITEMS.effective(retained,Component.MAP_ID),new NumberValue(4));
+            eq(ITEMS.effective(retained,Component.MAP_POST_PROCESSING),null);
+            eq(gui.slots[0].count(),1);eq(gui.slots[1].count(),1);
+            eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(retained)),false);
+            eq(publications.drain().size(),0);eq(Files.exists(folder.resolve("4.dat")),true);
             gui.click(2,0,Input.QUICK_MOVE);gui.click(2,0,Input.THROW);
-            eq(gui.slots[2],preview);eq(gui.slots[0].count(),1);eq(gui.slots[1].count(),1);
-            eq(publications.drain().size(),0);eq(Files.notExists(folder.resolve("4.dat")),true);
+            eq(gui.slots[2],retained);eq(Files.notExists(folder.resolve("5.dat")),true);
             owner.inventory().setSlot(8,8,null);
             // Lock through the whole right cursor path; scale through reverse quick-move.
             gui.click(2,step==StockItemTransient.MapStep.LOCK?1:0,step==StockItemTransient.MapStep.LOCK?Input.PICKUP:Input.QUICK_MOVE);
@@ -233,7 +240,7 @@ public final class StockCartographyPostprocessOwnerTest {
                 eq(HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                         .digest(out.getBytes(java.nio.charset.StandardCharsets.UTF_8))),
                         "728a1db85ed0ec610dc5587b77fe7cb85f0e48f73b6b9108407ab95f33632630");
-                System.out.println("cartography actual lock/scale preview, whole pickup/quickmove, rejected full/throw, fresh saved IDs, exact target and sound");
+                System.out.println("cartography actual lock/scale preview, retained full result, whole later pickup/quickmove, blocked throw, fresh saved IDs, exact target and sound");
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

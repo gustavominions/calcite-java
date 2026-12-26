@@ -13,25 +13,28 @@ Only the server's actual cartography result slot 2 may write and hash
 the one-map SCALE/LOCK preview. The crafting table accepts only SCALE as
 before. Normal inventory, saved, incoming and creative codecs remain
 unchanged. A new persistent map ID is allocated through the actual
-world map family writer only after an empty cursor or whole inventory
-destination is established. Input consumption and the existing
+world map family writer. Cursor pickup establishes its empty cursor
+before allocation; QUICK_MOVE follows native CAL-1069 by making the
+actual result first, keeping the newly made normal result in slot 2
+where no inventory destination fits. Input consumption and the existing
 same-tick native cartography sound follow committed insertion.
 The exact pre-existing saved exploration target receipt (ID, key, value)
 can be copied to the newly allocated ID only after an actual inventory
 or cursor insertion; unproven decorations cannot gain authority.
 Existing clone results retain their own whole-only behavior.
 
-A full destination is conservatively refused without allocating or
-changing the preview, unlike native's specific CAL-1069 retained-made
-result following failed quick-move. Result throw/hotbar swap, source
+The retained-made result following failed quick-move is ordinary
+server-owned output, not an incoming or saved transient. See
+JAVA-CARTOGRAPHY-RETAINED-MADE.md for the failed move/retry/close
+lifecycle and pending target receipt. Result throw/hotbar swap, source
 with live unproved drawing or tracking/frame state, guest marks,
 full mutable map drawing and other unsupported routes remain out.
 
 `StockCartographyPostprocessOwnerTest` drives actual Anvil block use,
 real persisted maps and player inventory, ordinary station SWAP,
 right cursor LOCK / reverse full QUICK_MOVE SCALE, ordinary close
-and actual carrier packet. It proves no ID allocation on full
-destination/THROW, normal/saved/creative ingress and crafting-LOCK
+and actual carrier packet. It proves initial full QUICK_MOVE allocation and no further allocation
+on failure retry/THROW, normal/saved/creative ingress and crafting-LOCK
 refusal, correct new index and ID, unchanged physical source,
 cold reopen, exact sound, locked source rejection and stale-raster
 lock refusal. Nonzero saved pixel values survive LOCK and are cleared

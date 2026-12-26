@@ -34,10 +34,11 @@ differences remain separate.
   tape, no construction;
 - local cap charges to live and dead non-spectators and the
   dead player's available capacity on a shared chunk;
-- the dead observer is not admitted to the separate Alive
-  collision roster, and spectator, unload, realm transition,
-  leave, respawn and end-of-turn clearing have the expected
-  natural membership;
+- the separate ordinary Alive peer/AI roster is unchanged;
+  the native spawn-room blocking projection now uses the
+  natural player's body box, including a present dead player.
+  Spectator, unload, realm transition, leave, respawn and
+  end-of-turn clearing have the expected natural membership;
 - actual `tickOwnedNatural` over a held FULL Anvil column:
   dead non-spectating alone (survival or creative) allows the
   ordinary origin attempt, excluded observations prevent it,

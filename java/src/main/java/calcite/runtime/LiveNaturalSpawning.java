@@ -24,6 +24,7 @@ final class LiveNaturalSpawning {
     private java.util.function.BooleanSupplier spawnMobs=()->true,spawnMonsters=()->true;
     private java.util.function.IntFunction<java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>>> difficultySource=ignored->at->Optional.empty();
     private java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>> phaseDifficulty;
+    private Set<ChunkPos> phaseFullCut;
     void spawnDifficulty(java.util.function.IntFunction<java.util.function.Function<BlockPos,Optional<calcite.game.LocalDifficulty>>> source){
         difficultySource=Objects.requireNonNull(source);
     }
@@ -118,6 +119,7 @@ final class LiveNaturalSpawning {
         if(tracked<0)throw new IllegalArgumentException("negative natural spawn tracker count");
         if(phaseDifficulty!=null)throw new IllegalStateException("nested natural difficulty phase");
         phaseDifficulty=Objects.requireNonNull(difficultySource.apply(difficulty));
+        phaseFullCut=fullCut;
         try{
             // Native thunder interleaves strike and per-chunk spawning draws.
             boolean storm=thundering.getAsBoolean();
@@ -138,7 +140,7 @@ final class LiveNaturalSpawning {
                         new SpawnPlayerIndex(players),true,true,inhabit,fullCut);
             }
             if(audit!=null)audit.end();
-        }finally{phaseDifficulty=null;}
+        }finally{phaseDifficulty=null;phaseFullCut=null;}
     }
 
     private static void shuffle(List<ChunkPos> chunks,RandomGenerator random){
@@ -312,7 +314,7 @@ final class LiveNaturalSpawning {
                 float yaw=random.nextFloat()*360;
                 if(!spawnWalkTarget(selected.type(),pos,darkening)
                         ||!world.spawnFluidFree(at,type.width(),type.height())
-                        ||mobs.overlapsSpawn(at,type.width(),type.height()))continue;
+                        ||mobs.overlapsSpawn(at,type.width(),type.height(),phaseFullCut))continue;
                 LiveResidentMobs.Spawn reserved;
                 if(selected.type().equals("minecraft:zombie")&&difficulty==1){
                     // On Easy the local special multiplier is zero for every age, moon and inhabited time.

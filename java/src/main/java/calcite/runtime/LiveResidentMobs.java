@@ -395,7 +395,7 @@ final class LiveResidentMobs {
     // Native level_players/SpawnState/nearest_player_spawn retain a
     // non-spectating dead player until it is removed from the level.
     // The combat, despawn, tempt and collision roster below is Alive-only.
-    private record NaturalPlayer(int entity,Vec3 position){}
+    private record NaturalPlayer(int entity,Vec3 position,Aabb box){}
     private final Map<UUID,NaturalPlayer> naturalPlayers=new LinkedHashMap<>();
     private final ArrayDeque<Attack> attacks=new ArrayDeque<>();
     private final LiveMobNavigation navigation;
@@ -581,11 +581,17 @@ final class LiveResidentMobs {
     }
     private static void brightIdle(Mob mob){mob.noAction=Math.min(mob.noAction,Integer.MAX_VALUE-2)+2;}
     int idleTicks(UUID uuid){var mob=mobs.get(uuid);return mob==null?-1:mob.noAction;}
-    boolean overlapsSpawn(Vec3 at,double width,double height){
+    boolean overlapsSpawn(Vec3 at,double width,double height){return overlapsSpawn(at,width,height,null);}
+    boolean overlapsSpawn(Vec3 at,double width,double height,Set<ChunkPos> fullCut){
         double r=width/2;
         var box=new Aabb(at.x()-r,at.y(),at.z()-r,at.x()+r,at.y()+height,at.z()+r);
-        for(var mob:mobs.values())if(mob.health>0&&box.intersects(mob.box()))return true;
-        for(var player:nearbyPlayers.values())if(box.intersects(player.box()))return true;
+        // Native blocksBuilding/unobstructed_in is not isAlive. An
+        // ordinary admitted corpse blocks natural spawning until its
+        // actual removal, and withdrawn holders are not accessible.
+        for(var mob:mobs.values())if((fullCut==null||fullCut.contains(mob.column()))&&box.intersects(mob.box()))return true;
+        // Native level_making uses non-removed, non-spectator player
+        // boxes, including dead players; not the physical peer/AI roster.
+        for(var player:naturalPlayers.values())if(box.intersects(player.box()))return true;
         return false;
     }
     List<LiveBlazeFireballs.View> fireballViews(){return fireballs.views();}
@@ -710,7 +716,7 @@ final class LiveResidentMobs {
         // the load/respawn posture, owns this natural cut.
         if(naturalInLevel&&player.loaded()&&!player.profile().posture().changingDimension()
                 &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
-            naturalPlayers.put(id,new NaturalPlayer(entity,player.position()));
+            naturalPlayers.put(id,new NaturalPlayer(entity,player.position(),player.box()));
         else naturalPlayers.remove(id);
         if(!player.loaded()||!player.profile().body().alive()
                 ||mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
