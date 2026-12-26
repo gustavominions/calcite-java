@@ -62,8 +62,13 @@ final class StockPoiUpdates {
             // Keep the native table capacity even when the terrain contains
             // fewer points now; previous remains the record lookup witness.
             var refreshed=previous==null?new PoiChunkData.Slots():previous.emptyAtCapacity();
-            boolean may=palette!=null&&palette.counts().stream().anyMatch(c->StockPoiStates.type(c.value())>=0);
-            if(may)for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++){
+            boolean hasPoints=palette!=null&&palette.counts().stream().anyMatch(c->StockPoiStates.type(c.value())>=0);
+            // Native Section.may_have_pois is also true for a registry
+            // palette even when none of its cells are currently a POI.
+            // Such an empty valid section is held and included on a later
+            // dirty chunk write, but does not alone make the chunk dirty.
+            boolean may=hasPoints||palette!=null&&palette.bits()>8;
+            if(hasPoints)for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++){
                 int type=StockPoiStates.type(palette.get(x,localY,z));
                 if(type<0)continue;
                 var next=StockPoiStates.record((pos.x()<<4)+x,(y<<4)+localY,(pos.z()<<4)+z,type);
@@ -72,7 +77,7 @@ final class StockPoiUpdates {
                 if(previous==null)dirty=true;
             }
             if(previous!=null)dirty=true;
-            if(previous!=null||!refreshed.writeOrder().isEmpty())sections.put(y,refreshed);
+            if(previous!=null||may)sections.put(y,refreshed);
         }
         if(!dirty)return Optional.empty();
         return Optional.of(new Plan(directory,pos,original,encode(root,minSection,sectionCount,sections)));
@@ -147,6 +152,12 @@ final class StockPoiUpdates {
         var fresh=(CompoundTag)written.children().get("Sections");
         var merged=new LinkedHashMap<String,Tag>();
         if(fields.get("Sections") instanceof CompoundTag prior)merged.putAll(prior.children());
+        // Native unpack discards a malformed known section, then write emits
+        // only held sections. Do this at an actual dirty checkpoint/edit,
+        // not during detached load and not for unknown/out-of-range keys.
+        // Strict editableCurrent still rejects malformed new edit bases.
+        for(int y=minSection;y<minSection+sectionCount;y++)
+            if(!records.containsKey(y))merged.remove(Integer.toString(y));
         for(var entry:fresh.children().entrySet()) {
             var replacement=(CompoundTag)entry.getValue();
             var section=new LinkedHashMap<String,Tag>();
@@ -181,7 +192,13 @@ final class StockPoiUpdates {
             }else section.putAll(replacement.children());
             merged.put(entry.getKey(),new CompoundTag(section));
         }
-        fields.putAll(written.children());fields.put("Sections",new CompoundTag(merged));
+        // Appending newly held sections to the old map would give them the
+        // wrong slot order. Use the native writer's current known-section
+        // order; unknown/extension keys keep their relative order afterwards.
+        var ordered=new LinkedHashMap<String,Tag>();
+        for(String key:fresh.children().keySet())ordered.put(key,merged.remove(key));
+        ordered.putAll(merged);
+        fields.putAll(written.children());fields.put("Sections",new CompoundTag(ordered));
         return ChunkSidecarNbt.write(new CompoundTag(fields));
     }
 

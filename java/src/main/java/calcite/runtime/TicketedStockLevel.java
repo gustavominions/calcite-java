@@ -35,6 +35,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     private boolean startsReadKnownOverflow;
     private PendingMapReads mapReadPhase;
     private PendingLocateCommand locateCommandPhase;
+    private ManagedStartsRead managedStartsRead;
     enum MapReadOutcome { ALREADY_KNOWN, ACCEPTED_STAGE }
     record MapReadReceipt(ChunkPos column,MapReadOutcome outcome){}
     /** One private sequential native starts_read pass. Its only input is a real
@@ -116,7 +117,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         }
     }
     Optional<PendingMapReads> submitMapReads(String structure,BlockPos from,ExecutorService worker)throws IOException{
-        check();if(mapReadPhase!=null||locateCommandPhase!=null||startsReadKnownOverflow)return Optional.empty();
+        check();if(mapReadPhase!=null||locateCommandPhase!=null||managedStartsRead!=null||startsReadKnownOverflow)return Optional.empty();
         var task=chunks.detachMapReads(structure,from,locatedStarts);
         if(task.isEmpty())return Optional.empty();
         mapReadPhase=new PendingMapReads(worker.submit(task.orElseThrow()));return Optional.of(mapReadPhase);
@@ -219,7 +220,7 @@ public final class TicketedStockLevel implements AutoCloseable {
             ExecutorService worker,ReplayInputTape diagnostic,int dimension)throws IOException{
         check();if(diagnostic!=null&&(dimension<0||diagnostic.mode()==ReplayInputTape.Mode.LIVE||diagnostic.stockViewAudit()&&!diagnostic.stockLocateAudit()))
             return Optional.empty();
-        if(mapReadPhase!=null||locateCommandPhase!=null||startsReadKnownOverflow||
+        if(mapReadPhase!=null||locateCommandPhase!=null||managedStartsRead!=null||startsReadKnownOverflow||
                 !source.dimension().equals("minecraft:the_nether"))return Optional.empty();
         var requested=StockLocateCommand.requested(command,permission,knownLocateNames());
         if(requested.isEmpty())return Optional.empty();
@@ -779,6 +780,56 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();if(!chunks.ready(at).isPresent())throw new IllegalStateException("natural constructor without FULL holder");
         return graph.fullDemand(at.pack()).orElseThrow();
     }
+    /** Bounded target-level chunk-source pump, not a normal simulation tick or
+     * full native managedBlock implementation. No recorded view/Play tape can
+     * enter this explicit private prerequisite yet. */
+    final class ManagedStartsRead implements AutoCloseable{
+        private final ChunkPos target;
+        private final ChunkDistanceManager.Demand demand;
+        private final PlayerChunkWorkQueue existing=new PlayerChunkWorkQueue(TicketedStockLevel.this);
+        private final long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+        private boolean finished,closed;
+        private ManagedStartsRead(ChunkPos target,ChunkDistanceManager.Demand demand){this.target=target;this.demand=demand;}
+        private void current()throws IOException{
+            if(!chunks.supportsManagedStarts()||System.nanoTime()-deadline>=0||
+                    graph.loadingLevel(target.pack())<=ChunkDistanceManager.LIGHT_BORDER||
+                    graph.startsDemand(target.pack()).filter(demand::equals).isEmpty())
+                throw new IOException("managed starts demand unavailable");
+        }
+        /** Target is retried before unrelated new centers. Real already-admitted
+         * normal FULL and BORDER work may finish on the owner while it waits. */
+        boolean pump()throws IOException{
+            check();if(closed||finished||managedStartsRead!=this)throw new IllegalStateException("managed starts owner unavailable");
+            try{
+                current();
+                if(chunks.advanceStartsStage(target)){finished=true;return true;}
+                if(chunks.startsDeclined(target))throw new IOException("managed starts stage refused");
+                settleBetweenTicks();current();
+                var failures=new ArrayList<IOException>();
+                existing.advance(0,(at,failure)->failures.add(failure));
+                for(var at:borderDemand())if(chunks.hasBorderWork(at))try{chunks.advance(at,false);}
+                    catch(IOException error){failures.add(error);}
+                if(!failures.isEmpty()){
+                    var failure=failures.getFirst();for(int n=1;n<failures.size();n++)failure.addSuppressed(failures.get(n));
+                    throw failure;
+                }
+                settleBetweenTicks();current();
+                if(chunks.advanceStartsStage(target)){finished=true;return true;}
+                if(chunks.startsDeclined(target))throw new IOException("managed starts stage refused");
+                return false;
+            }catch(IOException|RuntimeException failure){close();throw failure;}
+        }
+        @Override public void close(){check();if(closed)return;closed=true;if(managedStartsRead==this)managedStartsRead=null;}
+    }
+    Optional<ManagedStartsRead> beginManagedStarts(ChunkPos at)throws IOException{
+        check();if(managedStartsRead!=null||mapReadPhase!=null||locateCommandPhase!=null||
+                !chunks.supportsManagedStarts()||graph.loadingLevel(at.pack())<=ChunkDistanceManager.LIGHT_BORDER)return Optional.empty();
+        requestStructureStarts(at);
+        var demand=graph.startsDemand(at.pack());
+        if(demand.isEmpty())return Optional.empty();
+        managedStartsRead=new ManagedStartsRead(at,demand.orElseThrow());return Optional.of(managedStartsRead);
+    }
+
     /** Explicit server-thread read request at the real UNKNOWN level-44 loading ticket.
      * Not called by locate command dispatch; the caller must poll its stage, not FULL. */
     boolean requestStructureStarts(ChunkPos at)throws IOException{
@@ -792,6 +843,7 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
     boolean hasWork(ChunkPos at){check();return chunks.hasWork(at);}
+    boolean hasBorderWork(ChunkPos at){check();return chunks.hasBorderWork(at);}
     int inFlight(){check();return chunks.inFlight();}
     int flightLimit(){check();return chunks.flightLimit();}
     int playerDistance(ChunkPos at){check();return graph.playerDistance(at.pack());}
@@ -900,6 +952,7 @@ public final class TicketedStockLevel implements AutoCloseable {
     @Override public void close(){
         check();
         if(closing)throw new IllegalStateException("chunk level already closing");
+        if(managedStartsRead!=null)managedStartsRead.close();
         if(locateCommandPhase!=null)locateCommandPhase.close();
         if(mapReadPhase!=null)mapReadPhase.close();
         closing=true;

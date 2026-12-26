@@ -25,9 +25,15 @@ import java.util.function.Supplier;
  */
 final class StockLockedMapDelivery {
     private static final int FILLED_MAP=StockItemData.id("minecraft:filled_map");
+    private static final int LAST_MAP=StockItemData.id("minecraft:warm_ocean_ruins_map");
+    // Pinned stock IDs are contiguous; still verify the exact source item
+    // name for every admitted ID, never a generic *_map suffix.
+    private static boolean mapItem(int item){
+        return item>=FILLED_MAP&&item<=LAST_MAP&&calcite.wire.ScalarItemStacks.stockFilledMap(StockItemData.name(item));
+    }
     private static final Equipment[] TICK={Equipment.OFFHAND,Equipment.FEET,Equipment.LEGS,Equipment.CHEST,Equipment.HEAD,Equipment.BODY,Equipment.SADDLE};
     private static final Equipment[] SEND={Equipment.FEET,Equipment.LEGS,Equipment.CHEST,Equipment.HEAD,Equipment.OFFHAND,Equipment.BODY,Equipment.SADDLE};
-    private record MapStack(int id,boolean unsupportedNamed,boolean hand,StockItemOrnaments.Mark target){}
+    private record MapStack(int item,int id,boolean unsupportedNamed,boolean hand,StockItemOrnaments.Mark target){}
     private final Thread owner=Thread.currentThread();
     private final StockMapScaling maps;
     private final Map<Integer,MapState> state=new HashMap<>();
@@ -73,7 +79,7 @@ final class StockLockedMapDelivery {
 
     private static MapStack map(Stack stack){return map(stack,false);}
     private static MapStack map(Stack stack,boolean hand){
-        if(stack==null||stack.item()!=FILLED_MAP)return null;
+        if(stack==null||!mapItem(stack.item()))return null;
         Integer id=null;boolean unsupportedNamed=false;StockItemOrnaments.Mark target=null;
         for(var change:stack.patch()){
             if(change.component()==Component.MAP_ID&&change.value() instanceof NumberValue n)id=n.value();
@@ -89,7 +95,7 @@ final class StockLockedMapDelivery {
                 }else unsupportedNamed=true;
             }
         }
-        return id==null||id<0?null:new MapStack(id,unsupportedNamed,hand,target);
+        return id==null||id<0?null:new MapStack(stack.item(),id,unsupportedNamed,hand,target);
     }
     private static List<MapStack> ordinary(PlayerInventory<Stack> inventory,Equipment[] equipment,int selected){
         ArrayList<MapStack> list=null;
@@ -106,15 +112,15 @@ final class StockLockedMapDelivery {
 
     // Only targets with a saved inventory or proven physical transfer receipt
     // may add marker coordinates, never a newly manufactured client stack.
-    record ExplorerTarget(int id,StockItemOrnaments.Mark target){}
+    record ExplorerTarget(int item,int id,StockItemOrnaments.Mark target){}
     static ExplorerTarget explorerTarget(Stack stack){
         var row=map(stack);
-        return row==null||row.target()==null||row.unsupportedNamed()?null:new ExplorerTarget(row.id(),row.target());
+        return row==null||row.target()==null||row.unsupportedNamed()?null:new ExplorerTarget(row.item(),row.id(),row.target());
     }
     static Set<ExplorerTarget> savedExplorerTargets(PlayerInventory<Stack> inv,int selected){
         var out=new HashSet<ExplorerTarget>();
         for(var row:ordinary(inv,TICK,selected))
-            if(row.target()!=null&&!row.unsupportedNamed())out.add(new ExplorerTarget(row.id(),row.target()));
+            if(row.target()!=null&&!row.unsupportedNamed())out.add(new ExplorerTarget(row.item(),row.id(),row.target()));
         return Set.copyOf(out);
     }
     private static boolean supported(StockMapScaling.MapData d){
@@ -196,7 +202,7 @@ final class StockLockedMapDelivery {
             if(c.inventory==null||!c.inPlay.getAsBoolean())continue;
             var at=c.pose();
             if(at==null)continue;
-            var found=new FrameCarrier(c,at,c.has(row.id()));
+            var found=new FrameCarrier(c,at,c.has(row.item(),row.id()));
             all.put(c,found);
             // Only already registered real packet sinks may receive a frame
             // payload; a connection's ordinary first inventory tick records it.
@@ -273,7 +279,8 @@ final class StockLockedMapDelivery {
             if(value>=63F)return (byte)127;
             return (byte)(int)((double)(value*2F)+.5D);
         }
-        boolean tick(Carrier carrier,StockItemOrnaments.Mark target){
+        boolean tick(Carrier carrier,MapStack row){
+            var target=row.target();
             var current=carrier.pose();
             if(data.tracking()&&(current==null||nether()&&current.gameTime().isEmpty()))return false;
             // Nether target rotation is computed from the ticking carrier's
@@ -285,7 +292,9 @@ final class StockLockedMapDelivery {
             // after removal, including when its decoration was already absent.
             for(int i=0;i<holders.size();i++){
                 var h=holders.get(i);
-                boolean gone=h.player!=carrier&&!h.player.has(id);
+                // Native Carrier.seen uses the particular MapItem and its ID,
+                // even though MapData/holding state is shared by map ID.
+                boolean gone=h.player!=carrier&&!h.player.has(row.item(),id);
                 if(gone){holders.remove(i);remove(h.name);continue;}
                 var at=h.player==carrier?current:h.player.pose();
                 if(data.tracking()){
@@ -359,14 +368,14 @@ final class StockLockedMapDelivery {
             var p=position.get();
             return p!=null&&Double.isFinite(p.x())&&Double.isFinite(p.z())&&Float.isFinite(p.yaw())?p:null;
         }
-        private boolean has(int id){
+        private boolean has(int item,int id){
             if(inventory==null||!inPlay.getAsBoolean())return false;
             var inv=inventory.inventory();
             for(int i=0;i<PlayerInventory.SLOTS;i++){
-                var row=map(inv.slot(i,0));if(row!=null&&row.id()==id)return true;
+                var row=map(inv.slot(i,0));if(row!=null&&row.item()==item&&row.id()==id)return true;
             }
             for(var eq:SEND){
-                var row=map(inv.worn(eq));if(row!=null&&row.id()==id)return true;
+                var row=map(inv.worn(eq));if(row!=null&&row.item()==item&&row.id()==id)return true;
             }
             return false;
         }
@@ -383,14 +392,14 @@ final class StockLockedMapDelivery {
             if(keptMain!=null&&read(keptMain.id())!=null){refused.add(keptMain.id());state.remove(keptMain.id());}
             if(order.isEmpty())return;
             for(var row:order){
-                if(row.unsupportedNamed()||row.target()!=null&&!inventory.savedExplorerTarget(new ExplorerTarget(row.id(),row.target()))){
+                if(row.unsupportedNamed()||row.target()!=null&&!inventory.savedExplorerTarget(new ExplorerTarget(row.item(),row.id(),row.target()))){
                     // Named decorations accumulate in native map state, so a later
                     // bare stack may not make this map decoration-free again.
                     if(read(row.id())!=null){refused.add(row.id());state.remove(row.id());}
                 }
                 if(keptMain!=null&&row.id()==keptMain.id())continue;
                 var held=get(row,this);
-                if(held!=null&&!held.tick(this,row.target())){
+                if(held!=null&&!held.tick(this,row)){
                     // A missing authoritative position/visibility receipt must not
                     // expose a stale or guessed icon to another connection.
                     refused.add(row.id());state.remove(row.id());

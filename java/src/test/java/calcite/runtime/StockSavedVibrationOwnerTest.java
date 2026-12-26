@@ -71,6 +71,7 @@ public final class StockSavedVibrationOwnerTest {
     public static void main(String[] args)throws Exception{
         if(args.length==1&&args[0].equals("--reference")){reference();return;}
         if(args.length==1&&args[0].equals("--note-reference")){noteReference();return;}
+        if(args.length==1&&args[0].equals("--gate-reference")){gateReference();return;}
         if(args.length==1&&args[0].equals("--note-tags")){
             for(int i=0;i<R.blockTypeCount();i++){String name=R.blockName(i);if(LiveSavedVibrations.occludingStockBlock(name))System.out.println(name);}
             return;
@@ -87,7 +88,8 @@ public final class StockSavedVibrationOwnerTest {
         run("calBounds",sense(true,"inactive",0,false),listener(new CompoundTag(tooFar),1,null,-1),true,false);
         run("calDuplicate",sense(true,"inactive",0,false),listener(FAR_EVENT,1,null,-1),true,false);
         poweredNote();
-        System.out.println("saved sculk listener: 11 physical held fixtures, 13 particle receipts, exact current/selector countdown, cold reload, active/cooldown/inactive queues, wet/no-audience/no-neighbor and resonator bounds");
+        poweredGate();
+        System.out.println("saved sculk listener: 12 physical held fixtures, 16 particle receipts, exact current/selector countdown, cold reload, active/cooldown/inactive queues, wet/no-audience/no-neighbor and resonator bounds");
     }
     private static void reference(){
         for(String id:"block_activate block_attach block_change block_close block_deactivate block_destroy block_detach block_open block_place bounce container_close container_open drink eat elytra_glide entity_damage entity_die entity_dismount entity_interact entity_mount entity_place entity_action equip explode flap fluid_pickup fluid_place hit_ground instrument_play item_interact_finish item_interact_start jukebox_play jukebox_stop_play lightning_strike note_block_play prime_fuse projectile_land projectile_shoot sculk_sensor_tendrils_clicking shear shriek splash step swim teleport unequip resonate_1 resonate_2 resonate_3 resonate_4 resonate_5 resonate_6 resonate_7 resonate_8 resonate_9 resonate_10 resonate_11 resonate_12 resonate_13 resonate_14 resonate_15".split(" "))System.out.println("F|"+id+"|"+LiveGameEvents.frequency("minecraft:"+id));
@@ -301,6 +303,112 @@ public final class StockSavedVibrationOwnerTest {
                 check(doc.tag().children().get("block_entities").equals(new ListTag(10,List.of(pass==0?row(false,listener(expected,1,null,-1),3):row(false,EMPTY,10)))),"physical note selector/arrival");
                 check(TICKS.read(CENTER,doc.tag()).blocks().equals(pass==0?List.of():List.of(new Saved(state(SENSOR),POS,30,0))),"physical note vibration timer");
             }
+        }finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
+    }
+    private static void gateReference(){
+        for(String name:new String[]{"block_open","block_close"})
+            System.out.println("R|"+name+"|"+LiveGameEvents.frequency("minecraft:"+name)+"|"+LiveSavedVibrations.NOTE_POST_RADIUS+"|"+LiveSavedVibrations.NOTE_LISTENER_RADIUS);
+        float[] distances={1f,2f,2.25f,4f,8f};
+        for(long oldTick:new long[]{-1,0,8})for(long now:new long[]{0,1,8})
+            for(int old:new int[]{10,9})for(int next:new int[]{10,9})for(int a=0;a<distances.length;a++)for(int b=0;b<distances.length;b++)
+                System.out.println("T|"+oldTick+"|"+now+"|"+old+"|"+next+"|"+a+"|"+b+"|"+
+                        (LiveSavedVibrations.takesCandidate(oldTick,now,distances[a],old,distances[b],next)?1:0));
+    }
+    private static CompoundTag gateEvent(BlockPos gate,boolean open){
+        return new CompoundTag(Map.of("game_event",new StringTag(open?"minecraft:block_open":"minecraft:block_close"),
+                "distance",new FloatTag(2),"pos",new ListTag(6,List.of(new DoubleTag(gate.x()+.5),new DoubleTag(gate.y()+.5),new DoubleTag(gate.z()+.5)))));
+    }
+    private static void poweredGate()throws Exception {
+        var dir=Files.createTempDirectory("gate-vibration");var disk=new Columns(dir,sense("inactive",0,false),EMPTY,false,false,false);
+        var age=new AtomicLong(0);var particles=new ArrayList<PlayParticlePackets.Update>();var draws=new AtomicInteger();
+        var sounds=new ArrayList<String>();var gates=new AtomicInteger();
+        BlockPos gate=new BlockPos(6,6,8),wool=new BlockPos(1,6,1);
+        var opened=gateEvent(gate,true);var closed=gateEvent(gate,false);
+        var pubs=new LiveBlockPublications();
+        pubs.bindVibrationParticles((dimension,at,packet)->{
+            try{
+                var decoded=PlayParticlePackets.decode(packet);var ticks=((PlayParticlePackets.BlockVibration)decoded.particle().options()).arrivalTicks();
+                check(dimension.equals(DIM)&&HexFormat.of().formatHex(packet).equals(PARTICLE.get(ticks)),"source-format gate vibration");
+                particles.add(decoded);return true;
+            }catch(IOException e){throw new AssertionError(e);}
+        });
+        var random=new RandomGenerator(){
+            public long nextLong(){throw new AssertionError("unexpected level draw");}
+            public float nextFloat(){draws.incrementAndGet();return .25f;}
+        };
+        try{
+            var bref=new LiveBlockUpdates[1];var wref=new LivePlayWorld[1];var vref=new LiveSavedVibrations[1];var sref=new LiveStockStations[1];
+            try(var level=new TicketedStockLevel(2,1,disk,p->{throw new AssertionError("generation");},new Immediate(),false,TICKS,age::get,BOUNDS);
+                var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),
+                new TicketedStockSimulation.Hooks(){
+                    public void block(calcite.game.ScheduledBlockTicks.Owned t){bref[0].tick(t.tick().kind(),t.tick().position());}
+                    public void fluid(calcite.game.ScheduledBlockTicks.Owned t){throw new AssertionError("unexpected fluid");}
+                    public void blockEntities(Set<BlockPos.ChunkPos> cols)throws IOException{sref[0].tick(cols,null,null,vref[0]);}
+                    public void save(BlockPos.ChunkPos p,SavedChunkTicks.Queues q,long t)throws IOException{wref[0].saveTicks(p,q,t,TICKS);}
+                    public void released(BlockPos.ChunkPos p){vref[0].unload(p);}
+                },age::get)){
+                level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.FORCED,31))));
+                for(var p:level.fullDemand())TicketedStockReadinessTest.install(level,p);
+                level.promoteWaitingBodies();level.settleBetweenTicks();
+                var world=new LivePlayWorld(level,false,e->{if(e.block()!=null)bref[0].changed(e,wref[0].updateFlags());});
+                wref[0]=world;world.bind(sim);
+                var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                    public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
+                    public void event(BlockPos p,int id,int data){throw new AssertionError();}
+                    public void sound(BlockPos p,String id){throw new AssertionError();}
+                    public void stockSound(BlockPos p,String id,float vol,float pitch){
+                        check(vol==1f,"stock sound volume");sounds.add(id);
+                        if(p.equals(gate)){
+                            int count=gates.getAndIncrement();boolean open=(count&1)==0;
+                            check(id.equals("minecraft:block.fence_gate."+(open?"open":"close"))&&
+                                  Float.floatToRawIntBits(pitch)==Float.floatToRawIntBits(.25f*.1f+.9f),"gate native sound/draw");
+                            // Native power/open state first, sound second, source-less candidate third.
+                            int gateState=world.state(gate).orElseThrow();
+                            check(bref[0].prop(gateState,"open").equals(Boolean.toString(open))&&bref[0].prop(gateState,"powered").equals(Boolean.toString(open)),"state precedes sound");
+                            var before=count==2?listener(null,0,closed,0):count==3?listener(null,0,opened,0):EMPTY;
+                            check(world.blockEntity(POS).orElseThrow().children().get("listener").equals(before),"sound precedes event");
+                        }else{
+                            check(p.equals(POS)&&id.startsWith("minecraft:block.sculk_sensor.clicking")&&
+                                Float.floatToRawIntBits(pitch)==Float.floatToRawIntBits(.25f*.2f+.8f),"sensor draw");
+                        }
+                    }
+                    public void blockChanged(BlockPos p){throw new AssertionError();}
+                },random,1,2,false,false,false);
+                var blocks=new LiveBlockUpdates(world,n->R.blockStates().decode(new StringTag(n)),fluids,512);bref[0]=blocks;
+                var vibrations=new LiveSavedVibrations(level,world,blocks);vref[0]=vibrations;
+                vibrations.feedback((at,target,ticks)->pubs.vibration(DIM,at,target,ticks));blocks.fenceGateVibrations(vibrations::fenceGatePowered);
+                sref[0]=new LiveStockStations(world,level,blocks,null);
+                sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
+                check(world.replace(gate,state("oak_fence_gate")).isPresent(),"place stock gate");
+                // Change powered while the open bit already agrees: no swing,
+                // no sound, no vibration. Then restore the complementary state.
+                check(world.replace(gate,state("oak_fence_gate","open","true","powered","false"),2).isPresent(),"already open");
+                power(world,gate,true);receipt(world,false,EMPTY,3,sense("inactive",0,false));
+                check(world.replace(gate,state("oak_fence_gate","open","false","powered","true"),2).isPresent(),"already closed");
+                power(world,gate,false);receipt(world,false,EMPTY,3,sense("inactive",0,false));
+                check(draws.get()==0&&sounds.isEmpty(),"no actual swing");
+                check(world.replace(wool,state("white_wool")).isPresent(),"exclude initial powered source");
+                power(world,gate,true);receipt(world,false,EMPTY,3,sense("inactive",0,false));
+                check(world.replace(wool,0).isPresent(),"clear source region");
+                power(world,gate,false);receipt(world,false,listener(null,0,closed,0),3,sense("inactive",0,false));
+                power(world,gate,true);receipt(world,false,listener(null,0,opened,0),3,sense("inactive",0,false));
+                power(world,gate,false);receipt(world,false,listener(null,0,opened,0),3,sense("inactive",0,false));
+                turn(sim,age);receipt(world,false,listener(opened,1,null,-1),3,sense("inactive",0,false));
+                particle(particles,0,6.5,2);particle(particles,1,6.5,2);
+                turn(sim,age);receipt(world,false,EMPTY,10,sense("active",12,false));
+                // Inactive-only admission: raise the gate while active; no selector mutation.
+                power(world,gate,true);receipt(world,false,EMPTY,10,sense("active",12,false));
+                age.addAndGet(30);sim.tickAt(true,age.get(),0);receipt(world,false,EMPTY,10,sense("cooldown",0,false));
+                age.addAndGet(10);sim.tickAt(true,age.get(),0);receipt(world,false,EMPTY,10,sense("inactive",0,false));
+                power(world,gate,false);receipt(world,false,listener(null,0,closed,42),10,sense("inactive",0,false));
+                turn(sim,age);receipt(world,false,listener(closed,1,null,-1),10,sense("inactive",0,false));
+                particle(particles,2,6.5,2);
+                turn(sim,age);receipt(world,false,EMPTY,9,sense("active",12,false));
+                check(particles.size()==3&&gates.get()==6&&sounds.size()==9&&draws.get()==9,"six gate draws and two activation/one stop, exact reload lifetime");
+            }
+            var doc=disk.read(CENTER).orElseThrow();
+            check(doc.tag().children().get("block_entities").equals(new ListTag(10,List.of(row(false,EMPTY,9)))),"physical gate-vibration receipt");
+            check(TICKS.read(CENTER,doc.tag()).blocks().equals(List.of(new Saved(state(SENSOR),POS,30,0))),"physical gate sensor timer");
         }finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
     }
     private static void turn(TicketedStockSimulation sim,AtomicLong age)throws IOException{age.incrementAndGet();sim.tickAt(true,age.get(),0);}

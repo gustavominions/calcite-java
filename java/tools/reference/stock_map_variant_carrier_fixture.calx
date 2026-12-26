@@ -1,0 +1,109 @@
+module rig.port_map_variant_carriers
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import json.tree.{Json}
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams,network_id}
+import world.maps.{MapData,MapSent,Carrier,Carriers,filled_map,is_filled_map,decoration_name}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn stack(item:String,id:i32,named:bool)->Tag{
+    let Tag.Compound(base)=filled_map(id) else panic("filled map")
+    var fields=base.copy()
+    fields.insert(String("id"),Tag.Str(item.copy()))
+    if named{
+        let Tag.Compound(orig)=fields["components"].copy() else panic("patch")
+        var patch=orig.copy()
+        patch.insert(String("minecraft:map_decorations"),parse(String(#"{"+":{type:"minecraft:mansion",x:15d,z:20d,rotation:180f}}"#))!)
+        fields.insert(String("components"),Tag.Compound(patch))
+    }
+    return Tag.Compound(fields)
+}
+fn wire_stack(s:Tag,streams:Streams,r:Registries)->String{
+    var w=Writer.new()
+    streams.write_stack(some(s.copy()),Json.Null,r,mut w)
+    assert(w.problem()==none,"source stock stack wire")
+    return hex(w.into_bytes())
+}
+fn map_data(tracking:bool)->MapData{
+    var d=MapData.fresh(0.0,0.0,1,tracking,true,String("minecraft:overworld"))
+    d.center_x=0;d.center_z=0;d.locked=true
+    for i in 0..16384{_=d.set_pixel(i,u8.wrap(i*73+11))}
+    return d
+}
+fn wire(sent:MapSent,id:i32)->String{
+    var pixels=MapPixels()
+    if let p=sent.patch{pixels=MapPixels{width:u8.wrap(p.width),height:u8.wrap(p.height),x:u8.wrap(p.x),y:u8.wrap(p.y),colors:p.colors.copy()}}
+    var decorations=MapDecorationsShown()
+    if let shown=sent.decorations{
+        var marks=List<MapDecorationShown>()
+        for m in shown{marks.push(MapDecorationShown{kind:m.kind,x:m.x,y:m.y,rot:m.rot,name:decoration_name(m.name.copy())})}
+        decorations=MapDecorationsShown{shown:some(marks)}
+    }
+    var w=Writer.new()
+    write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:decorations,patch:pixels},State.Play,mut w)
+    return hex(w.into_bytes())
+}
+fn person(id:i32,name:String,maps:List<(String,i32)>,x:f64,z:f64,yaw:f32)->Carrier{
+    return Carrier{entity:id,serial:1,name:name.copy(),dimension:String("minecraft:overworld"),x:x,z:z,y_rot:yaw,maps:maps.copy(),hidden:false}
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    let streams=Streams.new()
+    let names=[String("minecraft:filled_map"),String("minecraft:ocean_monument_map"),String("minecraft:woodland_mansion_map"),
+        String("minecraft:buried_trial_chambers_map"),String("minecraft:jungle_pyramid_map"),String("minecraft:swamp_hut_map"),
+        String("minecraft:desert_village_map"),String("minecraft:plains_village_map"),String("minecraft:savanna_village_map"),
+        String("minecraft:snowy_village_map"),String("minecraft:taiga_village_map"),String("minecraft:buried_treasure_map"),
+        String("minecraft:buried_ancient_city_map"),String("minecraft:buried_mineshaft_map"),String("minecraft:desert_pyramid_map"),
+        String("minecraft:abandoned_camp_map"),String("minecraft:warm_ocean_ruins_map")]
+    var maps=List<(String,i32)>()
+    for i in 0..names.len(){
+        let item=names[i].copy()
+        let id=i32.wrap(i)+20
+        let held=stack(item.copy(),id,true)
+        assert(is_filled_map(some(held.copy())),"native exact MapItem class")
+        let registry_id=network_id(r,String("minecraft:item"),item.copy())!
+        println("{item} {registry_id} {wire_stack(held,streams,r)}")
+        maps.push((item,id))
+    }
+    let collector=person(1,String("collector"),maps.copy(),5.0,-4.0,135.0f32)
+    for i in 0..names.len(){
+        let id=i32.wrap(i)+20
+        var d=map_data(i%2==1)
+        _=d.tick_carried_by(collector.copy(),stack(names[i].copy(),id,true),id,Carriers.of([collector.copy()]),0,none)
+        println("{wire(d.update_for(1,1)!,id)}")
+    }
+    let ocean=names[1].copy()
+    let mansion=names[2].copy()
+    var data=map_data(true)
+    for i in 0..8{
+        let amaps:List<(String,i32)>=if i<3 or i==7{[(ocean.copy(),7)]}else if i==6{[(mansion.copy(),7),(ocean.copy(),7)]}else{[(mansion.copy(),7)]}
+        let bmaps:List<(String,i32)>=if i<2{[(mansion.copy(),7)]}else{[(ocean.copy(),7)]}
+        let cmaps:List<(String,i32)>=if i==4{[]}else{[(ocean.copy(),7)]}
+        let a=person(2,String("a"),amaps,3.0+f64(i)*5.0,0.0,90.0f32)
+        let b=person(3,String("b"),bmaps,-5.0,-8.0-f64(i)*4.0,45.0f32)
+        let c=person(4,String("c"),cmaps,7.0,10.0+f64(i)*3.0,-90.0f32)
+        let players=Carriers.of([a.copy(),b.copy(),c.copy()])
+        for p in [a.copy(),b.copy(),c.copy()]{
+            for (item,id) in p.maps{
+                _=data.tick_carried_by(p.copy(),stack(item,id,false),id,players,i64(i),none)
+            }
+            var sent=String("-")
+            for (_,id) in p.maps{
+                if let packet=data.update_for(p.entity,p.serial){
+                    assert(sent=="-","one map packet at most")
+                    sent=wire(packet,id)
+                }
+            }
+            println("{i} {p.name} {sent}")
+        }
+    }
+}

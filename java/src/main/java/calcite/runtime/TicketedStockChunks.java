@@ -317,6 +317,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("starts worker interrupted",interrupted);}
         catch(ExecutionException failed){throw failed.getCause() instanceof IOException io?io:new IOException("starts worker failed",failed.getCause());}
     }
+    /** This bounded source pump does not yet record native managed-pass steps. */
+    boolean supportsManagedStarts()throws IOException{
+        check();return stockReadyTape==null&&supportsStartsStage();
+    }
+    boolean hasBorderWork(ChunkPos at){
+        check();var border=borders.get(at);
+        return border!=null&&tickets.borderDemand(at.pack()).filter(border.demand::equals).isPresent();
+    }
     boolean permitsStartsAdmission(){check();return stockReadyTape==null||locateReadTurn;}
     /** Explicit synchronous private locate read cut. No ordinary queue turn
      * may observe a pending unaudited starts Future. */

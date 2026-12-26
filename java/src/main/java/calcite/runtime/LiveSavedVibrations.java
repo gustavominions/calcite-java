@@ -13,7 +13,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.*;
 
-/** Held canonical stock sensors, plus an isolated real source-less powered note event. */
+/** Held canonical stock sensors, plus isolated real source-less stock redstone events. */
 final class LiveSavedVibrations {
     private static final StringTag SENSOR=new StringTag("minecraft:sculk_sensor");
     private static final StringTag CALIBRATED=new StringTag("minecraft:calibrated_sculk_sensor");
@@ -161,7 +161,19 @@ final class LiveSavedVibrations {
         var source=world.state(from);
         if(source.isEmpty()||!blocks.name(source.getAsInt()).equals("minecraft:note_block")||
                 !"false".equals(blocks.prop(source.getAsInt(),"powered")))return;
-        // Native NOTE_BLOCK_PLAY radius 16. Require every chunk in the source
+        postSourceLess(from,"minecraft:note_block_play");
+    }
+    /** Called after the actual source-less powered gate swing's state and sound. */
+    void fenceGatePowered(BlockPos from,boolean opened){
+        if(particle==null)return;
+        var source=world.state(from);
+        String value=Boolean.toString(opened);
+        if(source.isEmpty()||!blocks.fenceGate(source.getAsInt())||
+                !value.equals(blocks.prop(source.getAsInt(),"powered"))||!value.equals(blocks.prop(source.getAsInt(),"open")))return;
+        postSourceLess(from,opened?"minecraft:block_open":"minecraft:block_close");
+    }
+    private void postSourceLess(BlockPos from,String eventName){
+        // Native NOTE_BLOCK_PLAY and BLOCK_OPEN/CLOSE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking, with no wool in the selected
         // sections: native region_has_occluder is then false, with no ray shortcut.
         CompoundTag receiver=null;BlockPos target=null;
@@ -198,16 +210,16 @@ final class LiveSavedVibrations {
         long squared=dx*dx+dy*dy+dz*dz;
         if(squared==0||squared>NOTE_LISTENER_RADIUS*NOTE_LISTENER_RADIUS)return;
         float distance=(float)Math.sqrt(squared);
-        int frequency=LiveGameEvents.frequency("minecraft:note_block_play");
+        int frequency=LiveGameEvents.frequency(eventName);
         long now=world.gameTime();
         if(data.candidate!=null&&!takesCandidate(data.chosenAt,now,data.candidate.distance,data.candidate.frequency,distance,frequency))return;
         var origin=new Vec3(from.x()+.5,from.y()+.5,from.z()+.5);
-        var raw=new CompoundTag(Map.of("game_event",new StringTag("minecraft:note_block_play"),"distance",new FloatTag(distance),
+        var raw=new CompoundTag(Map.of("game_event",new StringTag(eventName),"distance",new FloatTag(distance),
                 "pos",new ListTag(6,List.of(new DoubleTag(origin.x()),new DoubleTag(origin.y()),new DoubleTag(origin.z())))));
         var event=new Event(raw,origin,distance,frequency);
         try{
             if(!world.blockEntityField(target,"listener",tag(null,0,event,now)))
-                throw new IOException("powered note candidate lost its checked owner");
+                throw new IOException("stock redstone event candidate lost its checked owner");
         }catch(IOException e){throw new UncheckedIOException(e);}
     }
 

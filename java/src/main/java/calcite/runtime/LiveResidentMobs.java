@@ -618,7 +618,11 @@ final class LiveResidentMobs {
     private Mob residentTarget(Mob mob,UUID target){
         if((!mob.name.equals("minecraft:zombie")&&mob.blaze==null)||target==null)return null;
         Mob resident=mobs.get(target);
-        return resident!=null&&resident!=mob&&resident.health>0?resident:null;
+        // Native follower_at_prey marks a living body with the permanent
+        // entity Invulnerable flag as not an enemy; valid_target and
+        // HurtByTargetGoal both require enemy. A transient damage cooldown
+        // is not that flag and must not suppress the target.
+        return resident!=null&&resident!=mob&&resident.health>0&&!resident.invulnerable?resident:null;
     }
     UUID goalTarget(UUID who){var mob=mobs.get(who);return mob==null?null:mob.target;}
     private final ResidentTeamMembership teams=new ResidentTeamMembership();
@@ -719,8 +723,9 @@ final class LiveResidentMobs {
         // A removed death-animation player can still have a loaded
         // motion snapshot. Its actual session entity-presence flag, not
         // the load/respawn posture, owns this natural cut.
-        if(naturalInLevel&&player.loaded()&&!player.profile().posture().changingDimension()
-                &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
+        boolean inLevel=naturalInLevel&&player.loaded()&&!player.profile().posture().changingDimension()
+                &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR;
+        if(inLevel){
             var before=naturalPlayers.put(id,new NaturalPlayer(entity,player.position(),player.box()));
             if(before==null||!before.position().equals(player.position()))despawnPlayers.clear();
         }else if(naturalPlayers.remove(id)!=null)despawnPlayers.clear();
@@ -732,7 +737,11 @@ final class LiveResidentMobs {
         var body=player.profile().body();
         var seen=new Player(entity,player.position(),player.box(),mainHand,offHand,(float)body.pose().eyeHeight(body.scale()),sight,scoreboardName);
         nearbyPlayers.put(id,seen);
-        if(mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE)players.remove(id);
+        // Native players_in_order excludes removed/other-level players,
+        // even if their last motion sample still described a living body.
+        // Keep the existing Alive peer/tempt roster separate from hostile
+        // target admission; do not invent a new player permission.
+        if(!inLevel||mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE)players.remove(id);
         else players.put(id,seen);
     }
     void forgetPlayer(int entity){

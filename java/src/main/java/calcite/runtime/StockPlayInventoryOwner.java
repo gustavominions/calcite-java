@@ -1252,7 +1252,7 @@ public final class StockPlayInventoryOwner {
             if(!(nextId instanceof NumberValue next)||next.value()==n.value())return null;
             var made=StockLockedMapDelivery.explorerTarget(result);
             if(target!=null&&target.equals(requested)&&savedExplorerTarget(target)&&made!=null
-                    &&made.id()!=target.id()&&made.target().equals(target.target()))pendingCartographyTarget=made;
+                    &&made.item()==target.item()&&made.id()!=target.id()&&made.target().equals(target.target()))pendingCartographyTarget=made;
             return result;
         }
         private int move(Stack stack,int left,List<Integer> targets) {
@@ -1676,7 +1676,7 @@ public final class StockPlayInventoryOwner {
             var result=mapScaling.process(preview);
             var made=StockLockedMapDelivery.explorerTarget(result);
             if(source!=null&&source.equals(requested)&&savedExplorerTarget(source)&&made!=null
-                    &&made.id()!=source.id()&&made.target().equals(source.target()))pendingCraftTarget=made;
+                    &&made.item()==source.item()&&made.id()!=source.id()&&made.target().equals(source.target()))pendingCraftTarget=made;
             return result;
         }
         @Override public void crafted(Stack result,int counted) {

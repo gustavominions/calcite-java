@@ -1606,9 +1606,23 @@ public final class ScalarItemStacks {
         return key.startsWith("minecraft:")&&key.endsWith("_banner")&&value instanceof StockItemUtility.Tooltip;
     }
 
+    /** Exact MapItem classes from the pinned native world.maps.FILLED_MAP_IDS.
+     *  Names, not a suffix or generic MAP_ID component, confer this admission. */
+    public static boolean stockFilledMap(String item){
+        return switch(item){
+            case "minecraft:filled_map","minecraft:ocean_monument_map","minecraft:woodland_mansion_map",
+                 "minecraft:buried_trial_chambers_map","minecraft:jungle_pyramid_map","minecraft:swamp_hut_map",
+                 "minecraft:desert_village_map","minecraft:plains_village_map","minecraft:savanna_village_map",
+                 "minecraft:snowy_village_map","minecraft:taiga_village_map","minecraft:buried_treasure_map",
+                 "minecraft:buried_ancient_city_map","minecraft:buried_mineshaft_map","minecraft:desert_pyramid_map",
+                 "minecraft:abandoned_camp_map","minecraft:warm_ocean_ruins_map" -> true;
+            default -> false;
+        };
+    }
+
     /** Ordinary stock exploration maps use exactly the target key "+". */
     public static boolean liveExplorerTarget(String item,Value value) {
-        return item.equals("minecraft:filled_map")&&value instanceof StockItemOrnaments.MapMarks marks
+        return stockFilledMap(item)&&value instanceof StockItemOrnaments.MapMarks marks
                 &&marks.marks().size()==1&&marks.marks().containsKey("+");
     }
 

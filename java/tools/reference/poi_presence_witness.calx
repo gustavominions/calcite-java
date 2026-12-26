@@ -1,0 +1,91 @@
+// Native reference for StockPoiSectionPresenceTest, revision 0a957126.
+// Compile with the pinned compiler inside that native source checkout:
+// calx build --jobs 1 src/poi_presence_witness.calx -o poi-presence-witness
+module poi_presence_witness
+import nbt.tag.{Tag}
+import registry.builtin.{builtin_entries,builtin_names}
+import registry.registry.{Registry}
+import registry.registries.{Registries}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.poi.{PoiChunk,PoiFormat,PoiRecord}
+import world.poi.{HOME,LODESTONE,Pois,Scanned}
+import world.pos.{BlockPos,ChunkPos}
+fn full_id(name:String)->Identifier{
+    if let c=name.find(":"){return Identifier{namespace:name[..c],path:name[c+1..]}}
+    return Identifier{namespace:"minecraft",path:name.copy()}
+}
+fn format()->PoiFormat{
+    var builtin=List<Registry>()
+    let names=builtin_names()
+    for i in 0..names.len(){
+        var r=Registry.new(Identifier{namespace:"minecraft",path:names[i].copy()},false)
+        for e in builtin_entries(i){r.add(full_id(e),none)}
+        builtin.push(r)
+    }
+    return PoiFormat.new(Registries{synced:[],builtin:builtin})!
+}
+fn record(fmt:PoiFormat,pos:BlockPos,kind:i32,free:i32)->Tag{
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("pos",Tag.IntArray([pos.x,pos.y,pos.z]))
+    fields.insert("type",fmt.types.encode(u32.wrap(kind)))
+    if free!=0{fields.insert("free_tickets",Tag.Int(free))}
+    return Tag.Compound(fields)
+}
+fn section(rows:List<Tag>,valid:bool)->Tag{
+    var fields=JavaHashMap<String,Tag>()
+    if valid{fields.insert("Valid",Tag.Byte(1))}
+    fields.insert("Records",Tag.List(rows.copy()))
+    return Tag.Compound(fields)
+}
+fn raw(fmt:PoiFormat,dirty:bool)->JavaHashMap<String,Tag>{
+    var sections=JavaHashMap<String,Tag>()
+    sections.insert("6",Tag.Str("bad"))
+    if dirty{
+        sections.insert("4",section([record(fmt,BlockPos{x:2048,y:64,z:2048},HOME,1)],false))
+        sections.insert("9",section([record(fmt,BlockPos{x:2049,y:145,z:2049},HOME,0)],true))
+    }
+    var fields=JavaHashMap<String,Tag>()
+    fields.insert("Sections",Tag.Compound(sections))
+    fields.insert("DataVersion",Tag.Int(5141))
+    return fields
+}
+fn hex(tag:Tag)->String{
+    var bytes=List<u8>();tag.write_unnamed(mut bytes)
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes{out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+pub fn main(){
+    let fmt=format()
+    let site=ChunkPos{x:128,z:128}
+    let source=raw(fmt,true)
+    println("before {hex(Tag.Compound(source.copy()))}")
+    var lines=List<Entry>()
+    let checked=PoiChunk.read(fmt,-4,24,source,mut lines)
+    assert(lines.len()==1,"malformed known section")
+    var pois=Pois.new(-4,24)
+    pois.load(site,some(checked))
+    assert(pois.has_dirty(),"surviving invalid or upgraded row")
+    // Production scan reports may=true for a registry palette (>8 bits),
+    // even when poi_count is zero; the old invalid section has no points.
+    let first=BlockPos{x:2051,y:131,z:2052}
+    pois.check(site,[Scanned{y:4,may:false,points:[]},Scanned{y:6,may:false,points:[]},
+        Scanned{y:7,may:true,points:[]},Scanned{y:8,may:true,points:[PoiRecord{pos:first,kind:u32.wrap(LODESTONE),free_tickets:0}]}],mut lines)
+    assert(pois.take_dirty()==[site],"one dirty chunk")
+    let after=pois.chunk(site)
+    println("after {hex(after.write(fmt))}")
+    assert(pois.add(BlockPos{x:2056,y:120,z:2056},LODESTONE,mut lines),"edit in valid empty section")
+    assert(pois.take_dirty()==[site],"one edited chunk")
+    println("edited {hex(pois.chunk(site).write(fmt))}")
+    let clean=raw(fmt,false)
+    println("clean-before {hex(Tag.Compound(clean.copy()))}")
+    var clean_lines=List<Entry>()
+    let clean_chunk=PoiChunk.read(fmt,-4,24,clean,mut clean_lines)
+    var no_write=Pois.new(-4,24)
+    no_write.load(site,some(clean_chunk))
+    no_write.check(site,[Scanned{y:6,may:false,points:[]},Scanned{y:7,may:true,points:[]}],mut clean_lines)
+    assert(clean_lines.len()==1 and not no_write.has_dirty(),"no surviving dirty section or actual point")
+    println("no-dirty true")
+}

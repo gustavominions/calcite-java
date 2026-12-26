@@ -54,6 +54,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LivePistons pistons;
     private final LiveHoppers hoppers;
     final LiveNoteBlocks notes;
+    private java.util.function.BiConsumer<BlockPos,Boolean> fenceGateVibrations=(p,opened)->{};
+    void fenceGateVibrations(java.util.function.BiConsumer<BlockPos,Boolean> output){fenceGateVibrations=Objects.requireNonNull(output);}
     @FunctionalInterface public interface PlateCount { int count(Aabb box, boolean livingOnly); }
     private PlateCount plateCount = (box,living) -> 0;
 
@@ -642,7 +644,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private boolean hugeMushroom(int s) {
         return is(s,"brown_mushroom_block")||is(s,"red_mushroom_block")||is(s,"mushroom_stem");
     }
-    private boolean fenceGate(int s) {
+    boolean fenceGate(int s) {
         return switch(name(s)) {
             case "minecraft:oak_fence_gate","minecraft:spruce_fence_gate","minecraft:birch_fence_gate",
                  "minecraft:jungle_fence_gate","minecraft:acacia_fence_gate","minecraft:cherry_fence_gate",
@@ -827,7 +829,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 try {
                     if(world.replace(pos,next,2).isEmpty())return;
                 }catch(IOException failure){throw new UncheckedIOException(failure);}
-                if(flag(s,"open")!=powered)fenceGateSound(pos,s,powered,-1);
+                if(flag(s,"open")!=powered){
+                    fenceGateSound(pos,s,powered,-1);
+                    fenceGateVibrations.accept(pos,powered);
+                }
             }
         } else if(is(s,"note_block")){
             if(powered!=flag(s,"powered")){

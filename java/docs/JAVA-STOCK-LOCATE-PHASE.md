@@ -463,3 +463,55 @@ general native timing/POI/managed-pass oracle, not public/default
 generated locate, and not whole-server/source parity outside this
 fixture. The diagnostic flag is created only by the explicit private
 test entry and does not change normal stock admission or authentication.
+
+## bounded real target-level source pump prerequisite
+
+Native read_at/main_pass (network.calx) can wait inside the tick while
+the target level's chunk source progresses, rather than advancing
+another ordinary game tick. Its full pass also handles light/terrain
+arrivals, dispatch, post-process waiting and entity visibility, and
+has native pass recording/resumption rules. The private stock TCP
+fixture above deliberately avoided contending normal generation.
+
+A separate explicit **unrecorded private** managed-starts owner now
+provides a bounded physical prerequisite to that broader source pass.
+It requests the actual UNKNOWN level-44 demand and retries that
+target before unrelated new centers. If its actual job cannot yet
+be admitted or is still pending, an owner pump settles the existing
+level graph, polls the actual already admitted FULL work through the
+ordinary PlayerChunkWorkQueue at start budget zero, polls existing
+actual LIGHT_BORDER work with canStart=false, and settles again before
+retrying the same target. A completed real FULL can therefore
+become sendable through its existing lighting/holder owner, a
+completed saved border hint can retire without FULL promotion, and
+their freed flight slots can admit the genuine starts worker. The
+pump does not give unrelated new centers a job, advance a normal
+simulation tick or age the requested ticket; it does not manufacture
+a readiness result. A changed holder/epoch, unsupported stronger
+demand, refused stage, unrelated worker error or bounded timeout
+fails closed. Close abandons the private reader with ordinary UNKNOWN
+expiry, without removing other requests' shared ticket.
+
+ManagedStartsSourceOwnerTest physically saves the real stock FULL
+neighbourhoods and uses the actual storage/worker owner with one
+worker and two flight slots. In the first run two actual saved FULL
+jobs occupy both slots (first actual read held by a latch); the
+requested starts stage remains pending. After release, ordinary
+owner polling installs a real existing FULL and the requested
+level-44 stage proceeds. A third actual PREGEN demand is never
+launched by the managed pump. The next run exercises the actual
+saved LIGHT_BORDER probe and a separately launched real FULL job
+occupying the two slots; polling retires the real completed border
+read hint without promoting it, and the next starts stage proceeds.
+Two independent native 0a957126 starts witnesses (6,872 and 42,790
+bytes) match exactly and park only on ordinary expiry. Existing
+physical FULL/border slots remain unchanged, supplied game time is
+unchanged, the target is never FULL, withdrawn demand is refused,
+and an ordinary stock diagnostic tape cannot enter this owner.
+
+This is the real target-level existing-work reception prerequisite,
+not a complete native managed pass: new normal dispatch/priority
+policy, post-process/event/visibility cross-cut ordering, and native
+pass stepped recording and replay remain to be integrated. The
+private TCP synchronous read cut is unchanged. No public locate
+activation or replay-guard change is made.
