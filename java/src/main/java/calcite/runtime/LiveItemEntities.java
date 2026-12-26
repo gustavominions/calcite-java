@@ -306,6 +306,11 @@ public final class LiveItemEntities {
     }
     private java.util.function.IntPredicate fixedMapEligible=id->false;
     private FixedMapTick fixedMapTick=stack->{};
+    private java.util.function.Consumer<FixedFramePresentation.LoadSound> fixedFrameLoadSound=sound->{};
+    void bindFixedFrameLoadSounds(java.util.function.Consumer<FixedFramePresentation.LoadSound> sink){
+        check();if(!trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame load sounds must bind before activation");
+        fixedFrameLoadSound=Objects.requireNonNull(sink);
+    }
     void bindFixedFrameTracking(){bindFixedFrameTracking(id->false,stack->{});}
     void bindFixedFrameTracking(java.util.function.IntPredicate eligible,FixedMapTick tick){
         check();if(trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame tracker must bind before activation");
@@ -461,7 +466,11 @@ public final class LiveItemEntities {
                             int id=ids.getAsInt();
                             if(id>=0&&itemBodySeeds!=null)itemBodySeeds.applyAsLong(id);
                             return id;
-                        },fixedMapEligible).ifPresent(frameViews::add);
+                        },fixedMapEligible).ifPresent(frame->{
+                            // Native read_entity emits this sound before reading the next row.
+                            if(frame.loadSound()!=null)fixedFrameLoadSound.accept(frame.loadSound());
+                            frameViews.add(frame.view());
+                        });
                 continue;
             }
             var item=parsed.orElseThrow();

@@ -56,10 +56,14 @@ public final class ReplayDriver {
             boolean[] worldClosed={false};
             try(var closeWorld=(AutoCloseWorld)()->{if(!worldClosed[0]){worldClosed[0]=true;world.close();}};
                 var storage=java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                var peers=new TreeMap<Long,PreparedWorldPlay>();
+                env.publications().ifPresent(publications->publications.bindFrameLoadSounds(sound->{
+                    for(var peer:peers.values())if(peer.seesEffect(sound.dimension(),sound.effect(),sound.radius()))
+                        peer.sendPeer(List.of(sound.body()));
+                }));
                 var ids=new StockEntityIds();
                 world.bindEntityIds(ids);
                 var packets=env.presentation(registries,world);
-                var peers=new TreeMap<Long,PreparedWorldPlay>();
                 var tracking=new PreparedPeerTracking();
                 var locator=new StockLocator();
                 var plates=new LivePressurePlates();

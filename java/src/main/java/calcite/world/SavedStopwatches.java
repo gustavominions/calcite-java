@@ -2,6 +2,9 @@ package calcite.world;
 
 import calcite.wire.NbtCodec.*;
 import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.function.Consumer;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -13,31 +16,49 @@ final class SavedStopwatches {
     private record Watch(long created,long counted){
         long elapsed(long now){return counted+(now-created);}
     }
-    private final Map<String,Watch> saved=new LinkedHashMap<>();
+    private Map<String,Watch> saved=new HashMap<>();
     private boolean started,dirty;
     private long handedAt;
 
     private SavedStopwatches(CompoundTag template,boolean dirty){this.template=template;this.dirty=dirty;}
 
     static SavedStopwatches load(Optional<CompoundTag> saved){
+        return load(saved,message->System.getLogger(SavedStopwatches.class.getName())
+                .log(System.Logger.Level.WARNING,message));
+    }
+    private static String render(Tag tag){return ChunkSidecarNbt.render(tag,false);}
+
+    // CAL-1424: the saved Codec.unboundedMap(Identifier.CODEC, Codec.LONG)
+    // keeps valid rows, including the first canonical alias in native
+    // JavaHashMap order. A partial result is not itself a dirty mutation.
+    static SavedStopwatches load(Optional<CompoundTag> saved,Consumer<String> log){
         var result=new SavedStopwatches(saved.orElseGet(()->new CompoundTag(Map.of())),saved.isEmpty());
         if(saved.isEmpty())return result;
-        if(!(result.template.children().get("stopwatches") instanceof CompoundTag rows))
-            throw new IllegalArgumentException("missing saved stopwatches map");
-        for(var row:rows.children().entrySet()){
-            String id=canonical(row.getKey());
-            long elapsed=switch(row.getValue()){
-                case ByteTag n->n.value();
-                case ShortTag n->n.value();
-                case IntTag n->n.value();
-                case LongTag n->n.value();
-                case FloatTag n->(long)n.value();
-                case DoubleTag n->(long)n.value();
-                default->throw new IllegalArgumentException("unsupported saved stopwatch duration");
-            };
-            if(result.saved.putIfAbsent(id,new Watch(0,elapsed))!=null)
-                throw new IllegalArgumentException("duplicate saved stopwatch");
+        var source=result.template.children().get("stopwatches");
+        String prefix="Failed to parse saved data for 'SavedDataType[minecraft:stopwatches]': ";
+        if(!(source instanceof CompoundTag rows)){
+            result.dirty=true;
+            log.accept(prefix+(source==null?"No key stopwatches in MapLike["+render(result.template)+"]":
+                    "Not a map: "+render(source)));
+            return result;
         }
+        var sourceRows=new HashMap<String,Tag>();
+        rows.children().forEach(sourceRows::put);
+        var missed=new HashMap<String,Tag>();
+        var errors=new ArrayList<String>();
+        for(var row:sourceRows.entrySet()){
+            String id=null,error=null;
+            try{id=SavedIdentifierCodec.decode(row.getKey());}
+            catch(IllegalArgumentException invalid){error=invalid.getMessage();}
+            var value=ChunkSidecarNbt.number(row.getValue());
+            if(value==null){
+                String valError="Not a number: "+render(row.getValue());
+                error=error==null?valError:valError+"; "+error;
+            } else if(id!=null&&result.saved.putIfAbsent(id,new Watch(0,value.longValue()))!=null)
+                error="Duplicate entry for key: '"+id+"'";
+            if(error!=null){errors.add(error);missed.put(row.getKey(),row.getValue());}
+        }
+        if(!errors.isEmpty())log.accept(prefix+String.join("; ",errors.reversed())+" missed input: "+render(new CompoundTag(missed)));
         return result;
     }
 
@@ -54,7 +75,9 @@ final class SavedStopwatches {
     void handedMillis(long now){
         if(!started){
             started=true;
-            saved.replaceAll((id,watch)->new Watch(now,watch.counted()));
+            var begun=new HashMap<String,Watch>();
+            saved.forEach((id,watch)->begun.put(id,new Watch(now,watch.counted())));
+            saved=begun;
         }
         handedAt=now;
     }
@@ -79,7 +102,7 @@ final class SavedStopwatches {
     boolean needsSave(){return dirty||!saved.isEmpty();}
     void checkpointed(){dirty=false;}
     CompoundTag packed(){
-        var rows=new LinkedHashMap<String,Tag>();
+        var rows=new HashMap<String,Tag>();
         saved.forEach((id,watch)->rows.put(id,new LongTag(started?watch.elapsed(handedAt):watch.counted())));
         var fields=new LinkedHashMap<>(template.children());
         fields.put("stopwatches",new CompoundTag(rows));

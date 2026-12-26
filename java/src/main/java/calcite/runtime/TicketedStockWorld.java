@@ -454,6 +454,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             live.blocks().bindFrameSignals(level,items);
             items.bindFixedFrameTracking(id->save.stockMapScaling().fixedFrameMapEligible(id),
                     stack->save.stockMapScaling().tickFixedFrame(spec.dimension(),stack));
+            items.bindFixedFrameLoadSounds(live::fixedFrameLoadSound);
         }
         items.sheepColors(StockSheepColors.stock(),simulation::nextSheepColor);
         items.sunWearRandom(simulation::nextSunWearFloat);

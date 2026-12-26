@@ -54,7 +54,7 @@ public final class SavedRandomSequences {
             var rowErrors=new ArrayList<String>();
             for(var row:sourceRows.entrySet()) {
                 String name=null,error=null;
-                try{name=savedName(row.getKey());}
+                try{name=SavedIdentifierCodec.decode(row.getKey());}
                 catch(IllegalArgumentException invalid){error=invalid.getMessage();}
                 var source=source(row.getValue());
                 if(name!=null&&source.random()!=null) {
@@ -126,36 +126,6 @@ public final class SavedRandomSequences {
         return new Source(random,size==2?null:"Input is not a list of 2 longs");
     }
 
-    // The saved Identifier codec admits an empty path and rejects namespace
-    // "..". Keep this independent of the preexisting command-name projection.
-    private static String savedName(String id){
-        int colon=id.indexOf(':');
-        String namespace=colon<=0?"minecraft":id.substring(0,colon);
-        String path=colon<0?id:id.substring(colon+1);
-        String whole=namespace+":"+path;
-        String error=namespace.equals("..")||!namespace.matches("[a-z0-9_.-]+")?
-                "Non [a-z0-9_.-] character in namespace of identifier: ":
-                !path.matches("[a-z0-9/._-]*")?"Non [a-z0-9/._-] character in path of location: ":null;
-        if(error==null)return whole;
-        throw new IllegalArgumentException("Not a valid resource location: "+id+" "+escaped(error+whole));
-    }
-    private static String escaped(String text){
-        var out=new StringBuilder();
-        for(char c:text.toCharArray())switch(c){
-            case '"' -> out.append('\\').append('"');
-            case '\\' -> out.append("\\\\");
-            case '\b' -> out.append("\\b");
-            case '\f' -> out.append("\\f");
-            case '\n' -> out.append("\\n");
-            case '\r' -> out.append("\\r");
-            case '\t' -> out.append("\\t");
-            default -> {
-                if(c<32||c>127)out.append(String.format("\\u%04X",(int)c));
-                else out.append(c);
-            }
-        }
-        return out.toString();
-    }
     public static String canonical(String id) {
         int colon=id.indexOf(':');
         String whole=colon<0?"minecraft:"+id:colon==0?"minecraft"+id:id;

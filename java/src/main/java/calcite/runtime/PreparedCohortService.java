@@ -1158,6 +1158,11 @@ public final class PreparedCohortService {
                     number=current.completedTicks()+1;
                     if(!messagesBound){
                         Thread pluginOwner=Thread.currentThread();
+                        if(publications!=null)publications.bindFrameLoadSounds(sound->{
+                            for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                    &&slot.owner.seesEffect(sound.dimension(),sound.effect(),sound.radius()))
+                                slot.owner.sendPeer(List.of(sound.body()));
+                        });
                         afterTick.bindPluginPayloads((handle,states,payload)->{
                             if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign network owner");
                             for(var slot:gates.snapshot()){

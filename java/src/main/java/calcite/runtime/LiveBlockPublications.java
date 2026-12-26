@@ -60,6 +60,24 @@ public final class LiveBlockPublications {
     private final ArrayList<Packet> effects=new ArrayList<>();
     private Thread owner;
     private final java.util.Map<String,java.util.function.LongSupplier> levelSounds=new java.util.HashMap<>();
+    // Unlike ordinary coalesced block effects, native read_entity sends a
+    // frame's load sound synchronously during that row's admission.
+    private Consumer<Packet> frameLoadSounds=packet->{};
+    private boolean frameLoadSoundsBound;
+    void bindFrameLoadSounds(Consumer<Packet> receiver){
+        checkOwner();if(frameLoadSoundsBound)throw new IllegalStateException("frame load sound receiver already bound");
+        frameLoadSounds=Objects.requireNonNull(receiver);frameLoadSoundsBound=true;
+    }
+    void fixedFrameLoadSound(String dimension,Vec3 at,boolean glow,long seed){
+        checkOwner();
+        String name="minecraft:entity."+(glow?"glow_item_frame":"item_frame")+".add_item";
+        int id=ScalarItemStacks.builtin().stockSoundId(name);
+        if(id<0)throw new IllegalStateException("unknown stock frame add sound "+name);
+        var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.NEUTRAL,
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,1,seed);
+        try{frameLoadSounds.accept(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
 
     /** One shared sound sequence per stock level, independently of worldgen and pitch. */
     public java.util.function.LongSupplier soundSeeds(String dimension) {
