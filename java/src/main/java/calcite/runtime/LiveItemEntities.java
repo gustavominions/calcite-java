@@ -863,6 +863,7 @@ public final class LiveItemEntities {
     void sunWearRandom(java.util.function.DoubleSupplier random){check();mobs.sunWearRandom(random);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
+    UUID residentTemptTarget(UUID uuid){check();return mobs.temptingPlayer(uuid);}
     void pushResidentMobsUp(calcite.game.BlockPos pos){check();mobs.pushUp(pos);pendingTransfers=true;}
     /** Lift loose items intersecting the top slab when farmland becomes dirt. */
     public void pushUp(calcite.game.BlockPos pos) {
@@ -879,6 +880,12 @@ public final class LiveItemEntities {
         }
     }
     List<LiveResidentMobs.View> mobViews(){check();return mobs.views();}
+    int plateResidentCount(Aabb box,java.util.function.Predicate<ChunkPos> listed){
+        check();return mobs.plateCount(box,listed);
+    }
+    void plateResidentBodies(java.util.function.Predicate<ChunkPos> active,java.util.function.Consumer<Aabb> visit){
+        check();mobs.forEachPlateBody(active,visit);
+    }
     List<LiveResidentMobs.View> mobViews(Vec3 viewer,int radius,java.util.function.Predicate<ChunkPos> sent){
         check();return mobs.visibleViews(viewer,radius,sent);
     }

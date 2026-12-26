@@ -131,7 +131,7 @@ final class LiveResidentMobs {
         }
     }
     record Player(int entity,Vec3 position,Aabb box,int mainHand,int offHand,float eyes,ResidentHostileSight sight,
-                  String scoreboardName) {}
+                  String scoreboardName,boolean inLevel) {}
     record SpawnDensity(String type,Vec3 position) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
@@ -172,7 +172,7 @@ final class LiveResidentMobs {
         // Body.stuck is transient; native body NBT never retains this multiplier.
         LiveItemEntities.ResidentStuck stuck=LiveItemEntities.ResidentStuck.NONE;
         ResidentCombatAttributes.Defense equippedDefense,defense;
-        final double followRange;
+        final double followRange,temptRange;
         final float attackDamage;
         final ResidentMeleeReach meleeReach;
         final StockLanding.Impulse impulse;
@@ -200,7 +200,8 @@ final class LiveResidentMobs {
         boolean blazeRunning;
         WorldgenRandom.Legacy aiRandom;
         int panicTicks, targetScan, unseen;
-        UUID parent,tempting;
+        UUID parent;
+        final ResidentTemptGoal tempt;
         Vec3 wanderTarget,panicTarget;
         ArrayDeque<calcite.game.BlockPos> path=new ArrayDeque<>();
         Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color,ResidentBodyRandom birth){
@@ -208,6 +209,7 @@ final class LiveResidentMobs {
             this.pos=pos;this.velocity=velocity;this.color=color;
             home=hostile()?calcite.world.StockMobHome.read(original):null;
             growth=AnimalGrowth.readFields(original).orElse(null);
+            tempt=growth==null?null:new ResidentTemptGoal(name.equals("minecraft:pig"));
             zombieBaby=name.equals("minecraft:zombie")&&EntityNumbers.byteOr(original.children().get("IsBaby"),0)!=0;
             equipment=readEquipment(original);
             if(name.equals("minecraft:zombie")){
@@ -240,7 +242,7 @@ final class LiveResidentMobs {
             boolean blazeType=name.equals("minecraft:blaze");
             var attributes=ResidentCombatAttributes.read(original,name,type.health());
             absorption=attributes.absorption();
-            followRange=attributes.follow();attackDamage=(float)attributes.damage();
+            followRange=attributes.follow();temptRange=attributes.tempt();attackDamage=(float)attributes.damage();
             equippedDefense=attributes.equipped();defense=attributes.beforeGear();
             landing=ResidentAttributes.fall(original);
             fallDistance=switch(fields.get("fall_distance")){
@@ -607,6 +609,18 @@ final class LiveResidentMobs {
     }
     int entityId(UUID uuid){var mob=mobs.get(uuid);return mob==null?-1:mob.id;}
     Aabb ownerBox(UUID uuid){var mob=mobs.get(uuid);return mob==null?null:mob.box();}
+    /** Native plate element kinds, not a damage/isAlive query: ordinary
+     * admitted dying residents count until their section removes them. */
+    int plateCount(Aabb box,java.util.function.Predicate<ChunkPos> listed){
+        int count=0;
+        for(var mob:mobs.values())if(listed.test(mob.column())&&box.intersects(mob.box()))count++;
+        return count;
+    }
+    void forEachPlateBody(java.util.function.Predicate<ChunkPos> active,java.util.function.Consumer<Aabb> visit){
+        // A retained corpse contributes to the count, but a stationary dying
+        // body is not invented as the initiating entry.
+        for(var mob:mobs.values())if(mob.health>0&&active.test(mob.column()))visit.accept(mob.box());
+    }
     void hurtBy(UUID victim,UUID attacker,boolean player){
         var mob=mobs.get(victim);
         if(mob==null||attacker==null)return;
@@ -745,7 +759,7 @@ final class LiveResidentMobs {
             players.remove(id);return;
         }
         var body=player.profile().body();
-        var seen=new Player(entity,player.position(),player.box(),mainHand,offHand,(float)body.pose().eyeHeight(body.scale()),sight,scoreboardName);
+        var seen=new Player(entity,player.position(),player.box(),mainHand,offHand,(float)body.pose().eyeHeight(body.scale()),sight,scoreboardName,inLevel);
         nearbyPlayers.put(id,seen);
         // Native players_in_order excludes removed/other-level players,
         // even if their last motion sample still described a living body.
@@ -981,9 +995,10 @@ final class LiveResidentMobs {
                 boolean stationary=stationaryAlertObserver(m,owner);
                 pursuing=m.hostile()&&difficulty>0&&pursue(m,stationary);
                 if(m.growth!=null){
-                    if(m.panicTicks>0)pursuing=panicMovement(m);
+                    if(m.panicTicks>0){pursuing=panicMovement(m);if(runsOrdinaryGoals(m))m.tempt.stop();}
                     else{
                         pursuing=breedMovement(m,activate,owner);
+                        if(pursuing&&runsOrdinaryGoals(m))m.tempt.stop();
                         if(!pursuing)pursuing=temptMovement(m);
                         if(!pursuing)pursuing=followParent(m);
                     }
@@ -1636,26 +1651,39 @@ final class LiveResidentMobs {
         }
         navigate(mob,adult.pos,.085);return true;
     }
+    UUID temptingPlayer(UUID id){var m=mobs.get(id);return m==null||m.tempt==null?null:m.tempt.player();}
     private boolean temptMovement(Mob mob){
-        Player player=nearbyPlayers.get(mob.tempting);
-        if(player!=null&&(distanceSquared(mob.pos,player.position())>100||!tempts(mob,player)))player=null;
-        if(player==null){
-            if(mob.tempting!=null){mob.tempting=null;mob.path.clear();mob.repath=0;mob.dx=mob.dz=0;}
-            if(!runsOrdinaryGoals(mob))return false;
-            double best=100;
-            for(var entry:nearbyPlayers.entrySet()){
-                var candidate=entry.getValue();double d=distanceSquared(mob.pos,candidate.position());
-                if(d<best&&tempts(mob,candidate)){best=d;player=candidate;mob.tempting=entry.getKey();}
-            }
-            if(player==null)return false;
-            mob.repath=0;
-        }
+        // Native TemptGoal does not tick on the reduced-running-goals pass.
+        if(!runsOrdinaryGoals(mob))return mob.tempt.player()!=null;
+        var result=mob.tempt.full(kind->nearestTempt(mob,kind));
+        if(result.stopped()){mob.path.clear();mob.repath=0;mob.dx=mob.dz=0;}
+        if(result.player()==null)return false;
+        if(result.changed())mob.repath=0;
+        var player=nearbyPlayers.get(result.player());
+        if(player==null)throw new IllegalStateException("tempt observer cut changed during selection");
         mob.look.at(player.position(),player.eyes(),95);
         if(distanceSquared(mob.pos,player.position())<6.25){mob.dx=mob.dz=0;mob.path.clear();}
         else navigate(mob,player.position(),.10);
         return true;
     }
-    private static boolean tempts(Mob mob,Player player){
+    private UUID nearestTempt(Mob mob,ResidentTemptGoal.Kind kind){
+        UUID nearest=null;double best=Double.POSITIVE_INFINITY;
+        for(var entry:nearbyPlayers.entrySet()){
+            var p=entry.getValue();
+            if(!p.inLevel()||p.entity()==mob.id||!tempts(mob,p,kind))continue;
+            double within=Math.max(2.0,mob.temptRange*p.sight().tempt().toward(mob.name));
+            double d=distanceSquared(mob.pos,p.position());
+            // Native noncombat TargetingConditions tests inclusive range
+            // from feet; ties retain the first observation. No LOS test.
+            if(d<=within*within&&d<best){best=d;nearest=entry.getKey();}
+        }
+        return nearest;
+    }
+    private static boolean tempts(Mob mob,Player player,ResidentTemptGoal.Kind kind){
+        if(kind==ResidentTemptGoal.Kind.STICK){
+            int stick=StockItemData.id("minecraft:carrot_on_a_stick");
+            return player.mainHand()==stick||player.offHand()==stick;
+        }
         return player.mainHand()>=0&&food(mob.name,player.mainHand())
                 ||player.offHand()>=0&&food(mob.name,player.offHand());
     }

@@ -29,7 +29,7 @@ public final class StockCartographyPostprocessOwnerTest {
     private static final Mark MARK=new Mark("minecraft:mansion",15,20,180);
     private static final Bounds BOUNDS=new Bounds(ITEMS.itemCount(),ITEMS.componentCount());
     private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
-    private static Stack map(int count){return new Stack(StockItemData.id("minecraft:filled_map"),count,List.of(
+    private static Stack map(String type,int count){return new Stack(StockItemData.id("minecraft:"+type),count,List.of(
             new Change(Component.MAP_ID,new NumberValue(3)),new Change(Component.MAP_DECORATIONS,new MapMarks(Map.of("+",MARK)))));}
     private static Stack item(String name,int count){return new Stack(StockItemData.id("minecraft:"+name),count,List.of());}
     private static String wire(Stack s)throws Exception{
@@ -109,7 +109,7 @@ public final class StockCartographyPostprocessOwnerTest {
             owner.receiveTable(PlayContainerPackets.CLICK_ID,body,packets::add);read(packets);
         }
     }
-    private static String exercise(Path root,StockCraftingRecipes recipes,String extra,StockItemTransient.MapStep step)throws Exception{
+    private static String exercise(Path root,StockCraftingRecipes recipes,String type,String extra,StockItemTransient.MapStep step,String mode)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         var folder=root.resolve("data/minecraft/maps");var source=folder.resolve("3.dat");var index=folder.resolve("last_id.dat");
         byte[] pixels=new byte[16384];pixels[5]=42;pixels[16383]=(byte)215;
@@ -117,10 +117,13 @@ public final class StockCartographyPostprocessOwnerTest {
                 new StockMapScaling.SavedContents(new ByteArrayTag(pixels),null,null,null)).packedData());
         mapFile(index,new CompoundTag(Map.of("map",new IntTag(3))));var sourceBytes=Files.readAllBytes(source);var indexBytes=Files.readAllBytes(index);
         var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
-        var inv=new PlayerInventory<Stack>();inv.setSlot(0,8,map(1));inv.setSlot(1,8,item(extra,1));
+        var inv=new PlayerInventory<Stack>();inv.setSlot(0,8,map(type,1));inv.setSlot(1,8,item(extra,1));
         UUID uuid=new UUID(2026,3);
         files.save(uuid,StockPlayerSlots.write(new CompoundTag(Map.of("DataVersion",new IntTag(PlayerSaveFiles.VERSION))),inv,8));
-        var out=new ArrayList<String>();var cols=new Columns(root.resolve("physical-region"));Files.createDirectories(cols.dir);
+        var out=new ArrayList<String>();boolean swap=!mode.equals("baseline");
+        boolean retained=mode.equals("retained")||!swap;
+        if(swap)out.add(mode+" "+type+" "+(step==null?"clone":step.name()));
+        var cols=new Columns(root.resolve("physical-region"));Files.createDirectories(cols.dir);
         var age=new AtomicLong(5);var refs=new LivePlayWorld[1];
         try(var saved=SavedWorldStart.open(root);
             var level=new TicketedStockLevel(2,1,cols,p->{throw new AssertionError("no generation");},new Immediate(),false,TICKS,age::get,DIM);
@@ -151,54 +154,77 @@ public final class StockCartographyPostprocessOwnerTest {
             var gui=new GUI(owner);out.add(gui.opened(opened));
             eq(owner.tableOpen(),true);
             gui.click(0,0,Input.SWAP);gui.click(1,1,Input.SWAP);
-            var preview=gui.slots[2];eq(preview.count(),1);
+            var preview=gui.slots[2];eq(preview.count(),step==null?2:1);
             eq(ITEMS.effective(preview,Component.MAP_POST_PROCESSING),step);
             out.add(wire(preview));
-            var hash=StockItemData.hashVisibleCartographyResult(preview);
-            var mapHash=hash.added().get(ITEMS.componentId(Component.MAP_ID));
-            var targetHash=hash.added().get(ITEMS.componentId(Component.MAP_DECORATIONS));
-            out.add(Integer.toString(mapHash)+" "+Integer.toString(targetHash));
-            try{ITEMS.stockMapCodec().write(new PacketWriter(),preview);throw new AssertionError("ordinary preview");}
-            catch(ProtocolException expected){}
-            try{ITEMS.stockCartographyResultCodec().read(new PacketReader(HexFormat.of().parseHex(wire(preview))));throw new AssertionError("incoming preview");}
-            catch(ProtocolException expected){}
-            try{StockItemData.toSavedPlay(preview);throw new AssertionError("saved preview");}catch(ProtocolException expected){}
-            try{ITEMS.writeCreative((short)36,preview);throw new AssertionError("creative preview");}catch(ProtocolException expected){}
-            if(step==StockItemTransient.MapStep.LOCK){
-                try{ITEMS.stockMapResultCodec().write(new PacketWriter(),preview);throw new AssertionError("crafting lock");}
+            if(step!=null){
+                var hash=StockItemData.hashVisibleCartographyResult(preview);
+                var mapHash=hash.added().get(ITEMS.componentId(Component.MAP_ID));
+                var targetHash=hash.added().get(ITEMS.componentId(Component.MAP_DECORATIONS));
+                out.add(Integer.toString(mapHash)+" "+Integer.toString(targetHash));
+                try{ITEMS.stockMapCodec().write(new PacketWriter(),preview);throw new AssertionError("ordinary preview");}
                 catch(ProtocolException expected){}
-                try{StockItemData.hashVisibleMapResult(preview);throw new AssertionError("crafting lock hash");}
+                try{ITEMS.stockCartographyResultCodec().read(new PacketReader(HexFormat.of().parseHex(wire(preview))));throw new AssertionError("incoming preview");}
                 catch(ProtocolException expected){}
+                try{StockItemData.toSavedPlay(preview);throw new AssertionError("saved preview");}catch(ProtocolException expected){}
+                try{ITEMS.writeCreative((short)36,preview);throw new AssertionError("creative preview");}catch(ProtocolException expected){}
+                if(step==StockItemTransient.MapStep.LOCK){
+                    try{ITEMS.stockMapResultCodec().write(new PacketWriter(),preview);throw new AssertionError("crafting lock");}
+                    catch(ProtocolException expected){}
+                    try{StockItemData.hashVisibleMapResult(preview);throw new AssertionError("crafting lock hash");}
+                    catch(ProtocolException expected){}
+                }
             }
-            // Full QUICK_MOVE creates native's retained ordinary result,
-            // but doesn't spend either input or authorize its target.
-            for(int i=0;i<PlayerInventory.SLOTS;i++)owner.inventory().setSlot(i,8,item("stone",64));
-            gui.click(2,0,Input.QUICK_MOVE);
-            var retained=gui.slots[2];
-            eq(ITEMS.effective(retained,Component.MAP_ID),new NumberValue(4));
-            eq(ITEMS.effective(retained,Component.MAP_POST_PROCESSING),null);
-            eq(gui.slots[0].count(),1);eq(gui.slots[1].count(),1);
-            eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(retained)),false);
-            eq(publications.drain().size(),0);eq(Files.exists(folder.resolve("4.dat")),true);
-            gui.click(2,0,Input.QUICK_MOVE);gui.click(2,0,Input.THROW);
-            eq(gui.slots[2],retained);eq(Files.notExists(folder.resolve("5.dat")),true);
+            if(retained){
+                // Full QUICK_MOVE creates native's retained ordinary result,
+                // but doesn't spend either input or authorize its target.
+                for(int i=0;i<PlayerInventory.SLOTS;i++)owner.inventory().setSlot(i,8,item("stone",64));
+                gui.click(2,0,Input.QUICK_MOVE);
+                var made=gui.slots[2];
+                eq(ITEMS.effective(made,Component.MAP_ID),new NumberValue(4));
+                eq(ITEMS.effective(made,Component.MAP_POST_PROCESSING),null);
+                eq(gui.slots[0].count(),1);eq(gui.slots[1].count(),1);
+                eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(made)),false);
+                eq(publications.drain().size(),0);eq(Files.exists(folder.resolve("4.dat")),true);
+                gui.click(2,0,Input.QUICK_MOVE);gui.click(2,0,Input.THROW);
+                eq(gui.slots[2],made);eq(Files.notExists(folder.resolve("5.dat")),true);
+            }else owner.inventory().setSlot(8,8,item("stone",64));
+            if(swap){
+                // Native numbered hotbar SWAP cannot replace an occupied
+                // result destination, even with a freshly made preview.
+                var before=gui.slots[2];
+                gui.click(2,8,Input.SWAP);
+                eq(owner.inventory().slot(8,8),item("stone",64));
+                eq(gui.slots[0].count(),1);eq(gui.slots[1].count(),1);eq(gui.slots[2],before);
+                eq(publications.drain().size(),0);
+                eq(Files.exists(folder.resolve("4.dat")),retained);
+                eq(Files.notExists(folder.resolve("5.dat")),true);
+                if(!retained)eq(Arrays.equals(indexBytes,Files.readAllBytes(index)),true);
+                // The station's offhand sentinel remains outside this
+                // numbered-key result publication path.
+                gui.click(2,40,Input.SWAP);eq(gui.slots[2],before);eq(owner.inventory().menuSlot(45),null);
+                eq(Files.exists(folder.resolve("4.dat")),retained);eq(publications.drain().size(),0);
+            }
             owner.inventory().setSlot(8,8,null);
-            // Lock through the whole right cursor path; scale through reverse quick-move.
-            gui.click(2,step==StockItemTransient.MapStep.LOCK?1:0,step==StockItemTransient.MapStep.LOCK?Input.PICKUP:Input.QUICK_MOVE);
+            if(swap)gui.click(2,8,Input.SWAP);
+            else gui.click(2,step==StockItemTransient.MapStep.LOCK?1:0,step==StockItemTransient.MapStep.LOCK?Input.PICKUP:Input.QUICK_MOVE);
             eq(gui.slots[0],null);eq(gui.slots[1],null);eq(gui.slots[2],null);
             var sounds=publications.drain();eq(sounds.size(),1);
+            if(swap)eq(gui.slots[38],owner.inventory().slot(8,8));
             owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(gui.id),ignored->{});
             eq(owner.tableOpen(),false);
             var received=owner.inventory().slot(8,8);
-            eq(ITEMS.effective(received,Component.MAP_ID),new NumberValue(4));
+            int id=step==null?3:4;
+            eq(received.item(),StockItemData.id("minecraft:"+type));eq(received.count(),step==null?2:1);
+            eq(ITEMS.effective(received,Component.MAP_ID),new NumberValue(id));
             eq(ITEMS.effective(received,Component.MAP_POST_PROCESSING),null);
             out.add(wire(received));out.add(HexFormat.of().formatHex(sounds.getFirst().body()));
             eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
-            var mapsData=maps.snapshot(4);
+            var mapsData=maps.snapshot(id);
             eq(mapsData.locked(),step==StockItemTransient.MapStep.LOCK);
             eq(mapsData.scale(),step==StockItemTransient.MapStep.SCALE?1:0);
             eq(mapsData.centerX(),step==StockItemTransient.MapStep.SCALE?64:0);
-            eq(Arrays.equals(mapsData.contents().colors().value(),step==StockItemTransient.MapStep.LOCK?pixels:new byte[16384]),true);
+            eq(Arrays.equals(mapsData.contents().colors().value(),step==StockItemTransient.MapStep.SCALE?new byte[16384]:pixels),true);
             var packets=new ArrayList<byte[]>();try(var carrier=maps.carrier(owner,()->true,
                     ()->new StockLockedMapDelivery.Pose("collector","minecraft:the_end",0,0,0,false))){
                 carrier.tick(group->{packets.addAll(group);return true;});
@@ -209,7 +235,7 @@ public final class StockCartographyPostprocessOwnerTest {
             if(step==StockItemTransient.MapStep.LOCK){
                 denied.setSlot(1,item("paper",1));eq(denied.slot(2),null);
                 denied.setSlot(1,item("glass_pane",1));eq(denied.slot(2),null);
-            }else{
+            }else if(step!=null){
                 // Native drawing would now mutate map 4; the current Java carrier
                 // deliberately refuses it and must not allow a lock of stale pixels.
                 try(var carrier=maps.carrier(owner,()->true,
@@ -219,11 +245,12 @@ public final class StockCartographyPostprocessOwnerTest {
                 denied.setSlot(1,item("glass_pane",1));eq(denied.slot(2),null);
             }
             eq(Files.notExists(folder.resolve("5.dat")),true);
+            if(step==null)eq(Files.notExists(folder.resolve("4.dat")),true);
         }
-        eq(Arrays.equals(sourceBytes,Files.readAllBytes(source)),true);eq(Arrays.equals(indexBytes,Files.readAllBytes(index)),false);
+        eq(Arrays.equals(sourceBytes,Files.readAllBytes(source)),true);eq(Arrays.equals(indexBytes,Files.readAllBytes(index)),step==null);
         try(var saved=SavedWorldStart.open(root)){
-            eq(saved.stockMapScaling().snapshot(4).locked(),step==StockItemTransient.MapStep.LOCK);
-            eq(saved.stockMapScaling().snapshot(4).scale(),step==StockItemTransient.MapStep.SCALE?1:0);
+            eq(saved.stockMapScaling().snapshot(step==null?3:4).locked(),step==StockItemTransient.MapStep.LOCK);
+            eq(saved.stockMapScaling().snapshot(step==null?3:4).scale(),step==StockItemTransient.MapStep.SCALE?1:0);
         }
         var cold=cols.read(CENTER).orElseThrow();eq(cold.position(),CENTER);SavedChunkFeed.decodeStock(cold,DIM);
         return String.join("\n",out)+"\n";
@@ -233,15 +260,28 @@ public final class StockCartographyPostprocessOwnerTest {
         var recipes=StockCraftingRecipes.load(Path.of(args[0]),PinnedVanillaRegistrySnapshot.load(Path.of(args[1])));
         var root=Files.createTempDirectory("stock-cartography-copy");
         try{
-            var out=exercise(root.resolve("lock"),recipes,"glass_pane",StockItemTransient.MapStep.LOCK)+
-                    exercise(root.resolve("scale"),recipes,"paper",StockItemTransient.MapStep.SCALE);
-            if(args.length>2&&args[2].equals("--native-table"))System.out.print(out);
+            if(args.length<3||args[2].equals("--native-table")){
+                var out=exercise(root.resolve("lock"),recipes,"filled_map","glass_pane",StockItemTransient.MapStep.LOCK,"baseline")+
+                        exercise(root.resolve("scale"),recipes,"filled_map","paper",StockItemTransient.MapStep.SCALE,"baseline");
+                if(args.length>2){System.out.print(out);return;}
+                eq(digest(out),"728a1db85ed0ec610dc5587b77fe7cb85f0e48f73b6b9108407ab95f33632630");
+            }
+            var swapped=new StringBuilder();
+            swapped.append(exercise(root.resolve("swap-classic"),recipes,"filled_map","map",null,"fresh"));
+            swapped.append(exercise(root.resolve("swap-variant"),recipes,"woodland_mansion_map","map",null,"fresh"));
+            for(var mode:List.of("fresh","retained")){
+                swapped.append(exercise(root.resolve(mode+"-lock"),recipes,"filled_map","glass_pane",StockItemTransient.MapStep.LOCK,mode));
+                swapped.append(exercise(root.resolve(mode+"-scale"),recipes,"filled_map","paper",StockItemTransient.MapStep.SCALE,mode));
+            }
+            if(args.length>2&&args[2].equals("--native-swap"))System.out.print(swapped);
             else {
-                eq(HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                        .digest(out.getBytes(java.nio.charset.StandardCharsets.UTF_8))),
-                        "728a1db85ed0ec610dc5587b77fe7cb85f0e48f73b6b9108407ab95f33632630");
-                System.out.println("cartography actual lock/scale preview, retained full result, whole later pickup/quickmove, blocked throw, fresh saved IDs, exact target and sound");
+                eq(digest(swapped.toString()),"37a7a8aa810e2021849f6a0d0acfee58e6da89d80fbed00fc244f49521712372");
+                System.out.println("cartography actual lock/scale preview, whole pickup/quickmove and numbered hotbar swap, retained made, blocked throw/offhand, fresh IDs and exact target/sound");
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+    }
+    private static String digest(String out)throws Exception{
+        return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(out.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 }

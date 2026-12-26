@@ -1272,12 +1272,32 @@ public final class StockPlayInventoryOwner {
             }
             return left;
         }
+        /** Native empty numbered-hotbar SWAP of an actual cartography result.
+         * The other end must be empty before an ID is durably made, and
+         * ordinary input/retained result target provenance is unchanged. */
+        private InventoryMenu.ActionOutcome cartographyResultSwap(int n,int button){
+            // Offhand is outside the visible station slot projection; leave
+            // that distinct publication path, THROW and creative CLONE closed.
+            if(button<0||button>=PlayerInventory.HOTBAR_SLOTS||!mayPickup(n))return InventoryMenu.ActionOutcome.DONE;
+            int dest=start()+27+button;
+            Stack result=slot(n);
+            if(result==null||slot(dest)!=null)return InventoryMenu.ActionOutcome.DONE;
+            if(postProcessed(result)){
+                result=processCartography(result);
+                if(result==null)return InventoryMenu.ActionOutcome.DONE;
+            }
+            setSlot(dest,result);
+            setSlot(n,null);
+            taken(n,result);
+            return InventoryMenu.ActionOutcome.DONE;
+        }
         @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h) {
             int source=h.slot();
             boolean copying=contents.kind()==StockStationMenu.Kind.CARTOGRAPHY;
-            // The native cartography result can partially QUICK_MOVE into
-            // the reverse inventory order, but its generic throw/hotbar
-            // swap paths are still outside this admitted result owner.
+            if(copying&&source==contents.resultSlot()&&h.input()==PlayContainerPackets.Input.SWAP)
+                return cartographyResultSwap(source,h.button());
+            // Existing ordinary transfer paths remain; generic THROW and
+            // creative clone are still outside this actual result owner.
             if(copying&&source==contents.resultSlot()&&h.input()!=PlayContainerPackets.Input.PICKUP&&h.input()!=PlayContainerPackets.Input.QUICK_MOVE)
                 return InventoryMenu.ActionOutcome.DONE;
             if(h.input()==PlayContainerPackets.Input.QUICK_MOVE) {

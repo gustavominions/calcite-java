@@ -9,14 +9,14 @@ import calcite.world.StockItemData;
 import java.util.*;
 
 /** Saved bases, persistent modifiers and stock equipment in the order Living applies them. */
-record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,Defense equipped,Absorption absorption) {
+record ResidentCombatAttributes(double follow,double damage,double tempt,Defense beforeGear,Defense equipped,Absorption absorption) {
     record Defense(double armor,double toughness,double resistance,double maxHealth,double burningTime){
         int burning(int ticks){return (int)Math.ceil(ticks*burningTime);}
     }
     double maxHealth(){return equipped.maxHealth();}
     double maxHealthBeforeGear(){return beforeGear.maxHealth();}
     private enum Key {
-        FOLLOW("follow_range",0,2048),DAMAGE("attack_damage",0,2048),ARMOR("armor",0,30),
+        FOLLOW("follow_range",0,2048),TEMPT("tempt_range",0,2048),DAMAGE("attack_damage",0,2048),ARMOR("armor",0,30),
         TOUGHNESS("armor_toughness",0,20),RESISTANCE("knockback_resistance",-2,1),HEALTH("max_health",1,1024),ABSORPTION("max_absorption",0,2048),BURNING("burning_time",0,1024);
         final int id;final double min,max;
         Key(String name,double min,double max){id=StockItemAttributes.typeId("minecraft:"+name);this.min=min;this.max=max;}
@@ -153,6 +153,7 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
         boolean blaze=species.equals("minecraft:blaze"),zombie=species.equals("minecraft:zombie");
         var follow=new Attribute(Key.FOLLOW,blaze?48:zombie?35:16);
         var damage=new Attribute(Key.DAMAGE,blaze?6:zombie?3:0);
+        var tempt=new Attribute(Key.TEMPT,10);
         var armor=new Attribute(Key.ARMOR,zombie?2:0);var tough=new Attribute(Key.TOUGHNESS,0);
         var resistance=new Attribute(Key.RESISTANCE,0);var health=new Attribute(Key.HEALTH,defaultHealth);
         var burning=new Attribute(Key.BURNING,1);
@@ -164,6 +165,7 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
         var attrs=new HashMap<Integer,Attribute>();
         for(var attr:new Attribute[]{follow,armor,tough,resistance,health,burning})attrs.put(attr.key.id,attr);
         if(blaze||zombie)attrs.put(damage.key.id,damage);
+        else attrs.put(tempt.key.id,tempt);
         if(root.children().get("attributes") instanceof ListTag list)for(var entry:list.elements()){
             if(!(entry instanceof CompoundTag row)||!(row.children().get("id") instanceof StringTag id))continue;
             int type=StockItemAttributes.typeId(canonical(id.value()));
@@ -209,7 +211,7 @@ record ResidentCombatAttributes(double follow,double damage,Defense beforeGear,D
                         -.15F+(-.15F)*(lv-1),1),true);
             }
         }
-        return new ResidentCombatAttributes(follow.value(),damage.value(),base,
+        return new ResidentCombatAttributes(follow.value(),damage.value(),tempt.value(),base,
                 new Defense(armor.value(),tough.value(),resistance.value(),health.value(),burning.value()),abs);
     }
 

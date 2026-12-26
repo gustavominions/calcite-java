@@ -303,11 +303,13 @@ final class ChunkNbtSnapshot {
         return status;
     }
 
-    /** Shared CAL-747 loaded field semantics, without the other block entity codecs. */
-    static CompoundTag loadedCrafterGateway(CompoundTag input){
-        if(!(input.children().get("id") instanceof StringTag id)||
-                !(id.value().equals("minecraft:crafter")||id.value().equals("minecraft:end_gateway")))return input;
-        return blockEntity(input);
+    /** Shared native loaded field semantics for the four stock metadata codecs. */
+    static CompoundTag loadedStockMetadata(CompoundTag input){
+        if(!(input.children().get("id") instanceof StringTag id))return input;
+        return switch(id.value()){
+            case "minecraft:crafter","minecraft:end_gateway","minecraft:beacon","minecraft:vault" -> blockEntity(input);
+            default -> input;
+        };
     }
 
     private static CompoundTag blockEntity(CompoundTag input) {
