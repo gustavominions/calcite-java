@@ -640,7 +640,11 @@ final class LiveResidentMobs {
         if(hurter!=null||residentHurter!=null)
             for(var ally:mobs.values())if(ally!=mob&&ally.name.equals(mob.name)&&ally.health>0
                     &&!players.containsKey(ally.target)&&residentTarget(ally,ally.target)==null
-                    &&mayTarget(ally,mob.alert,hurter)&&near.intersects(ally.box())){
+                    &&mayTarget(ally,mob.alert,hurter)&&near.intersects(ally.box())
+                    // Native found/scan_found_section visits accessible
+                    // entity sections only. A retained late-flush row is
+                    // not an alert recipient once its holder withdraws.
+                    &&world.residentSearchAccessible(ally.column())){
                 boolean unowned=!ally.retaliating&&(ally.target==null||ally.externallyAlerted);
                 retarget(ally,mob.alert);ally.externallyAlerted=unowned;
             }
@@ -1533,7 +1537,7 @@ final class LiveResidentMobs {
                             if(partner?d<=range*range&&d<best:d<=best){
                                 // Native accessibility is FULL, not entity-ticking status.
                                 // A column with no qualifying candidate need not be looked up.
-                                if(!checked){checked=true;if(!world.available(candidate.column()))continue columns;}
+                                if(!checked){checked=true;if(!world.residentSearchAccessible(candidate.column()))continue columns;}
                                 best=d;found=candidate;
                             }
                         }

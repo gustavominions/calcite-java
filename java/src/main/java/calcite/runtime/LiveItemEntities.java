@@ -120,6 +120,9 @@ public final class LiveItemEntities {
 
     public interface World extends SheepGrazing.Terrain {
         boolean available(ChunkPos column);
+        /** Entity section queries require the current published holder,
+         * not a stale body retained for save/pin or a draining full() read. */
+        default boolean residentSearchAccessible(ChunkPos column){return available(column);}
         Move move(Vec3 position, Vec3 velocity);
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Witness only a dry, collision-free ordinary vertical travel. */

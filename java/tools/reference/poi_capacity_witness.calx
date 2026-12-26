@@ -1,0 +1,93 @@
+// Native reference for StockPoiCapacityTest, revision 0a957126.
+// Compile within a source checkout with its pinned calx compiler:
+// calx build --jobs 1 src/poi_capacity_witness.calx -o poi-capacity-witness
+// The registry names are the two touched stock IDs; storage writes names.
+module poi_capacity_witness
+import nbt.tag.{Tag}
+import registry.names.{Names}
+import registry.registry.{Registry}
+import resources.identifier.{Identifier}
+import server.log.{Entry}
+import storage.poi.{PoiChunk,PoiFormat,PoiRecord,PoiSection}
+import world.pos.{BlockPos}
+fn make_format()->PoiFormat {
+    var reg=Registry.new(Identifier{namespace:"minecraft",path:"point_of_interest_type"},false)
+    reg.add(Identifier{namespace:"minecraft",path:"home"},none)
+    reg.add(Identifier{namespace:"minecraft",path:"lodestone"},none)
+    return PoiFormat{types:Names.from(reg)}
+}
+fn at(n:i32,base:i32)->BlockPos {
+    return BlockPos{x:2048+n%16,y:base+(n*7)%16,z:2048+(n*5+n/16)%16}
+}
+fn authored(n:i32,base:i32)->PoiRecord{
+    return PoiRecord{pos:at(n,base),kind:0u32,free_tickets:n%2}
+}
+fn raw_section(fmt:PoiFormat,base:i32,count:i32,valid:bool)->Tag{
+    var fields=JavaHashMap<String,Tag>()
+    if valid {fields.insert("Valid",Tag.Byte(1))}
+    var entries=List<Tag>()
+    for n in 0..count {
+        let row=authored(n,base)
+        var record=JavaHashMap<String,Tag>()
+        record.insert("pos",Tag.IntArray([row.pos.x,row.pos.y,row.pos.z]))
+        record.insert("type",fmt.types.encode(row.kind))
+        if row.free_tickets!=0 {record.insert("free_tickets",Tag.Int(row.free_tickets))}
+        entries.push(Tag.Compound(record))
+    }
+    fields.insert("Records",Tag.List(entries))
+    return Tag.Compound(fields)
+}
+fn hex(tag:Tag)->String{
+    var bytes=List<u8>();tag.write_unnamed(mut bytes)
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes{out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn rows(section:PoiSection)->String{
+    var result=String()
+    for r in section.records(){result.push_str("{r.pos.x},{r.pos.y},{r.pos.z},{r.kind},{r.free_tickets} ")}
+    return result
+}
+pub fn main(){
+    let fmt=make_format()
+    var sections=JavaHashMap<String,Tag>()
+    sections.insert("4",raw_section(fmt,64,30,false))
+    sections.insert("5",raw_section(fmt,80,24,true))
+    var root=JavaHashMap<String,Tag>()
+    root.insert("Sections",Tag.Compound(sections))
+    root.insert("DataVersion",Tag.Int(5141))
+    println("before {hex(Tag.Compound(root.copy()))}")
+    var lines=List<Entry>()
+    var chunk=PoiChunk.read(fmt,-4,24,root,mut lines)
+    assert(lines.is_empty(),"authored POI rows")
+    let original=chunk.sections[8].take() else panic("no section")
+    var refreshed=original
+    var scan=List<PoiRecord>()
+    for z in 0..16{
+        for y in 0..16{
+            for x in 0..16{
+                let pos=BlockPos{x:2048+x,y:64+y,z:2048+z}
+                if x==13 and y==13 and z==13{
+                    scan.push(PoiRecord{pos:pos,kind:1u32,free_tickets:0})
+                }
+                for n in 0..30{
+                    if n%3!=0 and at(n,64)==pos{
+                        scan.push(PoiRecord{pos:pos,kind:if n==1{1u32}else{0u32},free_tickets:1})
+                    }
+                }
+            }
+        }
+    }
+    var fresh=PoiSection.new(true)
+    for point in scan{_=fresh.add(point,mut lines)}
+    // Native refresh keeps the prior record (including type/tickets), and
+    // clears its original 64-slot table without shrinking.
+    refreshed.refresh(scan)
+    println("refreshed {rows(refreshed)}")
+    println("fresh {rows(fresh)}")
+    let healthy=chunk.sections[9].copy() else panic("no healthy sibling")
+    println("healthy {rows(healthy)}")
+    chunk.sections[8]=some(refreshed)
+    println("after {hex(chunk.write(fmt))}")
+}

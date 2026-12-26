@@ -90,8 +90,14 @@ public final class PoiChunkData {
         return sections;
     }
 
-    private record LoadedSection(boolean valid, Slots slots) {}
-    private record Loaded(Map<Integer, LoadedSection> sections, List<EntityChunkData.Diagnostic> diagnostics) {}
+    // The storage owner needs the parsed table, not a reconstruction from
+    // its serialized order: consistency refresh keeps its original capacity.
+    record LoadedSection(boolean valid, Slots slots) {}
+    record Loaded(Map<Integer, LoadedSection> sections, List<EntityChunkData.Diagnostic> diagnostics) {}
+    static Loaded loadCurrent(int minSection, int sectionCount, CompoundTag root) {
+        requireCurrent(root);
+        return load(minSection, sectionCount, root);
+    }
 
     private static Loaded load(int minSection, int sectionCount, CompoundTag root) {
         checkSections(minSection, sectionCount);
@@ -330,9 +336,14 @@ public final class PoiChunkData {
     /** Fastutil short-key table ordering, including the special zero slot and rehash direction. */
     static final class Slots {
         private static final int MIN_SIZE = 32;
-        private Record[] table = new Record[MIN_SIZE];
+        private Record[] table;
         private Record zero;
         private int size;
+
+        Slots() {this(MIN_SIZE);}
+        private Slots(int capacity) {table=new Record[capacity];}
+        /** Native PoiSection.refresh clears, but does not shrink the table. */
+        Slots emptyAtCapacity() {return new Slots(table.length);}
 
         private static int home(int key, int mask) {
             int hash = key * 0x9e3779b9;

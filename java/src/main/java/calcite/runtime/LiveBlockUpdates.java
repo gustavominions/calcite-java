@@ -831,7 +831,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             }
         } else if(is(s,"note_block")){
             if(powered!=flag(s,"powered")){
-                if(powered)notes.play(pos,s);
+                if(powered)notes.playPowered(pos,s);
                 set(pos,with(s,"powered",Boolean.toString(powered)));
             }
         } else if (is(s, "redstone_lamp")) {

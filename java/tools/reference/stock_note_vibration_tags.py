@@ -1,0 +1,35 @@
+"""Read the actual stock occlusion tag from the pinned official server bundle.
+
+Use alongside StockSavedVibrationOwnerTest --note-tags. No network or extracted
+server archive is required. The caller supplies their verified local bundle.
+"""
+import argparse
+import hashlib
+import io
+import json
+import zipfile
+
+BUNDLE = "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96"
+SERVER = "806f583879ef42ce53b9f2bc27d4af5334168e1d1a6ce39112cfa5c9421aca5f"
+
+
+def emit(path):
+    with open(path, "rb") as stream:
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == BUNDLE
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as bundle:
+            encoded = bundle.read("META-INF/versions/26.4.1/server-26.4.1.jar")
+    assert hashlib.sha256(encoded).hexdigest() == SERVER
+    with zipfile.ZipFile(io.BytesIO(encoded)) as jar:
+        def values(key):
+            return json.loads(jar.read(f"data/minecraft/tags/{key}.json"))["values"]
+        assert values("block/occludes_vibration_signals") == ["#minecraft:wool"]
+        assert "minecraft:note_block_play" in values("game_event/vibrations")
+        for key in sorted(values("block/wool")):
+            print(key)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle")
+    emit(parser.parse_args().bundle)

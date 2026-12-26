@@ -120,6 +120,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return true;
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
+    @Override public boolean residentSearchAccessible(ChunkPos column){return level.fullResident(column);}
     @Override public int minY(){return minY;}
     private java.util.function.Supplier<calcite.game.BlockRaycast.Border> growthBorder=calcite.game.BlockRaycast.Border::widest;
     void growthBorder(java.util.function.Supplier<calcite.game.BlockRaycast.Border> source){growthBorder=Objects.requireNonNull(source);}

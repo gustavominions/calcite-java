@@ -40,20 +40,18 @@ final class StockPoiUpdates {
         byte[] original=VoidChunkFrontier.read(directory,pos).orElse(null);
         CompoundTag raw=original==null?null:ChunkSidecarNbt.read(original);
         CompoundTag root=raw==null?null:PoiChunkData.upgrade(raw);
-        PoiChunkData.Decoded decoded;
-        try { decoded=PoiChunkData.readCurrent(minSection,sectionCount,root); }
+        PoiChunkData.Loaded decoded;
+        try { decoded=PoiChunkData.loadCurrent(minSection,sectionCount,root); }
         catch(IllegalArgumentException failure){throw new IOException("unsupported POI data at "+pos,failure);}
         var sections=new HashMap<Integer,PoiChunkData.Slots>();
         boolean dirty=false;
-        for(var entry:decoded.chunk().sections().entrySet()){
-            var slots=new PoiChunkData.Slots();
-            for(var record:entry.getValue().records())slots.putNew(record);
-            sections.put(entry.getKey(),slots);
+        for(var entry:decoded.sections().entrySet()){
+            sections.put(entry.getKey(),entry.getValue().slots());
             if(!entry.getValue().valid()||!decoded.diagnostics().isEmpty()
                     ||raw!=null&&PoiChunkData.storedVersion(raw)<calcite.wire.MinecraftProtocol.DATA_VERSION)dirty=true;
         }
         var valid=new java.util.HashSet<Integer>();
-        decoded.chunk().sections().forEach((y,s)->{if(s.valid())valid.add(y);});
+        decoded.sections().forEach((y,s)->{if(s.valid())valid.add(y);});
         var terrain=new HashMap<Integer,ChunkSectionNbt>();
         for(var section:diskSections)terrain.put(section.y(),section);
         for(int y=minSection;y<minSection+sectionCount;y++){
@@ -61,7 +59,9 @@ final class StockPoiUpdates {
             var palette=palette(terrain.get(y));
             var previous=sections.get(y);
             if(previous==null&&palette==null)continue;
-            var refreshed=new PoiChunkData.Slots();
+            // Keep the native table capacity even when the terrain contains
+            // fewer points now; previous remains the record lookup witness.
+            var refreshed=previous==null?new PoiChunkData.Slots():previous.emptyAtCapacity();
             boolean may=palette!=null&&palette.counts().stream().anyMatch(c->StockPoiStates.type(c.value())>=0);
             if(may)for(int z=0;z<16;z++)for(int localY=0;localY<16;localY++)for(int x=0;x<16;x++){
                 int type=StockPoiStates.type(palette.get(x,localY,z));
@@ -151,7 +151,12 @@ final class StockPoiUpdates {
             var replacement=(CompoundTag)entry.getValue();
             var section=new LinkedHashMap<String,Tag>();
             if(merged.get(entry.getKey()) instanceof CompoundTag prior)section.putAll(prior.children());
-            if(section.get("Records") instanceof calcite.wire.NbtCodec.ListTag old
+            // Refresh adds Valid to a previously invalid row. Replace the
+            // known fields in native writer order (Valid then Records), while
+            // retaining all unknown section/record fields.
+            var oldRecords=section.remove("Records");
+            section.remove("Valid");
+            if(oldRecords instanceof calcite.wire.NbtCodec.ListTag old
                     &&replacement.children().get("Records") instanceof calcite.wire.NbtCodec.ListTag freshRecords){
                 var previous=new HashMap<RecordKey,CompoundTag>();
                 for(var tag:ChunkSidecarNbt.elements(old))

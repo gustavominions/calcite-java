@@ -21,15 +21,23 @@ final class LiveNoteBlocks {
     private LiveBlockPublications output;
     private String dimension;
     private LongSupplier seeds;
+    private java.util.function.Consumer<BlockPos> poweredVibrations=at->{};
 
     LiveNoteBlocks(LiveBlockUpdates blocks,LivePlayWorld world){this.blocks=blocks;this.world=world;}
     void feedback(LiveBlockPublications out,String dim,LongSupplier seeds){
         this.output=out;this.dimension=dim;this.seeds=seeds;
     }
-    void play(BlockPos p,int state){
+    void poweredVibrations(java.util.function.Consumer<BlockPos> sink){poweredVibrations=java.util.Objects.requireNonNull(sink);}
+    void play(BlockPos p,int state){queue(p,state);}
+    void playPowered(BlockPos p,int state){if(queue(p,state))poweredVibrations.accept(p);}
+    private boolean queue(BlockPos p,int state){
         var instrument=blocks.prop(state,"instrument");
         var above=world.state(p.offset(0,1,0));
-        if(TOP.contains(instrument)||above.isPresent()&&blocks.isAir(above.getAsInt()))events.add(p);
+        if(TOP.contains(instrument)||above.isPresent()&&blocks.isAir(above.getAsInt())){
+            // Native posts on every admitted powered play even if its block event coalesces.
+            events.add(p);return true;
+        }
+        return false;
     }
     void runEvents(Set<BlockPos.ChunkPos> ticking){
         for(var it=events.iterator();it.hasNext();){

@@ -5,15 +5,23 @@ import calcite.game.FlowingFluid.Direction;
 import calcite.game.Vec3;
 import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPos;
+import calcite.world.ChunkNbtDocument;
+import calcite.world.RuntimePalette;
 import calcite.world.VanillaWorldRegistries;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.*;
 
-/** Held canonical stock sensor data. No incoming listener admission or source attribution. */
+/** Held canonical stock sensors, plus an isolated real source-less powered note event. */
 final class LiveSavedVibrations {
     private static final StringTag SENSOR=new StringTag("minecraft:sculk_sensor");
     private static final StringTag CALIBRATED=new StringTag("minecraft:calibrated_sculk_sensor");
+    static final int NOTE_POST_RADIUS=16,NOTE_LISTENER_RADIUS=8;
+    private static final Set<String> WOOL=Set.of("minecraft:white_wool","minecraft:orange_wool","minecraft:magenta_wool",
+            "minecraft:light_blue_wool","minecraft:yellow_wool","minecraft:lime_wool","minecraft:pink_wool","minecraft:gray_wool",
+            "minecraft:light_gray_wool","minecraft:cyan_wool","minecraft:purple_wool","minecraft:blue_wool","minecraft:brown_wool",
+            "minecraft:green_wool","minecraft:red_wool","minecraft:black_wool");
     private static final Set<Tag> OTHER=Set.of(SENSOR,CALIBRATED,
             new StringTag("minecraft:sculk_shrieker"),new StringTag("minecraft:sculk_catalyst"));
     private static final Set<String> EVENT_KEYS=Set.of("game_event","distance","pos","source","projectile_owner");
@@ -130,6 +138,78 @@ final class LiveSavedVibrations {
     }
     private boolean stateMatches(int state,StringTag sensor){return R.commandText(state).startsWith(sensor.value()+"[");}
     private void touched(BlockPos pos){blocks.analogChanged(pos);}
+
+    static boolean occludingStockBlock(String name){return WOOL.contains(name);}
+    static boolean takesCandidate(long oldTick,long now,float oldDistance,int oldFrequency,float distance,int frequency){
+        return oldTick==now&&(distance<oldDistance||(!(distance>oldDistance)&&frequency>oldFrequency));
+    }
+    private static boolean knownNoOccluder(ChunkNbtDocument doc,int minSection,int maxSection){
+        try{
+            for(var section:doc.sections())if(section.y()>=minSection&&section.y()<=maxSection){
+                var palette=section.palette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates());
+                if(palette.isEmpty())continue;
+                for(int state:palette.orElseThrow().pack().palette())
+                    if(occludingStockBlock(R.blockName(R.blockType(state))))return false;
+            }
+            return true;
+        }catch(IllegalArgumentException|IllegalStateException invalid){return false;}
+    }
+
+    /** Called exclusively by the normal powered NoteBlock neighbor edge, not by player or guest input. */
+    void notePowered(BlockPos from){
+        if(particle==null)return;
+        var source=world.state(from);
+        if(source.isEmpty()||!blocks.name(source.getAsInt()).equals("minecraft:note_block")||
+                !"false".equals(blocks.prop(source.getAsInt(),"powered")))return;
+        // Native NOTE_BLOCK_PLAY radius 16. Require every chunk in the source
+        // dispatch cube to be held and block-ticking, with no wool in the selected
+        // sections: native region_has_occluder is then false, with no ray shortcut.
+        CompoundTag receiver=null;BlockPos target=null;
+        int minSy=(from.y()-NOTE_POST_RADIUS)>>4,maxSy=(from.y()+NOTE_POST_RADIUS)>>4;
+        for(int cx=(from.x()-NOTE_POST_RADIUS)>>4;cx<=(from.x()+NOTE_POST_RADIUS)>>4;cx++)for(int cz=(from.z()-NOTE_POST_RADIUS)>>4;cz<=(from.z()+NOTE_POST_RADIUS)>>4;cz++){
+            var pos=new ChunkPos(cx,cz);
+            var full=level.full(pos);
+            if(!level.blocksTicking(pos)||full.isEmpty()||full.orElseThrow().document()==null)return;
+            var doc=full.orElseThrow().document();
+            if(!knownNoOccluder(doc,minSy,maxSy))return;
+            Tag entityRows=doc.tag().children().get("block_entities");
+            if(entityRows!=null&&!(entityRows instanceof ListTag))return;
+            if(entityRows instanceof ListTag rows)for(Tag raw:rows.elements()){
+                if(!(raw instanceof CompoundTag row))return;
+                if(row.children().get("id")!=null&&OTHER.contains(row.children().get("id"))){
+                    // A single ordinary saved receiver in the source's own
+                    // column, no other recipient or calibration/attribution.
+                    var f=row.children();
+                    if(receiver!=null||!SENSOR.equals(f.get("id"))||
+                            !(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return;
+                    target=new BlockPos(x.value(),y.value(),z.value());
+                    if(!target.chunk().equals(from.chunk())||target.x()>>4!=cx||target.z()>>4!=cz)return;
+                    receiver=row;
+                }
+            }
+        }
+        if(receiver==null||!soleRow(target,receiver)||!aroundTicking(target)||!isolated(target))return;
+        var st=world.state(target);
+        if(st.isEmpty()||!stateMatches(st.getAsInt(),SENSOR)||!blocks.savedSensorInactive(st.getAsInt()))return;
+        var data=carried(receiver.children().get("listener"),NOTE_LISTENER_RADIUS);
+        if(data==null||data.current!=null||!plausible(data.candidate,target))return;
+        long dx=(long)from.x()-target.x(),dy=(long)from.y()-target.y(),dz=(long)from.z()-target.z();
+        if(Math.abs(dx)>NOTE_LISTENER_RADIUS||Math.abs(dy)>NOTE_LISTENER_RADIUS||Math.abs(dz)>NOTE_LISTENER_RADIUS)return;
+        long squared=dx*dx+dy*dy+dz*dz;
+        if(squared==0||squared>NOTE_LISTENER_RADIUS*NOTE_LISTENER_RADIUS)return;
+        float distance=(float)Math.sqrt(squared);
+        int frequency=LiveGameEvents.frequency("minecraft:note_block_play");
+        long now=world.gameTime();
+        if(data.candidate!=null&&!takesCandidate(data.chosenAt,now,data.candidate.distance,data.candidate.frequency,distance,frequency))return;
+        var origin=new Vec3(from.x()+.5,from.y()+.5,from.z()+.5);
+        var raw=new CompoundTag(Map.of("game_event",new StringTag("minecraft:note_block_play"),"distance",new FloatTag(distance),
+                "pos",new ListTag(6,List.of(new DoubleTag(origin.x()),new DoubleTag(origin.y()),new DoubleTag(origin.z())))));
+        var event=new Event(raw,origin,distance,frequency);
+        try{
+            if(!world.blockEntityField(target,"listener",tag(null,0,event,now)))
+                throw new IOException("powered note candidate lost its checked owner");
+        }catch(IOException e){throw new UncheckedIOException(e);}
+    }
 
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
         var f=row.children();
