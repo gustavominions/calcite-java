@@ -22,6 +22,10 @@ final class LiveEyeblossoms {
     private final IntUnaryOperator kind;
     private IntSupplier intent=()->0;
     private Consumer<PlayParticlePackets.Update> particles=unused->{};
+    @FunctionalInterface interface TurnVibrations{void changed(BlockPos at,int before,int after);}
+    private TurnVibrations vibrations;
+    void vibrations(TurnVibrations output){vibrations=Objects.requireNonNull(output);}
+    static boolean validTurn(int before,int after){return before==OPEN&&after==CLOSED||before==CLOSED&&after==OPEN;}
     private static int state(String name){return R.blockStates().decode(new StringTag("minecraft:"+name));}
 
     LiveEyeblossoms(TicketedStockLevel level,LivePlayWorld world,LiveFluidWorld fluids,IntUnaryOperator kind){
@@ -60,10 +64,14 @@ final class LiveEyeblossoms {
             for(int cz=(at.z()-3)>>4;cz<=((at.z()+3)>>4);cz++)
                 if(level.editable(new ChunkPos(cx,cz)).isEmpty())return;
         int replacement=open?(potted?POTTED_CLOSED:CLOSED):(potted?POTTED_OPEN:OPEN);
-        if(world.replace(at,replacement,3).isEmpty())return;
-        trail(at,!open,random);
-        if(!potted)scan(state,at,min,max,random);
-        fluids.waterSound(at,"block.eyeblossom."+(open?"close":"open")+(longSound?"_long":""),1,1);
+        Runnable finish=()->{
+            if(!potted&&vibrations!=null)vibrations.changed(at,state,replacement);
+            trail(at,!open,random);
+            if(!potted)scan(state,at,min,max,random);
+            fluids.waterSound(at,"block.eyeblossom."+(open?"close":"open")+(longSound?"_long":""),1,1);
+        };
+        if(!potted&&vibrations!=null)world.replaceTurnedEyeblossom(at,state,replacement,finish);
+        else if(world.replace(at,replacement,3).isPresent())finish.run();
     }
     private void trail(BlockPos p,boolean open,RandomGenerator random){
         double x=p.x()+.5,y=p.y()+.5,z=p.z()+.5;

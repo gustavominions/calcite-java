@@ -513,6 +513,20 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
+    /** In-place stock fire charge lighting: native sound precedes the
+     * outward flags3 state, with inventory handover after physical commit. */
+    boolean chargeLight(BlockPos pos,int expected,int state,Runnable sound,Runnable after)throws IOException{
+        check();flush();
+        if(level.block(pos).orElse(-1)!=expected||!StockChargeLight.valid(this,pos,expected,state))return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(sound,after));
+        flush();return true;
+    }
+
     /** Manual AbstractCandleBlock extinguish: flags 11 then the registered
      * block sound, after the actual state is committed. */
     boolean replaceManualCandle(BlockPos pos,int expected,int state,Runnable sound)throws IOException{
@@ -592,6 +606,18 @@ public final class LivePlayWorld {
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
         queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(lift,after));
+        flush();return true;
+    }
+    /** Actual unpotted stock flower turn: flags3, native old-state post,
+     * trail, neighbor scheduling and sound. Retain the continuation on save refusal. */
+    boolean replaceTurnedEyeblossom(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        if(!LiveEyeblossoms.validTurn(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
         flush();return true;
     }
     /** Actual random stock berry age increment: new-state post after flags2. */

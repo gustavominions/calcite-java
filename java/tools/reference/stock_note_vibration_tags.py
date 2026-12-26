@@ -39,6 +39,7 @@ def emit(path):
         assert "minecraft:snow" not in dampening
         assert "minecraft:sweet_berry_bush" not in dampening
         assert "minecraft:dirt" not in dampening
+        assert not ({"minecraft:open_eyeblossom","minecraft:closed_eyeblossom"} & dampening)
         assert "minecraft:block_destroy" in values("game_event/vibrations")
         assert not ({"minecraft:campfire","minecraft:soul_campfire"} & dampening)
         for key in sorted(values("block/wool")):

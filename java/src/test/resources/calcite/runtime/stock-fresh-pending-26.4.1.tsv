@@ -1,4 +1,4 @@
-# current Calx worldgen.block_entities.fresh_of; 0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0, compiler ff3db0faa923
+# native 0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0, fresh_of via pinned compiler ff3db0faa923; witness SHA256 3b1592d42f32761583ff7d88dbdf90e51ad3dffa9f6fca51ff5af6acdd6d4fbb
 minecraft:hopper|minecraft:hopper|{Items:[],TransferCooldown:-1}
 minecraft:shulker_box|minecraft:shulker_box|{}
 minecraft:shulker_box|minecraft:red_shulker_box|{}
@@ -8,3 +8,13 @@ minecraft:smoker|minecraft:smoker|{Items:[],RecipesUsed:{},cooking_time_spent:0,
 minecraft:brewing_stand|minecraft:brewing_stand|{BrewTime:0,Fuel:0,Items:[],speed_multiplier:1.0f,total_brew_time:0,total_fuel:0}
 minecraft:campfire|minecraft:campfire|{CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,0,0],Items:[]}
 minecraft:campfire|minecraft:soul_campfire|{CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,0,0],Items:[]}
+minecraft:chiseled_bookshelf|minecraft:chiseled_bookshelf|{Items:[],last_interacted_slot:-1}
+minecraft:shelf|minecraft:oak_shelf|{Items:[],align_items_to_bottom:0b}
+minecraft:shelf|minecraft:spruce_shelf|{Items:[],align_items_to_bottom:0b}
+minecraft:shelf|minecraft:bamboo_shelf|{Items:[],align_items_to_bottom:0b}
+minecraft:shelf|minecraft:cherry_shelf|{Items:[],align_items_to_bottom:0b}
+minecraft:shelf|minecraft:dark_oak_shelf|{Items:[],align_items_to_bottom:0b}
+minecraft:lectern|minecraft:lectern|{}
+minecraft:decorated_pot|minecraft:decorated_pot|{}
+minecraft:sculk_sensor|minecraft:sculk_sensor|{last_vibration_frequency:0,listener:{event_delay:0,selector:{tick:-1L}}}
+minecraft:calibrated_sculk_sensor|minecraft:calibrated_sculk_sensor|{last_vibration_frequency:0,listener:{event_delay:0,selector:{tick:-1L}}}

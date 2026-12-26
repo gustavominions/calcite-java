@@ -410,6 +410,27 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     // The pinned 26.4.1 block registry holds 17 candle types followed
     // by the corresponding 17 candle cake types.
     static boolean stockCandleKind(int kind){return kind>=1044&&kind<=1077;}
+    /** The in-place stock FireChargeItem.useOn branch only. Adjacent
+     * fire placement, spread and all non-stock transforms are separate. */
+    boolean chargeLight(BlockPos pos,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory){
+        if(!stockCakeCandles||!stockPlantUser(mode)||held==null||!held.patch().isEmpty()
+                ||!calcite.world.StockItemData.name(held.item()).equals("minecraft:fire_charge")
+                ||!Objects.equals(held,inventory.held())||!StockChargeLight.lightable(world,pos,expected))return false;
+        int next=with(expected,"lit","true");
+        Runnable sound=()->{
+            var random=fluids.random();float a=random.nextFloat(),b=random.nextFloat();
+            fluids.stockSound(pos,"minecraft:item.firecharge.use",1f,(a-b)*.2f+1f);
+        };
+        Runnable finish=()->{
+            if(!Objects.equals(held,inventory.held()))throw new IllegalStateException("held fire charge changed before receipt");
+            if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))
+                throw new IllegalStateException("fire charge item commit changed");
+            inventory.countUsed(held.item());
+        };
+        try{return world.chargeLight(pos,expected,next,sound,finish);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     boolean manualExtinguish(BlockPos pos,int expected,double hitY,calcite.game.AuthoritativeMovement.Mode mode){
         if(mode!=calcite.game.AuthoritativeMovement.Mode.SURVIVAL&&mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE)return false;
         int kind=registry.blockType(expected);
@@ -978,7 +999,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -1203,6 +1224,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 int replacement=wet?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
                 if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
             }
+            return;
+        }
+        if(LiveCakeSupport.handles(s)){
+            if(LiveCakeSupport.invalid(direction,()->fluids.staticSolid(world.state(pos.offset(0,-1,0)).orElse(-1)))
+                    &&naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
             return;
         }
         if(LiveTorchLadderSupport.handles(s)){

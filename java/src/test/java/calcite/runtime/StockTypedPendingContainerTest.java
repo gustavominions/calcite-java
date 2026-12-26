@@ -37,7 +37,7 @@ public final class StockTypedPendingContainerTest {
                 result.add(new Case(cols[0],cols[1],compound(cols[2]),compound(cols[3])));
             }
         }
-        assert result.size()==38;return List.copyOf(result);
+        assert result.size()==48;return List.copyOf(result);
     }
     private static CompoundTag compound(String snbt){
         var read=CommandSnbtPrefix.read(snbt,0).orElseThrow();assert read.translation()==null&&read.end()==snbt.length();
@@ -139,6 +139,21 @@ public final class StockTypedPendingContainerTest {
         rows.add(set(packed(B,shelf,x(29),z(29)),"Items",compound("{v:[{Slot:0b,id:\"minecraft:stone\",components:{}}]}").children().get("v")));
         rows.add(packed(B,book,x(30),z(30))); // wrong block
         rows.add(set(packed(B,book,x(31),z(31)),"last_interacted_slot",new DoubleTag(Double.NaN)));
+        for(int n=32;n<36;n++)palette.set(x(n),8,z(n),state("minecraft:decorated_pot"));
+        for(int n=36;n<40;n++)palette.set(x(n),8,z(n),state("minecraft:sculk_sensor"));
+        palette.set(x(40),8,z(40),state("minecraft:calibrated_sculk_sensor"));
+        palette.set(x(41),8,z(41),state("minecraft:calibrated_sculk_sensor"));
+        var pot=cases.get(38);var sensor=cases.get(43);var cal=cases.get(44);
+        rows.add(set(packed(B,pot,x(32),z(32)),"sherds",compound("{back:brick}"))); // incomplete
+        rows.add(set(packed(B,pot,x(33),z(33)),"Items",new ListTag(0,List.of())));
+        rows.add(set(packed(B,pot,x(34),z(34)),"item",compound("{id:stone,components:{}}")));
+        rows.add(set(packed(B,pot,x(35),z(35)),"LootTable",new StringTag("minecraft:chests/simple_dungeon")));
+        rows.add(set(packed(B,sensor,x(36),z(36)),"listener",compound("{selector:{tick:1L},event_delay:3}")));
+        rows.add(set(packed(B,sensor,x(37),z(37)),"listener",compound("{selector:{tick:1L,candidate:{}},event_delay:0}")));
+        rows.add(set(packed(B,sensor,x(38),z(38)),"listener",compound("{selector:{tick:1L},event:{},event_delay:0}")));
+        rows.add(set(packed(B,sensor,x(39),z(39)),"last_vibration_frequency",new FloatTag(Float.NaN)));
+        rows.add(set(packed(B,cal,x(40),z(40)),"listener",compound("{selector:{tick:1L},event_delay:wrong}"))); // wrong delay tag
+        rows.add(set(packed(B,cal,x(41),z(41)),"Items",new ListTag(0,List.of())));
         return body(B,palette,rows);
     }
     private static byte[] raw(Path folder,ChunkPos at)throws IOException{
@@ -223,6 +238,11 @@ public final class StockTypedPendingContainerTest {
             var p=new BlockPos(A.x()*16+x(n),Y,A.z()*16+z(n));int st=world.state(p).orElseThrow();
             int expected=numeric(cases.get(n).loaded().children(),"last_interacted_slot")+1;
             assert analog.output(p,st,Direction.NORTH).orElseThrow()==expected;
+        }
+        int[] pots={8,1,0,0,8};
+        for(int n=38;n<48;n++){
+            var p=new BlockPos(A.x()*16+x(n),Y,A.z()*16+z(n));int st=world.state(p).orElseThrow();
+            assert analog.output(p,st,Direction.NORTH).orElseThrow()==(n<43?pots[n-38]:0);
         }
     }
     private static ChunkNbtDocument foreign(ChunkNbtDocument doc){
@@ -320,7 +340,7 @@ public final class StockTypedPendingContainerTest {
                 }
                 assert Arrays.equals(after,raw(folder,A))&&Arrays.equals(oldLog,Files.readAllBytes(log));
             }
-            System.out.println("stock typed pending container: 38 native loaded stock cases (17 shulker colors and 12 signals/shelves), 34 untouched controls, read-only packet and actual block-body promotion/menus, exact durable journal/cold; no gameplay ticks or proto expansion");
+            System.out.println("stock typed pending container: 48 native loaded stock cases (17 shulker colors, 12 signals/shelves, 10 pots/idle sensors), 44 untouched controls, read-only packet and actual block-body promotion/menus, exact durable journal/cold; no gameplay ticks or proto expansion");
         }finally{try(var walk=Files.walk(tmp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

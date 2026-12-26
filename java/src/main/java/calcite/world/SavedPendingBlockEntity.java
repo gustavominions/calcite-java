@@ -81,7 +81,9 @@ public final class SavedPendingBlockEntity {
     }
 
     private static final Set<String> FRESH_FULL=Set.of("minecraft:hopper","minecraft:shulker_box",
-            "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire");
+            "minecraft:furnace","minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
+            "minecraft:chiseled_bookshelf","minecraft:shelf","minecraft:lectern","minecraft:decorated_pot",
+            "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor");
 
     /** Ordinary loaded stock bodies have a distinct
      * waiting path: unlike DUMMY, their saved fields (even missing totals)
@@ -89,7 +91,8 @@ public final class SavedPendingBlockEntity {
      * path that would discard them on save, or extend the proto row reader. */
     private static final Set<String> FULL_LOADED_PACKED=Set.of("minecraft:hopper","minecraft:shulker_box","minecraft:furnace",
             "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
-            "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf");
+            "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf",
+            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor");
     private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
     private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
@@ -103,7 +106,8 @@ public final class SavedPendingBlockEntity {
         boolean heat=HEAT_STATIONS.contains(id.value()),brew=BREWING.equals(id.value());
         var timers=heat?HEAT_FIELDS:brew?BREW_FIELDS:id.value().equals("minecraft:hopper")?List.of("TransferCooldown"):List.<String>of();
         String signal=savedSignalField(id.value());
-        if(COMPARATOR.equals(id.value())&&f.containsKey("Items"))return null;
+        boolean pot=POT.equals(id.value()),sensor=SENSOR.equals(id.value())||CALIBRATED.equals(id.value());
+        if((COMPARATOR.equals(id.value())||pot||sensor)&&f.containsKey("Items"))return null;
         for(var key:f.keySet()){
             if(TYPED_META.contains(key))continue;
             if(timers.contains(key)||key.equals(signal)){
@@ -120,6 +124,27 @@ public final class SavedPendingBlockEntity {
                 }
             }else if(id.value().equals("minecraft:campfire")&&(key.equals("CookingTimes")||key.equals("CookingTotalTimes"))){
                 if(!(f.get(key) instanceof IntArrayTag))return null;
+            }else if(pot&&key.equals("item")){
+                if(!(f.get(key) instanceof CompoundTag stack)||!PLAIN_ITEM.containsAll(stack.children().keySet())||
+                        !(stack.children().get("id") instanceof StringTag))return null;
+                if(stack.children().containsKey("count")){
+                    var number=ChunkSidecarNbt.number(stack.children().get("count"));
+                    if(number==null||!Double.isFinite(number.doubleValue()))return null;
+                }
+            }else if(pot&&key.equals("sherds")){
+                if(!allPlainSherds(f.get(key),false))return null;
+            }else if(sensor&&key.equals("listener")){
+                // A pending sensor with any carried/selected event or actual
+                // nonzero delay is not this already supported idle owner.
+                if(!(f.get(key) instanceof CompoundTag listener)||!IDLE_LISTENER_FIELDS.containsAll(listener.children().keySet())||
+                        !(listener.children().get("selector") instanceof CompoundTag selector)||
+                        !IDLE_SELECTOR_FIELDS.equals(selector.children().keySet()))return null;
+                var tick=ChunkSidecarNbt.number(selector.children().get("tick"));
+                if(tick==null||!Double.isFinite(tick.doubleValue()))return null;
+                if(listener.children().containsKey("event_delay")){
+                    var delay=ChunkSidecarNbt.number(listener.children().get("event_delay"));
+                    if(delay==null||!Double.isFinite(delay.doubleValue())||delay.intValue()!=0)return null;
+                }
             }else return null;
         }
         if(f.containsKey("Items")){
@@ -170,8 +195,15 @@ public final class SavedPendingBlockEntity {
             if(!id.equals(type))return Optional.empty();
             // Only fully decoded families can leave this packed state;
             // malformed or unsupported rows retain their exact before-image.
-            try{out=BlockEntitySaveOracle.readPendingContainer(type,f);}
-            catch(IllegalArgumentException|UnsupportedOperationException unsupported){return Optional.empty();}
+            try{
+                if(type.equals(SENSOR)||type.equals(CALIBRATED)){
+                    out=BlockEntitySaveOracle.readPendingSensor(f);
+                    if(out==null||!(out.get("last_vibration_frequency") instanceof IntTag)||
+                            !(out.get("listener") instanceof CompoundTag listener)||
+                            !listener.children().equals(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0))))
+                        return Optional.empty();
+                }else out=BlockEntitySaveOracle.readPendingContainer(type,f);
+            }catch(IllegalArgumentException|UnsupportedOperationException unsupported){return Optional.empty();}
         }else out=ownFields(type,row);
         if(out==null)return Optional.empty();
         out.put("components",new CompoundTag(Map.of()));out.put("id",new StringTag(type));
@@ -212,6 +244,17 @@ public final class SavedPendingBlockEntity {
                 out.put("Items",new ListTag(0,List.of()));
                 out.put("CookingTimes",new IntArrayTag(new int[4]));
                 out.put("CookingTotalTimes",new IntArrayTag(new int[4]));
+            }
+            case "minecraft:chiseled_bookshelf" -> {
+                out.put("Items",new ListTag(0,List.of()));out.put("last_interacted_slot",new IntTag(-1));
+            }
+            case "minecraft:shelf" -> {
+                out.put("Items",new ListTag(0,List.of()));out.put("align_items_to_bottom",new ByteTag((byte)0));
+            }
+            case "minecraft:lectern","minecraft:decorated_pot" -> { /* Native empty fresh additional data. */ }
+            case "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor" -> {
+                out.put("last_vibration_frequency",new IntTag(0));
+                out.put("listener",new CompoundTag(Map.of("selector",new CompoundTag(Map.of("tick",new LongTag(-1))),"event_delay",new IntTag(0))));
             }
         }
         return out;

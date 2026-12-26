@@ -1,0 +1,5 @@
+# Stock cake and candle cake support
+
+Pinned Calx `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0` generated tables identify CakeBlock and seventeen CandleCakeBlock types. `SHAPE_DOWN_SURVIVE` only rechecks on DOWN, and their `SURVIVE_BELOW_SOLID` tests the stock `is_solid` fact below, not its FULL or CENTER support geometry. Unknown facts do not prove invalid support. This slice does not change cake eating, candle lighting or comparator mechanics.
+
+Native reference compiles actual shape/survival branches with a narrow mock: 1,968 state/direction/support rows; `--owners` checks the eighteen generated types. Actual held stock factory/physical Anvil regression covers all forty-one registered states: seven bite states and both lit states for all seventeen candle cakes. Of the forty-one authored supports, 31 have the authenticated solid fact. All off-side notifications preserve state; support loss causes forty-one ordered flags3 removals and break level events, no drops for plain cake and one matching candle per candle-cake state (34 physical item stacks). Cold Anvil terrain and entities verified. Native mock is not whole native session execution.

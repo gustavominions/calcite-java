@@ -37,3 +37,13 @@ minecraft:shelf|minecraft:spruce_shelf|{Items:[],align_items_to_bottom:256.1f}|{
 minecraft:shelf|minecraft:bamboo_shelf|{align_items_to_bottom:.75d}|{Items:[],align_items_to_bottom:0b}
 minecraft:shelf|minecraft:cherry_shelf|{Items:[{Slot:1L,id:"stone",count:1}],align_items_to_bottom:-.1d}|{Items:[{Slot:1b,count:1,id:"minecraft:stone"}],align_items_to_bottom:1b}
 minecraft:shelf|minecraft:dark_oak_shelf|{}|{Items:[],align_items_to_bottom:0b}
+minecraft:decorated_pot|minecraft:decorated_pot|{item:{id:"stone",count:32L},sherds:{right:"minecraft:archer_pottery_sherd",back:"brick",front:{id:"minecraft:blade_pottery_sherd"},left:{id:"angler_pottery_sherd",count:1s}}}|{item:{count:32,id:"minecraft:stone"},sherds:{back:{id:"minecraft:brick"},front:{id:"minecraft:blade_pottery_sherd"},left:{id:"minecraft:angler_pottery_sherd"},right:{id:"minecraft:archer_pottery_sherd"}}}
+minecraft:decorated_pot|minecraft:decorated_pot|{item:{id:"apple"}}|{item:{count:1,id:"minecraft:apple"}}
+minecraft:decorated_pot|minecraft:decorated_pot|{sherds:{}}|{}
+minecraft:decorated_pot|minecraft:decorated_pot|{}|{}
+minecraft:decorated_pot|minecraft:decorated_pot|{item:{id:"minecraft:stick",count:4294967328L}}|{item:{count:32,id:"minecraft:stick"}}
+minecraft:sculk_sensor|minecraft:sculk_sensor|{last_vibration_frequency:12.8f}|{last_vibration_frequency:12,listener:{event_delay:0,selector:{tick:-1L}}}
+minecraft:calibrated_sculk_sensor|minecraft:calibrated_sculk_sensor|{last_vibration_frequency:4294967303L,listener:{selector:{tick:0}}}|{last_vibration_frequency:7,listener:{event_delay:0,selector:{tick:-1L}}}
+minecraft:sculk_sensor|minecraft:sculk_sensor|{last_vibration_frequency:3b,listener:{selector:{tick:-1.9f},event_delay:0.9d}}|{last_vibration_frequency:3,listener:{event_delay:0,selector:{tick:-1L}}}
+minecraft:calibrated_sculk_sensor|minecraft:calibrated_sculk_sensor|{last_vibration_frequency:9.75d,listener:{event_delay:4294967296L,selector:{tick:17s}}}|{last_vibration_frequency:9,listener:{event_delay:0,selector:{tick:-1L}}}
+minecraft:sculk_sensor|minecraft:sculk_sensor|{listener:{selector:{tick:1L},event_delay:-0.5f}}|{last_vibration_frequency:0,listener:{event_delay:0,selector:{tick:-1L}}}

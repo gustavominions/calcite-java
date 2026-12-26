@@ -13,7 +13,17 @@ pub fn main() {
         ("minecraft:smoker","minecraft:smoker"),
         ("minecraft:brewing_stand","minecraft:brewing_stand"),
         ("minecraft:campfire","minecraft:campfire"),
-        ("minecraft:campfire","minecraft:soul_campfire")
+        ("minecraft:campfire","minecraft:soul_campfire"),
+        ("minecraft:chiseled_bookshelf","minecraft:chiseled_bookshelf"),
+        ("minecraft:shelf","minecraft:oak_shelf"),
+        ("minecraft:shelf","minecraft:spruce_shelf"),
+        ("minecraft:shelf","minecraft:bamboo_shelf"),
+        ("minecraft:shelf","minecraft:cherry_shelf"),
+        ("minecraft:shelf","minecraft:dark_oak_shelf"),
+        ("minecraft:lectern","minecraft:lectern"),
+        ("minecraft:decorated_pot","minecraft:decorated_pot"),
+        ("minecraft:sculk_sensor","minecraft:sculk_sensor"),
+        ("minecraft:calibrated_sculk_sensor","minecraft:calibrated_sculk_sensor")
     ] {
         let data = fresh_of(String(kind), String(block)) ?? panic("missing native fresh data")
         println("{kind}|{block}|{Tag.Compound(data).to_snbt()}")

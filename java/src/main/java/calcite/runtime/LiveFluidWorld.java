@@ -214,6 +214,7 @@ public final class LiveFluidWorld implements FlowingFluid.World {
         if(facts!=null)return facts.holds(state);
         return air(state) || liquidBlock(state) || liquidContainer(state) || shapes.byState(state).boxes().isEmpty();
     }
+    int staticSolid(int state){return state<0||facts==null?-1:facts.solid(state)?1:0;}
     @Override public boolean solid(int state) { return facts!=null ? facts.solid(state) : !shapes.byState(state).boxes().isEmpty(); }
     boolean flowBlocker(int state) { return facts!=null ? facts.blocker(state) : solid(state); }
     boolean ice(int state) { return facts!=null ? facts.ice(state) : named(state,"ice"); }

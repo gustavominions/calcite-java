@@ -1,6 +1,8 @@
 package calcite.runtime;
 
 import calcite.game.BlockPos;
+import calcite.game.FlowingFluid.Direction;
+import calcite.game.MovementShapeCatalog;
 import calcite.game.ChunkDistanceManager;
 import calcite.game.ChunkTickets.*;
 import calcite.wire.NbtCodec.*;
@@ -36,7 +38,7 @@ public final class StockFreshPendingContainerTest {
                 result.add(new Case(cols[0],cols[1],(CompoundTag)read.value()));
             }
         }
-        assert result.size()==9;return List.copyOf(result);
+        assert result.size()==19;return List.copyOf(result);
     }
     private static int x(int n){return 1+2*(n%8);}
     private static int z(int n){return 1+2*(n/8);}
@@ -96,6 +98,11 @@ public final class StockFreshPendingContainerTest {
         rows.add(set(dummy(B,11,1),"x",new LongTag(B.x()*16+11)));
         rows.add(set(set(dummy(B,13,1),"id",new StringTag("minecraft:shulker_box")),"fixture:extra",MARKER)); // unsupported typed field remains packed
         rows.add(dummy(B,15,1)); // unsupported fresh type stays packed
+        palette.set(1,8,3,block("minecraft:oak_shelf"));rows.add(dummy(B,1,3));rows.add(dummy(B,1,3)); // duplicate shelf
+        palette.set(3,8,3,block("minecraft:sculk_sensor"));rows.add(set(dummy(B,3,3),"listener",new CompoundTag(Map.of()))); // DUMMY cannot carry loaded event data
+        palette.set(5,8,3,block("minecraft:lectern"));rows.add(set(dummy(B,5,3),"keepPacked",i(1)));
+        palette.set(7,8,3,block("minecraft:decorated_pot"));rows.add(set(dummy(B,7,3),"x",new LongTag(B.x()*16+7)));
+        palette.set(9,8,3,block("minecraft:calibrated_sculk_sensor"));rows.add(set(dummy(B,9,3),"fixture:extra",MARKER));
         return body(B,palette,rows);
     }
     private static byte[] raw(Path folder,ChunkPos at)throws IOException{
@@ -143,6 +150,25 @@ public final class StockFreshPendingContainerTest {
                     if(c.id().endsWith("brewing_stand"))assert menu.totalBrew()==0&&menu.totalFuel()==0; // fresh, not loaded fallback
                     else assert menu.recipesUsed().isEmpty();
                 }
+            }
+        }
+    }
+    private static int kind(String name){return REG.blockType(REG.blockStates().decode(new StringTag(name)));}
+    private static void signals(LivePlayWorld world,List<Case> cases)throws IOException{
+        var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+            public void destroyWithDrops(BlockPos p,int limit){throw new AssertionError("unexpected fluid");}
+            public void event(BlockPos p,int id,int data){}
+            public void sound(BlockPos p,String id){}
+            public void blockChanged(BlockPos p){}
+        },new Random(7),1,2,false,false,false);
+        var blocks=new LiveBlockUpdates(world,StockFreshPendingContainerTest::kind,fluids,64);
+        var analog=new LiveAnalogOutputs(world,blocks::name,blocks::prop,blocks::conductor);
+        for(int n=0;n<cases.size();n++){
+            var c=cases.get(n);var p=new BlockPos(A.x()*16+x(n),Y,A.z()*16+z(n));int st=world.state(p).orElseThrow();
+            switch(c.id()){
+                case "minecraft:chiseled_bookshelf","minecraft:lectern","minecraft:decorated_pot",
+                     "minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor" ->
+                    {assert analog.output(p,st,Direction.NORTH).orElseThrow()==0;}
             }
         }
     }
@@ -211,7 +237,7 @@ public final class StockFreshPendingContainerTest {
                     afterB=raw(folder,B);var control=ChunkNbtDocument.read(afterB);
                     assert control.tag().children().get("block_entities").equals(untouched.tag().children().get("block_entities"));
                     assert SavedPendingBlockEntity.afterMarks(control,SavedChunkFeed.decodeStock(control,BOUNDS).world()).isEmpty();
-                    var live=new LivePlayWorld(level,true,published->{});menus(live,level,cases,recipes);
+                    var live=new LivePlayWorld(level,true,published->{});menus(live,level,cases,recipes);signals(live,cases);
                     time.set(1362);owner.rescueTick(1362);assert live.replace(EDIT,block("minecraft:glass")).isPresent();
                     var edited=ChunkNbtDocument.read(raw(folder,A));verify(edited,cases,"minecraft:glass",false);
                     after=edited.bytes();StockRegionPassTest.verifyCheckpoint(log,List.of(edited));
@@ -227,11 +253,11 @@ public final class StockFreshPendingContainerTest {
                 try(var level=new TicketedStockLevel(1,1,storage,NO_GENERATION,new Immediate(),true,TICKS,()->1363L,BOUNDS)){
                     level.restoreTickets(List.of(new TicketSavedData.Restored(A,new Ticket(Type.PREGEN,33))));
                     TicketedStockReadinessTest.install(level,A);assert !level.blocksTicking(A);
-                    verifyPacket(level.full(A).orElseThrow().packet(),cases);menus(new LivePlayWorld(level,true,published->{}),level,cases,recipes);
+                    verifyPacket(level.full(A).orElseThrow().packet(),cases);var live=new LivePlayWorld(level,true,published->{});menus(live,level,cases,recipes);signals(live,cases);
                 }
                 assert Arrays.equals(after,raw(folder,A))&&Arrays.equals(oldLog,Files.readAllBytes(log));
             }
-            System.out.println("stock fresh pending container: native fresh_of 9 real stock blocks, 9 untouched controls, read-only packet and actual block-body promotion/menus, exact durable journal/cold; no gameplay ticks or proto/typed packed expansion");
+            System.out.println("stock fresh pending container: native fresh_of 19 real stock blocks, 15 untouched controls, read-only packet and actual block-body promotion/menus, exact durable journal/cold; no gameplay ticks or proto/typed packed expansion");
         }finally{try(var walk=Files.walk(tmp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

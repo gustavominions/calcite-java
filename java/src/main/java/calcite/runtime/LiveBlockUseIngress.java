@@ -381,6 +381,8 @@ public final class LiveBlockUseIngress {
                     || LiveNoteBlocks.head(StockItemData.name(stack.item()))||blocks.redstoneItem(StockItemData.name(stack.item())));
         }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.hit().hand()==Hand.MAIN&&click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:fire_charge")
+                    &&blocks.chargeLight(click.hit().pos(),click.state(),click.held(),player().mode(),inventory))return true;
             if(click.hit().hand()==Hand.MAIN&&LiveCopperTrapdoorTransforms.handles(click.state())&&blocks.copperTrapdoorItem(click.hit().pos(),click.held(),
                     player().mode(),playerEntity,inventory))return true;
             if (click.hit().hand()==Hand.MAIN && click.held()!=null
