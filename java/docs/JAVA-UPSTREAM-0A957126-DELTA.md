@@ -828,3 +828,20 @@ supervisor support is claimed beyond the tested owner slices.
 - #1753-adjacent actual delayed/expired/far catalyst cursor update:
   32 initial to 27 saved, 28 exact source-ordered decoded events and
   five physical NBT rows retained. Active propagation remains refused.
+
+## Forty-fifth implementation slice
+
+- #1811 consecutive owned metadata-only inline FULL chunk saves now
+  share a bounded same-region physical pass: exact durable journal
+  batch before ordered region header commit, unchanged sibling,
+  stale permit/disk/epoch/lease rejection and cold recovery of three
+  entries. The actual checkpoint path still executes synchronously;
+  no full native region inbox or performance claim.
+- #1800 existing explicit seed-backed Easy natural zombie body
+  finalization retains native body stream and reinforcement/knockback
+  attributes. 512 source-native scalar rows exactly match and four
+  physical Anvil reopens pass; no Normal/Hard or global shared seed
+  activation.
+- #1829 narrow existing dry adult movement owner now retains native
+  snap and f32 drag when NoGravity is set, eight additional physical
+  trajectories and two refusal controls. Full movement remains partial.

@@ -79,7 +79,8 @@ public final class StockInhabitedPersistenceTest {
     }
     public static void main(String[] args)throws Exception{
         failures();
-        Path root=Files.createTempDirectory("stock-inhabited-owner");
+        Path scratch=Files.createTempDirectory("stock-inhabited-owner");
+        Path root=Files.createDirectory(scratch.resolve("world"));
         try{
             SavedWorldStartTest.setUp(root);StockLocalBlockCommandOwnerTest.seed(root);seed(root,A,10);seed(root,B,20);
             var ticks=SavedChunkTicks.stockOwner();
@@ -89,7 +90,9 @@ public final class StockInhabitedPersistenceTest {
                         public void fluid(ScheduledBlockTicks.Owned t){}
                         public void save(BlockPos.ChunkPos pos,SavedChunkTicks.Queues queues,long time){}
                     },2,2,true,1,1,()->true,t->{});
-            try(var save=SavedWorldStart.open(root);var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))){
+            var logs=Files.createDirectory(scratch.resolve("journals"));
+            try(var save=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))){
                 var level=owner.level(DIM);load(level);owner.simulation(DIM).bindRandomTicks(()->0,new Random(42));owner.tick();
                 byte[] initialA=disk(root,A).bytes(),initialB=disk(root,B).bytes();
                 var first=cut(level,B,A);first.accept(B);
@@ -113,14 +116,18 @@ public final class StockInhabitedPersistenceTest {
                 assert age(disk(root,A))==14&&age(disk(root,B))==22;
                 load(level);try{stale.accept(A);throw new AssertionError("stale holder accepted");}catch(IOException expected){}
                 assert level.inhabitedTime(A).orElseThrow()==14;
-                add(level,B);add(level,B);expire(level);assert age(disk(root,B))==24&&age(disk(root,A))==14;
-                load(level);add(level,A);assert age(disk(root,A))==14&&level.inhabitedTime(A).orElseThrow()==15;
+                add(level,B);add(level,B);add(level,A);
+                owner.checkpointChunks(); // B, then A: capture both exact disk images under one region header.
+                assert age(disk(root,B))==24&&age(disk(root,A))==15;
+                StockRegionPassTest.verifyCheckpoint(logs.resolve("journal-1.bin"),List.of(disk(root,B),disk(root,A)));
+                expire(level);assert age(disk(root,B))==24&&age(disk(root,A))==15;
+                load(level);add(level,A);assert age(disk(root,A))==15&&level.inhabitedTime(A).orElseThrow()==16;
             }
-            assert age(disk(root,A))==15&&age(disk(root,B))==24;
+            assert age(disk(root,A))==16&&age(disk(root,B))==24;
             try(var save=SavedWorldStart.open(root);var owner=new TicketedStockWorld.MultiDimension(save,List.of(spec))){
-                load(owner.level(DIM));assert owner.level(DIM).inhabitedTime(A).orElseThrow()==15&&owner.level(DIM).inhabitedTime(B).orElseThrow()==24;
+                load(owner.level(DIM));assert owner.level(DIM).inhabitedTime(A).orElseThrow()==16&&owner.level(DIM).inhabitedTime(B).orElseThrow()==24;
             }
-        }finally{try(var walk=Files.walk(root)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
+        }finally{try(var walk=Files.walk(scratch)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
         System.out.println("Physical InhabitedTime: independent increments, no per-turn write, live snapshot/durable baseline, merge/stale CAS, empty-queue checkpoint, pinned/unpinned retire, close/reopen and injected failures");
     }
 }

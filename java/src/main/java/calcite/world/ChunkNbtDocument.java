@@ -85,6 +85,7 @@ public final class ChunkNbtDocument {
         return new ChunkNbtDocument("", new CompoundTag(fields));
     }
 
+    String rootName() { return name; }
     public CompoundTag tag() { return root; }
     /** A detached field stage with the source version retained in the document. */
     public record HistoricalFields(ChunkNbtDocument document,int sourceVersion,int throughVersion) {}

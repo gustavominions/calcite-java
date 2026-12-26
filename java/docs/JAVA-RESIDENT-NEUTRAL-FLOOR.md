@@ -49,3 +49,22 @@ source's `-0.0784000015258789`).
 
 This is a source-formula and Java physical-owner regression, not a fresh
 native binary comparison or a speed measurement.
+
+## NoGravity in the same dry vertical lane
+
+At the same Calx pin, `Body.gravity_now` returns zero for a saved
+`NoGravity` body; `effective_gravity` returns it unchanged when the
+body has no effects. This does not bypass `Living.ai_start_as`'s
+0.003 snap, the collision/fall step, or the final f32 drag in
+`travel_in_air`. The previous Java fallback applied f64 0.98 directly
+to unsnapped motion. A pig leaving with +0.4 therefore carried
+0.392 instead of 0.3920000076293946 after its first dry turn.
+
+Both the held air/contact and the neutral-floor witnesses above now
+use zero effective gravity when that saved flag is set. Four airborne
+and four floor trajectories cover all four species, threshold crossing,
+sub-threshold rest, exact touch and clipped landing, damage, and
+Anvil readback/reopen. Two negative fixtures retain the separate NoAI
+and explicit-attributes behaviors. This does not widen the allowed
+species, shapes, attributes, movement inputs or fluids; no native
+binary, benchmark, or full multiplayer equivalence is claimed here.

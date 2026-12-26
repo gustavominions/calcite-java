@@ -45,11 +45,16 @@ public final class ResidentPlainVerticalTravelTest {
     private static void clean(Path root)throws Exception{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     private static double clamp(double v){return Math.abs(v)<.003?0:v+0.0;}
     private static void dry(String species,double initial,boolean restart)throws Exception{
+        dry(species,initial,restart,false);
+    }
+    private static void dry(String species,double initial,boolean restart,boolean noGravity)throws Exception{
         Path root=Files.createTempDirectory("resident-native-vertical");
         try{
             var disk=new ItemEntityAnvil(root);
             double y=75,vy=initial,fall=7.5;
-            disk.initializeIfAbsent(COL,List.of(body(species,8.5,y,vy,fall,false)),0,()->{});
+            var f=new LinkedHashMap<>(body(species,8.5,y,vy,fall,false).children());
+            if(noGravity)f.put("NoGravity",new ByteTag((byte)1));
+            disk.initializeIfAbsent(COL,List.of(new CompoundTag(f)),0,()->{});
             for(int part=0;part<(restart?2:1);part++){
                 if(part!=0)disk=new ItemEntityAnvil(root);
                 try(var level=ResidentWaterFallTest.level(0);var hold=level.holdSpawn(COL)){
@@ -59,12 +64,29 @@ public final class ResidentPlainVerticalTravelTest {
                         // Living.ai_start_as snaps first; travel moves before
                         // its default gravity and f32-promoted air drag.
                         double old=y;
-                        double wanted=clamp(vy);y=y+wanted;vy=(wanted-.08)*DRAG;
+                        double wanted=clamp(vy);y=y+wanted;vy=(wanted-(noGravity?0:.08))*DRAG;
                         if(y-old<0)fall=fall-(y-old);
                         owner.tick(List.of(COL),tick,2);owner.flush(tick,()->{});
                         verify(owner,disk,8.5,y,vy,fall);
+                        if(noGravity)check(row(disk).children().get("NoGravity") instanceof ByteTag g&&g.value()==1,"saved NoGravity");
                     }
                 }
+            }
+        }finally{clean(root);}
+    }
+    private static void noGravityRefused(boolean noAi)throws Exception{
+        Path root=Files.createTempDirectory("resident-no-gravity-refused");
+        try{
+            var store=new ItemEntityAnvil(root);
+            var f=new LinkedHashMap<>(body("cow",8.5,75,.4,3,noAi).children());
+            f.put("NoGravity",new ByteTag((byte)1));
+            if(!noAi)f.put("attributes",new ListTag(10,List.of()));
+            store.initializeIfAbsent(COL,List.of(new CompoundTag(f)),0,()->{});
+            try(var level=ResidentWaterFallTest.level(0);var held=level.holdSpawn(COL)){
+                var owner=open(level,store);owner.tick(List.of(COL),1,2);owner.flush(1,()->{});
+                // NoAI skips travel; explicit attributes are outside this proof
+                // and retain the previous fallback, not a certified native result.
+                verify(owner,store,8.5,noAi?75:75+.4,noAi?.4:.4*.98,3);
             }
         }finally{clean(root);}
     }
@@ -137,6 +159,11 @@ public final class ResidentPlainVerticalTravelTest {
         }finally{clean(root);}
     }
     public static void main(String[] args)throws Exception{
+        noGravityRefused(true);noGravityRefused(false);
+        dry("pig",.4,true,true);
+        dry("cow",-.003,false,true);
+        dry("sheep",.0029,false,true);
+        dry("mooshroom",-.4,false,true);
         for(double v:new double[]{0,.0029,-.0029,.003,-.003,.4,-.4})dry("cow",v,false);
         dry("pig",-.4,true);dry("sheep",0,false);dry("mooshroom",.003,false);
         sticky(WEB,(double).05F,false,false);
@@ -145,6 +172,6 @@ public final class ResidentPlainVerticalTravelTest {
         sticky(WEB,(double).05F,false,true);
         stationary(WEB,true);stationary(BERRY,true);stationary(0,false);
         for(String kind:List.of("attributes","opaque","edge","solid-shell"))refused(kind);
-        System.out.println("ResidentPlainVerticalTravelTest: 21 physical Anvil scenarios, exact snap/position/post-gravity float order, pending sticky/exit/reopen, NoAI stationary contacts, four refused witnesses");
+        System.out.println("ResidentPlainVerticalTravelTest: 27 physical Anvil scenarios, exact snap/position/post-gravity float order, pending sticky/exit/reopen, NoAI stationary contacts, four refused witnesses");
     }
 }

@@ -49,10 +49,15 @@ public final class ResidentNeutralFloorTravelTest {
     private static void clean(Path root)throws Exception{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     private static float maxHealth(String mob){return mob.equals("sheep")?8F:10F;}
     private static void travel(String species,String floor,double y,double v,double initialFall,boolean ground,int ticks,boolean reopen)throws Exception{
+        travel(species,floor,y,v,initialFall,ground,ticks,reopen,false);
+    }
+    private static void travel(String species,String floor,double y,double v,double initialFall,boolean ground,int ticks,boolean reopen,boolean noGravity)throws Exception{
         Path root=Files.createTempDirectory("resident-neutral-floor");
         try{
             var disk=new ItemEntityAnvil(root);double fall=initialFall;float health=maxHealth(species);
-            disk.initializeIfAbsent(COL,List.of(body(species,8.5,y,v,fall,ground,false)),0,()->{});
+            var fields=new LinkedHashMap<>(body(species,8.5,y,v,fall,ground,false).children());
+            if(noGravity)fields.put("NoGravity",new ByteTag((byte)1));
+            disk.initializeIfAbsent(COL,List.of(new CompoundTag(fields)),0,()->{});
             int half=reopen?2:ticks;
             for(int segment=0,first=1;first<=ticks;segment++,first+=half){
                 if(segment!=0)disk=new ItemEntityAnvil(root);
@@ -66,7 +71,7 @@ public final class ResidentNeutralFloorTravelTest {
                         double gap=64-y;ground=ask<gap;
                         double old=y;y=y+(ground?gap:ask);
                         if(y-old<0)fall=fall-(y-old);
-                        v=((ground?0:ask)-.08)*DRAG;
+                        v=((ground?0:ask)-(noGravity?0:.08))*DRAG;
                         if(ground){health-=Math.max(0,(int)Math.floor(fall+1e-6-3));fall=0;}
                         owner.tick(List.of(COL),tick,2);owner.flush(tick,()->{});
                         verify(owner,disk,8.5,y,v,fall,ground,health);
@@ -94,6 +99,10 @@ public final class ResidentNeutralFloorTravelTest {
         }finally{clean(root);}
     }
     public static void main(String[] args)throws Exception{
+        travel("pig","dirt",64.5,-.5,1,false,5,true,true);
+        travel("sheep","grass_block",64,.00295,0,true,4,false,true);
+        travel("cow","stone",64,.25,0,true,4,false,true);
+        travel("mooshroom","bedrock",64.25,-.5,7.75,false,1,false,true);
         travel("cow","stone",64.25,-.5,1,false,5,false);
         travel("pig","dirt",64.5,-.5,1,false,5,true);
         travel("sheep","grass_block",64,-.0784,0,true,4,false);
@@ -103,6 +112,6 @@ public final class ResidentNeutralFloorTravelTest {
         travel("cow","stone",64,0.0029,0,true,3,false);
         travel("cow","stone",64.25,-.5,7.75,false,1,false);
         for(String kind:List.of("partial","slime","attributes","edge","ceiling","fluid"))refused(kind);
-        System.out.println("ResidentNeutralFloorTravelTest: eight live trajectories incl exact-touch, floor approach, grounded rest, restart, fall settlement/damage; six refused physical witnesses");
+        System.out.println("ResidentNeutralFloorTravelTest: twelve live trajectories incl exact-touch, floor approach, grounded rest, restart, fall settlement/damage; six refused physical witnesses");
     }
 }

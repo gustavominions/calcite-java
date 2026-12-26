@@ -490,11 +490,14 @@ final class LiveResidentMobs {
             spawnTraits(fields,16,farm.followBonus(),farm.leftHanded());
         }
         if(spawn.blaze()!=null)spawnTraits(fields,48,spawn.blaze().followBonus(),spawn.blaze().leftHanded());
+        var birth=spawn.birth();
         if(spawn.zombie()!=null){
             var z=spawn.zombie();
             fields.put("IsBaby",new ByteTag((byte)(z.baby()?1:0)));
             fields.put("CanPickUpLoot",new ByteTag((byte)0));fields.put("CanBreakDoors",new ByteTag((byte)0));
-            spawnTraits(fields,35,z.followBonus(),z.leftHanded());
+            var body=birth!=null&&name.equals("minecraft:zombie")?birth.finalizeEasyZombie():null;
+            spawnTraits(fields,35,z.followBonus(),z.leftHanded(),body);
+            if(body!=null)birth=body.after();
             var slots=new LinkedHashMap<String,Tag>();
             if(z.weapon()!=null)slots.put("mainhand",new CompoundTag(Map.of("id",new StringTag(z.weapon()),"count",new IntTag(1))));
             if(z.head()!=null){
@@ -503,17 +506,27 @@ final class LiveResidentMobs {
             }
             if(!slots.isEmpty())fields.put("equipment",new CompoundTag(slots));
         }
-        var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color,spawn.birth());
+        var m=new Mob(id,uuid,name,type,new CompoundTag(fields),pos,new Vec3(0,0,0),type.health(),color,birth);
         m.rotation(yaw,0);m.ground=spawn.ground();
         add(m);dirty.add(m.column());return true;
     }
     private static void spawnTraits(Map<String,Tag> fields,double base,double followBonus,boolean left){
+        spawnTraits(fields,base,followBonus,left,null);
+    }
+    private static void spawnTraits(Map<String,Tag> fields,double base,double followBonus,boolean left,ResidentBodyRandom.EasyZombie body){
         fields.put("LeftHanded",new ByteTag((byte)(left?1:0)));
         var modifier=new CompoundTag(Map.of("id",new StringTag("minecraft:random_spawn_bonus"),
                 "amount",new DoubleTag(followBonus),"operation",new StringTag("add_multiplied_base")));
         var follow=new CompoundTag(Map.of("id",new StringTag("minecraft:follow_range"),
                 "base",new DoubleTag(base),"modifiers",new ListTag(10,List.of(modifier))));
-        fields.put("attributes",new ListTag(10,List.of(follow)));
+        if(body==null){fields.put("attributes",new ListTag(10,List.of(follow)));return;}
+        var reinforcements=new CompoundTag(Map.of("id",new StringTag("minecraft:spawn_reinforcements"),
+                "base",new DoubleTag(body.reinforcementBase())));
+        var bonus=new CompoundTag(Map.of("id",new StringTag("minecraft:random_spawn_bonus"),
+                "amount",new DoubleTag(body.resistance()),"operation",new StringTag("add_value")));
+        var resistance=new CompoundTag(Map.of("id",new StringTag("minecraft:knockback_resistance"),
+                "base",new DoubleTag(0),"modifiers",new ListTag(10,List.of(bonus))));
+        fields.put("attributes",new ListTag(10,List.of(follow,reinforcements,resistance)));
     }
     List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
     List<Vec3> population(String category,StockSpawnSettings settings){
@@ -920,7 +933,7 @@ final class LiveResidentMobs {
             // subset has no unported AI, fluid, climbing or nonneutral shape.
             LiveItemEntities.Move nativeMove=null;
             var plainAsk=new Vec3(0,snapSmall(v.y())+0.0,0);
-            if(!m.noGravity&&fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
+            if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
                     &&snapSmall(v.x())==0&&snapSmall(v.z())==0&&simpleVerticalBody(m,owner,from)
                     &&m.wanderTarget==null&&m.path.isEmpty()&&m.target==null&&m.panicTicks==0){
                 var request=m.stuck==LiveItemEntities.ResidentStuck.NONE?plainAsk:m.stuck.scale(plainAsk);
@@ -956,7 +969,10 @@ final class LiveResidentMobs {
                 // Living.travel_in_air adds gravity *after* that restitution,
                 // then modified_friction(0.98f32, 1.0f32), promoted to f64.
                 float drag=1F-(1F-.98F)*1F;
-                m.velocity=new Vec3(0,((unstuck||moved.onGround()?0:plainAsk.y())-.08)*(double)drag,0);
+                // NoGravity changes gravity_now to zero, not the pre-move
+                // snap, the neutral restitution, or the f32 air drag.
+                double gravity=m.noGravity?0:.08;
+                m.velocity=new Vec3(0,((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,0);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
             if(fall.landedDistance().isPresent()){
                 double distance=fall.landedDistance().getAsDouble();

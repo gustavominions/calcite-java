@@ -166,6 +166,23 @@ final class StockWorldRescue implements AutoCloseable {
         append(List.of(new RescueJournalFrames.Record(1, savedTick, spatial(folder, pos), payload)));
     }
 
+    record TerrainImage(ChunkPos position,long tick,byte[] deflate){
+        TerrainImage {deflate=deflate.clone();}
+        @Override public byte[] deflate(){return deflate.clone();}
+    }
+
+    synchronized long captureTerrainGeneration(){return generation;}
+
+    /** The exact already encoded ordinary region batch, before its actual
+     * header/body commit. A held worker cannot cross a newer journal base. */
+    synchronized void terrainBatch(String folder,List<TerrainImage> images,long savedTick,long acceptedGeneration)throws IOException{
+        if(generation!=acceptedGeneration)throw new IOException("staged terrain region crossed a rescue base");
+        var records=new ArrayList<RescueJournalFrames.Record>(images.size());
+        for(var image:images)records.add(new RescueJournalFrames.Record(1,image.tick,
+                spatial(folder,image.position),compressed(image.deflate)));
+        append(savedTick,records);
+    }
+
     synchronized void generated(String folder, ChunkPos pos, ChunkNbtDocument document, byte[] bytes,
                                 List<NbtCodec.CompoundTag> entities) throws IOException {
         long savedTick = document.tag().children().get("LastUpdate") instanceof NbtCodec.LongTag t ? t.value() : tick;

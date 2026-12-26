@@ -129,6 +129,25 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(!late.isEmpty())throw new IOException("storage cannot publish late decorated protochunks");
             return publishForTicket(at,body,permit,outcome);
         }
+        /** One prospective owner edit; documents are immutable while the live
+         * ticket permit is still checked at physical acceptance. */
+        int REGION_PASS_LIMIT=16;
+        record SaveRequest(ChunkPos position,ChunkNbtDocument expected,ChunkNbtDocument updated,AtomicBoolean permit) {
+            public SaveRequest {
+                Objects.requireNonNull(position);Objects.requireNonNull(expected);Objects.requireNonNull(updated);Objects.requireNonNull(permit);
+            }
+        }
+        /** A single region pass, not a cross-region transaction or detached
+         * permission to write after the world/owner has retired. */
+        interface RegionWrite extends AutoCloseable {
+            void publish()throws IOException;
+            @Override void close();
+        }
+        default boolean groupsOrdinaryRegion(){return false;}
+        default Optional<RegionWrite> stageOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
+        /** Implementations can keep their existing serialization monitor
+         * across stage and commit, until the native region inbox is ported. */
+        default boolean saveOrdinaryRegion(List<SaveRequest> requests)throws IOException{return false;}
         /** Compare and persist an edited document under the same storage lease. */
         default void save(ChunkPos position,ChunkNbtDocument expected,ChunkNbtDocument updated,
                           AtomicBoolean permitted)throws IOException {
@@ -811,7 +830,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private void saveOwned(ChunkPos position,FreshStockLighting.Full updated)throws IOException{
         saveOwned(position,updated,gameTime.getAsLong());
     }
-    private void saveOwned(ChunkPos position,FreshStockLighting.Full updated,long saveTime)throws IOException {
+    private record OwnedSave(ChunkPos position,Work current,FreshStockLighting.Full before,
+            FreshStockLighting.Full updated,boolean dirty,long delta,SavedChunkFeed.LoadedChunk decoded,
+            Storage.SaveRequest request) {}
+
+    private OwnedSave prepareOwned(ChunkPos position,FreshStockLighting.Full updated,long saveTime)throws IOException{
         var current=work.get(position);
         if(current==null||current.full==null)throw new IOException("stock chunk is no longer owned");
         var before=current.full.document();var after=updated.document();
@@ -828,17 +851,30 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         SavedChunkFeed.LoadedChunk decoded=null;
         if(current.editable!=null)decoded=SavedChunkFeed.decodeStock(after,dimension);
-        storage.save(position,before,after,current.permitted);
-        if(!current.permitted.get())throw new IOException("stock save permit withdrawn during commit");
+        return new OwnedSave(position,current,current.full,updated,dirty,current.inhabitedDelta,decoded,
+                new Storage.SaveRequest(position,before,after,current.permitted));
+    }
+
+    private void acceptOwned(OwnedSave ready)throws IOException{
+        var position=ready.position;var current=ready.current;var updated=ready.updated;var decoded=ready.decoded;
+        if(work.get(position)!=current||current.full!=ready.before||current.inhabitedDelta!=ready.delta
+                ||inhabitedDirty.contains(position)!=ready.dirty||!current.permitted.get())
+            throw new IOException("stock save owner changed during commit");
         recordWrite(position);
         current.full=updated;
-        if(dirty){current.inhabitedDelta=0;inhabitedDirty.remove(position);}
+        if(ready.dirty){current.inhabitedDelta=0;inhabitedDirty.remove(position);}
         if(decoded!=null){
             var prior=current.editable;
             current.editable=new SavedChunkFeed.LoadedChunk(position,prior.world(),decoded.sky(),decoded.block(),
-                    decoded.projected(),decoded.entityPositions(),after,null);
+                    decoded.projected(),decoded.entityPositions(),updated.document(),null);
             lighting.rebase(current.editable);
         }
+    }
+
+    private void saveOwned(ChunkPos position,FreshStockLighting.Full updated,long saveTime)throws IOException{
+        var ready=prepareOwned(position,updated,saveTime);var request=ready.request;
+        storage.save(request.position(),request.expected(),request.updated(),request.permit());
+        acceptOwned(ready);
     }
 
     private void persistInhabited(ChunkPos at,long time)throws IOException{
@@ -849,8 +885,34 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     void checkpointInhabited(long time)throws IOException{
         check();flushLighting();Exception first=null;
-        for(var at:List.copyOf(inhabitedDirty))try{persistInhabited(at,time);}
-        catch(IOException|RuntimeException error){if(first==null)first=error;else if(first!=error)first.addSuppressed(error);}
+        var ordered=List.copyOf(inhabitedDirty);
+        for(int i=0;i<ordered.size();){
+            var at=ordered.get(i);int end=i+1;
+            // Consecutive same-region positions are one oldest-first pass.
+            // Do not reorder disjoint runs in a replay or an ordinary save.
+            if(storage.groupsOrdinaryRegion())while(end<ordered.size()&&end-i<Storage.REGION_PASS_LIMIT){
+                var next=ordered.get(end);
+                if(next.regionX()!=at.regionX()||next.regionZ()!=at.regionZ())break;
+                end++;
+            }
+            boolean grouped=false,failed=false;
+            if(end-i>1)try{
+                var captures=new java.util.ArrayList<OwnedSave>(end-i);
+                for(int j=i;j<end;j++){
+                    var position=ordered.get(j);var body=work.get(position);
+                    if(body==null||body.full==null||!inhabitedDirty.contains(position))
+                        throw new IOException("inhabited holder lost before region save");
+                    captures.add(prepareOwned(position,body.full,time));
+                }
+                grouped=storage.saveOrdinaryRegion(captures.stream().map(OwnedSave::request).toList());
+                if(grouped)for(var capture:captures)acceptOwned(capture);
+            }catch(IOException|RuntimeException error){
+                failed=true;if(first==null)first=error;else if(first!=error)first.addSuppressed(error);
+            }
+            if(!grouped&&!failed)for(int j=i;j<end;j++)try{persistInhabited(ordered.get(j),time);}
+            catch(IOException|RuntimeException error){if(first==null)first=error;else if(first!=error)first.addSuppressed(error);}
+            i=end;
+        }
         if(first instanceof IOException e)throw e;
         if(first instanceof RuntimeException e)throw e;
     }

@@ -1,0 +1,9 @@
+# Easy natural zombies: the body stream
+
+Calx `0a957126`, stock `minecraft:zombie` only. The Java natural spawn owner already draws equipment, follow and pack traits on the **level** stream. When its constructor also has an explicitly supplied **body** seed, the accepted zero-special finalizer now carries that body's state forward: two doubles produce the reinforcement base and permanent knockback bonus, then the otherwise-failing follow and leader checks consume a double and a float. These last checks do not change doors, health or follow range. The arithmetic widens the native float constants, not the decimal double literals.
+
+The projected saved attributes include the reinforcement base and the knockback resistance's `minecraft:random_spawn_bonus` (`add_value`). The existing combat reader consumes the latter. Loading an entity restores the saved attributes without re-finalizing. The body's RNG is transient and is not serialized. Generic constructors, unbound owners, global seed wiring, unsupported jockey outcomes and other difficulties have not been enabled.
+
+## Reproduce
+
+Run `bash java/tools/reference/reproduce-easy-zombie-body.sh <upstream-checkout> <calx-executable>` and compare stdout to `EasyZombieBodyBirthTest --witness` with the stock bundle configured. The native digest for 512 signed-seed rows is `43b13c3909fa5b35402180674ebd437811ded543b153d900c448fc301e91e2a4`. Rows carry the UUID, constructor yaw bits, pre-finalizer state, both result bit patterns, and terminal state. The lightweight native witness compiles the pinned `Mob.zombie_attributes` and `insecure_uuid` source verbatim with the real native RNG and observing attribute sinks; it does not claim to run the entire native mob or serialize native NBT. Java checks natural admission, the live defense projection, four physical Anvil close/reopens and two paths that must not finalize.
