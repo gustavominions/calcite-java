@@ -90,7 +90,7 @@ final class StockLockedMapDelivery {
         return list==null?List.of():list;
     }
 
-    // Only targets with a saved inventory or physical loaded-item receipt
+    // Only targets with a saved inventory or proven physical transfer receipt
     // may add marker coordinates, never a newly manufactured client stack.
     record ExplorerTarget(int id,StockItemOrnaments.Mark target){}
     static ExplorerTarget explorerTarget(Stack stack){

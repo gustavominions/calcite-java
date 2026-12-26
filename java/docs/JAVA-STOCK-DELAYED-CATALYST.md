@@ -23,8 +23,8 @@ delay (requiring the unported spread, charge use, or movement), or a
 canonical stock tuple cannot be safely read, no row is changed and
 no event is published. Malformed/unknown guest tags and wrong or
 stale block entities are not silently normalized. This does not
-implement positive due cursor spread; a cursor becoming due is left
-for that subsequent owner to implement. The delay-only owner is wired
+implement positive due cursor spread into exposed material. See
+JAVA-STOCK-SEALED-CATALYST.md for the bounded sealed active turn. The delay-only owner is wired
 to the ordinary existing row-ordered ticking block-entity traversal.
 
 `StockDelayedCatalystTest` checks 32 canonical input cursors,

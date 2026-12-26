@@ -130,7 +130,14 @@ public final class StockPlayInventoryOwner {
         check();this.transfers=Objects.requireNonNull(transfers);
     }
     private boolean canThrow(){return transfers!=null&&transfers.get()!=null;}
-    private boolean throwCursor(Stack stack){return transfers!=null&&transfers.get()!=null&&transfers.get().cursor(stack);}
+    private boolean throwCursor(Stack stack){
+        var transfer=transfers==null?null:transfers.get();
+        if(transfer==null)return false;
+        // This helper also sees crafted results. A genuine cursor source still
+        // has the exact matching stack and count before its committed withdrawal.
+        return transfer.cursor(stack,cursor!=null&&stack!=null&&cursor.count()>=stack.count()
+                &&sameMenuComponents(cursor,stack)?this:null);
+    }
     private boolean commitCraftingOverflow(List<Stack> stacks) {
         if(stacks.isEmpty())return true;
         var transfer=transfers==null?null:transfers.get();
@@ -148,7 +155,7 @@ public final class StockPlayInventoryOwner {
     }
     private boolean throwSlot(InventoryMenu.World<Stack> menu,int slot,Stack before,Stack taken,Stack remainder){
         var transfer=transfers==null?null:transfers.get();
-        if(transfer==null||!transfer.slot(menu,slot,before,taken,remainder))return false;
+        if(transfer==null||!transfer.slot(menu,slot,before,taken,remainder,this))return false;
         countDrop(taken);
         return true;
     }
@@ -221,7 +228,7 @@ public final class StockPlayInventoryOwner {
     private boolean spectatorMode(){return mode.get()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR;}
     private boolean creativeMode(){return mode.get()==calcite.game.AuthoritativeMovement.Mode.CREATIVE;}
     boolean savedExplorerTarget(StockLockedMapDelivery.ExplorerTarget target){check();return savedExplorerTargets.contains(target);}
-    void receivedLoadedExplorer(LiveItemEntities.LoadedExplorerReceipt receipt){
+    void receivedExplorerTarget(LiveItemEntities.ExplorerOriginReceipt receipt){
         check();
         var target=receipt.target();
         if(StockLockedMapDelivery.savedExplorerTargets(inventory,selected).contains(target))savedExplorerTargets.add(target);

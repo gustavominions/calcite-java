@@ -1,0 +1,58 @@
+module rig.port_explorer_map_toss
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import world.item_entity.{ItemEntity}
+import world.inventory.{Inventory}
+import world.menu.{Clicker,Slots,Menu,Effect,THROW,PICKUP,pick_up}
+import world.maps.{MapData,Carrier,Carriers}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn stack(id:i32,n:i32)->Tag{
+    return parse("\{id:\"minecraft:filled_map\",count:{n},components:\{\"minecraft:map_id\":{id},\"minecraft:map_decorations\":\{\"+\":\{type:\"minecraft:mansion\",x:15d,z:20d,rotation:180f\}\}\}\}")!
+}
+pub fn main(){
+    var codecs=ItemCodecs.new(Shared(Registries{synced:[],builtin:builtin_registries()}))
+    codecs.bind_defaults()
+    for id in [20,21,22]{
+        var s=Slots{inv:Inventory.empty()}
+        s.inv.set_menu_slot(36,some(stack(id,if id<22{2}else{1})))
+        var menu=Menu()
+        var fx=List<Effect>()
+        if id==22{
+            _=menu.click(mut s,codecs,Clicker{},36,0,PICKUP,mut fx)
+            _=menu.click(mut s,codecs,Clicker{},-999,0,PICKUP,mut fx)
+        }else{
+            _=menu.click(mut s,codecs,Clicker{},36,if id==20{0}else{1},THROW,mut fx)
+        }
+        var thrown: Tag?=none
+        for effect in fx{if let Effect.Thrown(t)=effect{assert(thrown==none,"one toss");thrown=some(t.copy())}}
+        let item=ItemEntity.new(401,42,0.5,64.0,0.5,thrown!)
+        let remain=if s.inv.menu_slot(36)==none{0}else{1}
+        println("{remain} {item.count()}")
+        var inv=Inventory.empty()
+        let (left,added)=pick_up(mut inv,item.stack,codecs,Clicker{})
+        assert(left==0 and added,"picked")
+        let taken=inv.slot(0,0)!
+        var d=MapData.fresh(0.0,0.0,0,false,false,String("minecraft:overworld"))
+        d.locked=true
+        for n in 0usize..16384{d.colors[n]=u8.wrap(i32.wrap(n)*73+11)}
+        let p=Carrier{entity:500,serial:1,name:String("collector"),dimension:String("minecraft:overworld"),x:0.0,z:0.0,y_rot:0.0f32,maps:[(String("minecraft:filled_map"),id)],hidden:false}
+        _=d.tick_carried_by(p.copy(),taken,id,Carriers.of([p.copy()]),0,none)
+        let sent=d.update_for(500,1)!
+        let patch=sent.patch!
+        var marks=List<MapDecorationShown>()
+        for m in sent.decorations!{marks.push(MapDecorationShown{kind:m.kind,x:m.x,y:m.y,rot:m.rot,name:none})}
+        var writer=Writer.new()
+        write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:MapDecorationsShown{shown:some(marks)},patch:MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}},State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    }
+}

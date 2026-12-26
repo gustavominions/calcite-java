@@ -217,10 +217,10 @@ public final class LiveItemEntities {
     }
     record Pickup(long serial,UUID uuid,int entity,int collector,int amount,int itemId) {}
     @FunctionalInterface interface PickupDispatch { void complete(Pickup pickup)throws ProtocolException; }
-    /** Only a successfully decoded physical entity load can create this origin receipt. */
-    static final class LoadedExplorerReceipt {
+    /** Only a physical load or a proven stock-menu source can supply this exact tuple. */
+    static final class ExplorerOriginReceipt {
         private final StockLockedMapDelivery.ExplorerTarget target;
-        private LoadedExplorerReceipt(StockLockedMapDelivery.ExplorerTarget target){this.target=target;}
+        private ExplorerOriginReceipt(StockLockedMapDelivery.ExplorerTarget target){this.target=target;}
         StockLockedMapDelivery.ExplorerTarget target(){return target;}
     }
     private static final class Item {
@@ -238,7 +238,7 @@ public final class LiveItemEntities {
         Vec3 position, velocity;
         final ResidentRotation rotation;
         final WorldgenRandom.Legacy bodyRandom;
-        LoadedExplorerReceipt loadedExplorer;
+        ExplorerOriginReceipt explorerOrigin;
         boolean ground;
         int ticks,portalCooldown,unhurt;
         Item(int entity, UUID uuid, CompoundTag original, DroppedItem data, Vec3 position, Vec3 velocity,
@@ -428,6 +428,17 @@ public final class LiveItemEntities {
     }
     /** Create an ordinary physical item. The caller decrements the source in the same owner turn. */
     public Optional<View> drop(UUID thrower, Stack stack, Vec3 position, Vec3 velocity, int pickupDelay) throws IOException {
+        return drop(thrower,stack,position,velocity,pickupDelay,null);
+    }
+    /** The validated source menu withdraws exactly this tuple in the same owner turn. */
+    Optional<View> dropMenuStock(UUID thrower,Stack stack,Vec3 position,Vec3 velocity,int pickupDelay,
+                                 StockPlayInventoryOwner source)throws IOException{
+        var target=StockLockedMapDelivery.explorerTarget(stack);
+        return drop(thrower,stack,position,velocity,pickupDelay,
+                source!=null&&target!=null&&source.savedExplorerTarget(target)?new ExplorerOriginReceipt(target):null);
+    }
+    private Optional<View> drop(UUID thrower, Stack stack, Vec3 position, Vec3 velocity, int pickupDelay,
+                                ExplorerOriginReceipt origin) throws IOException {
         check();
         Objects.requireNonNull(stack); Objects.requireNonNull(position); Objects.requireNonNull(velocity);
         if (pickupDelay<0 || pickupDelay>32767 || !finite(position) || !finite(velocity)) return Optional.empty();
@@ -437,6 +448,7 @@ public final class LiveItemEntities {
         if (saved==null) return Optional.empty();
         activate(pos);
         var item=createItem(thrower,saved,position,velocity,pickupDelay);
+        item.explorerOrigin=origin;
         admit(item); dirty.add(pos); pendingTransfers=true;
         return Optional.of(view(item));
     }
@@ -1362,12 +1374,12 @@ public final class LiveItemEntities {
             PickupDispatch dispatch)throws ProtocolException {
         return pickup(player,collector,contact,inventory,selected,dispatch,r->{});
     }
-    /** The actual collecting player's owner receives provenance for a physical loaded item only. */
+    /** The actual collecting player's owner receives proven physical item provenance only. */
     int pickup(UUID player,int collector,Aabb contact,StockPlayInventoryOwner inventory,PickupDispatch dispatch)throws ProtocolException {
-        return pickup(player,collector,contact,inventory.inventory(),inventory.selected(),dispatch,inventory::receivedLoadedExplorer);
+        return pickup(player,collector,contact,inventory.inventory(),inventory.selected(),dispatch,inventory::receivedExplorerTarget);
     }
     private int pickup(UUID player,int collector,Aabb contact,PlayerInventory<Stack> inventory,int selected,
-            PickupDispatch dispatch,java.util.function.Consumer<LoadedExplorerReceipt> loadedTarget)throws ProtocolException {
+            PickupDispatch dispatch,java.util.function.Consumer<ExplorerOriginReceipt> provenTarget)throws ProtocolException {
         check(); Objects.requireNonNull(player); Objects.requireNonNull(contact); Objects.requireNonNull(inventory);
         Objects.requireNonNull(dispatch);
         int total=0;
@@ -1380,9 +1392,9 @@ public final class LiveItemEntities {
                 item.data.setCount(remaining); if (remaining==0) item.data.discard();
                 dirty.add(item.column()); pendingTransfers=true;
                 // Both complete and partial transfers insert into the real inventory.
-                // Grant just the exact stored tuple, not a client value or a new runtime drop.
-                if(item.loadedExplorer!=null&&item.loadedExplorer.target().equals(StockLockedMapDelivery.explorerTarget(stack)))
-                    loadedTarget.accept(item.loadedExplorer);
+                // Grant just the exact origin tuple, not a client value or an unproven runtime drop.
+                if(item.explorerOrigin!=null&&item.explorerOrigin.target().equals(StockLockedMapDelivery.explorerTarget(stack)))
+                    provenTarget.accept(item.explorerOrigin);
                 if (item.data.removed()){
                     remove(item);
                     if(collector>=0){
@@ -1489,7 +1501,7 @@ public final class LiveItemEntities {
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
         var target=StockLockedMapDelivery.explorerTarget(decoded.stack());
-        if(target!=null)loaded.loadedExplorer=new LoadedExplorerReceipt(target);
+        if(target!=null)loaded.explorerOrigin=new ExplorerOriginReceipt(target);
         return Optional.of(loaded);
     }
     private static int maximum(CompoundTag tag) {

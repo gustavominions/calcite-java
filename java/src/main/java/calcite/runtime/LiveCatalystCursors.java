@@ -3,15 +3,40 @@ package calcite.runtime;
 import calcite.game.BlockPos;
 import calcite.wire.NbtCodec.*;
 import calcite.world.ChunkPos;
+import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.*;
 
-/** Actual held, saved catalyst cursor owner: delayed, expired and far cursors. */
+/** Actual held catalyst cursor owner: delayed/expired/far and sealed solid active turns. */
 final class LiveCatalystCursors {
     private static final int MAX_CHARGE=1000,MAX_CURSORS=32;
     private static final StringTag ID=new StringTag("minecraft:sculk_catalyst");
     private static final String[] FACES={"down","up","north","south","west","east"};
     private static final Set<String> KEYS=Set.of("pos","charge","update_delay","decay_delay","facings");
+    private static final VanillaWorldRegistries REGISTRY=VanillaWorldRegistries.v26_4_1();
+    private static final int STONE=stock("stone"),SCULK=stock("sculk"),OBSIDIAN=stock("obsidian"),DEEPSLATE=stock("deepslate");
+    private static int stock(String name){return REGISTRY.blockStates().decode(new StringTag("minecraft:"+name));}
+    // Native non_corner(): x fastest, then y, then z. Corners and center omitted.
+    private record Step(int x,int y,int z){
+        BlockPos from(BlockPos p){return p.offset(x,y,z);}
+        boolean cardinal(){return Math.abs(x)+Math.abs(y)+Math.abs(z)==1;}
+    }
+    private static final Step[] OFFSETS=offsets();
+    private static Step[] offsets(){
+        var steps=new ArrayList<Step>(18);
+        for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+            int n=Math.abs(x)+Math.abs(y)+Math.abs(z);
+            if(n==1||n==2)steps.add(new Step(x,y,z));
+        }
+        return steps.toArray(Step[]::new);
+    }
+    private static boolean sealed(int state){
+        // Pinned stock facts: all four are nonreplaceable, nonfluid and
+        // full-sturdy on all six faces. Test strictly the exact state IDs.
+        return state==STONE||state==SCULK||state==OBSIDIAN||state==DEEPSLATE;
+    }
+    private record Active(boolean sculk,int movement){}
+    private record Pending(Cursor cursor,Active active){}
     private final TicketedStockLevel level;
     private final LivePlayWorld world;
     private final LiveBlockUpdates blocks;
@@ -67,6 +92,54 @@ final class LiveCatalystCursors {
     private static boolean far(BlockPos p,BlockPos origin){
         return Math.abs((long)p.x()-origin.x())>1024||Math.abs((long)p.y()-origin.y())>1024||Math.abs((long)p.z()-origin.z())>1024;
     }
+    // Read-only preflight. Every possible same-position, cardinal and
+    // wrap-around spread target is solid here. No vein placement, discharge
+    // write, sensor/shrieker placement, or diagonal movement can occur.
+    private Active sealedTurn(BlockPos pos){
+        var center=world.state(pos);
+        if(center.isEmpty()||!sealed(center.getAsInt()))return null;
+        int candidates=0;
+        for(int i=0;i<OFFSETS.length;i++){
+            var step=OFFSETS[i];var next=step.from(pos);
+            if(!BlockPos.unpack(next.pack()).equals(next))return null;
+            var state=world.state(next);
+            if(state.isEmpty()||!sealed(state.getAsInt()))return null;
+            if(step.cardinal()&&state.getAsInt()==SCULK)candidates|=1<<i;
+        }
+        return new Active(center.getAsInt()==SCULK,candidates);
+    }
+    private Cursor updateSealed(Cursor c,Active active,BlockPos origin){
+        int charge=c.charge(),faces=c.faces(),decay=c.decay();
+        var pos=c.pos();var random=fluids.random();
+        if(!active.sculk()){
+            if(decay==0)charge=0;
+        }else if(random.nextInt(10)==0){
+            // can_place_growth is false: the above cell was checked solid.
+            int dx=pos.x()-origin.x(),dy=pos.y()-origin.y(),dz=pos.z()-origin.z();
+            int distance=dx*dx+dy*dy+dz*dz;
+            if(random.nextInt(5)==0){
+                if(distance<16)charge--;
+                else{
+                    float outer=(float)Math.sqrt((double)distance)-4f;
+                    float factor=Math.min(outer*outer/400f,1f);
+                    charge-=Math.max(1,(int)((float)charge*factor*.5f));
+                }
+            }
+        }
+        if(charge<=0)return new Cursor(pos,charge,c.delay(),decay,faces);
+        // Native movement_pos always shuffles all 18 offsets, even when
+        // no destination is available. Substrate access is false for sculk.
+        int[] shuffled=new int[OFFSETS.length];
+        for(int i=0;i<shuffled.length;i++)shuffled[i]=i;
+        for(int i=shuffled.length;i>1;i--){
+            int j=random.nextInt(i),tmp=shuffled[i-1];shuffled[i-1]=shuffled[j];shuffled[j]=tmp;
+        }
+        int move=-1;
+        for(int direction:shuffled)if((active.movement()&(1<<direction))!=0)move=direction;
+        if(move>=0){pos=OFFSETS[move].from(pos);faces=0;}
+        else if(active.sculk())faces=0;
+        return new Cursor(pos,charge,1,active.sculk()?1:Math.max(0,decay-1),faces);
+    }
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
         if(!ID.equals(row.children().get("id")))return false;
         var f=row.children();
@@ -78,23 +151,30 @@ final class LiveCatalystCursors {
         if(state.isEmpty()||!ID.value().equals(blocks.name(state.getAsInt()))||
                 world.blockEntity(origin).filter(row::equals).isEmpty())return true;
 
-        var pending=new ArrayList<Cursor>(source.elements().size());
-        // Preflight every row before saving or emitting anything: a mixed
-        // active spread turn needs the not-yet-ported movement/vein/spread owner.
+        var pending=new ArrayList<Pending>(source.elements().size());
+        // Preflight every row before saving, drawing RNG or emitting anything.
+        // Exposed/vein active cells remain unsupported, including mixed batches.
         for(var saved:source.elements()){
             var c=read(saved);if(c==null)return true;
             if(far(c.pos(),origin))continue;
-            if(!BlockPos.unpack(c.pos().pack()).equals(c.pos())||
-                    (c.charge()>0&&c.delay()==0))return true;
-            pending.add(c);
+            if(!BlockPos.unpack(c.pos().pack()).equals(c.pos()))return true;
+            Active active=null;
+            if(c.charge()>0&&c.delay()==0){
+                active=sealedTurn(c.pos());
+                if(active==null)return true;
+            }
+            pending.add(new Pending(c,active));
         }
         var processed=new ArrayList<Cursor>(pending.size());
         var representatives=new HashMap<BlockPos,Integer>();
         var charges=new ChargeMap();
         var events=new ArrayList<Event>();
-        for(var c:pending){
+        for(var plan:pending){
+            var c=plan.cursor();
             if(c.charge()<=0){events.add(new Event(c.pos(),0));continue;}
-            var next=c.afterDelay();charges.add(next.pos(),next.charge());
+            var next=plan.active()==null?c.afterDelay():updateSealed(c,plan.active(),origin);
+            if(next.charge()<=0){events.add(new Event(next.pos(),0));continue;}
+            charges.add(next.pos(),next.charge());
             Integer index=representatives.get(next.pos());
             if(index==null){
                 representatives.put(next.pos(),processed.size());processed.add(next);
@@ -121,7 +201,7 @@ final class LiveCatalystCursors {
         // The Java owner publishes effects only after successful physical
         // persistence; preserve native event order within the saved turn.
         if(!after.equals(source)&&world.blockEntityField(origin,"cursors",after))
-            for(var event:events)fluids.event(event.pos(),3006,event.data());
+            for(var event:events)fluids.eventFrom(event.pos(),3006,event.data(),-1);
         return true;
     }
     void tick(Set<BlockPos.ChunkPos> columns)throws IOException{

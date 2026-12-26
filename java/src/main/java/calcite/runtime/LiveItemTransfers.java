@@ -38,15 +38,20 @@ public final class LiveItemTransfers {
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Caller removes the cursor only after this accepts its exact stack. */
-    public boolean cursor(Stack stack){
+    public boolean cursor(Stack stack){return cursor(stack,null);}
+    boolean cursor(Stack stack,StockPlayInventoryOwner source){
         check();
         if(stack==null)return false;
         var at=Objects.requireNonNull(toss.get());
-        try{return entities.drop(player,stack,at.position(),at.velocity(),40).isPresent();}
+        try{return entities.dropMenuStock(player,stack,at.position(),at.velocity(),40,source).isPresent();}
         catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Bind to InventoryMenu.World.commitSlotThrow. A rejected drop leaves the slot unchanged. */
     public boolean slot(InventoryMenu.World<Stack> menu,int slot,Stack before,Stack taken,Stack remainder){
+        return slot(menu,slot,before,taken,remainder,null);
+    }
+    boolean slot(InventoryMenu.World<Stack> menu,int slot,Stack before,Stack taken,Stack remainder,
+                 StockPlayInventoryOwner source){
         check();
         if(before==null||taken==null||!Objects.equals(menu.slot(slot),before)
                 ||before.item()!=taken.item()||!before.patch().equals(taken.patch())
@@ -54,7 +59,7 @@ public final class LiveItemTransfers {
         int left=before.count()-taken.count();
         if(left==0?remainder!=null:remainder==null||remainder.item()!=before.item()
                 ||remainder.count()!=left||!remainder.patch().equals(before.patch()))return false;
-        if(!cursor(taken))return false;
+        if(!cursor(taken,source))return false;
         menu.removeForPickupAll(slot,before,taken,remainder);
         menu.taken(slot,taken);
         return true;
