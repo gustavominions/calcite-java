@@ -631,6 +631,7 @@ final class OnlineServer {
                 var result = PreparedCohortService.runWithTicketedWorld(listener, opts.world, registry, verifier, policy,
                         presentation, callbacks, startupFactory, publications, chat, opts.rescueJournal==null?null:
                                 new PreparedCohortService.RescueOptions(opts.rescueJournal,opts.rescueBytes));
+                if(holder!=null)holder.confirmCohortStopped(result);
                 System.out.println("Stopped after " + result.ticks() + " ticks.");
             }
         }

@@ -13,13 +13,13 @@ import calcite.wire.ScalarItemStacks.Stack;
 import java.io.IOException;
 import java.util.*;
 
-/** Passive stock fixed non-map frame admission and immutable native pairing. */
+/** Passive stock fixed frame admission and immutable native pairing. */
 final class FixedFramePresentation {
-    record View(int entity,UUID uuid,BlockPos anchor,Vec3 position,List<byte[]> pairing){}
+    record View(int entity,UUID uuid,BlockPos anchor,Vec3 position,List<byte[]> pairing,Stack mapStack){}
     private static final ScalarItemStacks ITEMS=ScalarItemStacks.builtin();
     private static final Set<String> BOOLS=Set.of("Glowing","Invisible","Silent","NoGravity","CustomNameVisible");
     private record Candidate(UUID uuid,BlockPos at,int direction,boolean glow,byte flags,
-                             boolean silent,boolean noGravity,boolean nameVisible,Stack item,int rotation) {
+                             boolean silent,boolean noGravity,boolean nameVisible,Stack item,int rotation,boolean framedMap) {
         Vec3 position(){
             double sx=direction==4?-1:direction==5?1:0;
             double sy=direction==0?-1:direction==1?1:0;
@@ -44,12 +44,12 @@ final class FixedFramePresentation {
             if(rotation!=0)fields.add(new PlayEntityMetadata.Field(10,new PlayEntityMetadata.IntegerField(1,rotation)));
             if(!fields.isEmpty())packets.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,fields)));
             packets.add(bundle);
-            return new View(entity,uuid,at,position(),List.copyOf(packets));
+            return new View(entity,uuid,at,position(),List.copyOf(packets),framedMap?item:null);
         }
     }
     private static boolean flag(Map<String,Tag> m,String key){return EntityNumbers.byteOr(m.get(key),0)!=0;}
     static Optional<View> read(ChunkPos owner,CompoundTag row,int minY,java.util.function.Predicate<UUID> unique,
-                               java.util.function.IntSupplier reserve)throws IOException{
+                               java.util.function.IntSupplier reserve,java.util.function.IntPredicate mapEligible)throws IOException{
         var m=row.children();
         if(!(m.get("id") instanceof StringTag name)||!(name.value().equals("minecraft:item_frame")||name.value().equals("minecraft:glow_item_frame")))return Optional.empty();
         if(!(m.get("Fixed") instanceof ByteTag fixed)||fixed.value()!=1||m.containsKey("Passengers")||m.containsKey("RootVehicle")||
@@ -73,18 +73,27 @@ final class FixedFramePresentation {
             if(!(m.get("ItemRotation") instanceof ByteTag b)||b.value()<0||b.value()>7)return Optional.empty();
             rotation=b.value();
         }
-        Stack stack=null;
+        Stack stack=null;boolean framedMap=false;
         if(m.containsKey("Item")){
             if(!(m.get("Item") instanceof CompoundTag item))return Optional.empty();
             var result=StockItemData.fromSavedPlay(item);
             if(result.status()!=StockItemData.Read.DecodedStatus.OK||result.partial()||result.stack()==null)return Optional.empty();
             var savedStack=result.stack();
-            if(StockItemData.name(savedStack.item()).equals("minecraft:filled_map")||ITEMS.effective(savedStack,ScalarItemStacks.Component.MAP_ID)!=null)return Optional.empty();
+            boolean filled=StockItemData.name(savedStack.item()).equals("minecraft:filled_map");
+            var mapId=ITEMS.effective(savedStack,ScalarItemStacks.Component.MAP_ID);
+            if(filled||mapId!=null){
+                // Only an ordinary admitted saved map can enter the actual
+                // frame tick owner. No arbitrary map marks or map-like item.
+                if(!filled||!(mapId instanceof NumberValue id)||id.value()<0||
+                        savedStack.patch().size()!=1||savedStack.patch().getFirst().component()!=ScalarItemStacks.Component.MAP_ID||
+                        !mapEligible.test(id.value()))return Optional.empty();
+                framedMap=true;
+            }
             stack=new Stack(savedStack.item(),1,savedStack.patch());
         }
         var candidate=new Candidate(uuid,at,direction,name.value().equals("minecraft:glow_item_frame"),
                 (byte)((flag(m,"Invisible")?32:0)|(flag(m,"Glowing")?64:0)),
-                flag(m,"Silent"),flag(m,"NoGravity"),flag(m,"CustomNameVisible"),stack,rotation);
+                flag(m,"Silent"),flag(m,"NoGravity"),flag(m,"CustomNameVisible"),stack,rotation,framedMap);
         if(candidate.position().y()<(double)minY-64||!unique.test(uuid))return Optional.empty();
         int entity=reserve.getAsInt();if(entity<0)throw new IOException("invalid frame entity identity");
         return Optional.of(candidate.admit(entity));

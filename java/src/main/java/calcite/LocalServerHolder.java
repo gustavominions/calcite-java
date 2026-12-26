@@ -130,6 +130,16 @@ final class LocalServerHolder {
             if(stopped.get()||closed.get())return false;
             restart.set(true);return !stopped.get();
         }
+        /** Called after the real cohort's world and storage scope has returned.
+         * A retained rescue journal can be recovered by a separate cold
+         * start, but is not a clean receipt for an automatic local restart. */
+        synchronized void confirmCohortStopped(calcite.runtime.PreparedCohortService.Completion result)throws IOException {
+            refreshStop();
+            if(restart.get()&&!stopped.get()&&result.rescueDrain()==calcite.runtime.PreparedCohortService.RescueDrain.RETAINED){
+                restart.set(false);
+                throw new IOException("Local restart refused: rescue journal retained; full physical checkpoint not proven");
+            }
+        }
         private synchronized void completed(int status)throws IOException {
             refreshStop();
             if(status==0&&restart.get()&&!stopped.get())writeMarker(dir.resolve("restart"),nonce);

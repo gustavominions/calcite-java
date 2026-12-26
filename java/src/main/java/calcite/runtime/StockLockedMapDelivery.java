@@ -31,6 +31,10 @@ final class StockLockedMapDelivery {
     private final Thread owner=Thread.currentThread();
     private final StockMapScaling maps;
     private final Map<Integer,MapState> state=new HashMap<>();
+    // Registered ordinary live player lives, in the existing admission order.
+    // A fixed frame's native recipient is every in-play peer of its level,
+    // not everyone who holds the map or every peer on the server.
+    private final ArrayList<Carrier> carriers=new ArrayList<>();
     private final Set<Integer> refused=new HashSet<>(),unreadable=new HashSet<>();
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
@@ -60,7 +64,9 @@ final class StockLockedMapDelivery {
         return open(inventory,inPlay,()->null);
     }
     Carrier open(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> pose){
-        check();return new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose));
+        check();
+        var carrier=new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose));
+        carriers.add(carrier);return carrier;
     }
 
     private static MapStack map(Stack stack){return map(stack,false);}
@@ -161,6 +167,50 @@ final class StockLockedMapDelivery {
             refused.add(id);return null;
         }
     }
+    /** A deliberately narrow saved-only frame map. The native FRAME marker
+     * would be mutable when tracking is enabled, and unlocked rasters may be
+     * changed by a separate inventory owner; neither is admitted here. */
+    boolean fixedFrameMapEligible(int id){
+        check();
+        if(id<0||refused.contains(id)||unreadable.contains(id))return false;
+        var data=read(id);
+        if(!supported(data)||!data.locked()||data.tracking()||data.contents().frames()!=null)return false;
+        var held=state.get(id);
+        return held==null?StockSavedMapDecorations.read(data.contents())!=null:
+                held.data==data&&held.decorations.values().stream().toList().equals(held.initialDecorations);
+    }
+
+    private record FrameCarrier(Carrier carrier,Pose pose,boolean hasMap){}
+    void tickFixedFrame(String dimension,Stack stack)throws IOException{
+        check();Objects.requireNonNull(dimension);
+        // The physical fixed-frame admission has normalized count to one.
+        // No user/guest named coordinates ever enter through this route.
+        if(stack==null||stack.count()!=1||stack.item()!=FILLED_MAP||stack.patch().size()!=1)return;
+        var row=map(stack);
+        if(row==null||!fixedFrameMapEligible(row.id()))return;
+        var current=new ArrayList<FrameCarrier>();
+        var all=new IdentityHashMap<Carrier,FrameCarrier>();
+        for(var c:carriers){
+            if(c.inventory==null||!c.inPlay.getAsBoolean())continue;
+            var at=c.pose();
+            if(at==null)continue;
+            var found=new FrameCarrier(c,at,c.has(row.id()));
+            all.put(c,found);
+            // Only already registered real packet sinks may receive a frame
+            // payload; a connection's ordinary first inventory tick records it.
+            if(at.dimension().equals(dimension)&&c.publisher!=null)current.add(found);
+        }
+        if(current.isEmpty())return;
+        var held=get(row,current.getFirst().carrier());
+        if(held==null)return;
+        boolean settled=false;
+        for(var recipient:current){
+            settled=held.tickFrame(recipient,all,settled);
+            var h=held.find(recipient.carrier());
+            if(h!=null)held.send(h,recipient.carrier().publisher);
+        }
+    }
+
     private static final class Holding {
         final Carrier player;
         final String name;
@@ -252,6 +302,29 @@ final class StockLockedMapDelivery {
                         Optional.empty(),true,current==null?OptionalLong.empty():current.gameTime());
             return true;
         }
+        boolean tickFrame(FrameCarrier recipient,Map<Carrier,FrameCarrier> all,boolean settled){
+            var carrier=recipient.carrier();
+            if(find(carrier)==null)holders.add(new Holding(carrier,recipient.pose().name()));
+            // Native getHoldingPlayer then removes even an absent own icon
+            // when the recipient doesn't hold a matching ordinary map.
+            if(!recipient.hasMap())remove(recipient.pose().name());
+            boolean still=!recipient.pose().hidden();
+            // The native settled fast path is valid only when the preceding
+            // frame recipient saw no departed or hidden holder.
+            if(!settled)for(int i=0;i<holders.size();i++){
+                var h=holders.get(i);
+                var other=all.get(h.player);
+                if(other==null){holders.remove(i);remove(h.name);still=false;continue;}
+                if(other.pose().hidden()){
+                    still=false;
+                    if(h.player!=carrier)remove(h.name);
+                }
+            }
+            // No player icons are added by a frame tick, and this admitted
+            // map doesn't track FRAME icons or have named component entries.
+            return still;
+        }
+
         boolean send(Holding h,Predicate<List<byte[]>> output)throws IOException{
             boolean dirty=h.dirtyDecorations;
             boolean show=dirty&&h.decorationTick%5==0;
@@ -275,6 +348,7 @@ final class StockLockedMapDelivery {
         private StockPlayInventoryOwner inventory;
         private BooleanSupplier inPlay;
         private Supplier<Pose> position;
+        private Predicate<List<byte[]>> publisher;
         private Carrier(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> position){
             this.inventory=inventory;this.inPlay=inPlay;this.position=position;
         }
@@ -298,6 +372,7 @@ final class StockLockedMapDelivery {
         void tick(Predicate<List<byte[]>> output)throws IOException{
             check();Objects.requireNonNull(output);
             if(inventory==null||!inPlay.getAsBoolean())return;
+            publisher=output;
             var inv=inventory.inventory();
             int selected=inventory.selected();
             var order=ordinary(inv,TICK,selected);
@@ -328,6 +403,6 @@ final class StockLockedMapDelivery {
                 if(h!=null&&!held.send(h,output))return;
             }
         }
-        @Override public void close(){check();inventory=null;inPlay=null;position=null;}
+        @Override public void close(){check();carriers.remove(this);inventory=null;inPlay=null;position=null;publisher=null;}
     }
 }

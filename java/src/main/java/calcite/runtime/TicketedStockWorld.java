@@ -451,7 +451,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
         if(hooks instanceof LiveSimulationHooks live){
             live.blocks().bindFrameSignals(level,items);
-            items.bindFixedFrameTracking();
+            items.bindFixedFrameTracking(id->save.stockMapScaling().fixedFrameMapEligible(id),
+                    stack->save.stockMapScaling().tickFixedFrame(spec.dimension(),stack));
         }
         items.sheepColors(StockSheepColors.stock(),simulation::nextSheepColor);
         items.sunWearRandom(simulation::nextSunWearFloat);

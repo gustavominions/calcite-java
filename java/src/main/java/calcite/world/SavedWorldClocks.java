@@ -43,10 +43,12 @@ public final class SavedWorldClocks {
             Number ticks=number(fields.get("total_ticks"),null,"total_ticks");
             float partial=number(fields.get("partial_tick"),0f,"partial_tick").floatValue();
             float rate=number(fields.get("rate"),1f,"rate").floatValue();
-            boolean paused=number(fields.get("paused"),0,"paused").doubleValue()!=0.0;
+            boolean paused=clockBoolean(fields.get("paused"));
             if(!Float.isFinite(partial)||!Float.isFinite(rate)||rate<=0f)
                 throw new IllegalArgumentException("invalid world clock partial tick or rate");
-            byName.put(name,new Clock(name,ticks.longValue(),partial,rate,paused));
+            // Native number_float normalizes both signed zero and a
+            // negative double that rounds to zero as float.
+            byName.put(name,new Clock(name,ticks.longValue(),partial==0f?0f:partial,rate,paused));
         }
         var ordered=new ArrayList<Clock>();
         for(String name:NAMES)ordered.add(byName.getOrDefault(name,new Clock(name,0,0f,1f,false)));
@@ -101,13 +103,22 @@ public final class SavedWorldClocks {
         for(var clock:clocks){
             var state=new HashMap<String,Tag>();
             state.put("total_ticks",new LongTag(clock.totalTicks));
-            if(Float.floatToRawIntBits(clock.partialTick)!=0)
-                state.put("partial_tick",new FloatTag(clock.partialTick==0f?0f:clock.partialTick));
+            if(clock.partialTick!=0f)
+                state.put("partial_tick",new FloatTag(clock.partialTick));
             if(clock.rate!=1f)state.put("rate",new FloatTag(clock.rate));
             if(clock.paused)state.put("paused",new ByteTag((byte)1));
             fields.put(clock.name,new CompoundTag(state));
         }
         return new CompoundTag(fields);
+    }
+
+    /** Native NbtOps Codec.BOOL: every nonzero numeric tag, including
+     * infinities and NaN. Do not apply finite float/rate validation here. */
+    private static boolean clockBoolean(Tag value){
+        if(value==null)return false;
+        Number number=ChunkSidecarNbt.number(value);
+        if(number==null)throw new IllegalArgumentException("missing or invalid world clock paused");
+        return number.doubleValue()!=0.0;
     }
 
     private static Number number(Tag value,Number fallback,String field){

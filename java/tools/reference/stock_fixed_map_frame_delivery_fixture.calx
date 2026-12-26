@@ -1,0 +1,67 @@
+module rig.port_fixed_map_frame_delivery
+import nbt.snbt.{parse}
+import world.maps.{MapData,MapSent,Carrier,Carriers}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn wire(sent:MapSent?)->String{
+    let value=sent else return String("-")
+    let pixels=if let p=value.patch{MapPixels{width:u8.wrap(p.width),height:u8.wrap(p.height),x:u8.wrap(p.x),y:u8.wrap(p.y),colors:p.colors.copy()}}
+        else{MapPixels{width:0,height:0,x:0,y:0,colors:[]}}
+    var decorations:List<MapDecorationShown>?=none
+    if let shown=value.decorations{
+        var marks=List<MapDecorationShown>()
+        for m in shown{marks.push(MapDecorationShown{kind:m.kind,x:m.x,y:m.y,rot:m.rot,name:none})}
+        decorations=some(marks)
+    }
+    var w=Writer.new()
+    write_packet(ClientboundMapItemData{map:7,scale:value.scale,locked:value.locked,decorations:MapDecorationsShown{shown:decorations},patch:pixels},State.Play,mut w)
+    return hex(w.into_bytes())
+}
+fn person(id:i32,name:String,dimension:String,hidden:bool,has:bool)->Carrier{
+    return Carrier{entity:id,serial:1,name:name.copy(),dimension:dimension.copy(),x:800.0,z:800.0,y_rot:0.0f32,
+        maps:if has{[(String("minecraft:filled_map"),7)]}else{[]},hidden:hidden}
+}
+pub fn main(){
+    let overworld=String("minecraft:overworld")
+    let end=String("minecraft:the_end")
+    var d=MapData.fresh(64.0,64.0,1,false,false,overworld.copy());d.locked=true
+    for i in 0..16384{_=d.set_pixel(i,u8.wrap(i*73+11))}
+    let map=parse(String(#"{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":7}}"#))!
+    var a=person(1,String("a"),overworld.copy(),false,false)
+    var b=person(2,String("b"),overworld.copy(),false,true)
+    var c=person(3,String("c"),end.copy(),false,false)
+    for i in 0..18{
+        if i==4{b.maps=[]}
+        if i==6{a.hidden=true}
+        if i==8{a.hidden=false;b.maps=[(String("minecraft:filled_map"),7)]}
+        if i==11{c.maps=[(String("minecraft:filled_map"),7)]}
+        if i==13{c.dimension=overworld.copy()}
+        if i==15{c.dimension=end.copy()}
+        let players=Carriers.of([a.copy(),b.copy(),c.copy()])
+        for player in [a.copy(),b.copy(),c.copy()]{
+            var sent:String=String("-")
+            if not player.maps.is_empty(){
+                _=d.tick_carried_by(player.copy(),map.copy(),7,players,i64(i*10),none)
+                sent=wire(d.update_for(player.entity,player.serial))
+            }
+            println("{i} inventory {player.name} {sent}")
+        }
+        var settled=false
+        for player in [a.copy(),b.copy(),c.copy()]{
+            var sent:String=String("-")
+            if player.dimension==overworld{
+                settled=d.tick_carried_by(player.copy(),map.copy(),7,players,i64(i*10),some((99,(4,5,6),90)),settled)
+                sent=wire(d.update_for(player.entity,player.serial))
+            }
+            println("{i} frame {player.name} {sent}")
+        }
+    }
+}

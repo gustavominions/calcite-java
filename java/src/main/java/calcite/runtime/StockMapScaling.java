@@ -171,8 +171,17 @@ public final class StockMapScaling implements IntFunction<Integer> {
     }
     StockLockedMapDelivery.Carrier carrier(StockPlayInventoryOwner inventory,java.util.function.BooleanSupplier active,
             java.util.function.Supplier<StockLockedMapDelivery.Pose> pose){
+        return delivery().open(inventory,active,pose);
+    }
+    private StockLockedMapDelivery delivery(){
         if(delivery==null)delivery=new StockLockedMapDelivery(this);
-        return delivery.open(inventory,active,pose);
+        return delivery;
+    }
+    /** Admission from the physical fixed-frame owner, not a client map ID. */
+    boolean fixedFrameMapEligible(int id){return delivery().fixedFrameMapEligible(id);}
+    /** Only the actual fixed frame's due tracker turn invokes this callback. */
+    void tickFixedFrame(String dimension,Stack stack)throws java.io.IOException{
+        delivery().tickFixedFrame(dimension,stack);
     }
     public StockMapScaling(Store store) { this.store = Objects.requireNonNull(store); }
 

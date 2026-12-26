@@ -178,8 +178,10 @@ public final class PreparedCohortService {
     }
     public record TransferResult(Transfer request,boolean moved,Optional<String> failure) {}
     public record Exit(Optional<UUID> player,boolean saved,Optional<String> failure) {}
-    public record Completion(long ticks,List<Exit> exits) {
-        public Completion {exits=List.copyOf(exits);}
+    public enum RescueDrain { NOT_CONFIGURED, RETIRED, RETAINED }
+    public record Completion(long ticks,List<Exit> exits,RescueDrain rescueDrain) {
+        public Completion {exits=List.copyOf(exits);Objects.requireNonNull(rescueDrain);}
+        public Completion(long ticks,List<Exit> exits){this(ticks,exits,RescueDrain.NOT_CONFIGURED);}
     }
     /** Owner-confined packet delivery for a live plugin callback. */
     @FunctionalInterface public interface PluginMessages {
@@ -1563,11 +1565,19 @@ public final class PreparedCohortService {
                 if(acceptFailure.get()!=null)throw acceptFailure.get();
                 shutdown.enter("connection accept thread");
                 accept.interrupt();accept.join();
+                RescueDrain drain=rescue==null?RescueDrain.NOT_CONFIGURED:RescueDrain.RETAINED;
                 if(rescue!=null&&worldFactory!=null&&exits.stream().allMatch(exit->exit.failure().isEmpty()&&(exit.player().isEmpty()||exit.saved()))){
+                    // The resource scope used to close these after the checkpoint.
+                    // No still-running cohort storage task may publish behind a
+                    // completed rescue receipt (CAL-3250). Peer tasks may depend
+                    // on storage; fence them first, as the existing scope does.
+                    shutdown.enter("connection and storage lanes drain");
+                    peers.close();
+                    storage.close();
                     shutdown.enter("rescue journal checkpoint");
-                    world.checkpointDrainedRescue();
+                    if(world.checkpointDrainedRescue())drain=RescueDrain.RETIRED;
                 }
-                return new Completion(ticks.completedTicks(),exits);
+                return new Completion(ticks.completedTicks(),exits,drain);
             }finally{
                 shutdown.enter("listener, storage and saved world release");
                 gates.stop();accept.interrupt();

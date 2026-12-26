@@ -278,6 +278,7 @@ public final class LiveItemEntities {
         final List<CompoundTag> untouched = new ArrayList<>();
         FixedFrameSignals frames;
         FrameColumn frameIndex;
+        List<FixedMapRun> fixedMaps=List.of();
         Column(ItemEntityAnvil.Snapshot saved) { this.saved=saved; }
     }
     private final Thread owner = Thread.currentThread();
@@ -295,8 +296,20 @@ public final class LiveItemEntities {
         return fields.containsKey("Passengers")||fields.containsKey("RootVehicle")||fields.containsKey("Vehicle");
     }
     private final HashSet<UUID> fixedFrameUuids=new HashSet<>();
-    void bindFixedFrameTracking(){
+    private final HashSet<ChunkPos> fixedMapColumns=new HashSet<>();
+    @FunctionalInterface interface FixedMapTick {void tick(Stack stack)throws IOException;}
+    private static final class FixedMapRun {
+        final Stack stack;
+        boolean started;
+        int runs;
+        FixedMapRun(Stack stack){this.stack=stack;}
+    }
+    private java.util.function.IntPredicate fixedMapEligible=id->false;
+    private FixedMapTick fixedMapTick=stack->{};
+    void bindFixedFrameTracking(){bindFixedFrameTracking(id->false,stack->{});}
+    void bindFixedFrameTracking(java.util.function.IntPredicate eligible,FixedMapTick tick){
         check();if(trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame tracker must bind before activation");
+        fixedMapEligible=Objects.requireNonNull(eligible);fixedMapTick=Objects.requireNonNull(tick);
         trackFixedFrames=true;
     }
     private final Map<UUID,Item> items = new LinkedHashMap<>();
@@ -448,7 +461,7 @@ public final class LiveItemEntities {
                             int id=ids.getAsInt();
                             if(id>=0&&itemBodySeeds!=null)itemBodySeeds.applyAsLong(id);
                             return id;
-                        }).ifPresent(frameViews::add);
+                        },fixedMapEligible).ifPresent(frameViews::add);
                 continue;
             }
             var item=parsed.orElseThrow();
@@ -458,7 +471,12 @@ public final class LiveItemEntities {
         }
         // Read-only projection; the original rows remain untouched in the sidecar.
         column.frames=FixedFrameSignals.read(pos,column.untouched);
-        if(!frameViews.isEmpty())column.frameIndex=new FrameColumn(pos,List.copyOf(frameViews));
+        if(!frameViews.isEmpty()){
+            column.frameIndex=new FrameColumn(pos,List.copyOf(frameViews));
+            column.fixedMaps=frameViews.stream().filter(frame->frame.mapStack()!=null)
+                    .map(frame->new FixedMapRun(frame.mapStack())).toList();
+            if(!column.fixedMaps.isEmpty())fixedMapColumns.add(pos);
+        }
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
         for (var item : loaded) admit(item);
     }
@@ -474,6 +492,22 @@ public final class LiveItemEntities {
             if(column!=null&&column.frameIndex!=null&&listed.test(at)&&sent.test(at))found.add(column.frameIndex);
         }
         return List.copyOf(found);
+    }
+    private void tickFixedMaps(PreparedResidents cut)throws IOException{
+        if(fixedMapColumns.isEmpty())return;
+        // Native Hanging.frame starts needs_sync=true; its tracker runs once
+        // at admission and afterward only while ticking (the passive frame
+        // has no further dirty motion). framed_map runs before increment.
+        var listed=cut.listing==null?cut.active:cut.listed;
+        for(var at:listed){
+            if(!fixedMapColumns.contains(at))continue;
+            var column=columns.get(at);if(column==null||column.fixedMaps.isEmpty())continue;
+            for(var map:column.fixedMaps){
+                if(map.started&&!cut.active.contains(at))continue;
+                if(map.runs%10==0)fixedMapTick.tick(map.stack);
+                map.started=true;map.runs++;
+            }
+        }
     }
     java.util.OptionalInt frameSignal(calcite.game.BlockPos pos,calcite.game.FlowingFluid.Direction dir){
         check();
@@ -1287,6 +1321,7 @@ public final class LiveItemEntities {
         try{
             if(!cut.matches(current,listing))return false;
             tickResidents(cut,gameTime,difficulty,includeNatural);
+            tickFixedMaps(cut);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
             return true;
         }finally{preparedResidents=null;}
@@ -1558,6 +1593,7 @@ public final class LiveItemEntities {
         if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
         var removed=columns.remove(pos);
         if (removed!=null) {
+            fixedMapColumns.remove(pos);
             if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views())fixedFrameUuids.remove(frame.uuid());
             var group=itemColumns.remove(pos);
             if(group!=null)for(var item:group.values())items.remove(item.uuid,item);
