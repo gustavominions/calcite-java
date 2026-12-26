@@ -384,9 +384,8 @@ public final class SavedWorldStart implements AutoCloseable {
             if(held==null)throw new IOException("world session.lock is already held");
             StorageProviderPin.requireAnvil(root);
             if(!preflight)markExclusiveLock(lockPath,channel,created);
-            // A rescue journal owns publication of its world files. Convert legacy metadata
-            // in a separate exclusive open before attaching that journal.
-            if(setup!=null)RescueLevelIdentity.preflight(root);
+            // The rescue owner validates read-only current metadata under this lease
+            // before publication, waiting only for temporarily held level inputs.
             StockWorldRescue.Recovered deferred=null;
             if(setup!=null){
                 if(reopenedFirstLevel)deferred=StockWorldRescue.recover(root,setup.directory(),setup.level(),setup.maxBytes(),held);

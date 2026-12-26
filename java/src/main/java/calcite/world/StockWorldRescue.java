@@ -46,8 +46,11 @@ final class StockWorldRescue implements AutoCloseable {
             if (Files.exists(p, NOFOLLOW_LINKS) && !Files.readAttributes(p, BasicFileAttributes.class, NOFOLLOW_LINKS).isDirectory())
                 throw new IOException("rescue path is not a real directory: " + p);
         }
+        // Wait only while the exclusive owner is still validating level
+        // metadata and has not created or changed any journal/attempt.
+        // Legacy migration remains a separate open before rescue starts.
+        var fallback=RescueLevelIdentity.startup(world,directory,lease);
         Files.createDirectories(directory);
-        var fallback=RescueLevelIdentity.beforeRetirement(world,directory);
         RescuePastMarks.beforeRetirement(world,directory);
         RescueRetirement.resume(directory,level,lease);
         NativeRecoveryAttempt.resume(world,directory,level,lease);

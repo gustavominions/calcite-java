@@ -1,0 +1,111 @@
+module rig.port_tracking_multiple_fixed_frames
+import nbt.snbt.{parse}
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import world.hanging.{data_2d}
+import world.maps.{MapData,MapSent,Carrier,Carriers}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn wire(sent:MapSent?)->String{
+    let value=sent else return String("-")
+    let pixels=if let p=value.patch{MapPixels{width:u8.wrap(p.width),height:u8.wrap(p.height),x:u8.wrap(p.x),y:u8.wrap(p.y),colors:p.colors.copy()}}
+        else{MapPixels{width:0,height:0,x:0,y:0,colors:[]}}
+    var decorations:List<MapDecorationShown>?=none
+    if let shown=value.decorations{
+        var marks=List<MapDecorationShown>()
+        for m in shown{marks.push(MapDecorationShown{kind:m.kind,x:m.x,y:m.y,rot:m.rot,name:none})}
+        decorations=some(marks)
+    }
+    var w=Writer.new()
+    write_packet(ClientboundMapItemData{map:7,scale:value.scale,locked:value.locked,decorations:MapDecorationsShown{shown:decorations},patch:pixels},State.Play,mut w)
+    return hex(w.into_bytes())
+}
+fn person(id:i32,name:String,dimension:String,hidden:bool,has:bool)->Carrier{
+    return Carrier{entity:id,serial:1,name:name.copy(),dimension:dimension.copy(),x:800.0,z:800.0,y_rot:0.0f32,
+        maps:if has{[(String("minecraft:filled_map"),7)]}else{[]},hidden:hidden}
+}
+fn saved(data:MapData)->MapData{
+    var bytes=List<u8>()
+    data.pack().write_unnamed(mut bytes)
+    var at=0usize;var quota=Accounter.unlimited()
+    let tag=read_unnamed(bytes,mut at,mut quota)!
+    assert(at==bytes.len(),"whole physical saved map")
+    var errors=List<String>()
+    let out=MapData.read(tag,mut errors)!
+    assert(errors.is_empty(),"canonical physical map")
+    return out
+}
+fn rows(data:MapData)->String{
+    let Tag.Compound(m)=data.pack() else panic("packed")
+    let Tag.List(entries)=m["frames"] else panic("frame rows")
+    assert(entries.len()==7,"seven saved anchors retained")
+    var signature=List<String>()
+    for entry in entries{
+        let Tag.Compound(fr)=entry else panic("frame")
+        let Tag.Int(entity)=fr["entity_id"] else panic("entity")
+        let Tag.Int(rotation)=fr["rotation"] else panic("rotation")
+        let Tag.IntArray(at)=fr["pos"] else panic("pos")
+        signature.push("{entity}:{rotation}:{at[0]},{at[1]},{at[2]}")
+    }
+    return signature.join(" ")
+}
+pub fn main(){
+    let over=String("minecraft:overworld")
+    let end=String("minecraft:the_end")
+    var raster=MapData.fresh(64.0,64.0,1,true,false,over.copy());raster.locked=true
+    for i in 0..16384{_=raster.set_pixel(i,u8.wrap(i*73+11))}
+    let Tag.Compound(orig)=raster.pack() else panic("orig")
+    var m=orig
+    m.insert(String("frames"),Tag.List([
+        parse(String(#"{pos:[I;12,64,4],rotation:0,entity_id:500}"#))!,
+        parse(String(#"{pos:[I;1,64,4],rotation:0,entity_id:101}"#))!,
+        parse(String(#"{pos:[I;4,64,4],rotation:180,entity_id:99}"#))!,
+        parse(String(#"{pos:[I;2,64,8],rotation:90,entity_id:501}"#))!,
+        parse(String(#"{pos:[I;2,64,13],rotation:-90,entity_id:502}"#))!,
+        parse(String(#"{pos:[I;4,64,10],rotation:270,entity_id:503}"#))!,
+        parse(String(#"{pos:[I;5,64,9],rotation:180,entity_id:504}"#))!]))
+    var file=List<u8>()
+    Tag.Compound(m).write_unnamed(mut file)
+    var at_file=0usize;var quota_file=Accounter.unlimited()
+    let tag=read_unnamed(file,mut at_file,mut quota_file)!
+    var errors=List<String>()
+    var d=MapData.read(tag,mut errors)!
+    assert(errors.is_empty() and at_file==file.len(),"old physical source")
+    let stack=parse(String(#"{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":7}}"#))!
+    let near=person(1,String("peer1"),over.copy(),false,false)
+    let far=person(2,String("peer2"),over.copy(),false,false)
+    let other=person(3,String("peer3"),end.copy(),false,false)
+    let players=Carriers.of([near.copy(),far.copy(),other.copy()])
+    for time in [0,10,20,30,32]{
+        let base=if time==32{103}else{101}
+        for spec in [(base,(4,64,4),4),(base+1,(1,64,4),5)]{
+            let (entity,at,dir)=spec
+            let (x,y,z)=at
+            let rotation=data_2d(dir)*90
+            println("receipt {entity} {x},{y},{z} {rotation} {time}")
+            var settled=false
+            for pair in [(String("near"),near.copy()),(String("far"),far.copy())]{
+                let (label,player)=pair
+                settled=d.tick_carried_by(player.copy(),stack.copy(),7,players,i64(time),some((entity,at,rotation)),settled)
+                println("run {time} {label} {wire(d.update_for(player.entity,player.serial))}")
+            }
+            println("run {time} other -")
+        }
+        assert(d.dirty==(time==0 or time==32),"native dirty row identity changes only")
+        if time==0 or time==32{println("rows {rows(d.copy())}")}
+        d.dirty=false
+    }
+    var cold=saved(d)
+    println("cold rows {rows(cold.copy())}")
+    var holder=person(4,String("peer4"),over,false,true)
+    holder.x=4.0;holder.z=4.0
+    _=cold.tick_carried_by(holder.copy(),stack,7,Carriers.of([holder.copy()]),0,none)
+    println("cold {wire(cold.update_for(holder.entity,holder.serial))}")
+}

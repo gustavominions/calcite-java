@@ -59,6 +59,46 @@ exact primary/archive/backup bytes and untouched physical Anvil sibling
 are checked at their respective publication cuts, then on cold reopen.
 A denied read, readable incompatible data, decoder quota, invalid
 previous metadata, mismatched journal identity or an ambiguous
-retirement remains refused. Native time/size-only identity, timed
+retirement remains refused. Native time/size-only identity, generalized timed
 retry and provider-specific recovery are not claimed. No storage
 authorization or rejoin behavior changes.
+
+## Bounded startup read wait (CAL-3121 `unread_at_start`)
+
+Pinned native `src/test/cal_3121.calx` (original hash above) was
+compiled with the unchanged `unread_at_start` four-case body and only
+its required imports, helpers and entry point (targeted source SHA-256
+`9ad095a277ac812fe5a1ba4bdd1540700e3f21d99f57cae31a62a55477277c7c`,
+binary SHA-256
+`cbccc7b5b752b927bca778d8b052ec9b12c5e387e69d0b9e641300b8c52ba60b`,
+compiler ff3db0faa923). Native output:
+`native CAL-3121 unread_at_start() 4 physical cases ok`. Both primary
+and previous inputs were genuinely held, both with timed expiry and a
+release after one second; the untouched journal recovers next time.
+
+Native `check_level` returns Unread before selecting a backup or
+replaying anything. `recover_with` uses 250ms pauses and 5s ordinary
+patience, or 60s for a Windows sharing/lock/access-denied condition.
+The Java exclusive startup owner now waits within one shared monotonic
+budget for an actual NIO access denial of either level input and, on
+Windows, the recognized sharing/lock equivalents. It restarts the
+read-only metadata validation and fallback capture together, with the
+world lease retained, before creating or changing any recovery state.
+After release the existing exact hash/matching journal and metadata
+checks still must succeed. A timeout preserves the original denial;
+an interruption propagates with the interrupted flag restored.
+
+The physical Java fixtures hold each real level input on POSIX and
+release it while a competing startup still owns the lease (primary,
+previous), retain the refusal through the bounded wait (primary,
+previous), and exercise an interrupted wait and a valid-but-other
+primary after release. Pending journal and terrain bytes and backup
+remain intact while held; exact recovery and cold startup are checked.
+The NIO reason classifier also checks Windows sharing/lock, wrong
+target, missing file, generic IO and parse refusal controls. Actual
+Windows held-file execution was not run here. This scoped wait does
+not change file permissions, infer absence or damage from a refusal,
+relax hash identity, retry an unknown IO failure, delay private-copy
+preview, or rerun partially performed recovery writes. Native time/
+size-only identity, generalized retry of later recovery stages and
+provider-specific recovery remain outside this slice.

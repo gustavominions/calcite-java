@@ -149,6 +149,8 @@ public final class InterruptedBelowZeroRetrogenTest {
             expectRejected(with(original,"retrogen",new CompoundTag(Map.of("target_status",new StringTag("minecraft:terrain"),
                     "statuses_to_rerun",RETRO.children().get("statuses_to_rerun"),"has_below_zero_retrogen",new ByteTag((byte)1)))));
             ChunkNbtDocument full,decorated;
+            var retainedA=new ChunkPos(1,0);var retainedB=new ChunkPos(-1,-1);
+            Map<ChunkPos,ChunkNbtDocument> retainedNeighbors;
             try(var owner=SavedWorldStart.open(root)){
                 var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
                 var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
@@ -173,6 +175,25 @@ public final class InterruptedBelowZeroRetrogenTest {
                 assert passes==1:"terrain did not run exactly one feature pass";
                 var columns=resumed.cohort().take().orElseThrow();
                 decorated=parkedFeatures(original,columns.get(CENTER));
+                var retained=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();
+                for(var p:List.of(retainedA,retainedB)){
+                    var old=with(with(with(input(p,false),"retrogen",RETRO),"blending_data",BLENDING),"isLightOn",new ByteTag((byte)0));
+                    var parked=parkedFeatures(old,columns.get(p));
+                    // Preserve mixed real cave quart IDs, distinct from the fixed plains generator
+                    // and from this neighbor's existing final per-block biome palette.
+                    var caveIds=List.of("lush_caves","dripstone_caves","deep_dark").stream()
+                            .map(n->REG.biomes().decode(new StringTag("minecraft:"+n))).toList();
+                    for(int y=-4;y<0;y++){
+                        var section=parked.section(y).orElseThrow();
+                        var q=section.palette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes()).orElseThrow();
+                        for(int i=0;i<64;i++)q.set(i,caveIds.get(Math.floorMod(i+y+p.x(),3)));
+                        parked=parked.withSection(section.withPalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes(),q));
+                    }
+                    if(p.equals(retainedB))parked=with(parked,"status",new StringTag("minecraft:initialize_light"));
+                    assert LegacyProtoCompletion.parkedRetrogen(parked,-64,24);
+                    retained.put(p,parked);
+                }
+                retainedNeighbors=Map.copyOf(retained);
                 assert LegacyProtoCompletion.parkedRetrogen(decorated,-64,24);
                 full=resumed.finish().save(columns).orElseThrow().document();
                 assert full.status().orElseThrow().equals("minecraft:full")&&!full.tag().children().containsKey("retrogen");
@@ -221,6 +242,96 @@ public final class InterruptedBelowZeroRetrogenTest {
                     System.out.println("CAL-3243 "+stage.status().orElseThrow()+" target "+((CompoundTag)stage.tag().children().get("retrogen")).children().get("target_status")+" restart: same FULL bytes "+completed.bytes().length+", no feature replay, "+(required.size()-1)+" unchanged FULL neighbors");
                 }
             }
+            // Native SAVED_DECORATED is a saved-terrain dependency with no
+            // decoration to replay. In an already-decorated resume cohort, two
+            // real neighboring parked slices are read only and not promoted.
+            write(folder,decorated);
+            var retainedBytes=new HashMap<ChunkPos,ByteBuffer>();
+            for(var entry:retainedNeighbors.entrySet()){
+                write(folder,entry.getValue());
+                retainedBytes.put(entry.getKey(),ByteBuffer.wrap(read(folder,entry.getKey())));
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                int passes=0;
+                for(;;){if(resumed.cohort().nextDecoration()!=null)passes++;if(!resumed.cohort().advance())break;}
+                assert passes==0;
+                assert resumed.cohort().lateDecorations().isEmpty();
+                var cols=resumed.cohort().take().orElseThrow();
+                assert resumed.cohort().lateDecorations().isEmpty();
+                int quartChecks=0;
+                for(var entry:retainedNeighbors.entrySet()){
+                    var retained=cols.get(entry.getKey()).terrain();
+                    for(int y=-4;y<20;y++){
+                        var expectedQ=entry.getValue().section(y).orElseThrow()
+                                .palette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes()).orElseThrow();
+                        var actualQ=retained.storageSection(y,GeneratedBlockRegistry.stock(),true)
+                                .palette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes()).orElseThrow();
+                        for(int i=0;i<64;i++){assert expectedQ.get(i)==actualQ.get(i);quartChecks++;}
+                    }
+                }
+                assert quartChecks==3072;
+                var result=resumed.finish().save(cols).orElseThrow().document();
+                assert Arrays.equals(result.bytes(),full.bytes())&&Arrays.equals(read(folder,CENTER),full.bytes());
+                for(var p:required)if(!p.equals(CENTER)){
+                    var want=retainedBytes.getOrDefault(p,previous.get(p));
+                    assert want.equals(ByteBuffer.wrap(read(folder,p))):p;
+                }
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                assert Arrays.equals(disk.load(CENTER).orElseThrow().document().bytes(),full.bytes());
+                for(var p:retainedNeighbors.keySet()){
+                    var actual=ChunkNbtDocument.read(read(folder,p));
+                    assert LegacyProtoCompletion.parkedRetrogen(actual,-64,24);
+                    assert retainedBytes.get(p).equals(ByteBuffer.wrap(actual.bytes()));
+                }
+            }
+            // A changed parked neighbor invalidates the detached cohort before
+            // the center can be committed, even if only its metadata changed.
+            write(folder,decorated);byte[] staleCenter=read(folder,CENTER);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                while(resumed.cohort().advance()){}
+                var cols=resumed.cohort().take().orElseThrow();
+                var newer=with(retainedNeighbors.get(retainedA),"fixture:neighbor_cut",new IntTag(3243));
+                write(folder,newer);byte[] newerBytes=read(folder,retainedA);
+                try{resumed.finish().save(cols);throw new AssertionError("stale neighboring proof committed");}
+                catch(IOException refused){assert refused.getMessage().contains("neighborhood changed");}
+                assert Arrays.equals(staleCenter,read(folder,CENTER))&&Arrays.equals(newerBytes,read(folder,retainedA));
+                write(folder,retainedNeighbors.get(retainedA));
+            }
+            // A feature pass still due may write into the adjacent protochunk.
+            // Without that owner this is refused instead of treating it as FULL.
+            write(folder,original);byte[] activeCenter=read(folder,CENTER);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("active decoration with retained dependency admitted");}
+                catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency");}
+                assert Arrays.equals(activeCenter,read(folder,CENTER));
+                for(var p:retainedNeighbors.keySet())assert retainedBytes.get(p).equals(ByteBuffer.wrap(read(folder,p)));
+            }
+            write(folder,decorated);
+            var undecorated=with(retainedNeighbors.get(retainedA),"status",new StringTag("minecraft:terrain"));
+            write(folder,undecorated);byte[] undecoratedBytes=read(folder,retainedA);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("undecorated dependency admitted");}
+                catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency");}
+                assert Arrays.equals(decorated.bytes(),read(folder,CENTER))&&Arrays.equals(undecoratedBytes,read(folder,retainedA));
+            }
+            for(var p:retainedNeighbors.keySet()){
+                write(folder,input(p,false));
+                assert previous.get(p).equals(ByteBuffer.wrap(read(folder,p)));
+            }
+            System.out.println("CAL-3243 retained decorated dependencies: 2 real parked neighbor bodies unchanged, 222 FULL neighbors unchanged, exact "+full.bytes().length+" center FULL, 3072 exact retained quarts, two active-decoration refusals and stale neighbor CAS refusal");
             // The already-lit native owner holds the saved layers and schedules,
             // skips initial mobs because it is upgrading, and clears retrogen at FULL.
             var queues=new SavedChunkTicks.Queues(List.of(

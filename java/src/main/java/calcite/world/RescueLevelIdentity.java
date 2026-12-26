@@ -4,10 +4,13 @@ import calcite.wire.NbtCodec;
 import java.io.IOException;
 import java.io.ByteArrayInputStream;
 import java.io.EOFException;
+import java.io.InterruptedIOException;
 import java.io.UTFDataFormatException;
 import java.util.zip.ZipException;
 import calcite.wire.ProtocolException;
 import java.nio.file.Files;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
 import java.nio.channels.FileLock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -17,6 +20,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
@@ -91,7 +95,7 @@ final class RescueLevelIdentity {
     }
 
     /** Existing metadata migration precondition, except at a genuine missing/damaged-primary cut. */
-    static void preflight(Path world)throws IOException {
+    private static void preflight(Path world,boolean windows)throws IOException {
         if(absent(world.resolve("level.dat"))){
             requireCurrent(read(world.resolve("level.dat_old")),"level.dat_old");
             return;
@@ -100,15 +104,59 @@ final class RescueLevelIdentity {
         // failed read/parse is eligible for the distinct bounded damage test.
         try{WorldMetadataMigration.open(world,true);}
         catch(IOException failed){
-            if(!source(world).previous())throw failed;
+            // A denied read isn't malformed metadata. Retry the read-only
+            // startup preflight as a whole rather than choosing a backup.
+            if(retryableStartupRead(world,failed,windows)||!source(world).previous())throw failed;
         }
+    }
+
+    /** Only the actual exclusive startup owner waits for temporarily held
+     * level metadata (CAL-3121). Both validation and fallback capture are
+     * read-only here; never retry a partially applied journal or writer. */
+    static Fallback startup(Path world,Path rescue,FileLock lease)throws IOException {
+        boolean windows=System.getProperty("os.name","").startsWith("Windows");
+        long budget=TimeUnit.SECONDS.toNanos(windows?60:5);
+        long first=0;boolean waited=false;
+        for(;;){
+            if(!lease.isValid()||lease.isShared())throw new IOException("level startup requires the exclusive world lease");
+            try{
+                preflight(world,windows);
+                return beforeRetirement(world,rescue);
+            }catch(IOException failure){
+                if(!retryableStartupRead(world,failure,windows))throw failure;
+                long now=System.nanoTime();
+                if(!waited){first=now;waited=true;}
+                long left=budget-(now-first);
+                if(left<=0)throw failure;
+                try{TimeUnit.NANOSECONDS.sleep(Math.min(left,TimeUnit.MILLISECONDS.toNanos(250)));}
+                catch(InterruptedException interrupted){
+                    Thread.currentThread().interrupt();
+                    var stopped=new InterruptedIOException("recovery level read interrupted");
+                    stopped.initCause(interrupted);stopped.addSuppressed(failure);throw stopped;
+                }
+            }
+        }
+    }
+
+    /** NIO's exact access denial / Windows sharing reason on just the two
+     * level input names. Unknown IO, invalid NBT, structural/policy refusal,
+     * journal/directory denial and no-such-file stay immediate failures. */
+    static boolean retryableStartupRead(Path world,IOException failure,boolean windows){
+        if(!(failure instanceof FileSystemException file))return false;
+        String path=file.getFile();
+        if(!world.resolve("level.dat").toString().equals(path)&&!world.resolve("level.dat_old").toString().equals(path))return false;
+        if(failure instanceof AccessDeniedException)return true;
+        if(!windows)return false;
+        String reason=file.getReason();
+        return reason!=null&&(reason.equalsIgnoreCase("The process cannot access the file because it is being used by another process")
+                ||reason.equalsIgnoreCase("The process cannot access the file because another process has locked a portion of the file"));
     }
 
     /** A retirement mark attests an earlier saved primary, not a now
      * missing or damaged one. Preserve it and its logs for explicit inspection.
      * If the primary needs a journal replacement, the writer must not start
      * with the fallback identity or an unreadable file as its new base. */
-    static Fallback beforeRetirement(Path world,Path rescue)throws IOException {
+    private static Fallback beforeRetirement(Path world,Path rescue)throws IOException {
         var source=source(world);
         if(!source.previous())return null;
         for(String name:new String[]{"retiring.bin","retiring.bin.part"}){

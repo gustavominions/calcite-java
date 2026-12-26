@@ -263,9 +263,9 @@ final class StockLockedMapDelivery {
                 !held.partialSavedProjection&&held.data==data&&held.decorations.values().stream().toList().equals(held.initialDecorations);
     }
 
-    /** The only new tracking profile is a canonical single saved
-     * frame at the actual held physical fixed anchor. No new frame
-     * index position, guest label or mutable raster is admitted. */
+    /** The tracking profile is an existing canonical saved frame
+     * at the actual held physical fixed anchor. No new frame index
+     * position, guest label or mutable raster is admitted. */
     boolean fixedFrameMapEligible(int id,String dimension,calcite.game.BlockPos anchor){
         if(fixedFrameMapEligible(id))return true;
         check();
@@ -321,7 +321,8 @@ final class StockLockedMapDelivery {
         if(after==null)return false;
         if(!after.equals(before)){
             if(!maps.replaceFrame(held.id,before,after))return false;
-            if(before.frameEntity()!=frame.entity())held.remove("frame-"+before.frameEntity());
+            int old=before.frameEntity(frame.anchor());
+            if(old!=frame.entity())held.remove("frame-"+old);
             held.data=after;
         }
         held.decorate("frame-"+frame.entity(),1,frame.anchor().x(),frame.anchor().z(),frame.rotation(),

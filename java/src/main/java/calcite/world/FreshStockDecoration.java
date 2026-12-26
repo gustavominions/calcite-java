@@ -68,7 +68,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
-    private final java.util.Set<ChunkPos> lateInputs;
+    private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs;
     private List<StockWorldGeneration.LateDecoration> late=List.of();
     private final LegacyTerrainBlender.Region blendRegion;
     private int terrainNext, decorationNext;
@@ -131,7 +131,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(savedTerrain&&LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)
                 &&(!name.equals("minecraft:overworld")||!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
             throw new UnsupportedOperationException("parked retrogen still requires an initial-mob generation step");
-        savedRetroDecorated=savedTerrain&&centerInput.status().filter(s->s.equals("features")||s.equals("minecraft:features")||s.equals("initialize_light")||s.equals("minecraft:initialize_light")).isPresent();
+        savedRetroDecorated=savedTerrain&&decoratedStatus(centerInput);
         blendRegion=new LegacyTerrainBlender.Region(saved.values());
         this.seed=seed;
         this.level=Objects.requireNonNull(level);
@@ -156,6 +156,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             }
         }
         lateInputs=java.util.Set.copyOf(writable);
+        var retained=new java.util.HashSet<ChunkPos>();
         if(savedTerrain){
             // Native carries the starts/references of the existing terrain, not new ones.
             // The current Java resume owner has no saved-structure placement handoff. Accept
@@ -166,12 +167,22 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 throw new UnsupportedOperationException("saved terrain has structure metadata requiring placement handoff");
             for(var pos:required)if(!pos.equals(center)){
                 var doc=saved.get(pos);
-                if(doc==null||!SavedTerrainColumns.full(doc))throw new UnsupportedOperationException("saved terrain needs FULL dependency at "+pos);
+                if(doc==null||!SavedTerrainColumns.full(doc)){
+                    // Native SAVED_DECORATED needs only its saved terrain, not
+                    // another feature job. Keep this dependency read-only since
+                    // the current saved center is also already decorated.
+                    if(doc==null||!savedRetroDecorated||!name.equals("minecraft:overworld")
+                            ||!decoratedStatus(doc)||!LegacyProtoCompletion.parkedRetrogen(doc,level.minY(),level.height()/16)
+                            ||LegacyProtoCompletion.parkedNeedsSpawnProof(doc))
+                        throw new UnsupportedOperationException("saved terrain needs FULL dependency at "+pos);
+                    retained.add(pos);
+                }
                 var be=doc.tag().children().get("block_entities");
                 if(be!=null&&!(be instanceof calcite.wire.NbtCodec.ListTag list&&list.elements().isEmpty()))
                     throw new UnsupportedOperationException("saved terrain needs an imposter block-entity handoff at "+pos);
             }
         }
+        retainedDecoratedInputs=Set.copyOf(retained);
         int limit=30_000_000>>4;
         for(var pos:required) if(pos.x() < -limit+1 || pos.x() >= limit-1 || pos.z() < -limit+1 || pos.z() >= limit-1)
             throw new IllegalArgumentException("feature cohort crosses the world boundary");
@@ -183,6 +194,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         var ordered=new ArrayList<>(required);
         ordered.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
         terrainPlan=List.copyOf(ordered);
+    }
+
+    private static boolean decoratedStatus(ChunkNbtDocument doc){
+        return doc.status().map(s->s.replace("minecraft:",""))
+                .filter(s->s.equals("features")||s.equals("initialize_light")).isPresent();
     }
 
     private boolean placesStructures() {
@@ -197,7 +213,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     private boolean alreadyDecorated(ChunkPos pos,ChunkNbtDocument prior){
-        return prior!=null&&(SavedTerrainColumns.full(prior)||lateInputs.contains(pos)
+        return prior!=null&&(SavedTerrainColumns.full(prior)||lateInputs.contains(pos)||retainedDecoratedInputs.contains(pos)
                 ||savedRetroDecorated&&center.equals(pos));
     }
 
@@ -316,7 +332,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         return quarts.computeIfAbsent(pos,p->{
             var doc=saved.get(p);
             requireSupportedSaved(doc);
-            if(doc!=null&&(SavedTerrainColumns.full(doc)||savedTerrain&&p.equals(center)||lateInputs.contains(p)))return SavedTerrainColumns.quarts(doc,level);
+            if(doc!=null&&(SavedTerrainColumns.full(doc)||savedTerrain&&p.equals(center)||lateInputs.contains(p)||retainedDecoratedInputs.contains(p)))return SavedTerrainColumns.quarts(doc,level);
             var blender=blender(p);
             boolean retro=retrogen(doc);
             if(retro&&(!rerunsBiomes(doc)||doc.tag().children().get("blending_data") instanceof CompoundTag
@@ -370,7 +386,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     private void requireSupportedSaved(ChunkNbtDocument document) {
-        if(document==null||SavedTerrainColumns.full(document)||lateInputs.contains(document.position())
+        if(document==null||SavedTerrainColumns.full(document)||lateInputs.contains(document.position())||retainedDecoratedInputs.contains(document.position())
                 ||savedTerrain&&center.equals(document.position()))return;
         String status=document.status().orElse("").replace("minecraft:","");
         // A parked retrogen must never enter the fresh negative-Y regeneration path.

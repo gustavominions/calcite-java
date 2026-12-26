@@ -24,7 +24,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         /** Allocate a fresh world-wide ID and store the supplied map before returning it. */
         int create(MapData data);
         /** Existing physical map family only: an exact cached before-image
-         * may replace the already saved single frame at its same anchor. */
+         * may replace an already saved frame at its same anchor. */
         default boolean frameWritable(int id,MapData before){return false;}
         default boolean replaceFrame(int id,MapData before,MapData after){return false;}
         default void checkpointFrames()throws java.io.IOException{}
@@ -221,44 +221,82 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return copy==null?null:new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,true,copy);
         }
 
-        /** Canonical single saved frame on a locked ordinary Overworld
-         * map. No retained live-only icons, other marker indexes or new
-         * anchor is admitted by this physical replacement slice. */
+        /** Bounded canonical saved frame index on a locked ordinary
+         * Overworld map. Seven rows cannot trigger a native hash table
+         * resize/tree bin. Duplicate old entity IDs remain native
+         * decoration keys, not physical entity lookup authority. */
         public boolean replaceableFrameSource(){
             if(!locked||!tracking||!dimension.equals("minecraft:overworld")||
                     contents.banners()!=null||contents.marks()!=null||
-                    !(contents.frames() instanceof ListTag rows)||rows.elements().size()!=1||
-                    !(rows.elements().getFirst() instanceof CompoundTag row))return false;
-            var m=row.children();
-            return m.keySet().equals(Set.of("pos","rotation","entity_id"))&&
-                    m.get("pos") instanceof IntArrayTag p&&p.value().length==3&&
-                    m.get("rotation") instanceof IntTag rotation&&frameRotation(rotation.value())&&
-                    m.get("entity_id") instanceof IntTag entity&&entity.value()>=0;
+                    !(contents.frames() instanceof ListTag rows)||rows.elements().isEmpty()||rows.elements().size()>7)return false;
+            var positions=new HashSet<IntArrayTag>();
+            for(var raw:rows.elements()){
+                if(!(raw instanceof CompoundTag row))return false;
+                var m=row.children();
+                if(!m.keySet().equals(Set.of("pos","rotation","entity_id"))||
+                        !(m.get("pos") instanceof IntArrayTag p)||p.value().length!=3||!positions.add(p)||
+                        !(m.get("rotation") instanceof IntTag rotation)||!frameRotation(rotation.value())||
+                        !(m.get("entity_id") instanceof IntTag entity)||entity.value()<0)return false;
+            }
+            return true;
+        }
+        private CompoundTag frameAt(calcite.game.BlockPos position){
+            var target=new int[]{position.x(),position.y(),position.z()};
+            for(var raw:((ListTag)contents.frames()).elements()){
+                var row=(CompoundTag)raw;
+                if(java.util.Arrays.equals(((IntArrayTag)row.children().get("pos")).value(),target))return row;
+            }
+            return null;
         }
         boolean replaceableFrameAt(calcite.game.BlockPos position){
-            if(!replaceableFrameSource())return false;
-            return java.util.Arrays.equals(framePosition(),new int[]{position.x(),position.y(),position.z()});
+            return replaceableFrameSource()&&frameAt(position)!=null;
         }
-        private int[] framePosition(){
-            return ((IntArrayTag)((CompoundTag)((ListTag)contents.frames()).elements().getFirst()).children().get("pos")).value();
-        }
-        int frameEntity(){
-            return ((IntTag)((CompoundTag)((ListTag)contents.frames()).elements().getFirst()).children().get("entity_id")).value();
+        int frameEntity(calcite.game.BlockPos at){
+            var row=frameAt(at);
+            return row==null?-1:((IntTag)row.children().get("entity_id")).value();
         }
         private static boolean frameRotation(int rotation){return rotation>=-90&&rotation<=270&&rotation%90==0;}
+        private static String frameKey(int[] at){return "frame-"+at[0]+","+at[1]+","+at[2];}
         MapData replaceFrame(calcite.game.BlockPos at,int entity,int rotation){
-            if(!replaceableFrameAt(at)||entity<0||!frameRotation(rotation))return null;
-            int oldRotation=((IntTag)((CompoundTag)((ListTag)contents.frames()).elements().getFirst()).children().get("rotation")).value();
-            if(frameEntity()==entity&&oldRotation==rotation)return this;
-            var frame=new CompoundTag(Map.of("pos",new IntArrayTag(framePosition()),"rotation",new IntTag(rotation),"entity_id",new IntTag(entity)));
-            var payload=new SavedContents(contents.colors(),null,new ListTag(10,List.of(frame)),null);
+            if(!replaceableFrameSource()||entity<0||!frameRotation(rotation))return null;
+            var old=frameAt(at);if(old==null)return null;
+            var position=(IntArrayTag)old.children().get("pos");
+            int oldRotation=((IntTag)old.children().get("rotation")).value();
+            if(((IntTag)old.children().get("entity_id")).value()==entity&&oldRotation==rotation)return this;
+            var frame=new CompoundTag(Map.of("pos",position,"rotation",new IntTag(rotation),"entity_id",new IntTag(entity)));
+            // Native replaces an existing frame index key and packs its
+            // JavaHashMap order, not the live decoration list order.
+            // At <=7 existing distinct keys no collision can grow a
+            // table/tree. Reinsert the retained packed sequence and
+            // replace only the actual anchor key in that same bucket.
+            var index=new java.util.HashMap<String,Tag>();
+            for(var raw:((ListTag)contents.frames()).elements()){
+                var p=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();
+                index.put(frameKey(p),raw);
+            }
+            index.put(frameKey(position.value()),frame);
+            var payload=new SavedContents(contents.colors(),null,new ListTag(10,List.copyOf(index.values())),null);
             return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,payload);
         }
         public boolean validFrameReplacement(MapData next){
-            return next!=null&&replaceableFrameSource()&&next.replaceableFrameSource()&&
-                    dimension.equals(next.dimension)&&centerX==next.centerX&&centerZ==next.centerZ&&scale==next.scale&&
-                    unlimited==next.unlimited&&contents.colors().equals(next.contents.colors())&&
-                    java.util.Arrays.equals(framePosition(),next.framePosition());
+            if(next==null||!replaceableFrameSource()||!next.replaceableFrameSource()||
+                    !dimension.equals(next.dimension)||centerX!=next.centerX||centerZ!=next.centerZ||scale!=next.scale||
+                    unlimited!=next.unlimited||!contents.colors().equals(next.contents.colors()))return false;
+            var prior=((ListTag)contents.frames()).elements();
+            var after=((ListTag)next.contents.frames()).elements();
+            if(prior.size()!=after.size())return false;
+            MapData expected=null;
+            for(var raw:after){
+                var row=(CompoundTag)raw;var p=((IntArrayTag)row.children().get("pos")).value();
+                var at=new calcite.game.BlockPos(p[0],p[1],p[2]);var old=frameAt(at);
+                if(old==null)return false;
+                if(!old.equals(row)){
+                    if(expected!=null)return false;
+                    expected=replaceFrame(at,((IntTag)row.children().get("entity_id")).value(),
+                            ((IntTag)row.children().get("rotation")).value());
+                }
+            }
+            return expected==null?equals(next):expected.equals(next);
         }
 
         private static int center(int coordinate, int size) {

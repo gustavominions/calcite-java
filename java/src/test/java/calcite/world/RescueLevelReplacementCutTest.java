@@ -42,6 +42,15 @@ public final class RescueLevelReplacementCutTest {
                 previousOnlyCopy(temp.resolve("previous-only-copy"),true);
                 previousOnlyCopy(temp.resolve("previous-only-missing-copy"),false);
             }
+            if(args.length==0||args[0].equals("retry")){
+                retryClassifiers(temp);
+                readRetry(temp.resolve("wait-primary"),false,"release");
+                readRetry(temp.resolve("wait-previous"),true,"release");
+                readRetry(temp.resolve("timeout-previous"),true,"timeout");
+                readRetry(temp.resolve("wait-other-primary"),false,"other");
+                readRetry(temp.resolve("stop-waiting-primary"),false,"interrupt");
+                deniedPrimary(temp.resolve("denied-primary"));
+            }
             if(args.length==0){
                 reject(temp.resolve("other-primary"),"other-primary");
                 reject(temp.resolve("unknown-previous"),"unknown-previous");
@@ -54,7 +63,6 @@ public final class RescueLevelReplacementCutTest {
                 fallbackWithoutJournal(temp.resolve("missing-without-journal"),false);
                 deniedFallbackDirectory(temp.resolve("denied-fallback-dir"));
                 archiveCollision(temp.resolve("archive-collision"));
-                deniedPrimary(temp.resolve("denied-primary"));
                 reject(temp.resolve("directory-primary"),"directory-primary");
                 reject(temp.resolve("invalid-previous"),"invalid-previous");
                 reject(temp.resolve("linked-previous"),"linked-previous");
@@ -370,6 +378,115 @@ public final class RescueLevelReplacementCutTest {
         for(var archive:archives)if(!archive.equals(existing))check(Arrays.equals(corrupt,Files.readAllBytes(archive)),"new raw archive differs");
         check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat"))),"archive collision changed level");
         check(Arrays.equals(f.old,Files.readAllBytes(f.world.resolve("level.dat_old"))),"archive collision changed backup");
+    }
+
+    private static void retryClassifiers(Path world){
+        String primary=world.resolve("level.dat").toString(),previous=world.resolve("level.dat_old").toString();
+        for(boolean windows:new boolean[]{false,true}){
+            check(RescueLevelIdentity.retryableStartupRead(world,new java.nio.file.AccessDeniedException(primary),windows),"primary denial");
+            check(RescueLevelIdentity.retryableStartupRead(world,new java.nio.file.AccessDeniedException(previous),windows),"previous denial");
+            check(!RescueLevelIdentity.retryableStartupRead(world,new java.nio.file.AccessDeniedException(world.toString()),windows),"directory denial");
+            check(!RescueLevelIdentity.retryableStartupRead(world,new java.nio.file.AccessDeniedException(world.resolve("journal-1.bin").toString()),windows),"journal denial");
+            check(!RescueLevelIdentity.retryableStartupRead(world,new java.nio.file.NoSuchFileException(primary),windows),"missing file is not held");
+            check(!RescueLevelIdentity.retryableStartupRead(world,new java.nio.file.FileSystemException(primary,null,"Input/output error"),windows),"unknown IO must fail closed");
+            check(!RescueLevelIdentity.retryableStartupRead(world,new IOException("malformed metadata"),windows),"parse failure is not held");
+            for(String reason:List.of("The process cannot access the file because it is being used by another process",
+                    "The process cannot access the file because another process has locked a portion of the file"))
+                check(RescueLevelIdentity.retryableStartupRead(world,new java.nio.file.FileSystemException(primary,null,reason),windows)==windows,"Windows held reason only");
+        }
+    }
+
+    /** Real temporary POSIX read refusal while the startup owns its lease.
+     * Only the fixture restores its mode (the server never changes it). */
+    private static void readRetry(Path parent,boolean old,String mode)throws Exception{
+        var f=fixture(parent,true);
+        Path primary=f.world.resolve("level.dat"),previous=f.world.resolve("level.dat_old");
+        if(!old)Files.write(primary,f.old,StandardOpenOption.CREATE_NEW);
+        if(mode.equals("other"))LevelDatFile.saveCurrent(f.world,LevelDatFile.readCurrent(f.world).withTime(98765),9876);
+        Path kept=old?previous:primary;
+        if(!Files.getFileStore(kept).supportsFileAttributeView("posix"))return;
+        byte[] primaryBefore=old?null:Files.readAllBytes(primary),backupBefore=Files.readAllBytes(previous);
+        var permissions=Files.getPosixFilePermissions(kept);
+        var outcome=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var stoppedInterrupt=new java.util.concurrent.atomic.AtomicBoolean();
+        var success=new java.util.concurrent.atomic.AtomicBoolean();
+        var elapsed=new java.util.concurrent.atomic.AtomicLong();
+        Thread worker=new Thread(()->{
+            long start=System.nanoTime();
+            try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+                check(owner.metadata().time()==123,"startup after release did not recover pending level");
+                success.set(true);
+            }catch(Throwable failure){
+                outcome.set(failure);stoppedInterrupt.set(Thread.currentThread().isInterrupted());
+            }finally{elapsed.set(System.nanoTime()-start);}
+        },"fixture-level-read-wait");
+        try{
+            Files.setPosixFilePermissions(kept,java.util.Set.of());
+            try{Files.readAllBytes(kept);return;}catch(java.nio.file.AccessDeniedException expected){}
+            worker.start();
+            // The actual startup must have attained (and retained) its lease.
+            // No fake retry implementation or injected storage read.
+            long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+            boolean owned=false;
+            while(System.nanoTime()<deadline&&worker.isAlive()&&!owned){
+                try(var channel=FileChannel.open(f.world.resolve("session.lock"),StandardOpenOption.WRITE);
+                    var competing=channel.tryLock()){
+                    owned=competing==null;
+                }catch(java.nio.channels.OverlappingFileLockException held){owned=true;}
+                if(!owned)Thread.sleep(10);
+            }
+            check(owned,"startup did not own its lease while waiting");
+            Thread.sleep(600);
+            check(worker.isAlive()&&!success.get()&&outcome.get()==null,"startup didn't wait for held level input");
+            mustKeepUnapplied(f);
+            check(Files.getPosixFilePermissions(kept).isEmpty(),"startup changed denied file mode");
+            switch(mode){
+                case "release","other" -> Files.setPosixFilePermissions(kept,permissions);
+                case "interrupt" -> worker.interrupt();
+                case "timeout" -> {} // retain the real refusal through the bounded wait
+                default -> throw new AssertionError(mode);
+            }
+            worker.join(12_000);
+            check(!worker.isAlive(),"startup wait did not terminate");
+            if(mode.equals("release")){
+                check(success.get()&&outcome.get()==null,"held level failed after release: "+outcome.get());
+                verifyRecovered(f.world,f);
+            }else{
+                check(!success.get()&&outcome.get() instanceof IOException,"expected startup refusal: "+outcome.get());
+                if(mode.equals("timeout")){
+                    check(outcome.get() instanceof java.nio.file.AccessDeniedException,"timeout lost the original denied read");
+                    check(elapsed.get()>=java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(4900),"ordinary patience expired too early");
+                    check(Files.getPosixFilePermissions(kept).isEmpty(),"timed-out startup changed file mode");
+                }
+                if(mode.equals("interrupt"))
+                    check(outcome.get() instanceof java.io.InterruptedIOException&&stoppedInterrupt.get(),"interruption lost");
+                mustKeepUnapplied(f);
+            }
+        }finally{
+            Files.setPosixFilePermissions(kept,permissions);
+            if(worker.isAlive()){worker.interrupt();worker.join(12_000);}
+        }
+        if(mode.equals("other")){
+            check(Arrays.equals(primaryBefore,Files.readAllBytes(primary)),"mismatched primary after release was rewritten");
+            check(Arrays.equals(backupBefore,Files.readAllBytes(previous)),"mismatched primary changed the backup");
+            mustKeepUnapplied(f);
+        }else if(!mode.equals("release")){
+            check(old?Files.notExists(primary):Arrays.equals(primaryBefore,Files.readAllBytes(primary)),"refused primary changed");
+            check(Arrays.equals(backupBefore,Files.readAllBytes(previous)),"refused backup changed");
+            // A subsequent real startup after the holder released the input
+            // must still recover exactly the same pending terrain and level.
+            try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.rescue,"world",16L<<20)){
+                check(owner.metadata().time()==123,"next start after held level failed");
+            }
+            verifyRecovered(f.world,f);
+        }
+        System.out.println("actual POSIX level "+(old?"previous":"primary")+" "+mode+" verified");
+    }
+
+    private static void mustKeepUnapplied(Fixture f)throws IOException{
+        check(Arrays.equals(f.journal,Files.readAllBytes(f.rescue.resolve(NAME))),"held level changed pending journal");
+        check(Arrays.equals(f.raw,Files.readAllBytes(f.world.resolve(REGION).resolve(AT.regionFilename()))),"held level changed pending region");
+        try(var entries=Files.list(f.rescue)){check(entries.count()==1,"held level made recovery state");}
     }
 
     private static void deniedPrimary(Path parent)throws Exception{
