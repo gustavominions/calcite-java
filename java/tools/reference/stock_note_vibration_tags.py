@@ -24,7 +24,7 @@ def emit(path):
         def values(key):
             return json.loads(jar.read(f"data/minecraft/tags/{key}.json"))["values"]
         assert values("block/occludes_vibration_signals") == ["#minecraft:wool"]
-        assert {"minecraft:note_block_play","minecraft:block_open","minecraft:block_close"} <= set(values("game_event/vibrations"))
+        assert {"minecraft:note_block_play","minecraft:block_open","minecraft:block_close","minecraft:block_deactivate"} <= set(values("game_event/vibrations"))
         for key in sorted(values("block/wool")):
             print(key)
 

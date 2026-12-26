@@ -217,7 +217,7 @@ public final class StockStationMenu {
         return true;
     }
     private static Integer mapId(Stack stack){
-        if(stack==null||!StockItemData.name(stack.item()).equals("minecraft:filled_map"))return null;
+        if(stack==null||!ScalarItemStacks.stockFilledMap(StockItemData.name(stack.item())))return null;
         var id=ScalarItemStacks.builtin().effective(stack,Component.MAP_ID);
         return id instanceof ScalarItemStacks.NumberValue n&&n.value()>=0?n.value():null;
     }
@@ -233,7 +233,11 @@ public final class StockStationMenu {
                 if(maximum(0,slots[0])>=2)slots[2]=new Stack(slots[0].item(),2,slots[0].patch());
                 return;
             }
-            if(source.locked()||maximum(0,slots[0])<1)return;
+            // Native map_post_processed only changes the classic filled_map.
+            // A variant clone is an ordinary same-item stack; do not open
+            // the transient preview codec to variant glass/paper results.
+            if(!StockItemData.name(slots[0].item()).equals("minecraft:filled_map")
+                    ||source.locked()||maximum(0,slots[0])<1)return;
             calcite.wire.StockItemTransient.MapStep step;
             if(extra.equals("minecraft:paper")&&source.scale()<4)step=calcite.wire.StockItemTransient.MapStep.SCALE;
             else if(extra.equals("minecraft:glass_pane")&&maps.savedOnlyLockSource(id,source))

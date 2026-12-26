@@ -27,9 +27,14 @@ public final class StockCartographyCloneOwnerTest {
     private static final BlockPos TABLE=new BlockPos(5,6,5);
     private static final ScalarItemStacks ITEMS=ScalarItemStacks.builtin();
     private static final Mark MARK=new Mark("minecraft:mansion",15,20,180);
+    private static final List<String> VARIANTS=List.of(
+            "ocean_monument_map","woodland_mansion_map","buried_trial_chambers_map","jungle_pyramid_map","swamp_hut_map",
+            "desert_village_map","plains_village_map","savanna_village_map","snowy_village_map","taiga_village_map",
+            "buried_treasure_map","buried_ancient_city_map","buried_mineshaft_map","desert_pyramid_map","abandoned_camp_map",
+            "warm_ocean_ruins_map");
     private static final Bounds BOUNDS=new Bounds(ITEMS.itemCount(),ITEMS.componentCount());
     private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
-    private static Stack map(int count){return new Stack(StockItemData.id("minecraft:filled_map"),count,List.of(
+    private static Stack map(String type,int count){return new Stack(StockItemData.id("minecraft:"+type),count,List.of(
             new Change(Component.MAP_ID,new NumberValue(3)),new Change(Component.MAP_DECORATIONS,new MapMarks(Map.of("+",MARK)))));}
     private static Stack item(String name,int count){return new Stack(StockItemData.id("minecraft:"+name),count,List.of());}
     private static String wire(Stack s)throws Exception{
@@ -109,13 +114,13 @@ public final class StockCartographyCloneOwnerTest {
             owner.receiveTable(PlayContainerPackets.CLICK_ID,body,packets::add);read(packets);
         }
     }
-    private static String exercise(Path root,StockCraftingRecipes recipes)throws Exception{
+    private static String exercise(Path root,StockCraftingRecipes recipes,String type)throws Exception{
         SavedWorldStartTest.setUp(root);
         var folder=root.resolve("data/minecraft/maps");var source=folder.resolve("3.dat");var index=folder.resolve("last_id.dat");
         mapFile(source,new StockMapScaling.MapData("minecraft:overworld",0,0,0,false,false,true).packedData());
         mapFile(index,new CompoundTag(Map.of("map",new IntTag(3))));var sourceBytes=Files.readAllBytes(source);var indexBytes=Files.readAllBytes(index);
         var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
-        var inv=new PlayerInventory<Stack>();inv.setSlot(0,8,map(2));inv.setSlot(1,8,item("map",2));
+        var inv=new PlayerInventory<Stack>();inv.setSlot(0,8,map(type,2));inv.setSlot(1,8,item("map",2));
         UUID uuid=new UUID(2026,3);
         files.save(uuid,StockPlayerSlots.write(new CompoundTag(Map.of("DataVersion",new IntTag(PlayerSaveFiles.VERSION))),inv,8));
         var out=new ArrayList<String>();var cols=new Columns(root.resolve("physical-region"));Files.createDirectories(cols.dir);
@@ -148,16 +153,18 @@ public final class StockCartographyCloneOwnerTest {
             var opened=new ArrayList<byte[]>();use.receive(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,TABLE.pack(),PlayerBlockUse.Face.UP.ordinal(),.5F,1F,.5F,false,false,1)),opened::add,CENTER::equals);
             var gui=new GUI(owner);out.add(gui.opened(opened));
             eq(owner.tableOpen(),true);
-            gui.click(0,0,Input.SWAP);gui.click(1,1,Input.SWAP);
+            if(type.equals("filled_map"))gui.click(0,0,Input.SWAP);
+            else gui.click(30,0,Input.QUICK_MOVE);
+            gui.click(1,1,Input.SWAP);
             eq(gui.slots[2].count(),2);out.add(wire(gui.slots[2]));
             // Native clone subset is whole-only: partial result has no mutation.
             for(int i=0;i<PlayerInventory.SLOTS;i++)owner.inventory().setSlot(i,8,item("stone",64));
-            owner.inventory().setSlot(8,8,map(63));
+            owner.inventory().setSlot(8,8,map(type,63));
             gui.click(2,0,Input.QUICK_MOVE);eq(gui.slots[2].count(),2);eq(gui.slots[0].count(),2);eq(gui.slots[1].count(),2);
             eq(publications.drain().size(),0);
             owner.inventory().setSlot(8,8,null);
             gui.click(2,0,Input.QUICK_MOVE);eq(gui.slots[0],null);eq(gui.slots[1],null);eq(gui.slots[2],null);
-            var received=owner.inventory().slot(8,8);eq(received.count(),4);out.add(wire(received));
+            var received=owner.inventory().slot(8,8);eq(received.count(),4);eq(received.item(),StockItemData.id("minecraft:"+type));out.add(wire(received));
             eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
             var sounds=publications.drain();eq(sounds.size(),1);eq(sounds.getFirst().except(),-1);eq(sounds.getFirst().radius(),16.0);
             out.add(HexFormat.of().formatHex(sounds.getFirst().body()));
@@ -190,19 +197,27 @@ public final class StockCartographyCloneOwnerTest {
         var cold=cols.read(CENTER).orElseThrow();eq(cold.position(),CENTER);SavedChunkFeed.decodeStock(cold,DIM);
         return String.join("\n",out)+"\n";
     }
+    private static String exerciseFresh(StockCraftingRecipes recipes,String type)throws Exception{
+        var root=Files.createTempDirectory("stock-cartography-copy");
+        try{return exercise(root,recipes,type);}
+        finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+    }
+    private static String digest(String data)throws Exception{
+        return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(data.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
     public static void main(String[] args)throws Exception{
         if(args.length<2){calcite.test.StandaloneSkip.missing("pinned stock bundle and registry export");return;}
         var recipes=StockCraftingRecipes.load(Path.of(args[0]),PinnedVanillaRegistrySnapshot.load(Path.of(args[1])));
-        var root=Files.createTempDirectory("stock-cartography-copy");
-        try{
-            var out=exercise(root,recipes);
-            if(args.length>2&&args[2].equals("--native-table"))System.out.print(out);
-            else {
-                eq(HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                        .digest(out.getBytes(java.nio.charset.StandardCharsets.UTF_8))),
+        if(args.length>2&&args[2].equals("--native-table")){System.out.print(exerciseFresh(recipes,"filled_map"));return;}
+        if(args.length<3)eq(digest(exerciseFresh(recipes,"filled_map")),
                         "8b638e146230a5fc6bac1134702a1a1266d1f5b74ac4cdc3d13d127c093ba147");
-                System.out.println("cartography held opener, whole cursor/repeated quick copies, partial refusal, shared ID and same-tick sound; untouched map/index");
-            }
-        }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+        var out=new StringBuilder();
+        for(var type:VARIANTS){out.append("minecraft:").append(type).append('\n').append(exerciseFresh(recipes,type));}
+        if(args.length>2&&args[2].equals("--native-variants"))System.out.print(out);
+        else{
+            eq(digest(out.toString()),"ed42cf5f4e5bf1bb10f60ea56ffb9791bbea309d6e0dcee10247938dfbf5fd11");
+            System.out.println("cartography held opener, whole cursor/repeated quick copies, partial refusal, 17 exact stock types/shared ID and same-tick sound; untouched maps/index");
+        }
     }
 }

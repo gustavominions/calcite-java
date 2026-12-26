@@ -63,7 +63,8 @@ public final class LivePlayWorld {
     private final boolean sky;
     private final Consumer<LiveChunkEditor.Edit> changed;
     private final LinkedHashMap<ChunkPos, FreshStockLighting.Full> pending = new LinkedHashMap<>();
-    private record Publication(LiveChunkEditor.Edit edit, int flags, int previousState) {}
+    private record PowerFeedback(Runnable before, Runnable after) {}
+    private record Publication(LiveChunkEditor.Edit edit, int flags, int previousState, PowerFeedback feedback) {}
     private final ArrayDeque<Publication> publications = new ArrayDeque<>();
     private int updateFlags = 3;
     private int previousState;
@@ -344,6 +345,24 @@ public final class LivePlayWorld {
         return edit;
     }
 
+    /** Stock trapdoor power edges have feedback before block publication and water after it.
+     * Retain both operations with the pending edit until the physical save succeeds. */
+    boolean replacePoweredTrapdoor(BlockPos pos,int expected,int state,Runnable before,Runnable after)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int kind=registry.blockType(expected);
+        if(LiveBlockUpdates.trapdoorMaterial(kind)==null||registry.blockType(state)!=kind
+                ||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(before,after));
+        flush();
+        return true;
+    }
+
     /** Place a skull with its copied components in the same column save as the block. */
     Optional<LiveChunkEditor.Edit> placeSkull(BlockPos pos,int state,Map<String,Tag> data)throws IOException {
         check();
@@ -486,11 +505,14 @@ public final class LivePlayWorld {
         flush();
     }
     private void queueReplacement(LiveChunkEditor.Edit edit, int before, int flags) throws IOException {
+        queueReplacement(edit,before,flags,null);
+    }
+    private void queueReplacement(LiveChunkEditor.Edit edit, int before, int flags,PowerFeedback feedback) throws IOException {
         for (var delta : edit.changes()) {
             var prior = level.full(delta.position()).orElseThrow(() -> new IOException("edited column lost its ticket"));
             pending.put(delta.position(), new FreshStockLighting.Full(delta.packet(), prior.ticks(), delta.document()));
         }
-        publications.addLast(new Publication(edit, flags, before));
+        publications.addLast(new Publication(edit, flags, before,feedback));
     }
     /** Retry outstanding writes before releasing the owner. Failed entries remain pending. */
     public void flush() throws IOException {
@@ -509,8 +531,11 @@ public final class LivePlayWorld {
             var update=publication.edit().block();
             if(update!=null&&lids.present())lids.changed(update.packedPosition(),previousState,update.stateId());
             if(update!=null&&containers.present())containers.changed(update.packedPosition(),previousState,update.stateId());
-            try { changed.accept(publication.edit()); }
-            finally { updateFlags = previous; previousState = oldState; }
+            try {
+                if(publication.feedback()!=null&&publication.feedback().before()!=null)publication.feedback().before().run();
+                changed.accept(publication.edit());
+                if(publication.feedback()!=null&&publication.feedback().after()!=null)publication.feedback().after().run();
+            } finally { updateFlags = previous; previousState = oldState; }
         }
     }
     /** Flags for the publication currently being delivered to the live simulation hooks. */

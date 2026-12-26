@@ -172,8 +172,19 @@ final class LiveSavedVibrations {
                 !value.equals(blocks.prop(source.getAsInt(),"powered"))||!value.equals(blocks.prop(source.getAsInt(),"open")))return;
         postSourceLess(from,opened?"minecraft:block_open":"minecraft:block_close");
     }
+    static boolean sourceLessStoneButton(String name){
+        return name.equals("minecraft:stone_button")||name.equals("minecraft:polished_blackstone_button");
+    }
+    /** Only a scheduled, arrow-insensitive stone button release after both neighbor sets and the sound. */
+    void stoneButtonReleased(BlockPos from){
+        if(particle==null)return;
+        var source=world.state(from);
+        if(source.isEmpty()||!sourceLessStoneButton(blocks.name(source.getAsInt()))||
+                !"false".equals(blocks.prop(source.getAsInt(),"powered")))return;
+        postSourceLess(from,"minecraft:block_deactivate");
+    }
     private void postSourceLess(BlockPos from,String eventName){
-        // Native NOTE_BLOCK_PLAY and BLOCK_OPEN/CLOSE radius 16. Require every chunk in the source
+        // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE and BLOCK_DEACTIVATE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking, with no wool in the selected
         // sections: native region_has_occluder is then false, with no ray shortcut.
         CompoundTag receiver=null;BlockPos target=null;

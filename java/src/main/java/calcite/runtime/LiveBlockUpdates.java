@@ -54,6 +54,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LivePistons pistons;
     private final LiveHoppers hoppers;
     final LiveNoteBlocks notes;
+    private java.util.function.Consumer<BlockPos> stoneButtonVibrations=p->{};
+    void stoneButtonVibrations(java.util.function.Consumer<BlockPos> output){stoneButtonVibrations=Objects.requireNonNull(output);}
     private java.util.function.BiConsumer<BlockPos,Boolean> fenceGateVibrations=(p,opened)->{};
     void fenceGateVibrations(java.util.function.BiConsumer<BlockPos,Boolean> output){fenceGateVibrations=Objects.requireNonNull(output);}
     @FunctionalInterface public interface PlateCount { int count(Aabb box, boolean livingOnly); }
@@ -299,30 +301,89 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         float pitch=fluids.random().nextFloat()*.1f+.9f;
         fluids.stockSound(pos,"minecraft:block."+material+"fence_gate."+(open?"open":"close"),1f,pitch,except);
     }
+    /** Ordinary stock DoorBlock.useWithoutItem for a physically held intact pair. */
+    public boolean useDoor(BlockPos pos,int player) {
+        var current=state(pos);
+        if(current.isEmpty())return false;
+        int s=current.getAsInt();
+        if(!stockDoor(s)||registry.blockType(s)==308)return false; // Iron is not hand-operable.
+        boolean lower="lower".equals(prop(s,"half"));
+        var other=pos.offset(0,lower?1:-1,0);
+        var counterpart=state(other);
+        String opposite=lower?"upper":"lower";
+        if(counterpart.isEmpty()||registry.blockType(counterpart.getAsInt())!=registry.blockType(s)
+                ||!opposite.equals(prop(counterpart.getAsInt(),"half")))return false;
+        var support=state(pos.offset(0,lower?-1:-2,0));
+        if(support.isEmpty()||!fluids.fullFace(support.getAsInt(),Direction.UP))return false;
+        boolean open=!flag(s,"open");
+        int next=with(s,"open",Boolean.toString(open));
+        try {
+            if(world.replace(pos,next,10).isEmpty())return false;
+            // The other half follows through the native shape notification, not an
+            // independent interaction or extra sound. Require its actual receipt.
+            if(state(other).orElse(-1)!=with(next,"half",opposite))
+                throw new IOException("stock door counterpart not updated");
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        String material=switch(registry.blockType(s)){
+            case 715 -> "cherry_wood";
+            case 720 -> "bamboo_wood";
+            case 999,1000 -> "nether_wood";
+            case 1190,1191,1192,1193,1194,1195,1196,1197 -> "copper";
+            default -> "wooden";
+        };
+        float pitch=fluids.random().nextFloat()*.1f+.9f;
+        fluids.stockSound(pos,"minecraft:block."+material+"_door."+(open?"open":"close"),1f,pitch,player);
+        return true;
+    }
+    private boolean stockDoor(int s){
+        return switch(registry.blockType(s)){
+            case 265,308,711,712,713,714,715,716,717,718,719,720,999,1000,
+                 1190,1191,1192,1193,1194,1195,1196,1197 -> true;
+            default -> false;
+        };
+    }
     /** Ordinary manually opened stock trapdoor; iron remains non-hand-operable. */
     public boolean useTrapdoor(BlockPos pos,int player) {
         var current=state(pos);
         if(current.isEmpty())return false;
         int s=current.getAsInt();
-        // CAL-2676 stock toggle_sound table. Iron is not opened here.
-        String material=switch(registry.blockType(s)){
-            case 369,370,371,372,373,375,376,377,378 -> "wooden";
-            case 374 -> "cherry_wood";
-            case 379 -> "bamboo_wood";
-            case 991,992 -> "nether_wood";
-            case 1198,1199,1200,1201,1202,1203,1204,1205 -> "copper";
-            default -> null;
-        };
-        if(material==null)return false;
+        String material=trapdoorMaterial(registry.blockType(s));
+        if(material==null||registry.blockType(s)==584)return false; // Iron is not opened by hand.
         boolean open=!flag(s,"open");
         int next=with(s,"open",Boolean.toString(open));
         try {
             if(world.replace(pos,next,2).isEmpty())return false;
         } catch(IOException failure){throw new UncheckedIOException(failure);}
         if(flag(next,"waterlogged"))fluids.scheduleDefault(pos,fluids.waterFluid());
-        float pitch=fluids.random().nextFloat()*.1f+.9f;
-        fluids.stockSound(pos,"minecraft:block."+material+"_trapdoor."+(open?"open":"close"),1f,pitch,player);
+        trapdoorSound(pos,material,open,player);
         return true;
+    }
+    /** Pinned CAL-2676 toggle facts, including iron for redstone receivers. */
+    static String trapdoorMaterial(int kind){
+        return switch(kind){
+            case 369,370,371,372,373,375,376,377,378 -> "wooden";
+            case 374 -> "cherry_wood";
+            case 379 -> "bamboo_wood";
+            case 584 -> "iron";
+            case 991,992 -> "nether_wood";
+            case 1198,1199,1200,1201,1202,1203,1204,1205 -> "copper";
+            default -> null;
+        };
+    }
+    private void trapdoorSound(BlockPos pos,String material,boolean open,int except){
+        float pitch=fluids.random().nextFloat()*.1f+.9f;
+        fluids.stockSound(pos,"minecraft:block."+material+"_trapdoor."+(open?"open":"close"),1f,pitch,except);
+    }
+    private void trapdoorPower(BlockPos pos,int s,boolean powered,String material){
+        if(powered==flag(s,"powered"))return;
+        int next=with(with(s,"open",Boolean.toString(powered)),"powered",Boolean.toString(powered));
+        // Native orders sound before the block's publication and water after it.
+        // Keep callbacks with the one durable stock receipt so a failed write
+        // cannot consume the float, emit the sound or lose the pending water check.
+        Runnable before=flag(s,"open")==powered?null:()->trapdoorSound(pos,material,powered,-1);
+        Runnable after=flag(next,"waterlogged")?()->fluids.scheduleDefault(pos,fluids.waterFluid()):null;
+        try{world.replacePoweredTrapdoor(pos,s,next,before,after);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     boolean copperTrapdoorItem(BlockPos pos,calcite.wire.ScalarItemStacks.Stack held,
             calcite.game.AuthoritativeMovement.Mode mode,int player,StockPlayInventoryOwner inventory){
@@ -627,10 +688,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsNeighbor(int s) {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
-                || name(s).endsWith("copper_bulb")||is(s,"note_block")||fenceGate(s);
+                || name(s).endsWith("copper_bulb")||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null;
     }
     @Override public boolean needsShape(int s) {
-        if(LivePairedPlants.handles(s))return true;
+        if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
                 ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)
@@ -681,6 +742,21 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(stockDoor(s)){
+            // SHAPE_DOOR: copy the opposite half's facts, keeping our own half.
+            // This stock owner admits only the same type and opposite half;
+            // malformed/missing halves and support-loss drops are not claimed.
+            String half=prop(s,"half");
+            boolean lower="lower".equals(half);
+            if(direction==(lower?Direction.UP:Direction.DOWN)&&stockDoor(neighbor)
+                    &&registry.blockType(s)==registry.blockType(neighbor)
+                    &&(lower?"upper":"lower").equals(prop(neighbor,"half"))){
+                int next=with(neighbor,"half",half);
+                if(next!=s)try{world.replace(pos,next,flags&2);}
+                catch(IOException failure){throw new UncheckedIOException(failure);}
+            }
+            return;
+        }
         if(LiveSoilCover.handles(s)){
             if(direction==Direction.UP&&!LiveSoilCover.survives(s,neighbor,fluids))
                 world.scheduleBlock(blockKind(s),pos,1,0);
@@ -821,7 +897,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             return;
         }
         boolean powered = signals.hasNeighbor(pos, true);
-        if(fenceGate(s)){
+        String trapdoor=trapdoorMaterial(registry.blockType(s));
+        if(trapdoor!=null){
+            trapdoorPower(pos,s,powered,trapdoor);
+        } else if(fenceGate(s)){
             // FenceGateBlock.neighborChanged. A changed power state sets both
             // properties, before a sound, which is only emitted for an actual swing.
             if(powered!=flag(s,"powered")){
@@ -986,6 +1065,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 } catch(IOException failure){throw new UncheckedIOException(failure);}
                 attachedNeighbours(pos,s);
                 buttonClick(s,pos,false,-1);
+                if(is(s,"stone_button")||is(s,"polished_blackstone_button"))stoneButtonVibrations.accept(pos);
             }
         } else if (is(s,"redstone_lamp")) {
             if (flag(s,"lit") && !signals.hasNeighbor(pos,true)) set(pos,with(s,"lit","false"));
