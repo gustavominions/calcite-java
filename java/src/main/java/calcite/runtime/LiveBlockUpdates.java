@@ -138,13 +138,28 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     int blockKind(int state) { return ids.id(name(state)); }
     boolean redstoneItem(String item) {
-        return item.equals("minecraft:lever") || item.equals("minecraft:repeater") || item.equals("minecraft:comparator") || item.equals("minecraft:hopper") || item.equals("minecraft:redstone") || item.startsWith("minecraft:") &&
+        return fenceGateItem(item) || item.equals("minecraft:lever") || item.equals("minecraft:repeater") || item.equals("minecraft:comparator") || item.equals("minecraft:hopper") || item.equals("minecraft:redstone") || item.startsWith("minecraft:") &&
                 (item.endsWith("_button") || item.endsWith("_pressure_plate"));
     }
     /** Resolve a mounted button, lever or plate against its actual support face. */
     OptionalInt redstonePlacement(String item,BlockPos at,PlayerBlockUse.Face face,float yaw) {
         if(!redstoneItem(item))return OptionalInt.empty();
         int s=registry.blockStates().decode(new StringTag(item.equals("minecraft:redstone")?"minecraft:redstone_wire":item));
+        if(fenceGateItem(item)){
+            // FenceGateBlock.getStateForPlacement uses the player's horizontal
+            // direction, a perpendicular walls tag check and the real signal.
+            // Keep the stock placement scope fully held; unknown inputs are
+            // not treated as air at a column or build-height boundary.
+            for(int x=-2;x<=2;x++)for(int y=-2;y<=2;y++)for(int z=-2;z<=2;z++)
+                if(state(at.offset(x,y,z)).isEmpty())return OptionalInt.empty();
+            Direction direction=horizontalYaw(yaw);
+            boolean wall=direction==Direction.NORTH||direction==Direction.SOUTH
+                    ?stockWall(read(Direction.WEST.move(at)))||stockWall(read(Direction.EAST.move(at)))
+                    :stockWall(read(Direction.NORTH.move(at)))||stockWall(read(Direction.SOUTH.move(at)));
+            boolean powered=signals.hasNeighbor(at,true);
+            return OptionalInt.of(with(with(with(with(s,"facing",side(direction)),"open",Boolean.toString(powered)),
+                    "powered",Boolean.toString(powered)),"in_wall",Boolean.toString(wall)));
+        }
         if(item.equals("minecraft:redstone")) {
             var below=state(Direction.DOWN.move(at));
             if(below.isEmpty()||!fluids.fullFace(below.getAsInt(),Direction.UP))return OptionalInt.empty();
@@ -291,13 +306,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         boolean open=!flag(s,"open");
         int next=with(s,"open",Boolean.toString(open));
         if(open){
-            // Direction.fromYRot, using the f32 player's yaw promoted to f64.
-            Direction looking=switch(((int)Math.floor((double)yaw/90.0+.5))&3){
-                case 0 -> Direction.SOUTH;
-                case 1 -> Direction.WEST;
-                case 2 -> Direction.NORTH;
-                default -> Direction.EAST;
-            };
+            Direction looking=horizontalYaw(yaw);
             if(facing(s)==looking.opposite())next=with(next,"facing",side(looking));
         }
         try {
@@ -305,6 +314,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }catch(IOException failure){throw new UncheckedIOException(failure);}
         fenceGateSound(pos,s,open,player);
         return true;
+    }
+    private static Direction horizontalYaw(float yaw){
+        // Direction.fromYRot, using the f32 player's yaw promoted to f64.
+        return switch(((int)Math.floor((double)yaw/90.0+.5))&3){
+            case 0 -> Direction.SOUTH;
+            case 1 -> Direction.WEST;
+            case 2 -> Direction.NORTH;
+            default -> Direction.EAST;
+        };
     }
     private void fenceGateSound(BlockPos pos,int s,boolean open,int except){
         String material=switch(registry.blockType(s)){
@@ -452,20 +470,27 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(current.isEmpty()||!is(current.getAsInt(),"repeater"))return false;
         int s=current.getAsInt();
         try {
-            world.replace(pos,with(s,"delay",Integer.toString((delay(s)/2)%4+1)));
-            return true;
+            return world.replace(pos,with(s,"delay",Integer.toString((delay(s)/2)%4+1))).isPresent();
         } catch(IOException failure){throw new UncheckedIOException(failure);}
     }
-    public boolean useComparator(BlockPos pos) {
+    public boolean useComparator(BlockPos pos){return useComparator(pos,-1);}
+    public boolean useComparator(BlockPos pos,int player) {
         var current=state(pos);
         if(current.isEmpty()||!is(current.getAsInt(),"comparator"))return false;
         int s=current.getAsInt();
-        try {
-            var edit=world.replace(pos,with(s,"mode","compare".equals(prop(s,"mode"))?"subtract":"compare"),2);
-            if(edit.isEmpty())return false;
-            checkComparator(read(pos),pos);
-            return true;
-        } catch(IOException failure) { throw new UncheckedIOException(failure); }
+        if(world.blockEntity(pos).filter(row->new StringTag("minecraft:comparator").equals(row.children().get("id"))
+                &&row.children().get("OutputSignal") instanceof IntTag).isEmpty())return false;
+        boolean subtract="compare".equals(prop(s,"mode"));
+        int next=with(s,"mode",subtract?"subtract":"compare");
+        Runnable sound=()->fluids.stockSound(pos,"minecraft:block.comparator.click",.3f,subtract?.55f:.5f,player);
+        // Native refreshOutputState runs immediately on use, unlike the
+        // scheduled receiver check, including its retained BE output and front.
+        Runnable refresh=()->{
+            var observed=state(pos);
+            if(observed.isPresent()&&is(observed.getAsInt(),"comparator"))tickComparator(observed.getAsInt(),pos);
+        };
+        try{return world.replaceComparatorMode(pos,s,next,sound,refresh);}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
     }
     /** Initialize a newly placed diode against its current input. */
     public void placed(BlockPos pos,int s) {
@@ -745,8 +770,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private boolean hugeMushroom(int s) {
         return is(s,"brown_mushroom_block")||is(s,"red_mushroom_block")||is(s,"mushroom_stem");
     }
-    boolean fenceGate(int s) {
-        return switch(name(s)) {
+    boolean fenceGate(int s) {return fenceGateItem(name(s));}
+    static boolean fenceGateItem(String item) {
+        return switch(item) {
             case "minecraft:oak_fence_gate","minecraft:spruce_fence_gate","minecraft:birch_fence_gate",
                  "minecraft:jungle_fence_gate","minecraft:acacia_fence_gate","minecraft:cherry_fence_gate",
                  "minecraft:dark_oak_fence_gate","minecraft:pale_oak_fence_gate","minecraft:mangrove_fence_gate",

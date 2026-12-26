@@ -24,7 +24,14 @@ def emit(path):
         def values(key):
             return json.loads(jar.read(f"data/minecraft/tags/{key}.json"))["values"]
         assert values("block/occludes_vibration_signals") == ["#minecraft:wool"]
-        assert {"minecraft:note_block_play","minecraft:block_open","minecraft:block_close","minecraft:block_deactivate"} <= set(values("game_event/vibrations"))
+        assert {"minecraft:note_block_play","minecraft:block_open","minecraft:block_close","minecraft:block_deactivate","minecraft:block_change"} <= set(values("game_event/vibrations"))
+        # Resolve the actual stock dampening set, including nested tags.
+        def expand(name):
+            result=set()
+            for key in values("block/"+name.removeprefix("minecraft:")):
+                result.update(expand(key[1:]) if key.startswith("#") else [key])
+            return result
+        assert not ({"minecraft:cauldron","minecraft:water_cauldron","minecraft:powder_snow_cauldron"} & expand("dampens_vibrations"))
         for key in sorted(values("block/wool")):
             print(key)
 

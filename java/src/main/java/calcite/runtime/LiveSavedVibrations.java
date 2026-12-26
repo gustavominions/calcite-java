@@ -13,7 +13,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.*;
 
-/** Held canonical stock sensors, plus isolated real source-less stock redstone events. */
+/** Held canonical stock sensors, plus isolated real source-less stock events. */
 final class LiveSavedVibrations {
     private static final StringTag SENSOR=new StringTag("minecraft:sculk_sensor");
     private static final StringTag CALIBRATED=new StringTag("minecraft:calibrated_sculk_sensor");
@@ -155,6 +155,14 @@ final class LiveSavedVibrations {
         }catch(IllegalArgumentException|IllegalStateException invalid){return false;}
     }
 
+    /** Only an actual, durably published stock weather empty/layered cauldron fill. */
+    void cauldronFilled(BlockPos from,int before,int after){
+        if(particle==null||!LivePrecipitation.validFill(before,after)||world.state(from).orElse(-1)!=after)return;
+        // The pinned stock dampens_vibrations tag has no cauldron type.
+        // Native empty fill posts no state, layered fill the fuller state;
+        // both reach the same restricted source-less receiver path.
+        postSourceLess(from,"minecraft:block_change");
+    }
     /** Called exclusively by the normal powered NoteBlock neighbor edge, not by player or guest input. */
     void notePowered(BlockPos from){
         if(particle==null)return;
@@ -207,11 +215,11 @@ final class LiveSavedVibrations {
         if(candidate==null)return;
         try{
             if(!world.blockEntityField(candidate.target(),"listener",candidate.listener()))
-                throw new IOException("stock redstone event candidate lost its checked owner");
+                throw new IOException("stock event candidate lost its checked owner");
         }catch(IOException e){throw new UncheckedIOException(e);}
     }
     private Candidate prepareSourceLess(BlockPos from,String eventName){
-        // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE and BLOCK_DEACTIVATE radius 16. Require every chunk in the source
+        // Native NOTE_BLOCK_PLAY, BLOCK_OPEN/CLOSE, BLOCK_DEACTIVATE and BLOCK_CHANGE radius 16. Require every chunk in the source
         // dispatch cube to be held and block-ticking, with no wool in the selected
         // sections: native region_has_occluder is then false, with no ray shortcut.
         CompoundTag receiver=null;BlockPos target=null;

@@ -319,7 +319,10 @@ public final class LiveBlockUseIngress {
                 if(openStorage(pos,click.state()))return BlockResult.DONE;
             } catch(calcite.wire.ProtocolException failure) { throw new UncheckedIOException(failure); }
             if(blocks.name(click.state()).equals("minecraft:daylight_detector")&&blocks.useDaylight(pos,player().mode()))return BlockResult.DONE;
-            return blocks.useDoor(pos,playerEntity) || blocks.useFenceGate(pos,motion.get().facing().yaw(),playerEntity) || blocks.useTrapdoor(pos,playerEntity) || blocks.useLever(pos) || blocks.useButton(pos,playerEntity) || blocks.useRepeater(pos) || blocks.useComparator(pos) ? BlockResult.DONE : BlockResult.PASS;
+            boolean mayBuild=player().mode()==calcite.game.AuthoritativeMovement.Mode.SURVIVAL
+                    ||player().mode()==calcite.game.AuthoritativeMovement.Mode.CREATIVE;
+            return blocks.useDoor(pos,playerEntity) || blocks.useFenceGate(pos,motion.get().facing().yaw(),playerEntity) || blocks.useTrapdoor(pos,playerEntity) || blocks.useLever(pos) || blocks.useButton(pos,playerEntity)
+                    || mayBuild&&(blocks.useRepeater(pos)||blocks.useComparator(pos,playerEntity)) ? BlockResult.DONE : BlockResult.PASS;
         }
         @Override public boolean openSpectatorMenu(PlayerBlockUse.Hit hit,int state){
             try{return openStorage(hit.pos(),state);}
@@ -356,6 +359,8 @@ public final class LiveBlockUseIngress {
             if (state.isEmpty() || !air(state.getAsInt())) return false;
             String item=StockItemData.name(click.held().item());
             boolean head=LiveNoteBlocks.head(item);
+            boolean gate=LiveBlockUpdates.fenceGateItem(item);
+            if(gate&&(!click.held().patch().isEmpty()||player().mode()==calcite.game.AuthoritativeMovement.Mode.ADVENTURE))return false;
             if(head&&(hit.face()!=PlayerBlockUse.Face.UP||player().mode()==calcite.game.AuthoritativeMovement.Mode.ADVENTURE))return false;
             var currentMotion=motion.get();
             Integer placed=cubes.get(click.held().item());
@@ -387,11 +392,21 @@ public final class LiveBlockUseIngress {
                 if(item.equals("minecraft:note_block"))placed=blocks.noteInstrument(at,placed);
             }
             if(ordinaryObserver(click.held()))placed=observerState(currentMotion.facing());
-            if(placed==null) {
+            if(placed==null||gate) {
                 var stateForPlacement=blocks.redstonePlacement(StockItemData.name(click.held().item()),at,
                         hit.face(),currentMotion.facing().yaw());
                 if(stateForPlacement.isEmpty())return false;
                 placed=stateForPlacement.getAsInt();
+            }
+            if(gate){
+                // Keep the existing full-cube preflight for possible plugin cube
+                // substitution, and additionally check the actual gate collision
+                // (closed gates can extend above the ordinary cube).
+                for(var box:shapes.byState(placed).boxes()){
+                    var moved=new Aabb(box.minX()+at.x(),box.minY()+at.y(),box.minZ()+at.z(),
+                            box.maxX()+at.x(),box.maxY()+at.y(),box.maxZ()+at.z());
+                    if(moved.intersects(currentMotion.box())||!noEntityCollision.test(moved))return false;
+                }
             }
             if(placement!=null) {
                 try {

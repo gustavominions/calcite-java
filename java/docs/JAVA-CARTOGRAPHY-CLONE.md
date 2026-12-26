@@ -15,10 +15,12 @@ target. No fresh map ID, raster copy, decoration rewrite or extra
 provenance is required. The existing map receipt still verifies the
 actual carried map and exact originally admitted target. Whole cursor
 pickup or complete quick-move consumes one map and one empty map per
-result; repeated complete transfers are supported. A partial destination
-is deliberately refused before consuming inputs. Other result actions,
-paper and glass-pane inputs, and live scale/lock results in this station
-remain unsupported. No preview or creative codec is widened.
+result; repeated complete transfers are supported. Native partial
+quick-move is now covered separately: if exactly one of the two copies
+fits, one of each input is consumed and the result refreshed. See
+[JAVA-CARTOGRAPHY-PARTIAL-CLONE.md](JAVA-CARTOGRAPHY-PARTIAL-CLONE.md).
+Other result actions and paper/glass-pane postprocessing were outside
+this initial clone slice. No preview or creative codec is widened.
 
 The live station sends the native registered
 `ui.cartography_table.take_result` at the actual block center through
@@ -32,7 +34,7 @@ The regression `StockCartographyCloneOwnerTest` opens an actual physical
 FULL Anvil cartography table with the ordinary block-use packet, reads
 the saved player inventory and real map files, clicks the actual
 container, and compares the stock preview and four copies from a repeated
-complete quick-move. A one-copy destination leaves both two-copy inputs
+complete quick-move. A truly full destination leaves both two-copy inputs
 unchanged. The actual packet sound occurs once for the two same-tick
 takes. A separate whole cursor take and close returns both cursor and
 unused input maps. The actual map carrier emits its ordinary locked map
@@ -55,6 +57,6 @@ Build the fixture in the matching Calx source tree as
 test with the pinned server bundle and registry export and
 `--native-table`.
 
-This proves the ordinary clone-only station cut, not full cartography
+This proves the initial ordinary complete clone station cut, not full cartography
 scale/lock, map drawing, frame tracking, exploration loot generation,
 all server playability or a speed gain.

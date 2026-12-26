@@ -24,6 +24,9 @@ final class LivePrecipitation {
     private final int sea;
     private final BooleanSupplier raining;
     private final IntSupplier maxSnow;
+    @FunctionalInterface interface CauldronVibrations {void filled(BlockPos pos,int before,int after);}
+    private CauldronVibrations cauldronVibrations=(p,b,a)->{};
+    void cauldronVibrations(CauldronVibrations output){cauldronVibrations=java.util.Objects.requireNonNull(output);}
 
     LivePrecipitation(TicketedStockLevel level,LivePlayWorld world,LiveFluidWorld fluids,
                       StockSpawnSettings climate,int sea,BooleanSupplier raining,IntSupplier maxSnow){
@@ -38,6 +41,17 @@ final class LivePrecipitation {
         return out;
     }
 
+    static boolean handles(float draw,boolean snow){return draw<(snow?.1f:.05f);}
+    static boolean validFill(int before,int after){
+        for(var layers:LAYERS){
+            if(before==EMPTY&&after==layers[0])return true;
+            for(int i=0;i<2;i++)if(before==layers[i]&&after==layers[i+1])return true;
+        }
+        return false;
+    }
+    private void fill(BlockPos pos,int before,int after)throws IOException{
+        world.replacePrecipitatedCauldron(pos,before,after,()->cauldronVibrations.filled(pos,before,after));
+    }
     void tick(int x,int z,RandomGenerator random)throws IOException{
         var held=level.editable(new calcite.world.ChunkPos(x>>4,z>>4));
         if(held.isEmpty())return;
@@ -68,12 +82,12 @@ final class LivePrecipitation {
         }
         int state=world.state(below).orElse(0),kind=cold?1:0;
         if(state==EMPTY){
-            if(random.nextFloat()<(cold?.1f:.05f))world.replace(below,LAYERS[kind][0],3);
+            if(handles(random.nextFloat(),cold))fill(below,state,LAYERS[kind][0]);
             return;
         }
         for(int k=0;k<2;k++)for(int i=0;i<3;i++)if(state==LAYERS[k][i]){
-            if(random.nextFloat()<(cold?.1f:.05f)&&kind==k&&i<2)
-                world.replace(below,LAYERS[k][i+1],3);
+            if(handles(random.nextFloat(),cold)&&kind==k&&i<2)
+                fill(below,state,LAYERS[k][i+1]);
             return;
         }
     }

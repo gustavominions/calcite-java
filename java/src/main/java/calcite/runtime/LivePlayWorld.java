@@ -345,6 +345,21 @@ public final class LivePlayWorld {
         return edit;
     }
 
+    /** Stock weather fill: changes only a real cauldron layer and retains
+     * its source-less post after the durable flags3 publication, including retry. */
+    boolean replacePrecipitatedCauldron(BlockPos pos,int expected,int state,Runnable after)throws IOException{
+        check();flush();
+        if(!LivePrecipitation.validFill(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,3,new PowerFeedback(null,after));
+        flush();
+        return true;
+    }
+
     /** Stock trapdoor power edges have feedback before block publication and water after it.
      * Retain both operations with the pending edit until the physical save succeeds. */
     boolean replacePoweredTrapdoor(BlockPos pos,int expected,int state,Runnable before,Runnable after,
@@ -429,6 +444,24 @@ public final class LivePlayWorld {
         queueReplacement(candidate==null?first:withSourceLessCandidate(first,at,candidate),expected,2,new PowerFeedback(before,null));
         queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(other.pack(),nextOther),
                 List.of(),List.of()),oldOther,2);
+        flush();
+        return true;
+    }
+
+    /** Manual comparator mode switch: durable mode, then ordered sound,
+     * outward state publication and immediate refresh. No scheduled substitute. */
+    boolean replaceComparatorMode(BlockPos pos,int expected,int state,Runnable sound,Runnable refresh)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int kind=registry.blockType(expected);
+        if(kind!=registry.blockTypeId("minecraft:comparator")||registry.blockType(state)!=kind
+                ||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,new PowerFeedback(sound,refresh));
         flush();
         return true;
     }

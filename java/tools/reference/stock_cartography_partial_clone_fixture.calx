@@ -1,0 +1,94 @@
+module rig.port_cartography_partial_clone
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import json.tree.{Json}
+import chat.component.{Component}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams,network_id}
+import world.inventory.{Inventory}
+import world.menu.{Menu,Slots,Clicker,Effect,CARTOGRAPHY_MENU,SWAP,QUICK_MOVE,with_count,count_of}
+import world.maps.{MapData,Carrier,Carriers}
+import random.xoroshiro.{mix_stafford13}
+import protocol.play.{ClientboundOpenScreen,ClientboundSound,SoundHolder,ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn wire(stack:Tag?,streams:Streams,r:Registries)->String{
+    var w=Writer.new()
+    streams.write_stack(stack,Json.Null,r,mut w)
+    assert(w.problem()==none,"native stack wire")
+    return hex(w.into_bytes())
+}
+fn variant(kind:String){
+    println("{kind}")
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    var codecs=ItemCodecs.new(Shared(r.copy()));codecs.bind_defaults()
+    let streams=Streams.new()
+    let menu_id=network_id(r,String("minecraft:menu"),String("minecraft:cartography_table"))!
+    var writer=Writer.new()
+    write_packet(ClientboundOpenScreen{container_id:1,menu_type:menu_id,title:Component.translatable(String("container.cartography_table"),[])},State.Play,mut writer)
+    println("{hex(writer.into_bytes())}")
+    let Tag.Compound(base)=parse(String(#"{id:"minecraft:filled_map",count:2,components:{"minecraft:map_id":3,"minecraft:map_decorations":{"+":{type:"minecraft:mansion",x:15d,z:20d,rotation:180f}}}}"#))! else panic("map")
+    var fields=base.copy()
+    fields.insert(String("id"),Tag.Str(kind.copy()))
+    let map=Tag.Compound(fields)
+    let empty=parse(String(#"{id:"minecraft:map",count:2}"#))!
+    var s=Slots{inv:Inventory.empty(),kind:CARTOGRAPHY_MENU,container:[none,none,none],map_facts:[(3,0,true)]}
+    s.inv.set_item_raw(0,some(map));s.inv.set_item_raw(1,some(empty))
+    var menu=Menu();var fx=List<Effect>()
+    if kind=="minecraft:filled_map"{
+        _=menu.click(mut s,codecs,Clicker{selected:8},0,0,SWAP,mut fx)
+    }else{
+        _=menu.click(mut s,codecs,Clicker{selected:8},30,0,QUICK_MOVE,mut fx)
+    }
+    _=menu.click(mut s,codecs,Clicker{selected:8},1,1,SWAP,mut fx)
+    println("{wire(s.container[2],streams,r)}")
+    let stone=parse(String(#"{id:"minecraft:stone",count:64}"#))!
+    for i in 0usize..36{s.inv.set_item_raw(i,some(stone.copy()))}
+    s.inv.set_item_raw(8,with_count(s.container[0].copy()!,63))
+    _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+    assert(count_of(s.inv.slot(8,8))==64 and count_of(s.container[0])==1 and count_of(s.container[1])==1 and count_of(s.container[2])==2,"actual native partial clone")
+    println("{wire(s.inv.slot(8,8),streams,r)}")
+    for i in 0usize..3{println("{wire(s.container[i],streams,r)}")}
+    _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+    assert(count_of(s.inv.slot(8,8))==64 and count_of(s.container[0])==1 and count_of(s.container[1])==1 and count_of(s.container[2])==2,"native true full refusal")
+    var charted=0
+    for e in fx{if let Effect.Charted=e{charted+=1}}
+    assert(charted==1,"charted once despite full retry")
+    // Both occurred in one tick. Network.cut_sound emits only the first
+    // and Level.play_sound uses the first independent level sound seed.
+    let sid=network_id(r,String("minecraft:sound_event"),String("minecraft:ui.cartography_table.take_result"))!
+    var sound=Writer.new()
+    write_packet(ClientboundSound{sound:SoundHolder{id:sid+1},source:4,x:44,y:52,z:44,volume:1.0f32,pitch:1.0f32,seed:mix_stafford13(-7046029254386353131)},State.Play,mut sound)
+    println("{hex(sound.into_bytes())}")
+    s.inv.set_item_raw(8,none)
+    _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+    assert(s.container[0]==none and s.container[1]==none and s.container[2]==none,"native last inputs consumed")
+    let received=s.inv.slot(8,8)!
+    assert(count_of(some(received.copy()))==2,"only remaining inputs make two copies")
+    println("{wire(some(received.copy()),streams,r)}")
+    var all_charted=0
+    for e in fx{if let Effect.Charted=e{all_charted+=1}}
+    assert(all_charted==2,"two takes, one sound in a tick")
+    var d=MapData.fresh(0.0,0.0,0,false,false,String("minecraft:overworld"));d.locked=true
+    let p=Carrier{entity:1,serial:1,name:String("collector"),dimension:String("minecraft:overworld"),x:0.0,z:0.0,y_rot:0.0f32,maps:[(kind.copy(),3)],hidden:false}
+    _=d.tick_carried_by(p.copy(),received,3,Carriers.of([p.copy()]),0,none)
+    let sent=d.update_for(1,1)!
+    let patch=sent.patch!
+    var marks=List<MapDecorationShown>()
+    for m in sent.decorations!{marks.push(MapDecorationShown{kind:m.kind,x:m.x,y:m.y,rot:m.rot,name:none})}
+    var w=Writer.new()
+    write_packet(ClientboundMapItemData{map:3,scale:sent.scale,locked:sent.locked,decorations:MapDecorationsShown{shown:some(marks)},patch:MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}},State.Play,mut w)
+    println("{hex(w.into_bytes())}")
+}
+
+pub fn main(){
+    variant(String("minecraft:filled_map"))
+    variant(String("minecraft:woodland_mansion_map"))
+}

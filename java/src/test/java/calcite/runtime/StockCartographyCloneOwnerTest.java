@@ -114,7 +114,7 @@ public final class StockCartographyCloneOwnerTest {
             owner.receiveTable(PlayContainerPackets.CLICK_ID,body,packets::add);read(packets);
         }
     }
-    private static String exercise(Path root,StockCraftingRecipes recipes,String type)throws Exception{
+    private static String exercise(Path root,StockCraftingRecipes recipes,String type,boolean partial)throws Exception{
         SavedWorldStartTest.setUp(root);
         var folder=root.resolve("data/minecraft/maps");var source=folder.resolve("3.dat");var index=folder.resolve("last_id.dat");
         mapFile(source,new StockMapScaling.MapData("minecraft:overworld",0,0,0,false,false,true).packedData());
@@ -157,17 +157,36 @@ public final class StockCartographyCloneOwnerTest {
             else gui.click(30,0,Input.QUICK_MOVE);
             gui.click(1,1,Input.SWAP);
             eq(gui.slots[2].count(),2);out.add(wire(gui.slots[2]));
-            // Native clone subset is whole-only: partial result has no mutation.
+            // A true full destination consumes nothing. For a partial
+            // merge, the actual native result take consumes one of each
+            // input, refreshes its preview and discards the leftover copy.
             for(int i=0;i<PlayerInventory.SLOTS;i++)owner.inventory().setSlot(i,8,item("stone",64));
-            owner.inventory().setSlot(8,8,map(type,63));
-            gui.click(2,0,Input.QUICK_MOVE);eq(gui.slots[2].count(),2);eq(gui.slots[0].count(),2);eq(gui.slots[1].count(),2);
+            owner.inventory().setSlot(8,8,new Stack(gui.slots[0].item(),partial?63:64,gui.slots[0].patch()));
+            if(partial){
+                gui.click(2,0,Input.QUICK_MOVE);
+                eq(owner.inventory().slot(8,8).count(),64);
+                eq(gui.slots[0].count(),1);eq(gui.slots[1].count(),1);eq(gui.slots[2].count(),2);
+                for(var stack:List.of(owner.inventory().slot(8,8),gui.slots[0],gui.slots[1],gui.slots[2]))out.add(wire(stack));
+                var firstSound=publications.drain();
+                eq(firstSound.size(),1);eq(firstSound.getFirst().except(),-1);eq(firstSound.getFirst().radius(),16.0);
+                out.add(HexFormat.of().formatHex(firstSound.getFirst().body()));
+            }
+            gui.click(2,0,Input.QUICK_MOVE);
+            eq(owner.inventory().slot(8,8).count(),64);
+            eq(gui.slots[2].count(),2);eq(gui.slots[0].count(),partial?1:2);eq(gui.slots[1].count(),partial?1:2);
             eq(publications.drain().size(),0);
+            // The next capacity cut has an empty hotbar slot, as in the
+            // independent native inventory fixture. Only the remaining
+            // inputs are consumed on the next committed quick move.
             owner.inventory().setSlot(8,8,null);
             gui.click(2,0,Input.QUICK_MOVE);eq(gui.slots[0],null);eq(gui.slots[1],null);eq(gui.slots[2],null);
-            var received=owner.inventory().slot(8,8);eq(received.count(),4);eq(received.item(),StockItemData.id("minecraft:"+type));out.add(wire(received));
+            var received=owner.inventory().slot(8,8);eq(received.count(),partial?2:4);eq(received.item(),StockItemData.id("minecraft:"+type));out.add(wire(received));
             eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
-            var sounds=publications.drain();eq(sounds.size(),1);eq(sounds.getFirst().except(),-1);eq(sounds.getFirst().radius(),16.0);
-            out.add(HexFormat.of().formatHex(sounds.getFirst().body()));
+            var sounds=publications.drain();eq(sounds.size(),partial?0:1);
+            if(!partial){
+                eq(sounds.getFirst().except(),-1);eq(sounds.getFirst().radius(),16.0);
+                out.add(HexFormat.of().formatHex(sounds.getFirst().body()));
+            }
             owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(gui.id),ignored->{});
             eq(owner.tableOpen(),false);
             var packets=new ArrayList<byte[]>();try(var carrier=maps.carrier(owner,()->true,
@@ -182,7 +201,7 @@ public final class StockCartographyCloneOwnerTest {
             var second=new GUI(owner);second.opened(opened);
             second.click(0,8,Input.SWAP);second.click(1,7,Input.SWAP);
             eq(second.slots[2].count(),2);second.click(2,1,Input.PICKUP);
-            eq(second.slots[0].count(),3);eq(second.slots[1],null);eq(second.slots[2],null);
+            eq(second.slots[0].count(),partial?1:3);eq(second.slots[1],null);eq(second.slots[2],null);
             eq(publications.drain().size(),1);
             owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(second.id),ignored->{});
             eq(owner.tableOpen(),false);
@@ -190,16 +209,16 @@ public final class StockCartographyCloneOwnerTest {
                 var stack=owner.inventory().slot(i,8);
                 if(stack!=null&&ITEMS.effective(stack,Component.MAP_ID) instanceof NumberValue n&&n.value()==3)returned+=stack.count();
             }
-            eq(returned,5);
+            eq(returned,partial?3:5);
         }
         eq(Arrays.equals(sourceBytes,Files.readAllBytes(source)),true);eq(Arrays.equals(indexBytes,Files.readAllBytes(index)),true);
         eq(Files.notExists(folder.resolve("4.dat")),true);
         var cold=cols.read(CENTER).orElseThrow();eq(cold.position(),CENTER);SavedChunkFeed.decodeStock(cold,DIM);
         return String.join("\n",out)+"\n";
     }
-    private static String exerciseFresh(StockCraftingRecipes recipes,String type)throws Exception{
+    private static String exerciseFresh(StockCraftingRecipes recipes,String type,boolean partial)throws Exception{
         var root=Files.createTempDirectory("stock-cartography-copy");
-        try{return exercise(root,recipes,type);}
+        try{return exercise(root,recipes,type,partial);}
         finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
     private static String digest(String data)throws Exception{
@@ -209,15 +228,22 @@ public final class StockCartographyCloneOwnerTest {
     public static void main(String[] args)throws Exception{
         if(args.length<2){calcite.test.StandaloneSkip.missing("pinned stock bundle and registry export");return;}
         var recipes=StockCraftingRecipes.load(Path.of(args[0]),PinnedVanillaRegistrySnapshot.load(Path.of(args[1])));
-        if(args.length>2&&args[2].equals("--native-table")){System.out.print(exerciseFresh(recipes,"filled_map"));return;}
-        if(args.length<3)eq(digest(exerciseFresh(recipes,"filled_map")),
+        if(args.length>2&&args[2].equals("--native-table")){System.out.print(exerciseFresh(recipes,"filled_map",false));return;}
+        if(args.length<3)eq(digest(exerciseFresh(recipes,"filled_map",false)),
                         "8b638e146230a5fc6bac1134702a1a1266d1f5b74ac4cdc3d13d127c093ba147");
+        if(args.length<3||args[2].equals("--native-variants")){
+            var variants=new StringBuilder();
+            for(var type:VARIANTS){variants.append("minecraft:").append(type).append('\n').append(exerciseFresh(recipes,type,false));}
+            if(args.length>2){System.out.print(variants);return;}
+            eq(digest(variants.toString()),"ed42cf5f4e5bf1bb10f60ea56ffb9791bbea309d6e0dcee10247938dfbf5fd11");
+        }
         var out=new StringBuilder();
-        for(var type:VARIANTS){out.append("minecraft:").append(type).append('\n').append(exerciseFresh(recipes,type));}
-        if(args.length>2&&args[2].equals("--native-variants"))System.out.print(out);
+        for(var type:List.of("filled_map","woodland_mansion_map"))
+            out.append("minecraft:").append(type).append('\n').append(exerciseFresh(recipes,type,true));
+        if(args.length>2&&args[2].equals("--native-partial"))System.out.print(out);
         else{
-            eq(digest(out.toString()),"ed42cf5f4e5bf1bb10f60ea56ffb9791bbea309d6e0dcee10247938dfbf5fd11");
-            System.out.println("cartography held opener, whole cursor/repeated quick copies, partial refusal, 17 exact stock types/shared ID and same-tick sound; untouched maps/index");
+            eq(digest(out.toString()),"49c8d1a1a5fb7ed41b518437ec3fc3d9e4dc49a6a24637ab3bbefeac823a3056");
+            System.out.println("cartography held opener, whole cursor/repeated quick copies, native partial merge, 17 exact stock types/shared ID and same-tick sound; untouched maps/index");
         }
     }
 }

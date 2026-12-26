@@ -23,7 +23,7 @@ same-tick native cartography sound follow committed insertion.
 The exact pre-existing saved exploration target receipt (ID, key, value)
 can be copied to the newly allocated ID only after an actual inventory
 or cursor insertion; unproven decorations cannot gain authority.
-Existing clone results retain their own whole-only behavior.
+Existing clone results use the separately proved ordinary clone path; see the later partial quick-move fixture.
 
 The retained-made result following failed quick-move is ordinary
 server-owned output, not an incoming or saved transient. See

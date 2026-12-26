@@ -1272,21 +1272,12 @@ public final class StockPlayInventoryOwner {
             }
             return left;
         }
-        private boolean wholeCopyFits(Stack stack,List<Integer> targets){
-            int room=0;
-            for(int n:targets){
-                Stack here=slot(n);
-                if(mayPlace(n,stack)&&(here==null||sameComponents(here,stack)&&menuStackable(stack)))
-                    room+=Math.max(0,Math.min(itemMaximum(stack),slotMaximum(n,stack))-(here==null?0:here.count()));
-                if(room>=stack.count())return true;
-            }
-            return false;
-        }
         @Override public InventoryMenu.ActionOutcome overrideClick(PlayContainerPackets.Header h) {
             int source=h.slot();
             boolean copying=contents.kind()==StockStationMenu.Kind.CARTOGRAPHY;
-            // Only whole, committed copies. Do not run the generic partial
-            // result, throw or hotbar-swap paths on this new virtual owner.
+            // The native cartography result can partially QUICK_MOVE into
+            // the reverse inventory order, but its generic throw/hotbar
+            // swap paths are still outside this admitted result owner.
             if(copying&&source==contents.resultSlot()&&h.input()!=PlayContainerPackets.Input.PICKUP&&h.input()!=PlayContainerPackets.Input.QUICK_MOVE)
                 return InventoryMenu.ActionOutcome.DONE;
             if(h.input()==PlayContainerPackets.Input.QUICK_MOVE) {
@@ -1299,14 +1290,12 @@ public final class StockPlayInventoryOwner {
                     for(int n=menuSize()-1;n>=start();n--)targets.add(n);
                     while(stack!=null&&stack.item()==item) {
                         boolean newlyMade=false;
-                        if(copying){
-                            if(postProcessed(stack)){
-                                // CAL-1069: native post-processes the result
-                                // before trying the reverse inventory move.
-                                stack=processCartography(stack);
-                                if(stack==null)break;
-                                newlyMade=true;
-                            }else if(!wholeCopyFits(stack,targets))break;
+                        if(copying&&postProcessed(stack)){
+                            // CAL-1069: native post-processes the result
+                            // before trying the reverse inventory move.
+                            stack=processCartography(stack);
+                            if(stack==null)break;
+                            newlyMade=true;
                         }
                         int left=move(stack,stack.count(),targets);
                         if(left==stack.count()){
@@ -1316,6 +1305,10 @@ public final class StockPlayInventoryOwner {
                             if(newlyMade)setSlot(source,stack);
                             break;
                         }
+                        // Native cartography_quick_move invokes on_take
+                        // when even one clone fits. One of each input is
+                        // consumed; refresh replaces the untransferred
+                        // remainder rather than returning a free copy.
                         setSlot(source,left==0?null:withCount(stack,left));
                         taken(source,withCount(stack,stack.count()-left));
                         stack=slot(source);

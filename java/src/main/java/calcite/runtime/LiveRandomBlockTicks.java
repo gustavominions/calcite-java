@@ -86,6 +86,8 @@ final class LiveRandomBlockTicks {
             if(LiveGrowingPlants.randomTick(before,pos,level,world,random))return;
             if(eyeblossoms!=null&&eyeblossoms.randomTick(before,pos,random))return;
         } catch(IOException failure){throw new UncheckedIOException(failure);}
+        // Crop, stem, pitcher and berry ticks use native getRawBrightness(pos, 0).
+        // Grass/mycelium and sapling growth use darkening separately.
         var at = new calcite.world.BlockPos(pos.x(), pos.y(), pos.z());
         java.util.function.ToIntFunction<calcite.world.BlockPos> blocks =
                 p -> world.state(new BlockPos(p.x(), p.y(), p.z())).orElse(0);
@@ -93,10 +95,10 @@ final class LiveRandomBlockTicks {
                 s -> fluids.liquid(s).id() == fluids.waterFluid() && fluids.liquid(s).source(), random);
         if (column.isEmpty()) column = VanillaStemTick.tick(before, at, blocks,
                 () -> Math.max(level.light(pos, false),
-                        sky ? Math.max(0, level.light(pos, true) - skyDarken.getAsInt()) : 0), random);
+                        sky ? level.light(pos, true) : 0), random);
         if (column.isEmpty()) column = VanillaPitcherTick.tick(before, at, blocks,
                 () -> Math.max(level.light(pos, false),
-                        sky ? Math.max(0, level.light(pos, true) - skyDarken.getAsInt()) : 0),
+                        sky ? level.light(pos, true) : 0),
                 () -> world.state(pos.offset(0, 1, 0)).isPresent(), random);
         if (!column.isEmpty()) {
             try {
@@ -108,7 +110,7 @@ final class LiveRandomBlockTicks {
             return;
         }
         var age = VanillaAgeTick.tick(before, () -> Math.max(level.light(pos.offset(0, 1, 0), false),
-                sky ? Math.max(0, level.light(pos.offset(0, 1, 0), true) - skyDarken.getAsInt()) : 0), random);
+                sky ? level.light(pos.offset(0, 1, 0), true) : 0), random);
         if (age.state() != before) {
             try {
                 if (world.replace(pos, age.state(), 2).isPresent() && age.blockChangeEvent())
@@ -120,7 +122,7 @@ final class LiveRandomBlockTicks {
                 p -> world.state(new BlockPos(p.x(), p.y(), p.z())).orElse(0),
                 s -> fluids.liquid(s).id() == fluids.waterFluid(),
                 () -> rainingAt.test(pos.offset(0, 1, 0)),
-                () -> Math.max(level.light(pos, false), sky ? Math.max(0, level.light(pos, true) - skyDarken.getAsInt()) : 0),
+                () -> Math.max(level.light(pos, false), sky ? level.light(pos, true) : 0),
                 random::nextInt);
         if (result.flags() == 0) return;
         if (result.turnToDirt()) pushUp.accept(pos);

@@ -15,9 +15,10 @@ saved-source target receipt. Input writes refresh the result and
 invalidate the pending target receipt. A previously allocated orphan
 map remains in world storage, and closing discards only the made
 slot result, returning its ordinary inputs. No fabricated recipient,
-new creative ingress, partial clone or throw/hotbar result path is
-introduced. The ordinary crafting-table full-destination behavior is
-separate and unchanged.
+new creative ingress or throw/hotbar result path is
+introduced. Ordinary partial clones are covered by the separate
+partial-clone fixture. The ordinary crafting-table full-destination
+behavior is separate and unchanged.
 
 StockCartographyRetainedMadeOwnerTest uses an actual FULL Anvil
 cartography table, block-use opener, physical map/index and player

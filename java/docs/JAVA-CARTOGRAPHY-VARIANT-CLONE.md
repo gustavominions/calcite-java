@@ -3,7 +3,7 @@
 The real held cartography station accepts each of the 17 exact stock
 MapItem registry names (the same names as native `FILLED_MAP_IDS`) as
 a map input. An ordinary empty map produces two copies of that exact
-item and persistent patch, and the existing whole-transfer rules
+item and persistent patch, and the ordinary committed-transfer rules
 consume one of each input. Repeated complete transfers preserve the
 same map ID and existing target provenance; neither the map file nor
 its ID index is rewritten. No item merely carrying an arbitrary map ID
@@ -22,7 +22,9 @@ all 16 variants. For every variant the real stock player save brings
 the map and existing named exploration target into an actual FULL
 Anvil cartography table; shift-click transfers the variant into its
 first slot, and a complete quick move yields four copies over two
-takes, whereas a destination with room for only one copy is refused.
+takes, whereas a truly full destination is refused. The follow-up
+partial clone fixture proves the one-copy merge behavior for classic
+and woodland mansion maps.
 The same opening produces only one native sound in that game tick.
 A separate real cursor take and close returns the cursor and remaining
 input; the saved map and ID index remain byte-identical. The ordinary

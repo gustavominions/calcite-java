@@ -303,6 +303,13 @@ final class ChunkNbtSnapshot {
         return status;
     }
 
+    /** Shared CAL-747 loaded field semantics, without the other block entity codecs. */
+    static CompoundTag loadedCrafterGateway(CompoundTag input){
+        if(!(input.children().get("id") instanceof StringTag id)||
+                !(id.value().equals("minecraft:crafter")||id.value().equals("minecraft:end_gateway")))return input;
+        return blockEntity(input);
+    }
+
     private static CompoundTag blockEntity(CompoundTag input) {
         if (!(input.children().get("id") instanceof StringTag id)) return input;
         var out = new HashMap<String,Tag>();

@@ -1355,6 +1355,8 @@ public final class SavedWorldStart implements AutoCloseable {
                 return SavedTemplateStarts.reload(document,savedTemplateGeometry,monumentSeed);
             }
             private FreshStockLighting.Full readExistingFull(ChunkNbtDocument document)throws IOException {
+                if(feed.usesVanillaRegistries()&&!dataPacks.hasWorldChanges())
+                    document=StockLoadedBlockEntityFields.canonicalCurrent(document,realm.bounds());
                 var packet=feed.fromDocumentForLighting(document);
                 try{return new FreshStockLighting.Full(packet,ticks.read(document.position(),document.tag()),document);}
                 catch(IllegalArgumentException malformed){
