@@ -95,7 +95,7 @@ public final class StockFixedMapFrameEndToEndTest {
             var folder=root.resolve("data/minecraft/maps");Files.createDirectories(folder);
             writeMap(folder.resolve("7.dat"),false,true);
             writeMap(folder.resolve("8.dat"),true,true); // unproved moving markers
-            writeMap(folder.resolve("9.dat"),false,false); // unproved drawing
+            writeMap(folder.resolve("9.dat"),false,false); // unproved drawing in pending inventory below
             var mapBefore=Files.readAllBytes(folder.resolve("7.dat"));
             var dir=root.resolve("dimensions/minecraft/overworld/entities");Files.createDirectories(dir);
             var store=new ItemEntityAnvil(dir);
@@ -105,7 +105,10 @@ public final class StockFixedMapFrameEndToEndTest {
             try(var world=SavedWorldStart.open(root)){
                 var maps=world.stockMapScaling();
                 var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
-                try(var near=new Peer(world,maps,files,1,OVER,new Vec3(4,64,4),variant?type:null);
+                var pending=new StockPlayInventoryOwner(null,0,()->true);
+                pending.inventory().setSlot(0,0,new Stack(StockItemData.id("minecraft:filled_map"),1,List.of(new Change(Component.MAP_ID,new NumberValue(9)))));
+                try(var guard=maps.observeFrameDraw(pending,()->true,()->null);
+                    var near=new Peer(world,maps,files,1,OVER,new Vec3(4,64,4),variant?type:null);
                     var far=new Peer(world,maps,files,2,OVER,new Vec3(800,64,800),variant?"filled_map":null);
                     var other=new Peer(world,maps,files,3,END,new Vec3(4,64,4),null)){
                     if(variant){

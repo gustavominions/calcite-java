@@ -67,8 +67,12 @@ public final class StockFixedMapFrameDeliveryTest {
         var out=new ArrayList<String>();
         try(var world=SavedWorldStart.open(root)){
             var owner=world.stockMapScaling();
-            eq(owner.fixedFrameMapEligible(7),true);
-            for(int i=8;i<=11;i++)eq(owner.fixedFrameMapEligible(i),false);
+            var pending=new StockPlayInventoryOwner(null,0,()->true);
+            pending.inventory().setSlot(0,0,map(9));
+            try(var guard=owner.observeFrameDraw(pending,()->true,()->null)){
+                eq(owner.fixedFrameMapEligible(7),true);
+                for(int i=8;i<=11;i++)eq(owner.fixedFrameMapEligible(i),false);
+            }
             try(var a=new Recipient(owner,"a");var b=new Recipient(owner,"b");var c=new Recipient(owner,"c")){
                 b.has(true);c.pose(END,false);
                 for(int i=0;i<18;i++){

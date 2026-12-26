@@ -46,6 +46,9 @@ final class StockLockedMapDelivery {
     // A fixed frame's native recipient is every in-play peer of its level,
     // not everyone who holds the map or every peer on the server.
     private final ArrayList<Carrier> carriers=new ArrayList<>();
+    // Observe actual player admissions before their first ordinary map
+    // tick. These leases never join the recipient/carrier list.
+    private final ArrayList<FrameDrawGuard> frameDrawGuards=new ArrayList<>();
     private final Set<Integer> refused=new HashSet<>(),unreadable=new HashSet<>();
     private final Set<Integer> observedPhysicalFrameMaps=new HashSet<>();
 
@@ -86,6 +89,24 @@ final class StockLockedMapDelivery {
         check();
         var carrier=new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose));
         carriers.add(carrier);return carrier;
+    }
+
+    FrameDrawGuard observeFrameDraw(StockPlayInventoryOwner inventory,BooleanSupplier active,Supplier<Pose> pose){
+        check();
+        var guard=new FrameDrawGuard(Objects.requireNonNull(inventory),Objects.requireNonNull(active),Objects.requireNonNull(pose));
+        frameDrawGuards.add(guard);return guard;
+    }
+    final class FrameDrawGuard implements AutoCloseable{
+        private final StockPlayInventoryOwner inventory;
+        private final BooleanSupplier active;
+        private final Supplier<Pose> pose;
+        private FrameDrawGuard(StockPlayInventoryOwner inventory,BooleanSupplier active,Supplier<Pose> pose){
+            this.inventory=inventory;this.active=active;this.pose=pose;
+        }
+        @Override public void close(){check();frameDrawGuards.remove(this);}
+    }
+    private static Pose validPose(Pose p){
+        return p!=null&&Double.isFinite(p.x())&&Double.isFinite(p.z())&&Float.isFinite(p.yaw())?p:null;
     }
 
     private static MapStack map(Stack stack){return map(stack,false);}
@@ -188,14 +209,43 @@ final class StockLockedMapDelivery {
             refused.add(id);return null;
         }
     }
-    /** A deliberately narrow saved-only frame map. The native FRAME marker
-     * would be mutable when tracking is enabled, and unlocked rasters may be
-     * changed by a separate inventory owner; neither is admitted here. */
+    private static boolean hasMapId(Stack stack,int id){
+        var row=map(stack);return row!=null&&row.id()==id;
+    }
+    /** Native drawing can only be entered by an actual map in the
+     * selected slot or offhand. Different MapItem variants sharing
+     * this numeric ID share the same mutable raster hazard. */
+    private static boolean possibleHandDraw(int id,StockMapScaling.MapData data,
+            StockPlayInventoryOwner inventory,BooleanSupplier active,Supplier<Pose> position){
+        if(inventory==null||!active.getAsBoolean())return false;
+        var inv=inventory.inventory();int selected=inventory.selected();
+        // A distinct saved MAINHAND row has no proven ordinary drawing life.
+        if(hasMapId(inv.worn(Equipment.MAINHAND),id))return true;
+        if(!hasMapId(inv.slot(selected,selected),id)&&!hasMapId(inv.worn(Equipment.OFFHAND),id))return false;
+        var pose=validPose(position.get());
+        return pose==null||data.dimension().equals(pose.dimension())&&!outsideDrawWindow(data,pose);
+    }
+    private boolean possibleFrameRasterDraw(int id,StockMapScaling.MapData data){
+        for(var guard:frameDrawGuards)
+            if(possibleHandDraw(id,data,guard.inventory,guard.active,guard.pose))return true;
+        for(var carrier:carriers)
+            if(possibleHandDraw(id,data,carrier.inventory,carrier.inPlay,carrier::pose))return true;
+        return false;
+    }
+    /** A deliberately narrow saved-only frame map. Tracking FRAME icons
+     * remain out. An unlocked nontracking map may only be published
+     * while no actual current hand can possibly read a drawing cell. */
     boolean fixedFrameMapEligible(int id){
         check();
         if(id<0||refused.contains(id)||unreadable.contains(id)||savedFrameLocks.containsKey(id))return false;
         var data=read(id);
-        if(!supported(data)||!data.locked()||data.tracking()||data.contents().frames()!=null)return false;
+        if(!supported(data)||data.tracking()||data.contents().frames()!=null)return false;
+        if(!data.locked()){
+            if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
+            // Frame ticks themselves do not draw, but a subsequent frame
+            // must never republish pixels after an unproved inventory draw.
+            if(possibleFrameRasterDraw(id,data)){refused.add(id);state.remove(id);return false;}
+        }
         var held=state.get(id);
         return held==null?StockSavedMapDecorations.read(data.contents())!=null:
                 held.data==data&&held.decorations.values().stream().toList().equals(held.initialDecorations);
@@ -378,8 +428,7 @@ final class StockLockedMapDelivery {
         }
         private Pose pose(){
             if(position==null)return null;
-            var p=position.get();
-            return p!=null&&Double.isFinite(p.x())&&Double.isFinite(p.z())&&Float.isFinite(p.yaw())?p:null;
+            return validPose(position.get());
         }
         private boolean has(int item,int id){
             if(inventory==null||!inPlay.getAsBoolean())return false;

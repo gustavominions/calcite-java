@@ -696,8 +696,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         boolean enabled=!signals.hasNeighbor(pos,true);
         if(enabled!=flag(s,"enabled")) {
             int next=with(s,"enabled",Boolean.toString(enabled));
-            set(pos,next);
-            if(enabled)hoppers.enabled(pos,next);
+            // Native HopperBlock.checkPoweredState uses UPDATE_CLIENTS. The
+            // Java transfer wake must not be lost or issued before a durable
+            // enabled publication, including a storage retry.
+            try{world.replaceHopperPower(pos,s,next,enabled?()->hoppers.enabled(pos,next):null);}
+            catch(IOException failure){throw new UncheckedIOException(failure);}
         }
     }
     private void checkComparator(int s,BlockPos pos) {
@@ -809,13 +812,14 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     @Override public boolean needsNeighbor(int s) {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
-                || stockCopperBulbKind(registry.blockType(s))||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s);
+                || stockCopperBulbKind(registry.blockType(s))||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s)
+                ||stockSkullKind(registry.blockType(s));
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -897,6 +901,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(LiveSpecialVegetationSupport.handles(s)){
             if(LiveSpecialVegetationSupport.invalid(s,pos,world,fluids)&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
                 fluids.event(pos,2001,s);
+            return;
+        }
+        if(LiveAquaticSupport.handles(s)){
+            var liquid=fluids.liquid(s);
+            if(LiveAquaticSupport.invalid(s,pos,direction,neighbor,world,fluids)){
+                int replacement=liquid.id()==fluids.waterFluid()?fluids.legacyLiquidState(fluids.waterFluid(),0):0;
+                if(naturalPlantRemoval.remove(pos,s,replacement,fluids.random()))fluids.event(pos,2001,s);
+            }else if(LiveAquaticSupport.waterTick(s,fluids.waterlogged(s)))
+                fluids.scheduleDefault(pos,fluids.waterFluid());
             return;
         }
         if(LiveSmallDripleaf.handles(s)){
@@ -1106,6 +1119,12 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         } else if (is(s, "redstone_lamp")) {
             if (powered && !flag(s,"lit")) lampLit(pos,s,true);
             else if (!powered && flag(s,"lit")) world.scheduleBlock(blockKind(s), pos, 4, 0);
+        } else if (stockSkullKind(registry.blockType(s))) {
+            // AbstractSkullBlock.neighborChanged: only POWERED changes, with
+            // UPDATE_CLIENTS. The passive skull block entity is retained.
+            if(powered!=flag(s,"powered"))try{
+                world.replace(pos,with(s,"powered",Boolean.toString(powered)),2);
+            }catch(IOException failure){throw new UncheckedIOException(failure);}
         } else if (stockCopperBulbKind(registry.blockType(s))) {
             bulbPower(pos,s,powered);
         } else if (is(s, "redstone_wire")) {
@@ -1122,6 +1141,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 world.scheduleBlock(kind,pos,2,0);
         }
     }
+    // Pinned 26.4.1 registry: seven pairs of floor/wall skull types.
+    static boolean stockSkullKind(int kind){return kind>=510&&kind<=523;}
     static boolean stockCopperBulbKind(int kind){return kind>=1214&&kind<=1221;}
     /** CopperBulbBlock.checkAndFlip: only a rising edge flips light and clicks. */
     private void bulbPower(BlockPos pos,int s,boolean powered){

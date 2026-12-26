@@ -1,0 +1,9 @@
+# Stock skull power receiver
+
+Native reference `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`, `src/world/block_updates.calx` `AbstractSkullBlock` neighbor branch. It evaluates the ordinary neighbor signal at the skull and changes only `powered` with flags 2. In vanilla the dragon and piglin heads display their animated movement while powered. The Java stock floor-placement owner already resolves initial power, but a subsequent actual neighbor change previously did not reach this branch.
+
+The live neighbor dispatcher now includes all 14 pinned 26.4.1 floor/wall skull block types (registry ordinals 510–523, each with the `powered` property), and the real same-type editor changes only that property with flags 2. The native branch has no sound, drop, scheduled tick or random draw, and neither does the Java receiver. Facing/rotation and existing skull block entity remain untouched. No player interaction, skull placement/removal permission, synthetic animation ticker or new client/server authority is added.
+
+`StockSkullPowerTest` installs all 14 pinned ordinary stock states with nondefault directions/rotations and retained passive block entities, including player-head profile and note sound. Actual ordinary neighboring redstone-block edits generate 28 ordered, durable flags-2 publications in two cold Anvil opens; 56 neutral-neighbor edits cause no repeated power publication. The actual saved block entity rows and decoded outgoing chunk block-entity projection agree exactly before/after, including the player-head profile and sound. A specific precommit failure on one player-head edge publishes nothing until one physical retry. No gameplay RNG or fabricated block/fluid timers are allowed; the saved queues remain empty.
+
+Scope is the already-held stock skull power receiver. No generalized skull support loss, wall placement path, live profile resolution, client renderer behavior, official client, nor whole playability parity is claimed.

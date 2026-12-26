@@ -79,3 +79,8 @@ unexpected block/height access traps. Across all 80 cases it confirms
 (TSV SHA-256 `80f7112f3b32a7423902e77fa03491c68fed9f04e266c32d5388278bd7d03d03`).
 The Java owner admits only the conservative intersection. No chunk was
 generated, no roster was expanded, and no map pixel or frame was edited.
+
+The later [passive unlocked fixed-map frame cut](JAVA-PASSIVE-UNLOCKED-FRAME-MAP.md)
+extends the saved-only frame path only when actual current hand owners
+cannot enter native drawing. The scope of this original witness and
+its bytes remain unchanged.

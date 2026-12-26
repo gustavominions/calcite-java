@@ -255,6 +255,12 @@ public final class LiveFluidWorld implements FlowingFluid.World {
                 ||name.equals("sulfur_spike")||name.endsWith("shulker_box")&&world.lids.active(pos))return -1;
         return fullFace(state,face)?1:facts==null?-1:0;
     }
+    /** Sea pickle support uses any top collision face or sturdy FULL, for held static shapes. */
+    int seaPickleSupport(BlockPos pos,int state){
+        int sturdy=growingPlantSupport(pos,state,FlowingFluid.Direction.UP);
+        if(sturdy<0)return -1;
+        return LiveAquaticSupport.pickleSupport(sturdy,facts!=null&&facts.collisionTopAny(state));
+    }
     /** Native first-layer snow support for static ordinary held stock blocks. */
     boolean snowSupport(BlockPos pos,int state){
         var name=describe(state).name();

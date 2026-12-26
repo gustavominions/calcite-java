@@ -554,6 +554,24 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Native hopper power edges use flags 2. Keep the existing Java
+     * scheduled transfer wake behind the durable enabled receipt. */
+    boolean replaceHopperPower(BlockPos pos,int expected,int state,Runnable wake)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int kind=registry.blockType(expected);
+        if(kind!=registry.blockTypeId("minecraft:hopper")||registry.blockType(state)!=kind
+                ||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.orElseThrow(),expected,2,wake==null?null:new PowerFeedback(null,wake));
+        flush();
+        return true;
+    }
+
     /** A stock torch's off-edge history/event is owned by the durable
      * flags-3 publication. A pending write retry must record it once. */
     boolean replaceTorchOff(BlockPos pos,int expected,int state,Runnable after)throws IOException{

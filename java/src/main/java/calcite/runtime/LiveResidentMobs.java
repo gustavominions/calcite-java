@@ -188,6 +188,9 @@ final class LiveResidentMobs {
         boolean retaliating;
         // A native alert's setTarget is not the start of a TargetGoal.
         boolean externallyAlerted;
+        // A player selected by the existing ordinary zombie nearest goal,
+        // not a target merely assigned by hurt-by or an ally's alert.
+        boolean nearestPlayerGoal;
         ResidentIdleAmbient ambient;
         ResidentIdleAmbient.Kind ambientKind;
         // A body whose previous alive turn was outside the proven idle
@@ -686,7 +689,7 @@ final class LiveResidentMobs {
         if(attack!=null)owner.residentMobMelee(attack.target(),attack.source(),attack.damage(),mob.uuid,mob.id);
     }
     private static void retarget(Mob mob,UUID attacker){
-        mob.target=attacker;mob.externallyAlerted=false;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
+        mob.target=attacker;mob.externallyAlerted=false;mob.nearestPlayerGoal=false;mob.unseen=0;mob.repath=0;mob.path.clear();mob.wanderTarget=null;
     }
     void pushUp(BlockPos pos){
         double top=pos.y()+1;
@@ -1890,10 +1893,18 @@ final class LiveResidentMobs {
         boolean holdExternal=resident!=null&&mob.externallyAlerted&&!mob.retaliating&&stationary
                 &&distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange
                 &&!mob.meleeReach.meets(mob.box(),resident.box())&&mayTarget(mob,mob.target,null);
-        if(target!=null&&(!mob.retaliating||full)){
-            if(!mayTarget(mob,mob.target,target)||distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange)target=null;
-            else if(canSee(mob,target))mob.unseen=0;
-            else if(++mob.unseen>(mob.retaliating?150:60))target=null;
+        boolean nearest=target!=null&&mob.nearestPlayerGoal&&!mob.retaliating&&!mob.externallyAlerted;
+        if(target!=null){
+            // Keep the existing immediate player-presence/team gates.
+            // Only the already selected ordinary nearest-player goal's
+            // native range and sight continuation is a full selector pass.
+            // Hurt-by's 300-tick memory was already reduced to 150.
+            if((!mob.retaliating||full)&&!mayTarget(mob,mob.target,target))target=null;
+            else if(nearest?full:!mob.retaliating||full){
+                if(distanceSquared(mob.pos,target.position())>mob.followRange*mob.followRange)target=null;
+                else if(canSee(mob,target))mob.unseen=0;
+                else if(++mob.unseen>(mob.retaliating?150:nearest?30:60))target=null;
+            }
         }
         if(resident!=null&&!holdExternal&&(!mob.retaliating||full)){
             if(!mayTarget(mob,mob.target,null)||distanceSquared(mob.pos,resident.pos)>mob.followRange*mob.followRange)resident=null;
@@ -1901,7 +1912,7 @@ final class LiveResidentMobs {
             else if(++mob.unseen>(mob.retaliating?150:60))resident=null;
         }
         if(target==null&&resident==null){
-            mob.retaliating=false;mob.externallyAlerted=false;
+            mob.retaliating=false;mob.externallyAlerted=false;mob.nearestPlayerGoal=false;
             if(mob.target!=null){
                 mob.target=null;mob.path.clear();mob.dx=mob.dz=0;mob.repath=0;
             }
@@ -1929,7 +1940,13 @@ final class LiveResidentMobs {
                     double d=p.sight().score(mob.blaze!=null,mob.pos,mob.pos.y()+mob.eyeHeight(),p.position(),mob.followRange);
                     if(d<best&&canSee(mob,p)){best=d;target=p;mob.target=entry.getKey();}
                 }
-                if(target!=null){mob.unseen=0;mob.repath=0;mob.path.clear();}
+                if(target!=null){
+                    // The wider acquisition/random goal scheduler is still
+                    // the existing path; this lane only owns continuation of
+                    // an actual ordinary zombie player selection.
+                    mob.nearestPlayerGoal=mob.name.equals("minecraft:zombie");
+                    mob.unseen=0;mob.repath=0;mob.path.clear();
+                }
             }
         }
         if(holdExternal){

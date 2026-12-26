@@ -40,3 +40,8 @@ Compare its stdout with the Java test's `--native-variants` output:
 `abeebecf7e049feb8d5d8b85cc8271a7de06337173d76c717beb709d7ea49cac`.
 This is the passive fixed MapItem variant path, not new frame
 interaction/persistence, unrestricted map updates or full playability.
+
+The later [passive unlocked fixed-map frame cut](JAVA-PASSIVE-UNLOCKED-FRAME-MAP.md)
+extends the saved-only frame path only when actual current hand owners
+cannot enter native drawing. The scope of this original witness and
+its bytes remain unchanged.

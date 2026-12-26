@@ -43,3 +43,8 @@ bytes). Its scope is the map owner callback; the separate fixed frame
 owner integration proves the physical admission and tracker cadence.
 
 Native/Java SHA-256: `7ecb6c801d44e4f4e33141a5df188c472b55b4623deb714fc577c2b1ce98ef22`.
+
+The later [passive unlocked fixed-map frame cut](JAVA-PASSIVE-UNLOCKED-FRAME-MAP.md)
+extends the saved-only frame path only when actual current hand owners
+cannot enter native drawing. The scope of this original witness and
+its bytes remain unchanged.

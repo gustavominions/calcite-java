@@ -248,6 +248,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
     private StockLockedMapDelivery.Carrier mapCarrier;
+    private StockLockedMapDelivery.FrameDrawGuard mapFrameDrawGuard;
     private java.util.Set<Integer> mapHiddenEquipment;
     private PlayerAdvancementLedger advancementLedger;
     private long advancementTime=System.currentTimeMillis();
@@ -775,6 +776,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     world.commandFeedback());
         }
         entry = new Entry(joined, motion, tail, stock, beforeChunks, freshBook, help);
+        if(ticketWorld!=null&&stockInventory!=null){
+            // Observe actual admitted hand state even before the first
+            // ordinary map carrier tick. This is not a recipient lease.
+            mapFrameDrawGuard=world.stockMapScaling().observeFrameDraw(stockInventory,
+                    ()->!stopped&&!deathSettled&&vitals!=null&&vitals.health()>0&&play.hasActivePreparedPlay(),
+                    this::stockMapPose);
+        }
         if(ticketWorld!=null)ticketBootstrap=bootstrap;
         return bootstrap;
     }
@@ -2755,6 +2763,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (stopped) return;
         stopped = true;
         if(mapCarrier!=null){mapCarrier.close();mapCarrier=null;}
+        if(mapFrameDrawGuard!=null){mapFrameDrawGuard.close();mapFrameDrawGuard=null;}
         try { spawn.shutdownOnCoordinator(); }
         finally {
             try { play.shutdownOnCoordinator(serverStop,departures); }

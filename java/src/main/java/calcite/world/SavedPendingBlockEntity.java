@@ -244,6 +244,112 @@ public final class SavedPendingBlockEntity {
         return true;
     }
 
+    private static final Set<String> HEAT_STATIONS=Set.of("minecraft:furnace","minecraft:blast_furnace","minecraft:smoker");
+    private static final String BREWING="minecraft:brewing_stand",SPEED="speed_multiplier",RECIPES="RecipesUsed";
+    private static final List<String> HEAT_FIELDS=List.of("cooking_time_spent","cooking_total_time","lit_time_remaining","lit_total_time");
+    private static final List<String> BREW_FIELDS=List.of("BrewTime","total_brew_time","Fuel","total_fuel");
+
+    /** Existing stock station metadata is resolved before its menu/tick owner sees it.
+     * Only complete plain slotted-item and finite numeric codecs are supported here;
+     * no partial recipe maps, loot, lock, custom items or packed rows are materialized. */
+    private static CompoundTag stationRow(ChunkNbtDocument doc,Tag candidate){
+        if(!(candidate instanceof CompoundTag row))return null;
+        var fields=row.children();
+        if(!(fields.get("id") instanceof StringTag id)||!HEAT_STATIONS.contains(id.value())&&!BREWING.equals(id.value())||
+                !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
+                doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
+                fields.containsKey("LootTable")||fields.containsKey("LootTableSeed")||
+                fields.containsKey("lock")||fields.containsKey("Lock")||fields.containsKey("CustomName")||
+                fields.containsKey("components")&&!(fields.get("components") instanceof CompoundTag components&&components.children().isEmpty())||
+                fields.containsKey("keepPacked")&&!(fields.get("keepPacked") instanceof ByteTag b&&b.value()==0))return null;
+        var pos=position(row);if(pos==null||!pos.chunk().equals(doc.position()))return null;
+        boolean heat=HEAT_STATIONS.contains(id.value());
+        for(String key:heat?HEAT_FIELDS:BREW_FIELDS)if(fields.containsKey(key)){
+            var value=ChunkSidecarNbt.number(fields.get(key));
+            if(value==null||!Double.isFinite(value.doubleValue()))return null;
+        }
+        if(fields.containsKey(SPEED)){
+            var value=ChunkSidecarNbt.number(fields.get(SPEED));
+            if(value==null||!Float.isFinite(value.floatValue()))return null;
+        }
+        if(heat&&fields.containsKey(RECIPES)){
+            if(!(fields.get(RECIPES) instanceof CompoundTag recipes))return null;
+            for(var value:recipes.children().values()){
+                var number=ChunkSidecarNbt.number(value);
+                if(number==null||!Double.isFinite(number.doubleValue()))return null;
+            }
+        }
+        var items=fields.get("Items");
+        if(items!=null){
+            if(!(items instanceof ListTag list)||list.elements().size()>4096||
+                    !list.elements().isEmpty()&&list.elementType()!=10)return null;
+            for(var item:list.elements()){
+                if(!(item instanceof CompoundTag stack)||!STACK.containsAll(stack.children().keySet()))return null;
+                var slot=ChunkSidecarNbt.number(stack.children().get("Slot"));
+                var count=ChunkSidecarNbt.number(stack.children().get("count"));
+                if(slot!=null&&!Double.isFinite(slot.doubleValue())||count!=null&&!Double.isFinite(count.doubleValue()))return null;
+            }
+        }
+        return row;
+    }
+
+    private static boolean canonicalRecipes(Tag value){
+        if(!(value instanceof CompoundTag recipes))return false;
+        for(var entry:recipes.children().entrySet()){
+            var name=BlockEntitySaveOracle.parseId(entry.getKey());
+            if(!entry.getKey().equals(name.id())||!(entry.getValue() instanceof IntTag))return false;
+        }
+        return true;
+    }
+
+    private static Tag activeStation(WorldChunk body,CompoundTag row){
+        var pos=position(row);
+        if(pos.y()<body.minY()||pos.y()>=body.maxYExclusive())return row;
+        int state=body.block(pos.x()&15,pos.y(),pos.z()&15);
+        var registry=VanillaWorldRegistries.v26_4_1();
+        var fields=row.children();String id=((StringTag)fields.get("id")).value();
+        if(state<0||state>=ChunkProperties.vanilla26_4_1().stateCount()||!BlockEntityStates.hasBlockEntity(state)||
+                registry.blockType(state)!=registry.blockTypeId(id))return row;
+        boolean heat=HEAT_STATIONS.contains(id);
+        var timers=heat?HEAT_FIELDS:BREW_FIELDS;
+        var oldItems=fields.get("Items");
+        if(oldItems instanceof ListTag list&&(list.elements().isEmpty()?list.elementType()==0:canonicalSlots(list,heat?3:5))&&
+                fields.get(SPEED) instanceof FloatTag speed&&Float.floatToRawIntBits(speed.value())!=0x80000000&&
+                (!heat||canonicalRecipes(fields.get(RECIPES)))&&timers.stream().allMatch(key->fields.get(key) instanceof IntTag))
+            return row;
+        var input=new HashMap<String,Tag>();
+        if(oldItems!=null)input.put("Items",oldItems);
+        for(String key:timers)if(fields.containsKey(key))input.put(key,fields.get(key));
+        if(fields.containsKey(SPEED))input.put(SPEED,fields.get(SPEED));
+        if(heat&&fields.containsKey(RECIPES))input.put(RECIPES,fields.get(RECIPES));
+        Map<String,Tag> loaded;
+        try{loaded=BlockEntitySaveOracle.readPendingContainer(id,input);}
+        catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
+        if(loaded==null||!(loaded.get("Items") instanceof ListTag)||!(loaded.get(SPEED) instanceof FloatTag)||
+                timers.stream().anyMatch(key->!(loaded.get(key) instanceof IntTag))||
+                heat&&!(loaded.get(RECIPES) instanceof CompoundTag))return row;
+        var out=new LinkedHashMap<>(fields);
+        out.put("Items",loaded.get("Items"));
+        for(String key:timers)out.put(key,loaded.get(key));
+        out.put(SPEED,loaded.get(SPEED));
+        if(heat){
+            var recipes=(CompoundTag)loaded.get(RECIPES);
+            // Fully decoded recipe keys may gain a default namespace; retain the
+            // original surviving order without widening partial-map behavior.
+            if(fields.get(RECIPES) instanceof CompoundTag old){
+                var ordered=new LinkedHashMap<String,Tag>();
+                for(String key:old.children().keySet()){
+                    String canonical=BlockEntitySaveOracle.parseId(key).id();
+                    if(recipes.children().containsKey(canonical))ordered.put(canonical,recipes.children().get(canonical));
+                }
+                recipes.children().forEach(ordered::putIfAbsent);
+                recipes=new CompoundTag(ordered);
+            }
+            out.put(RECIPES,recipes);
+        }
+        return out.equals(fields)?row:new CompoundTag(out);
+    }
+
     private static Tag rewriteRows(ChunkNbtDocument doc,WorldChunk body,boolean packed){
         var old=doc.tag().children().get("block_entities");
         if(!(old instanceof ListTag rows)||rows.elements().isEmpty())return old;
@@ -260,9 +366,14 @@ public final class SavedPendingBlockEntity {
                 candidate=activePlainRow(doc,entry);
                 plain=candidate!=null;
             }
+            boolean station=false;
+            if(candidate==null&&!packed){
+                candidate=stationRow(doc,entry);
+                station=candidate!=null;
+            }
             if(candidate==null||duplicates.contains(position(candidate)))continue;
             Tag normalized=packed?resolve(body,candidate).<Tag>map(t->t).orElse(entry):
-                    plain?activePlainContainer(body,candidate):activeContainer(body,candidate);
+                    station?activeStation(body,candidate):plain?activePlainContainer(body,candidate):activeContainer(body,candidate);
             if(normalized.equals(entry))continue;
             if(next==null)next=new ArrayList<>(rows.elements());
             next.set(i,normalized);
