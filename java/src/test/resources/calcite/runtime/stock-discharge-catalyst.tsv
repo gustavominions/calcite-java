@@ -1,0 +1,114 @@
+solid stone 1 1 4294967241 983744 0
+solid sculk 1143 33076 4294967241 983744 0
+solid obsidian 237 4925 4294967241 983744 0
+solid deepslate 1266 35891 4294967241 983744 0
+tag 52 d83799df158d2ebd21b4ab6e0569ba542c65407f38fb498720f849443f6cd85f
+state 1 33140
+state 2 33200
+state 3 33136
+state 4 33188
+state 5 33124
+state 6 33184
+state 7 33120
+state 8 33196
+state 9 33132
+state 10 33192
+state 11 33128
+state 12 33180
+state 13 33116
+state 14 33176
+state 15 33112
+state 16 33203
+state 17 33139
+state 18 33199
+state 19 33135
+state 20 33187
+state 21 33123
+state 22 33183
+state 23 33119
+state 24 33195
+state 25 33131
+state 26 33191
+state 27 33127
+state 28 33179
+state 29 33115
+state 30 33175
+state 31 33111
+state 32 33172
+state 33 33108
+state 34 33168
+state 35 33104
+state 36 33156
+state 37 33092
+state 38 33152
+state 39 33088
+state 40 33164
+state 41 33100
+state 42 33160
+state 43 33096
+state 44 33148
+state 45 33084
+state 46 33144
+state 47 33080
+state 48 33171
+state 49 33107
+state 50 33167
+state 51 33103
+state 52 33155
+state 53 33091
+state 54 33151
+state 55 33087
+state 56 33163
+state 57 33099
+state 58 33159
+state 59 33095
+state 60 33147
+state 61 33083
+state 62 33143
+state 63 33079
+state 0 0
+turn 1
+draw 6 5
+draw 5 1
+draw 4 3
+draw 3 2
+draw 2 1
+draw 10 0
+draw 18 16
+draw 17 4
+draw 16 14
+draw 15 13
+draw 14 4
+draw 13 3
+draw 12 10
+draw 11 3
+draw 10 8
+draw 9 7
+draw 8 6
+draw 7 4
+draw 6 4
+draw 5 3
+draw 4 2
+draw 3 1
+draw 2 0
+row 9 6 8 10 1 1 0
+event 9 6 8 128
+draw 6 3
+draw 5 3
+draw 4 1
+draw 3 0
+draw 2 1
+draw 10 0
+event 3 6 3 0
+draw 6 2
+draw 5 3
+draw 4 0
+draw 3 2
+draw 2 0
+draw 10 0
+event 3 6 11 0
+turn 2
+row 9 6 8 10 0 1 0
+event 9 6 8 128
+guard 3
+row 9 6 8 10 0 1 0

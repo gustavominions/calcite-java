@@ -1063,30 +1063,46 @@ final class LiveResidentMobs {
         return owner.simpleVerticalResidents(from);
     }
     private void corpseTravel(Mob m,ChunkPos from,LiveExperienceOrbs.Activate activate,LiveItemEntities owner)throws IOException{
-        if(m.type.flying()||m.name.equals("minecraft:chicken")||m.noAi()||m.wards!=null||!m.equipment.isEmpty())return;
+        if(m.type.flying()||m.name.equals("minecraft:chicken")||m.wards!=null||!m.equipment.isEmpty())return;
         var fields=m.original.children();
         if(fields.containsKey("attributes")||fields.containsKey("Passengers")||fields.containsKey("RootVehicle"))return;
         var v=m.velocity;
         var clipped=new Vec3(snapSmall(v.x()),snapSmall(v.y()),snapSmall(v.z()));
         // Keep the established default grounded neutral-floor death path.
-        if(m.ground&&!m.noGravity){
+        if(m.ground&&!m.noGravity&&!m.noAi()){
             var old=world.corpseGroundTravel(m.pos,clipped,m.width(),m.height());
             if(old!=null){
                 finishCorpseTravel(m,from,activate,old,0);
                 return;
             }
         }
-        // CAL-3051: immobile suppresses all AI inputs, not travel. Restrict
-        // the new nonlanding/zero-fall carry to four unmodified adults and
-        // the existing pure air/neutral floor geometry owner. No custom
-        // body, sticky, water, peer or positive-fall effects are promoted.
-        if(m.growth==null||m.baby()||m.growth.age()!=0||m.growth.inLove()!=0||m.fireTicks!=0
+        // CAL-3051: immobile suppresses all AI inputs, not travel. The
+        // unmodified adult zombie has these same default carry factors;
+        // its native burn_undead returns before any RNG if it isn't alive.
+        boolean adultAnimal=m.growth!=null&&m.growth.age()==0&&m.growth.inLove()==0
+                &&(m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")
+                        ||m.name.equals("minecraft:sheep")||m.name.equals("minecraft:mooshroom"));
+        boolean adultZombie=m.name.equals("minecraft:zombie");
+        if(!(adultAnimal||adultZombie)||m.baby()||m.fireTicks!=0
                 ||m.impulse!=null||m.stuck!=LiveItemEntities.ResidentStuck.NONE
                 ||!Double.isFinite(m.fallDistance)||m.fallDistance<0
                 ||fields.containsKey("active_effects")||!plainLifecycle(fields)
-                ||fields.containsKey("NoPhysics")||fields.containsKey("FallFlying")
-                ||!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:pig")
-                        ||m.name.equals("minecraft:sheep")||m.name.equals("minecraft:mooshroom")))return;
+                ||fields.containsKey("NoPhysics")||fields.containsKey("FallFlying"))return;
+        if(m.noAi()){
+            // Mob.tick_thinking_after_fox still calls ai_start_as before
+            // the NoAI gate. It snaps the retained delta but tick_rest
+            // disables travel, hence no gravity, drag, or ground changes.
+            // check_fall_dy remains; positive grounded fallOn is excluded.
+            if(m.ground&&m.fallDistance!=0)return;
+            var still=new Vec3(0,0,0);
+            if(!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still))return;
+            var witness=!m.ground?world.simpleDryAir(m.pos,m.width(),m.height(),still):null;
+            if(witness==null)witness=world.simpleDryFloor(m.pos,m.width(),m.height(),still,m.ground);
+            if(witness==null)return;
+            m.velocity=clipped;
+            if(m.ground)m.fallDistance=0;
+            return;
+        }
         var ask=new Vec3(clipped.x()+0.0,clipped.y()+0.0,clipped.z()+0.0);
         if(!isolatedDryCarry(m,ask)||!owner.simpleCarryResidents(m.box(),ask))return;
         boolean entryGround=m.ground;

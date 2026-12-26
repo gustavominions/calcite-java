@@ -470,6 +470,10 @@ final class OnlineServer {
                         }
                         var coordinates=calcite.command.StockCoordinateSuggestions.suggestions(request,operatorLevel(player.id()));
                         if(coordinates.isPresent())return coordinates.orElseThrow();
+                        if(world!=null){
+                            var rules=calcite.command.StockGameRuleSuggestions.suggestions(request,operatorLevel(player.id()),world::stockGameRules);
+                            if(rules.isPresent())return rules.orElseThrow();
+                        }
                         var scalar=calcite.command.StockScalarSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->calcite.runtime.StockExecuteCommand.completionDimensions(world),
                                 ()->registry.verifiedExport()?registry.entryNames("minecraft:world_clock"):Set.of(),

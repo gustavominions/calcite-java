@@ -182,22 +182,20 @@ public final class LivePlayWorld {
         return true;
     }
     /**
-     * A single isolated dry sculk-regrow edit and its catalyst cursor receipt.
+     * A single isolated dry sculk-regrow/discharge edit and its catalyst cursor receipt.
      * Both are projected into the same column document before normal commit
      * and publication, leaving no split vein/charge save.
      */
-    boolean regrowCatalystVein(BlockPos origin,CompoundTag expected,ListTag cursors,BlockPos vein,int state)throws IOException{
+    boolean editCatalystVein(BlockPos origin,CompoundTag expected,ListTag cursors,BlockPos vein,int before,int state)throws IOException{
         check();
+        if(!LiveCatalystCursors.validVeinEdit(before,state))throw new IllegalArgumentException("not isolated sculk vein transition");
         if(!origin.chunk().equals(vein.chunk())||!new StringTag("minecraft:sculk_catalyst").equals(expected.children().get("id")))return false;
         flush();
         var at=new ChunkPos(origin.x()>>4,origin.z()>>4);
         var loaded=level.editable(at);var current=level.block(vein);
-        if(loaded.isEmpty()||current.isEmpty()||current.getAsInt()!=0||
+        if(loaded.isEmpty()||current.isEmpty()||current.getAsInt()!=before||blockEntity(vein).isPresent()||
                 !blockEntity(origin).filter(expected::equals).isPresent()||
                 !LiveChunkEditor.canReplace(loaded.get(),position(vein),state))return false;
-        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();
-        if(registry.blockType(state)!=registry.blockTypeId("minecraft:sculk_vein")||
-                registry.hasBlockEntity(state))throw new IllegalArgumentException("not ordinary sculk vein");
         var edit=level.lighting().replace(position(vein),state);
         if(edit.isEmpty())return false;
         var changes=new ArrayList<LiveChunkEditor.Change>();
@@ -207,7 +205,7 @@ public final class LivePlayWorld {
             var root=new LinkedHashMap<>(change.document().tag().children());
             var rows=new ArrayList<Tag>(((ListTag)root.get("block_entities")).elements());
             int index=rows.indexOf(expected);
-            if(index<0)throw new IllegalStateException("held catalyst vanished during regrow");
+            if(index<0)throw new IllegalStateException("held catalyst vanished during isolated edit");
             var fields=new LinkedHashMap<>(expected.children());
             fields.put("cursors",cursors);var updated=new CompoundTag(fields);
             rows.set(index,updated);root.put("block_entities",new ListTag(10,rows));
@@ -218,7 +216,7 @@ public final class LivePlayWorld {
             changes.add(new LiveChunkEditor.Change(at,next,change.document().withTag(new CompoundTag(root))));
             combined=true;
         }
-        if(!combined)throw new IllegalStateException("regrow missing held column receipt");
+        if(!combined)throw new IllegalStateException("isolated edit missing held column receipt");
         var combinedEdit=new LiveChunkEditor.Edit(edit.get().block(),changes,edit.get().lights());
         finishReplacement(combinedEdit,current.getAsInt(),3);
         return true;

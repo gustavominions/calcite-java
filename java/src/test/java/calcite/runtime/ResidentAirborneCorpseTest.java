@@ -101,29 +101,66 @@ public final class ResidentAirborneCorpseTest {
             }
         }finally{clean(root);}
     }
+    private static void stationary(String species,double y,Vec3 v,double fall,boolean ground,boolean noGravity,boolean floor,int ticks,boolean reopen)throws Exception{
+        Path root=Files.createTempDirectory("resident-noai-corpse");
+        try{
+            var disk=new ItemEntityAnvil(root);Vec3 p=at(y);
+            var f=new LinkedHashMap<>(body(species,p,v,fall,ground,noGravity,0).children());f.put("NoAI",new ByteTag((byte)1));
+            disk.initializeIfAbsent(C,List.of(new CompoundTag(f)),0,()->{});
+            int span=reopen?2:ticks;
+            for(int first=1;first<=ticks;first+=span){
+                if(first!=1)disk=new ItemEntityAnvil(root);
+                try(var level=ResidentWaterFallTest.level(0);var held=level.holdSpawn(C)){
+                    var owner=open(level,disk,List.of(C),floor,"");
+                    var rng=owner.bodyRandomState(UUID1).orElseThrow();
+                    for(int tick=first;tick<=Math.min(ticks,first+span-1);tick++){
+                        // ai_start_as snaps; the NoAI travel gate prevents
+                        // move_relative, gravity, friction and ground rewrite.
+                        v=new Vec3(snap(v.x()),snap(v.y()),snap(v.z()));
+                        owner.tick(List.of(C),tick,2);owner.flush(tick,()->{});
+                        verify(owner,disk,p,v,fall,ground,tick);
+                        check(owner.bodyRandomState(UUID1).orElseThrow().equals(rng),"NoAI corpse RNG draw");
+                    }
+                }
+            }
+        }finally{clean(root);}
+    }
     private static void refused(String kind)throws Exception{
         Path root=Files.createTempDirectory("resident-airborne-corpse-refused");
         try{
             var disk=new ItemEntityAnvil(root);
+            boolean noAiFall=kind.equals("noaiFall"),babyZombie=kind.equals("babyZombie");
             boolean landing=kind.equals("landing"),edge=kind.equals("edge"),retire=kind.equals("retire");
-            Vec3 p=edge?new Vec3(15.7,75,8.5):at(landing?64.25:75);
-            Vec3 v=new Vec3(.4,landing?-.5:.125,-.2);double fall=1;
-            var f=new LinkedHashMap<>(body("cow",p,v,fall,false,true,retire?19:0).children());
-            if(kind.equals("noai"))f.put("NoAI",new ByteTag((byte)1));
+            Vec3 p=edge?new Vec3(15.7,75,8.5):at(noAiFall?64:landing?64.25:75);
+            Vec3 v=new Vec3(noAiFall?.0029:.4,landing?-.5:.125,-.2);double fall=1;
+            var f=new LinkedHashMap<>(body(babyZombie?"zombie":"cow",p,v,fall,noAiFall,true,retire?19:0).children());
+            if(noAiFall)f.put("NoAI",new ByteTag((byte)1));
+            if(babyZombie)f.put("IsBaby",new ByteTag((byte)1));
             if(kind.equals("attrs"))f.put("attributes",new ListTag(10,List.of()));
             var rows=new ArrayList<CompoundTag>();rows.add(new CompoundTag(f));
             if(kind.equals("opaque"))rows.add(new CompoundTag(Map.of("id",new StringTag("minecraft:oak_boat"),
                     "UUID",LiveItemEntities.uuidTag(new UUID(3051,72)),"Pos",vector(new Vec3(7,79,7)),"Motion",vector(ZERO))));
             disk.initializeIfAbsent(C,rows,0,()->{});
             try(var level=ResidentWaterFallTest.level(0);var held=level.holdSpawn(C)){
-                var owner=open(level,disk,List.of(C),landing,switch(kind){case "web"->"cobweb";case "water"->"water";default->"";});
+                var owner=open(level,disk,List.of(C),landing||noAiFall,switch(kind){case "web"->"cobweb";case "water"->"water";default->"";});
                 owner.tick(List.of(C),1,2);owner.flush(1,()->{});
                 if(retire)check(owner.mobViews().stream().noneMatch(m->m.uuid().equals(UUID1))&&disk.read(C).entities().isEmpty(),"final death moved or retained");
-                else verify(owner,disk,p,v,fall,false,1);
+                else verify(owner,disk,p,v,fall,noAiFall,1);
             }
         }finally{clean(root);}
     }
     public static void main(String[] args)throws Exception{
+        if(Arrays.equals(args,new String[]{"--noai"})){
+            stationary("cow",75,new Vec3(.0029,-.003,-.0029),4.25,false,false,false,1,false);
+            return;
+        }
+        trajectory("zombie",at(75),new Vec3(.4,-.25,-.31),4.25,false,false,false,false,4,true);
+        trajectory("zombie",at(75),new Vec3(-.3,.4,.21),1,false,true,false,false,4,false);
+        trajectory("zombie",at(64.25),new Vec3(.2,-.25,.2),0,false,true,true,false,1,false);
+        stationary("cow",75,new Vec3(.0029,-.003,-.0029),4.25,false,false,false,4,true);
+        stationary("pig",75,new Vec3(-.003,.0029,.003),1,false,true,false,3,false);
+        stationary("sheep",64,new Vec3(.0029,-.0029,-.003),0,true,false,true,3,false);
+        stationary("zombie",75,new Vec3(.0029,-.0029,.125),1,false,false,false,3,false);
         trajectory("cow",at(75),new Vec3(.4,-.25,-.31),4.25,false,false,false,false,5,true);
         trajectory("pig",at(75),new Vec3(0,.4,0),1,false,true,false,false,5,false);
         trajectory("sheep",at(75),new Vec3(.0029,-.003,.003),1,false,false,false,false,4,false);
@@ -134,7 +171,7 @@ public final class ResidentAirborneCorpseTest {
         trajectory("mooshroom",at(64),ZERO,0,true,true,true,false,3,false);
         trajectory("cow",at(64),new Vec3(.3,-.5,.2),0,true,true,true,false,4,false);
         trajectory("pig",new Vec3(15.7,75,8.5),new Vec3(.4,.125,0),0,false,true,false,true,4,true);
-        for(String kind:List.of("landing","edge","noai","attrs","opaque","web","water","retire"))refused(kind);
-        System.out.println("ResidentAirborneCorpseTest: ten dry trajectories/35 turns, two cold reopen paths, signed snap/NoGravity and seam, fall NBT and death age, eight refusals including final death; no body RNG draw");
+        for(String kind:List.of("landing","edge","noaiFall","babyZombie","attrs","opaque","web","water","retire"))refused(kind);
+        System.out.println("ResidentAirborneCorpseTest: seventeen dry trajectories/57 turns incl zombie and NoAI, four cold reopen paths, signed snap/NoGravity and seam, fall NBT and death age, nine refusals including final death; no body RNG draw");
     }
 }

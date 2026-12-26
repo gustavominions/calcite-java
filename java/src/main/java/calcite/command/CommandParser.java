@@ -139,6 +139,11 @@ public final class CommandParser {
      */
     record CompletionCursor(int parent,int start,List<Integer> path) {}
     static String completionNodeName(int id) {return GrammarHolder.GRAMMAR.nodes.get(id).name();}
+    static List<String> completionLiteralChildren(int id) {
+        var nodes=GrammarHolder.GRAMMAR.nodes;
+        return nodes.get(id).children().stream().map(nodes::get).filter(n->n.kind()==1)
+                .map(CommandGrammar.Node::name).toList();
+    }
 
     static CompletionCursor completionCursor(String text,int level,
             Function<String,Set<String>> snapshotNames) {
