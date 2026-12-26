@@ -1,0 +1,72 @@
+module rig.port_saved_map_client_labels
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import world.maps.{MapData,Carrier,Carriers,decoration_name}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn player(entity:i32,id:i32,dim:String,x:f64,z:f64)->Carrier{
+    return Carrier{entity:entity,serial:i64(entity),name:"p{entity}",dimension:dim.copy(),x:x,z:z,y_rot:135.0f32,maps:[(String("minecraft:filled_map"),id)],hidden:false}
+}
+fn step(data:mut MapData,me:Carrier,all:List<Carrier>,id:i32,time:i64){
+    let held=parse("\{id:\"minecraft:filled_map\",count:1,components:\{\"minecraft:map_id\":{id}\}\}")!
+    _=data.tick_carried_by(me.copy(),held,id,Carriers.of(all.copy()),time,none)
+    if let sent=data.update_for(me.entity,me.serial){
+        var pixels=MapPixels()
+        if let patch=sent.patch{pixels=MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}}
+        var marks=MapDecorationsShown()
+        if let dec=sent.decorations{
+            var out=List<MapDecorationShown>()
+            for d in dec {out.push(MapDecorationShown{kind:d.kind,x:d.x,y:d.y,rot:d.rot,name:decoration_name(d.name.copy())})}
+            marks=MapDecorationsShown{shown:some(out)}
+        }
+        var writer=Writer.new()
+        write_packet(ClientboundMapItemData{map:id,scale:sent.scale,locked:sent.locked,decorations:marks,patch:pixels},State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    }else{println("-")}
+}
+fn made(dimension:String,tracking:bool,unlimited:bool)->MapData{
+    let Tag.Compound(base)=parse(String(#"{dimension:"minecraft:overworld",xCenter:0,zCenter:0,scale:1b,locked:1b}"#))! else panic("base")
+    var m=base
+    m.insert(String("dimension"),Tag.Str(dimension.copy()))
+    m.insert(String("trackingPosition"),Tag.Byte(if tracking {1i8}else{0i8}))
+    m.insert(String("unlimitedTracking"),Tag.Byte(if unlimited {1i8}else{0i8}))
+    var raster=List<i8>()
+    for i in 0..16384{raster.push(i8.wrap(i*73+11))}
+    m.insert(String("colors"),Tag.ByteArray(raster))
+    let banners:List<Tag>=[
+        parse(String(#"{pos:[I;-50,64,8],color:'red',name:{translate:'filled_map.scale',with:[3,4],type:'translatable',color:'gold',bold:0b}}"#))!,
+        parse(String(#"{pos:[I;-40,64,8],color:'orange',name:{translate:'custom.map.missing',fallback:'%2$s — %1$s',with:['Nørth',{keybind:'key.jump',color:'aqua'}]}}"#))!,
+        parse(String(#"{pos:[I;-30,64,8],color:'yellow',name:{translate:'nested',with:[-7b,-32000s,12345,9223372036854770000L,1.25f,-0.125d,{translate:'item.minecraft.map',extra:['!',{keybind:'key.attack'}]}],extra:[{keybind:'key.sneak'},' ★']}}"#))!,
+        parse(String(#"{pos:[I;-20,64,8],color:'lime',name:{keybind:'key.inventory',type:'keybind',italic:1b}}"#))!,
+        parse(String(#"{pos:[I;-10,64,8],color:'blue',name:[{translate:'abc',fallback:'%s',with:[{text:'X',bold:1b}],extra:['!']},{keybind:'key.use',underlined:0b},' ~']}"#))!,
+        parse(String(#"{pos:[I;0,64,8],color:'purple',name:{translate:'without.args',fallback:'',with:[]}}"#))!,
+        parse(String(#"{pos:[I;10,64,8],color:'pink',name:{translate:'nested.list',with:[['a',{keybind:'key.jump'},'b'],{translate:'inner',with:[2b],extra:[{text:'x',color:'#a0b1c2'}]}]}}"#))!,
+        parse(String(#"{pos:[I;20,64,8],name:{keybind:'key.forward',extra:[{translate:'item.minecraft.filled_map'},' γ'],color:'blue',strikethrough:1b}}"#))!,
+        parse(String(#"{pos:[I;-50,64,8],color:'green',name:{translate:'replacement',with:[{keybind:'key.emote'},-2147483648],color:'aqua',bold:0b}}"#))!,
+        parse(String(#"{pos:[I;126,64,8],name:{translate:'edge',with:[0.0f,-0.0f],italic:1b}}"#))!,
+        parse(String(#"{pos:[I;127,64,8],name:{keybind:'key.offhand',color:'gold'}}"#))!,
+        parse(String(#"{pos:[I;30,64,8]}"#))!]
+    m.insert(String("banners"),Tag.List(banners))
+    var errors=List<String>()
+    let data=MapData.read(Tag.Compound(m),mut errors) ?? panic("read map")
+    assert(errors.is_empty(),"valid source")
+    return data
+}
+pub fn main(){
+    var first=made(String("minecraft:overworld"),false,false)
+    let p=player(1,12,String("minecraft:overworld"),10.0,5.0)
+    step(mut first,p,[p.copy()],12,300)
+    step(mut first,p,[p.copy()],12,300)
+    var second=made(String("minecraft:the_nether"),true,true)
+    for i in 0..13{
+        let q=player(2,13,String("minecraft:the_nether"),f64(i)*8.5-40.0,16.0)
+        step(mut second,q,[q.copy()],13,i64(i)*19+700)
+    }
+}

@@ -119,11 +119,57 @@ public final class LiveStockStations {
     void campfireUpdates(java.util.function.Consumer<calcite.wire.PlayBlockEntityDataPacket> sink) {
         campfireUpdates=java.util.Objects.requireNonNull(sink);
     }
-    private void campfireTick(BlockPos pos,CompoundTag entity)throws IOException {
+    @FunctionalInterface interface CookedCampfireUpdate{
+        void publish(BlockPos pos,int state,calcite.wire.PlayBlockEntityDataPacket data);
+    }
+    private CookedCampfireUpdate cookedCampfireUpdate;
+    void cookedCampfireUpdate(CookedCampfireUpdate output){cookedCampfireUpdate=java.util.Objects.requireNonNull(output);}
+    static boolean litStockCampfire(int state){
+        var r=VanillaWorldRegistries.v26_4_1();
+        if(state<0||state>=r.blockStates().size())return false;
+        String name=r.commandText(state);
+        return (name.startsWith("minecraft:campfire[")||name.startsWith("minecraft:soul_campfire["))&&
+                name.contains(",lit=true,")&&name.contains(",waterlogged=false");
+    }
+    static int ordinaryCompletedSlot(CompoundTag entity){
+        if(!campfire(entity)||!(entity.children().get("Items") instanceof ListTag list)||list.elementType()!=10||list.elements().size()!=1||
+                !(list.elements().getFirst() instanceof CompoundTag item)||!(item.children().get("Slot") instanceof ByteTag index)||
+                !(entity.children().get("CookingTimes") instanceof IntArrayTag times)||times.value().length!=4||
+                !(entity.children().get("CookingTotalTimes") instanceof IntArrayTag totals)||totals.value().length!=4)return -1;
+        int slot=index.value();if(slot<0||slot>=4||totals.value()[slot]<=0||times.value()[slot]!=totals.value()[slot]-1)return -1;
+        var decoded=StockItemData.fromSavedPlay(item);
+        if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null||decoded.stack().count()!=1)return -1;
+        return slot;
+    }
+    /** The actual one-stack ordinary stock recipe completion, no new admission/drop policy. */
+    private boolean completeOrdinaryCampfire(BlockPos pos,int state,CompoundTag entity,LiveSavedVibrations vibrations)throws IOException{
+        if(cookedCampfireUpdate==null||vibrations==null||!litStockCampfire(state))return false;
+        int slot=ordinaryCompletedSlot(entity);if(slot<0)return false;
+        var items=campfireItems(entity);if(items==null)return false;
+        var recipe=recipes.cooking(Heat.CAMPFIRE,items[slot]);
+        if(recipe==null||recipe.result()==null||recipe.time()!=four(entity,"CookingTotalTimes")[slot])return false;
+        // Restrict this new receipt to a single canonical held source row.
+        if(!world.uniqueBlockEntity(pos,entity))return false;
+        Runnable commit=drops.reserve(pos,List.of(recipe.result()));
+        if(commit==null)return true; // preserve the existing no-reservation refusal
+        var candidate=vibrations.campfireCookedCandidate(pos,state,entity);
+        if(!world.completeSavedCampfire(pos,state,entity,slot,candidate))
+            throw new IOException("stock cooked campfire lost the checked source row");
+        commit.run();
+        var row=world.blockEntity(pos).orElseThrow(()->new IOException("cooked campfire lost its row"));
+        var at=new calcite.world.BlockPos(pos.x(),pos.y(),pos.z());
+        var data=calcite.world.FreshStockLighting.project(at.chunk(),row).orElseThrow();
+        cookedCampfireUpdate.publish(pos,state,new calcite.wire.PlayBlockEntityDataPacket(at,data.kind(),
+                (CompoundTag)data.data()));
+        blocks.analogChanged(pos);
+        return true;
+    }
+    private void campfireTick(BlockPos pos,CompoundTag entity,LiveSavedVibrations vibrations)throws IOException {
         if(!campfireState(pos))return;
         var state=world.state(pos);
         if(state.isEmpty())return;
         boolean lit=VanillaWorldRegistries.v26_4_1().commandText(state.getAsInt()).contains("lit=true");
+        if(lit&&completeOrdinaryCampfire(pos,state.getAsInt(),entity,vibrations))return;
         var times=four(entity,"CookingTimes");
         var totals=four(entity,"CookingTotalTimes");
         var items=campfireItems(entity);
@@ -355,7 +401,7 @@ public final class LiveStockStations {
                 if(!(fields.get("x") instanceof IntTag x)||!(fields.get("y") instanceof IntTag y)
                         ||!(fields.get("z") instanceof IntTag z))continue;
                 var pos=new BlockPos(x.value(),y.value(),z.value());
-                if(campfire(entity)) { campfireTick(pos,entity);continue; }
+                if(campfire(entity)) { campfireTick(pos,entity,vibrations);continue; }
                 var live=menu(pos);
                 if(live.isEmpty())continue;
                 var menu=live.orElseThrow();

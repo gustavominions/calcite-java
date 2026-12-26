@@ -92,6 +92,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         this.world = Objects.requireNonNull(world); this.ids = Objects.requireNonNull(ids);
         this.fluids = Objects.requireNonNull(fluids);
         world.targetPlacementKind(()->ids.id("minecraft:target"));
+        world.observerPlacement(()->ids.id("minecraft:observer"),(pos,state)->diodeFront(state,pos));
         waterBlocks = new LiveWaterBlocks(world, fluids, this::blockKind,
                 pos -> liquidChanged(pos, fluids.state(pos)));
         neighbors = new NeighborUpdates(this, maxUpdates);
@@ -819,7 +820,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||is(s,"repeater")||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
-                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
+                ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveGroundCover.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
     }
     @Override public boolean experimental() { return false; }
@@ -900,6 +901,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         if(LiveSpecialVegetationSupport.handles(s)){
             if(LiveSpecialVegetationSupport.invalid(s,pos,world,fluids)&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
+                fluids.event(pos,2001,s);
+            return;
+        }
+        if(LiveGroundCover.handles(s)){
+            if(LiveGroundCover.invalid(s,pos,world,fluids)&&naturalPlantRemoval.remove(pos,s,0,fluids.random()))
                 fluids.event(pos,2001,s);
             return;
         }

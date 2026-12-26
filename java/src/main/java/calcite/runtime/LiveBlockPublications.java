@@ -115,6 +115,7 @@ public final class LiveBlockPublications {
         final BitSet skySections = new BitSet(), blockSections = new BitSet();
         final TreeMap<Integer,Section> sections=new TreeMap<>();
         final LinkedHashMap<BlockPos,byte[]> skullData=new LinkedHashMap<>();
+        final LinkedHashMap<BlockPos,byte[]> cookedCampfireData=new LinkedHashMap<>();
     }
 
     /** Install this sink in the dimension's LiveSimulationHooks factory. */
@@ -265,6 +266,16 @@ public final class LiveBlockPublications {
                 .sections.computeIfAbsent(at.y()>>4,ignored->new Section()).put(SectionBlock.index(at),state);
     }
 
+    /** The real cooked campfire's sendBlockUpdated, paired with its Items-only update tag. */
+    void cookedCampfire(String dimension,calcite.game.BlockPos pos,int state,calcite.wire.PlayBlockEntityDataPacket data){
+        checkOwner();var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        if(!LiveStockStations.litStockCampfire(state)||!at.equals(data.position())||
+                data.type()!=calcite.world.VanillaWorldRegistries.v26_4_1().blockEntityType("minecraft:campfire")||
+                !data.updateTag().children().keySet().equals(java.util.Set.of("Items")))throw new IllegalArgumentException("not a cooked stock campfire receipt");
+        blockChanged(dimension,pos,state);
+        try{columns.get(new ColumnKey(dimension,at.chunk())).cookedCampfireData.put(at,data.encode());}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     private void publish(String dimension, LiveChunkEditor.Edit edit) {
         checkOwner();
         var block=edit.block();
@@ -273,6 +284,20 @@ public final class LiveBlockPublications {
             var column=columns.computeIfAbsent(new ColumnKey(dimension,pos.chunk()),ignored->new Column());
             column.sections.computeIfAbsent(pos.y()>>4,ignored->new Section()).put(SectionBlock.index(pos),block.stateId());
             column.skullData.remove(pos);
+            // A later replacement supersedes the queued completion. If it
+            // keeps the campfire, project the final held row for this position.
+            if(column.cookedCampfireData.remove(pos)!=null){
+                var r=calcite.world.VanillaWorldRegistries.v26_4_1();
+                String kind=r.blockName(r.blockType(block.stateId()));
+                if(kind.equals("minecraft:campfire")||kind.equals("minecraft:soul_campfire"))for(var change:edit.changes()){
+                    if(!change.position().equals(pos.chunk()))continue;
+                    for(var entity:change.packet().blockEntities())if(entity.x()==(pos.x()&15)&&entity.y()==pos.y()&&entity.z()==(pos.z()&15)&&
+                            entity.kind()==r.blockEntityType("minecraft:campfire")&&entity.data() instanceof calcite.wire.NbtCodec.CompoundTag tag){
+                        try{column.cookedCampfireData.put(pos,new calcite.wire.PlayBlockEntityDataPacket(pos,entity.kind(),tag).encode());}
+                        catch(IOException e){throw new java.io.UncheckedIOException(e);}
+                    }
+                }
+            }
             if(calcite.world.LiveChunkEditor.skull(block.stateId()))for(var change:edit.changes()){
                 if(!change.position().equals(pos.chunk()))continue;
                 for(var entity:change.packet().blockEntities())if(entity.x()==(pos.x()&15)&&entity.y()==pos.y()&&entity.z()==(pos.z()&15)
@@ -313,6 +338,10 @@ public final class LiveBlockPublications {
                             pos.block(block.index()).pack(),block.stateId()));
                 }else wire=PlayWorldPackets.writeSectionBlocks(new SectionUpdate(pos,changes));
                 result.add(new Packet(key.dimension(),key.position(),false,wire));
+                for(var block:changes){
+                    byte[] data=column.cookedCampfireData.get(pos.block(block.index()));
+                    if(data!=null)result.add(new Packet(key.dimension(),key.position(),false,data));
+                }
             }
             for(byte[] data:column.skullData.values())result.add(new Packet(key.dimension(),key.position(),false,data));
         }

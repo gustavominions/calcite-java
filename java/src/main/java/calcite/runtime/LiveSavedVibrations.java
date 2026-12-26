@@ -171,6 +171,12 @@ final class LiveSavedVibrations {
         // Native old frosted state is not in the pinned dampens/occludes tags.
         return prepareSourceLess(from,"minecraft:block_change");
     }
+    /** Native source-less old-state BLOCK_CHANGE of one finished ordinary saved cooking stack. */
+    Candidate campfireCookedCandidate(BlockPos from,int state,CompoundTag expected){
+        if(particle==null||!LiveStockStations.litStockCampfire(state)||world.state(from).orElse(-1)!=state||
+                LiveStockStations.ordinaryCompletedSlot(expected)<0||!world.uniqueBlockEntity(from,expected))return null;
+        return prepareSourceLess(from,"minecraft:block_change");
+    }
     /** Only an actual, durably published stock weather empty/layered cauldron fill. */
     void cauldronFilled(BlockPos from,int before,int after){
         if(particle==null||!LivePrecipitation.validFill(before,after)||world.state(from).orElse(-1)!=after)return;

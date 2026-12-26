@@ -135,7 +135,17 @@ public final class SavedPendingBlockEntity {
         return new CompoundTag(normalized);
     }
 
-    /** Existing active hopper/shulker/campfire rows are not pending container markers.
+    private static final String COMPARATOR="minecraft:comparator",BOOKSHELF="minecraft:chiseled_bookshelf",SHELF="minecraft:shelf";
+    private static String savedSignalField(String id){
+        return switch(id){
+            case COMPARATOR -> "OutputSignal";
+            case BOOKSHELF -> "last_interacted_slot";
+            case SHELF -> "align_items_to_bottom";
+            default -> null;
+        };
+    }
+
+    /** Existing active stock container/signal rows are not pending container markers.
      * Leave unsupported loot/locked/custom item rows, malformed field types
      * and all packed rows to their existing ownership paths. */
     private static CompoundTag activePlainRow(ChunkNbtDocument doc,Tag candidate){
@@ -143,7 +153,7 @@ public final class SavedPendingBlockEntity {
         var fields=row.children();
         if(!(fields.get("id") instanceof StringTag id)||
                 !(id.value().equals("minecraft:hopper")||id.value().equals("minecraft:shulker_box")
-                        ||id.value().equals("minecraft:campfire"))||
+                        ||id.value().equals("minecraft:campfire")||savedSignalField(id.value())!=null)||
                 !new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(doc.tag().children().get("DataVersion"))||
                 doc.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isEmpty()||
                 fields.containsKey("LootTable")||fields.containsKey("LootTableSeed")||
@@ -163,6 +173,11 @@ public final class SavedPendingBlockEntity {
         if(id.value().equals("minecraft:campfire")&&
                 (fields.containsKey("CookingTimes")&&!(fields.get("CookingTimes") instanceof IntArrayTag)||
                  fields.containsKey("CookingTotalTimes")&&!(fields.get("CookingTotalTimes") instanceof IntArrayTag)))return null;
+        String signal=savedSignalField(id.value());
+        if(signal!=null&&fields.containsKey(signal)){
+            var value=ChunkSidecarNbt.number(fields.get(signal));
+            if(value==null||!Double.isFinite(value.doubleValue()))return null;
+        }
         var items=fields.get("Items");
         if(items!=null){
             if(!(items instanceof ListTag list)||list.elements().size()>4096||
@@ -188,6 +203,8 @@ public final class SavedPendingBlockEntity {
         boolean hopper=id.equals("minecraft:hopper"),campfire=id.equals("minecraft:campfire");
         if(hopper?registry.blockType(state)!=registry.blockTypeId(id):
                 !id.equals(StockTemplateBlockEntities.typeForStockBlock(registry.blockType(state))))return row;
+        String signal=savedSignalField(id);
+        if(signal!=null)return activeSignalContainer(row,id,signal);
         var oldItems=fields.get("Items");var oldCooldown=fields.get("TransferCooldown");
         if(hopper){
             if(oldCooldown instanceof IntTag&&oldItems instanceof ListTag list&&
@@ -224,6 +241,34 @@ public final class SavedPendingBlockEntity {
         if(hopper)canonical.put("TransferCooldown",cooldown);
         if(campfire)for(String field:List.of("CookingTimes","CookingTotalTimes"))canonical.put(field,loaded.get(field));
         return new CompoundTag(canonical);
+    }
+
+    /** A matching stock comparator has a scalar output; bookshelves expose the
+     * last-interacted slot to redstone, and shelves also expose their slotted
+     * Items and alignment in the already existing public update tag. */
+    private static Tag activeSignalContainer(CompoundTag row,String id,String key){
+        var fields=row.children();var prior=fields.get(key);
+        if(id.equals(COMPARATOR)){
+            if(prior instanceof IntTag)return row;
+            var value=ChunkSidecarNbt.number(prior);
+            int signal=value==null?0:value instanceof Float||value instanceof Double?(int)Math.floor(value.doubleValue()):value.intValue();
+            var out=new LinkedHashMap<>(fields);out.put(key,new IntTag(signal));return new CompoundTag(out);
+        }
+        boolean shelf=id.equals(SHELF);
+        var oldItems=fields.get("Items");
+        if(oldItems instanceof ListTag list&&(list.elements().isEmpty()?list.elementType()==0:canonicalSlots(list,shelf?3:6))&&
+                (shelf?prior instanceof ByteTag b&&(b.value()==0||b.value()==1):prior instanceof IntTag))return row;
+        var input=new HashMap<String,Tag>();
+        if(oldItems!=null)input.put("Items",oldItems);
+        if(prior!=null)input.put(key,prior);
+        Map<String,Tag> loaded;
+        try{loaded=BlockEntitySaveOracle.readPendingContainer(id,input);}
+        catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
+        if(loaded==null||!(loaded.get("Items") instanceof ListTag)||
+                (shelf?!(loaded.get(key) instanceof ByteTag):!(loaded.get(key) instanceof IntTag)))return row;
+        if(Objects.equals(oldItems,loaded.get("Items"))&&Objects.equals(prior,loaded.get(key)))return row;
+        var out=new LinkedHashMap<>(fields);out.put("Items",loaded.get("Items"));out.put(key,loaded.get(key));
+        return new CompoundTag(out);
     }
 
     private static boolean fourInts(Tag field){
@@ -396,7 +441,7 @@ public final class SavedPendingBlockEntity {
         return rewrite(doc,body,false);
     }
 
-    /** A campfire exposes its Items in the existing public stock projection.
+    /** A campfire/shelf exposes its loaded fields in the existing public stock projection.
      * Retain the exact packet order and all other projections; only replace a
      * visible entry that already matches the native stock before-image. */
     public static ChunkPacket projectNormalizedActive(ChunkPacket packet,ChunkNbtDocument before,ChunkNbtDocument after){
@@ -407,9 +452,9 @@ public final class SavedPendingBlockEntity {
         for(int i=0;i<oldRows.elements().size();i++){
             var old=oldRows.elements().get(i);var next=newRows.elements().get(i);
             if(old==next||!(old instanceof CompoundTag prior)||!(next instanceof CompoundTag normalized)||
-                    !new StringTag("minecraft:campfire").equals(prior.children().get("id"))||
-                    !Objects.equals(prior.children().get("id"),normalized.children().get("id"))||
-                    Objects.equals(prior.children().get("Items"),normalized.children().get("Items")))continue;
+                    !(prior.children().get("id") instanceof StringTag id)||
+                    !(id.value().equals("minecraft:campfire")||id.value().equals(SHELF))||
+                    !Objects.equals(prior.children().get("id"),normalized.children().get("id")))continue;
             var oldProjection=FreshStockLighting.project(packet.position(),prior);
             var newProjection=FreshStockLighting.project(packet.position(),normalized);
             if(oldProjection.isEmpty()||newProjection.isEmpty()||oldProjection.equals(newProjection))continue;

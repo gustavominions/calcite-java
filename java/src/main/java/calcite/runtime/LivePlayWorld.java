@@ -74,6 +74,32 @@ public final class LivePlayWorld {
     private String dimension = "minecraft:overworld";
     private java.util.function.IntSupplier targetPlacementKind;
     void targetPlacementKind(java.util.function.IntSupplier kind){check();targetPlacementKind=Objects.requireNonNull(kind);}
+    private java.util.function.IntSupplier observerPlacementKind;
+    private java.util.function.ObjIntConsumer<BlockPos> observerPlacementFront;
+    void observerPlacement(java.util.function.IntSupplier kind,java.util.function.ObjIntConsumer<BlockPos> front){
+        check();observerPlacementKind=Objects.requireNonNull(kind);observerPlacementFront=Objects.requireNonNull(front);
+    }
+    private static final class ObserverStates {
+        private static final calcite.world.VanillaWorldRegistries R=calcite.world.VanillaWorldRegistries.v26_4_1();
+        private static final int KIND=R.blockTypeId("minecraft:observer");
+        private static final int[] ON=new int[6],OFF=new int[6];
+        static{
+            int i=0;
+            for(var direction:calcite.game.FlowingFluid.Direction.values()){
+                ON[i]=state(direction,true);OFF[i]=state(direction,false);i++;
+            }
+        }
+        private static int state(calcite.game.FlowingFluid.Direction direction,boolean powered){
+            return R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:observer"),
+                    "properties",new CompoundTag(Map.of("facing",new StringTag(direction.name().toLowerCase(java.util.Locale.ROOT)),
+                            "powered",new StringTag(Boolean.toString(powered)))))));
+        }
+        static boolean isObserver(int state){return R.blockType(state)==KIND;}
+        static int off(int state){
+            if(isObserver(state))for(int i=0;i<ON.length;i++)if(ON[i]==state)return OFF[i];
+            return state;
+        }
+    }
     private static final class TargetStates {
         private static final calcite.world.VanillaWorldRegistries R=calcite.world.VanillaWorldRegistries.v26_4_1();
         private static final int OFF=R.blockStates().decode(new StringTag("minecraft:target"));
@@ -145,6 +171,48 @@ public final class LivePlayWorld {
                     && new IntTag(pos.y()).equals(entity.children().get("y"))
                     && new IntTag(pos.z()).equals(entity.children().get("z"))) return Optional.of(entity);
         return Optional.empty();
+    }
+    /** Check exact unique identity at the physically held coordinate. */
+    boolean uniqueBlockEntity(BlockPos pos,CompoundTag expected){
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var full=level.full(at);if(full.isEmpty()||full.get().document()==null||
+                !(full.get().document().tag().children().get("block_entities") instanceof ListTag list))return false;
+        int count=0;
+        for(Tag raw:list.elements())if(raw instanceof CompoundTag row&&new IntTag(pos.x()).equals(row.children().get("x"))&&
+                new IntTag(pos.y()).equals(row.children().get("y"))&&new IntTag(pos.z()).equals(row.children().get("z")))
+            if(++count!=1||!row.equals(expected))return false;
+        return count==1;
+    }
+    /** One checked ordinary stock campfire completion and optional same-column source-less receiver. */
+    boolean completeSavedCampfire(BlockPos pos,int state,CompoundTag expected,int slot,LiveSavedVibrations.Candidate candidate)throws IOException{
+        check();flush();
+        if(slot<0||LiveStockStations.ordinaryCompletedSlot(expected)!=slot||!LiveStockStations.litStockCampfire(state)||
+                level.block(pos).orElse(-1)!=state||!uniqueBlockEntity(pos,expected))return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        if(candidate!=null&&(!candidate.target().chunk().equals(pos.chunk())||candidate.target().equals(pos)||
+                !uniqueBlockEntity(candidate.target(),candidate.expected())))return false;
+        var full=level.full(at).orElseThrow();var doc=full.document();var root=new LinkedHashMap<>(doc.tag().children());
+        var list=(ListTag)root.get("block_entities");var entries=new ArrayList<Tag>(list.elements());
+        int index=entries.indexOf(expected);
+        var fields=new LinkedHashMap<>(expected.children());
+        int[] times=((IntArrayTag)fields.get("CookingTimes")).value();times[slot]++;
+        fields.put("Items",new ListTag(0,List.of()));fields.put("CookingTimes",new IntArrayTag(times));
+        var updated=new CompoundTag(fields);entries.set(index,updated);
+        var packet=full.packet();var projected=new ArrayList<>(packet.blockEntities());
+        projected.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
+        FreshStockLighting.project(at,updated).ifPresent(projected::add);
+        if(candidate!=null){
+            int receiverIndex=entries.indexOf(candidate.expected());
+            var receiverFields=new LinkedHashMap<>(candidate.expected().children());receiverFields.put("listener",candidate.listener());
+            var receiver=new CompoundTag(receiverFields);entries.set(receiverIndex,receiver);
+            var target=candidate.target();
+            projected.removeIf(e->e.x()==(target.x()&15)&&e.y()==target.y()&&e.z()==(target.z()&15));
+            FreshStockLighting.project(at,receiver).ifPresent(projected::add);
+        }
+        root.put("block_entities",new ListTag(10,entries));
+        var done=new ChunkPacket(at,packet.heightmaps(),packet.sections(),projected,packet.light());
+        level.save(at,new FreshStockLighting.Full(done,full.ticks(),doc.withTag(new CompoundTag(root))));
+        return true;
     }
     /** Update an existing block entity without changing its position or block state. */
     public boolean blockEntityField(BlockPos pos, String field, Tag value) throws IOException {
@@ -340,9 +408,24 @@ public final class LivePlayWorld {
             // predecessors until native after-removal dispatch is complete.
             if(TargetStates.plainRemoval(before))flags=18;
         }
+        // ObserverBlock.onPlace, same restricted plain-removal route as
+        // TargetBlock. Native supersedes the outer powered publication, then
+        // tells the actual output end of the unpowered observer.
+        boolean resetObserver=false;
+        if(observerPlacementKind!=null&&(simulation!=null||simulationSource!=null)){
+            int off=ObserverStates.off(state);
+            if(off!=state&&!ObserverStates.isObserver(before)&&TargetStates.plainRemoval(before)
+                    &&!hasBlockTick(observerPlacementKind.getAsInt(),pos)){
+                state=off;flags=18;resetObserver=true;
+            }
+        }
         var edit = level.lighting().replace(position(pos), state);
         if (edit.isEmpty()) return Optional.empty();
-        finishReplacement(edit.orElseThrow(), before, flags);
+        if(resetObserver){
+            int off=state;
+            queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(null,()->observerPlacementFront.accept(pos,off)));
+            flush();
+        }else finishReplacement(edit.orElseThrow(), before, flags);
         return edit;
     }
 
