@@ -74,6 +74,8 @@ public final class LivePlayWorld {
     private String dimension = "minecraft:overworld";
     private LiveSnifferEggs snifferEggs;
     void snifferEggs(LiveSnifferEggs owner){check();snifferEggs=Objects.requireNonNull(owner);}
+    private LiveWaterBlocks wetSpongePlacement;
+    void wetSpongePlacement(LiveWaterBlocks owner){check();wetSpongePlacement=Objects.requireNonNull(owner);}
     private java.util.function.IntSupplier targetPlacementKind;
     void targetPlacementKind(java.util.function.IntSupplier kind){check();targetPlacementKind=Objects.requireNonNull(kind);}
     private java.util.function.IntSupplier observerPlacementKind;
@@ -401,6 +403,8 @@ public final class LivePlayWorld {
         if (loaded.isEmpty() || !LiveChunkEditor.canReplace(loaded.orElseThrow(), position(pos), state))
             return Optional.empty();
         int before = level.block(pos).orElseThrow(() -> new IOException("edited block lost its ticket"));
+        boolean driedSponge=wetSpongePlacement!=null&&wetSpongePlacement.normalizeWetSponge(pos,before,state,flags);
+        if(driedSponge)state=wetSpongePlacement.sponge();
         // TargetBlock.onPlace rewrites a newly placed powered target to power 0,
         // with UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE, unless its release is already
         // pending. Native suppresses the superseded outer block publication.
@@ -428,7 +432,10 @@ public final class LivePlayWorld {
         }
         var edit = level.lighting().replace(position(pos), state);
         if (edit.isEmpty()) return Optional.empty();
-        if(resetObserver){
+        if(driedSponge){
+            queueReplacement(edit.orElseThrow(),before,3,new PowerFeedback(null,()->wetSpongePlacement.normalizedWetSpongeDried(pos)));
+            flush();
+        }else if(resetObserver){
             int off=state;
             queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(null,()->observerPlacementFront.accept(pos,off)));
             flush();
@@ -959,6 +966,20 @@ public final class LivePlayWorld {
         if(!StockLecternPlacement.next(before,state)||!StockLecternPlacement.noComparators(this,pos)||!StockLecternPlacement.row(pos,old)
                 ||!new StringTag("minecraft:writable_book").equals(book.children().get("id"))
                 ||!new IntTag(1).equals(book.children().get("count")))return false;
+        return editStockBookRow(pos,before,state,old,StockLecternPlacement.insert(old,book),after);
+    }
+
+    boolean useChiseledBookshelf(BlockPos pos,int before,int state,CompoundTag old,int slot,CompoundTag book,Runnable after)throws IOException{
+        check();flush();
+        if(!StockChiseledBookshelf.next(before,state,slot,book!=null))return false;
+        var books=StockChiseledBookshelf.read(pos,before,old);
+        if(books==null)return false;
+        var updated=books.changed(slot,book);
+        if(StockChiseledBookshelf.read(pos,state,updated)==null)return false;
+        return editStockBookRow(pos,before,state,old,updated,after);
+    }
+
+    private boolean editStockBookRow(BlockPos pos,int before,int state,CompoundTag old,CompoundTag updated,Runnable after)throws IOException{
         var center=new ChunkPos(pos.x()>>4,pos.z()>>4);
         var loaded=level.editable(center);
         if(loaded.isEmpty()||level.block(pos).orElse(-1)!=before||!blockEntity(pos).filter(old::equals).isPresent()
@@ -971,8 +992,8 @@ public final class LivePlayWorld {
             var root=new LinkedHashMap<>(change.document().tag().children());
             var rows=new ArrayList<Tag>(((ListTag)root.get("block_entities")).elements());
             int index=rows.indexOf(old);
-            if(index<0)throw new IOException("held lectern row vanished during insertion");
-            var updated=StockLecternPlacement.insert(old,book);
+            if(index<0)throw new IOException("held stock book row vanished during edit");
+
             rows.set(index,updated);root.put("block_entities",new ListTag(10,rows));
             var packet=change.packet();var projected=new ArrayList<>(packet.blockEntities());
             projected.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
@@ -981,7 +1002,7 @@ public final class LivePlayWorld {
                     change.document().withTag(new CompoundTag(root))));
             combined=true;
         }
-        if(!combined)throw new IOException("held lectern insertion omitted its column");
+        if(!combined)throw new IOException("held stock book edit omitted its column");
         var source=edit.orElseThrow();
         queueReplacement(new LiveChunkEditor.Edit(source.block(),changes,source.lights()),before,3,new PowerFeedback(null,after));
         flush();return true;

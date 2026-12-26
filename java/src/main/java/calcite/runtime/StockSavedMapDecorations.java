@@ -26,11 +26,20 @@ final class StockSavedMapDecorations {
     /** Strict admission used for native saved-copy and fixed-frame
      * owners. Partial direct display is a separate read-only projection. */
     static List<Mark> read(StockMapScaling.SavedContents contents){
-        var projection=read(contents.banners(),contents.frames(),true,false);
+        var projection=read(contents.banners(),contents.frames(),true,false,false);
         return projection==null?null:projection.marks();
     }
     static Projection readDirect(StockMapScaling.SavedContents contents){
-        return read(contents.banners(),contents.frames(),true,true);
+        return read(contents.banners(),contents.frames(),true,true,true);
+    }
+    /** Only the scoped ordinary cartography result may normalize a
+     * definitively absent optional saved name. It still needs every
+     * row; no partial row, guest/interactive label or saved-frame
+     * combination obtains that normalization.
+     */
+    static List<Mark> readCartography(StockMapScaling.SavedContents contents){
+        var projection=read(contents.banners(),contents.frames(),true,false,contents.frames()==null);
+        return projection==null?null:projection.marks();
     }
     /** Generic durable copy retains its bounded literal/style admission.
      * Only the actual cartography preview/result owner may copy the
@@ -38,9 +47,9 @@ final class StockSavedMapDecorations {
      * take a partial display projection or interpret interactive text. */
     static boolean copyableBannerLabels(Tag rows){return copyableBannerLabels(rows,false);}
     static boolean copyableBannerLabels(Tag rows,boolean cartography){
-        return read(rows,null,cartography,false)!=null;
+        return read(rows,null,cartography,false,cartography)!=null;
     }
-    private static Projection read(Tag bannerRows,Tag frameRows,boolean clientText,boolean partial){
+    private static Projection read(Tag bannerRows,Tag frameRows,boolean clientText,boolean partial,boolean absentName){
         var banners=list(bannerRows);var frames=list(frameRows);
         int omittedBanners=0,omittedFrames=0,omittedNames=0;
         // Native optional list fields with the wrong physical kind retain
@@ -79,11 +88,12 @@ final class StockSavedMapDecorations {
                 if(display==null){
                     // MapBanner.lenient_name omits an invalid optional
                     // component without dropping its banner or logging a
-                    // row error. Only direct display admits definitely
-                    // invalid bounded non-component shapes. An unsupported
+                    // row error. Direct display or scoped cartography
+                    // normalization admits only a definitely invalid
+                    // bounded non-component shape. An unsupported
                     // compound/list might be a valid interactive component
                     // natively, so it must not be treated as absent here.
-                    if(!partial||!absentNativeName(label))return null;
+                    if(!absentName||!absentNativeName(label))return null;
                     label=null;omittedNames++;
                 }else{
                     label=display.canonical();
@@ -110,7 +120,7 @@ final class StockSavedMapDecorations {
         }
         return new Projection(List.copyOf(marks),omittedBanners,omittedFrames,omittedNames);
     }
-    private static boolean absentNativeName(Tag tag){
+    static boolean absentNativeName(Tag tag){
         // Native Component.from_nbt supports strings, nonempty
         // component lists and component compounds; other physical
         // tags are not components. Keep a separate conservative

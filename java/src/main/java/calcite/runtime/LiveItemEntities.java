@@ -1026,12 +1026,19 @@ public final class LiveItemEntities {
         check();return residentSoundAt(at,"minecraft:entity.chicken.egg",PlaySoundPackets.Source.NEUTRAL,pitch);
     }
     private ResidentSound residentSoundAt(Vec3 at,String sound)throws IOException{
-        return residentSoundAt(at,sound,PlaySoundPackets.Source.PLAYERS,1);
+        // Milk and age-lock item sounds advance the common native level
+        // sound stream (play_sound_except / play_sound_from_source).
+        return residentSoundAt(at,sound,PlaySoundPackets.Source.PLAYERS,1,residentInteractionSoundSeeds);
     }
     private ResidentSound residentSoundAt(Vec3 at,String sound,PlaySoundPackets.Source source,float pitch)throws IOException{
+        // The legacy egg fallback has no proven common body/level sequence.
+        return residentSoundAt(at,sound,source,pitch,this::nextResidentSoundSeed);
+    }
+    private ResidentSound residentSoundAt(Vec3 at,String sound,PlaySoundPackets.Source source,float pitch,
+                                          java.util.function.LongSupplier seeds)throws IOException{
         var holder=new PlaySoundPackets.Registered(ScalarItemStacks.builtin().stockBreakSoundId(sound));
         var packet=new PlaySoundPackets.At(holder,source,
-                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,pitch,nextResidentSoundSeed()).encode();
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1,pitch,seeds.getAsLong()).encode();
         return new ResidentSound(at,packet);
     }
     ResidentSound shearSheep(LiveResidentMobs.Target target)throws IOException{
@@ -1079,7 +1086,9 @@ public final class LiveItemEntities {
         return sound;
     }
     private ResidentSound residentSound(LiveResidentMobs.Target target,String sound)throws IOException{
-        return residentSound(target,sound,this::nextResidentSoundSeed);
+        // Native ordinary wool dye plays from its entity, by the same
+        // level sound owner as the positional interaction sounds above.
+        return residentSound(target,sound,residentInteractionSoundSeeds);
     }
     private ResidentSound residentSound(LiveResidentMobs.Target target,String sound,java.util.function.LongSupplier seeds)throws IOException{
         var items=ScalarItemStacks.builtin();

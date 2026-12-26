@@ -233,7 +233,51 @@ public final class StockCartographyTrackingLockOwnerTest {
         }
         return new ListTag(10,rows);
     }
+    private static ListTag lenientBanners(String style,boolean packed){
+        if(style.equals("lenient-three"))return packed?new ListTag(10,List.of(
+                raw("{pos:[I;-12,64,14],color:'blue'}"),
+                raw("{pos:[I;16,64,10],color:'lime',name:'East'}"),
+                raw("{pos:[I;8,64,-8],color:'red'}"))):
+                new ListTag(10,List.of(
+                raw("{pos:[I;-12,64,14],color:'blue',name:17}"),
+                raw("{pos:[I;16,64,10],color:'lime',name:'East'}"),
+                raw("{pos:[I;8,64,-8],color:'red',name:[]}")));
+        if(style.equals("lenient-seven"))return packed?new ListTag(10,List.of(
+                raw("{pos:[I;-40,64,8],color:'orange'}"),
+                raw("{pos:[I;-30,64,8],color:'yellow'}"),
+                raw("{pos:[I;-20,64,8],color:'lime'}"),
+                raw("{pos:[I;-10,64,8],color:'blue'}"),
+                raw("{pos:[I;20,64,8],name:{keybind:'key.jump'}}"),
+                raw("{pos:[I;-50,64,8],color:'green'}"))):
+                new ListTag(10,List.of(
+                raw("{pos:[I;-50,64,8],color:'red',name:-7b}"),
+                raw("{pos:[I;-40,64,8],color:'orange',name:[B;1b,-2b]}"),
+                raw("{pos:[I;-30,64,8],color:'yellow',name:[I;1,2]}"),
+                raw("{pos:[I;-20,64,8],color:'lime',name:1.25f}"),
+                raw("{pos:[I;-10,64,8],color:'blue',name:[L;1L,2L]}"),
+                raw("{pos:[I;20,64,8],name:{keybind:'key.jump'}}"),
+                raw("{pos:[I;-50,64,8],color:'green',name:9223372036854770000L}")));
+        if(style.equals("lenient-single"))return packed?new ListTag(10,List.of(
+                raw("{pos:[I;8,64,-8]}"))):
+                new ListTag(10,List.of(
+                raw("{pos:[I;8,64,-8],name:-0.125d}")));
+        if(style.equals("lenient-eight")){
+            var many=new ArrayList<Tag>();
+            for(int i=0;i<8;i++)many.add(new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{i,64,8}),"name",new IntTag(i))));
+            return new ListTag(10,many);
+        }
+        if(style.equals("lenient-wide"))return new ListTag(10,List.of(new CompoundTag(Map.of(
+                "pos",new IntArrayTag(new int[]{1,64,2}),"name",new IntArrayTag(new int[65])))));
+        return new ListTag(10,List.of(raw(switch(style){
+            case "lenient-reactive"->"{pos:[I;8,64,-8],name:{selector:'@a'}}";
+            case "lenient-list"->"{pos:[I;8,64,-8],name:['text',2]}";
+            case "lenient-frames"->"{pos:[I;8,64,-8],name:1}";
+            case "lenient-row"->"{pos:[I;1,2],name:1}";
+            default->throw new AssertionError(style);
+        })));
+    }
     private static ListTag labels(String style){
+        if(style.startsWith("lenient-"))return lenientBanners(style,false);
         if(style.startsWith("combined-"))return combinedBanners(style);
         if(style.startsWith("client-"))return clientBanners(style);
         if(style.startsWith("numeric-"))return numericBanners(style,false);
@@ -276,7 +320,8 @@ public final class StockCartographyTrackingLockOwnerTest {
         boolean duplicate=style.equals("duplicate-rich")||style.equals("duplicate-plain");
         boolean normalized=Set.of("numeric-plain","numeric-rich","numeric-single").contains(style);
         boolean clientRich=Set.of("client-translate","client-visual","client-single").contains(style);
-        boolean ordered=large||duplicate||normalized||clientRich||frameMulti||Set.of("reverse","collision","plain-reverse","seven-collision").contains(style);
+        boolean lenient=Set.of("lenient-three","lenient-seven","lenient-single").contains(style);
+        boolean ordered=large||duplicate||normalized||clientRich||frameMulti||lenient||Set.of("reverse","collision","plain-reverse","seven-collision").contains(style);
         boolean positive=(scenario.equals("fresh")||scenario.equals("passive")||scenario.equals("nontracking"))&&
                 (style.equals("plain")||style.equals("rich")||frameCopy||ordered)&&!style.equals("plain-resize-257");
         boolean named=!scenario.equals("passive");
@@ -284,7 +329,7 @@ public final class StockCartographyTrackingLockOwnerTest {
         var folder=root.resolve("data/minecraft/maps");var source=folder.resolve("3.dat");var index=folder.resolve("last_id.dat");
         byte[] pixels=new byte[16384];pixels[5]=42;pixels[16383]=(byte)215;
         var banner=labels(style);
-        var expectedBanner=large||duplicate||normalized||clientRich||frameMulti?null:ordered?new ListTag(10,style.equals("collision")?
+        var expectedBanner=large||duplicate||normalized||clientRich||frameMulti||lenient?null:ordered?new ListTag(10,style.equals("collision")?
                 List.of(banner.elements().get(0),banner.elements().get(3),banner.elements().get(1),banner.elements().get(2)):
                 style.equals("seven-collision")?java.util.stream.Stream.concat(java.util.stream.Stream.of(banner.elements().getLast()),
                         banner.elements().subList(0,6).stream()).toList():banner.elements().reversed()):banner;
@@ -304,7 +349,7 @@ public final class StockCartographyTrackingLockOwnerTest {
                 style.equals("saved-numeric-bad-frames")?new ListTag(10,List.of(raw("{pos:[B;4b,64b,4b],rotation:'bad',entity_id:99}"))):
                 style.equals("saved-numeric-wide-frames")?new ListTag(10,List.of(new CompoundTag(Map.of("pos",new IntArrayTag(new int[65]),"rotation",new IntTag(90),"entity_id",new IntTag(99))))):
                 style.equals("saved-numeric-extra-frames")?new ListTag(10,List.of(raw("{pos:[B;4b,64b,4b],rotation:90,entity_id:99,extra:1}"))):
-                (style.equals("duplicate-frames")||style.equals("numeric-frames")||style.equals("client-frames"))?new ListTag(10,List.of(raw("{pos:[I;4,64,4],rotation:90,entity_id:99}"))):null;
+                (style.equals("duplicate-frames")||style.equals("numeric-frames")||style.equals("client-frames")||style.equals("lenient-frames"))?new ListTag(10,List.of(raw("{pos:[I;4,64,4],rotation:90,entity_id:99}"))):null;
         var sourceData=new StockMapScaling.MapData("minecraft:overworld",0,0,0,tracking,false,false,
                 new StockMapScaling.SavedContents(new ByteArrayTag(pixels),banner,frames,null));
         mapFile(source,sourceData.packedData());
@@ -338,6 +383,12 @@ public final class StockCartographyTrackingLockOwnerTest {
             var blocks=new LiveBlockUpdates(world,n->R.blockStates().decode(new StringTag(n)),fluids,64);
             var stations=new LiveStockStations(world,level,blocks,recipes.stations());var maps=saved.stockMapScaling();
             var owner=new StockPlayInventoryOwner(files.load(uuid).orElseThrow().data(),8,()->true,recipes,maps,files.stockInventory());owner.ingress().attach();
+            if(lenient){
+                eq(StockSavedMapDecorations.read(maps.snapshot(3).contents()),null);
+                eq(StockSavedMapDecorations.copyableBannerLabels(banner),false);
+                eq(maps.snapshot(3).lockedCopy(false),null);
+                eq(maps.fixedFrameMapEligible(3),false);
+            }
             if(clientRich){
                 // Original generic copy and team text gates stay closed.
                 eq(StockSavedMapDecorations.copyableBannerLabels(banner),false);
@@ -414,7 +465,12 @@ public final class StockCartographyTrackingLockOwnerTest {
             owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(gui.id),ignored->{});
             if(named)eq(owner.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
             var data=maps.snapshot(4);eq(data.locked(),true);eq(data.tracking(),tracking);
-            if(normalized){
+            if(lenient){
+                expectedBanner=(ListTag)data.contents().banners();
+                var canonical=lenientBanners(style,true);
+                eq(expectedBanner.elements().size(),canonical.elements().size());
+                eq(new HashSet<>(expectedBanner.elements()),new HashSet<>(canonical.elements()));
+            }else if(normalized){
                 expectedBanner=(ListTag)data.contents().banners();
                 var expectedRows=numericBanners(style,true);
                 eq(expectedBanner.elements().size(),expectedRows.elements().size());
@@ -580,6 +636,18 @@ public final class StockCartographyTrackingLockOwnerTest {
                     eq(exercise(root.resolve("combined-source-"+denied),recipes,denied,"combined-three"),"");
                 if(args.length>2){System.out.print(combined);return;}
                 eq(digest(combined.toString()),"1224d6ed5ca41852f8c894719ae3c99a493f491a84c672e32f5fae2b14862ef4");
+            }
+            if(args.length<3||args[2].equals("--native-lenient-name-lock")){
+                var lenient=new StringBuilder();
+                lenient.append(exercise(root.resolve("lenient-three"),recipes,"fresh","lenient-three"));
+                lenient.append(exercise(root.resolve("lenient-seven"),recipes,"passive","lenient-seven"));
+                lenient.append(exercise(root.resolve("lenient-single"),recipes,"nontracking","lenient-single"));
+                for(var denied:List.of("lenient-reactive","lenient-list","lenient-wide","lenient-eight","lenient-frames","lenient-row"))
+                    eq(exercise(root.resolve(denied),recipes,"fresh",denied),"");
+                for(var denied:List.of("frame","nested","dynamic"))
+                    eq(exercise(root.resolve("lenient-source-"+denied),recipes,denied,"lenient-three"),"");
+                if(args.length>2){System.out.print(lenient);return;}
+                eq(digest(lenient.toString()),"20da7ff3fcebf119904f8757a898e1a00f43aaf9a51ebf8667f9b635c7518784");
             }
             var frames=new StringBuilder();
             for(var scenario:List.of("fresh","passive","nontracking"))frames.append(exercise(root.resolve("frames-"+scenario),recipes,scenario,"saved-frames"));

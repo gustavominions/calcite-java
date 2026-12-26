@@ -529,6 +529,45 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                     PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;
         }catch(IOException failure){throw new UncheckedIOException(failure);}
     }
+    /** Native chiseled bookshelf addBook/removeBook through the selected
+     * stock face slot and actual held canonical saved book row. */
+    PlayerBlockUse.BlockResult useChiseledBookshelf(PlayerBlockUse.Hit hit,int expected,calcite.wire.ScalarItemStacks.Stack held,
+            calcite.game.AuthoritativeMovement.Mode mode,StockPlayInventoryOwner inventory,boolean remove,
+            PlayerBlockUse.Effects<calcite.wire.ScalarItemStacks.Stack> effects){
+        if(!stockCakeCandles||!StockChiseledBookshelf.handles(expected))return remove?PlayerBlockUse.BlockResult.PASS:PlayerBlockUse.BlockResult.EMPTY;
+        if(!remove&&!StockChiseledBookshelf.book(held))return PlayerBlockUse.BlockResult.EMPTY;
+        int slot=StockChiseledBookshelf.slot(expected,hit);
+        if(slot<0)return PlayerBlockUse.BlockResult.PASS;
+        if(!stockPlantUser(mode))return PlayerBlockUse.BlockResult.REFUSED;
+        boolean occupied=StockChiseledBookshelf.occupied(expected,slot);
+        if(!remove&&occupied)return PlayerBlockUse.BlockResult.EMPTY;
+        if(remove&&!occupied){effects.quiet();return PlayerBlockUse.BlockResult.DONE;}
+        var pos=hit.pos();var old=world.blockEntity(pos);
+        var books=old.isEmpty()?null:StockChiseledBookshelf.read(pos,expected,old.get());
+        if(books==null)return PlayerBlockUse.BlockResult.REFUSED;
+        var book=remove?books.stacks()[slot]:held;
+        if(book==null)return PlayerBlockUse.BlockResult.REFUSED;
+        var tag=StockChiseledBookshelf.bookTag(book);
+        if(tag==null||!Objects.equals(held,inventory.held()))return PlayerBlockUse.BlockResult.REFUSED;
+        var give=remove?inventory.prepareGive(book,1):null;
+        // Native overflow is a distinct server-only hand item spill. Refuse
+        // that unsupported case rather than discarding or inventing its RNG.
+        if(give!=null&&!give.overflow().isEmpty())return PlayerBlockUse.BlockResult.REFUSED;
+        int next=with(expected,"slot_"+slot+"_occupied",Boolean.toString(!remove));
+        Runnable finish=()->{
+            String sound="minecraft:block.chiseled_bookshelf."+(remove?"pickup":"insert")+(StockChiseledBookshelf.enchanted(book)?".enchanted":"");
+            fluids.stockSound(pos,sound,1f,1f);
+            if(!Objects.equals(held,inventory.held()))throw new IllegalStateException("bookshelf hand changed before receipt");
+            if(remove)give.commit();
+            else {
+                inventory.countUsed(held.item());
+                if(mode!=calcite.game.AuthoritativeMovement.Mode.CREATIVE&&!inventory.consumeHeld(held))throw new IllegalStateException("bookshelf held book changed");
+            }
+        };
+        try{return world.useChiseledBookshelf(pos,expected,next,old.get(),slot,remove?null:tag,finish)?
+                PlayerBlockUse.BlockResult.DONE:PlayerBlockUse.BlockResult.REFUSED;}
+        catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
     /** Native ComposterBlock.extractProduce on the actual seeded item owner. */
     PlayerBlockUse.BlockResult harvestComposter(BlockPos pos,int expected,calcite.game.AuthoritativeMovement.Mode mode,
             LiveItemEntities items){
@@ -1083,7 +1122,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s))return true;
-        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||LiveDiodeSupport.handles(s)||leaves(s)||livingCoral(s)!=null
+        return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||LiveDiodeSupport.handles(s)||LiveStairShape.handles(s)||LiveFencePaneSupport.handles(s)||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
                 ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveFaceSwitchSupport.handles(s)||LivePressurePlateSupport.handles(s)||LiveSignSupport.handles(s)||LiveBannerSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
                 ||LiveSoilCover.handles(s);
@@ -1134,6 +1173,25 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(LiveFencePaneSupport.handles(s)){
+            if(fluids.waterlogged(s))fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(direction==Direction.UP||direction==Direction.DOWN)return;
+            boolean linked=LiveFencePaneSupport.fence(s)?LiveFencePaneSupport.sameFence(s,neighbor)||
+                    fenceGate(neighbor)&&LiveFencePaneSupport.gateAcross(facing(neighbor),direction):
+                    LiveFencePaneSupport.pane(neighbor)||fluids.wallJoin(neighbor)==1;
+            int next=LiveFencePaneSupport.join(linked,fluids.connectionException(neighbor),()->fluids.growingPlantSupport(direction.move(pos),neighbor,direction.opposite()));
+            if(next>=0)shapeFlag(pos,s,side(direction),next==1,flags);
+            return;
+        }
+        if(LiveStairShape.handles(s)){
+            if(fluids.waterlogged(s))fluids.scheduleDefault(pos,fluids.waterFluid());
+            if(direction!=Direction.UP&&direction!=Direction.DOWN){
+                String shape=LiveStairShape.updated(s,d->world.state(d.move(pos)).orElse(-1));
+                if(shape!=null&&!shape.equals(prop(s,"shape")))try{world.replace(pos,with(s,"shape",shape),flags&2);}
+                catch(IOException failure){throw new UncheckedIOException(failure);}
+            }
+            return;
+        }
         if(LiveDiodeSupport.handles(s)){
             if(direction==Direction.DOWN){
                 int support=fluids.rigidSupport(Direction.DOWN.move(pos),neighbor);

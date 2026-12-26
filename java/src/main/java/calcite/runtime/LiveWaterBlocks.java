@@ -21,7 +21,7 @@ final class LiveWaterBlocks implements WaterBlocks.World {
     private final Consumer<BlockPos> waterChanged;
     private final VanillaWorldRegistries registry = VanillaWorldRegistries.v26_4_1();
     private final Map<Integer, String> names = new HashMap<>();
-    private final int air = id("air"), sponge = id("sponge"), wet = id("wet_sponge");
+    private final int air = id("air"), sponge = id("sponge"), wet = id("wet_sponge"), stone=id("stone");
 
     LiveWaterBlocks(LivePlayWorld world, LiveFluidWorld fluids, IntUnaryOperator blockKind,
                     Consumer<BlockPos> waterChanged) {
@@ -29,6 +29,7 @@ final class LiveWaterBlocks implements WaterBlocks.World {
         this.fluids = Objects.requireNonNull(fluids);
         this.blockKind = Objects.requireNonNull(blockKind);
         this.waterChanged = Objects.requireNonNull(waterChanged);
+        world.wetSpongePlacement(this);
     }
     private int id(String name) {
         return registry.blockStates().decode(new StringTag("minecraft:" + name));
@@ -63,6 +64,22 @@ final class LiveWaterBlocks implements WaterBlocks.World {
         props.put(key, new StringTag(value));
         return registry.blockStates().decode(new CompoundTag(Map.of(
                 "id", new StringTag(text.substring(0, start)), "properties", new CompoundTag(props))));
+    }
+    /** Native wet onPlace supersedes the outer state. Restrict normalization
+     * to a held ordinary air replacement whose dry sponge has no water to absorb. */
+    boolean normalizeWetSponge(BlockPos pos,int before,int after,int flags){
+        if(before!=air||after!=wet||flags!=3||!fluids.evaporates())return false;
+        for(var side:calcite.game.FlowingFluid.Direction.values()){
+            var cell=world.state(side.move(pos));
+            if(cell.isEmpty()||cell.getAsInt()!=air&&cell.getAsInt()!=stone)return false;
+        }
+        return true;
+    }
+    void normalizedWetSpongeDried(BlockPos pos){
+        if(world.state(pos).orElse(-1)!=sponge)throw new IllegalStateException("normalized wet sponge lost dry state");
+        fluids.event(pos,2009,0);
+        float pitch=(1f+fluids.random().nextFloat()*.2f)*.7f;
+        fluids.stockSound(pos,"minecraft:block.wet_sponge.dries",1f,pitch);
     }
     void placed(BlockPos pos, int state) {
         switch (kind(state)) {

@@ -130,13 +130,14 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     // packs the native canonical INT[] position and
                     // omits a default-white dye. Preserve the raw name.
                     Tag packed=row;
+                    boolean absentName=frames==null&&StockSavedMapDecorations.absentNativeName(fields.get("name"));
                     if(!(fields.get("pos") instanceof IntArrayTag canonical&&canonical.value().length==3)||
-                            !canonicalBannerColor(fields.get("color"))){
+                            !canonicalBannerColor(fields.get("color"))||absentName){
                         var canonicalFields=new java.util.HashMap<String,Tag>();
                         canonicalFields.put("pos",new IntArrayTag(at));
                         if(fields.get("color") instanceof StringTag dye&&BANNER_COLORS.contains(dye.value())&&!dye.value().equals("white"))
                             canonicalFields.put("color",dye);
-                        if(fields.containsKey("name"))canonicalFields.put("name",fields.get("name"));
+                        if(fields.containsKey("name")&&!absentName)canonicalFields.put("name",fields.get("name"));
                         packed=new CompoundTag(canonicalFields);
                     }
                     index.put("banner-"+at[0]+","+at[1]+","+at[2],packed);
@@ -273,7 +274,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         if(data.contents().frames()!=null&&!validSavedFrameSource(data))return false;
         boolean packedRowsChanged=!Objects.equals(data.contents().banners(),packed.contents().banners());
         if(data.tracking()&&!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
-        if((data.tracking()||packedRowsChanged)&&StockSavedMapDecorations.read(data.contents())==null)return false;
+        if((data.tracking()||packedRowsChanged)&&StockSavedMapDecorations.readCartography(data.contents())==null)return false;
         return delivery==null||delivery.savedOnlyLockSource(id);
     }
 
@@ -350,7 +351,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         boolean copiedFrames=source.contents().frames()!=null;
         if(cartography&&step==MapStep.LOCK&&(copiedFrames||!Objects.equals(source.contents().banners(),next.contents().banners()))){
             if(!savedOnlyLockSource(id,source))return new Stack(stack.item(),stack.count(),patch);
-            copiedDecorations=StockSavedMapDecorations.read(source.contents());
+            copiedDecorations=StockSavedMapDecorations.readCartography(source.contents());
             if(copiedDecorations==null)return new Stack(stack.item(),stack.count(),patch);
         }
         int nextId = store.create(next);

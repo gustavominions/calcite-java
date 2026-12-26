@@ -92,7 +92,7 @@ public final class SavedPendingBlockEntity {
     private static final Set<String> FULL_LOADED_PACKED=Set.of("minecraft:hopper","minecraft:shulker_box","minecraft:furnace",
             "minecraft:blast_furnace","minecraft:smoker","minecraft:brewing_stand","minecraft:campfire",
             "minecraft:comparator","minecraft:chiseled_bookshelf","minecraft:shelf",
-            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern","minecraft:banner","minecraft:daylight_detector","minecraft:sculk_catalyst");
+            "minecraft:decorated_pot","minecraft:sculk_sensor","minecraft:calibrated_sculk_sensor","minecraft:lectern","minecraft:banner","minecraft:daylight_detector","minecraft:sculk_catalyst","minecraft:sign","minecraft:hanging_sign");
     private static final Set<String> TYPED_META=Set.of("id","x","y","z","keepPacked","components","Items");
     private static CompoundTag typedPackedRow(ChunkNbtDocument doc,Tag candidate){
         if(!(candidate instanceof CompoundTag row))return null;
@@ -109,7 +109,11 @@ public final class SavedPendingBlockEntity {
         boolean pot=POT.equals(id.value()),sensor=SENSOR.equals(id.value())||CALIBRATED.equals(id.value());
         boolean lectern=LECTERN.equals(id.value()),banner=BANNER.equals(id.value());
         boolean daylight="minecraft:daylight_detector".equals(id.value()),catalyst="minecraft:sculk_catalyst".equals(id.value());
-        if((COMPARATOR.equals(id.value())||pot||sensor||lectern||banner||daylight||catalyst)&&f.containsKey("Items"))return null;
+        boolean sign=SIGN.equals(id.value())||HANGING_SIGN.equals(id.value());
+        if((COMPARATOR.equals(id.value())||pot||sensor||lectern||banner||daylight||catalyst||sign)&&f.containsKey("Items"))return null;
+        // Only already waxed passive text in this lane. Never promote an
+        // unwaxed sign or a row carrying any operator-feature field.
+        if(sign&&!f.containsKey("is_waxed"))return null;
         for(var key:f.keySet()){
             if(TYPED_META.contains(key))continue;
             if(timers.contains(key)||key.equals(signal)){
@@ -137,6 +141,11 @@ public final class SavedPendingBlockEntity {
                 if(!allPlainSherds(f.get(key),false))return null;
             }else if(lectern&&key.equals("Book")){
                 if(!canonicalWritableBook(f.get(key)))return null;
+            }else if(sign&&SIGN_FIELDS.contains(key)){
+                if(key.equals("is_waxed")){
+                    var wax=ChunkSidecarNbt.number(f.get(key));
+                    if(wax==null||!Double.isFinite(wax.doubleValue()))return null;
+                }else if(!plainSignSide(f.get(key),false))return null;
             }else if(catalyst&&key.equals("cursors")){
                 if(!plainCatalystCursors(f.get(key)))return null;
             }else if(banner&&(key.equals("CustomName")||key.equals("patterns"))){
@@ -292,7 +301,11 @@ public final class SavedPendingBlockEntity {
             try{
                 if(type.equals("minecraft:daylight_detector"))out=new HashMap<>(); // native loaded has no additional fields
                 else if(type.equals("minecraft:sculk_catalyst"))out=readPackedCatalystFields(f,x,y,z);
-                else if(type.equals(BANNER)){
+                else if(type.equals(SIGN)||type.equals(HANGING_SIGN)){
+                    out=BlockEntitySaveOracle.readPendingSignText(f);
+                    if(out==null||!new ByteTag((byte)1).equals(out.get("is_waxed"))||
+                            !plainSignSide(out.get("front_text"),true)||!plainSignSide(out.get("back_text"),true))return Optional.empty();
+                }else if(type.equals(BANNER)){
                     out=readPackedBannerFields(f);
                 }else if(type.equals(LECTERN)){
                     var book=f.get("Book");

@@ -1,0 +1,132 @@
+module rig.port_cartography_lenient_name_lock
+import nbt.tag.{Tag,Accounter,read_unnamed}
+import nbt.snbt.{parse}
+import json.tree.{Json}
+import chat.component.{Component}
+import registry.components.{ItemCodecs}
+import registry.registries.{Registries,builtin_registries}
+import registry.streams.{Streams,network_id}
+import world.inventory.{Inventory}
+import world.menu.{Menu,Slots,Clicker,Effect,CARTOGRAPHY_MENU,SWAP,QUICK_MOVE}
+import world.maps.{MapData,Carrier,Carriers,decoration_name}
+import random.xoroshiro.{mix_stafford13}
+import protocol.play.{ClientboundOpenScreen,ClientboundSound,SoundHolder,ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn wire(stack:Tag?,streams:Streams,r:Registries)->String{
+    var w=Writer.new()
+    streams.write_stack(stack,Json.Null,r,mut w)
+    assert(w.problem()==none,"native stack wire")
+    return hex(w.into_bytes())
+}
+pub fn main(){
+    let r=Registries{synced:[],builtin:builtin_registries()}
+    run(r.copy(),String("fresh"),String("lenient-three"))
+    run(r.copy(),String("passive"),String("lenient-seven"))
+    run(r.copy(),String("nontracking"),String("lenient-single"))
+}
+fn run(r:Registries,scenario:String,style:String){
+    println("{scenario} {style}")
+    let named=scenario!="passive"
+    let tracking=scenario!="nontracking"
+    var codecs=ItemCodecs.new(Shared(r.copy()));codecs.bind_defaults()
+    let streams=Streams.new()
+    let menu_id=network_id(r,String("minecraft:menu"),String("minecraft:cartography_table"))!
+    var writer=Writer.new()
+    write_packet(ClientboundOpenScreen{container_id:1,menu_type:menu_id,title:Component.translatable(String("container.cartography_table"),[])},State.Play,mut writer)
+    println("{hex(writer.into_bytes())}")
+    let map=parse(String(if named{
+        #"{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":3,"minecraft:map_decorations":{"+":{type:"minecraft:mansion",x:15d,z:20d,rotation:180f}}}}"#
+    }else{#"{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":3}}"#}))!
+    let empty=parse(String(#"{id:"minecraft:glass_pane",count:1}"#))!
+    var raster=MapData.fresh(0.0,0.0,0,tracking,false,String("minecraft:overworld"))
+    _=raster.set_pixel(5,42)
+    _=raster.set_pixel(16383,215)
+    let Tag.Compound(fields)=raster.pack() else panic("map pack")
+    var with_banner=fields.copy()
+    let rows:List<Tag>=if style=="lenient-three"{[parse(String(#"{pos:[I;-12,64,14],color:'blue',name:17}"#))!,parse(String(#"{pos:[I;16,64,10],color:'lime',name:'East'}"#))!,parse(String(#"{pos:[I;8,64,-8],color:'red',name:[]}"#))!]}else if style=="lenient-seven"{[parse(String(#"{pos:[I;-50,64,8],color:'red',name:-7b}"#))!,parse(String(#"{pos:[I;-40,64,8],color:'orange',name:[B;1b,-2b]}"#))!,parse(String(#"{pos:[I;-30,64,8],color:'yellow',name:[I;1,2]}"#))!,parse(String(#"{pos:[I;-20,64,8],color:'lime',name:1.25f}"#))!,parse(String(#"{pos:[I;-10,64,8],color:'blue',name:[L;1L,2L]}"#))!,parse(String(#"{pos:[I;20,64,8],name:{keybind:'key.jump'}}"#))!,parse(String(#"{pos:[I;-50,64,8],color:'green',name:9223372036854770000L}"#))!]}else {[parse(String(#"{pos:[I;8,64,-8],name:-0.125d}"#))!]}
+    let expected:List<Tag>=if style=="lenient-three"{[parse(String(#"{pos:[I;-12,64,14],color:'blue'}"#))!,parse(String(#"{pos:[I;16,64,10],color:'lime',name:'East'}"#))!,parse(String(#"{pos:[I;8,64,-8],color:'red'}"#))!]}else if style=="lenient-seven"{[parse(String(#"{pos:[I;-40,64,8],color:'orange'}"#))!,parse(String(#"{pos:[I;-30,64,8],color:'yellow'}"#))!,parse(String(#"{pos:[I;-20,64,8],color:'lime'}"#))!,parse(String(#"{pos:[I;-10,64,8],color:'blue'}"#))!,parse(String(#"{pos:[I;20,64,8],name:{keybind:'key.jump'}}"#))!,parse(String(#"{pos:[I;-50,64,8],color:'green'}"#))!]}else {[parse(String(#"{pos:[I;8,64,-8]}"#))!]}
+    let banners=Tag.List(rows)
+    with_banner.insert(String("banners"),banners.copy())
+    var errors=List<String>()
+    var bytes=List<u8>()
+    Tag.Compound(with_banner).write_unnamed(mut bytes)
+    var at_file=0usize;var quota=Accounter.unlimited()
+    let physical=read_unnamed(bytes,mut at_file,mut quota)!
+    assert(at_file==bytes.len(),"complete file form NBT")
+    var source=MapData.read(physical,mut errors)!
+    assert(errors.is_empty(),"native lenient names have no diagnostic")
+    if not named{
+        let passive=Carrier{entity:1,serial:1,name:String("collector"),dimension:String("minecraft:the_end"),x:3.0,z:5.0,y_rot:135.0f32,
+            maps:[(String("minecraft:filled_map"),3)],hidden:false}
+        _=source.tick_carried_by(passive.copy(),map.copy(),3,Carriers.of([passive.copy()]),0,none)
+        _=source.update_for(1,1)
+    }
+    var s=Slots{inv:Inventory.empty(),kind:CARTOGRAPHY_MENU,container:[none,none,none],map_facts:[(3,0,false)],next_map:4}
+    s.inv.set_item_raw(0,some(map));s.inv.set_item_raw(1,some(empty))
+    var menu=Menu();var fx=List<Effect>()
+    _=menu.click(mut s,codecs,Clicker{selected:8},0,0,SWAP,mut fx)
+    _=menu.click(mut s,codecs,Clicker{selected:8},1,1,SWAP,mut fx)
+    let preview=s.container[2].copy()!
+    println("{wire(some(preview.copy()),streams,r)}")
+    if scenario=="passive"{
+        let stone=parse(String(#"{id:"minecraft:stone",count:64}"#))!
+        for i in 0usize..36{s.inv.set_item_raw(i,some(stone.copy()))}
+        _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+        assert(s.made_maps==[(4,3,true)] and s.container[0]!=none and s.container[1]!=none,"retained native made")
+        let kept=s.container[2].copy()
+        _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+        assert(s.made_maps==[(4,3,true)] and s.container[2]==kept,"retained no duplicate")
+        s.inv.set_item_raw(8,none)
+    }
+    _=menu.click(mut s,codecs,Clicker{selected:8},2,0,QUICK_MOVE,mut fx)
+    assert(s.container[0]==none and s.container[1]==none and s.container[2]==none,"native inputs consumed")
+    assert(s.made_maps==[(4,3,true)],"native lock receipt")
+    let received=s.inv.slot(8,8)!
+    println("{wire(some(received.copy()),streams,r)}")
+    var charted=0
+    for e in fx{if let Effect.Charted=e{charted+=1}}
+    assert(charted==1,"charted once")
+    // Network.cut_sound emits the first take in this tick
+    // and Level.play_sound uses the first independent level sound seed.
+    let sid=network_id(r,String("minecraft:sound_event"),String("minecraft:ui.cartography_table.take_result"))!
+    var sound=Writer.new()
+    write_packet(ClientboundSound{sound:SoundHolder{id:sid+1},source:4,x:44,y:52,z:44,volume:1.0f32,pitch:1.0f32,seed:mix_stafford13(-7046029254386353131)},State.Play,mut sound)
+    println("{hex(sound.into_bytes())}")
+    var d=source.locked_copy()
+    assert(d.tracking==tracking and d.locked,"copy retains actual tracking")
+    let packed=d.pack()
+    let Tag.Compound(locked_fields)=packed else panic("packed data")
+    let Tag.List(packed_rows)=locked_fields[String("banners")] else panic("banner list")
+    assert(packed_rows.len()==expected.len(),"all canonical rows retained")
+    for row in expected{assert(packed_rows.contains(row),"native invalid optional name omitted only")}
+    var signature=List<String>()
+    for row in packed_rows{
+        let Tag.Compound(row_fields)=row else panic("banner")
+        let Tag.IntArray(at)=row_fields[String("pos")] else panic("position")
+        signature.push("{at[0]},{at[1]},{at[2]}")
+    }
+    println("{signature.join(" ")}")
+    let p=Carrier{entity:1,serial:1,name:String("collector"),dimension:String("minecraft:overworld"),x:3.0,z:5.0,y_rot:135.0f32,maps:[(String("minecraft:filled_map"),4)],hidden:false}
+    show(mut d,p.copy(),received.copy())
+    var cold_errors=List<String>()
+    var cold=MapData.read(packed.copy(),mut cold_errors)!
+    assert(cold_errors.is_empty(),"cold native saved map")
+    show(mut cold,p,received)
+}
+fn show(d:mut MapData,p:Carrier,received:Tag){
+    _=d.tick_carried_by(p.copy(),received,4,Carriers.of([p.copy()]),0,none)
+    let sent=d.update_for(1,1)!
+    let patch=sent.patch!
+    var marks=List<MapDecorationShown>()
+    for m in sent.decorations!{marks.push(MapDecorationShown{kind:m.kind,x:m.x,y:m.y,rot:m.rot,name:decoration_name(m.name.copy())})}
+    var w=Writer.new()
+    write_packet(ClientboundMapItemData{map:4,scale:sent.scale,locked:sent.locked,decorations:MapDecorationsShown{shown:some(marks)},patch:MapPixels{width:u8.wrap(patch.width),height:u8.wrap(patch.height),x:u8.wrap(patch.x),y:u8.wrap(patch.y),colors:patch.colors.copy()}},State.Play,mut w)
+    println("{hex(w.into_bytes())}")
+}
