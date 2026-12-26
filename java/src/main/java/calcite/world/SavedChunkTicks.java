@@ -14,6 +14,8 @@ import calcite.wire.NbtCodec.StringTag;
 import calcite.wire.NbtCodec.Tag;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Optional;
 import java.util.List;
 import java.util.Objects;
 
@@ -56,14 +58,54 @@ public final class SavedChunkTicks {
             public int id(String name){return switch(name){
                 case "minecraft:water","minecraft:flowing_water"->1;case "minecraft:lava","minecraft:flowing_lava"->2;default->-1;
             };}
-        });
+        },true);
     }
 
     private final Names blocks, fluids;
+    private final boolean stockOwner;
 
     public SavedChunkTicks(Names blocks, Names fluids) {
+        this(blocks,fluids,false);
+    }
+    private SavedChunkTicks(Names blocks, Names fluids,boolean stockOwner) {
         this.blocks = Objects.requireNonNull(blocks);
         this.fluids = Objects.requireNonNull(fluids);
+        this.stockOwner=stockOwner;
+    }
+
+    record Recovered(ChunkNbtDocument document,Queues queues,List<String> diagnostics){
+        Recovered {diagnostics=List.copyOf(diagnostics);}
+    }
+
+    /**
+     * Existing physical stock FULL only, after strict receipt decoding failed.
+     * Native read_ticks keeps valid siblings in order, with its field errors.
+     * Use the same already-tested decoder as the detached chunk oracle, but
+     * leave unrelated fields and successfully read queues unchanged. New saves
+     * and generation still use strict read(), and valid but unsupported stock
+     * tick kinds must still fail closed.
+     */
+    Optional<Recovered> recoverStockFull(ChunkNbtDocument source){
+        if(!stockOwner||!source.status().filter(s->s.equals("minecraft:full")||s.equals("full")).isPresent())
+            return Optional.empty();
+        var fields=new LinkedHashMap<>(source.tag().children());
+        var diagnostics=new ArrayList<String>();
+        var where=source.position();
+        var position=new ChunkPos(where.x(),where.z());
+        boolean changed=false;
+        for(boolean fluid:List.of(false,true)){
+            String key=fluid?"fluid_ticks":"block_ticks";
+            var input=fields.get(key);
+            try{read(position,input,fluid?fluids:blocks);}
+            catch(IllegalArgumentException malformed){
+                fields.put(key,ChunkNbtSnapshot.ticks(input,key,fluid,null,where,diagnostics::add));
+                changed=true;
+            }
+        }
+        if(!changed)return Optional.empty();
+        var document=source.withTag(new CompoundTag(fields));
+        try{return Optional.of(new Recovered(document,read(where,document.tag()),diagnostics));}
+        catch(IllegalArgumentException unsupported){return Optional.empty();}
     }
 
     public CompoundTag pack(long gameTime, Queues queues) {

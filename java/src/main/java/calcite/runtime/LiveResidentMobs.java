@@ -392,6 +392,11 @@ final class LiveResidentMobs {
     private final ArrayDeque<Death> deaths=new ArrayDeque<>();
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final Map<UUID,Player> nearbyPlayers=new LinkedHashMap<>();
+    // Native level_players/SpawnState/nearest_player_spawn retain a
+    // non-spectating dead player until it is removed from the level.
+    // The combat, despawn, tempt and collision roster below is Alive-only.
+    private record NaturalPlayer(int entity,Vec3 position){}
+    private final Map<UUID,NaturalPlayer> naturalPlayers=new LinkedHashMap<>();
     private final ArrayDeque<Attack> attacks=new ArrayDeque<>();
     private final LiveMobNavigation navigation;
     private final LiveBlazeFireballs fireballs;
@@ -539,7 +544,7 @@ final class LiveResidentMobs {
                 "base",new DoubleTag(0),"modifiers",new ListTag(10,List.of(bonus))));
         fields.put("attributes",new ListTag(10,List.of(follow,reinforcements,resistance)));
     }
-    List<Vec3> playerPositions(){return nearbyPlayers.values().stream().map(Player::position).toList();}
+    List<Vec3> playerPositions(){return naturalPlayers.values().stream().map(NaturalPlayer::position).toList();}
     // Native Entities.counted/count_batched excludes removed bodies and
     // persistence, not isAlive. A resident death animation still occupies
     // global/local natural caps and its spawn-cost observation until the
@@ -692,6 +697,10 @@ final class LiveResidentMobs {
     }
     void follow(UUID id,int entity,calcite.game.AuthoritativeMovement.Snapshot player,int mainHand,int offHand,ResidentHostileSight sight,String scoreboardName){
         var mode=player.profile().mode();
+        if(player.loaded()&&!player.profile().posture().changingDimension()
+                &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
+            naturalPlayers.put(id,new NaturalPlayer(entity,player.position()));
+        else naturalPlayers.remove(id);
         if(!player.loaded()||!player.profile().body().alive()
                 ||mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
             if(nearbyPlayers.remove(id)!=null)despawnPlayers.clear();
@@ -706,6 +715,7 @@ final class LiveResidentMobs {
     }
     void forgetPlayer(int entity){
         players.values().removeIf(player->player.entity()==entity);
+        naturalPlayers.values().removeIf(player->player.entity()==entity);
         if(nearbyPlayers.values().removeIf(player->player.entity()==entity))despawnPlayers.clear();
     }
     List<Attack> attacks(){return List.copyOf(attacks);}
@@ -1084,10 +1094,11 @@ final class LiveResidentMobs {
         fireballs.tick(ticking,relisted,activate,owner,gameTime);
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
         if(visibilityChanged!=null)for(var mob:visibilityChanged)mob.effects=mob.wards.effectView();
-        players.clear();nearbyPlayers.clear();despawnPlayers.clear();
+        players.clear();nearbyPlayers.clear();naturalPlayers.clear();despawnPlayers.clear();
     }
     private static boolean simpleVerticalBody(Mob m,LiveItemEntities owner,ChunkPos from){
-        if(m.baby()||m.growth==null||m.growth.age()!=0||m.growth.inLove()!=0||m.wards!=null||m.impulse!=null
+        // Detached fixtures have no held resident cut; refuse this witness.
+        if(owner==null||m.baby()||m.growth==null||m.growth.age()!=0||m.growth.inLove()!=0||m.wards!=null||m.impulse!=null
                 ||!m.equipment.isEmpty()||m.fireTicks!=0||m.protection!=null||m.hurtTime!=0||m.lastLivingAttacker!=null
                 ||m.lastPlayer!=null||m.panicTicks!=0)return false;
         if(!(m.name.equals("minecraft:cow")||m.name.equals("minecraft:mooshroom")
@@ -1111,6 +1122,7 @@ final class LiveResidentMobs {
                 return;
             }
         }
+        if(owner==null)return; // no held peer/column proof for the extended lane
         // CAL-3051: immobile suppresses all AI inputs, not travel. The
         // unmodified adult zombie has these same default carry factors;
         // its native burn_undead returns before any RNG if it isn't alive.
@@ -1669,7 +1681,7 @@ final class LiveResidentMobs {
         // CAL-3171 called: the idle zombie has follow_range=1 and
         // movement_speed=0, with no eligible ordinary prey on its cut.
         // Do not extend this to general externally assigned movers.
-        if(!plainStationaryZombieAttributes(m)||!m.noGravity||m.home!=null||m.impulse!=null||m.fireTicks!=0
+        if(owner==null||!plainStationaryZombieAttributes(m)||!m.noGravity||m.home!=null||m.impulse!=null||m.fireTicks!=0
                 ||m.stuck!=LiveItemEntities.ResidentStuck.NONE||m.fallDistance!=0
                 ||m.velocity.x()!=0||m.velocity.y()!=0||m.velocity.z()!=0||!players.isEmpty())return false;
         var zero=new Vec3(0,0,0);

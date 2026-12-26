@@ -493,6 +493,8 @@ final class OnlineServer {
                             var timelines=calcite.command.StockTimelineSuggestions.suggestions(request,operatorLevel(player.id()),world);
                             if(timelines.isPresent())return timelines.orElseThrow();
                         }
+                        var tick=calcite.command.StockTickSuggestions.suggestions(request,operatorLevel(player.id()));
+                        if(tick.isPresent())return tick.orElseThrow();
                         var scalar=calcite.command.StockScalarSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->calcite.runtime.StockExecuteCommand.completionDimensions(world),
                                 ()->registry.verifiedExport()?registry.entryNames("minecraft:world_clock"):Set.of(),

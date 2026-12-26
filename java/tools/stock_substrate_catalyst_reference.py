@@ -13,8 +13,9 @@ from stock_sculk_amethyst_wire_reference import fields,varint,sound_seed
 DIRECTIONS=[(0,-1,0),(0,1,0),(0,0,-1),(0,0,1),(-1,0,0),(1,0,0)]
 CENTERS=[(3,6,3),(8,6,3),(13,6,3),(3,6,10),(8,6,10),(13,6,10)]
 CHARGES=[1,20,1,100,1,1000]
+MULTIPLE=[63,41,50,56,49,14]
 
-def reference(src,bundle):
+def reference(src,bundle,multiple=False):
     source(src,bundle)
     # Facts.collision_full_block, bit 8 in generated state_facts.
     facts=packed((src/"src/world/block_facts.calx").read_text(),"state_facts")
@@ -49,11 +50,20 @@ def reference(src,bundle):
         val=(serial*31+5)%n;serial+=1
         print("draw",n,val);return val
     print("turn",1)
-    for i,(center,d,charge) in enumerate(zip(CENTERS,DIRECTIONS,CHARGES,strict=True)):
-        target=add(center,d);origin=add(center,(0,6,0));newmask=63&~(1<<i)
-        print("case",i,*origin,*center,*target,charge,newmask)
+    targets=[]
+    for i,(center,charge) in enumerate(zip(CENTERS,CHARGES,strict=True)):
+        choices=MULTIPLE[i] if multiple else 1<<i
+        # Native Direction.allShuffled iterates original ordinals 0..5.
+        order=list(range(6))
+        for n in range(6,1,-1):
+            j=((serial+6-n)*31+5)%n;order[n-1],order[j]=order[j],order[n-1]
+        winner=next(d for d in order if choices&(1<<d))
+        d=DIRECTIONS[winner]
+        target=add(center,d);targets.append(target);origin=add(center,(0,6,0));newmask=63&~(1<<winner)
+        if multiple:print("case",i,*origin,*center,*target,charge,newmask,choices)
+        else:print("case",i,*origin,*center,*target,charge,newmask)
         for n in range(6,1,-1):draw(n)
-        # Only one full-collision support in sculk_replaceable: no push-up;
+        # First full-collision stone support in sculk_replaceable: no push-up;
         # no spreadable face and no other vein beside the converted block.
         sound(i+1,target)
         charge-=1
@@ -66,13 +76,14 @@ def reference(src,bundle):
         print("row",i,*target,charge,1,1,0)
         event(target,(int(math.log1p(charge)/f32(2.3))+1)*64)
     print("turn",2)
-    for i,(center,d,charge) in enumerate(zip(CENTERS,DIRECTIONS,CHARGES,strict=True)):
+    for i,(target,charge) in enumerate(zip(targets,CHARGES,strict=True)):
         if charge==1:continue
-        target=add(center,d);charge-=1
+        charge-=1
         print("row",i,*target,charge,0,1,0)
         event(target,(int(math.log1p(charge)/f32(2.3))+1)*64)
 
 if __name__=="__main__":
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("calx_checkout",type=Path);ap.add_argument("server_bundle",type=Path)
-    args=ap.parse_args();reference(args.calx_checkout,args.server_bundle)
+    ap.add_argument("--multiple",action="store_true")
+    args=ap.parse_args();reference(args.calx_checkout,args.server_bundle,args.multiple)

@@ -130,7 +130,7 @@ final class LiveCatalystCursors {
             if(state.isEmpty()||!sealed(state.getAsInt()))return null;
             if(step.cardinal()&&state.getAsInt()==SCULK)candidates|=1<<i;
         }
-        return new Active(center.getAsInt()==SCULK,candidates,false,false,-1,-1);
+        return new Active(center.getAsInt()==SCULK,candidates,false,false,-1,0);
     }
     private static int face(Step step){
         return step.y()<0?0:step.y()>0?1:step.z()<0?2:step.z()>0?3:step.x()<0?4:5;
@@ -162,38 +162,68 @@ final class LiveCatalystCursors {
         // cases on_discharged removes exactly those faces from the old vein.
         int edit=regrow?FULL_VEIN:mask==0?-1:DRY_VEINS[63&~mask];
         if(edit>=0&&!origin.chunk().equals(c.pos().chunk()))return null;
-        return new Active(false,movement,true,regrow,edit,-1);
+        return new Active(false,movement,true,regrow,edit,0);
     }
-    // Exactly one cardinal, full-collision, native replaceable support.
-    // Every other possible spread/side discharge/movement destination in
-    // BOTH non-corner neighborhoods is inert obsidian. The center is a
-    // full-faced dry vein, so spread_all cannot add a face back to it.
+    // Every possible target and both neighborhoods must be held before
+    // selecting one native full-collision stone support. Other candidate
+    // stones remain ordinary non-replaceable cells for vein placement.
+    // Every noncandidate cell must be inert obsidian.
     private Active isolatedSubstrate(Cursor c,BlockPos origin){
         var center=world.state(c.pos());
         if(center.isEmpty()||center.getAsInt()!=FULL_VEIN||
                 !origin.chunk().equals(c.pos().chunk())||world.blockEntity(c.pos()).isPresent())return null;
-        int substrate=-1;
+        int substrates=0;
         for(int i=0;i<OFFSETS.length;i++){
             var step=OFFSETS[i];var at=step.from(c.pos());
             if(!BlockPos.unpack(at.pack()).equals(at))return null;
             var state=world.state(at);
             if(state.isEmpty())return null;
             if(state.getAsInt()==OBSIDIAN)continue;
-            if(state.getAsInt()!=STONE||!step.cardinal()||substrate>=0)return null;
-            substrate=i;
+            if(state.getAsInt()!=STONE||!step.cardinal())return null;
+            substrates|=1<<i;
         }
-        if(substrate<0)return null;
-        var step=OFFSETS[substrate];var target=step.from(c.pos());
-        if(!origin.chunk().equals(target.chunk())||world.blockEntity(target).isPresent())return null;
-        for(var offset:OFFSETS){
-            var at=offset.from(target);
-            if(at.equals(c.pos()))continue;
-            if(!BlockPos.unpack(at.pack()).equals(at))return null;
-            var state=world.state(at);
-            if(state.isEmpty()||state.getAsInt()!=OBSIDIAN)return null;
+        if(substrates==0)return null;
+        for(int choices=substrates;choices!=0;choices&=choices-1){
+            var target=OFFSETS[Integer.numberOfTrailingZeros(choices)].from(c.pos());
+            if(!origin.chunk().equals(target.chunk())||world.blockEntity(target).isPresent())return null;
+            for(var offset:OFFSETS){
+                var at=offset.from(target);
+                if(at.equals(c.pos()))continue;
+                if(!BlockPos.unpack(at.pack()).equals(at))return null;
+                var state=world.state(at);
+                if(state.isEmpty())return null;
+                if(state.getAsInt()==OBSIDIAN)continue;
+                if(state.getAsInt()!=STONE||!substrateCandidate(c.pos(),substrates,at))return null;
+            }
         }
-        return new Active(false,1<<substrate,true,false,DRY_VEINS[63&~(1<<face(step))],substrate);
+        return new Active(false,0,true,false,-1,substrates);
     }
+    private static boolean substrateCandidate(BlockPos center,int substrates,BlockPos at){
+        for(int choices=substrates;choices!=0;choices&=choices-1)
+            if(OFFSETS[Integer.numberOfTrailingZeros(choices)].from(center).equals(at))return true;
+        return false;
+    }
+    private static final int[] FACE_STEPS=faceSteps();
+    private static int[] faceSteps(){
+        var steps=new int[6];
+        for(int i=0;i<OFFSETS.length;i++)if(OFFSETS[i].cardinal())steps[face(OFFSETS[i])]=i;
+        return steps;
+    }
+    private int chooseSubstrate(int choices){
+        // all_shuffled starts with native Direction ordinal order, not
+        // non_corner order. Exactly five draws, then first eligible face.
+        int[] faces={0,1,2,3,4,5};
+        var random=fluids.random();
+        for(int i=6;i>1;i--){
+            int j=random.nextInt(i),tmp=faces[i-1];faces[i-1]=faces[j];faces[j]=tmp;
+        }
+        for(int dir:faces){
+            int step=FACE_STEPS[dir];
+            if((choices&(1<<step))!=0)return step;
+        }
+        throw new IllegalStateException("admitted substrate has no native face");
+    }
+    private static int substrateDischarge(int index){return DRY_VEINS[63&~(1<<face(OFFSETS[index]))];}
     static boolean validSubstrateEdit(BlockPos vein,BlockPos substrate,int oldSubstrate,int oldVein,int newVein){
         if(oldSubstrate!=STONE||oldVein!=FULL_VEIN)return false;
         for(var step:OFFSETS)if(step.cardinal()&&step.from(vein).equals(substrate))
@@ -206,11 +236,13 @@ final class LiveCatalystCursors {
         int charge=c.charge(),faces=c.faces(),decay=c.decay();
         var pos=c.pos();var random=fluids.random();
         if(active.vein()){
-            // place_sculk always shuffles six support faces. The one
-            // proven substrate is necessarily found, irrespective of order.
-            for(int i=6;i>1;i--)random.nextInt(i);
-            if(active.substrate()>=0)charge--;
-            else if(random.nextInt(10)==0)charge=(int)((float)charge*.5f);
+            // The successful substrate branch already consumed the
+            // native support shuffle and has no decay draw.
+            if(active.substrate()!=0)charge--;
+            else{
+                for(int i=6;i>1;i--)random.nextInt(i);
+                if(random.nextInt(10)==0)charge=(int)((float)charge*.5f);
+            }
         }else if(!active.sculk()){
             if(decay==0)charge=0;
         }else if(random.nextInt(10)==0){
@@ -265,15 +297,22 @@ final class LiveCatalystCursors {
                 active=sealedTurn(c.pos());
                 if(active==null)active=isolatedVein(c,origin);
                 if(active==null)active=isolatedSubstrate(c,origin);
-                if(active==null||active.substrate()>=0&&source.elements().size()!=1)return true;
-                if(active.editState()>=0){
+                if(active==null)return true;
+                if(active.substrate()!=0){
+                    if(source.elements().size()!=1)return true;
+                    // Every possible random winner needs the full physical
+                    // write preflight; an unchosen exposed/foreign target
+                    // must not change the level stream.
+                    for(int choices=active.substrate();choices!=0;choices&=choices-1){
+                        int index=Integer.numberOfTrailingZeros(choices);
+                        if(!world.canEditCatalystSubstrate(origin,row,c.pos(),FULL_VEIN,
+                                substrateDischarge(index),OFFSETS[index].from(c.pos())))return true;
+                    }
+                }else if(active.editState()>=0){
                     // A single isolated mutation plan and cursor row share
-                    // one physical column commit. No mixed substrate turns.
+                    // one physical column commit.
                     if(terrain!=null)return true;
-                    terrain=new Terrain(c.pos(),active.regrow()?AIR:FULL_VEIN,active.editState(),
-                            active.substrate()<0?null:OFFSETS[active.substrate()].from(c.pos()));
-                    if(terrain.substrate()!=null&&!world.canEditCatalystSubstrate(origin,row,terrain.pos(),
-                            terrain.before(),terrain.after(),terrain.substrate()))return true;
+                    terrain=new Terrain(c.pos(),active.regrow()?AIR:FULL_VEIN,active.editState(),null);
                 }
             }
             pending.add(new Pending(c,active));
@@ -285,11 +324,18 @@ final class LiveCatalystCursors {
         for(var plan:pending){
             var c=plan.cursor();
             if(c.charge()<=0){events.add(new Event(c.pos(),0));continue;}
-            if(plan.active()!=null){
-                if(plan.active().regrow())events.add(new Event(c.pos(),0,true));
-                else if(plan.active().substrate()>=0)events.add(new Event(OFFSETS[plan.active().substrate()].from(c.pos()),0,true));
+            var active=plan.active();
+            if(active!=null){
+                if(active.regrow())events.add(new Event(c.pos(),0,true));
+                else if(active.substrate()!=0){
+                    int winner=chooseSubstrate(active.substrate());
+                    var target=OFFSETS[winner].from(c.pos());int mask=1<<winner;
+                    active=new Active(false,mask,true,false,substrateDischarge(winner),mask);
+                    terrain=new Terrain(c.pos(),FULL_VEIN,active.editState(),target);
+                    events.add(new Event(target,0,true));
+                }
             }
-            var next=plan.active()==null?c.afterDelay():updateAdmitted(c,plan.active(),origin);
+            var next=active==null?c.afterDelay():updateAdmitted(c,active,origin);
             if(next.charge()<=0){events.add(new Event(next.pos(),0));continue;}
             charges.add(next.pos(),next.charge());
             Integer index=representatives.get(next.pos());

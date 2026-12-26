@@ -84,9 +84,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         enum Empty implements StartsRead { MISSING,REFUSED }
         record Loaded(ChunkNbtDocument document) implements StartsRead {}
     }
+    /** Single-use detached POI/terrain before-image acceptance. It may stage an
+     * ordinary repair only on the owning level, not while a search observes disk. */
+    @FunctionalInterface public interface StartsAcceptance { boolean accept()throws IOException; }
     public interface Storage {
         default boolean supportsStartsStage()throws IOException{return false;}
         default StartsRead readStartsStage(ChunkPos at)throws IOException{return StartsRead.Empty.REFUSED;}
+        default Optional<StartsAcceptance> prepareStartsAcceptance(ChunkPos at,ChunkNbtDocument doc,
+                boolean generated,AtomicBoolean permitted)throws IOException{return Optional.empty();}
         /** Park a fresh starts-only body if its physical slot is still absent. */
         default boolean parkStartsStage(ChunkPos at,ChunkNbtDocument document,AtomicBoolean permitted)throws IOException{return false;}
         /** Resolve a loaded document in the same template context as unheld starts. */
@@ -247,7 +252,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private final LinkedHashSet<ChunkPos> inhabitedDirty=new LinkedHashSet<>();
     private InhabitedPass pendingInhabited;
     private final Map<ChunkPos,Future<?>> withdrawing=new HashMap<>();
-    private record StartsBody(ChunkNbtDocument document,boolean generated){}
+    private record StartsBody(ChunkNbtDocument document,boolean generated,StartsAcceptance acceptance){}
     private static final class StartsWork {
         final ChunkDistanceManager.Demand demand;
         final AtomicBoolean permitted=new AtomicBoolean(true);
@@ -282,10 +287,18 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!made.permitted.get())return Optional.empty();
                 var read=storage.readStartsStage(at);
                 if(!made.permitted.get())return Optional.empty();
-                if(read instanceof StartsRead.Loaded loaded)
-                    return Optional.of(new StartsBody(loaded.document(),false));
-                if(read!=StartsRead.Empty.MISSING)return Optional.empty();
-                return stock.freshLocateStarts(at).filter(doc->made.permitted.get()).map(doc->new StartsBody(doc,true));
+                ChunkNbtDocument doc;boolean generated;
+                if(read instanceof StartsRead.Loaded loaded){doc=loaded.document();generated=false;}
+                else{
+                    if(read!=StartsRead.Empty.MISSING)return Optional.empty();
+                    var fresh=stock.freshLocateStarts(at);
+                    if(fresh.isEmpty()||!made.permitted.get())return Optional.empty();
+                    doc=fresh.orElseThrow();generated=true;
+                }
+                // Native waits for both actual terrain/start and POI reads before
+                // accepting a proto. The search-only storage scan remains read-only.
+                return storage.prepareStartsAcceptance(at,doc,generated,made.permitted)
+                        .filter(ignored->made.permitted.get()).map(accept->new StartsBody(doc,generated,accept));
             });
             startsWork.put(at,made);startsStageUsed=true;return false;
         }
@@ -298,6 +311,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(!got.document().position().equals(at)||!(got.document().tag().children().get("structures") instanceof CompoundTag)||
                     got.generated()&&!got.document().status().filter("minecraft:structure_starts"::equals).isPresent())
                 throw new IOException("invalid detached starts body");
+            if(!got.acceptance().accept()){current.declined=true;return false;}
             current.accepted=got;startsChanged.accept(at);return true;
         }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("starts worker interrupted",interrupted);}
         catch(ExecutionException failed){throw failed.getCause() instanceof IOException io?io:new IOException("starts worker failed",failed.getCause());}

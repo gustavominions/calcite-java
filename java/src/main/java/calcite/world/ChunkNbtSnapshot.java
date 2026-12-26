@@ -152,7 +152,8 @@ final class ChunkNbtSnapshot {
         return ChunkSidecarNbt.mixedList(out);
     }
 
-    private static ListTag ticks(Tag input, String key, boolean fluid, String fallback, ChunkPos where, Consumer<String> log) {
+    // Also used for the stock FULL owner's detached, partial tick-row repair.
+    static ListTag ticks(Tag input, String key, boolean fluid, String fallback, ChunkPos where, Consumer<String> log) {
         if (input == null) return ChunkSidecarNbt.mixedList(List.of());
         var output = new ArrayList<Tag>();
         var errors = new ArrayDeque<String>();

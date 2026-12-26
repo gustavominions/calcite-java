@@ -35,22 +35,36 @@ public final class StockSubstrateCatalystTest {
         return R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:sculk_vein"),"properties",new CompoundTag(props))));
     }
     private static BlockPos pos(String[] p,int i){return new BlockPos(Integer.parseInt(p[i]),Integer.parseInt(p[i+1]),Integer.parseInt(p[i+2]));}
-    private record Case(int slot,BlockPos origin,BlockPos center,BlockPos target,int charge,int mask){}
+    private record Case(int slot,BlockPos origin,BlockPos center,BlockPos target,int charge,int mask,int choices){
+        Case(int slot,BlockPos origin,BlockPos center,BlockPos target,int charge,int mask){
+            this(slot,origin,center,target,charge,mask,63&~mask);
+        }
+        List<BlockPos> supports(){
+            var steps=new int[][]{{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
+            var out=new ArrayList<BlockPos>();
+            for(int d=0;d<6;d++)if((choices&(1<<d))!=0)out.add(center.offset(steps[d][0],steps[d][1],steps[d][2]));
+            return out;
+        }
+    }
     private record Cursor(BlockPos pos,int charge,int delay,int decay,int faces){}
     private record Draw(int bound,int result){}
     private record Heard(BlockPos pos,boolean sound,byte[] bytes){}
     private record Turn(Map<Integer,Cursor> rows,List<Draw> draws,List<Heard> effects){}
     private record Fixture(List<Case> cases,List<Turn> turns){}
-    private static Fixture fixture()throws IOException{
+    private static Fixture fixture(String resource)throws IOException{
         var cases=new ArrayList<Case>();var turns=new ArrayList<Turn>();Turn turn=null;
-        try(var r=new BufferedReader(new InputStreamReader(Objects.requireNonNull(StockSubstrateCatalystTest.class.getResourceAsStream("stock-substrate-catalyst.tsv")),java.nio.charset.StandardCharsets.US_ASCII))){
+        try(var r=new BufferedReader(new InputStreamReader(Objects.requireNonNull(StockSubstrateCatalystTest.class.getResourceAsStream(resource)),java.nio.charset.StandardCharsets.US_ASCII))){
             for(String line;(line=r.readLine())!=null;){
                 var p=line.split(" ");switch(p[0]){
                     case "solid" -> check(R.blockTypeId("minecraft:"+p[1])==Integer.parseInt(p[2])&&state(p[1])==Integer.parseInt(p[3]),"pinned native solids");
                     case "tag","substrate" -> check(Integer.parseInt(p[1])==52,"native replaceable tag");
                     case "state" -> check(vein(Integer.parseInt(p[1]))==Integer.parseInt(p[2]),"native vein state");
                     case "turn" -> {turn=new Turn(new HashMap<>(),new ArrayList<>(),new ArrayList<>());turns.add(turn);}
-                    case "case" -> cases.add(new Case(Integer.parseInt(p[1]),pos(p,2),pos(p,5),pos(p,8),Integer.parseInt(p[11]),Integer.parseInt(p[12])));
+                    case "case" -> {
+                        int mask=Integer.parseInt(p[12]);
+                        cases.add(new Case(Integer.parseInt(p[1]),pos(p,2),pos(p,5),pos(p,8),Integer.parseInt(p[11]),mask,
+                                p.length==14?Integer.parseInt(p[13]):63&~mask));
+                    }
                     case "draw" -> turn.draws().add(new Draw(Integer.parseInt(p[1]),Integer.parseInt(p[2])));
                     case "row" -> turn.rows().put(Integer.parseInt(p[1]),new Cursor(pos(p,2),Integer.parseInt(p[5]),Integer.parseInt(p[6]),Integer.parseInt(p[7]),Integer.parseInt(p[8])));
                     case "event","sound" -> turn.effects().add(new Heard(pos(p,1),p[0].equals("sound"),HexFormat.of().parseHex(p[p.length-1])));
@@ -92,15 +106,23 @@ public final class StockSubstrateCatalystTest {
     }
     private static Map<BlockPos,Integer> geometry(Fixture fixture){
         var out=new HashMap<BlockPos,Integer>();var all=new ArrayList<>(fixture.cases);all.addAll(GUARDS);
-        for(var c:all){envelope(out,c.center);envelope(out,c.target);}
-        for(var c:all){out.put(c.center,FULL);out.put(c.target,STONE);out.put(c.origin,CAT);}
+        for(var c:all){envelope(out,c.center);for(var support:c.supports())envelope(out,support);}
+        for(var c:all){out.put(c.center,FULL);for(var support:c.supports())out.put(support,STONE);out.put(c.origin,CAT);}
         out.put(GUARDS.get(0).center.offset(-1,0,0),STONE); // multiple substrates
         out.put(GUARDS.get(1).target.offset(1,0,0),0); // exposed from converted substrate only
         return out;
     }
     private record Edit(BlockPos pos,int before,int after){}
-    public static void main(String[] args)throws Exception{
-        var fixture=fixture();var root=Files.createTempDirectory("stock-substrate-catalyst");
+    public static void main(String[] args)throws Exception{run("stock-substrate-catalyst.tsv",false);}
+    static void run(String resource,boolean multiple)throws Exception{
+        var fixture=fixture(resource);var root=Files.createTempDirectory("stock-substrate-catalyst");
+        if(multiple){
+            check(fixture.cases.stream().allMatch(c->Integer.bitCount(c.choices)>1),"multiple candidates");
+            check(fixture.cases.stream().map(c->c.mask).distinct().count()==6,"six distinct native shuffle winners");
+            check(fixture.cases.stream().mapToInt(c->Integer.bitCount(c.choices)-1).sum()==15,"fifteen unchosen native supports");
+            check(fixture.cases.stream().filter(c->Integer.numberOfTrailingZeros(c.choices)!=Integer.numberOfTrailingZeros(63&~c.mask)).count()==4,
+                    "native shuffle, not lowest directional ordinal");
+        }
         var columns=new Columns(root,fixture);var age=new AtomicLong();var pubs=new LiveBlockPublications();var seeds=pubs.soundSeeds(DIM);
         var expected=new ArrayDeque<Draw>();var draws=new AtomicInteger();var edits=new ArrayList<Edit>();
         RandomGenerator random=new RandomGenerator(){
@@ -151,10 +173,14 @@ public final class StockSubstrateCatalystTest {
                         expectedEdits.add(new Edit(c.target,STONE,SCULK));expectedEdits.add(new Edit(c.center,FULL,vein(c.mask)));
                         check(world.state(c.target).orElseThrow()==SCULK&&world.state(c.center).orElseThrow()==vein(c.mask)
                                 &&world.blockEntity(c.origin).orElseThrow().equals(result(c,turn)),"native substrate and discharge "+c.slot);
+                        for(var support:c.supports())if(!support.equals(c.target))
+                            check(world.state(support).orElseThrow()==STONE,"unchosen native substrate retained "+c.slot);
                     }
                     check(edits.equals(expectedEdits)&&columns.atomic.get()==6,"two ordinary edits in native order, one physical save each");
                     for(var c:GUARDS)check(world.state(c.center).orElseThrow()==FULL&&world.state(c.target).orElseThrow()==STONE
                             &&world.blockEntity(c.origin).orElseThrow().equals(guard(c)),"unadmitted geometry untouched "+c.slot);
+                    check(world.state(GUARDS.getFirst().center.offset(-1,0,0)).orElseThrow()==STONE,
+                            "exposed alternate substrate refused before choosing any winner");
                     var packets=pubs.drain();check(packets.size()==turn.effects.size(),"effect count");
                     for(int i=0;i<packets.size();i++){
                         var packet=packets.get(i);var e=turn.effects.get(i);var p=e.pos;
@@ -172,13 +198,17 @@ public final class StockSubstrateCatalystTest {
                     }
                 }
                 var doc=columns.read(CENTER).orElseThrow();var rows=(ListTag)doc.tag().children().get("block_entities");
-                for(var c:fixture.cases)check(columns.block(doc,c.target)==SCULK&&columns.block(doc,c.center)==vein(c.mask)
-                        &&rows.elements().get(c.slot).equals(result(c,fixture.turns.get(pass))),"cold physical exact receipt");
+                for(var c:fixture.cases){
+                    check(columns.block(doc,c.target)==SCULK&&columns.block(doc,c.center)==vein(c.mask)
+                            &&rows.elements().get(c.slot).equals(result(c,fixture.turns.get(pass))),"cold physical exact receipt");
+                    for(var support:c.supports())if(!support.equals(c.target))
+                        check(columns.block(doc,support)==STONE,"cold unchosen native substrate retained");
+                }
                 for(var c:GUARDS)check(rows.elements().get(c.slot).equals(guard(c)),"physical refused cursor unchanged");
                 var queue=TICKS.read(CENTER,doc.tag());check(queue.blocks().isEmpty()&&queue.fluids().isEmpty(),"no delayed side effects");
             }
         }finally{try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
-        System.out.println("isolated dry substrate conversion: 6 directions, 12 native edit publications in 6 atomic palette+cursor saves, "+draws.get()+" exact draws, 15 exact wire effects, cold reopen, four guards unchanged");
+        System.out.println((multiple?"multi-candidate shuffled":"isolated")+" dry substrate conversion: 6 directions, 12 native edit publications in 6 atomic palette+cursor saves, "+draws.get()+" exact draws, 15 exact wire effects, cold reopen, four guards unchanged");
     }
     private static final class Columns implements TicketedStockChunks.Storage{
         private final Path dir;private final Fixture fixture;private final Map<BlockPos,Integer> initial;

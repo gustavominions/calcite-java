@@ -1155,6 +1155,46 @@ public final class SavedWorldStart implements AutoCloseable {
                     }
                 });
             }
+            @Override public Optional<TicketedStockChunks.StartsAcceptance> prepareStartsAcceptance(
+                    ChunkPos at,ChunkNbtDocument document,boolean generated,java.util.concurrent.atomic.AtomicBoolean permit)throws IOException{
+                return ordinaryRegionRead(dimension,at,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();if(!unkeyed||dataPacks.hasWorldChanges()||rescue!=null||!permit.get())return Optional.empty();
+                        byte[] terrain=VoidChunkFrontier.read(region,at).orElse(null);
+                        byte[] priorPoi=VoidChunkFrontier.read(poi,at).orElse(null);
+                        if(generated){
+                            // Fresh native proto has no saved terrain consistency scan.
+                            // Orphan POI sidecars need their actual live POI owner, not a guessed repair.
+                            if(terrain!=null||priorPoi!=null)return Optional.empty();
+                        }else{
+                            if(terrain==null||!canonicalStarts(ChunkNbtDocument.read(terrain)).tag().equals(document.tag()))
+                                return Optional.empty();
+                        }
+                        var previous=pendingPois.get(at);
+                        if(previous!=null&&!java.util.Arrays.equals(previous.before(),priorPoi))return Optional.empty();
+                        if(generated&&previous!=null)return Optional.empty();
+                        var plan=generated||previous!=null?Optional.<StockPoiUpdates.Plan>empty():
+                                StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,realm.bounds().sections(),document.sections());
+                        if(plan.isPresent()&&!java.util.Arrays.equals(plan.orElseThrow().before(),priorPoi))
+                            return Optional.empty();
+                        var used=new java.util.concurrent.atomic.AtomicBoolean();
+                        return Optional.of(()->{
+                            synchronized(SavedWorldStart.this){
+                                check();
+                                if(!used.compareAndSet(false,true))throw new IOException("consumed proto POI acceptance");
+                                if(!permit.get()||!unkeyed||dataPacks.hasWorldChanges()||rescue!=null||
+                                        pendingPois.get(at)!=previous||
+                                        !java.util.Arrays.equals(terrain,VoidChunkFrontier.read(region,at).orElse(null))||
+                                        !java.util.Arrays.equals(priorPoi,VoidChunkFrontier.read(poi,at).orElse(null)))
+                                    return false;
+                                // Same ordinary POI checkpoint owner as full-column loads.
+                                // No physical write or mutable POI state occurs in the detached worker.
+                                plan.ifPresent(repair->pendingPois.put(at,repair));return true;
+                            }
+                        });
+                    }
+                });
+            }
             @Override public boolean parkStartsStage(ChunkPos at,ChunkNbtDocument document,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
                 synchronized(SavedWorldStart.this){
                     check();
@@ -1162,12 +1202,12 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(!document.position().equals(at)||!document.status().filter("minecraft:structure_starts"::equals).isPresent()||
                             integer(document.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)
                         throw new IOException("invalid starts-only parked document");
-                    if(VoidChunkFrontier.read(region,at).isPresent())return false;
+                    if(VoidChunkFrontier.read(region,at).isPresent()||VoidChunkFrontier.read(poi,at).isPresent())return false;
                     byte[] encoded=AnvilCompression.DEFLATE.compress(document.bytes());boolean writing=false;
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),false)){
                         if(!file.diagnostics().isEmpty())throw new IOException("unsafe starts-only region");
                         // Never replace another owner's newer stage, even if the original scan missed it.
-                        if(file.read(at).isPresent()||!permitted.get())return false;
+                        if(file.read(at).isPresent()||VoidChunkFrontier.read(poi,at).isPresent()||!permitted.get())return false;
                         file.checkEncodedReplacePreflight(at,encoded.length,AnvilCompression.DEFLATE);
                         if(!permitted.get())return false;
                         writing=true;file.writePreflightCompressed(at,encoded,AnvilCompression.DEFLATE,(int)(System.currentTimeMillis()/1000));
@@ -1307,6 +1347,19 @@ public final class SavedWorldStart implements AutoCloseable {
                 document.stockStructures();
                 return SavedTemplateStarts.reload(document,savedTemplateGeometry,monumentSeed);
             }
+            private FreshStockLighting.Full readExistingFull(ChunkNbtDocument document)throws IOException {
+                var packet=feed.fromDocumentForLighting(document);
+                try{return new FreshStockLighting.Full(packet,ticks.read(document.position(),document.tag()),document);}
+                catch(IllegalArgumentException malformed){
+                    if(!feed.usesVanillaRegistries()||dataPacks.hasWorldChanges())throw malformed;
+                    var recovered=ticks.recoverStockFull(document).orElseThrow(()->malformed);
+                    var logger=System.getLogger(SavedWorldStart.class.getName());
+                    for(var message:recovered.diagnostics())logger.log(System.Logger.Level.ERROR,message);
+                    // The packet has no tick fields; the detached canonical
+                    // document and its queues belong to the same receipt.
+                    return new FreshStockLighting.Full(packet,recovered.queues(),recovered.document());
+                }
+            }
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
                 var raw=VoidChunkFrontier.read(region,at);
                 if(raw.isEmpty())return Optional.empty();
@@ -1319,7 +1372,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 // A full column may still need lighting. The ticket owner admits it to the
                 // light engine before making its packet sendable.
                 FreshStockLighting.Full full;
-                try{full=new FreshStockLighting.Full(feed.fromDocumentForLighting(document),ticks.read(at,document.tag()),document);}
+                try{full=readExistingFull(document);}
                 catch(IOException invalid){
                     if(!feed.usesVanillaRegistries()||dataPacks.hasWorldChanges())throw invalid;
                     StockPaletteRecovery.Result recovered;
@@ -1327,7 +1380,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         recovered=StockPaletteRecovery.recover(document,realm.bounds());
                         if(recovered.document()==document)throw invalid;
                         document=recovered.document();
-                        full=new FreshStockLighting.Full(feed.fromDocumentForLighting(document),ticks.read(at,document.tag()),document);
+                        full=readExistingFull(document);
                     }catch(IOException repair){
                         if(repair!=invalid)invalid.addSuppressed(repair);
                         throw invalid;
@@ -1337,6 +1390,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
                 // Keep the actual physical source bytes for the next ordinary
                 // owner's CAS; recovery is a detached read, not an early rewrite.
+                document=full.document();
                 if(document!=original)sourceForPromotion.put(document,original);
                 if(!pendingPois.containsKey(at)){
                     var repair=StockPoiUpdates.load(poi,at,realm.bounds().minY()>>4,realm.bounds().sections(),document.sections());

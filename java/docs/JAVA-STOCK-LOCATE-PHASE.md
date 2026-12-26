@@ -255,3 +255,47 @@ with no tag-80 generated-read replay activation. Complete POI/legacy and
 provider arbitration, generalized structures/placement, native
 independent reply timing and full recording/replay of actual
 level-44 jobs still require separate proof.
+
+## paired physical POI read and starts-stage acceptance
+
+Native `ask_proto/proto_read` pairs the actual terrain/start and POI
+reads before the proto can become held, and checks disk terrain
+sections against POI data when the proto was read with blocks. The
+explicit level-44 worker now prepares both reads before acceptance.
+It uses the existing `StockPoiUpdates.load` consistency/upgrade
+algorithm against the actual saved sections, producing an ordinary
+POI checkpoint plan without installing it or writing anything.
+The detached search-only `readStartsStage` remains a pure physical
+read; no search observation can queue a repair.
+
+The worker's single-use acceptance carries exact terrain and POI
+before-images and the existing pending-plan identity. Only the owner
+accepting the unchanged actual holder/epoch may consume it, and stale
+physical terrain/POI or pending plan refuses the stage before its
+starts or repair become visible. An existing ordinary pending repair
+is retained rather than replaced by a new scan. The accepted plan is
+queued with the same real POI checkpoint owner used by ordinary full
+loads; checkpoint performs its existing write CAS and uncertain-write
+fence. A completed but withdrawn worker cannot install a repair.
+A fresh missing terrain slot with no POI has no disk consistency scan;
+an actual orphan POI sidecar or pending orphan plan is refused instead
+of inventing live POI state. A later physical orphan also prevents
+a fresh starts-only body from parking.
+
+StockStartsPoiOwnerTest uses actual fixed-Nether saved starts
+documents with stock cartography-table terrain and physically invalid
+POI section records. A completed worker's repair is absent from the
+owner and disk until the matching real stage acceptance. The exact
+cartographer record/valid section is then available in the ordinary
+pending checkpoint, physically committed and cold-reopened, without
+rewriting the original terrain. Separate actual slots exercise newer
+POI and newer terrain CAS refusal, a completed but withdrawn repair,
+an orphan on initial read and one arriving after a fresh stage is
+accepted before parking. No unintended terrain/POI write or FULL
+promotion occurs. Existing starts-stage, map-read, private-command
+and stock POI NBT/edit fixtures remain green with assertions enabled.
+
+This is the bounded source-backed paired-read/repair prerequisite,
+not a native live POI-manager scheduling or independent POI-Future
+timing oracle. General empty/proto compatibility, orphan live POI
+state and public command/replay timing remain outside this cut.
