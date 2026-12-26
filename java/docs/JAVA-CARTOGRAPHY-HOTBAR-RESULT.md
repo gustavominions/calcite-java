@@ -13,9 +13,12 @@ postprocessed result is inserted without making another map. Only
 after the actual visible hotbar receives the exact stack may the
 existing pending saved exploration target receipt advance. Cloning
 keeps the same item variant, map ID and original provenance. All use
-the existing station take and sound receipt. Offhand result swaps
-(button 40), result throws and creative clone actions are still
-refused; no generic permission, preview codec or recipient is added.
+the existing station take and sound receipt. This numbered-key
+milestone originally excluded button 40; see
+[JAVA-CARTOGRAPHY-OFFHAND-RESULT.md](JAVA-CARTOGRAPHY-OFFHAND-RESULT.md)
+for the later physical offhand take. Result throws and creative
+clone actions remain outside this scope; no generic permission,
+preview codec or recipient is added.
 
 `StockCartographyPostprocessOwnerTest` preserves the previous exact
 lock/scale take witness and adds six actual FULL Anvil table cases:

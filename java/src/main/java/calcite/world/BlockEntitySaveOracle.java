@@ -115,6 +115,15 @@ public final class BlockEntitySaveOracle {
         return reader.problems.isEmpty()?out:null;
     }
 
+    /** Fully supported loaded lectern data for the physical stock owner.
+     * Partial/unsupported book codecs remain outside this live path. */
+    static Map<String,Tag> readPendingLectern(Map<String,Tag> fields){
+        var reader=new Reader(fields);
+        var out=new HashMap<String,Tag>();
+        lectern(out,reader);
+        return reader.problems.isEmpty()?out:null;
+    }
+
     static HashMap<String,Tag> loadTemplateFields(String kind,HashMap<String,Tag> fields) {
         String type=kind.substring("minecraft:".length());
         var saved=new HashMap<String,Tag>();

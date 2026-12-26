@@ -496,6 +496,9 @@ public final class PreparedCohortService {
         default void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {}
         /** Route upward block displacement to the admitted players of each dimension. */
         default void bindPlayerPushUp(java.util.function.BiConsumer<String,calcite.game.BlockPos> pushUp) {}
+        /** A successful ordinary stock birth credits its actual playing cause,
+         * which may be in another owned dimension. No plugin listener. */
+        default void bindStockBreedingStatistics(java.util.function.Consumer<StockBreedingStatistics.Parents> receipt){}
         default Optional<LiveItemEntities> liveItems(String dimension)throws IOException { return Optional.empty(); }
         /** Count all currently accessible stock loose items or refuse an incomplete owner cut. */
         default java.util.OptionalLong selectorItemCount(){return java.util.OptionalLong.empty();}
@@ -1264,6 +1267,14 @@ public final class PreparedCohortService {
                                         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished)
                                             slot.owner.liftFromBlock(dimension,pos);
                                     });
+                                    // Keep the bounded recording/replay paths unchanged until
+                                    // their player-stat event ordering has a native witness.
+                                    if(tape==null)opened.bindStockBreedingStatistics(receipt->receipt.deliver(id->{
+                                        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                                &&slot.owner.peerId().equals(id)
+                                                &&slot.owner.awardStockBreedingStatistic(id))return true;
+                                        return false;
+                                    }));
                                     // Do not admit a new action into a recording that lacks the live
                                     // replay dispatcher for this command. The ordinary parser path remains.
                                     if(tape!=null&&tape.stockLocateAudit()){

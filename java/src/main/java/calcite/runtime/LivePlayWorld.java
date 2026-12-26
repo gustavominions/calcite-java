@@ -82,6 +82,7 @@ public final class LivePlayWorld {
     private static final class ObserverStates {
         private static final calcite.world.VanillaWorldRegistries R=calcite.world.VanillaWorldRegistries.v26_4_1();
         private static final int KIND=R.blockTypeId("minecraft:observer");
+        private static final int STONE=R.blockStates().decode(new StringTag("minecraft:stone"));
         private static final int[] ON=new int[6],OFF=new int[6];
         static{
             int i=0;
@@ -425,6 +426,15 @@ public final class LivePlayWorld {
             int off=state;
             queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(null,()->observerPlacementFront.accept(pos,off)));
             flush();
+        }else if(observerPlacementKind!=null&&(simulation!=null||simulationSource!=null)
+                &&(flags&1)!=0&&(state==0||state==ObserverStates.STONE)
+                &&ObserverStates.off(before)!=before&&hasBlockTick(observerPlacementKind.getAsInt(),pos)){
+            // Native afterRemoval runs once the old powered observer has
+            // been removed, before the outer block update. Restrict to the
+            // ordinary plain air/stone destination and its existing editor.
+            int off=ObserverStates.off(before);
+            queueReplacement(edit.orElseThrow(),before,flags,new PowerFeedback(()->observerPlacementFront.accept(pos,off),null));
+            flush();
         }else finishReplacement(edit.orElseThrow(), before, flags);
         return edit;
     }
@@ -474,6 +484,27 @@ public final class LivePlayWorld {
         queueReplacement(edit.orElseThrow(),expected,11,new PowerFeedback(null,after));
         flush();
         return true;
+    }
+
+    /** Actual random stock ice melt: old-state source-less BLOCK_DESTROY before
+     * replacement, native water neighbor notification only after durability. */
+    boolean replaceThermalIce(BlockPos pos,int expected,int state,
+                             java.util.function.Supplier<LiveSavedVibrations.Candidate> prepare,Runnable waterAfter)throws IOException{
+        check();flush();
+        if(!LiveThermalMelt.validIceMelt(expected,state)||level.block(pos).orElse(-1)!=expected)return false;
+        var at=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(at);
+        if(loaded.isEmpty()||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        // Native event is before melting, with the old ice geometry and state.
+        var candidate=prepare.get();
+        if(candidate!=null&&(!candidate.target().chunk().equals(pos.chunk())||candidate.target().equals(pos)||
+                !blockEntity(candidate.target()).filter(candidate.expected()::equals).isPresent()))
+            throw new IOException("thermal ice lost the checked vibration receiver");
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
+        queueReplacement(replacement,expected,3,new PowerFeedback(null,waterAfter));
+        flush();return true;
     }
 
     /** Scheduled primary frosted age increment, same geometry before/after.

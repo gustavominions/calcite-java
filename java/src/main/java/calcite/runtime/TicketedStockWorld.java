@@ -68,6 +68,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private java.util.function.DoubleSupplier localMoon;
     private final calcite.world.PreparedWorldBorder border;
     private LiveItemEntities items;
+    private java.util.function.Consumer<StockBreedingStatistics.Parents> breedingStatistics;
     private StockNaturalAudit naturalAudit;
     private SavedWorldStart itemSave;
     private int itemTicks;
@@ -464,6 +465,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             physics.rocketHoneySound(live::rocketHoneySound);
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
+        if(breedingStatistics!=null)items.bindBreedingStatistics(breedingStatistics);
         items.bindResidentTeams(save.stockScoreboard());
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
         if(hooks instanceof LiveSimulationHooks live){
@@ -557,6 +559,12 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    @Override public void bindStockBreedingStatistics(java.util.function.Consumer<StockBreedingStatistics.Parents> receipt){
+        check();
+        if(breedingStatistics!=null)throw new IllegalStateException("birth statistics owner already bound");
+        breedingStatistics=Objects.requireNonNull(receipt);
+        if(items!=null)items.bindBreedingStatistics(breedingStatistics);
+    }
     @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
         check();
         return spec.dimension().equals(dimension)?java.util.Optional.ofNullable(items):java.util.Optional.empty();
@@ -762,6 +770,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     });
                 }
             }
+        }
+        @Override public void bindStockBreedingStatistics(java.util.function.Consumer<StockBreedingStatistics.Parents> receipt){
+            check();
+            for(var world:dimensions.values())world.bindStockBreedingStatistics(receipt);
         }
         @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
             check();return world(dimension).liveItems(dimension);

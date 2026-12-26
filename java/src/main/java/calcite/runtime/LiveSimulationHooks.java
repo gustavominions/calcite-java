@@ -91,7 +91,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         jukeboxes=new LiveSavedJukeboxes(level,world,blocks,environment,output,dimension,fluids.random());
         blocks.jukeboxes(jukeboxes);
     }
+    private boolean savedVibrationFeedback;
     public void bindSavedVibrations(LiveBlockPublications out,String dimension){
+        savedVibrationFeedback=true;
         vibrations.feedback((at,sensor,ticks)->out.vibration(dimension,at,sensor,ticks));
         fluids.sourceCandleVibrations(vibrations::sourceCandleDoused);
         fluids.sourceCampfireVibrations(vibrations::sourceCampfireCandidate);
@@ -142,8 +144,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
 
     /** The stock dimension type's water_evaporates attribute, independent of lava speed. */
     public void bindNaturalMelting(TicketedStockWorld owner,StockBlockLoot loot,boolean evaporates){
-        randomBlocks.thermalMelt(new LiveThermalMelt(level,world,evaporates,
-                (pos,state,random)->owner.removeNaturalBlock(pos,state,0,loot,random),blocks::fluidPlaced));
+        var thermal=new LiveThermalMelt(level,world,evaporates,
+                (pos,state,random)->owner.removeNaturalBlock(pos,state,0,loot,random),blocks::fluidPlaced);
+        if(savedVibrationFeedback)thermal.iceVibrations(vibrations::thermalIceCandidate);
+        randomBlocks.thermalMelt(thermal);
     }
 
     void bindPrecipitation(StockSpawnSettings climate,int sea,java.util.function.BooleanSupplier raining,IntSupplier maxSnow){

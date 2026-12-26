@@ -1810,7 +1810,8 @@ final class LiveResidentMobs {
             if(accepted){
                 Runnable xp=amount>0?owner.prepareExperience(mob.pos,amount):()->{};
                 activate.at(mob.column());
-                mob.hearts++;xp.run();spawn(child);
+                mob.hearts++;xp.run();
+                if(spawn(child))owner.residentBred(mob.growth.saved().loveCause(),other.growth.saved().loveCause());
             }
             mob.growth.finishBreeding();other.growth.finishBreeding();
             dirty.add(mob.column());dirty.add(other.column());

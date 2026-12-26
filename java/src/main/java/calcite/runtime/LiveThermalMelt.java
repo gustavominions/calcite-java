@@ -21,6 +21,13 @@ final class LiveThermalMelt {
     private final boolean evaporates;
     private final SnowRemoval snow;
     private final ObjIntConsumer<BlockPos> waterChanged;
+    @FunctionalInterface interface IceVibrations{
+        LiveSavedVibrations.Candidate prepare(BlockPos pos,int before,int after);
+    }
+    private IceVibrations iceVibrations;
+    void iceVibrations(IceVibrations output){iceVibrations=Objects.requireNonNull(output);}
+    static boolean iceMeltReady(int blockLight,int dampening){return blockLight>11-dampening;}
+    static boolean validIceMelt(int before,int after){return before==ICE&&(after==0||after==WATER);}
 
     LiveThermalMelt(TicketedStockLevel level,LivePlayWorld world,boolean evaporates,SnowRemoval snow,
                     ObjIntConsumer<BlockPos> waterChanged){
@@ -30,9 +37,12 @@ final class LiveThermalMelt {
     }
     boolean tick(int state,BlockPos pos,RandomGenerator random)throws IOException{
         if(state==ICE){
-            if(level.light(pos,false)<=11-LightStates.vanilla26_4_1().dampening(state))return true;
+            if(!iceMeltReady(level.light(pos,false),LightStates.vanilla26_4_1().dampening(state)))return true;
             int next=evaporates?0:WATER;
-            if(world.replace(pos,next,3).isPresent()&&!evaporates)waterChanged.accept(pos,WATER);
+            if(iceVibrations==null){
+                if(world.replace(pos,next,3).isPresent()&&!evaporates)waterChanged.accept(pos,WATER);
+            }else world.replaceThermalIce(pos,state,next,()->iceVibrations.prepare(pos,state,next),
+                    evaporates?null:()->waterChanged.accept(pos,WATER));
             return true;
         }
         if(R.blockType(state)!=SNOW)return false;

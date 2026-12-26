@@ -1237,6 +1237,17 @@ public final class LiveItemEntities {
     public void breedingSpawn(java.util.function.Predicate<NaturalSpawn> gate){
         check();mobs.breedingSpawn(gate);
     }
+    private java.util.function.Consumer<StockBreedingStatistics.Parents> breedingStatistics;
+    void bindBreedingStatistics(java.util.function.Consumer<StockBreedingStatistics.Parents> receipt){
+        check();
+        if(breedingStatistics!=null)throw new IllegalStateException("birth statistics owner already bound");
+        breedingStatistics=Objects.requireNonNull(receipt);
+    }
+    void residentBred(UUID own,UUID partner){
+        check();
+        if(breedingStatistics!=null&&(own!=null||partner!=null))
+            breedingStatistics.accept(new StockBreedingStatistics.Parents(own,partner));
+    }
     List<LiveSnowballs.Burst> snowballBursts(){check();return snowballs.bursts();}
     /** Vibration-source ownership only; these facts confer no interaction authority. */
     List<LiveSnowballs.ResponsibleSource> responsibleSnowballSources(long gameTime,Set<UUID> online){

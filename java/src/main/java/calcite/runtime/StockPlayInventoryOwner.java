@@ -1272,14 +1272,15 @@ public final class StockPlayInventoryOwner {
             }
             return left;
         }
-        /** Native empty numbered-hotbar SWAP of an actual cartography result.
-         * The other end must be empty before an ID is durably made, and
-         * ordinary input/retained result target provenance is unchanged. */
+        /** Native empty numbered-hotbar/offhand SWAP of an actual
+         * cartography result. The other end is a physical inventory slot
+         * and must be empty before an ID is durably made. */
         private InventoryMenu.ActionOutcome cartographyResultSwap(int n,int button){
-            // Offhand is outside the visible station slot projection; leave
-            // that distinct publication path, THROW and creative CLONE closed.
-            if(button<0||button>=PlayerInventory.HOTBAR_SLOTS||!mayPickup(n))return InventoryMenu.ActionOutcome.DONE;
-            int dest=start()+27+button;
+            if((button!=40&&(button<0||button>=PlayerInventory.HOTBAR_SLOTS))||!mayPickup(n))return InventoryMenu.ActionOutcome.DONE;
+            // SWAP's inventory target is not a visible station slot for
+            // button 40. Use the existing physical offhand sentinel, not
+            // a synthetic client slot or a hidden-slot correction packet.
+            int dest=button==40?start()+36:start()+27+button;
             Stack result=slot(n);
             if(result==null||slot(dest)!=null)return InventoryMenu.ActionOutcome.DONE;
             if(postProcessed(result)){

@@ -165,6 +165,12 @@ final class LiveSavedVibrations {
         if(particle==null||!LiveFluidWorld.validSourceCandleDouse(before,after)||world.state(from).orElse(-1)!=after)return;
         postSourceLess(from,"minecraft:block_change");
     }
+    /** Native source-less old-state BLOCK_DESTROY of a real random stock ice melt. */
+    Candidate thermalIceCandidate(BlockPos from,int before,int after){
+        if(particle==null||!LiveThermalMelt.validIceMelt(before,after)||world.state(from).orElse(-1)!=before)return null;
+        // Stock ordinary ice is not in the pinned dampens/occludes tags.
+        return prepareSourceLess(from,"minecraft:block_destroy");
+    }
     /** Actual scheduled stock frosted-ice primary aging, not neighbor melt or player stepping. */
     Candidate frostedAgeCandidate(BlockPos from,int before,int after){
         if(particle==null||!LiveWaterBlocks.validFrostedAge(before,after)||world.state(from).orElse(-1)!=before)return null;

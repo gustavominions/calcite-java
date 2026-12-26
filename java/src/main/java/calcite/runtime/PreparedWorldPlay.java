@@ -2727,6 +2727,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return dx*dx+dy*dy+dz*dz<radius*radius;
     }
 
+    /** Ordinary breeding's recipient has to be this verified, placed
+     * player, currently in active Play and not removed. Health/game mode
+     * and current dimension are not additional native restrictions. */
+    boolean awardStockBreedingStatistic(UUID expected){
+        bindOwner();
+        if(entry==null||!peerId().equals(entry.join().player()))return false;
+        return StockBreedingStatistics.awardIfPresent(expected,peerId(),play.hasActivePreparedPlay(),
+                play.preparedEntityInLevel(),stockInventory);
+    }
     boolean entityInLevel(){bindOwner();return play.preparedEntityInLevel();}
     boolean requestsTickTime(){bindOwner();return entry!=null&&play.requestsTickTime();}
     void sendChunksAtBarrier(){bindOwner();if(entry!=null)play.sendPreparedChunksAtBarrier();}

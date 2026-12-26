@@ -121,7 +121,8 @@ public final class StockCartographyPostprocessOwnerTest {
         UUID uuid=new UUID(2026,3);
         files.save(uuid,StockPlayerSlots.write(new CompoundTag(Map.of("DataVersion",new IntTag(PlayerSaveFiles.VERSION))),inv,8));
         var out=new ArrayList<String>();boolean swap=!mode.equals("baseline");
-        boolean retained=mode.equals("retained")||!swap;
+        boolean offhand=mode.startsWith("offhand-");
+        boolean retained=mode.endsWith("retained")||!swap;
         if(swap)out.add(mode+" "+type+" "+(step==null?"clone":step.name()));
         var cols=new Columns(root.resolve("physical-region"));Files.createDirectories(cols.dir);
         var age=new AtomicLong(5);var refs=new LivePlayWorld[1];
@@ -200,20 +201,37 @@ public final class StockCartographyPostprocessOwnerTest {
                 eq(Files.exists(folder.resolve("4.dat")),retained);
                 eq(Files.notExists(folder.resolve("5.dat")),true);
                 if(!retained)eq(Arrays.equals(indexBytes,Files.readAllBytes(index)),true);
-                // The station's offhand sentinel remains outside this
-                // numbered-key result publication path.
-                gui.click(2,40,Input.SWAP);eq(gui.slots[2],before);eq(owner.inventory().menuSlot(45),null);
+                // An occupied physical offhand cannot accept the result
+                // either; no input consumption, sound or durable ID.
+                owner.inventory().setMenuSlot(45,item("stone",64));
+                gui.click(2,40,Input.SWAP);eq(gui.slots[2],before);eq(owner.inventory().menuSlot(45),item("stone",64));
                 eq(Files.exists(folder.resolve("4.dat")),retained);eq(publications.drain().size(),0);
             }
-            owner.inventory().setSlot(8,8,null);
-            if(swap)gui.click(2,8,Input.SWAP);
+            if(!offhand)owner.inventory().setSlot(8,8,null);
+            owner.inventory().setMenuSlot(45,null);
+            if(offhand){
+                // Match native remote Menu.sent_all after the ordinary
+                // physical inventory broadcast, without a fictitious
+                // visible station offhand slot.
+                var sync=new ArrayList<byte[]>();owner.broadcastTable(sync::add);gui.read(sync);
+                gui.click(2,40,Input.SWAP);
+                var changes=new ArrayList<String>();
+                for(var packet:gui.packets){
+                    eq(packetName(packet),"container_set_slot");
+                    var update=PlayContainerPackets.readSlot(packet,ITEMS.stockModelCodec());
+                    changes.add(update.slot()+":"+wire(update.stack()));
+                }
+                eq(changes,List.of("0:00","1:00","2:00"));
+                out.add(String.join(" ",changes));
+                eq(owner.inventory().slot(8,8),item("stone",64));
+            }else if(swap)gui.click(2,8,Input.SWAP);
             else gui.click(2,step==StockItemTransient.MapStep.LOCK?1:0,step==StockItemTransient.MapStep.LOCK?Input.PICKUP:Input.QUICK_MOVE);
             eq(gui.slots[0],null);eq(gui.slots[1],null);eq(gui.slots[2],null);
             var sounds=publications.drain();eq(sounds.size(),1);
-            if(swap)eq(gui.slots[38],owner.inventory().slot(8,8));
+            if(swap&&!offhand)eq(gui.slots[38],owner.inventory().slot(8,8));
             owner.receiveTable(PlayContainerPackets.CLOSE_ID,PlayContainerPackets.writeClose(gui.id),ignored->{});
             eq(owner.tableOpen(),false);
-            var received=owner.inventory().slot(8,8);
+            var received=offhand?owner.inventory().menuSlot(45):owner.inventory().slot(8,8);
             int id=step==null?3:4;
             eq(received.item(),StockItemData.id("minecraft:"+type));eq(received.count(),step==null?2:1);
             eq(ITEMS.effective(received,Component.MAP_ID),new NumberValue(id));
@@ -246,6 +264,15 @@ public final class StockCartographyPostprocessOwnerTest {
             }
             eq(Files.notExists(folder.resolve("5.dat")),true);
             if(step==null)eq(Files.notExists(folder.resolve("4.dat")),true);
+            if(offhand){
+                // The ordinary player save retains the real offhand, never
+                // a transient result or an additional hotbar copy.
+                files.save(uuid,StockPlayerSlots.write(files.load(uuid).orElseThrow().data(),owner.inventory(),8));
+                var reopened=new StockPlayInventoryOwner(files.load(uuid).orElseThrow().data(),8,()->true,recipes,maps,files.stockInventory());
+                eq(reopened.inventory().menuSlot(45),received);
+                eq(reopened.inventory().slot(8,8),item("stone",64));
+                eq(reopened.savedExplorerTarget(StockLockedMapDelivery.explorerTarget(received)),true);
+            }
         }
         eq(Arrays.equals(sourceBytes,Files.readAllBytes(source)),true);eq(Arrays.equals(indexBytes,Files.readAllBytes(index)),step==null);
         try(var saved=SavedWorldStart.open(root)){
@@ -273,10 +300,19 @@ public final class StockCartographyPostprocessOwnerTest {
                 swapped.append(exercise(root.resolve(mode+"-lock"),recipes,"filled_map","glass_pane",StockItemTransient.MapStep.LOCK,mode));
                 swapped.append(exercise(root.resolve(mode+"-scale"),recipes,"filled_map","paper",StockItemTransient.MapStep.SCALE,mode));
             }
-            if(args.length>2&&args[2].equals("--native-swap"))System.out.print(swapped);
+            if(args.length>2&&args[2].equals("--native-swap")){System.out.print(swapped);return;}
+            eq(digest(swapped.toString()),"37a7a8aa810e2021849f6a0d0acfee58e6da89d80fbed00fc244f49521712372");
+            var offhand=new StringBuilder();
+            offhand.append(exercise(root.resolve("offhand-classic"),recipes,"filled_map","map",null,"offhand-fresh"));
+            offhand.append(exercise(root.resolve("offhand-variant"),recipes,"woodland_mansion_map","map",null,"offhand-fresh"));
+            for(var mode:List.of("offhand-fresh","offhand-retained")){
+                offhand.append(exercise(root.resolve(mode+"-lock"),recipes,"filled_map","glass_pane",StockItemTransient.MapStep.LOCK,mode));
+                offhand.append(exercise(root.resolve(mode+"-scale"),recipes,"filled_map","paper",StockItemTransient.MapStep.SCALE,mode));
+            }
+            if(args.length>2&&args[2].equals("--native-offhand"))System.out.print(offhand);
             else {
-                eq(digest(swapped.toString()),"37a7a8aa810e2021849f6a0d0acfee58e6da89d80fbed00fc244f49521712372");
-                System.out.println("cartography actual lock/scale preview, whole pickup/quickmove and numbered hotbar swap, retained made, blocked throw/offhand, fresh IDs and exact target/sound");
+                eq(digest(offhand.toString()),"54b18df2d198b0959af4db4dcb28b07f4b403e74c4c585b06900d9799fb98a78");
+                System.out.println("cartography actual lock/scale preview, whole pickup/quickmove and empty numbered hotbar/offhand swap, retained made, blocked occupied/throw, fresh IDs and exact target/sound");
             }
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

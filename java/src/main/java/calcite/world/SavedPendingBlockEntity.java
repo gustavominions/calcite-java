@@ -135,12 +135,14 @@ public final class SavedPendingBlockEntity {
         return new CompoundTag(normalized);
     }
 
-    private static final String COMPARATOR="minecraft:comparator",BOOKSHELF="minecraft:chiseled_bookshelf",SHELF="minecraft:shelf";
+    private static final String COMPARATOR="minecraft:comparator",BOOKSHELF="minecraft:chiseled_bookshelf",SHELF="minecraft:shelf",
+            LECTERN="minecraft:lectern";
     private static String savedSignalField(String id){
         return switch(id){
             case COMPARATOR -> "OutputSignal";
             case BOOKSHELF -> "last_interacted_slot";
             case SHELF -> "align_items_to_bottom";
+            case LECTERN -> "Page";
             default -> null;
         };
     }
@@ -204,6 +206,7 @@ public final class SavedPendingBlockEntity {
         if(hopper?registry.blockType(state)!=registry.blockTypeId(id):
                 !id.equals(StockTemplateBlockEntities.typeForStockBlock(registry.blockType(state))))return row;
         String signal=savedSignalField(id);
+        if(id.equals(LECTERN))return activeLecternPage(row,registry.commandText(state).contains("has_book=true"));
         if(signal!=null)return activeSignalContainer(row,id,signal);
         var oldItems=fields.get("Items");var oldCooldown=fields.get("TransferCooldown");
         if(hopper){
@@ -241,6 +244,35 @@ public final class SavedPendingBlockEntity {
         if(hopper)canonical.put("TransferCooldown",cooldown);
         if(campfire)for(String field:List.of("CookingTimes","CookingTotalTimes"))canonical.put(field,loaded.get(field));
         return new CompoundTag(canonical);
+    }
+
+    /** A loaded canonical book determines the lectern's page bounds. Do not
+     * rewrite opaque/noncanonical books or infer book placement from metadata. */
+    private static Tag activeLecternPage(CompoundTag row,boolean hasBook){
+        var fields=row.children();var book=fields.get("Book");var page=fields.get("Page");
+        if(hasBook!=(book!=null))return row;
+        if(book!=null){
+            if(!(book instanceof CompoundTag stack)||
+                    !(stack.children().get("id") instanceof StringTag id)||
+                    !(id.value().equals("minecraft:writable_book")||id.value().equals("minecraft:written_book")))return row;
+            // A page already in bounds cannot change: canonical books have
+            // this same count and noncanonical ones are deliberately refused.
+            // Avoid decoding every saved page again on the common FULL path.
+            if(page instanceof IntTag index&&index.value()>=0&&index.value()<=Math.max(0,BlockSavedMedia.pageCount(stack)-1))
+                return row;
+        }else if(page==null)return row;
+        var input=new HashMap<String,Tag>();
+        if(book!=null)input.put("Book",book);
+        if(page!=null)input.put("Page",page);
+        Map<String,Tag> loaded;
+        try{loaded=BlockEntitySaveOracle.readPendingLectern(input);}
+        catch(IllegalArgumentException|UnsupportedOperationException unsupported){return row;}
+        if(loaded==null||!Objects.equals(book,loaded.get("Book")))return row;
+        var canonical=loaded.get("Page");
+        if(book!=null&&!(canonical instanceof IntTag)||Objects.equals(page,canonical))return row;
+        var out=new LinkedHashMap<>(fields);
+        if(canonical==null)out.remove("Page");else out.put("Page",canonical);
+        return new CompoundTag(out);
     }
 
     /** A matching stock comparator has a scalar output; bookshelves expose the
