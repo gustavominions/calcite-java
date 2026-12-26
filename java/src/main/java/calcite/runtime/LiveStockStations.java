@@ -333,6 +333,10 @@ public final class LiveStockStations {
     void tick(Set<BlockPos.ChunkPos> columns) throws IOException {tick(columns,null,null);}
     void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight) throws IOException {tick(columns,daylight,null);}
     void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight,LiveCatalystCursors catalysts) throws IOException {
+        tick(columns,daylight,catalysts,null);
+    }
+    void tick(Set<BlockPos.ChunkPos> columns,LiveDaylightDetectors.Turn daylight,LiveCatalystCursors catalysts,
+              LiveSavedVibrations vibrations) throws IOException {
         for(var column:columns) {
             var full=level.full(new calcite.world.ChunkPos(column.x(),column.z()));
             if(full.isEmpty()||full.orElseThrow().document()==null)continue;
@@ -341,6 +345,7 @@ public final class LiveStockStations {
             for(var raw:list.elements()) {
                 if(!(raw instanceof CompoundTag entity))continue;
                 if(daylight!=null&&daylight.tickRow(column,entity))continue;
+                if(vibrations!=null&&vibrations.tickRow(column,entity))continue;
                 if(catalysts!=null&&catalysts.tickRow(column,entity))continue;
                 if(kind(entity)==null&&!campfire(entity))continue;
                 var fields=entity.children();

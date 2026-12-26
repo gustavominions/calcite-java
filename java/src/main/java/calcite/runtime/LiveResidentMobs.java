@@ -392,9 +392,10 @@ final class LiveResidentMobs {
     private final ArrayDeque<Death> deaths=new ArrayDeque<>();
     private final Map<UUID,Player> players=new LinkedHashMap<>();
     private final Map<UUID,Player> nearbyPlayers=new LinkedHashMap<>();
-    // Native level_players/SpawnState/nearest_player_spawn retain a
-    // non-spectating dead player until it is removed from the level.
-    // The combat, despawn, tempt and collision roster below is Alive-only.
+    // Native level_players/SpawnState/nearest_player_spawn and the
+    // followers used by Mob.checkDespawn retain a non-spectating dead player
+    // until it is removed from the level. Combat/tempt/peer movement keep
+    // their separate Alive-only observations.
     private record NaturalPlayer(int entity,Vec3 position,Aabb box){}
     private final Map<UUID,NaturalPlayer> naturalPlayers=new LinkedHashMap<>();
     private final ArrayDeque<Attack> attacks=new ArrayDeque<>();
@@ -715,25 +716,25 @@ final class LiveResidentMobs {
         // motion snapshot. Its actual session entity-presence flag, not
         // the load/respawn posture, owns this natural cut.
         if(naturalInLevel&&player.loaded()&&!player.profile().posture().changingDimension()
-                &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR)
-            naturalPlayers.put(id,new NaturalPlayer(entity,player.position(),player.box()));
-        else naturalPlayers.remove(id);
+                &&mode!=calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
+            var before=naturalPlayers.put(id,new NaturalPlayer(entity,player.position(),player.box()));
+            if(before==null||!before.position().equals(player.position()))despawnPlayers.clear();
+        }else if(naturalPlayers.remove(id)!=null)despawnPlayers.clear();
         if(!player.loaded()||!player.profile().body().alive()
                 ||mode==calcite.game.AuthoritativeMovement.Mode.SPECTATOR){
-            if(nearbyPlayers.remove(id)!=null)despawnPlayers.clear();
+            nearbyPlayers.remove(id);
             players.remove(id);return;
         }
         var body=player.profile().body();
         var seen=new Player(entity,player.position(),player.box(),mainHand,offHand,(float)body.pose().eyeHeight(body.scale()),sight,scoreboardName);
-        var old=nearbyPlayers.put(id,seen);
-        if(old==null||!old.position().equals(seen.position()))despawnPlayers.clear();
+        nearbyPlayers.put(id,seen);
         if(mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE)players.remove(id);
         else players.put(id,seen);
     }
     void forgetPlayer(int entity){
         players.values().removeIf(player->player.entity()==entity);
-        naturalPlayers.values().removeIf(player->player.entity()==entity);
-        if(nearbyPlayers.values().removeIf(player->player.entity()==entity))despawnPlayers.clear();
+        if(naturalPlayers.values().removeIf(player->player.entity()==entity))despawnPlayers.clear();
+        nearbyPlayers.values().removeIf(player->player.entity()==entity);
     }
     List<Attack> attacks(){return List.copyOf(attacks);}
     List<Death> deaths(){return List.copyOf(deaths);}
@@ -1657,18 +1658,22 @@ final class LiveResidentMobs {
     private boolean despawn(Mob mob,int difficulty){
         // These source cases cannot change idle time or consume a draw at any distance.
         if(difficulty==0&&mob.hostile())return true;
-        if(nearbyPlayers.isEmpty())return false;
+        // entities.nearest_to and ensure_near_players_cache test only
+        // spectator, not health or creative. A dead but not removed player
+        // prevents distant discard just like a living player. Use the
+        // level-presence cut instead of the AI/tempt/peer roster.
+        if(naturalPlayers.isEmpty())return false;
         boolean persistent=mob.persistent()||mob.growth!=null&&!plainLifecycle(mob.original.children());
         boolean removable=mob.hostile()||mob.jockey;
         if(mob.noAction==0&&(persistent||!removable))return false;
         double nearest=Double.POSITIVE_INFINITY;
-        if(nearbyPlayers.size()>12){
+        if(naturalPlayers.size()>12){
             if(despawnPlayers.empty()){
-                for(var player:nearbyPlayers.values())despawnPlayers.add(player.position());
+                for(var player:naturalPlayers.values())despawnPlayers.add(player.position());
                 despawnPlayers.sort();
             }
             nearest=despawnPlayers.bandDistance(mob.pos);
-        }else for(var player:nearbyPlayers.values())
+        }else for(var player:naturalPlayers.values())
             nearest=Math.min(nearest,distanceSquared(mob.pos,player.position()));
         var result=NaturalMobDistance.check(difficulty==0,!mob.hostile(),persistent,removable,
                 mob.noAction,nearest,()->mob.despawnRandom.nextInt(800));

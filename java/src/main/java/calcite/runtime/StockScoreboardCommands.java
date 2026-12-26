@@ -254,7 +254,44 @@ public final class StockScoreboardCommands {
             List<PreparedCohortService.Player> players) {
         if(arg.equals("*"))return holderNames.ascending();
         if(arg.startsWith("@"))return StockPlayerSelectors.select(arg,source,players).stream().map(PreparedCohortService.Player::name).toList();
-        return List.of(arg);
+        return List.of(namedHolder(arg,players));
+    }
+    /** Native player_called resolves a literal online profile name without
+     * regard to case; fake names beginning with # remain literal. */
+    private static String namedHolder(String arg,List<PreparedCohortService.Player> players){
+        if(arg.startsWith("#"))return arg;
+        String lower=arg.toLowerCase(java.util.Locale.ROOT);
+        PreparedCohortService.Player first=null;
+        boolean ordered=players.stream().allMatch(p->p.selectorJoined()>0);
+        for(var player:players)if(player.name().toLowerCase(java.util.Locale.ROOT).equals(lower)){
+            if(first==null||ordered&&player.selectorJoined()<first.selectorJoined())first=player;
+        }
+        return first==null?arg:first.name();
+    }
+    private static List<PreparedCohortService.Player> joined(List<PreparedCohortService.Player> players){
+        if(players.size()<2||players.stream().anyMatch(p->p.selectorJoined()<=0))return players;
+        var sorted=new ArrayList<>(players);sorted.sort(java.util.Comparator.comparingLong(PreparedCohortService.Player::selectorJoined));
+        return sorted;
+    }
+    private List<String> enableSuggestions(String target,PreparedCohortService.Player source,
+                                           java.util.function.Supplier<List<PreparedCohortService.Player>> roster){
+        if(source==null)return null;
+        // Only proven ordinary literal/fake/wildcard and nonrandom player
+        // selectors. UUIDs and other entity/selector scopes stay unclaimed.
+        if(!target.equals("*")&&!target.equals("@a")&&!target.equals("@s")&&!target.matches("[#A-Za-z0-9_.+-]+"))return null;
+        try{java.util.UUID.fromString(target);return null;}
+        catch(IllegalArgumentException notUuid){}
+        var players=target.equals("*")||target.startsWith("#")||target.equals("@s")?List.of(source):roster.get();
+        var selected=holders(target,source,players);
+        var out=new ArrayList<String>();
+        for(String name:suggestionNames.names()){
+            if(!str(objectives.get(name),"CriteriaName","dummy").equals("trigger"))continue;
+            for(String holder:selected){
+                var score=scores.get(new ScoreKey(holder,name));
+                if(score==null||locked(score)){out.add(name);break;}
+            }
+        }
+        return out;
     }
     // The immutable criteria vocabulary is only materialized on the first
     // matching request, not per query or during ordinary scoreboard ticks.
@@ -272,7 +309,14 @@ public final class StockScoreboardCommands {
      * names are the committed fastutil-order projection. */
     public synchronized calcite.wire.PlayCommandSuggestions.Response suggestions(
             PreparedCohortService.Player player,calcite.wire.PlayCommandSuggestions.Request request,int permission) {
-        var score=calcite.command.StockScoreboardSuggestions.suggestions(request,permission,suggestionNames::names,()->CriteriaNames.ALL);
+        return suggestions(player,request,permission,()->player==null?List.of():List.of(player));
+    }
+    public synchronized calcite.wire.PlayCommandSuggestions.Response suggestions(
+            PreparedCohortService.Player player,calcite.wire.PlayCommandSuggestions.Request request,int permission,
+            java.util.function.Supplier<List<PreparedCohortService.Player>> roster) {
+        var score=calcite.command.StockScoreboardSuggestions.suggestions(request,permission,suggestionNames::names,()->CriteriaNames.ALL,
+                ()->joined(roster.get()).stream().map(PreparedCohortService.Player::name).toList(),
+                target->enableSuggestions(target,player,roster));
         if(score.isPresent())return score.orElseThrow();
         if(teams!=null){
             var team=calcite.command.StockTeamSuggestions.suggestions(request,permission,teams::names,StockTeamBoard.COLORS);

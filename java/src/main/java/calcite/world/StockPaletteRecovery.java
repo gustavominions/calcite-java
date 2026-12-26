@@ -4,9 +4,9 @@ import calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.util.*;
 
-/** The native recoverable palette-entry error path for an ordinary stock
- * FULL saved column. This is not a repair of broken packed indices,
- * structural section corruption or a missing custom registry. */
+/** The native recoverable palette-entry and optional container-field
+ * paths for an ordinary stock FULL saved column. This is not a repair of
+ * broken packed indices, malformed compounds or a missing custom registry. */
 final class StockPaletteRecovery {
     private StockPaletteRecovery(){}
     record Result(ChunkNbtDocument document,List<String> diagnostics){
@@ -17,10 +17,12 @@ final class StockPaletteRecovery {
     }
 
     /** Called only after the ordinary strict loader refused a stock FULL body.
-     * Retain valid sections and extension fields; only replace containers in
-     * which native successfully substitutes individual bad palette entries. */
+     * Retain valid sections and extension fields. As native read_section,
+     * non-compound terrain fields have the same defaults as absent fields;
+     * actual compounds must still decode, including their packed indices. */
     static Result recover(ChunkNbtDocument source,SavedChunkFeed.Dimension dimension)throws IOException{
-        if(!source.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent())
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(source.tag().children().get("DataVersion"))||
+                !source.status().filter(v->v.equals("minecraft:full")||v.equals("full")).isPresent())
             return new Result(source,List.of());
         var registry=VanillaWorldRegistries.v26_4_1();
         var log=new ArrayList<String>();var rows=new ArrayList<Tag>();
@@ -34,6 +36,17 @@ final class StockPaletteRecovery {
                         try{section.validatePalette(kind,names);continue;}
                         catch(IllegalArgumentException invalid){
                             Tag raw=section.tag().children().get(field(kind));
+                            if(raw!=null&&!(raw instanceof CompoundTag)){
+                                // Native's typed compound read defaults block/biome
+                                // to AIR_STATE/plains and has no optional noise map.
+                                // A bad palette inside a compound is not this case.
+                                RuntimePalette fallback=kind==RuntimePalette.Kind.NOISE_BIOMES?null:
+                                        new RuntimePalette(kind,names.size(),names.decode(new StringTag(
+                                                kind==RuntimePalette.Kind.BLOCK_STATES?"minecraft:air":"minecraft:plains")));
+                                recovered=recovered.withPalette(kind,names,fallback);
+                                changed=true;
+                                continue;
+                            }
                             if(!(raw instanceof CompoundTag container)||
                                     !(container.children().get("palette") instanceof ListTag)
                                     ||container.children().get("data")!=null&&!(container.children().get("data") instanceof LongArrayTag))

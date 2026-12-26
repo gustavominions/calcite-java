@@ -1,0 +1,84 @@
+0	/scoreboard players list Al	25	2	Alice
+0	/scoreboard players set BO	24	2	Bob
+0	/scoreboard players get fox	24	3	Blue_Fox
+0	/scoreboard players add Blue_	24	5	Blue_Fox
+0	/scoreboard players remove Alice	0	0	
+0	/scoreboard players reset ALICE	26	5	Alice
+0	/scoreboard players enable B	27	1	Blue_Fox|Bob
+0	/scoreboard players display name b	33	1	Blue_Fox|Bob
+0	/scoreboard players display numberformat Fox	41	3	Blue_Fox
+0	/scoreboard players operation Blue	30	4	Blue_Fox
+0	/scoreboard players operation Alice open += Al	44	2	Alice
+0	/execute as "あ" run scoreboard players set a	43	1	Alice
+0	scoreboard players set Offline	0	0	
+0	/scoreboard players enable Alice 	0	0	
+0	/scoreboard players enable ALICE 	0	0	
+0	/scoreboard players enable bob 	0	0	
+0	/scoreboard players enable Blue_Fox 	0	0	
+0	/scoreboard players enable #npc 	0	0	
+0	/scoreboard players enable Offline 	0	0	
+0	/scoreboard players enable * 	0	0	
+0	/scoreboard players enable @a 	0	0	
+0	/scoreboard players enable @s 	0	0	
+0	/scoreboard players enable Alice OP	0	0	
+0	/scoreboard players enable Bob shared	0	0	
+0	/scoreboard players enable Alice all	0	0	
+0	/scoreboard players enable Alice not	0	0	
+0	/scoreboard players enable #NPC 	0	0	
+0	/scoreboard players enable * locked	0	0	
+1	/scoreboard players list Al	25	2	Alice
+1	/scoreboard players set BO	24	2	Bob
+1	/scoreboard players get fox	24	3	Blue_Fox
+1	/scoreboard players add Blue_	24	5	Blue_Fox
+1	/scoreboard players remove Alice	0	0	
+1	/scoreboard players reset ALICE	26	5	Alice
+1	/scoreboard players enable B	27	1	Blue_Fox|Bob
+1	/scoreboard players display name b	33	1	Blue_Fox|Bob
+1	/scoreboard players display numberformat Fox	41	3	Blue_Fox
+1	/scoreboard players operation Blue	30	4	Blue_Fox
+1	/scoreboard players operation Alice open += Al	44	2	Alice
+1	/execute as "あ" run scoreboard players set a	43	1	Alice
+1	scoreboard players set Offline	0	0	
+1	/scoreboard players enable Alice 	33	0	dark_blue|Locked|open_red|Trigger|trigger
+1	/scoreboard players enable ALICE 	33	0	dark_blue|Locked|open_red|Trigger|trigger
+1	/scoreboard players enable bob 	31	0	dark_blue|Open|open_red|Trigger|trigger
+1	/scoreboard players enable Blue_Fox 	36	0	AllOpen|dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+1	/scoreboard players enable #npc 	32	0	dark_blue|Locked|open_red|Shared|Trigger|trigger
+1	/scoreboard players enable Offline 	35	0	AllOpen|dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+1	/scoreboard players enable * 	29	0	dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+1	/scoreboard players enable @a 	30	0	AllOpen|dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+1	/scoreboard players enable @s 	30	0	dark_blue|Locked|open_red|Trigger|trigger
+1	/scoreboard players enable Alice OP	33	2	open_red
+1	/scoreboard players enable Bob shared	0	0	
+1	/scoreboard players enable Alice all	0	0	
+1	/scoreboard players enable Alice not	0	0	
+1	/scoreboard players enable #NPC 	32	0	AllOpen|dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+1	/scoreboard players enable * locked	29	6	Locked
+2	/scoreboard players list Al	25	2	Alice
+2	/scoreboard players set BO	24	2	Bob
+2	/scoreboard players get fox	24	3	Blue_Fox
+2	/scoreboard players add Blue_	24	5	Blue_Fox
+2	/scoreboard players remove Alice	0	0	
+2	/scoreboard players reset ALICE	26	5	Alice
+2	/scoreboard players enable B	27	1	Blue_Fox|Bob
+2	/scoreboard players display name b	33	1	Blue_Fox|Bob
+2	/scoreboard players display numberformat Fox	41	3	Blue_Fox
+2	/scoreboard players operation Blue	30	4	Blue_Fox
+2	/scoreboard players operation Alice open += Al	44	2	Alice
+2	/execute as "あ" run scoreboard players set a	43	1	Alice
+2	scoreboard players set Offline	0	0	
+2	/scoreboard players enable Alice 	33	0	dark_blue|open_red|Trigger|trigger
+2	/scoreboard players enable ALICE 	33	0	dark_blue|open_red|Trigger|trigger
+2	/scoreboard players enable bob 	31	0	dark_blue|Open|open_red|Trigger|trigger
+2	/scoreboard players enable Blue_Fox 	36	0	AllOpen|dark_blue|Locked|open_red|Shared|Trigger|trigger
+2	/scoreboard players enable #npc 	32	0	dark_blue|Locked|open_red|Shared|Trigger|trigger
+2	/scoreboard players enable Offline 	35	0	AllOpen|dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+2	/scoreboard players enable * 	29	0	AllOpen|dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+2	/scoreboard players enable @a 	30	0	AllOpen|dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+2	/scoreboard players enable @s 	30	0	dark_blue|open_red|Trigger|trigger
+2	/scoreboard players enable Alice OP	33	2	open_red
+2	/scoreboard players enable Bob shared	0	0	
+2	/scoreboard players enable Alice all	0	0	
+2	/scoreboard players enable Alice not	0	0	
+2	/scoreboard players enable #NPC 	32	0	AllOpen|dark_blue|Locked|Open|open_red|Shared|Trigger|trigger
+2	/scoreboard players enable * locked	29	6	Locked

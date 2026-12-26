@@ -474,6 +474,11 @@ final class OnlineServer {
                     }
                     @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
                             calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+                        return suggestions(player,request,()->List.of(player));
+                    }
+                    @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
+                            calcite.wire.PlayCommandSuggestions.Request request,
+                            java.util.function.Supplier<List<PreparedCohortService.Player>> roster)throws IOException {
                         var recipe=calcite.command.StockRecipeArguments.suggestions(request,operatorLevel(player.id()),learnableRecipes);
                         if(recipe.isPresent())return recipe.orElseThrow();
                         var world=liveWorld.get();
@@ -505,7 +510,7 @@ final class OnlineServer {
                                     return rules.known(name)&&!rules.number(name);
                                 });
                         if(scalar.isPresent())return scalar.orElseThrow();
-                        return java.util.Objects.requireNonNull(scoreboard.get()).suggestions(player,request,operatorLevel(player.id()));
+                        return java.util.Objects.requireNonNull(scoreboard.get()).suggestions(player,request,operatorLevel(player.id()),roster);
                     }
                     public Optional<List<byte[]>> command(PreparedCohortService.Player player,String command,
                             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {

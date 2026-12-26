@@ -14,14 +14,17 @@ in the level therefore matters to these ordinary spawn caps and
 distances even though it is not an attack target.
 
 Previously the actual Java natural-spawn owner got its positions
-from the resident combat/tempt/despawn/collision roster, which
-correctly excludes dead players for those purposes. It now has a
+from the resident combat/tempt/peer movement roster, which
+excludes dead players for those purposes. It now has a
 separate natural roster of the already observed loaded players
 that are not spectating or crossing dimensions. Both dead and
 creative players enter this stock natural nearest/local-cap cut.
 The existing player profile/identity/position source, owner
 turn clearing, removal, same-UUID new runtime entity, candidate
-ordering and combat/tempt/despawn/collision rosters are unchanged.
+ordering and combat/tempt/peer movement rosters are unchanged.
+The later #1739 despawn source witness reuses this same presence
+cut for nearest-player distances and indexed cache invalidation;
+see JAVA-RESIDENT-DESPAWN-PRESENCE.md.
 No new login, authority, player action or native cap/stream
 ownership is introduced. Alive-specific special spawners,
 hidden/removed native player representation and all scheduler

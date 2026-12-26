@@ -353,6 +353,12 @@ public final class PreparedCohortService {
                 calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
             return calcite.wire.PlayCommandSuggestions.empty(request);
         }
+        /** Lazy current admitted roster, only evaluated by a provider that needs it. */
+        default calcite.wire.PlayCommandSuggestions.Response suggestions(Player player,
+                calcite.wire.PlayCommandSuggestions.Request request,
+                java.util.function.Supplier<List<Player>> roster)throws IOException {
+            return suggestions(player,request);
+        }
         /** Only an admitted player's already-validated command reaches this owner event. */
         default Optional<String> preprocessCommand(Player player,String command)throws IOException{return Optional.of(command);}
         /** The live, admitted players at the moment the command is dispatched. */
@@ -910,7 +916,13 @@ public final class PreparedCohortService {
                                   @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(
                                           calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
                                     var source=owner.peerState().orElse(null);
-                                    return source==null?calcite.wire.PlayCommandSuggestions.empty(request):afterTick.suggestions(player(source),request);
+                                    if(source==null)return calcite.wire.PlayCommandSuggestions.empty(request);
+                                    return afterTick.suggestions(selectorPlayer(source,owner),request,()->{
+                                        var present=new ArrayList<Player>();
+                                        for(var candidate:gates.snapshot())if(candidate.owner!=null&&!candidate.closed&&!candidate.finished)
+                                            candidate.owner.peerState().ifPresent(state->present.add(selectorPlayer(state,candidate.owner)));
+                                        return List.copyOf(present);
+                                    });
                                   }
                                   @Override public Optional<String> preprocess(String command)throws IOException {
                                     var source=owner.peerState().orElse(null);
@@ -1171,6 +1183,14 @@ public final class PreparedCohortService {
                             for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
                                     &&slot.owner.seesEffect(sound.dimension(),sound.effect(),sound.radius()))
                                 slot.owner.sendPeer(List.of(sound.body()));
+                        });
+                        if(publications!=null)publications.bindVibrationParticles((dimension,at,body)->{
+                            boolean sent=false;
+                            for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished
+                                    &&slot.owner.receivesPluginParticles(dimension,at.x(),at.y(),at.z())){
+                                slot.owner.sendPeer(List.of(body));sent=true;
+                            }
+                            return sent;
                         });
                         afterTick.bindPluginPayloads((handle,states,payload)->{
                             if(Thread.currentThread()!=pluginOwner)throw new IllegalStateException("foreign network owner");

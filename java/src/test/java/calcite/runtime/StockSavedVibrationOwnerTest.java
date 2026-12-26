@@ -1,0 +1,245 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.game.ChunkTickets.Ticket;
+import calcite.game.ChunkTickets.Type;
+import calcite.game.FlowingFluid.Direction;
+import calcite.game.MovementShapeCatalog;
+import calcite.game.ScheduledBlockTicks.Saved;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.PlayParticlePackets;
+import calcite.world.*;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.util.random.RandomGenerator;
+
+/** Actual held block-entity turn and physical Anvil reopen for canonical stock saved vibrations. */
+public final class StockSavedVibrationOwnerTest {
+    private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
+    private static final SavedChunkTicks TICKS=SavedChunkTicks.stockOwner();
+    private static final ChunkPos CENTER=new ChunkPos(0,0);
+    private static final SavedChunkFeed.Dimension BOUNDS=new SavedChunkFeed.Dimension(0,2,false);
+    private static final BlockPos POS=new BlockPos(8,6,8);
+    private static final String DIM="minecraft:overworld",SENSOR="sculk_sensor",CAL="calibrated_sculk_sensor";
+    private static final CompoundTag EVENT=new CompoundTag(Map.of("game_event",new StringTag("minecraft:projectile_land"),
+        "distance",new FloatTag(3),"pos",new ListTag(6,List.of(new DoubleTag(5.5),new DoubleTag(6.5),new DoubleTag(8.5))),
+        "source",new IntArrayTag(new int[]{1,2,3,4}),"projectile_owner",new IntArrayTag(new int[]{5,6,7,8})));
+    private static final CompoundTag STEP=new CompoundTag(Map.of("game_event",new StringTag("minecraft:step"),
+        "distance",new FloatTag(2),"pos",new ListTag(6,List.of(new DoubleTag(6.5),new DoubleTag(6.5),new DoubleTag(8.5)))));
+    private static final CompoundTag FAR_EVENT=new CompoundTag(Map.of("game_event",new StringTag("minecraft:projectile_land"),
+        "distance",new FloatTag(12),"pos",new ListTag(6,List.of(new DoubleTag(-3.5),new DoubleTag(6.5),new DoubleTag(8.5))),
+        "source",new IntArrayTag(new int[]{1,2,3,4}),"projectile_owner",new IntArrayTag(new int[]{5,6,7,8})));
+    private static final CompoundTag FAR_STEP=new CompoundTag(Map.of("game_event",new StringTag("minecraft:step"),
+        "distance",new FloatTag(16),"pos",new ListTag(6,List.of(new DoubleTag(-7.5),new DoubleTag(6.5),new DoubleTag(8.5)))));
+    private static final CompoundTag EMPTY=listener(null,0,null,-1);
+    // Pinned source-format packet bodies from tools/reference/stock_saved_vibration_wire.py.
+    private static final Map<Integer,String> PARTICLE=Map.of(
+        16,"313b000000020000008006100000c01e000000000000401a00000000000040210000000000000000000000000000000000000000000000000000000000000100",
+        3,"313b0000000200000080060300004016000000000000401a00000000000040210000000000000000000000000000000000000000000000000000000000000100",
+        2,"313b000000020000008006020000401a000000000000401a00000000000040210000000000000000000000000000000000000000000000000000000000000100",
+        1,"313b000000020000008006010000401e000000000000401a00000000000040210000000000000000000000000000000000000000000000000000000000000100");
+    private static final List<String> SOUND=List.of(
+        "78e007040000004400000034000000443f8000003f59999ae220a8397b1dcdaf",
+        "78e107040000004400000034000000443f8000003f7333346e789e6aa1b965f4");
+    private static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+    private static int state(String id,String... kv){
+        var p=new HashMap<String,Tag>();for(int i=0;i<kv.length;i+=2)p.put(kv[i],new StringTag(kv[i+1]));
+        return R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:"+id),"properties",new CompoundTag(p))));
+    }
+    private static int sense(String phase,int power,boolean wet){
+        return state(SENSOR,"sculk_sensor_phase",phase,"power",""+power,"waterlogged",""+wet);
+    }
+    private static int sense(boolean calibrated,String phase,int power,boolean wet){
+        return calibrated?state(CAL,"sculk_sensor_phase",phase,"power",""+power,"waterlogged",""+wet,"facing","west"):sense(phase,power,wet);
+    }
+    private static CompoundTag listener(CompoundTag current,int delay,CompoundTag next,long time){
+        var selector=new LinkedHashMap<String,Tag>();if(next!=null)selector.put("event",next);selector.put("tick",new LongTag(time));
+        var data=new LinkedHashMap<String,Tag>();if(current!=null)data.put("event",current);
+        data.put("selector",new CompoundTag(selector));data.put("event_delay",new IntTag(delay));return new CompoundTag(data);
+    }
+    private static CompoundTag row(boolean calibrated,CompoundTag listener,int freq){
+        return new CompoundTag(Map.of("id",new StringTag("minecraft:"+(calibrated?CAL:SENSOR)),"x",new IntTag(POS.x()),"y",new IntTag(POS.y()),"z",new IntTag(POS.z()),
+            "last_vibration_frequency",new IntTag(freq),"listener",listener));
+    }
+    private static void receipt(LivePlayWorld world,boolean calibrated,CompoundTag listener,int freq,int state){
+        check(world.state(POS).orElseThrow()==state,"state "+R.commandText(world.state(POS).orElseThrow()));
+        check(world.blockEntity(POS).orElseThrow().equals(row(calibrated,listener,freq)),"held exact listener "+world.blockEntity(POS));
+    }
+    public static void main(String[] args)throws Exception{
+        if(args.length==1&&args[0].equals("--reference")){reference();return;}
+        run("dry",sense("inactive",0,false),listener(EVENT,3,null,-1),true,false);
+        run("wet",sense("inactive",0,true),listener(null,0,STEP,0),true,false);
+        run("busy",sense("cooldown",0,false),listener(EVENT,1,null,-1),true,false);
+        run("edge",sense("inactive",0,false),listener(EVENT,1,null,-1),false,false);
+        run("resonator",sense("inactive",0,false),listener(EVENT,1,null,-1),true,true);
+        run("calDry",sense(true,"inactive",0,false),listener(FAR_EVENT,3,null,-1),true,false);
+        run("calWet",sense(true,"inactive",0,true),listener(null,0,FAR_STEP,0),true,false);
+        run("ordinaryBounds",sense("inactive",0,false),listener(FAR_EVENT,3,null,-1),true,false);
+        var tooFar=new LinkedHashMap<>(FAR_STEP.children());tooFar.put("distance",new FloatTag(17));tooFar.put("pos",new ListTag(6,List.of(new DoubleTag(-8.5),new DoubleTag(6.5),new DoubleTag(8.5))));
+        run("calBounds",sense(true,"inactive",0,false),listener(new CompoundTag(tooFar),1,null,-1),true,false);
+        run("calDuplicate",sense(true,"inactive",0,false),listener(FAR_EVENT,1,null,-1),true,false);
+        System.out.println("saved sculk listener: 10 physical held fixtures, 10 particle receipts, exact current/selector countdown, cold reload, active/cooldown/inactive queues, wet/no-audience/no-neighbor and resonator bounds");
+    }
+    private static void reference(){
+        for(String id:"block_activate block_attach block_change block_close block_deactivate block_destroy block_detach block_open block_place bounce container_close container_open drink eat elytra_glide entity_damage entity_die entity_dismount entity_interact entity_mount entity_place entity_action equip explode flap fluid_pickup fluid_place hit_ground instrument_play item_interact_finish item_interact_start jukebox_play jukebox_stop_play lightning_strike note_block_play prime_fuse projectile_land projectile_shoot sculk_sensor_tendrils_clicking shear shriek splash step swim teleport unequip resonate_1 resonate_2 resonate_3 resonate_4 resonate_5 resonate_6 resonate_7 resonate_8 resonate_9 resonate_10 resonate_11 resonate_12 resonate_13 resonate_14 resonate_15".split(" "))System.out.println("F|"+id+"|"+LiveGameEvents.frequency("minecraft:"+id));
+        for(int x:new int[]{-30,8})for(int dx=-8;dx<9;dx++)for(int dy=-4;dy<5;dy++)for(int dz:new int[]{-2,0,2}){
+            var v=new calcite.game.Vec3(x+dx+.125,6+dy+.75,8+dz+.875);
+            System.out.println("P|"+x+"|"+dx+"|"+dy+"|"+dz+"|"+LiveSavedVibrations.receivedPower(v,new BlockPos(x,6,8)));
+        }
+        for(int x:new int[]{-30,8})for(int dx=-16;dx<17;dx++)for(int dy=-4;dy<5;dy++)for(int dz:new int[]{-2,0,2}){
+            var v=new calcite.game.Vec3(x+dx+.125,6+dy+.75,8+dz+.875);
+            System.out.println("C|"+x+"|"+dx+"|"+dy+"|"+dz+"|"+LiveSavedVibrations.receivedPower(v,new BlockPos(x,6,8),true));
+        }
+        for(int delay=0;delay<9;delay++)System.out.println("D|"+delay+"|"+LiveSavedVibrations.countDown(delay));
+        long[] ticks={-1,0,1,9,Long.MAX_VALUE-1,Long.MAX_VALUE};
+        for(long tick:ticks)for(long now:ticks)System.out.println("S|"+tick+"|"+now+"|"+(LiveSavedVibrations.chosenBy(tick,now)?1:0));
+    }
+    private static void run(String mode,int initial,CompoundTag listener,boolean adjacent,boolean resonator)throws Exception {
+        boolean calibrated=mode.startsWith("cal"),dry=mode.equals("dry")||mode.equals("calDry"),wet=mode.equals("wet")||mode.equals("calWet");
+        var event=calibrated?FAR_EVENT:EVENT;var step=calibrated?FAR_STEP:STEP;
+        int power=calibrated?4:10,wetPower=calibrated?1:12,travel=calibrated?16:2,duration=calibrated?10:30;
+        var dir=Files.createTempDirectory("saved-vibration");var disk=new Columns(dir,initial,listener,resonator,calibrated,mode.equals("calDuplicate"));var age=new AtomicLong(0);
+        var particles=new ArrayList<PlayParticlePackets.Update>();var sounds=new ArrayList<String>();var draws=new AtomicInteger();
+        var random=new RandomGenerator(){
+            public long nextLong(){throw new AssertionError("unexpected draw");}
+            public float nextFloat(){return switch(draws.getAndIncrement()){case 0->.25f;case 1->.75f;default->throw new AssertionError("unexpected float draw");};}
+        };
+        var pubs=new LiveBlockPublications();var seeds=pubs.soundSeeds(DIM);
+        pubs.bindVibrationParticles((dimension,at,packet)->{
+            try{
+                check(dimension.equals(DIM),"dimension");var decoded=PlayParticlePackets.decode(packet);
+                check(decoded.particle().type()==PlayParticlePackets.Type.VIBRATION&&!decoded.overrideLimiter()&&!decoded.alwaysShow()
+                      &&decoded.count()==1&&decoded.x()==at.x()&&decoded.y()==at.y()&&decoded.z()==at.z()
+                      &&decoded.randomization()==PlayParticlePackets.Randomization.DEFAULT&&decoded.xDist()==0&&decoded.yDist()==0&&decoded.zDist()==0
+                      &&decoded.xMaxSpeed()==0&&decoded.yMaxSpeed()==0&&decoded.zMaxSpeed()==0,"exact vibration packet");
+                var options=(PlayParticlePackets.BlockVibration)decoded.particle().options();
+                check(options.target().equals(new calcite.world.BlockPos(POS.x(),POS.y(),POS.z())),"target");
+                check(HexFormat.of().formatHex(packet).equals(PARTICLE.get(options.arrivalTicks())),"source-format particle bytes");
+                particles.add(decoded);return !wet||particles.size()>1;
+            }catch(IOException e){throw new AssertionError(e);}
+        });
+        try{
+            for(int pass=0;pass<(dry?3:1);pass++){
+                var bref=new LiveBlockUpdates[1];var wref=new LivePlayWorld[1];var vref=new LiveSavedVibrations[1];var sref=new LiveStockStations[1];
+                try(var level=new TicketedStockLevel(2,1,disk,p->{throw new AssertionError("generation");},new Immediate(),false,TICKS,age::get,BOUNDS);
+                    var sim=new TicketedStockSimulation(level,LevelData.parse(new CompoundTag(Map.of())),SavedWorldClocks.load(Optional.empty()),
+                    new TicketedStockSimulation.Hooks(){
+                        public void block(calcite.game.ScheduledBlockTicks.Owned t){bref[0].tick(t.tick().kind(),t.tick().position());}
+                        public void fluid(calcite.game.ScheduledBlockTicks.Owned t){throw new AssertionError("unexpected fluid");}
+                        public void blockEntities(Set<BlockPos.ChunkPos> cols)throws IOException{sref[0].tick(cols,null,null,vref[0]);}
+                        public void save(BlockPos.ChunkPos p,SavedChunkTicks.Queues q,long t)throws IOException{wref[0].saveTicks(p,q,t,TICKS);}
+                        public void released(BlockPos.ChunkPos p){vref[0].unload(p);}
+                    },age::get)){
+                    level.restoreTickets(List.of(new TicketSavedData.Restored(CENTER,new Ticket(Type.FORCED,adjacent?31:32))));
+                    for(var p:level.fullDemand())TicketedStockReadinessTest.install(level,p);
+                    level.promoteWaitingBodies();level.settleBetweenTicks();
+                    var world=new LivePlayWorld(level,false,e->{
+                        if(e.block()==null)return;check(wref[0].updateFlags()==3,"native flags");bref[0].changed(e,3);
+                    });wref[0]=world;world.bind(sim);
+                    var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                        public void destroyWithDrops(BlockPos p,int n){throw new AssertionError();}
+                        public void event(BlockPos p,int id,int data){throw new AssertionError();}
+                        public void sound(BlockPos p,String id){throw new AssertionError();}
+                        public void stockSound(BlockPos p,String id,float vol,float pitch){
+                            check(p.equals(POS)&&vol==1f&&Float.floatToRawIntBits(pitch)==Float.floatToRawIntBits((sounds.isEmpty()?.25f:.75f)*.2f+.8f),"native pitch");
+                            sounds.add(id);pubs.stockBlockSound(DIM,p,id,vol,pitch,seeds.getAsLong());
+                        }
+                        public void blockChanged(BlockPos p){throw new AssertionError();}
+                    },random,1,2,false,false,false);
+                    var blocks=new LiveBlockUpdates(world,n->R.blockStates().decode(new StringTag(n)),fluids,512);
+                    bref[0]=blocks;var vibrations=new LiveSavedVibrations(level,world,blocks);vref[0]=vibrations;
+                    vibrations.feedback((at,atPos,ticks)->pubs.vibration(DIM,at,atPos,ticks));
+                    sref[0]=new LiveStockStations(world,level,blocks,null);
+                    sim.bindRandomTicks(()->0,new Random(0));sim.tickAt(false,age.get(),0);
+                    check(level.blocksTicking(CENTER),"center ticks");
+                    check(level.blocksTicking(new ChunkPos(1,1))==adjacent,"native diagonal gate "+mode);
+                    if(dry){
+                        if(pass==0){
+                            turn(sim,age);receipt(world,calibrated,listener(event,2,null,-1),3,initial);particle(particles,0,5.5,3);
+                        }else if(pass==1){
+                            receipt(world,calibrated,listener(event,2,null,-1),3,initial);turn(sim,age);receipt(world,calibrated,listener(event,1,null,-1),3,initial);particle(particles,1,6.5,2);
+                            turn(sim,age);receipt(world,calibrated,EMPTY,2,sense(calibrated,"active",power,false));
+                            var active=world.state(POS).orElseThrow();for(var side:Direction.values()){
+                                check(blocks.weak(active,POS,side,true)==(calibrated&&side==Direction.WEST?0:power),"weak");check(blocks.strong(active,POS,side,true)==(side==Direction.UP?power:0),"strong");
+                            }
+                            check(draws.get()==1&&sounds.equals(List.of("minecraft:block.sculk_sensor.clicking")),"dry activation sound");
+                        }else{
+                            receipt(world,calibrated,EMPTY,2,sense(calibrated,"active",power,false));age.addAndGet(duration-1);sim.tickAt(true,age.get(),0);
+                            receipt(world,calibrated,EMPTY,2,sense(calibrated,"active",power,false));turn(sim,age);receipt(world,calibrated,EMPTY,2,sense(calibrated,"cooldown",0,false));
+                            age.addAndGet(10);sim.tickAt(true,age.get(),0);receipt(world,calibrated,EMPTY,2,sense(calibrated,"inactive",0,false));
+                            check(draws.get()==2&&sounds.getLast().equals("minecraft:block.sculk_sensor.clicking_stop")&&particles.size()==2,"scheduled stop");
+                        }
+                    }else if(wet){
+                        turn(sim,age);receipt(world,calibrated,listener(step,travel-1,null,-1),3,initial);particle(particles,0,calibrated?-7.5:6.5,travel);particle(particles,1,calibrated?-7.5:6.5,travel);
+                        for(int n=1;n<travel;n++)turn(sim,age);receipt(world,calibrated,EMPTY,1,sense(calibrated,"active",wetPower,true));check(draws.get()==0&&sounds.isEmpty(),"wet no draw");
+                    }else if(mode.equals("busy")){
+                        turn(sim,age);receipt(world,calibrated,EMPTY,3,initial);particle(particles,0,7.5,1);check(draws.get()==0&&sounds.isEmpty(),"busy ignores");
+                    }else if(mode.equals("edge")){
+                        turn(sim,age);receipt(world,calibrated,listener(event,0,null,-1),3,initial);
+                        world.scheduleBlock(state("stone"),new BlockPos(0,4,0),99,0);
+                        sim.checkpoint(age.get());turn(sim,age);
+                        receipt(world,calibrated,listener(event,0,null,-1),3,initial);check(draws.get()==0&&particles.size()==1,"not delivered at non-ticking boundary");
+                    }else{
+                        turn(sim,age);receipt(world,calibrated,listener,3,initial);check(draws.get()==0&&particles.isEmpty(),"unsupported arrival or out-of-radius row untouched");
+                    }
+                }
+                var packets=pubs.drain();
+                check(dry&&pass>0?packets.size()==1&&HexFormat.of().formatHex(packets.getFirst().body()).equals(SOUND.get(pass-1)):packets.isEmpty(),"source-format sound bytes");
+                var doc=disk.read(CENTER).orElseThrow();
+                var expected=dry?(pass==0?row(calibrated,listener(event,2,null,-1),3):row(calibrated,EMPTY,2)):wet?row(calibrated,EMPTY,1):mode.equals("busy")?row(calibrated,EMPTY,3):mode.equals("edge")?row(calibrated,listener(event,0,null,-1),3):row(calibrated,listener,3);
+                check(doc.tag().children().get("block_entities").equals(new ListTag(10,mode.equals("calDuplicate")?List.of(expected,expected):List.of(expected))),"cold exact listener "+mode);
+                var saved=TICKS.read(CENTER,doc.tag());
+                var queued=(dry&&pass==1||wet)?List.of(new Saved(state(calibrated?CAL:SENSOR),POS,duration,0)):mode.equals("edge")?List.of(new Saved(state("stone"),new BlockPos(0,4,0),98,0)):List.of();
+                check(saved.fluids().isEmpty()&&saved.blocks().equals(queued),"physical queue "+mode+" "+saved);
+            }
+        }finally{try(var files=Files.walk(dir)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
+    }
+    private static void turn(TicketedStockSimulation sim,AtomicLong age)throws IOException{age.incrementAndGet();sim.tickAt(true,age.get(),0);}
+    private static void particle(List<PlayParticlePackets.Update> particles,int i,double x,int delay){
+        var p=particles.get(i);check(p.x()==x&&p.y()==6.5&&p.z()==8.5&&((PlayParticlePackets.BlockVibration)p.particle().options()).arrivalTicks()==delay,"particle interpolation "+p);
+    }
+    private static final class Columns implements TicketedStockChunks.Storage {
+        private final Path dir;
+        private final int initial;private final CompoundTag listener;private final boolean resonator,calibrated,duplicate;
+        Columns(Path dir,int initial,CompoundTag listener,boolean resonator,boolean calibrated,boolean duplicate){this.dir=dir;this.initial=initial;this.listener=listener;this.resonator=resonator;this.calibrated=calibrated;this.duplicate=duplicate;}
+        Optional<ChunkNbtDocument> read(ChunkPos p)throws IOException{
+            try(var f=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(f,p);}
+            catch(NoSuchFileException missing){return Optional.empty();}
+        }
+        void write(ChunkNbtDocument doc)throws IOException{
+            var p=doc.position();try(var f=AnvilRegionFile.open(dir,p.regionX(),p.regionZ(),true)){doc.writeTo(f,AnvilCompression.DEFLATE,1);}
+        }
+        public Optional<FreshStockLighting.Full> load(ChunkPos p)throws IOException{
+            var doc=read(p).orElse(null);
+            if(doc==null){
+                doc=ChunkNbtDocument.createFull(p,0);
+                for(int y=0;y<2;y++){
+                    var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates().size(),0);
+                    if(p.equals(CENTER)&&y==0){palette.set(POS.x(),POS.y(),POS.z(),initial);if(resonator)palette.set(POS.x()+1,POS.y(),POS.z(),state("amethyst_block"));}
+                    doc=doc.withSection(ChunkSectionNbt.create(y).withPalette(RuntimePalette.Kind.BLOCK_STATES,R.blockStates(),palette));
+                }
+                var f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));
+                if(p.equals(CENTER)){f.put("block_entities",new ListTag(10,duplicate?List.of(row(calibrated,listener,3),row(calibrated,listener,3)):List.of(row(calibrated,listener,3))));f.putAll(TICKS.pack(0,new SavedChunkTicks.Queues(List.of(),List.of())).children());}
+                doc=doc.withTag(new CompoundTag(f));write(doc);
+            }
+            var decoded=SavedChunkFeed.decodeStock(doc,BOUNDS);
+            return Optional.of(new FreshStockLighting.Full(decoded.packet(),TICKS.read(p,doc.tag()),doc));
+        }
+        public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean ok)throws IOException{
+            check(ok.get()&&Arrays.equals(read(p).orElseThrow().bytes(),before.bytes()),"physical owner compare and save");
+            write(after);
+        }
+        public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated g,AtomicBoolean ok){throw new AssertionError("unexpected generation");}
+    }
+    private static final class Immediate extends AbstractExecutorService{
+        public void execute(Runnable job){job.run();}
+        public void shutdown(){}
+        public List<Runnable> shutdownNow(){return List.of();}
+        public boolean isShutdown(){return false;}
+        public boolean isTerminated(){return false;}
+        public boolean awaitTermination(long t,TimeUnit u){return true;}
+    }
+}

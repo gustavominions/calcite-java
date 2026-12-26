@@ -30,6 +30,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private LiveStockStations stations;
     private LiveDaylightDetectors daylight;
     private final LiveCatalystCursors catalysts;
+    private final LiveSavedVibrations vibrations;
     void bindDaylight(IntSupplier darkness,java.util.function.DoubleSupplier sunAngle){
         if(world.hasSky())daylight=new LiveDaylightDetectors(level,world,blocks,darkness,sunAngle);
     }
@@ -58,6 +59,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         currents = new LiveFluidCurrents(world, fluids);
         blocks = new LiveBlockUpdates(world, ids, fluids, 65536);
         catalysts=new LiveCatalystCursors(level,world,blocks,fluids);
+        vibrations=new LiveSavedVibrations(level,world,blocks);
         world.lids.neighbors(blocks::lidChanged);
         randomBlocks = new LiveRandomBlockTicks(dimension.level(), world, fluids, sky);
         eyeblossoms=new LiveEyeblossoms(level,world,fluids,blocks::blockKind);
@@ -76,6 +78,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         honeySound=at->out.itemHoneySound(dimension,at,seeds.getAsLong());
         rocketHoneySound=at->out.rocketHoneySound(dimension,at,seeds.getAsLong());
         fixedFrameLoadSound=sound->out.fixedFrameLoadSound(dimension,sound.at(),sound.glow(),seeds.getAsLong());
+    }
+    public void bindSavedVibrations(LiveBlockPublications out,String dimension){
+        vibrations.feedback((at,sensor,ticks)->out.vibration(dimension,at,sensor,ticks));
     }
     public LivePlayWorld world() { return world; }
     public void bindEyeblossomFeedback(LiveBlockPublications out,String dimension){
@@ -153,9 +158,10 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts);
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations);
         else {
             if(daylight!=null)daylight.tick(columns,world.gameTime());
+            vibrations.tick(columns);
             catalysts.tick(columns);
         }
     }
@@ -163,4 +169,5 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         world.saveTicks(chunk, queues, gameTime, codec);
         blocks.unloadBlockEntities(chunk);
     }
+    @Override public void released(BlockPos.ChunkPos chunk){vibrations.unload(chunk);}
 }

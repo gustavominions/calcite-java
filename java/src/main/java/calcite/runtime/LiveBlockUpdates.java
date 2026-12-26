@@ -1059,6 +1059,22 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             default -> false;
         };
     }
+    boolean savedSensorInactive(int state){return sculkSensor(state)&&"inactive".equals(prop(state,"sculk_sensor_phase"));}
+    boolean activateSavedSensor(BlockPos pos,CompoundTag expected,CompoundTag listener,int frequency,int power,int state)throws IOException{
+        if(!savedSensorInactive(state)||power<1||power>15)return false;
+        int active=with(with(state,"sculk_sensor_phase","active"),"power",Integer.toString(power));
+        if(!world.editSavedSensor(pos,expected,listener,frequency,state,active))return false;
+        int kind=blockKind(state);
+        world.scheduleBlock(kind,pos,is(state,"calibrated_sculk_sensor")?10:30,0);
+        neighbors.around(pos,kind,pos,null,null);
+        neighbors.around(Direction.DOWN.move(pos),kind,pos,null,null);
+        // Caller only admits isolated non-resonating stock sensor geometry.
+        if(!flag(state,"waterlogged")){
+            float pitch=fluids.random().nextFloat()*.2f+.8f;
+            fluids.stockSound(pos,"minecraft:block.sculk_sensor.clicking",1f,pitch);
+        }
+        return true;
+    }
     private boolean sculkSensor(int s) { return is(s,"sculk_sensor")||is(s,"calibrated_sculk_sensor"); }
     /** Native block-specific effects of an accepted stock snowball hit. */
     void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {

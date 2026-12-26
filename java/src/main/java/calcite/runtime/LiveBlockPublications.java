@@ -79,6 +79,24 @@ public final class LiveBlockPublications {
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    @FunctionalInterface interface VibrationAudience {
+        boolean send(String dimension,Vec3 at,byte[] packet);
+    }
+    private VibrationAudience vibrationParticles;
+    void bindVibrationParticles(VibrationAudience audience){
+        checkOwner();if(vibrationParticles!=null)throw new IllegalStateException("vibration audience already bound");
+        vibrationParticles=Objects.requireNonNull(audience);
+    }
+    boolean vibration(String dimension,Vec3 at,calcite.game.BlockPos target,int ticks){
+        checkOwner();
+        if(vibrationParticles==null)return false;
+        var update=new PlayParticlePackets.Update(new PlayParticlePackets.Particle(PlayParticlePackets.Type.VIBRATION,
+                new PlayParticlePackets.BlockVibration(new BlockPos(target.x(),target.y(),target.z()),ticks)),
+                false,false,at.x(),at.y(),at.z(),0,0,0,0,0,0,1,PlayParticlePackets.Randomization.DEFAULT);
+        try{return vibrationParticles.send(dimension,at,update.encode());}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     /** One shared sound sequence per stock level, independently of worldgen and pitch. */
     public java.util.function.LongSupplier soundSeeds(String dimension) {
         checkOwner();

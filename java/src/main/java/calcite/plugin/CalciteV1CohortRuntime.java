@@ -739,13 +739,18 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     }
     @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
             calcite.wire.PlayCommandSuggestions.Request request)throws IOException {
+        return suggestions(player,request,()->List.of(player));
+    }
+    @Override public calcite.wire.PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player player,
+            calcite.wire.PlayCommandSuggestions.Request request,
+            java.util.function.Supplier<List<PreparedCohortService.Player>> roster)throws IOException {
         if(host!=null&&ownsSession(player)){
             online.put(player.id(),player);
             var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
             var answer=host.suggestions(request,CalciteV1Commands.Source.player(handle(player.id())),stockRoots,region,view(Set.of()),tick);
             if(answer.isPresent())return answer.orElseThrow();
         }
-        return next.suggestions(player,request);
+        return next.suggestions(player,request,roster);
     }
     @Override public Optional<String> preprocessCommand(PreparedCohortService.Player player,String command)throws IOException{
         if(host!=null&&host.listensForCommandPreprocess()){

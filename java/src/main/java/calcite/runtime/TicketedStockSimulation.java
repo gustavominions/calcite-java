@@ -34,6 +34,8 @@ public final class TicketedStockSimulation implements AutoCloseable {
         default void randomTick(calcite.game.BlockPos pos,RandomGenerator random) {}
         /** Tick block entities only in the currently block-ticking columns. */
         default void blockEntities(Set<ChunkPos> columns) throws IOException {}
+        /** A simulation-owned column has actually been unpinned, not merely checkpointed. */
+        default void released(ChunkPos column) {}
         /** Persist dirty world data and these queues before the holder is released. */
         void save(ChunkPos chunk,SavedChunkTicks.Queues queues,long gameTime)throws IOException;
         default void beforeUnpack(ChunkPos chunk) {}
@@ -325,6 +327,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         hooks.save(at,new SavedChunkTicks.Queues(b,f),gameTime);
         blocks.unload(at,gameTime);fluids.unload(at,gameTime);registered.remove(at);
         level.unpin(new calcite.world.ChunkPos(at.x(),at.z()));
+        hooks.released(at);
     }
     private void check(){if(Thread.currentThread()!=owner||closed)throw new IllegalStateException("simulation owner scope");}
     @Override public void close()throws IOException{

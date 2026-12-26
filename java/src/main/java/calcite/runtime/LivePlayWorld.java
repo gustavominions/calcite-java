@@ -181,6 +181,44 @@ public final class LivePlayWorld {
         level.save(at, new FreshStockLighting.Full(next, before.ticks(), before.document().withTag(new CompoundTag(root))));
         return true;
     }
+    /** Publish a checked stock sensor activation and its arrived listener in one column image. */
+    boolean editSavedSensor(BlockPos pos,CompoundTag expected,CompoundTag listener,int frequency,int before,int state)throws IOException{
+        check();flush();
+        Tag id=expected.children().get("id");
+        if(frequency<1||frequency>15||
+                !new StringTag("minecraft:sculk_sensor").equals(id)&&!new StringTag("minecraft:calibrated_sculk_sensor").equals(id))return false;
+        var center=new ChunkPos(pos.x()>>4,pos.z()>>4);
+        var loaded=level.editable(center);
+        var current=level.block(pos);
+        if(loaded.isEmpty()||current.isEmpty()||current.getAsInt()!=before||!blockEntity(pos).filter(expected::equals).isPresent()
+                ||!LiveChunkEditor.canReplace(loaded.get(),position(pos),state))return false;
+        var edit=level.lighting().replace(position(pos),state);
+        if(edit.isEmpty())return false;
+        var changes=new ArrayList<LiveChunkEditor.Change>();
+        boolean combined=false;
+        for(var change:edit.orElseThrow().changes()){
+            if(!change.position().equals(center)){changes.add(change);continue;}
+            var root=new LinkedHashMap<>(change.document().tag().children());
+            var rows=new ArrayList<Tag>(((ListTag)root.get("block_entities")).elements());
+            int index=rows.indexOf(expected);
+            if(index<0)throw new IOException("held sensor row vanished during activation");
+            var fields=new LinkedHashMap<>(expected.children());
+            fields.put("listener",listener);fields.put("last_vibration_frequency",new IntTag(frequency));
+            var updated=new CompoundTag(fields);
+            rows.set(index,updated);root.put("block_entities",new ListTag(10,rows));
+            var packet=change.packet();var projected=new ArrayList<>(packet.blockEntities());
+            projected.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
+            FreshStockLighting.project(center,updated).ifPresent(projected::add);
+            changes.add(new LiveChunkEditor.Change(center,new ChunkPacket(center,packet.heightmaps(),packet.sections(),projected,packet.light()),
+                    change.document().withTag(new CompoundTag(root))));
+            combined=true;
+        }
+        if(!combined)throw new IOException("saved sensor activation omitted its column");
+        var source=edit.orElseThrow();
+        finishReplacement(new LiveChunkEditor.Edit(source.block(),changes,source.lights()),before,3);
+        return true;
+    }
+
     /**
      * A single isolated dry sculk-regrow/discharge edit and its catalyst cursor receipt.
      * Both are projected into the same column document before normal commit
