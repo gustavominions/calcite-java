@@ -490,6 +490,13 @@ public final class TicketedStockLevel implements AutoCloseable {
         if (!fullExit.isEmpty()) fullExit.forEach(sink -> sink.accept(at));
     }
 
+    boolean beginChunkWorkAudit(){check();return chunks.beginWorkAudit();}
+    void endChunkWorkAudit(){check();chunks.endWorkAudit();}
+    void workReceipt(StockWorkReceipt.Cut cut){check();chunks.workReceipt(cut);}
+    void workAttempt(StockWorkReceipt.Stage stage,ChunkPos at){
+        check();var demand=(stage==StockWorkReceipt.Stage.START_BORDER?graph.borderDemand(at.pack()):graph.fullDemand(at.pack())).orElseThrow();
+        workReceipt(new StockWorkReceipt.Attempt(stage,at,demand.holderSerial(),demand.epoch()));
+    }
     boolean available(ChunkPos at){check();return chunks.ready(at).isPresent();}
     boolean hasWork(ChunkPos at){check();return chunks.hasWork(at);}
     int inFlight(){check();return chunks.inFlight();}

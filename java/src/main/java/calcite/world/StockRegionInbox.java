@@ -2,59 +2,139 @@ package calcite.world;
 
 import calcite.runtime.TicketedStockChunks.Storage.RegionWrite;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.Objects;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
-/** One ordinary terrain region publication at a time. The enclosing save
- * owner still serializes the physical CAS, journal and region header. */
+/** One ordinary terrain pass at a time, with independent saved reads picked
+ * at region boundaries. Physical CAS, journal and header still use the world lease. */
 final class StockRegionInbox implements AutoCloseable {
-    // The current live owner waits at each region boundary. A small finite
-    // backlog also bounds independently staged dimensions during shutdown.
-    private final ThreadPoolExecutor lane=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(8),Thread.ofPlatform().daemon().name("calcite-stock-region-write").factory());
+    private static final int WRITES=8,READS=32;
+    static final long WRITE_WAIT_NS=1_000_000_000L; // native CAL-1750
+    static final long WRITE_HELD_BYTES=64L<<20;
+    record Region(String dimension,int x,int z) {
+        Region {Objects.requireNonNull(dimension);}
+    }
+    @FunctionalInterface interface Read<T>{T run()throws IOException;}
+    private record Write(Region region,long since,long sequence,long bytes,FutureTask<Void> task){}
+    private record Ask(Region region,long sequence,FutureTask<?> task){}
+    private final ArrayDeque<Write> writes=new ArrayDeque<>();
+    private final ArrayDeque<Ask> reads=new ArrayDeque<>();
+    private final LongSupplier nanoTime;
+    private Thread lane;
+    private boolean running,closed;
+    private long sequence,heldBytes;
+    private long readsDueThrough; // reads queued when an overdue region was selected
+
+    StockRegionInbox(){this(System::nanoTime);}
+    StockRegionInbox(LongSupplier nanoTime){this.nanoTime=Objects.requireNonNull(nanoTime);}
 
     static final class Pending {
         private final FutureTask<Void> task;
         private Pending(FutureTask<Void> task){this.task=task;}
-
-        /** Do not abandon a possibly journaled write on interruption. The
-         * calling live owner must accept the exact result once, or fail
-         * without clearing the affected dirty holders. */
-        void await()throws IOException{
-            boolean interrupted=false;
-            try{
-                for(;;)try{task.get();return;}
-                catch(InterruptedException waiting){interrupted=true;}
-                catch(ExecutionException failure){
-                    var cause=failure.getCause();
-                    if(cause instanceof IOException e)throw e;
-                    if(cause instanceof RuntimeException e)throw e;
-                    if(cause instanceof Error e)throw e;
-                    throw new IOException("stock region worker failed",cause);
-                }
-            }finally{if(interrupted)Thread.currentThread().interrupt();}
-        }
+        void await()throws IOException{awaitResult(task);}
+    }
+    static final class PendingRead<T>{
+        private final FutureTask<T> task;
+        private PendingRead(FutureTask<T> task){this.task=task;}
+        T await()throws IOException{return awaitResult(task);}
     }
 
-    /** On successful handoff the lane owns retirement, even if the caller's
-     * wait is interrupted. A rejected handoff leaves no staged receipt. */
-    Pending submit(RegionWrite capture)throws IOException{
-        Objects.requireNonNull(capture);
+    /** Never abandon an accepted operation while it may still modify the
+     * durable owner (or its cached read state). Restore interruption after
+     * its definitive completion under the existing owner contract. */
+    private static <T> T awaitResult(FutureTask<T> task)throws IOException{
+        boolean interrupted=false;
+        try{
+            for(;;)try{return task.get();}
+            catch(InterruptedException waiting){interrupted=true;}
+            catch(ExecutionException failure){
+                var cause=failure.getCause();
+                if(cause instanceof IOException e)throw e;
+                if(cause instanceof RuntimeException e)throw e;
+                if(cause instanceof Error e)throw e;
+                throw new IOException("stock region worker failed",cause);
+            }
+        }finally{if(interrupted)Thread.currentThread().interrupt();}
+    }
+
+    private void wake(){
+        if(lane==null)lane=Thread.ofPlatform().daemon().name("calcite-stock-region-write").start(this::drain);
+        notifyAll();
+    }
+
+    Pending submit(Region region,long bytes,RegionWrite capture)throws IOException{
+        Objects.requireNonNull(region);Objects.requireNonNull(capture);
         var task=new FutureTask<Void>(()->{try(capture){capture.publish();}return null;});
-        try{lane.execute(task);}
-        catch(RejectedExecutionException refused){
-            capture.close();throw new IOException("stock region inbox refused handoff",refused);
+        synchronized(this){
+            if(!closed&&writes.size()<WRITES&&bytes>=0&&bytes<=(16L<<20)){
+                writes.addLast(new Write(region,nanoTime.getAsLong(),++sequence,bytes,task));heldBytes+=bytes;wake();
+                return new Pending(task);
+            }
         }
-        return new Pending(task);
+        // Retirement needs the world monitor, never hold the inbox monitor here.
+        capture.close();throw new IOException("stock region inbox refused handoff");
     }
 
-    /** The world closes under its own monitor; never join a worker waiting
-     * for that monitor here. All outstanding receipts are retired by the
-     * world before its file lease closes; queued tasks finish as refused. */
-    @Override public void close(){lane.shutdown();}
+    /** A read arriving while the worker is idle can use the existing direct
+     * world-lock path, without waking a lane just to read a single slot. */
+    <T> PendingRead<T> ask(Region region,Read<T> operation)throws IOException{
+        Objects.requireNonNull(region);Objects.requireNonNull(operation);
+        boolean interrupted=false;
+        try{
+            synchronized(this){
+                if(Thread.currentThread()==lane)return null;
+                while(!closed&&reads.size()>=READS)try{wait();}
+                catch(InterruptedException waiting){interrupted=true;}
+                if(closed)throw new IOException("stock region inbox is closed");
+                if(!running&&writes.isEmpty()&&reads.isEmpty())return null;
+                var task=new FutureTask<T>(operation::run);
+                reads.addLast(new Ask(region,++sequence,task));wake();return new PendingRead<>(task);
+            }
+        }finally{if(interrupted)Thread.currentThread().interrupt();}
+    }
+    synchronized int pendingReads(){return reads.size();}
+
+    /** The prospective grouped save is not a committed held native write:
+     * do not fabricate an after-image. A same-region ask waits behind its
+     * earlier capture. Independent asks can pass pending writes. */
+    private boolean eligible(Ask ask){
+        for(var write:writes)if(write.sequence<ask.sequence&&write.region.equals(ask.region))return false;
+        return true;
+    }
+    private FutureTask<?> next(){
+        Ask readable=null;
+        for(var ask:reads)if(eligible(ask)){readable=ask;break;}
+        var oldest=writes.peekFirst();
+        // Bound write starvation. After each overdue region, allow asks
+        // already in the inbox their turn, unless held by an earlier write.
+        if(readable!=null&&heldBytes<WRITE_HELD_BYTES&&(oldest==null||readable.sequence<=readsDueThrough
+                ||nanoTime.getAsLong()-oldest.since<WRITE_WAIT_NS)){
+            reads.remove(readable);return readable.task;
+        }
+        if(oldest!=null){
+            writes.removeFirst();heldBytes-=oldest.bytes;readsDueThrough=sequence;return oldest.task;
+        }
+        return null;
+    }
+    private void drain(){
+        for(;;){
+            FutureTask<?> task;
+            synchronized(this){
+                while((task=next())==null){
+                    running=false;notifyAll();
+                    if(closed)return;
+                    try{wait();}catch(InterruptedException ignored){} // never cancel accepted receipts
+                }
+                running=true;notifyAll();
+            }
+            task.run(); // outside inbox monitor; can enter the real storage owner
+        }
+    }
+
+    /** The world retires staged receipts under its monitor before closing the
+     * file lease. Never wait for a worker needing that monitor from close. */
+    @Override public synchronized void close(){closed=true;notifyAll();}
 }

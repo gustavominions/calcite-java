@@ -65,10 +65,10 @@ public final class StockRegionInboxTest {
             var list=new ArrayList<>(List.of(b,a));
             var region1=over.stageOrdinaryRegion(list).orElseThrow();list.clear();
             var entered=new CountDownLatch(1);
-            var first=inbox.submit(hold(region1,entered,released,order,"overworld"));
+            var first=inbox.submit(new StockRegionInbox.Region(OVER,A.regionX(),A.regionZ()),0,hold(region1,entered,released,order,"overworld"));
             assert entered.await(5,TimeUnit.SECONDS);
             var region2=deep.stageOrdinaryRegion(List.of(d,c)).orElseThrow();
-            var second=inbox.submit(hold(region2,new CountDownLatch(0),new CountDownLatch(0),order,"deep"));
+            var second=inbox.submit(new StockRegionInbox.Region(DEEP,C.regionX(),C.regionZ()),0,hold(region2,new CountDownLatch(0),new CountDownLatch(0),order,"deep"));
             var log=logs.resolve("journal-1.bin");var initialLog=Files.readAllBytes(log);
             assert order.equals(List.of("overworld"));
             matches(root,OVER,false,a,b);matches(root,DEEP,false,c,d);
@@ -102,7 +102,7 @@ public final class StockRegionInboxTest {
             // an old file lease or modifying the rescue journal after close.
             var cut=over.stageOrdinaryRegion(List.of(edit(over,A,444),edit(over,B,444))).orElseThrow();
             var nextEntered=new CountDownLatch(1);var nextRelease=new CountDownLatch(1);
-            var late=inbox.submit(hold(cut,nextEntered,nextRelease,order,"closing"));
+            var late=inbox.submit(new StockRegionInbox.Region(OVER,A.regionX(),A.regionZ()),0,hold(cut,nextEntered,nextRelease,order,"closing"));
             assert nextEntered.await(5,TimeUnit.SECONDS);
             owner.close();nextRelease.countDown();refused(late);
             matches(root,OVER,true,finalA,finalB);matches(root,DEEP,true,finalC,finalD);

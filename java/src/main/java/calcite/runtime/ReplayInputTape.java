@@ -86,7 +86,7 @@ public final class ReplayInputTape implements AutoCloseable {
         recordedParallelRegions=read!=null&&read.parallelRegions();
         boolean hasLocates=false;
         if(read!=null)for(var record:read.records()){
-            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG)stockViewAudit=true;
+            if(record.tag()==StockViewReceipt.TAG||record.tag()==StockReadyReceipt.TAG||record.tag()==StockWorkReceipt.TAG)stockViewAudit=true;
             if(record.tag()==LOCATED)hasLocates=true;
             if(record.tag()==JAVA_LEVEL_SEED)continue;
             if(record.tag()==SENT)packets.add(record);
@@ -127,6 +127,19 @@ public final class ReplayInputTape implements AutoCloseable {
     void acceptStockReady(StockReadyReceipt receipt)throws IOException{
         if(!peekStockReady(receipt.dimension()).filter(receipt::equals).isPresent())
             throw new ProtocolException("stock FULL receipt mismatch "+receipt);
+        inputs.remove();
+    }
+    void stockWork(StockWorkReceipt actual){
+        owner();if(!stockViewAudit)throw new IllegalStateException("stock work audit not bound");
+        if(mode==Mode.RECORD){add(StockWorkReceipt.TAG,actual.encode());return;}
+        var next=inputs.peek();
+        if(mode!=Mode.REPLAY||next==null||next.tag()!=StockWorkReceipt.TAG)
+            throw new IllegalStateException("missing stock work cut at tick "+ticks+" for "+actual.dimension());
+        try{
+            var expected=StockWorkReceipt.decode(next.body());
+            if(!expected.equals(actual))throw new ProtocolException("different stock work cut at tick "+ticks+
+                    ": "+expected.cut().getClass().getSimpleName()+"/"+actual.cut().getClass().getSimpleName());
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
         inputs.remove();
     }
     public static ReplayInputTape replay(Path path)throws IOException{
@@ -402,6 +415,8 @@ public final class ReplayInputTape implements AutoCloseable {
             if(inputs.peek().tag()==StockReadyReceipt.TAG)
                 throw new ProtocolException("recorded FULL publication was not available in tick "+ticks+": "+
                         StockReadyReceipt.decode(inputs.peek().body()));
+            if(inputs.peek().tag()==StockWorkReceipt.TAG)
+                throw new ProtocolException("recorded stock work cut was not executed at tick "+ticks);
             var r=new PacketReader(answer(TICK));long now=r.varLong();r.finish();ticks++;
             target.tick(now,this);
         }

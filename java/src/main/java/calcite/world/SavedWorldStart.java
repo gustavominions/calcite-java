@@ -94,7 +94,13 @@ public final class SavedWorldStart implements AutoCloseable {
     private VoidChunkFrontier voidFrontier;
     private final Set<String> stockStorageOpened=new HashSet<>();
     private final Set<TicketedStockChunks.Storage.RegionWrite> stagedStockRegions=new HashSet<>();
-    private final StockRegionInbox stockRegionInbox=new StockRegionInbox();
+    final StockRegionInbox stockRegionInbox=new StockRegionInbox(); // one world lease's internal I/O lane
+    private <T> T ordinaryRegionRead(String dimension,ChunkPos at,StockRegionInbox.Read<T> operation)throws IOException {
+        // Nested operations already own the physical lock and cannot wait on the lane.
+        if(Thread.holdsLock(this))return operation.run();
+        var pending=stockRegionInbox.ask(new StockRegionInbox.Region(dimension,at.regionX(),at.regionZ()),operation);
+        return pending==null?operation.run():pending.await();
+    }
     /** Clean refusal before journal/region writes; serial per-slot CAS can still save eligible members. */
     private static final class SupersededStockRegion extends IOException {
         SupersededStockRegion(String message){super(message);}
@@ -1129,39 +1135,43 @@ public final class SavedWorldStart implements AutoCloseable {
                 synchronized(SavedWorldStart.this){check();return unkeyed&&!dataPacks.hasWorldChanges();}
             }
             @Override public calcite.runtime.StockLocateStarts locateStarts(ChunkPos at)throws IOException {
-                synchronized(SavedWorldStart.this){
-                    check();
-                    var raw=VoidChunkFrontier.read(region,at);
-                    if(raw.isEmpty())return calcite.runtime.StockLocateStarts.unknown(at);
-                    var document=ChunkNbtDocument.read(raw.orElseThrow());
-                    // Native starts_scan applies a partial datafix. The full-chunk migration
-                    // has different biome inputs, so this path does not stand in for it.
-                    if(integer(document.tag().children().get("DataVersion"),-1)!=ChunkNbtDocument.DATA_VERSION_26_4_1
-                            ||!document.position().equals(at))throw new IOException("unsupported locate scan input at "+at);
-                    var rawStatus=document.tag().children().get("status");
-                    var status=rawStatus instanceof StringTag t?BlockEntitySaveOracle.parseId(t.value()).id():null;
-                    // has_references is strictly later than structure_starts. Even a saved
-                    // start at that stage cannot yet answer native StructureCheck's disk look.
-                    if(status==null||!java.util.Set.of("minecraft:structure_references","minecraft:noise_biomes","minecraft:biomes",
-                            "minecraft:terrain","minecraft:features","minecraft:initialize_light","minecraft:light",
-                            "minecraft:spawn","minecraft:full").contains(status)
-                            ||!(document.tag().children().get("structures") instanceof CompoundTag structures))
-                        return calcite.runtime.StockLocateStarts.stored(at,Optional.empty(),Optional.empty());
-                    return calcite.runtime.StockLocateStarts.stored(at,Optional.of(structures),
-                            SavedStructureIndex.rawStartNames(structures));
-                }
+                return ordinaryRegionRead(dimension,at,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();
+                        var raw=VoidChunkFrontier.read(region,at);
+                        if(raw.isEmpty())return calcite.runtime.StockLocateStarts.unknown(at);
+                        var document=ChunkNbtDocument.read(raw.orElseThrow());
+                        // Native starts_scan applies a partial datafix. The full-chunk migration
+                        // has different biome inputs, so this path does not stand in for it.
+                        if(integer(document.tag().children().get("DataVersion"),-1)!=ChunkNbtDocument.DATA_VERSION_26_4_1
+                                ||!document.position().equals(at))throw new IOException("unsupported locate scan input at "+at);
+                        var rawStatus=document.tag().children().get("status");
+                        var status=rawStatus instanceof StringTag t?BlockEntitySaveOracle.parseId(t.value()).id():null;
+                        // has_references is strictly later than structure_starts. Even a saved
+                        // start at that stage cannot yet answer native StructureCheck's disk look.
+                        if(status==null||!java.util.Set.of("minecraft:structure_references","minecraft:noise_biomes","minecraft:biomes",
+                                "minecraft:terrain","minecraft:features","minecraft:initialize_light","minecraft:light",
+                                "minecraft:spawn","minecraft:full").contains(status)
+                                ||!(document.tag().children().get("structures") instanceof CompoundTag structures))
+                            return calcite.runtime.StockLocateStarts.stored(at,Optional.empty(),Optional.empty());
+                        return calcite.runtime.StockLocateStarts.stored(at,Optional.of(structures),
+                                SavedStructureIndex.rawStartNames(structures));
+                    }
+                });
             }
             public Optional<SavedStructureIndex> savedStarts(ChunkPos at)throws IOException {
-                synchronized(SavedWorldStart.this){
-                    check();
-                    var raw=VoidChunkFrontier.read(region,at);
-                    if(raw.isEmpty())return Optional.empty();
-                    var document=normalizedInput(raw.orElseThrow(),at);
-                    if(!LegacyProtoCompletion.hasSavedStarts(document))return Optional.empty();
-                    // Loading starts does not promote the chunk or write its normalized tags.
-                    try{return Optional.of(SavedStructureIndex.read(at,document.tag().children().get("structures"),false,savedTemplateGeometry));}
-                    catch(IllegalArgumentException invalid){return Optional.empty();} // a duplicate start invalidates the read
-                }
+                return ordinaryRegionRead(dimension,at,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();
+                        var raw=VoidChunkFrontier.read(region,at);
+                        if(raw.isEmpty())return Optional.empty();
+                        var document=normalizedInput(raw.orElseThrow(),at);
+                        if(!LegacyProtoCompletion.hasSavedStarts(document))return Optional.empty();
+                        // Loading starts does not promote the chunk or write its normalized tags.
+                        try{return Optional.of(SavedStructureIndex.read(at,document.tag().children().get("structures"),false,savedTemplateGeometry));}
+                        catch(IllegalArgumentException invalid){return Optional.empty();} // a duplicate start invalidates the read
+                    }
+                });
             }
             public java.util.List<ChunkNbtDocument> neighbors(ChunkPos center)throws IOException {
                 synchronized(SavedWorldStart.this){
@@ -1226,18 +1236,20 @@ public final class SavedWorldStart implements AutoCloseable {
                 return Optional.of(new TicketedStockChunks.BorderProbe(){
                     public boolean missing(ChunkPos at)throws IOException {return inspect(at)==TicketedStockChunks.BorderSlot.MISSING;}
                     public TicketedStockChunks.BorderInput inspect(ChunkPos at)throws IOException {
-                        synchronized(SavedWorldStart.this){
-                            check();
-                            var bytes=VoidChunkFrontier.read(region,at);
-                            if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
-                            var doc=ChunkNbtDocument.read(bytes.orElseThrow());
-                            if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
-                            if(resumableTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
-                            if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at),!named(doc).isEmpty(),realm.bounds()))return TicketedStockChunks.BorderSlot.OCCUPIED;
-                            return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
-                                    ?new TicketedStockChunks.SavedSpawn(doc):realm.flat()?new TicketedStockChunks.SavedFlatDecoration(doc)
-                                    :new TicketedStockChunks.SavedDecoration(doc);
-                        }
+                        return ordinaryRegionRead(dimension,at,()->{
+                            synchronized(SavedWorldStart.this){
+                                check();
+                                var bytes=VoidChunkFrontier.read(region,at);
+                                if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
+                                var doc=ChunkNbtDocument.read(bytes.orElseThrow());
+                                if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                                if(resumableTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
+                                if(!LegacyProtoCompletion.readyToPromote(doc,emptySpawn.test(at),!named(doc).isEmpty(),realm.bounds()))return TicketedStockChunks.BorderSlot.OCCUPIED;
+                                return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
+                                        ?new TicketedStockChunks.SavedSpawn(doc):realm.flat()?new TicketedStockChunks.SavedFlatDecoration(doc)
+                                        :new TicketedStockChunks.SavedDecoration(doc);
+                            }
+                        });
                     }
                 });
             }
@@ -1270,7 +1282,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 return Optional.of(full);
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException {
-                synchronized(SavedWorldStart.this){check();return loaded(at);}
+                return ordinaryRegionRead(dimension,at,()->{
+                    synchronized(SavedWorldStart.this){check();return loaded(at);}
+                });
             }
             public Optional<FreshStockLighting.Full> load(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted)
                     throws IOException {
@@ -1610,7 +1624,10 @@ public final class SavedWorldStart implements AutoCloseable {
                 synchronized(SavedWorldStart.this){
                     var plan=stageOrdinaryRegion(requests).orElse(null);
                     if(plan==null)return false;
-                    pending=stockRegionInbox.submit(plan);
+                    var captured=stagedRegion;
+                    if(captured!=plan)throw new IllegalStateException("foreign stock region capture");
+                    long bytes=captured.rows.stream().mapToLong(row->row.encoded.packed().length).sum();
+                    pending=stockRegionInbox.submit(new StockRegionInbox.Region(dimension,captured.rx,captured.rz),bytes,plan);
                 }
                 try{pending.await();return true;}
                 catch(SupersededStockRegion stale){return false;}

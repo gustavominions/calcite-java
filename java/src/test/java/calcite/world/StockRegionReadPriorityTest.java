@@ -1,0 +1,146 @@
+package calcite.world;
+
+import calcite.runtime.TicketedStockChunks.Storage;
+import calcite.runtime.TicketedStockChunks.Storage.RegionWrite;
+import calcite.runtime.TicketedStockChunks.Storage.SaveRequest;
+import calcite.wire.NbtCodec.*;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+public final class StockRegionReadPriorityTest {
+    private static final String OVER="minecraft:overworld",DEEP="fixture:deep";
+    private static final ChunkPos A=new ChunkPos(0,0),B=new ChunkPos(1,0),C=new ChunkPos(-1,-1),D=new ChunkPos(-2,-1),
+            INDEPENDENT=new ChunkPos(0,-1);
+    private static final StockRegionInbox.Region FIRST=new StockRegionInbox.Region(OVER,0,0),
+            SECOND=new StockRegionInbox.Region(DEEP,-1,-1),OTHER=new StockRegionInbox.Region(OVER,0,-1);
+    private static Storage disk(SavedWorldStart owner,Path root,String dimension)throws Exception{
+        var settings=(CompoundTag)WorldTimeFiles.document(WorldTimeFiles.Image.capture(root.resolve("data/minecraft/world_gen_settings.dat"))).tag();
+        return owner.openStockChunkStorage(dimension,(CompoundTag)settings.children().get("data"),SavedChunkTicks.stockOwner(),FreshStockLighting::project);
+    }
+    private static SaveRequest edit(Storage disk,ChunkPos at,long time)throws Exception{
+        var before=disk.load(at).orElseThrow().document();var tags=new LinkedHashMap<>(before.tag().children());
+        tags.put("LastUpdate",new LongTag(time));tags.put("InhabitedTime",new LongTag(time));
+        return new SaveRequest(at,before,before.withTag(new CompoundTag(tags)),new AtomicBoolean(true));
+    }
+    private static byte[] raw(Path root,String dim,ChunkPos at)throws IOException{
+        try(var reg=AnvilRegionFile.openReadOnly(root.resolve("dimensions/"+dim.replace(':','/')+"/region"),at.regionX(),at.regionZ())){
+            return reg.read(at).orElseThrow();
+        }
+    }
+    private static RegionWrite held(RegionWrite capture,CountDownLatch entered,CountDownLatch release){
+        return new RegionWrite(){
+            public void publish()throws IOException{
+                entered.countDown();
+                try{if(!release.await(10,TimeUnit.SECONDS))throw new IOException("fixture gate timed out");}
+                catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
+                capture.publish();
+            }
+            public void close(){capture.close();}
+        };
+    }
+    private static void waitReads(StockRegionInbox inbox,int count)throws Exception{
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(inbox.pendingReads()<count&&System.nanoTime()<until)Thread.sleep(1);
+        assert inbox.pendingReads()==count:"read was not queued under actual world lease";
+    }
+    private static void physical(Path root,Path logs)throws Exception{
+        try(var owner=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                var clients=Executors.newFixedThreadPool(5)){
+            var over=disk(owner,root,OVER);var deep=disk(owner,root,DEEP);
+            var a=edit(over,A,111);var b=edit(over,B,111);var c=edit(deep,C,222);var d=edit(deep,D,222);
+            byte[] unaffected=raw(root,OVER,INDEPENDENT);
+            boolean expectedStarts=over.savedStarts(INDEPENDENT).isPresent();
+            var first=over.stageOrdinaryRegion(List.of(b,a)).orElseThrow();
+            var second=deep.stageOrdinaryRegion(List.of(d,c)).orElseThrow();
+            var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+            var secondEntered=new CountDownLatch(1);var secondRelease=new CountDownLatch(1);
+            var inbox=owner.stockRegionInbox;
+            var pending1=inbox.submit(FIRST,10,held(first,entered,release));
+            try{
+                assert entered.await(5,TimeUnit.SECONDS);
+                var pending2=inbox.submit(SECOND,10,held(second,secondEntered,secondRelease));
+                // Same-region asks are intentionally submitted first. They must
+                // not overtake the earlier prospective region save.
+                var same=clients.submit(()->deep.load(C).orElseThrow().document().bytes());
+                waitReads(inbox,1);
+                var independent=clients.submit(()->over.load(INDEPENDENT).orElseThrow().document().bytes());
+                var starts=clients.submit(()->over.locateStarts(INDEPENDENT));
+                var probe=clients.submit(()->over.borderProbe().orElseThrow().inspect(INDEPENDENT));
+                var savedStarts=clients.submit(()->over.savedStarts(INDEPENDENT).isPresent());
+                waitReads(inbox,5);
+                assert Arrays.equals(raw(root,DEEP,C),c.expected().bytes());
+                assert !independent.isDone()&&!same.isDone();
+                release.countDown();pending1.await();assert secondEntered.await(5,TimeUnit.SECONDS);
+                assert Arrays.equals(independent.get(1,TimeUnit.SECONDS),unaffected);
+                assert starts.get(1,TimeUnit.SECONDS).read().isPresent();
+                assert probe.get(1,TimeUnit.SECONDS)==calcite.runtime.TicketedStockChunks.BorderSlot.OCCUPIED;
+                assert savedStarts.get(1,TimeUnit.SECONDS)==expectedStarts; // no admission, no writes
+                assert !same.isDone()&&Arrays.equals(raw(root,DEEP,C),c.expected().bytes());
+                secondRelease.countDown();pending2.await();
+                assert Arrays.equals(same.get(5,TimeUnit.SECONDS),c.updated().bytes());
+                assert Arrays.equals(raw(root,OVER,A),a.updated().bytes())&&Arrays.equals(raw(root,DEEP,D),d.updated().bytes());
+                assert Arrays.equals(raw(root,OVER,INDEPENDENT),unaffected);
+                var journal=RescueJournalFrames.read(Files.readAllBytes(logs.resolve("journal-1.bin")));
+                assert journal.problem()==null&&journal.torn()==0&&journal.batches().size()==2;
+                assert journal.batches().get(0).records().getFirst().key().contains("/minecraft/overworld/");
+                assert journal.batches().get(1).records().getFirst().key().contains("/fixture/deep/");
+            }finally{release.countDown();secondRelease.countDown();}
+        }
+    }
+    /** Clock-controlled policy checks still use actual saved-world stage
+     * receipts and real disk reads, rather than running fake writes. */
+    private static void due(Path root,Path logs)throws Exception{
+        var now=new AtomicLong();
+        try(var owner=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                var inbox=new StockRegionInbox(now::get)){
+            var over=disk(owner,root,OVER);var deep=disk(owner,root,DEEP);
+            var a=edit(over,A,333);var b=edit(over,B,333);var c=edit(deep,C,444);var d=edit(deep,D,444);
+            var first=over.stageOrdinaryRegion(List.of(b,a)).orElseThrow();
+            var second=deep.stageOrdinaryRegion(List.of(d,c)).orElseThrow();
+            var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+            var enterSecond=new CountDownLatch(1);var releaseSecond=new CountDownLatch(1);
+            var didRead=new AtomicBoolean();
+            var w1=inbox.submit(FIRST,10,held(first,entered,release));
+            try{
+                assert entered.await(5,TimeUnit.SECONDS);
+                var w2=inbox.submit(SECOND,10,held(second,enterSecond,releaseSecond));
+                var read=inbox.ask(OTHER,()->{didRead.set(true);return over.load(INDEPENDENT).orElseThrow().document().bytes();});
+                assert read!=null;
+                now.set(StockRegionInbox.WRITE_WAIT_NS);release.countDown();w1.await();
+                assert enterSecond.await(5,TimeUnit.SECONDS)&&!didRead.get():"overdue region did not precede independent ask";
+                releaseSecond.countDown();w2.await();assert Arrays.equals(read.await(),raw(root,OVER,INDEPENDENT));
+            }finally{release.countDown();releaseSecond.countDown();}
+        }
+    }
+    private static void closedAsk(Path root,Path logs)throws Exception{
+        try(var owner=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                var client=Executors.newSingleThreadExecutor()){
+            var disk=disk(owner,root,OVER);var a=edit(disk,A,555);var b=edit(disk,B,555);
+            var capture=disk.stageOrdinaryRegion(List.of(a,b)).orElseThrow();
+            var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+            var inbox=owner.stockRegionInbox;var pending=inbox.submit(FIRST,10,held(capture,entered,release));
+            byte[] beforeA=raw(root,OVER,A),beforeB=raw(root,OVER,B);
+            try{
+                assert entered.await(5,TimeUnit.SECONDS);
+                var ask=client.submit(()->disk.load(INDEPENDENT));waitReads(inbox,1);
+                owner.close();release.countDown();
+                try{pending.await();throw new AssertionError("closed queued stage published");}
+                catch(IOException|IllegalStateException expected){}
+                try{ask.get(5,TimeUnit.SECONDS);throw new AssertionError("closed queued ask entered old owner");}
+                catch(ExecutionException expected){assert expected.getCause() instanceof IllegalStateException;}
+                assert Arrays.equals(beforeA,raw(root,OVER,A))&&Arrays.equals(beforeB,raw(root,OVER,B));
+            }finally{release.countDown();}
+        }
+    }
+    public static void main(String[] args)throws Exception{
+        var scratch=Files.createTempDirectory("stock-region-read-priority");
+        try{
+            var root=Files.createDirectory(scratch.resolve("world"));var logs=Files.createDirectory(scratch.resolve("logs"));
+            SavedWorldStartTest.setUp(root);physical(root,logs);due(root,logs);closedAsk(root,logs);
+            System.out.println("stock region read priority: four actual disjoint reads overtake queued second region; same-region read sees only committed image; overdue region wins at exact native one-second boundary; closed lease refuses queued ask");
+        }finally{try(var walk=Files.walk(scratch)){for(var path:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
+    }
+}

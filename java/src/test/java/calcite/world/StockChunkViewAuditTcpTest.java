@@ -39,6 +39,8 @@ public final class StockChunkViewAuditTcpTest {
             int ticks=0,arrivals=0,misses=0,hits=0,publications=0;
             var readyByRealm=new HashMap<String,Map<ChunkPos,StockReadyReceipt>>();
             var lastByRealm=new HashMap<String,Long>();
+            var workCuts=new HashMap<String,WorkTurn>();
+            int workTurns=0,workJobs=0;
             for(var event:decoded.records()){
                 if(event.tag()==ReplayInputTape.TICK)ticks++;
                 if(event.tag()==StockReadyReceipt.TAG){
@@ -48,6 +50,24 @@ public final class StockChunkViewAuditTcpTest {
                     lastByRealm.put(receipt.dimension(),receipt.order());
                     readyByRealm.computeIfAbsent(receipt.dimension(),k->new HashMap<>()).put(receipt.position(),receipt);
                     publications++;continue;
+                }
+                if(event.tag()==StockWorkReceipt.TAG){
+                    var receipt=StockWorkReceipt.decode(event.body());String dim=receipt.dimension();
+                    switch(receipt.cut()){
+                        case StockWorkReceipt.Begin b->{
+                            if(workCuts.putIfAbsent(dim,new WorkTurn(b))!=null)throw new AssertionError("nested work turn");
+                        }
+                        case StockWorkReceipt.Attempt a->workCuts.get(dim).attempt(a);
+                        case StockWorkReceipt.Job j->{workCuts.get(dim).job(j);workJobs++;}
+                        case StockWorkReceipt.Result r->{
+                            if(r.ready()&&!readyByRealm.getOrDefault(dim,Map.of()).containsKey(r.position()))
+                                throw new AssertionError("queue FULL observation lacks prior authoritative publication");
+                            workCuts.get(dim).result(r);
+                        }
+                        case StockWorkReceipt.Capacity c->workCuts.get(dim).capacity(c);
+                        case StockWorkReceipt.End e->{workCuts.remove(dim).finish(e);workTurns++;}
+                    }
+                    continue;
                 }
                 if(event.tag()!=StockViewReceipt.TAG)continue;
                 var receipt=StockViewReceipt.decode(event.body());
@@ -62,6 +82,8 @@ public final class StockChunkViewAuditTcpTest {
                     case ACCEPTED_BATCH->batches.computeIfAbsent(receipt.connection(),k->new ArrayList<>()).add(receipt.positions());
                 }
             }
+            if(!workCuts.isEmpty()||workTurns==0||workJobs==0)throw new AssertionError("missing work turns/job admission");
+            System.out.println(workTurns+" complete queue turns, "+workJobs+" actual job submissions");
             if(publications==0||hits==0||misses==0||arrivals==0||wire.size()!=2||batches.size()!=2)throw new AssertionError("missing real owner cuts");
             int i=0;for(var observed:batches.values()){
                 var actual=wire.get(i++);if(actual.current!=null||actual.batches.size()<3||!actual.batches.equals(observed))
@@ -174,6 +196,37 @@ public final class StockChunkViewAuditTcpTest {
     private static String name(byte[] p)throws Exception{return PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(p).varInt());}
     private static void drain(SavedWorldTcpAdmissionTest.Client c,WireCuts trace)throws Exception{
         for(int i=0;i<512;i++){var p=c.next();if(p==null)return;trace.observe(p);}throw new AssertionError("did not drain");
+    }
+    private static final class WorkTurn {
+        final StockWorkReceipt.Begin begin;
+        final List<ChunkPos> full=new ArrayList<>();
+        StockWorkReceipt.Attempt pending;boolean capacity;
+        WorkTurn(StockWorkReceipt.Begin begin){this.begin=begin;}
+        void attempt(StockWorkReceipt.Attempt a){
+            if(pending!=null||capacity==(a.stage()==StockWorkReceipt.Stage.POLL_FULL))
+                throw new AssertionError("wrong work attempt phase");
+            if(a.stage()!=StockWorkReceipt.Stage.START_BORDER&&!begin.demand().contains(a.position()))
+                throw new AssertionError("FULL attempt outside settled demand");
+            pending=a;
+        }
+        void job(StockWorkReceipt.Job j){
+            if(pending==null||!pending.position().equals(j.position())||pending.holder()!=j.holder()||pending.epoch()!=j.epoch())
+                throw new AssertionError("job lacks actual demand attempt");
+        }
+        void result(StockWorkReceipt.Result r){
+            if(pending==null||r.stage()!=pending.stage()||!r.position().equals(pending.position()))
+                throw new AssertionError("result without its attempted job");
+            if(r.ready())full.add(r.position());
+            pending=null;
+        }
+        void capacity(StockWorkReceipt.Capacity c){
+            if(pending!=null||capacity||c.slots()!=Math.min(begin.budget(),Math.max(0,c.limit()-c.inFlight())))
+                throw new AssertionError("wrong work capacity cut");
+            capacity=true;
+        }
+        void finish(StockWorkReceipt.End e){
+            if(pending!=null||!capacity||!e.full().equals(full))throw new AssertionError("wrong queue FULL cut");
+        }
     }
     private static final class WireCuts {
         final List<List<ChunkPos>> batches=new ArrayList<>();

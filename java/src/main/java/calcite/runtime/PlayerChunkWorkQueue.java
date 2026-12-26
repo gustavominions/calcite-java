@@ -22,22 +22,30 @@ final class PlayerChunkWorkQueue {
 
     Set<ChunkPos> advance(int budget,BiConsumer<ChunkPos,IOException> unavailable){
         if(budget<0)throw new IllegalArgumentException("negative chunk work budget");
+        boolean audit=level.beginChunkWorkAudit();
+        try{
+            var full=advance(budget,unavailable,audit);
+            if(audit)level.workReceipt(new StockWorkReceipt.End(List.copyOf(full)));
+            return full;
+        }finally{if(audit)level.endChunkWorkAudit();}
+    }
+    private Set<ChunkPos> advance(int budget,BiConsumer<ChunkPos,IOException> unavailable,boolean audit){
         List<ChunkPos> demand=level.fullDemand();
+        if(audit)level.workReceipt(new StockWorkReceipt.Begin(budget,demand));
         var full=new LinkedHashSet<ChunkPos>();
         var candidates=new ArrayList<Candidate>();
         int order=0;
         for(var at:demand){
             if(level.hasWork(at)){
-                try{
-                    level.startWork(at,false);
-                }catch(IOException failure){unavailable.accept(at,failure);}
-                if(level.available(at))full.add(at);
+                attempt(StockWorkReceipt.Stage.POLL_FULL,at,unavailable,full,audit);
             }else if(budget>0){
                 candidates.add(new Candidate(at,level.playerDistance(at),level.loadingLevel(at),order));
             }
             order++;
         }
-        int slots=Math.min(budget,Math.max(0,level.flightLimit()-level.inFlight()));
+        int limit=level.flightLimit(),inFlight=level.inFlight();
+        int slots=Math.min(budget,Math.max(0,limit-inFlight));
+        if(audit)level.workReceipt(new StockWorkReceipt.Capacity(limit,inFlight,slots));
         if(slots==0)return full;
         // Distance is the settled player graph's Chebyshev distance. Ties preserve
         // the holder registration order, and non-player demands retain load priority.
@@ -46,17 +54,24 @@ final class PlayerChunkWorkQueue {
         for(var candidate:candidates){
             if(slots==0)break;
             var at=candidate.position();
-            try{
-                if(level.startWork(at,true))slots--;
-            }catch(IOException failure){unavailable.accept(at,failure);}
+            if(attempt(StockWorkReceipt.Stage.START_FULL,at,unavailable,full,audit))slots--;
         }
         // Level 34 asks for decoration only; it must not use a slot ahead of current FULL demand.
         if(slots>0)for(var at:level.borderDemand()){
             if(slots==0)break;
-            try{
-                if(level.startWork(at,true))slots--;
-            }catch(IOException failure){unavailable.accept(at,failure);}
+            if(attempt(StockWorkReceipt.Stage.START_BORDER,at,unavailable,full,audit))slots--;
         }
         return full;
+    }
+    private boolean attempt(StockWorkReceipt.Stage stage,ChunkPos at,BiConsumer<ChunkPos,IOException> unavailable,
+                            Set<ChunkPos> full,boolean audit){
+        if(audit)level.workAttempt(stage,at);
+        boolean started=false,failed=false;
+        try{started=level.startWork(at,stage!=StockWorkReceipt.Stage.POLL_FULL);}
+        catch(IOException failure){failed=true;unavailable.accept(at,failure);}
+        boolean ready=stage==StockWorkReceipt.Stage.POLL_FULL&&level.available(at);
+        if(ready)full.add(at);
+        if(audit)level.workReceipt(new StockWorkReceipt.Result(stage,at,started,ready,failed));
+        return started;
     }
 }
