@@ -192,6 +192,11 @@ public final class StockPlayerCommands {
     public static Optional<List<byte[]>> namedTime(String command,int permission,boolean feedback,String dimension,
             calcite.wire.PinnedVanillaRegistrySnapshot registries,PreparedCohortService.TicketedWorld world,
             PreparedCohortService.CommandAccess access)throws IOException {
+        return namedTime(command,permission,feedback,dimension,registries,world,access,null);
+    }
+    public static Optional<List<byte[]>> namedTime(String command,int permission,boolean feedback,String dimension,
+            calcite.wire.PinnedVanillaRegistrySnapshot registries,PreparedCohortService.TicketedWorld world,
+            PreparedCohortService.CommandAccess access,PreparedCohortService.Player source)throws IOException {
         if(permission<2||permission>4||!command.startsWith("time of "))return Optional.empty();
         int end=command.indexOf(' ',8);
         if(end<0)return Optional.empty();
@@ -201,8 +206,9 @@ public final class StockPlayerCommands {
         String action="time "+command.substring(end+1);
         var control=timeControl(action,permission);
         var edit=timeEdit(action,permission);
+        var marker=world.stockTimeMarkersAvailable()?timeMarker(action,permission):Optional.<String>empty();
         boolean query=action.equals("time query time");
-        if(control.isEmpty()&&edit.isEmpty()&&!query)return Optional.empty();
+        if(control.isEmpty()&&edit.isEmpty()&&marker.isEmpty()&&!query)return Optional.empty();
         if(!registries.verifiedExport()||(!name.equals("minecraft:overworld")&&!name.equals("minecraft:the_end"))
                 ||registries.networkId(CLOCK_REGISTRY,name).isEmpty())
             return commandReply(true,true,"argument.resource.not_found",
@@ -211,6 +217,7 @@ public final class StockPlayerCommands {
         if(clock.isEmpty()||!clock.orElseThrow().name().equals(name))return Optional.of(noClock(dimension));
         if(control.isPresent())return Optional.of(applyTimeControl(control.orElseThrow(),clock,dimension,world,access,feedback));
         if(edit.isPresent())return Optional.of(applyTimeEdit(edit.orElseThrow(),clock,dimension,world,access,feedback));
+        if(marker.isPresent())return Optional.of(applyTimeMarker(marker.orElseThrow(),clock,dimension,world,access,feedback,source));
         var selected=clock.orElseThrow();
         return commandReply(feedback,false,"commands.time.query.absolute",new TranslatableText.Text(new StringTag(name)),
                 new TranslatableText.Number(new LongTag(selected.totalTicks())));
@@ -290,6 +297,46 @@ public final class StockPlayerCommands {
             if(ticks<Integer.MIN_VALUE||ticks>Integer.MAX_VALUE||!add&&ticks<0)return Optional.empty();
             return Optional.of(new TimeEdit(add,(int)ticks));
         } catch(NumberFormatException invalid) { return Optional.empty(); }
+    }
+    /** Native time set first tries a numeric time, then a resource_location marker. */
+    public static Optional<String> timeMarker(String command,int permission){
+        if(permission<2||permission>4||!command.startsWith("time set ")||timeEdit(command,permission).isPresent())
+            return Optional.empty();
+        String token=command.substring(9);
+        if(token.length()>128||!token.matches("(?:[a-z0-9_.-]*:)?[a-z0-9_./-]+"))return Optional.empty();
+        return Optional.of(token.indexOf(':')<0?"minecraft:"+token:token.startsWith(":")?"minecraft"+token:token);
+    }
+    public static List<byte[]> applyTimeMarker(String marker,Optional<calcite.world.SavedWorldClocks.Clock> clock,
+            String dimension,PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,
+            boolean feedback)throws IOException {
+        return applyTimeMarker(marker,clock,dimension,world,access,feedback,null);
+    }
+    public static List<byte[]> applyTimeMarker(String marker,Optional<calcite.world.SavedWorldClocks.Clock> clock,
+            String dimension,PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,
+            boolean feedback,PreparedCohortService.Player source)throws IOException {
+        if(clock.isEmpty())return noClock(dimension);
+        String name=clock.orElseThrow().name();
+        var result=world.moveTimeMarker(name,marker);
+        access.publishClockChanges();
+        var named=new TranslatableText.Text(new StringTag(name));
+        var marked=new TranslatableText.Text(new StringTag(marker));
+        return switch(result){
+            case MISSING->commandReply(true,true,"commands.time.no_time_marker_found",marked,named).orElseThrow();
+            case ALREADY->commandReply(true,true,"commands.time.set.already_at_time_marker",named,marked).orElseThrow();
+            case MOVED->{
+                if(!feedback)yield List.of();
+                var message=new TranslatableText("commands.time.set.time_marker",Optional.empty(),List.of(named,marked)).toNbt();
+                if(source!=null){
+                    var admin=new TranslatableText("chat.type.admin",Optional.empty(),List.of(
+                            new TranslatableText.Text(new StringTag(source.name())),new TranslatableText.Text(message))).toNbt();
+                    var fields=new java.util.HashMap<>(admin.children());
+                    fields.put("color",new StringTag("gray"));
+                    fields.put("italic",new ByteTag((byte)1));
+                    access.notifyAdmins(source.id(),new PlayChatPresentation.SystemMessage(new CompoundTag(fields),false).encode());
+                }
+                yield List.of(new PlayChatPresentation.SystemMessage(message,false).encode());
+            }
+        };
     }
     public static List<byte[]> applyTimeEdit(TimeEdit edit,Optional<calcite.world.SavedWorldClocks.Clock> clock,
             String dimension,PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,

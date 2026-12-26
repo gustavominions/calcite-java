@@ -75,10 +75,17 @@ public final class StockScoreboardCommands {
         for(Tag tag:list(data.children().get("Objectives")))if(tag instanceof CompoundTag obj) {
             String name=str(obj,"Name","");if(!name.isEmpty())objectives.put(name,obj);
         }
+        int badScores=0;
         for(Tag tag:list(data.children().get("PlayerScores")))if(tag instanceof CompoundTag score) {
             var key=new ScoreKey(str(score,"Name",""),str(score,"Objective",""));
-            if(objectives.containsKey(key.objective))scores.put(key,score);
+            if(objectives.containsKey(key.objective)){
+                if(score.children().containsKey("Score")&&!numeric(score.children().get("Score")))badScores++;
+                scores.put(key,canonicalScore(score));
+            }
         }
+        if(badScores!=0)System.getLogger(StockScoreboardCommands.class.getName()).log(System.Logger.Level.WARNING,
+                "Failed to parse saved data for 'SavedDataType[minecraft:scoreboard]': "+
+                String.join("; ",java.util.Collections.nCopies(badScores,"Not a number")));
         if(data.children().get("DisplaySlots") instanceof CompoundTag displays)
             for(var e:displays.children().entrySet()) {
                 var slot=slot(e.getKey());
@@ -106,7 +113,30 @@ public final class StockScoreboardCommands {
     private static String str(CompoundTag tag,String name,String fallback){
         return tag.children().get(name) instanceof StringTag s?s.value():fallback;
     }
-    private static int value(CompoundTag tag){return tag!=null&&tag.children().get("Score") instanceof IntTag n?n.value():0;}
+    private static boolean numeric(Tag value){
+        return switch(value){
+            case ByteTag t -> true;case ShortTag t -> true;case IntTag t -> true;case LongTag t -> true;
+            case FloatTag t -> true;case DoubleTag t -> true;case null,default -> false;
+        };
+    }
+    /** Native Score.Packed Codec.INT uses Number.intValue, not NBT getIntOr
+     * (floating values truncate rather than floor). Missing/invalid is zero. */
+    private static int value(CompoundTag tag){
+        if(tag==null)return 0;
+        return switch(tag.children().get("Score")){
+            case ByteTag n -> n.value();case ShortTag n -> n.value();case IntTag n -> n.value();
+            case LongTag n -> (int)n.value();case FloatTag n -> (int)n.value();case DoubleTag n -> (int)n.value();
+            case null,default -> 0;
+        };
+    }
+    // Detached state only; durable still names the original captured file.
+    // Preserve other score fields, including opaque content and lock state.
+    private static CompoundTag canonicalScore(CompoundTag tag){
+        Tag raw=tag.children().get("Score");
+        if(raw==null||raw instanceof IntTag already&&already.value()!=0)return tag;
+        int value=value(tag);
+        return with(tag,"Score",value==0?null:new IntTag(value));
+    }
     /** Detached scoreboard data for owner-thread chat presentation. */
     public synchronized CompoundTag chatData(){return new CompoundTag(new LinkedHashMap<>(other));}
     private static CompoundTag with(CompoundTag tag,String key,Tag value) {
@@ -255,7 +285,7 @@ public final class StockScoreboardCommands {
 
     private void putScore(ScoreKey key,CompoundTag score){
         if(!holderNames.contains(key.holder))holderNames=holderNames.added(key.holder);
-        scores.put(key,score);
+        scores.put(key,canonicalScore(score));
     }
     private void restoreCommitted(){
         restore(committed);
@@ -264,7 +294,7 @@ public final class StockScoreboardCommands {
     }
     private static CompoundTag newScore(String holder,String objective) {
         return new CompoundTag(Map.of("Name",new StringTag(holder),"Objective",new StringTag(objective),
-                "Score",new IntTag(0),"Locked",new ByteTag((byte)1)));
+                "Locked",new ByteTag((byte)1)));
     }
     private static boolean autoUpdate(CompoundTag objective){
         return switch(objective.children().get("display_auto_update")){

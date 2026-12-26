@@ -89,6 +89,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         final boolean hardcore;
         boolean difficultyChanged;
         private SavedWorldStart.StockClockSave clockSave;
+        private List<calcite.world.StockTimeMarker> timeMarkers;
         private final java.util.Map<String,String> defaultClock=new java.util.HashMap<>();
         private record ClockNotice(String dimension,long age,List<PinnedJoinWire.NamedClock> readings){}
         private final java.util.List<ClockNotice> clockNotices=new java.util.ArrayList<>();
@@ -181,6 +182,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             clocks=new WorldClockBanks(clocks.global().withTime(name,value,!add),clocks.overrides());
             changed.add(name);
             return new PreparedCohortService.TicketedWorld.ClockChange(name,value,true);
+        }
+        PreparedCohortService.TicketedWorld.MarkerMove marker(String name,String marker){
+            if(timeMarkers==null)throw new IllegalStateException("stock time markers are unavailable");
+            var old=globalClock(name);
+            var selected=timeMarkers.stream().filter(m->m.clock().equals(name)&&m.name().equals(marker)).findFirst();
+            var result=selected.isEmpty()?PreparedCohortService.TicketedWorld.MarkerMove.MISSING:
+                    selected.orElseThrow().occursAt(old.totalTicks())?PreparedCohortService.TicketedWorld.MarkerMove.ALREADY:
+                            PreparedCohortService.TicketedWorld.MarkerMove.MOVED;
+            boolean move=result==PreparedCohortService.TicketedWorld.MarkerMove.MOVED;
+            long value=move?selected.orElseThrow().resolveTo(old.totalTicks()):old.totalTicks();
+            // Native move_to_marker always calls clock_changed, even for missing/already.
+            clocks=new WorldClockBanks(clocks.global().withTime(name,value,move),clocks.overrides());
+            changed.add(name);
+            return result;
         }
         boolean pause(String name,boolean paused) {
             if(globalClock(name).paused()==paused)return false;
@@ -662,6 +677,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public void bindPlayerPushUp(java.util.function.BiConsumer<String,calcite.game.BlockPos> pushUp) {
             check();playerPushUp=Objects.requireNonNull(pushUp);
         }
+        /** Only the existing verified vanilla-only pack selection owns these stock markers. */
+        public void bindTimeMarkers(SavedWorldStart save,calcite.world.EnvironmentOracle environment){
+            check();
+            if(save.dataPacks().enabled().equals(List.of("vanilla")))timeline.timeMarkers=environment.timeMarkers();
+        }
         public void spawnSky(SavedWorldStart save,calcite.world.EnvironmentOracle environment,StockWeatherCycle weather,
                              StockSpawnSettings biomeWeather){
             check();
@@ -787,6 +807,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public TicketedStockSimulation simulation(String dimension){return world(dimension).simulation;}
         @Override public long gameTime(){check();return timeline.gameTime;}
         @Override public java.util.OptionalLong authoritativeGameTime(){check();return java.util.OptionalLong.of(timeline.gameTime);}
+        @Override public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension){
+            world(dimension);String name=timeline.defaultClock.get(dimension);
+            return name==null?java.util.Optional.empty():commandClock(dimension,name,false);
+        }
         @Override public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension,String name,boolean global) {
             world(dimension);
             var bank=global?timeline.clocks.global():timeline.clocks.effective(dimension);
@@ -816,6 +840,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         public java.util.Optional<byte[]> drainDifficultyUpdate(){check();return timeline.drainDifficulty();}
         public PreparedCohortService.TicketedWorld.ClockChange changeClock(String name,boolean add,int amount) {
             check();return timeline.change(name,add,amount);
+        }
+        @Override public boolean stockTimeMarkersAvailable(){check();return timeline.timeMarkers!=null;}
+        @Override public List<String> shownTimeMarkers(String clock){
+            check();
+            return timeline.timeMarkers==null?List.of():timeline.timeMarkers.stream()
+                    .filter(m->m.clock().equals(clock)&&m.shown()).map(calcite.world.StockTimeMarker::name).toList();
+        }
+        @Override public PreparedCohortService.TicketedWorld.MarkerMove moveTimeMarker(String clock,String marker){
+            check();return timeline.marker(clock,marker);
         }
         @Override public boolean pauseClock(String name,boolean paused) {
             check();return timeline.pause(name,paused);

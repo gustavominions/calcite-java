@@ -375,6 +375,14 @@ final class OnlineServer {
                             world.changeClock(clock.orElseThrow().name(),edit.orElseThrow().add(),edit.orElseThrow().amount());
                             return Optional.of(List.of());
                         }
+                        if(world.stockTimeMarkersAvailable()){
+                            var marker=StockPlayerCommands.timeMarker(command,permission);
+                            if(marker.isPresent()){
+                                var clock=world.commandClock("minecraft:overworld");
+                                if(clock.isPresent())world.moveTimeMarker(clock.orElseThrow().name(),marker.orElseThrow());
+                                return Optional.of(List.of());
+                            }
+                        }
                         if(permission>=2&&parts.length>=2&&parts.length<=3&&parts[0].equals("weather")) {
                             var kind=switch(parts[1]) {
                                 case "clear"->calcite.runtime.StockWeatherCommands.Kind.CLEAR;
@@ -404,8 +412,10 @@ final class OnlineServer {
                     public calcite.wire.CommandTreePacket.Tree commandTree(PreparedCohortService.Player player,
                             calcite.wire.CommandTreePacket.Tree stock){
                         int permission=operatorLevel(player.id());
+                        var world=liveWorld.get();
+                        var markers=calcite.command.StockCommandTree.withTimeMarkers(stock,permission,world!=null&&world.stockTimeMarkersAvailable());
                         return calcite.command.StockCommandTree.withTickControls(
-                                calcite.command.StockCommandTree.withDialogs(stock,permission),permission);
+                                calcite.command.StockCommandTree.withDialogs(markers,permission),permission);
                     }
                     public boolean continuePlaying(long tick, List<PreparedCohortService.Player> players) {
                         plugins.dispatch(event("tick_end", Map.of("tick", number(tick))));
@@ -475,6 +485,10 @@ final class OnlineServer {
                         if(world!=null){
                             var rules=calcite.command.StockGameRuleSuggestions.suggestions(request,operatorLevel(player.id()),world::stockGameRules);
                             if(rules.isPresent())return rules.orElseThrow();
+                        }
+                        if(world!=null&&world.stockTimeMarkersAvailable()){
+                            var markers=calcite.command.StockTimeMarkerSuggestions.suggestions(request,operatorLevel(player.id()),player.dimension(),world);
+                            if(markers.isPresent())return markers.orElseThrow();
                         }
                         var scalar=calcite.command.StockScalarSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->calcite.runtime.StockExecuteCommand.completionDimensions(world),
@@ -569,7 +583,7 @@ final class OnlineServer {
                             return Optional.of(StockPlayerCommands.difficultyChange(wanted,changed,commandFeedback.get()));
                         }
                         var namedTime=StockPlayerCommands.namedTime(command,permission,commandFeedback.get(),
-                                player.dimension(),registry,world,access);
+                                player.dimension(),registry,world,access,player);
                         if(namedTime.isPresent())return namedTime;
                         var clock=world.commandClock(player.dimension());
                         var control=StockPlayerCommands.timeControl(command,permission);
@@ -578,6 +592,11 @@ final class OnlineServer {
                         var edit=StockPlayerCommands.timeEdit(command,permission);
                         if(edit.isPresent())return Optional.of(StockPlayerCommands.applyTimeEdit(
                                 edit.orElseThrow(),clock,player.dimension(),world,access,commandFeedback.get()));
+                        if(world.stockTimeMarkersAvailable()){
+                            var marker=StockPlayerCommands.timeMarker(command,permission);
+                            if(marker.isPresent())return Optional.of(StockPlayerCommands.applyTimeMarker(
+                                    marker.orElseThrow(),clock,player.dimension(),world,access,commandFeedback.get(),player));
+                        }
                         long gameTime=world.time(registry,player.dimension(),null).gameTime();
                         return StockPlayerCommands.execute(command,players,opts.players,commandFeedback.get(),
                                 permission,new StockPlayerCommands.World(java.util.Objects.requireNonNull(commandWorld.get()).seed(),

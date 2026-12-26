@@ -38,6 +38,7 @@ final class EnvironmentAssets {
     private final Set<String> clocks = new HashSet<>();
     private final Map<String,Set<String>> commandNames = new HashMap<>();
 
+    private List<StockTimeMarker> timeMarkers=List.of();
     private Map<String, String> language;
     private StockDensityAssets stockDensity;
     private BundledJsonTree componentJson;
@@ -90,10 +91,12 @@ final class EnvironmentAssets {
             if(functions.isEmpty()||routers.isEmpty()) throw new IOException("missing stock density resources");
             result.stockDensity=new StockDensityAssets(functions,routers);
         }
+        result.timeMarkers=StockTimeMarker.read(result.timelines);
         result.commandNames.replaceAll((key,names) -> Set.copyOf(names));
         return result;
     }
 
+    List<StockTimeMarker> timeMarkers(){return timeMarkers;}
     Map<String, String> language() { return language; }
     StockDensityAssets stockDensity() { return stockDensity; }
     BundledJsonTree componentJson() { return componentJson; }

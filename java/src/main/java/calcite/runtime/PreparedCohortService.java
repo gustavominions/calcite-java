@@ -435,6 +435,12 @@ public final class PreparedCohortService {
         default ClockChange changeClock(String name,boolean add,int amount)throws IOException {
             throw new IOException("world clock writes are unavailable");
         }
+        enum MarkerMove { MISSING, ALREADY, MOVED }
+        default boolean stockTimeMarkersAvailable(){return false;}
+        default List<String> shownTimeMarkers(String clock){return List.of();}
+        default MarkerMove moveTimeMarker(String clock,String marker)throws IOException{
+            throw new IOException("world time markers are unavailable");
+        }
         /** Move this dimension's effective day clock to its next morning marker. */
         default boolean skipNight(String dimension)throws IOException {return false;}
         default boolean pauseClock(String name,boolean paused)throws IOException {

@@ -34,6 +34,8 @@ public final class EnvironmentOracle {
         return new EnvironmentOracle(EnvironmentAssets.load(bundle,language,false));
     }
 
+    public List<StockTimeMarker> timeMarkers(){return assets.timeMarkers();}
+
     public StockDensityAssets stockDensity() { return assets.stockDensity(); }
 
     /** Sample the dimension's gameplay sky light using its clock and current weather. */

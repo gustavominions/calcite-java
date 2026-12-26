@@ -264,6 +264,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.world.SavedWorldClocks.Clock> commandClock(String dimension,String name,boolean global){
                 return world.commandClock(dimension,name,global);
             }
+            public boolean stockTimeMarkersAvailable(){return world.stockTimeMarkersAvailable();}
+            public List<String> shownTimeMarkers(String clock){return world.shownTimeMarkers(clock);}
+            public MarkerMove moveTimeMarker(String clock,String marker){return world.moveTimeMarker(clock,marker);}
             public ClockChange changeClock(String name,boolean add,int amount) {
                 return world.changeClock(name,add,amount);
             }
@@ -303,6 +306,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 world.bindItems(save,ids);
                 world.bindSheepColors(crafting);
                 world.spawnSettings(spawnSettings);
+                if(replaySeeds==null)world.bindTimeMarkers(save,spawnEnvironment);
                 world.spawnSky(save,spawnEnvironment,weather,spawnSettings);
             }
             public void bindPlayerPushUp(java.util.function.BiConsumer<String,BlockPos> pushUp) {

@@ -198,9 +198,16 @@ public final class LivePlayWorld {
                 !LiveChunkEditor.canReplace(loaded.get(),position(vein),state))return false;
         var edit=level.lighting().replace(position(vein),state);
         if(edit.isEmpty())return false;
+        var changes=catalystReceipt(at,origin,expected,cursors,edit.get().changes());
+        var combinedEdit=new LiveChunkEditor.Edit(edit.get().block(),changes,edit.get().lights());
+        finishReplacement(combinedEdit,current.getAsInt(),3);
+        return true;
+    }
+    private List<LiveChunkEditor.Change> catalystReceipt(ChunkPos at,BlockPos origin,CompoundTag expected,
+                                                         ListTag cursors,List<LiveChunkEditor.Change> input){
         var changes=new ArrayList<LiveChunkEditor.Change>();
         boolean combined=false;
-        for(var change:edit.get().changes()){
+        for(var change:input){
             if(!change.position().equals(at)){changes.add(change);continue;}
             var root=new LinkedHashMap<>(change.document().tag().children());
             var rows=new ArrayList<Tag>(((ListTag)root.get("block_entities")).elements());
@@ -217,8 +224,46 @@ public final class LivePlayWorld {
             combined=true;
         }
         if(!combined)throw new IllegalStateException("isolated edit missing held column receipt");
-        var combinedEdit=new LiveChunkEditor.Edit(edit.get().block(),changes,edit.get().lights());
-        finishReplacement(combinedEdit,current.getAsInt(),3);
+        return changes;
+    }
+    /** Read-only preflight before the substrate cursor consumes a random draw. */
+    boolean canEditCatalystSubstrate(BlockPos origin,CompoundTag expected,BlockPos vein,int oldVein,int newVein,
+                                     BlockPos substrate)throws IOException{
+        check();
+        if(!origin.chunk().equals(vein.chunk())||!origin.chunk().equals(substrate.chunk())||
+                !new StringTag("minecraft:sculk_catalyst").equals(expected.children().get("id")))return false;
+        var at=new ChunkPos(origin.x()>>4,origin.z()>>4);
+        var loaded=level.editable(at);var old=level.block(substrate);var veinState=level.block(vein);
+        return loaded.isPresent()&&old.isPresent()&&veinState.isPresent()&&veinState.getAsInt()==oldVein&&
+                LiveCatalystCursors.validSubstrateEdit(vein,substrate,old.getAsInt(),oldVein,newVein)&&
+                blockEntity(vein).isEmpty()&&blockEntity(substrate).isEmpty()&&
+                blockEntity(origin).filter(expected::equals).isPresent()&&
+                LiveChunkEditor.canReplace(loaded.get(),position(substrate),LiveCatalystCursors.substrateSculk())&&
+                LiveChunkEditor.canReplace(loaded.get(),position(vein),newVein);
+    }
+    /** Two isolated plain edits plus the cursor row in the same physical column.
+     * The caller has proved that both sets of ordinary neighboring updates
+     * are inert and the substrate's original collision shape is full. */
+    boolean editCatalystSubstrate(BlockPos origin,CompoundTag expected,ListTag cursors,
+                                  BlockPos vein,int oldVein,int newVein,BlockPos substrate)throws IOException{
+        check();flush();
+        if(!canEditCatalystSubstrate(origin,expected,vein,oldVein,newVein,substrate))return false;
+        var at=new ChunkPos(origin.x()>>4,origin.z()>>4);
+        int old=level.block(substrate).orElseThrow(),sculk=LiveCatalystCursors.substrateSculk();
+        var lighting=level.lighting();
+        if(lighting.editBlock(position(substrate),sculk)!=old||
+                lighting.editBlock(position(vein),newVein)!=oldVein)
+            throw new IllegalStateException("isolated substrate changed after preflight");
+        var step=lighting.finishStep();
+        var changes=catalystReceipt(at,origin,expected,cursors,step.changes());
+        // Both palettes, the cursor and final light layers are persisted
+        // before either ordinary block notification sees them. Preserve the
+        // source edit order. The two blocks are plain, not entity transitions.
+        queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(substrate.pack(),sculk),
+                changes,step.lights()),old,3);
+        queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(vein.pack(),newVein),
+                List.of(),List.of()),oldVein,3);
+        flush();
         return true;
     }
     /** Verify a trusted plugin binding refers to this live level. */
@@ -399,12 +444,15 @@ public final class LivePlayWorld {
     }
 
     private void finishReplacement(LiveChunkEditor.Edit edit, int before, int flags) throws IOException {
+        queueReplacement(edit,before,flags);
+        flush();
+    }
+    private void queueReplacement(LiveChunkEditor.Edit edit, int before, int flags) throws IOException {
         for (var delta : edit.changes()) {
             var prior = level.full(delta.position()).orElseThrow(() -> new IOException("edited column lost its ticket"));
             pending.put(delta.position(), new FreshStockLighting.Full(delta.packet(), prior.ticks(), delta.document()));
         }
         publications.addLast(new Publication(edit, flags, before));
-        flush();
     }
     /** Retry outstanding writes before releasing the owner. Failed entries remain pending. */
     public void flush() throws IOException {

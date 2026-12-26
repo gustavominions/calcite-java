@@ -263,6 +263,29 @@ public final class StockCommandTree {
         return index;
     }
 
+    /** The existing op-only time owner gains the native resource-location argument. */
+    public static CommandTreePacket.Tree withTimeMarkers(CommandTreePacket.Tree stock,int permission,boolean available){
+        if(!available||permission<2||permission>4)return stock;
+        var nodes=new ArrayList<>(stock.nodes());
+        int time=child(nodes,stock.root(),"time");
+        int named=child(nodes,time,"of");
+        int clock=named<0?-1:nodes.get(named).children().getFirst();
+        for(int set:List.of(child(nodes,time,"set"),child(nodes,clock,"set"))){
+            if(set<0)continue;
+            var parent=nodes.get(set);
+            var children=new ArrayList<>(parent.children());children.add(nodes.size());
+            nodes.add(new CommandTreePacket.Node(new CommandTreePacket.Argument("timemarker",44,new byte[0],
+                    Optional.of(new CommandTreePacket.Suggestion(0,List.of()))),true,false,List.of(),OptionalInt.empty()));
+            nodes.set(set,new CommandTreePacket.Node(parent.kind(),parent.executable(),parent.restricted(),children,parent.redirect()));
+        }
+        return new CommandTreePacket.Tree(nodes,stock.root());
+    }
+    private static int child(List<CommandTreePacket.Node> nodes,int parent,String literal){
+        if(parent<0)return -1;
+        return nodes.get(parent).children().stream().filter(id->nodes.get(id).kind().equals(new CommandTreePacket.Literal(literal)))
+                .findFirst().orElse(-1);
+    }
+
     /** Expose the dialog command handled by the online world owner. */
     public static CommandTreePacket.Tree withDialogs(CommandTreePacket.Tree stock,int permissionLevel){
         if(permissionLevel<2||permissionLevel>4)return stock;

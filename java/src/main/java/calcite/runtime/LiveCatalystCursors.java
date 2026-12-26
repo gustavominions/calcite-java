@@ -7,7 +7,7 @@ import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.*;
 
-/** Actual held catalyst owner: delayed/expired/far, sealed and isolated full-vein turns. */
+/** Actual held catalyst owner: delayed/expired/far, sealed and isolated full-vein/substrate turns. */
 final class LiveCatalystCursors {
     private static final int MAX_CHARGE=1000,MAX_CURSORS=32;
     private static final StringTag ID=new StringTag("minecraft:sculk_catalyst");
@@ -56,8 +56,8 @@ final class LiveCatalystCursors {
         for(int mask=0;mask<63;mask++)if(DRY_VEINS[mask]==after)return true;
         return false;
     }
-    private record Active(boolean sculk,int movement,boolean vein,boolean regrow,int editState){}
-    private record Terrain(BlockPos pos,int before,int after){}
+    private record Active(boolean sculk,int movement,boolean vein,boolean regrow,int editState,int substrate){}
+    private record Terrain(BlockPos pos,int before,int after,BlockPos substrate){}
     private record Pending(Cursor cursor,Active active){}
     private final TicketedStockLevel level;
     private final LivePlayWorld world;
@@ -130,7 +130,7 @@ final class LiveCatalystCursors {
             if(state.isEmpty()||!sealed(state.getAsInt()))return null;
             if(step.cardinal()&&state.getAsInt()==SCULK)candidates|=1<<i;
         }
-        return new Active(center.getAsInt()==SCULK,candidates,false,false,-1);
+        return new Active(center.getAsInt()==SCULK,candidates,false,false,-1,-1);
     }
     private static int face(Step step){
         return step.y()<0?0:step.y()>0?1:step.z()<0?2:step.z()>0?3:step.x()<0?4:5;
@@ -162,16 +162,55 @@ final class LiveCatalystCursors {
         // cases on_discharged removes exactly those faces from the old vein.
         int edit=regrow?FULL_VEIN:mask==0?-1:DRY_VEINS[63&~mask];
         if(edit>=0&&!origin.chunk().equals(c.pos().chunk()))return null;
-        return new Active(false,movement,true,regrow,edit);
+        return new Active(false,movement,true,regrow,edit,-1);
     }
+    // Exactly one cardinal, full-collision, native replaceable support.
+    // Every other possible spread/side discharge/movement destination in
+    // BOTH non-corner neighborhoods is inert obsidian. The center is a
+    // full-faced dry vein, so spread_all cannot add a face back to it.
+    private Active isolatedSubstrate(Cursor c,BlockPos origin){
+        var center=world.state(c.pos());
+        if(center.isEmpty()||center.getAsInt()!=FULL_VEIN||
+                !origin.chunk().equals(c.pos().chunk())||world.blockEntity(c.pos()).isPresent())return null;
+        int substrate=-1;
+        for(int i=0;i<OFFSETS.length;i++){
+            var step=OFFSETS[i];var at=step.from(c.pos());
+            if(!BlockPos.unpack(at.pack()).equals(at))return null;
+            var state=world.state(at);
+            if(state.isEmpty())return null;
+            if(state.getAsInt()==OBSIDIAN)continue;
+            if(state.getAsInt()!=STONE||!step.cardinal()||substrate>=0)return null;
+            substrate=i;
+        }
+        if(substrate<0)return null;
+        var step=OFFSETS[substrate];var target=step.from(c.pos());
+        if(!origin.chunk().equals(target.chunk())||world.blockEntity(target).isPresent())return null;
+        for(var offset:OFFSETS){
+            var at=offset.from(target);
+            if(at.equals(c.pos()))continue;
+            if(!BlockPos.unpack(at.pack()).equals(at))return null;
+            var state=world.state(at);
+            if(state.isEmpty()||state.getAsInt()!=OBSIDIAN)return null;
+        }
+        return new Active(false,1<<substrate,true,false,DRY_VEINS[63&~(1<<face(step))],substrate);
+    }
+    static boolean validSubstrateEdit(BlockPos vein,BlockPos substrate,int oldSubstrate,int oldVein,int newVein){
+        if(oldSubstrate!=STONE||oldVein!=FULL_VEIN)return false;
+        for(var step:OFFSETS)if(step.cardinal()&&step.from(vein).equals(substrate))
+            return newVein==DRY_VEINS[63&~(1<<face(step))];
+        return false;
+    }
+    static int substrateSculk(){return SCULK;}
+
     private Cursor updateAdmitted(Cursor c,Active active,BlockPos origin){
         int charge=c.charge(),faces=c.faces(),decay=c.decay();
         var pos=c.pos();var random=fluids.random();
         if(active.vein()){
-            // place_sculk shuffles support faces even when none is a substrate.
-            // No swap result is needed: neither obsidian nor sculk is a substrate.
+            // place_sculk always shuffles six support faces. The one
+            // proven substrate is necessarily found, irrespective of order.
             for(int i=6;i>1;i--)random.nextInt(i);
-            if(random.nextInt(10)==0)charge=(int)((float)charge*.5f);
+            if(active.substrate()>=0)charge--;
+            else if(random.nextInt(10)==0)charge=(int)((float)charge*.5f);
         }else if(!active.sculk()){
             if(decay==0)charge=0;
         }else if(random.nextInt(10)==0){
@@ -216,7 +255,7 @@ final class LiveCatalystCursors {
         var pending=new ArrayList<Pending>(source.elements().size());
         Terrain terrain=null;
         // Preflight every row before saving, drawing RNG or emitting anything.
-        // Other exposed/vein cells remain unsupported, including mixed batches.
+        // Other exposed/vein cells remain unsupported, including mixed substrate batches.
         for(var saved:source.elements()){
             var c=read(saved);if(c==null)return true;
             if(far(c.pos(),origin))continue;
@@ -225,12 +264,16 @@ final class LiveCatalystCursors {
             if(c.charge()>0&&c.delay()==0){
                 active=sealedTurn(c.pos());
                 if(active==null)active=isolatedVein(c,origin);
-                if(active==null)return true;
+                if(active==null)active=isolatedSubstrate(c,origin);
+                if(active==null||active.substrate()>=0&&source.elements().size()!=1)return true;
                 if(active.editState()>=0){
-                    // One terrain write and cursor row share one physical
-                    // column commit. Refuse multiple writes before any draws.
+                    // A single isolated mutation plan and cursor row share
+                    // one physical column commit. No mixed substrate turns.
                     if(terrain!=null)return true;
-                    terrain=new Terrain(c.pos(),active.regrow()?AIR:FULL_VEIN,active.editState());
+                    terrain=new Terrain(c.pos(),active.regrow()?AIR:FULL_VEIN,active.editState(),
+                            active.substrate()<0?null:OFFSETS[active.substrate()].from(c.pos()));
+                    if(terrain.substrate()!=null&&!world.canEditCatalystSubstrate(origin,row,terrain.pos(),
+                            terrain.before(),terrain.after(),terrain.substrate()))return true;
                 }
             }
             pending.add(new Pending(c,active));
@@ -242,7 +285,10 @@ final class LiveCatalystCursors {
         for(var plan:pending){
             var c=plan.cursor();
             if(c.charge()<=0){events.add(new Event(c.pos(),0));continue;}
-            if(plan.active()!=null&&plan.active().regrow())events.add(new Event(c.pos(),0,true));
+            if(plan.active()!=null){
+                if(plan.active().regrow())events.add(new Event(c.pos(),0,true));
+                else if(plan.active().substrate()>=0)events.add(new Event(OFFSETS[plan.active().substrate()].from(c.pos()),0,true));
+            }
             var next=plan.active()==null?c.afterDelay():updateAdmitted(c,plan.active(),origin);
             if(next.charge()<=0){events.add(new Event(next.pos(),0));continue;}
             charges.add(next.pos(),next.charge());
@@ -272,7 +318,8 @@ final class LiveCatalystCursors {
         // The Java owner publishes effects only after successful physical
         // persistence; preserve native event order within the saved turn.
         if(!after.equals(source)&&(terrain==null?world.blockEntityField(origin,"cursors",after):
-                world.editCatalystVein(origin,row,after,terrain.pos(),terrain.before(),terrain.after())))
+                terrain.substrate()==null?world.editCatalystVein(origin,row,after,terrain.pos(),terrain.before(),terrain.after()):
+                world.editCatalystSubstrate(origin,row,after,terrain.pos(),terrain.before(),terrain.after(),terrain.substrate())))
             for(var event:events){
                 if(event.spreadSound())fluids.stockSound(event.pos(),"minecraft:block.sculk.spread",1f,1f);
                 else fluids.eventFrom(event.pos(),3006,event.data(),-1);
