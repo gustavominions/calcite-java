@@ -48,6 +48,7 @@ public final class StockPlayInventoryOwner {
     private final List<PlayerCrafting.Recipe<Stack>> recipes;
     private final StockCraftingRecipes catalog;
     private final StockMapScaling mapScaling;
+    private final java.util.Set<StockLockedMapDelivery.ExplorerTarget> savedExplorerTargets;
     private Table table;
     private Storage storage;
     private Station station;
@@ -186,6 +187,7 @@ public final class StockPlayInventoryOwner {
         this.bundles=new BundleContents(items);
         this.inventory=storage==null?StockPlayerSlots.restore(data):storage.restore(data);
         this.selected = selected;
+        this.savedExplorerTargets=StockLockedMapDelivery.savedExplorerTargets(inventory,selected);
         inventory.watchHand(selected);
         this.ready = Objects.requireNonNull(ready);
         this.catalog = catalog;
@@ -218,6 +220,7 @@ public final class StockPlayInventoryOwner {
     }
     private boolean spectatorMode(){return mode.get()==calcite.game.AuthoritativeMovement.Mode.SPECTATOR;}
     private boolean creativeMode(){return mode.get()==calcite.game.AuthoritativeMovement.Mode.CREATIVE;}
+    boolean savedExplorerTarget(StockLockedMapDelivery.ExplorerTarget target){check();return savedExplorerTargets.contains(target);}
     public int selected() { check(); return selected; }
     public PlayerInventory<Stack> inventory() { check(); return inventory; }
     public Stack held() { check(); return inventory.selected(selected); }

@@ -48,3 +48,50 @@ data suppression, duplicate stacks, offhand, named-decoration refusal and
 unchanged original map file. The production PreparedWorldPlay call site is
 compiled; no official Minecraft-client or end-to-end transport acceptance,
 full #1791/#1793 parity or whole-world speed claim.
+
+
+## Stock exploration map targets
+
+Calx 0a957126's ordinary `exploration_map` loot function writes the
+`minecraft:map_decorations` key "+" with a stock type, coordinates and
+rotation. The old Java live inventory codec did not admit this component.
+The ordinary saved/player slot codec now admits **only** a filled map
+with that one typed, bounded key, reusing the existing stock component
+format. Other keys, component removal, multi-key, custom and non-map
+rows are still refused. The BASIC creative ingress codec is unchanged.
+
+The actual stock carrier uses a target only when its exact map ID and
+typed mark were in this player's server-loaded initial saved direct
+inventory/equipment. A manufactured or changed post-join stack cannot
+introduce marker coordinates. The holder still must currently carry the
+map normally. No lookup by arbitrary target coordinates, no map request,
+chunk access or recipient expansion is added. This provenance cut means
+server-generated/transferred new target stacks without an initial saved
+receipt still refuse this feature.
+
+After the existing player marker phase, native `MapData.add_named`
+adds "+" only if it isn't already shown. The ordinary locked/passive
+unlocked Java map owner now does the same: a later stack with another
+target (or none) does not erase the first shown target. An out-of-range
+limited target that never entered the map does not reserve its key.
+Nether rotation uses the ticking carrier's real game time, including
+non-tracking maps. The marker remains runtime-only as in the native
+named decoration path; source map files stay unchanged.
+
+The physical test `StockExplorerMapTargetOwnerTest` saves/reloads player
+inventory through `PlayerSaveFiles` and its stock storage codec, opens
+actual world map files, and exercises ordinary/current holders, a second
+holder, first-key wins vs clipped targets, bare copies, tracking and
+Nether time. Invalid or changed post-join targets and nonholders cannot
+publish data. The original map files are byte-identical after close.
+
+Native `stock_explorer_map_target_fixture.calx` calls the unchanged
+`MapData.tick_carried_by`, `update_for` and protocol 779 packet writer.
+All 112 native packet/silent outcomes matched the Java observation
+table byte for byte (SHA-256
+`c2722cbcd7e24c91be4465ba329e9ebb23deaba6e26b4a60fc81ee08885b45fb`).
+The fixture is placed in the matching Calx tree as
+`src/rig/port_explorer_map_target.calx`; compare stdout to
+`StockExplorerMapTargetOwnerTest --native-table`.
+No full exploration-loot generation, unlocked terrain drawing, live
+frame admission, guest marker API or full #1791/#1793 is claimed.

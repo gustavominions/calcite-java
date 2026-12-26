@@ -226,15 +226,17 @@ public final class StockItemData {
             boolean liveStew = tree.savedCosmetics && type == Component.SUSPICIOUS_STEW_EFFECTS;
             boolean liveStatue=tree.savedCosmetics&&type==Component.BLOCK_STATE;
             boolean liveBannerTooltip=tree.savedCosmetics&&type==Component.TOOLTIP_DISPLAY;
+            boolean liveExplorerTarget=tree.savedCosmetics&&type==Component.MAP_DECORATIONS;
             boolean liveShulkerLoot=tree.savedCosmetics&&type==Component.CONTAINER_LOOT;
             boolean liveHeadSound=tree.savedCosmetics&&type==Component.NOTE_BLOCK_SOUND;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || liveHeadSound || tree.savedCosmetics
+                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || liveHeadSound || liveExplorerTarget || tree.savedCosmetics
                             && (type.savedCosmetic() || type == Component.LOCK)))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
             if(liveStatue&&remove)return Read.unsupported("cannot remove live statue pose");
             if(liveBannerTooltip&&remove)return Read.unsupported("cannot remove live banner tooltip");
+            if(liveExplorerTarget&&remove)return Read.unsupported("cannot remove live exploration target component");
             if(liveShulkerLoot&&remove)return Read.unsupported("cannot remove live shulker loot table");
             if(liveHeadSound&&remove)return Read.unsupported("cannot remove live head sound");
             if (liveStew && (remove || count != 1 || !itemName.equals("minecraft:suspicious_stew")))
@@ -623,6 +625,8 @@ public final class StockItemData {
                     continue;
                 }
             }
+            if(liveExplorerTarget&&!ScalarItemStacks.liveExplorerTarget(itemName,typed))
+                return Read.unsupported("live map decoration must be a stock exploration target");
             if(liveHeadSound&&!ScalarItemStacks.liveHeadSound(itemName,typed))
                 return Read.unsupported("live note block sound must belong to a player head");
             if(liveShulkerLoot&&!ScalarItemStacks.liveShulkerLoot(itemName,typed))

@@ -1416,8 +1416,15 @@ public final class LiveItemEntities {
     }
     private Optional<Item> parse(CompoundTag root, ChunkPos expected) throws IOException {
         var f=root.children();
-        if (!new StringTag("minecraft:item").equals(f.get("id")) || !(f.get("Item") instanceof CompoundTag stack))
-            return Optional.empty();
+        if (!new StringTag("minecraft:item").equals(f.get("id")))return Optional.empty();
+        // The native stock constructor runs before discarding an absent Item stack.
+        // Its unshared body RNG dies with it. Do not infer the same rejection from
+        // our narrower stack codec's INVALID/UNSUPPORTED projections.
+        if(itemBodySeeds!=null&&!f.containsKey("Item")){
+            int rejected=ids.getAsInt();if(rejected<0)throw new IOException("invalid rejected item identity");
+            itemBodySeeds.applyAsLong(rejected);return Optional.empty();
+        }
+        if (!(f.get("Item") instanceof CompoundTag stack))return Optional.empty();
         var decoded=StockItemData.fromSavedPlay(stack);
         var pos=savedPosition(f.get("Pos")); var vel=savedMotion(f.get("Motion"));
         UUID uuid=uuid(f.get("UUID"));

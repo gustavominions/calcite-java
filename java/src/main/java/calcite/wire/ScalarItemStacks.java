@@ -593,6 +593,8 @@ public final class ScalarItemStacks {
                         throw new ProtocolException("only plain stock sherds belong to a live decorated pot");
                 }
             }
+            if(view==View.STOCK_MAP&&c.component()==Component.MAP_DECORATIONS&&!liveExplorerTarget(defaults.key(),c.value()))
+                throw new ProtocolException("live map decoration must be a stock exploration target");
             if(view==View.STOCK_MAP&&c.component()==Component.NOTE_BLOCK_SOUND&&!liveHeadSound(defaults.key(),c.value()))
                 throw new ProtocolException("live note block sound must belong to a player head");
             if(view==View.STOCK_MAP&&c.component()==Component.BEES&&!liveStoredBees(defaults.key(),c.value()))
@@ -702,6 +704,8 @@ public final class ScalarItemStacks {
                 value = readValue(field, type, view, budget, depth);
                 field.finish(); // the declared scalar value must be fully consumed
             } else value = readValue(r, type, view, budget, depth);
+            if(view==View.STOCK_MAP&&type==Component.MAP_DECORATIONS&&(!liveExplorerTarget(defaults.key(),value)||changes.containsKey(type)))
+                throw new ProtocolException("live map decoration must be a stock exploration target");
             if(view==View.STOCK_MAP&&type==Component.NOTE_BLOCK_SOUND&&(!liveHeadSound(defaults.key(),value)||changes.containsKey(type)))
                 throw new ProtocolException("live note block sound must belong to a player head");
             if(view==View.STOCK_MAP&&type==Component.BEES&&(!liveStoredBees(defaults.key(),value)||changes.containsKey(type)))
@@ -720,6 +724,8 @@ public final class ScalarItemStacks {
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
             if(view==View.STOCK_MAP&&(type==Component.BLOCK_STATE||type==Component.BEES||type==Component.NOTE_BLOCK_SOUND))
                 throw new ProtocolException("cannot remove this live stock world component");
+            if(view==View.STOCK_MAP&&type==Component.MAP_DECORATIONS)
+                throw new ProtocolException("cannot remove live exploration target component");
             if(view==View.STOCK_MAP&&type==Component.TOOLTIP_DISPLAY)
                 throw new ProtocolException("cannot remove live banner tooltip");
             if(view==View.STOCK_MAP&&type==Component.CONTAINER_LOOT)
@@ -1539,11 +1545,18 @@ public final class ScalarItemStacks {
         return key.startsWith("minecraft:")&&key.endsWith("_banner")&&value instanceof StockItemUtility.Tooltip;
     }
 
+    /** Ordinary stock exploration maps use exactly the target key "+". */
+    public static boolean liveExplorerTarget(String item,Value value) {
+        return item.equals("minecraft:filled_map")&&value instanceof StockItemOrnaments.MapMarks marks
+                &&marks.marks().size()==1&&marks.marks().containsKey("+");
+    }
+
     private static boolean liveStew(ItemFacts facts, int count) {
         return count == 1 && facts.key().equals("minecraft:suspicious_stew");
     }
 
     private static boolean allowed(Component c, View view) {
+        if (c == Component.MAP_DECORATIONS) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c == Component.LOCK || c == Component.BLOCK_STATE || c == Component.TOOLTIP_DISPLAY || c == Component.CONTAINER_LOOT || c == Component.NOTE_BLOCK_SOUND) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.wireOnly()) return view == View.STOCK_MODELS;
         if (c == Component.POT_DECORATIONS || c == Component.SUSPICIOUS_STEW_EFFECTS || c.savedCosmetic()) return view == View.STOCK_MAP || view == View.STOCK_MODELS;

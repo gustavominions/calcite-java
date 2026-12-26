@@ -135,7 +135,7 @@ public final class StockItemOrnaments {
         }
     }
 
-    private static final Set<String> MARK_TYPES = Set.of(
+    private static final List<String> MARK_TYPES = List.of(
             "player", "frame", "red_marker", "blue_marker", "target_x", "target_point", "player_off_map",
             "player_off_limits", "mansion", "monument", "banner_white", "banner_orange", "banner_magenta",
             "banner_light_blue", "banner_yellow", "banner_lime", "banner_pink", "banner_gray",
@@ -146,7 +146,11 @@ public final class StockItemOrnaments {
     );
 
     public static boolean mapMarkType(String type) {
-        return type.startsWith("minecraft:") && MARK_TYPES.contains(type.substring(10));
+        return mapMarkTypeId(type)>=0;
+    }
+    /** Exact stock map_decoration_type ordinal. Custom registries aren't admitted here. */
+    public static int mapMarkTypeId(String type) {
+        return type.startsWith("minecraft:")?MARK_TYPES.indexOf(type.substring(10)):-1;
     }
     public record Mark(String type, double x, double z, float rotation) {
         public Mark {

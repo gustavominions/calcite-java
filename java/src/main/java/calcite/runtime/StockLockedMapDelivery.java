@@ -7,6 +7,7 @@ import calcite.wire.NbtCodec.Tag;
 import calcite.wire.ScalarItemStacks.*;
 import calcite.wire.ScalarItemStacks.Stack;
 import calcite.wire.SharedPlayPackets;
+import calcite.wire.StockItemOrnaments;
 import calcite.wire.StockItemOrnaments.MapMarks;
 import calcite.world.StockItemData;
 import java.io.IOException;
@@ -26,7 +27,7 @@ final class StockLockedMapDelivery {
     private static final int FILLED_MAP=StockItemData.id("minecraft:filled_map");
     private static final Equipment[] TICK={Equipment.OFFHAND,Equipment.FEET,Equipment.LEGS,Equipment.CHEST,Equipment.HEAD,Equipment.BODY,Equipment.SADDLE};
     private static final Equipment[] SEND={Equipment.FEET,Equipment.LEGS,Equipment.CHEST,Equipment.HEAD,Equipment.OFFHAND,Equipment.BODY,Equipment.SADDLE};
-    private record MapStack(int id,boolean named,boolean hand){}
+    private record MapStack(int id,boolean unsupportedNamed,boolean hand,StockItemOrnaments.Mark target){}
     private final Thread owner=Thread.currentThread();
     private final StockMapScaling maps;
     private final Map<Integer,MapState> state=new HashMap<>();
@@ -59,13 +60,22 @@ final class StockLockedMapDelivery {
     private static MapStack map(Stack stack){return map(stack,false);}
     private static MapStack map(Stack stack,boolean hand){
         if(stack==null||stack.item()!=FILLED_MAP)return null;
-        Integer id=null;boolean named=false;
+        Integer id=null;boolean unsupportedNamed=false;StockItemOrnaments.Mark target=null;
         for(var change:stack.patch()){
             if(change.component()==Component.MAP_ID&&change.value() instanceof NumberValue n)id=n.value();
-            if(change.component()==Component.MAP_DECORATIONS&&change.value()!=null&&
-                    !(change.value() instanceof MapMarks marks&&marks.marks().isEmpty()))named=true;
+            if(change.component()==Component.MAP_DECORATIONS&&change.value()!=null){
+                // Native exploration_map puts just "+" in its ordinary component.
+                // Multi-key and other named inputs remain unadmitted; their
+                // compound iteration order is a different compatibility cut.
+                if(change.value() instanceof MapMarks marks){
+                    if(marks.marks().isEmpty())continue;
+                    if(marks.marks().size()==1&&marks.marks().containsKey("+"))
+                        target=marks.marks().get("+");
+                    else unsupportedNamed=true;
+                }else unsupportedNamed=true;
+            }
         }
-        return id==null||id<0?null:new MapStack(id,named,hand);
+        return id==null||id<0?null:new MapStack(id,unsupportedNamed,hand,target);
     }
     private static List<MapStack> ordinary(PlayerInventory<Stack> inventory,Equipment[] equipment,int selected){
         ArrayList<MapStack> list=null;
@@ -80,6 +90,15 @@ final class StockLockedMapDelivery {
         return list==null?List.of():list;
     }
 
+    // Only targets already read from this owner's physical saved inventory
+    // may add new marker coordinates, never a newly manufactured client stack.
+    record ExplorerTarget(int id,StockItemOrnaments.Mark target){}
+    static Set<ExplorerTarget> savedExplorerTargets(PlayerInventory<Stack> inv,int selected){
+        var out=new HashSet<ExplorerTarget>();
+        for(var row:ordinary(inv,TICK,selected))
+            if(row.target()!=null&&!row.unsupportedNamed())out.add(new ExplorerTarget(row.id(),row.target()));
+        return Set.copyOf(out);
+    }
     private static boolean supported(StockMapScaling.MapData d){
         return d!=null&&(!d.tracking()||"minecraft:overworld".equals(d.dimension())||"minecraft:the_end".equals(d.dimension())||"minecraft:the_nether".equals(d.dimension()))
                 &&d.contents().marks()==null;
@@ -192,9 +211,13 @@ final class StockLockedMapDelivery {
             if(value>=63F)return (byte)127;
             return (byte)(int)((double)(value*2F)+.5D);
         }
-        boolean tick(Carrier carrier){
+        boolean tick(Carrier carrier,StockItemOrnaments.Mark target){
             var current=carrier.pose();
             if(data.tracking()&&(current==null||nether()&&current.gameTime().isEmpty()))return false;
+            // Nether target rotation is computed from the ticking carrier's
+            // actual level time, even on a map that doesn't track players.
+            if(target!=null&&nether()&&!decorations.containsKey("+")&&
+                    (current==null||current.gameTime().isEmpty()))return false;
             if(find(carrier)==null)holders.add(new Holding(carrier,current==null?"":current.name()));
             // The native ordered removal deliberately advances past the next slot
             // after removal, including when its decoration was already absent.
@@ -211,6 +234,12 @@ final class StockLockedMapDelivery {
                 // non-tracking maps (and the remove dirties the list even if absent).
                 if(at!=null&&at.hidden()&&h.player!=carrier)remove(h.name);
             }
+            // Native add_named is last, and only absent keys are added.
+            // A later copy of the stack without this component does not erase it.
+            // "+" is disjoint from real player names and saved banner/frame keys.
+            if(target!=null&&!decorations.containsKey("+"))
+                decorate("+",StockItemOrnaments.mapMarkTypeId(target.type()),target.x(),target.z(),target.rotation(),
+                        Optional.empty(),true,current==null?OptionalLong.empty():current.gameTime());
             return true;
         }
         boolean send(Holding h,Predicate<List<byte[]>> output)throws IOException{
@@ -267,14 +296,14 @@ final class StockLockedMapDelivery {
             if(keptMain!=null&&read(keptMain.id())!=null){refused.add(keptMain.id());state.remove(keptMain.id());}
             if(order.isEmpty())return;
             for(var row:order){
-                if(row.named()){
+                if(row.unsupportedNamed()||row.target()!=null&&!inventory.savedExplorerTarget(new ExplorerTarget(row.id(),row.target()))){
                     // Named decorations accumulate in native map state, so a later
                     // bare stack may not make this map decoration-free again.
                     if(read(row.id())!=null){refused.add(row.id());state.remove(row.id());}
                 }
                 if(keptMain!=null&&row.id()==keptMain.id())continue;
                 var held=get(row,this);
-                if(held!=null&&!held.tick(this)){
+                if(held!=null&&!held.tick(this,row.target())){
                     // A missing authoritative position/visibility receipt must not
                     // expose a stale or guessed icon to another connection.
                     refused.add(row.id());state.remove(row.id());

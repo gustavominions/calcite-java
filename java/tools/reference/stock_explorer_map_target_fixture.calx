@@ -1,0 +1,57 @@
+module rig.port_explorer_map_target
+import nbt.tag.{Tag}
+import nbt.snbt.{parse}
+import world.maps.{MapData,Carrier,Carriers}
+import protocol.play.{ClientboundMapItemData,MapPixels,MapDecorationsShown,MapDecorationShown}
+import protocol.state.{State}
+import protocol.wire.{Writer,write_packet}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+fn player(id:i32,map:i32,dim:String,n:i32)->Carrier{
+    return Carrier{entity:id,serial:i64(id),name:"p{id}",dimension:dim.copy(),x:10.0+f64(n)*3.5,z:-4.0-f64(n)*5.5,y_rot:f32.nearest(17+n*8),maps:[(String("minecraft:filled_map"),map)],hidden:false}
+}
+fn make(id:i32,i:i32,alternate:bool,blank:bool)->Tag{
+    let kind=if alternate{String("red_x")}else{String(["mansion","monument","target_x","player","trial_chambers","abandoned_camp","mineshaft","ocean_ruin_warm"][usize.wrap(i)])}
+    let x=if alternate{65}else if i%4==1{100000}else{66}
+    let z=if alternate{-61}else{-62}
+    let rot=if alternate or i%2==0 {String("180.0f")}else{String("-93.5f")}
+    return if blank {parse("\{id:\"minecraft:filled_map\",count:1,components:\{\"minecraft:map_id\":{id}\}\}")!}
+    else {parse("\{id:\"minecraft:filled_map\",count:1,components:\{\"minecraft:map_id\":{id},\"minecraft:map_decorations\":\{\"+\":\{type:\"minecraft:{kind}\",x:{x}d,z:{z}d,rotation:{rot}\}\}\}\}")!}
+}
+fn step(data:mut MapData,me:Carrier,players:List<Carrier>,map:i32,time:i64,stack:Tag){
+    _=data.tick_carried_by(me.copy(),stack,map,Carriers.of(players),time,none)
+    if let sent=data.update_for(me.entity,me.serial){
+        var pixels=MapPixels()
+        if let p=sent.patch {pixels=MapPixels{width:u8.wrap(p.width),height:u8.wrap(p.height),x:u8.wrap(p.x),y:u8.wrap(p.y),colors:p.colors.copy()}}
+        var marks=MapDecorationsShown()
+        if let dec=sent.decorations {
+            var out=List<MapDecorationShown>()
+            for d in dec {out.push(MapDecorationShown{kind:d.kind,x:d.x,y:d.y,rot:d.rot,name:none})}
+            marks=MapDecorationsShown{shown:some(out)}
+        }
+        var writer=Writer.new()
+        write_packet(ClientboundMapItemData{map:map,scale:sent.scale,locked:sent.locked,decorations:marks,patch:pixels},State.Play,mut writer)
+        println("{hex(writer.into_bytes())}")
+    } else {println("-")}
+}
+pub fn main(){
+    for i in 0..8{
+        let id=100+i
+        let dim=if i%3==0{String("minecraft:the_nether")}else if i%3==1{String("minecraft:overworld")}else{String("minecraft:the_end")}
+        var d=MapData.fresh(0.0,0.0,i%5,i&1==0,i&2!=0,dim.copy())
+        d.center_x=64;d.center_z=-64;d.locked=i&4==0
+        for n in 0usize..16384 {d.colors[n]=u8.wrap(i32.wrap(n)*73+11)}
+        for n in 0..14{
+            let a=player(2*i+1,id,dim.copy(),n)
+            let b=player(2*i+2,id,dim.copy(),-n)
+            let even=n%2==0
+            let me=if even{a.copy()}else{b.copy()}
+            let stack=make(id,i,even,if even{n!=2}else{n!=1})
+            step(mut d,me,[a.copy(),b.copy()],id,i64(1000+n*19),stack)
+        }
+    }
+}
