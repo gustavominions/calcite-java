@@ -19,13 +19,18 @@ public final class CohortShutdownStatusTest {
         var registryPath=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(registryPath==null){calcite.test.StandaloneSkip.missing("registry snapshot");return;}
         var registry=PinnedVanillaRegistrySnapshot.load(Path.of(registryPath));
-        var world=Files.createTempDirectory("calcite-cohort-stop-status");
+        var tmp=Files.createTempDirectory("calcite-cohort-stop-status");
+        var world=Files.createDirectory(tmp.resolve("world"));var journal=Files.createDirectory(tmp.resolve("journal"));
         try{
             SavedWorldStartTest.setUp(world);
             var callbackEntered=new CountDownLatch(1);
             var releaseCallback=new CountDownLatch(1);
             var saveEntered=new CountDownLatch(1);
             var releaseSave=new CountDownLatch(1);
+            var saverFirst=new CountDownLatch(1);var saverSecond=new CountDownLatch(1);
+            var releaseFirst=new CountDownLatch(1);var releaseSecond=new CountDownLatch(1);
+            var firstRead=new java.util.concurrent.atomic.AtomicReference<Future<byte[]>>();
+            var secondRead=new java.util.concurrent.atomic.AtomicReference<Future<byte[]>>();
             var policy=new PreparedCohortService.Policy("stop-status",new UUID(55,1),32,true,
                     new TickRate(),()->17L,2,20,Duration.ofSeconds(5));
             var before=Files.readAllBytes(world.resolve("level.dat"));
@@ -39,7 +44,14 @@ public final class CohortShutdownStatusTest {
                             public void stopped()throws IOException{
                                 callbackEntered.countDown();await(releaseCallback);
                             }
-                        },save->new PreparedCohortService.TicketedWorld(){
+                        },new PreparedCohortService.TicketedWorldFactory(){
+                            @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save)throws IOException{
+                                throw new AssertionError("missing real storage lane");
+                            }
+                            @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save,ExecutorService storage)throws IOException{
+                                firstRead.set(storage.submit(()->{saverFirst.countDown();await(releaseFirst);return Files.readAllBytes(world.resolve("level.dat"));}));
+                                secondRead.set(storage.submit(()->{saverSecond.countDown();await(releaseSecond);return Files.readAllBytes(world.resolve("level.dat"));}));
+                                return new PreparedCohortService.TicketedWorld(){
                             final SavedWorldStart.StockClockSave clock=save.prepareStockClockSave();
                             public TicketedStockLevel level(){throw new AssertionError("no terrain work");}
                             public void settleBeforeGlobalPhase(){}
@@ -49,13 +61,17 @@ public final class CohortShutdownStatusTest {
                                 clock.flush(12346,clock.start().clocks(),25000,
                                         calcite.wire.PlayJoinPackets.Difficulty.HARD);
                             }
-                        }));
+                                };
+                            }
+                        },new LiveBlockPublications(),null,new PreparedCohortService.RescueOptions(journal,16L<<20)));
                 try{
-                    reached(callbackEntered,stopped);
-                    check(policy.shutdownStatus().waitingForDetails().equals("server-stopping callbacks"),policy.shutdownStatus().waitingForDetails());
+                    reached(callbackEntered,stopped);reached(saverFirst,stopped);
+                    check(policy.shutdownStatus().waitingForDetails().equals("server-stopping callbacks (2 with the saver)"),policy.shutdownStatus().waitingForDetails());
                     check(!stopped.isDone(),"stop completed while callback held");
                     check(Arrays.equals(before,Files.readAllBytes(world.resolve("level.dat"))),"save ran too early");
                     assertLeaseHeld(world);
+                    releaseFirst.countDown();reached(saverSecond,stopped);
+                    waitStatus(policy,"server-stopping callbacks (1 with the saver)");
                     releaseCallback.countDown();
                     reached(saveEntered,stopped);
                     check(policy.shutdownStatus().waitingFor().equals("ticketed world owner close"),policy.shutdownStatus().waitingFor());
@@ -63,20 +79,32 @@ public final class CohortShutdownStatusTest {
                     check(Arrays.equals(before,Files.readAllBytes(world.resolve("level.dat"))),"blocked save published bytes");
                     assertLeaseHeld(world);
                     releaseSave.countDown();
+                    waitStatus(policy,"connection and storage lanes drain (the journal's removal, 1 with the saver)");
+                    check(!stopped.isDone(),"journal could overtake accepted saver");
+                    assertLeaseHeld(world);
+                    releaseSecond.countDown();
                     var complete=stopped.get(20,TimeUnit.SECONDS);
                     check(complete.exits().isEmpty(),"unexpected peers");
+                    check(complete.rescueDrain()==PreparedCohortService.RescueDrain.RETIRED,"real rescue cleanup did not complete");
                     check(policy.shutdownStatus().waitingForDetails().equals("nothing"),policy.shutdownStatus().waitingForDetails());
+                    check(Arrays.equals(before,firstRead.get().get()),"first real saver read changed before metadata publication");
+                    check(Arrays.equals(Files.readAllBytes(world.resolve("level.dat")),secondRead.get().get()),"second saver read did not see final published image");
                     check(Arrays.equals(before,Files.readAllBytes(world.resolve("level.dat_old"))),"backup does not match original");
                     check(LevelDatFile.readCurrent(world).time()==12346,"metadata save not published");
                     try(var reopened=SavedWorldStart.open(world)){check(reopened.metadata().time()==12346,"lease not released or save missing");}
                 }finally{
-                    releaseCallback.countDown();releaseSave.countDown();
+                    releaseCallback.countDown();releaseSave.countDown();releaseFirst.countDown();releaseSecond.countDown();
                 }
             }
         }finally{
-            try(var files=Files.walk(world)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
+            try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
-        System.out.println("cohort shutdown: callback and actual metadata save waits distinguished, owner lease held until exact backup and reopen");
+        System.out.println("cohort shutdown: callbacks, accepted saver 2→1, actual metadata save, pending journal removal and storage drain distinguished; lease and exact backup/reopen");
+    }
+    private static void waitStatus(PreparedCohortService.Policy policy,String expected)throws Exception{
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(!policy.shutdownStatus().waitingForDetails().equals(expected)&&System.nanoTime()<until)Thread.sleep(1);
+        check(policy.shutdownStatus().waitingForDetails().equals(expected),policy.shutdownStatus().waitingForDetails()+" != "+expected);
     }
     private static void assertLeaseHeld(Path path)throws IOException{
         try(var ignored=SavedWorldStart.open(path)){throw new AssertionError("stop released the world lease early");}

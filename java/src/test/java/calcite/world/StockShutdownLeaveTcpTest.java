@@ -54,6 +54,8 @@ public final class StockShutdownLeaveTcpTest {
 
     private static void run(Path root,PinnedVanillaRegistrySnapshot registry)throws Exception {
         var stop=new AtomicBoolean();
+        var stopEntered=new CountDownLatch(1);
+        var releaseStop=new CountDownLatch(1);
         var playing=new AtomicReference<List<PreparedCohortService.Player>>(List.of());
         var rate=new TickRate();
         var tab=new PlayRecipePackets.BookTab(false,false);
@@ -72,6 +74,11 @@ public final class StockShutdownLeaveTcpTest {
                 "MemberNamePrefix",str("[R] "), "MemberNameSuffix",str("!"),"TeamColor",str("red")))))));
         var observer=new PreparedCohortService.AfterTick(){
             public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players){playing.set(players);return !stop.get();}
+            public void stopped()throws java.io.IOException{
+                stopEntered.countDown();
+                try{if(!releaseStop.await(10,TimeUnit.SECONDS))throw new java.io.IOException("shutdown fixture wait");}
+                catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new java.io.IOException(stopped);}
+            }
             public StockSignedMessageCommands.Names shutdownNames(List<PreparedCohortService.Player> players){
                 eq(players.stream().map(PreparedCohortService.Player::id).toList(),List.of(B.id(),A.id(),C.id(),D.id()));
                 return StockChatNames.context(scoreboard,players,p->Optional.empty());
@@ -105,6 +112,11 @@ public final class StockShutdownLeaveTcpTest {
                 SavedWorldTcpAdmissionTest.until(()->playing.get().size()==4&&playing.get().stream().allMatch(
                         p->p.motion().facing().yaw()==10+((int)p.id().getLeastSignificantBits()-1)));
                 stop.set(true);
+                check(stopEntered.await(10,TimeUnit.SECONDS),"actual closing callback did not enter");
+                check(policy.shutdownStatus().waitingForDetails().equals("server-stopping callbacks (4 connections closing)"),
+                        policy.shutdownStatus().waitingForDetails());
+                check(!drive.isDone(),"completed while all four encrypted peers still closing");
+                releaseStop.countDown();
                 expectFarewell(b,List.of());
                 expectFarewell(a,List.of(B));
                 expectFarewell(c,List.of());
@@ -112,8 +124,9 @@ public final class StockShutdownLeaveTcpTest {
                 var result=drive.get(15,TimeUnit.SECONDS);
                 eq(result.exits().size(),4);
                 check(result.exits().stream().allMatch(exit->exit.saved()&&exit.failure().isEmpty()),"unhealthy stop: "+result.exits());
+                eq(policy.shutdownStatus().waitingForDetails(),"nothing");
             }finally{
-                stop.set(true);
+                stop.set(true);releaseStop.countDown();
                 drive.get(20,TimeUnit.SECONDS);
             }
         }

@@ -28,8 +28,11 @@ public final class LiveStockPoiCloseFenceTest {
             var pois=root.resolve("dimensions/minecraft/overworld/poi");
             assert Files.isDirectory(terrain):terrain;
             var before=new LinkedHashMap<ChunkPos,byte[]>();
+            var early=new ArrayList<ChunkPos>();early.add(EARLY);
+            for(int x=80;x<96;x++)early.add(new ChunkPos(x,90));
+            var all=new ArrayList<>(early);all.add(LATE);
             try(var file=AnvilRegionFile.open(terrain,EARLY.regionX(),EARLY.regionZ(),true)){
-                for(var at:List.of(EARLY,LATE)){
+                for(var at:all){
                     var doc=column(at);
                     doc.writeTo(file,AnvilCompression.DEFLATE,42);
                     before.put(at,doc.bytes());
@@ -48,8 +51,11 @@ public final class LiveStockPoiCloseFenceTest {
                     var chunkOwner=field(owner.level(WORLD),"chunks");
                     var storage=(TicketedStockChunks.Storage)field(chunkOwner,"storage");
                     var workers=(ExecutorService)field(chunkOwner,"workers");
-                    assert storage.load(EARLY).isPresent();
-                    var expectedEarly=save.pendingStockPoi(WORLD,EARLY).orElseThrow();
+                    var expectedEarly=new LinkedHashMap<ChunkPos,CompoundTag>();
+                    for(var at:early){
+                        assert storage.load(at).isPresent();
+                        expectedEarly.put(at,save.pendingStockPoi(WORLD,at).orElseThrow());
+                    }
                     assert save.pendingStockPoi(WORLD,LATE).isEmpty();
                     var started=new CountDownLatch(1);
                     var late=workers.submit(()->{
@@ -63,12 +69,32 @@ public final class LiveStockPoiCloseFenceTest {
                         return save.pendingStockPoi(WORLD,LATE).orElseThrow();
                     });
                     assert started.await(10,TimeUnit.SECONDS);
-                    owner.close();closed=true;
+                    var observed=new java.util.concurrent.atomic.AtomicInteger();
+                    var invalid=new java.util.concurrent.atomic.AtomicBoolean();
+                    var done=new java.util.concurrent.atomic.AtomicBoolean();
+                    var watching=new CountDownLatch(1);
+                    var observer=Thread.ofPlatform().start(()->{
+                        watching.countDown();
+                        while(!done.get()){
+                            var waiting=save.poiWait();
+                            if(waiting!=null){
+                                if(!waiting.dimension().equals(WORLD)||waiting.remaining()<1||waiting.remaining()>early.size())invalid.set(true);
+                                observed.accumulateAndGet(waiting.remaining(),Math::max);
+                            }
+                            Thread.onSpinWait();
+                        }
+                    });
+                    try{
+                        assert watching.await(5,TimeUnit.SECONDS);
+                        owner.close();closed=true;
+                    }finally{done.set(true);observer.join();}
+                    assert !invalid.get()&&observed.get()>1:"actual active POI batch not observed "+observed.get();
+                    assert save.poiWait()==null:"retired POI wait remains";
                     var expectedLate=late.get(10,TimeUnit.SECONDS);
-                    assert save.pendingStockPoi(WORLD,EARLY).isEmpty();
+                    for(var at:early)assert save.pendingStockPoi(WORLD,at).isEmpty();
                     assert save.pendingStockPoi(WORLD,LATE).isEmpty():"late POI repair escaped clean close";
                     try(var file=AnvilRegionFile.openReadOnly(pois,EARLY.regionX(),EARLY.regionZ())){
-                        assert Arrays.equals(file.read(EARLY).orElseThrow(),NbtCodec.writeNamed(new Named("",expectedEarly)));
+                        for(var at:early)assert Arrays.equals(file.read(at).orElseThrow(),NbtCodec.writeNamed(new Named("",expectedEarly.get(at))));
                         assert Arrays.equals(file.read(LATE).orElseThrow(),NbtCodec.writeNamed(new Named("",expectedLate)));
                     }
                 }finally{if(!closed)owner.close();}
@@ -77,7 +103,7 @@ public final class LiveStockPoiCloseFenceTest {
                 var poi=AnvilRegionFile.openReadOnly(pois,EARLY.regionX(),EARLY.regionZ());
                 var file=AnvilRegionFile.openReadOnly(terrain,EARLY.regionX(),EARLY.regionZ())){
                 assert reopened.metadata().name().equals("world");
-                for(var at:List.of(EARLY,LATE)){
+                for(var at:all){
                     assert Arrays.equals(file.read(at).orElseThrow(),before.get(at));
                     var decoded=PoiChunkData.readCurrent(-4,24,read(poi,at));
                     assert decoded.diagnostics().isEmpty();
@@ -86,7 +112,7 @@ public final class LiveStockPoiCloseFenceTest {
                             (at.x()<<4)+2,67,(at.z()<<4)+4,"minecraft:lodestone",0)));
                 }
             }
-            System.out.println("LiveStockPoiCloseFenceTest: early + late accepted stock IO repairs, worker drain, exact Anvil data and cold world reopen");
+            System.out.println("LiveStockPoiCloseFenceTest: 17 early + late accepted stock IO repairs, active lock-free POI batch diagnostic, worker drain, exact Anvil data and cold reopen");
         } finally{
             try(var files=Files.walk(temp)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}
         }

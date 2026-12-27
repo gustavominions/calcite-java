@@ -61,6 +61,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private final Thread owner = Thread.currentThread();
     private final Spec spec;
     private final ExecutorService workers;
+    private final java.util.concurrent.atomic.AtomicInteger liveWorkers=new java.util.concurrent.atomic.AtomicInteger();
+    private volatile String shutdownPhase="";
     private final TicketedStockLevel level;
     private final TicketedStockSimulation simulation;
     private final TicketedStockSimulation.Hooks hooks;
@@ -215,6 +217,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             return clocks.global().clocks().stream().filter(c->c.name().equals(name)).findFirst()
                     .orElseThrow(()->new IllegalArgumentException("unknown world clock"));
         }
+        /** Native sleep_through_night resolves WAKE_UP_FROM_SLEEP on the
+         * already selected stock default global clock. Explicit marker
+         * moves also work on paused clocks; a pause is not advance_time. */
+        boolean stockSleepWake(String dimension){
+            String name="minecraft:overworld";
+            if(!advanceTime()||timeMarkers==null||!name.equals(defaultClock.get(dimension))||
+                    clocks.overrides().containsKey(dimension))return false;
+            return marker(name,"minecraft:wake_up_from_sleep")==PreparedCohortService.TicketedWorld.MarkerMove.MOVED;
+        }
         boolean skipNight(String dimension) {
             if(!advanceTime())return false;
             String name="minecraft:overworld";
@@ -262,7 +273,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             throw new IOException("use MultiDimension or openDimension for another dimension");
         var clock = timeline.start;
         var storage = world.openStockChunkStorage(spec.dimension(), spec.settings(), spec.ticks(), FreshStockLighting::project);
-        workers = Executors.newFixedThreadPool(spec.workers(), Thread.ofPlatform().name("calcite-stock-worker-", 0).factory());
+        var threadFactory=Thread.ofPlatform().name("calcite-stock-worker-",0).factory();
+        workers=Executors.newFixedThreadPool(spec.workers(),task->{
+            var thread=threadFactory.newThread(()->{try{task.run();}finally{liveWorkers.decrementAndGet();}});
+            liveWorkers.incrementAndGet();return thread;
+        });
         try {
             level = new TicketedStockLevel(spec.view(), spec.simulation(), storage, spec.generation(), workers,
                     spec.sky(), spec.ticks(), this::gameTime,bounds(spec));
@@ -653,6 +668,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         private final Thread owner=Thread.currentThread();
         private final Timeline timeline;
         private final Map<String,TicketedStockWorld> dimensions=new LinkedHashMap<>();
+        private final List<TicketedStockWorld> shutdownOwners;
         private java.util.function.BiConsumer<String,calcite.game.BlockPos> playerPushUp=(dimension,pos)->{};
         private boolean closed;
 
@@ -674,8 +690,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 for(var world:dimensions.values())try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
                 throw failure;
             }
+            shutdownOwners=List.copyOf(dimensions.values());
         }
 
+        @Override public List<PreparedCohortService.DimensionShutdownWait> shutdownWaits(){
+            var out=new ArrayList<PreparedCohortService.DimensionShutdownWait>();
+            for(var world:shutdownOwners)out.addAll(world.shutdownWaits());
+            return List.copyOf(out);
+        }
         @Override public TicketedStockLevel level(){return level("minecraft:overworld");}
         /** Only the explicit diagnostic recorder may bind here; full replay remains refused. */
         public void bindStockReadyCapture(ReplayInputTape tape){
@@ -981,6 +1003,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         @Override public boolean skipNight(String dimension) {
             world(dimension);return timeline.skipNight(dimension);
         }
+        public boolean stockSleepWake(String dimension){
+            world(dimension);return timeline.stockSleepWake(dimension);
+        }
         public Map<String,byte[]> drainClockUpdates(calcite.wire.PinnedVanillaRegistrySnapshot registry)throws IOException {
             check();return timeline.drain(registry,dimensions.keySet());
         }
@@ -1051,11 +1076,18 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
 
     private SavedWorldStart.StockTicketSave portalSave;
 
+    @Override public List<PreparedCohortService.DimensionShutdownWait> shutdownWaits(){
+        String phase=shutdownPhase;
+        if(phase.isEmpty())return List.of();
+        return List.of(new PreparedCohortService.DimensionShutdownWait(spec.dimension(),phase,
+                workers.isTerminated()?0:liveWorkers.get()));
+    }
+
     private void stopLaunching(){
         check();if(stopping)return;
         // A failing owner cut must not be attempted again by the subsequent store drain.
-        stopping=true;
-        try{level.stopLaunching();workers.shutdown();}
+        stopping=true;shutdownPhase="chunk owner withdrawal";
+        try{level.stopLaunching();workers.shutdown();shutdownPhase="generation worker drain";}
         catch(RuntimeException|Error failure){
             // Revoking detached permits does not consume receipts, admit results or
             // replace the first error. Interrupt outstanding generation before waiting.
@@ -1074,18 +1106,27 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();
         boolean interrupted=false;
         var portalTimers=portalSave==null?null:level.portalTicketTimers();
-        StopAction stores=()->drainStores(simulation::close,this::flushItems,level::close);
+        StopAction stores=()->drainStores(()->{shutdownPhase="chunk simulation checkpoint";simulation.close();},
+                ()->{shutdownPhase="entity chunks";flushItems();},
+                ()->{shutdownPhase="chunk storage close";level.close();});
         try(stores) {
             try{stopLaunching();}
             finally{
                 // Even a rejected cut must fence its real workers before stores/lease close.
+                shutdownPhase="generation worker drain";
                 while(!workers.isTerminated()) {
                     try{workers.awaitTermination(1,TimeUnit.SECONDS);}
                     catch(InterruptedException stop){interrupted=true;}
                 }
             }
-        } finally{try{if(items!=null)items.detachFrameMaps();}finally{closed=true;if(interrupted)Thread.currentThread().interrupt();}}
-        if(portalSave!=null)portalSave.checkpoint(portalTimers);
+        } finally{
+            try{shutdownPhase="entity owner detachment";if(items!=null)items.detachFrameMaps();}
+            finally{closed=true;shutdownPhase="";if(interrupted)Thread.currentThread().interrupt();}
+        }
+        if(portalSave!=null){
+            shutdownPhase="saved chunk tickets";
+            try{portalSave.checkpoint(portalTimers);}finally{shutdownPhase="";}
+        }
     }
 
     static void drainStores(StopAction chunks,StopAction residents,StopAction detach)throws IOException {

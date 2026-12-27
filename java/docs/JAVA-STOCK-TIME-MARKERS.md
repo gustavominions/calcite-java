@@ -54,3 +54,42 @@ Evidence:
 
 This is stock behavior only, without a custom time-marker registry or
 recorded command replay claim. Other #1808 command paths are separate.
+
+## Ordinary stock sleep completion
+
+Native `network.calx:sleep_through_night` counts the current level's
+eligible sleeping players and those who have slept 100 ticks. Where
+`advance_time` is enabled it moves the selected default clock to
+`minecraft:wake_up_from_sleep`, then wakes the players. The explicit
+native `move_to_marker` does not refuse a paused clock; on movement
+it clears the partial tick and keeps the clock's pause/rate.
+
+The Java prepared cohort already owns the actual bed use, admitted
+sleepers/timers and wake path. Its call to `skipNight` was lost at the
+ordinary OnlineWorldFactory decorator, which inherited the default
+no-op. The exclusive vanilla nonrecording stock Overworld route now
+consumes the existing wake request on its verified default global
+clock using the pinned stock marker catalog and previous marker
+publication/checkpoint owner. A paused clock still permits that
+explicit marker move. An already-at-marker receipt does not advance
+another day; disabled `advance_time` keeps the clock unchanged, while
+the original wake path still runs. Other realms, local/plugin clock
+overrides, custom or recorded owners remain excluded. No additional
+bed reach, sleep eligibility, player/recipient or command authority
+is introduced.
+
+`StockSleepClockTcpTest` uses real encrypted loopback players in the
+actual pinned stock factory and physical two-half beds. After the
+existing active sleeper's 100-turn wait, the first scenario moves an
+explicitly paused default clock 13000→24000 and sends its actual
+rate-zero clock update. With `advance_time=false`, the second sleeper
+still wakes but the physical saved day clock remains 13000.
+Both runs drain healthy player saves, preserve the paused state,
+and cold Anvil reads confirm both bed halves unoccupied. The
+actual direct `OnlineStockSleepClockTest` separately checks already
+at the pinned wake marker, disabled advance rule, unsupported realm
+and local override, and actual recorded factory refusal. The former
+ordinary factory returns false without moving the stock clock.
+Native weather reset, general custom clock behavior, native global
+sleep phase order and official Mojang-client acceptance are not
+claimed by this narrow marker-owner receipt.

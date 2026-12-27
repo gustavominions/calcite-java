@@ -82,7 +82,7 @@ final class NativeRecoveryAttempt {
         var timed=plan.timedWitness();
         if(timed!=null&&!timed.equals(RescuePastMarks.requireTimed(world,timed.name())))
             throw new IOException("native timed written-past mark changed during initial selection");
-        byte[] timedBytes=timed==null?null:timedWitness(SavedWorldWritePlan.digest(marker),timed,plan.timedFiles(),plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),plan.timedOversizedNewer());
+        byte[] timedBytes=timed==null?null:timedWitness(SavedWorldWritePlan.digest(marker),timed,plan.timedFiles(),plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),plan.timedRetainedPlayers(),plan.timedOversizedNewer());
         if(timedBytes!=null&&timedBytes.length>MARKER_LIMIT)throw new IOException("timed written-past witness exceeds bound");
         Path attempt=rescue.resolve("recovering-"+id),part=rescue.resolve("recovering-"+id+".part");
         Files.createDirectory(part);
@@ -133,7 +133,7 @@ final class NativeRecoveryAttempt {
     }
 
     private static byte[] timedWitness(String markerDigest,RescuePastMarks.Timed mark,Map<String,String> witnesses,
-                                       boolean oversized,Set<String> readOnlyKeys,boolean retainedCommand,Set<String> newer){
+                                       boolean oversized,Set<String> readOnlyKeys,boolean retainedCommand,boolean retainedPlayers,Set<String> newer){
         var text=new StringBuilder("calcite-rescue-timed-past\nformat=1\nmark=").append(mark.name())
                 .append("\nsecond=").append(mark.second()).append("\nmodified-ms=").append(mark.modifiedMillis())
                 .append("\nattempt-sha256=").append(markerDigest).append('\n');
@@ -149,6 +149,8 @@ final class NativeRecoveryAttempt {
                 appendTimedFamily(text,readOnly,"readonly-terrain","readonly");
             }else if(family==TimedFamily.COMMAND&&retainedCommand)
                 appendTimedFamily(text,rows,"readonly-command-storage","readonly-command");
+            else if(family==TimedFamily.PLAYER&&retainedPlayers)
+                appendTimedFamily(text,rows,"readonly-players","readonly-player");
             else appendTimedFamily(text,rows,family.family,family.rowKind);
         }
         if(oversized){
@@ -203,7 +205,7 @@ final class NativeRecoveryAttempt {
     private static TimedWitnessData verifyTimedWitness(byte[] raw,String markerDigest,RescuePastMarks.Timed mark,
                                                          RescueJournalPlan.Plan plan)throws IOException{
         var witnessKeys=plan.timedWitnessKeys();
-        String prefix=new String(timedWitness(markerDigest,mark,Map.of(),false,Set.of(),false,Set.of()),StandardCharsets.UTF_8);
+        String prefix=new String(timedWitness(markerDigest,mark,Map.of(),false,Set.of(),false,false,Set.of()),StandardCharsets.UTF_8);
         String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
         if(!text.startsWith(prefix)||!text.endsWith("\n"))
             throw new IOException("native timed written-past mark differs from attempt's persisted selection");
@@ -220,8 +222,9 @@ final class NativeRecoveryAttempt {
                 witnesses.putAll(observed.rows());remaining=observed.remaining();
             }else{
                 boolean retainedCommand=family==TimedFamily.COMMAND&&plan.timedRetainedCommand();
-                var parsed=verifyTimedFamily(remaining,keys,retainedCommand?"readonly-command-storage":family.family,
-                        retainedCommand?"readonly-command":family.rowKind);
+                boolean retainedPlayers=family==TimedFamily.PLAYER&&plan.timedRetainedPlayers();
+                var parsed=verifyTimedFamily(remaining,keys,retainedCommand?"readonly-command-storage":retainedPlayers?"readonly-players":family.family,
+                        retainedCommand?"readonly-command":retainedPlayers?"readonly-player":family.rowKind);
                 witnesses.putAll(parsed.rows());remaining=parsed.remaining();
             }
         }
@@ -242,7 +245,7 @@ final class NativeRecoveryAttempt {
             remaining="";
         }
         if(!remaining.isEmpty()||!witnesses.keySet().equals(witnessKeys)||
-                !Arrays.equals(raw,timedWitness(markerDigest,mark,witnesses,plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),newer)))
+                !Arrays.equals(raw,timedWitness(markerDigest,mark,witnesses,plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),plan.timedRetainedPlayers(),newer)))
             throw new IOException("native timed written-past witness set differs");
         return new TimedWitnessData(Map.copyOf(witnesses),Set.copyOf(newer));
     }
@@ -301,9 +304,9 @@ final class NativeRecoveryAttempt {
         // Keep every existing before-image, including the copies made by native before the cut.
         Path replaced=attempt.resolve("replaced");
         if(selection!=null){
-            verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.PLAYER));
-            if(plan.timedRetainedCommand())verifyRetainedCommandBeforeImage(world,replaced,plan,selection,false);
-            else verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.COMMAND));
+            if(plan.timedRetainedObservation())verifyRetainedObservationBeforeImages(world,replaced,plan,selection,false);
+            if(!plan.timedRetainedPlayers())verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.PLAYER));
+            if(!plan.timedRetainedCommand())verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.COMMAND));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.STOPWATCH));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.SCOREBOARD));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.MAP));
@@ -331,7 +334,7 @@ final class NativeRecoveryAttempt {
         // witnessed slot/header must agree before the logs move.
         if(selection!=null&&plan.timedHasOmitted())
             verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN),selection,true);
-        if(selection!=null&&plan.timedRetainedCommand())verifyRetainedCommandBeforeImage(world,replaced,plan,selection,true);
+        if(selection!=null&&plan.timedRetainedObservation())verifyRetainedObservationBeforeImages(world,replaced,plan,selection,true);
         // Move the exact logs into the attempt before archiving it. A cut during these
         // renames is recoverable from the union of the two folders.
         for(var entry:rootLogs.entrySet()){
@@ -349,20 +352,27 @@ final class NativeRecoveryAttempt {
         for(var row:recovered.oversized())System.err.println(row.notice()+"; journal kept at "+destination);
     }
 
-    private static void verifyRetainedCommandBeforeImage(Path world,Path replaced,RescueJournalPlan.Plan plan,
+    private static void verifyRetainedObservationBeforeImages(Path world,Path replaced,RescueJournalPlan.Plan plan,
                                                           StockRescueReplay.TimedSelection selection,boolean requireKept)throws IOException{
-        String key=RescueJournalPlan.TIMED_OVERSIZED_COMMAND;
-        Path current=timedImage(world,key,false),kept=timedImage(replaced,key,true);
-        var time=Files.readAttributes(current,BasicFileAttributes.class,NOFOLLOW_LINKS).lastModifiedTime();
-        byte[] raw=read(current,AnvilCompression.MAX_COMPRESSED_BYTES);
-        String expected=selection.fileDigests().get(key);
-        if(expected==null||!selection.older().contains(key)||time.toMillis()<=plan.timedWitness().modifiedMillis()
-                ||!Arrays.equals(raw,plan.files().getFirst().payload())
-                ||!expected.equals(RescueJournalPlan.retainedCommandDigest(time,raw))
-                ||!time.equals(Files.readAttributes(current,BasicFileAttributes.class,NOFOLLOW_LINKS).lastModifiedTime())
-                ||requireKept&&kept==null
-                ||kept!=null&&!expected.equals(RescueJournalPlan.retainedCommandDigest(time,read(kept,AnvilCompression.MAX_COMPRESSED_BYTES))))
-            throw new IOException("native mixed omitted retained command current/observed time or body differs");
+        // The plan admits only the one ordinary command file or canonical
+        // existing UUID primaries. Previous player .dat_old files are
+        // never replacement or archive targets.
+        for(var row:plan.files()){
+            String key=row.key();
+            Path current=timedImage(world,key,false),kept=timedImage(replaced,key,true);
+            if(plan.timedRetainedPlayers()&&timedImage(replaced,key+"_old",true)!=null)
+                throw new IOException("native mixed omitted retained player backup is not an observed target: "+key);
+            var time=Files.readAttributes(current,BasicFileAttributes.class,NOFOLLOW_LINKS).lastModifiedTime();
+            byte[] raw=read(current,AnvilCompression.MAX_COMPRESSED_BYTES);
+            String expected=selection.fileDigests().get(key);
+            if(expected==null||!selection.older().contains(key)||time.toMillis()<=plan.timedWitness().modifiedMillis()
+                    ||!Arrays.equals(raw,row.payload())
+                    ||!expected.equals(RescueJournalPlan.retainedObservationDigest(time,raw))
+                    ||!time.equals(Files.readAttributes(current,BasicFileAttributes.class,NOFOLLOW_LINKS).lastModifiedTime())
+                    ||requireKept&&kept==null
+                    ||kept!=null&&!expected.equals(RescueJournalPlan.retainedObservationDigest(time,read(kept,AnvilCompression.MAX_COMPRESSED_BYTES))))
+                throw new IOException("native mixed omitted retained file current/observed time or body differs: "+key);
+        }
     }
 
     private static void verifyTimedFileBeforeImages(Path world,Path replaced,Map<String,String> originals)throws IOException{

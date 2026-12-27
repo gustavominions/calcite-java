@@ -21,11 +21,14 @@ import java.util.TreeSet;
 /** The boot's actual catalogs share one authenticated local archive, even with no cache. */
 public final class OnlineLocalBootBundleTest {
     public static void main(String[] args)throws Exception {
-        if(args.length==2&&args[0].equals("--manifest")){
-            manifest(Path.of(args[1]));return;
+        if(args.length==2&&(args[0].equals("--boot-timing")||args[0].equals("--boot-indexed-timing"))){
+            bootTiming(Path.of(args[1]),args[0].contains("indexed"));return;
         }
-        if(args.length==2&&args[0].equals("--boot")){
-            boot(Path.of(args[1]));return;
+        if(args.length==2&&(args[0].equals("--manifest")||args[0].equals("--indexed-manifest"))){
+            manifest(Path.of(args[1]),args[0].contains("indexed"));return;
+        }
+        if(args.length==2&&(args[0].equals("--boot")||args[0].equals("--boot-indexed"))){
+            boot(Path.of(args[1]),args[0].contains("indexed"));return;
         }
         String configured=System.getenv("CALCITE_TEST_PLAY_ASSETS");
         if(configured==null){calcite.test.StandaloneSkip.missing("CALCITE_TEST_PLAY_ASSETS");return;}
@@ -40,13 +43,15 @@ public final class OnlineLocalBootBundleTest {
                     .map(entry->Path.of(entry).toAbsolutePath().normalize().toString()).toList());
             boolean windows=System.getProperty("os.name").startsWith("Windows");
             Path executable=Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java");
-            var child=new ProcessBuilder(executable.toString(),"-Xmx400m","-ea","-cp",classpath,
-                    OnlineLocalBootBundleTest.class.getName(),"--boot",assets.toString())
-                    .directory(scratch.toFile()).inheritIO().start();
-            try{
-                if(!child.waitFor(90,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("local boot timed out");
-                if(child.exitValue()!=0)throw new AssertionError("local boot failed: "+child.exitValue());
-            }finally{if(child.isAlive())child.destroyForcibly().waitFor();}
+            for(String mode:java.util.List.of("--boot","--boot-indexed")){
+                var child=new ProcessBuilder(executable.toString(),"-Xmx400m","-ea","-cp",classpath,
+                        OnlineLocalBootBundleTest.class.getName(),mode,assets.toString())
+                        .directory(scratch.toFile()).inheritIO().start();
+                try{
+                    if(!child.waitFor(90,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("local boot timed out");
+                    if(child.exitValue()!=0)throw new AssertionError("local boot failed: "+child.exitValue());
+                }finally{if(child.isAlive())child.destroyForcibly().waitFor();}
+            }
             assert Files.isRegularFile(blocked)&&Arrays.equals(sentinel,Files.readAllBytes(blocked));
             assert !Files.exists(scratch.resolve("cache/vanilla-26.4.1.data"));
             try(var entries=Files.list(scratch)){
@@ -57,7 +62,7 @@ public final class OnlineLocalBootBundleTest {
         }
     }
 
-    private static void boot(Path assets)throws Exception{
+    private static void boot(Path assets,boolean indexed)throws Exception{
         assert Files.isRegularFile(Path.of("cache"));
         Path jar=assets.resolve("server-26.4.1.jar");
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
@@ -69,8 +74,9 @@ public final class OnlineLocalBootBundleTest {
             recording.setMaxSize(4<<20);
             recording.start();
             var rate=new TickRate();
+            var bundle=indexed?VerifiedVanillaBundle.openIndexed(jar):VerifiedVanillaBundle.open(jar);
             var factory=new OnlineWorldFactory(assets,registry,new LiveBlockPublications(),
-                    (dim,edit)->{},rate::runs,true,true);
+                    (dim,edit)->{},rate::runs,true,true,bundle);
             assert factory.pluginLanguage().size()>1000;
             recording.stop();
             recording.dump(capture);
@@ -88,11 +94,23 @@ public final class OnlineLocalBootBundleTest {
             try {VerifiedVanillaBundle.open(bad);throw new AssertionError("unverified local data");}
             catch(IOException expected){assert expected.getMessage().contains("SHA-256");}
         }
-        System.out.println("OnlineLocalBootBundleTest: all nine stock catalog readers, one "+bytes+"-byte local acquisition, cache obstruction preserved");
+        System.out.println("OnlineLocalBootBundleTest "+(indexed?"indexed":"default")+": all nine stock catalog readers, one "+bytes+"-byte local acquisition, cache obstruction preserved");
     }
 
-    private static void manifest(Path jar)throws Exception{
-        var bundle=VerifiedVanillaBundle.open(jar);
+    // Unprofiled, separate JVM A/B of the same real nine-consumer factory.
+    private static void bootTiming(Path assets,boolean indexed)throws Exception{
+        var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+        long start=System.nanoTime();
+        var jar=assets.resolve("server-26.4.1.jar");
+        var bundle=indexed?VerifiedVanillaBundle.openIndexed(jar):VerifiedVanillaBundle.open(jar);
+        var factory=new OnlineWorldFactory(assets,registry,new LiveBlockPublications(),
+                (dim,edit)->{},new TickRate()::runs,true,true,bundle);
+        if(factory.pluginLanguage().size()<=1000)throw new AssertionError("stock language");
+        System.out.printf(java.util.Locale.ROOT,"boot-ms=%.3f%n",(System.nanoTime()-start)/1e6);
+    }
+
+    private static void manifest(Path jar,boolean indexed)throws Exception{
+        var bundle=indexed?VerifiedVanillaBundle.openIndexed(jar):VerifiedVanillaBundle.open(jar);
         var rows=new TreeSet<String>();
         try(var left=bundle.serverEntries();var right=bundle.serverEntries()){
             var digest=MessageDigest.getInstance("SHA-256");

@@ -273,6 +273,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             }
             public java.util.Optional<calcite.pack.ServerFunctions> functions() { return java.util.Optional.of(functions); }
             private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
+            @Override public List<PreparedCohortService.DimensionShutdownWait> shutdownWaits(){return world.shutdownWaits();}
             public TicketedStockLevel level() { return world.level(); }
             public calcite.world.StockGameRules stockGameRules(){return rules;}
             public boolean setGameRule(String name,int value){return world.setGameRule(name,value);}
@@ -301,6 +302,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public Optional<TimelineReading> stockTimeline(String name){return world.stockTimeline(name);}
             public ClockChange changeClock(String name,boolean add,int amount) {
                 return world.changeClock(name,add,amount);
+            }
+            @Override public boolean skipNight(String dimension){
+                return stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockSleepWake(dimension);
             }
             public boolean pauseClock(String name,boolean paused) {
                 return world.pauseClock(name,paused);

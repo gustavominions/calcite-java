@@ -23,12 +23,23 @@ public final class VerifiedVanillaBundle {
     private static final String GSON="META-INF/libraries/com/google/code/gson/gson/2.15.0/gson-2.15.0.jar";
     private static final String GSON_SHA="96d3dd843dc2911de01cdabcd50064cb9e860353102a0a78c96fd833d396fc7d";
     private final byte[] server,gson;
+    private final StockZipIndex index;
 
-    private VerifiedVanillaBundle(byte[] server,byte[] gson) {
-        this.server=server;this.gson=gson;
+    private VerifiedVanillaBundle(byte[] server,byte[] gson,boolean indexed)throws IOException {
+        this.server=server;this.gson=gson;this.index=indexed?new StockZipIndex(server):null;
     }
 
     public static VerifiedVanillaBundle open(Path supplied) throws IOException {
+        return open(supplied,false);
+    }
+
+    /** Explicit source-parity candidate, not the default startup or a pack parser.
+     * The current cold-factory A/B does not justify selecting it by default. */
+    public static VerifiedVanillaBundle openIndexed(Path supplied)throws IOException {
+        return open(supplied,true);
+    }
+
+    private static VerifiedVanillaBundle open(Path supplied,boolean indexed)throws IOException {
         if(!Files.isRegularFile(supplied)||Files.size(supplied)!=OUTER_BYTES)
             throw new IOException("SHA-256 verification requires the pinned official 26.4.1 bundle");
         byte[] outer=new byte[OUTER_BYTES];
@@ -40,7 +51,10 @@ public final class VerifiedVanillaBundle {
             throw new IOException("SHA-256 verification requires the pinned official 26.4.1 bundle");
         // Only the bytes authenticated above are interpreted. Never reopen the pathname.
         byte[] server=null,gson=null;
-        try(var zip=new ZipInputStream(new ByteArrayInputStream(outer))){
+        if(indexed){
+            StockZipIndex stock=new StockZipIndex(outer);
+            server=stock.read(SERVER,INNER_LIMIT);gson=stock.read(GSON,GSON_LIMIT);
+        }else try(var zip=new ZipInputStream(new ByteArrayInputStream(outer))){
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()){
                 if(e.getName().equals(SERVER))server=bounded(zip,INNER_LIMIT);
                 else if(e.getName().equals(GSON))gson=bounded(zip,GSON_LIMIT);
@@ -51,11 +65,11 @@ public final class VerifiedVanillaBundle {
             throw new IOException("nested server JAR differs from pinned bundle");
         if(gson==null||!GSON_SHA.equals(sha(gson)))
             throw new IOException("bundled Gson differs from pinned build");
-        return new VerifiedVanillaBundle(server,gson);
+        return new VerifiedVanillaBundle(server,gson,indexed);
     }
 
     public ZipInputStream serverEntries(){
-        return new ZipInputStream(new ByteArrayInputStream(server));
+        return index==null?new ZipInputStream(new ByteArrayInputStream(server)):index.cursor();
     }
 
     byte[] gsonBytes(){return gson.clone();}

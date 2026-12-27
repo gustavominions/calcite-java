@@ -95,7 +95,9 @@ public final class StockRegionInboxTest {
             long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
             while(!ready.done()&&System.nanoTime()<until)Thread.sleep(1);
             assert ready.done()&&!owner.checkpointDrainedRescue(); // uncollected physical receipt holds the base barrier
+            assert owner.regionReceiptWait().equals(new SavedWorldStart.RegionReceiptWait(0,1));
             assert ready.await();
+            assert owner.regionReceiptWait().equals(new SavedWorldStart.RegionReceiptWait(0,0));
             matches(root,DEEP,true,c,d);
             finalA=edit(over,A,333);finalB=edit(over,B,333);
             synchronized(owner){ // Nested calls must not wait for a worker needing this monitor.

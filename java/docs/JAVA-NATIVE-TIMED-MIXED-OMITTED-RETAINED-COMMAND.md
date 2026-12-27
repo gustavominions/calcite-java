@@ -12,7 +12,10 @@ record, and have a file mtime strictly greater than the
 native marker's modification milliseconds. Earlier/equal
 file timestamps, a distinct (even otherwise well-formed)
 later body, absent/new path, other file family, mixed player,
-metadata or provider remain outside this slice. No differing
+metadata or provider remain outside this slice. A separate
+UUID-primary retained-only sibling admits only that family,
+never command+player, and shares the exact time/body fences.
+No differing
 command file can be published by this source scope, and
 there is no command execution or new namespace authority.
 

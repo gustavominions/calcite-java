@@ -35,25 +35,79 @@ public final class PreparedCohortService {
         }
     }
 
-    /** CAL-2257: observe the actual owner wait without taking locks, interrupting a saver
-     * or making a test's timeout change the shutdown policy. */
+    /** CAL-2257: observe actual owner waits without taking locks,
+     * interrupting a saver or changing shutdown/watchdog policy. */
     public static final class ShutdownStatus {
         private volatile String waitingFor="server startup";
-        private volatile java.util.function.Supplier<SavedWorldStart.RegionWaitCounts> regionWaits;
+        private volatile SavedWorldStart saved;
+        private volatile StorageLane saver;
+        private volatile TicketedWorld ticketed;
+        private volatile List<Slot> closing=List.of();
+        private volatile boolean journalRemoval;
         public String waitingFor(){return waitingFor;}
         public String waitingForDetails(){
             String phase=waitingFor;
-            var source=regionWaits;
-            if(source==null||phase.equals("nothing"))return phase;
-            var cut=source.get();
-            if(cut.total()==0)return phase;
-            return phase+" ("+cut.queuedWrites()+" queued region writes, "+cut.queuedReads()+
-                    " queued region reads, active "+(cut.writing()?"region write":cut.reading()?"region read":"none")+")";
+            if(phase.equals("nothing"))return phase;
+            var parts=new ArrayList<String>();
+            var slots=closing;int connections=0;
+            for(var slot:slots)if(!slot.finished)connections++;
+            if(connections>0)parts.add(connections+" connections closing");
+            if(journalRemoval)parts.add("the journal's removal");
+            var lane=saver;int away=lane==null?0:lane.pending();
+            if(away>0)parts.add(away+" with the saver");
+            var world=saved;
+            if(world!=null){
+                var region=world.regionWaitDetails();
+                var cut=region.total();
+                if(cut.total()>0)parts.add(cut.queuedWrites()+" queued region writes, "+cut.queuedReads()+
+                        " queued region reads, active "+(cut.writing()?"region write":cut.reading()?"region read":"none"));
+                for(var d:region.dimensions()){
+                    var c=d.counts();
+                    parts.add(d.dimension()+" region I/O: "+c.queuedWrites()+" queued writes, "+c.queuedReads()+
+                            " queued reads"+(c.writing()?", active write":c.reading()?", active read":""));
+                }
+                var receipts=world.regionReceiptWait();
+                if(receipts.staged()>0||receipts.uncollectedResults()>0)parts.add(receipts.staged()+" staged region passes, "+
+                        receipts.uncollectedResults()+" uncollected region results");
+                var poi=world.poiWait();
+                if(poi!=null)parts.add(poi.remaining()+" of "+poi.dimension()+"'s point of interest plans");
+            }
+            var worlds=ticketed;
+            if(worlds!=null)for(var dimension:worlds.shutdownWaits()){
+                if(dimension.workers()>0)parts.add(dimension.workers()+" of "+dimension.dimension()+"'s generation threads");
+                if(!dimension.phase().isEmpty())parts.add(dimension.dimension()+" "+dimension.phase());
+            }
+            return parts.isEmpty()?phase:phase+" ("+String.join(", ",parts)+")";
         }
-        private void bind(SavedWorldStart world){regionWaits=world::regionWaitCounts;}
-        private void retire(){regionWaits=null;enter("nothing");}
+        private void bind(SavedWorldStart world,StorageLane storage){saved=world;saver=storage;}
+        private void bind(TicketedWorld worlds){ticketed=worlds;}
+        private void bindClosing(List<Slot> slots){closing=List.copyOf(slots);}
+        private void retire(){saved=null;saver=null;ticketed=null;closing=List.of();journalRemoval=false;enter("nothing");}
         private void enter(String phase){waitingFor=phase;}
     }
+
+    /** Same ordinary single-thread storage executor and unbounded FIFO
+     * as before, with accepted-but-not-completed work counted at its own
+     * submission/completion boundaries (not queue polling under a lock). */
+    private static final class StorageLane extends java.util.concurrent.ThreadPoolExecutor {
+        private final java.util.concurrent.atomic.AtomicInteger pending=new java.util.concurrent.atomic.AtomicInteger();
+        StorageLane(){super(1,1,0L,TimeUnit.MILLISECONDS,new java.util.concurrent.LinkedBlockingQueue<>(),
+                Thread.ofPlatform().name("calcite-cohort-storage").factory());}
+        int pending(){return pending.get();}
+        @Override public void execute(Runnable task){
+            pending.incrementAndGet();
+            try{super.execute(task);}catch(RuntimeException|Error refused){pending.decrementAndGet();throw refused;}
+        }
+        @Override protected void afterExecute(Runnable task,Throwable problem){
+            try{super.afterExecute(task,problem);}finally{pending.decrementAndGet();}
+        }
+        @Override public List<Runnable> shutdownNow(){
+            var notRun=super.shutdownNow();pending.addAndGet(-notRun.size());return notRun;
+        }
+    }
+    /** Per-dimension real synchronous close stage and live detached
+     * generation thread count. Never alias POI/entity work as workers. */
+    public record DimensionShutdownWait(String dimension,String phase,int workers){}
 
     public record Policy(String brand,UUID sessionId,int compressionThreshold,boolean verifyAddress,
                          TickRate rate,LongSupplier spawnRandom,int capacity,long tickBudget,Duration drainTimeout,
@@ -401,6 +455,8 @@ public final class PreparedCohortService {
 
     /** Created, ticked and closed on the shared world owner thread. */
     public interface TicketedWorld extends AutoCloseable, StockGameRuleCommands.RulesAccess {
+        /** Called only for read-only out-of-owner stop diagnosis. */
+        default List<DimensionShutdownWait> shutdownWaits(){return List.of();}
         @FunctionalInterface interface FunctionRunner {
             void run(calcite.world.SavedScheduledFunctions.Callback callback)throws IOException;
         }
@@ -737,9 +793,9 @@ public final class PreparedCohortService {
         try(listener;var world=openWorld(path,rescue,worldFactory);
             var stalls=policy.stallSnapshotFolder()==null?null:new TickStallSnapshots(
                     policy.stallSnapshotFolder(),java.time.Clock.systemDefaultZone(),System.err::println);
-            var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
+            var storage=new StorageLane();
             var peers=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-cohort-connection-",0).factory())) {
-            shutdown.bind(world);
+            shutdown.bind(world,storage);
             if(worldFactory!=null){
                 world.enableTicketedBootstrap();
                 world.enqueueStockFirstLevel(storage);
@@ -1338,6 +1394,7 @@ public final class PreparedCohortService {
                                 // Passive release record only after the real locked world factory
                                 // succeeded. Dev or replay-fixture startup does not write it.
                                 if(tape==null)calcite.world.WorldBuildRecord.noteRunning(path,System.err::println);
+                                shutdown.bind(opened);
                                 ticketed.complete(opened);
                             }
                             catch(IOException|RuntimeException failure){ticketed.completeExceptionally(failure);throw failure;}
@@ -1636,7 +1693,7 @@ public final class PreparedCohortService {
                 else System.err.println("Backlog mostly accumulated between ticks");
             },()->{
                 shutdown.enter("connection admission shutdown");
-                var slots=gates.stop();
+                var slots=gates.stop();shutdown.bindClosing(slots);
                 // A listener or stopping callback failure does not invalidate a healthy player's snapshot.
                 var failureBeforeStop=tickFailure.get();
                 boolean publishPlayers=failureBeforeStop==null||failureBeforeStop==acceptFailure.get();
@@ -1698,11 +1755,14 @@ public final class PreparedCohortService {
                     // No still-running cohort storage task may publish behind a
                     // completed rescue receipt (CAL-3250). Peer tasks may depend
                     // on storage; fence them first, as the existing scope does.
-                    shutdown.enter("connection and storage lanes drain");
-                    peers.close();
-                    storage.close();
-                    shutdown.enter("rescue journal checkpoint");
-                    if(world.checkpointDrainedRescue())drain=RescueDrain.RETIRED;
+                    shutdown.journalRemoval=true;
+                    try{
+                        shutdown.enter("connection and storage lanes drain");
+                        peers.close();
+                        storage.close();
+                        shutdown.enter("rescue journal checkpoint");
+                        if(world.checkpointDrainedRescue())drain=RescueDrain.RETIRED;
+                    }finally{shutdown.journalRemoval=false;}
                 }
                 return new Completion(ticks.completedTicks(),exits,drain);
             }finally{

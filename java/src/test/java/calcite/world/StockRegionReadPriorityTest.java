@@ -83,21 +83,30 @@ public final class StockRegionReadPriorityTest {
                 // Diagnostics must be available even when the real storage and inbox
                 // monitors are held by another thread.
                 synchronized(owner){synchronized(inbox){
-                    var diagnostic=new CompletableFuture<SavedWorldStart.RegionWaitCounts>();
-                    Thread.ofVirtual().start(()->diagnostic.complete(owner.regionWaitCounts()));
-                    var cut=diagnostic.get(1,TimeUnit.SECONDS);
+                    var diagnostic=new CompletableFuture<SavedWorldStart.RegionWaitDetails>();
+                    Thread.ofVirtual().start(()->diagnostic.complete(owner.regionWaitDetails()));
+                    var details=diagnostic.get(1,TimeUnit.SECONDS);var cut=details.total();
                     assert cut.equals(new SavedWorldStart.RegionWaitCounts(1,6,true,false)):cut;
                     assert cut.total()==8;
+                    assert details.dimensions().equals(List.of(
+                            new SavedWorldStart.DimensionRegionWait(DEEP,new SavedWorldStart.RegionWaitCounts(1,1,false,false)),
+                            new SavedWorldStart.DimensionRegionWait(OVER,new SavedWorldStart.RegionWaitCounts(0,5,true,false)))):details;
+                    assert owner.regionReceiptWait().staged()==2;
                 }}
                 assert Arrays.equals(raw(root,DEEP,C),c.expected().bytes());
                 assert !independent.isDone()&&!same.isDone();
                 release.countDown();pending1.await();assert readEntered.await(5,TimeUnit.SECONDS);
-                var duringRead=owner.regionWaitCounts();
-                assert duringRead.equals(new SavedWorldStart.RegionWaitCounts(1,1,false,true)):duringRead;
+                var duringRead=owner.regionWaitDetails();
+                assert duringRead.total().equals(new SavedWorldStart.RegionWaitCounts(1,1,false,true)):duringRead;
+                assert duringRead.dimensions().equals(List.of(
+                        new SavedWorldStart.DimensionRegionWait(DEEP,new SavedWorldStart.RegionWaitCounts(1,1,false,false)),
+                        new SavedWorldStart.DimensionRegionWait(OVER,new SavedWorldStart.RegionWaitCounts(0,0,false,true)))):duringRead;
                 readRelease.countDown();assert Arrays.equals(heldRead.await(),unaffected);
                 assert secondEntered.await(5,TimeUnit.SECONDS);
-                var duringWrite=owner.regionWaitCounts();
-                assert duringWrite.equals(new SavedWorldStart.RegionWaitCounts(0,1,true,false)):duringWrite;
+                var duringWrite=owner.regionWaitDetails();
+                assert duringWrite.total().equals(new SavedWorldStart.RegionWaitCounts(0,1,true,false)):duringWrite;
+                assert duringWrite.dimensions().equals(List.of(
+                        new SavedWorldStart.DimensionRegionWait(DEEP,new SavedWorldStart.RegionWaitCounts(0,1,true,false)))):duringWrite;
                 assert Arrays.equals(independent.get(1,TimeUnit.SECONDS),unaffected);
                 assert starts.get(1,TimeUnit.SECONDS).read().isPresent();
                 assert probe.get(1,TimeUnit.SECONDS)==calcite.runtime.TicketedStockChunks.BorderSlot.OCCUPIED;
@@ -108,6 +117,8 @@ public final class StockRegionReadPriorityTest {
                 long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1);
                 while(owner.regionWaitCounts().total()!=0&&System.nanoTime()<until)Thread.sleep(1);
                 assert owner.regionWaitCounts().total()==0;
+                assert owner.regionWaitDetails().dimensions().isEmpty();
+                assert owner.regionReceiptWait().equals(new SavedWorldStart.RegionReceiptWait(0,0));
                 assert Arrays.equals(raw(root,OVER,A),a.updated().bytes())&&Arrays.equals(raw(root,DEEP,D),d.updated().bytes());
                 assert Arrays.equals(raw(root,OVER,INDEPENDENT),unaffected);
                 var journal=RescueJournalFrames.read(Files.readAllBytes(logs.resolve("journal-1.bin")));

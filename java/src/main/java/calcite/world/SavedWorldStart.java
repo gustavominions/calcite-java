@@ -102,6 +102,22 @@ public final class SavedWorldStart implements AutoCloseable {
         public int total(){return queuedWrites+queuedReads+(writing||reading?1:0);}
     }
     public RegionWaitCounts regionWaitCounts(){return stockRegionInbox.diagnostic();}
+    public record DimensionRegionWait(String dimension,RegionWaitCounts counts){}
+    public record RegionWaitDetails(RegionWaitCounts total,List<DimensionRegionWait> dimensions){
+        public RegionWaitDetails{dimensions=List.copyOf(dimensions);}
+    }
+    public RegionWaitDetails regionWaitDetails(){return stockRegionInbox.diagnosticDetails();}
+    private volatile long regionReceiptCut;
+    private void publishRegionReceiptCut(){regionReceiptCut=stagedStockRegions.size()|((long)awaitingStockRegionResults.size()<<8);}
+    public record RegionReceiptWait(int staged,int uncollectedResults){}
+    public RegionReceiptWait regionReceiptWait(){
+        long cut=regionReceiptCut;return new RegionReceiptWait((int)(cut&255),(int)(cut>>>8));
+    }
+    /** POI files are synchronously repaired by this actual lease owner,
+     * not by separate POI threads. Expose the current remaining batch. */
+    public record PoiWait(String dimension,int remaining){}
+    private volatile PoiWait poiWait;
+    public PoiWait poiWait(){return poiWait;}
     private <T> T ordinaryRegionRead(String dimension,ChunkPos at,StockRegionInbox.Read<T> operation)throws IOException {
         return ordinaryRegionRead(new StockRegionInbox.Region(dimension,at.regionX(),at.regionZ()),operation);
     }
@@ -1243,21 +1259,24 @@ public final class SavedWorldStart implements AutoCloseable {
         if(lock.isShared())throw new IOException("stock POI storage is not owned");
         long timestamp=Clock.systemUTC().instant().getEpochSecond();
         if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid POI write timestamp");
-        for(var plans:pendingStockPois.values()){
-            var it=plans.values().iterator();
-            while(it.hasNext()){
-                var publication=new SavePublication();
-                try{
-                    it.next().write((int)timestamp,()->publication.part=SaveWriteUncertain.Part.POI);
-                    it.remove();
-                }catch(IOException|RuntimeException failure){
-                    if(publication.part==null)throw failure;
-                    var uncertain=new SaveWriteUncertain(publication.part,failure);
-                    uncertainSave=uncertain;
-                    throw uncertain;
+        try{
+            for(var entry:pendingStockPois.entrySet()){
+                var plans=entry.getValue();var it=plans.values().iterator();
+                while(it.hasNext()){
+                    poiWait=new PoiWait(entry.getKey(),plans.size());
+                    var publication=new SavePublication();
+                    try{
+                        it.next().write((int)timestamp,()->publication.part=SaveWriteUncertain.Part.POI);
+                        it.remove();
+                    }catch(IOException|RuntimeException failure){
+                        if(publication.part==null)throw failure;
+                        var uncertain=new SaveWriteUncertain(publication.part,failure);
+                        uncertainSave=uncertain;
+                        throw uncertain;
+                    }
                 }
             }
-        }
+        }finally{poiWait=null;}
     }
 
     /** Return a detached pending POI repair when one exists for an owned stock column. */
@@ -2287,7 +2306,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid region pass write timestamp");
                     var staged=new OrdinaryRegionStage(first.regionX(),first.regionZ(),List.copyOf(rows),
                             regionWriteEpoch,journal,generation,savedTick,(int)timestamp);
-                    stagedStockRegions.put(key,staged);
+                    stagedStockRegions.put(key,staged);publishRegionReceiptCut();
                     return Optional.of(staged);
                 }
             }
@@ -2338,16 +2357,17 @@ public final class SavedWorldStart implements AutoCloseable {
                                     active();
                                     if(!awaitingStockRegionResults.remove(this))
                                         throw new IOException("stock region result already retired");
+                                    publishRegionReceiptCut();
                                 }
                                 return accepted;
                             }finally{
-                                synchronized(SavedWorldStart.this){awaitingStockRegionResults.remove(this);}
+                                synchronized(SavedWorldStart.this){if(awaitingStockRegionResults.remove(this))publishRegionReceiptCut();}
                             }
                         }
                     };
                     // Even when the physical stage has finished, no rescue
                     // base can overtake a result not yet collected by its owner.
-                    awaitingStockRegionResults.add(receipt);return Optional.of(receipt);
+                    awaitingStockRegionResults.add(receipt);publishRegionReceiptCut();return Optional.of(receipt);
                 }
             }
 
@@ -2420,7 +2440,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(retired)return;
                         var key=new StockRegionInbox.Region(dimension,rx,rz);
                         if(stagedStockRegions.get(key)!=this)throw new IllegalStateException("foreign stock region pass");
-                        retired=true;stagedStockRegions.remove(key);
+                        retired=true;stagedStockRegions.remove(key);publishRegionReceiptCut();
                     }
                 }
             }
@@ -4844,7 +4864,7 @@ public final class SavedWorldStart implements AutoCloseable {
             stockRegionInbox.close();
             try(var channel=lockFile;var lease=lock;var journal=rescue){
                 for(var stage:List.copyOf(stagedStockRegions.values()))stage.close();
-                awaitingStockRegionResults.clear();
+                awaitingStockRegionResults.clear();publishRegionReceiptCut();
                 if(firstFailure!=null)throw firstFailure;
                 if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
                 if(journal!=null&&uncertainSave!=null)

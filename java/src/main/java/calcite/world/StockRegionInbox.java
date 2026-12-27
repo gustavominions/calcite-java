@@ -15,7 +15,7 @@ final class StockRegionInbox implements AutoCloseable {
     private static final int READS=32;
     static final long WRITE_WAIT_NS=1_000_000_000L; // native CAL-1750
     static final long WRITE_HELD_BYTES=64L<<20;
-    sealed interface ReadScope permits Region,RegionSpan {boolean includes(Region region);}
+    sealed interface ReadScope permits Region,RegionSpan {String dimension();boolean includes(Region region);}
     record Region(String dimension,int x,int z) implements ReadScope {
         Region {Objects.requireNonNull(dimension);}
         public boolean includes(Region region){return equals(region);}
@@ -45,13 +45,36 @@ final class StockRegionInbox implements AutoCloseable {
     // Queue cardinalities + active operation kind in one coherent volatile word.
     // A stalled physical write/read can never block the shutdown diagnostic.
     private int activeKind; // 0 idle, 1 write, 2 read; inbox monitor only
-    private volatile int diagnostic;
-    private void publishDiagnostic(){
-        diagnostic=writes.size()|(reads.size()<<8)|(activeKind<<16);
+    private String activeDimension;
+    // A single immutable packed-array cut; no world/inbox/worker lock needed
+    // by the stop observer. At most 41 accepted region jobs are represented.
+    private record Diagnostic(int total,String[] dimensions,int[] counts,int size){}
+    private static final Diagnostic IDLE=new Diagnostic(0,new String[0],new int[0],0);
+    private volatile Diagnostic diagnostic=IDLE;
+    private static int add(String[] names,int[] counts,int size,String name,int packed){
+        for(int i=0;i<size;i++)if(names[i].equals(name)){counts[i]+=packed;return size;}
+        names[size]=name;counts[size]=packed;return size+1;
     }
-    SavedWorldStart.RegionWaitCounts diagnostic(){
-        int cut=diagnostic;
+    private void publishDiagnostic(){
+        int total=writes.size()|(reads.size()<<8)|(activeKind<<16);
+        if(total==0){diagnostic=IDLE;return;}
+        int bound=writes.size()+reads.size()+(activeKind==0?0:1),size=0;
+        var names=new String[bound];var counts=new int[bound];
+        if(activeKind!=0)size=add(names,counts,size,activeDimension,activeKind<<16);
+        for(var write:writes)size=add(names,counts,size,write.region.dimension(),1);
+        for(var read:reads)size=add(names,counts,size,read.scope.dimension(),1<<8);
+        diagnostic=new Diagnostic(total,names,counts,size);
+    }
+    private static SavedWorldStart.RegionWaitCounts counts(int cut){
         return new SavedWorldStart.RegionWaitCounts(cut&255,(cut>>>8)&255,(cut>>>16)==1,(cut>>>16)==2);
+    }
+    SavedWorldStart.RegionWaitCounts diagnostic(){return counts(diagnostic.total());}
+    SavedWorldStart.RegionWaitDetails diagnosticDetails(){
+        var cut=diagnostic;
+        var dimensions=new java.util.ArrayList<SavedWorldStart.DimensionRegionWait>(cut.size());
+        for(int i=0;i<cut.size();i++)dimensions.add(new SavedWorldStart.DimensionRegionWait(cut.dimensions()[i],counts(cut.counts()[i])));
+        dimensions.sort(java.util.Comparator.comparing(SavedWorldStart.DimensionRegionWait::dimension));
+        return new SavedWorldStart.RegionWaitDetails(counts(cut.total()),dimensions);
     }
     private long sequence,heldBytes;
     private long readsDueThrough; // reads queued when an overdue region was selected
@@ -145,10 +168,10 @@ final class StockRegionInbox implements AutoCloseable {
         // already in the inbox their turn, unless held by an earlier write.
         if(readable!=null&&heldBytes<WRITE_HELD_BYTES&&(oldest==null||readable.sequence<=readsDueThrough
                 ||nanoTime.getAsLong()-oldest.since<WRITE_WAIT_NS)){
-            reads.remove(readable);activeKind=2;return readable.task;
+            reads.remove(readable);activeKind=2;activeDimension=readable.scope.dimension();return readable.task;
         }
         if(oldest!=null){
-            writes.removeFirst();heldBytes-=oldest.bytes;readsDueThrough=sequence;activeKind=1;return oldest.task;
+            writes.removeFirst();heldBytes-=oldest.bytes;readsDueThrough=sequence;activeKind=1;activeDimension=oldest.region.dimension();return oldest.task;
         }
         return null;
     }
@@ -156,7 +179,7 @@ final class StockRegionInbox implements AutoCloseable {
         for(;;){
             FutureTask<?> task;
             synchronized(this){
-                activeKind=0;
+                activeKind=0;activeDimension=null;
                 while((task=next())==null){
                     running=false;publishDiagnostic();notifyAll();
                     if(closed)return;
