@@ -328,6 +328,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public boolean stockBlockDrops(boolean saved){
                 return stockSelectorOwner?rules.flag("block_drops"):saved;
             }
+            @Override public Optional<Boolean> stockKeepInventory(){
+                return stockSelectorOwner?Optional.of(rules.flag("keep_inventory")):Optional.empty();
+            }
             @Override public int stockEnvironmentalDamageRules(int savedMask){
                 if(!stockSelectorOwner)return savedMask;
                 var values=rules.snapshot().values();

@@ -34,6 +34,8 @@ public final class ServerMain {
         Preflight reads an existing save and exits without listening or admitting a player.
         Local release metadata plan: --release-plan LOCAL_MANIFEST [--settings LOCAL_CALCITE_PROPERTIES]
         Reads local manifests only; never downloads, installs or writes update settings.
+        Local resource pack: --pack-resource-folder LOCAL_FOLDER NEW_LOCAL_ZIP
+        Creates a new bounded local ZIP, never overwrites or automatically serves it.
         Saved map: java -jar calcite-java.jar --render WORLD [--view blocks|biomes|heights]
             [--area X1,Z1,X2,Z2 | --slice X1,Z1,X2,Z2 [--y LOW,HIGH]]
             [--dimension ID] [--scale N] [--out FILE.png]
@@ -187,6 +189,7 @@ public final class ServerMain {
         if(args.length==1&&(args[0].equals("--help")||args[0].equals("-h"))){System.out.print(HELP);return 0;}
         if(args.length>0&&args[0].equals("--check-world"))return checkWorld(args);
         if(args.length>0&&args[0].equals("--release-plan"))return calcite.world.ReleasePlan.run(args);
+        if(args.length>0&&args[0].equals("--pack-resource-folder"))return calcite.world.LocalResourcePackBuilder.run(args);
         if(args.length>0&&args[0].equals("--render"))return RenderCommand.run(args);
         if(args.length>0&&args[0].equals("--render-generator"))return GeneratorRenderCommand.run(args);
         if(args.length>0&&args[0].equals("--check-generator"))return GeneratorCheckCommand.run(args);

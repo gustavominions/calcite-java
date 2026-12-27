@@ -272,6 +272,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private SleepingBed sleepingBed;
     private int sleepTicks;
     private boolean deathSettled,deathCheckpointReady,savedDeadPending,respawnRequested;
+    private Boolean liveScalarDeathKeep; // exact new ordinary death cut, not a saved-dead guess
     private static final java.util.concurrent.atomic.AtomicLong BODY_IDS=new java.util.concurrent.atomic.AtomicLong();
     private long orbBody=BODY_IDS.incrementAndGet();
     private Optional<PlayJoinPackets.GameMode> changedPreviousMode;
@@ -1682,6 +1683,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }
         deathHold=prepareSpawn?reserveDeathSpawn():null;
         savedDeadPending=false;deathSettled=true;deathCheckpointReady=true;stockDirectLethalHit=null;
+        liveScalarDeathKeep=null;
         // Already-dead saves neither spawn drops again nor increment death statistics.
         if(prepareSpawn)play.emitPreparedPeer(List.of(vitals.healthPacket()));
     }
@@ -1693,17 +1695,21 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var motion=entry.motion().snapshot();
         String dimension=currentDimension(entry.join().dimension());
         var items=ticketWorld.liveItems(dimension).orElseThrow(()->new IOException("missing death item owner"));
-        var plan=stockInventory.prepareDeath(prepared.keepInventory());
+        var liveKeep=ticketWorld.stockKeepInventory();
+        boolean scalarLive=liveKeep.isPresent()&&stockInventory.scalarClosedInventory();
+        boolean keep=scalarLive?liveKeep.orElseThrow():prepared.keepInventory();
+        var plan=stockInventory.prepareDeath(keep);
         var drops=items.preparePlayerDeathDrops(motion.position(),plan.drops(),gameplayRandom())
                 .orElseThrow(()->new IOException("death items cannot be reserved"));
-        var experience=items.prepareExperience(motion.position(),vitals.deathExperience(prepared.keepInventory()));
+        var experience=items.prepareExperience(motion.position(),vitals.deathExperience(keep));
         TicketedStockLevel.SpawnHold hold=prepareSpawn?reserveDeathSpawn():null;
         try{
             drops.commit();
             experience.run();
             plan.commit(packet->play.emitPreparedPeer(List.of(packet)));
             deathDimension=dimension;deathPosition=motion.position();
-            vitals.died(dimension,deathPosition,prepared.keepInventory());
+            vitals.died(dimension,deathPosition,keep);
+            liveScalarDeathKeep=scalarLive?keep:null;
             if(motion.profile().body().alive())entry.motion().die();
             deathSettled=true;deathHold=hold;hold=null;
             ticketWorld.flushItemTransfers(dimension);
@@ -1816,16 +1822,33 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 destination.z(),0,0,0,respawnYaw,respawnPitch,0)));
         packets.add(PlayLevelInfoPackets.writeSpawn(spawn));
         packets.add(PlayWorldPackets.writeChunkCenter(new PlayWorldPackets.ChunkCenter((int)Math.floor(destination.x())>>4,(int)Math.floor(destination.z())>>4)));
-        vitals.revive(prepared.keepInventory());
-        packets.add(vitals.experiencePacket());packets.add(vitals.healthPacket());packets.add(stockInventory.contentPacket());
+        BoundedPlayTranscript.RespawnCommit commit=null;
+        if(liveScalarDeathKeep!=null){
+            var keepNow=ticketWorld.stockKeepInventory();
+            // The established current-rule scope must still be provable at
+            // respawn. Do not discard newly unsupported/nested old stock.
+            boolean scalar=keepNow.isPresent()&&stockInventory.scalarClosedInventory();
+            boolean keeps=scalar?keepNow.orElseThrow():liveScalarDeathKeep;
+            if(scalar)commit=out->{
+                if(!keeps&&!stockInventory.discardProvenScalarRespawnInventory())
+                    throw new IOException("scalar respawn inventory changed");
+                vitals.reviveStockScalar(keeps);
+                out.add(vitals.experiencePacket());out.add(vitals.healthPacket());out.add(stockInventory.contentPacket());
+            };
+            else vitals.revive(keeps);
+        }else vitals.revive(prepared.keepInventory());
+        if(commit==null){
+            packets.add(vitals.experiencePacket());packets.add(vitals.healthPacket());packets.add(stockInventory.contentPacket());
+        }
         String from=currentDimension(entry.join().dimension());
         if(!play.respawnTicketed(target,collision,global.dimension(),destination,
-                new AuthoritativeMovement.Angles(respawnYaw,respawnPitch),packets))
+                new AuthoritativeMovement.Angles(respawnYaw,respawnPitch),packets,commit))
             throw new IOException("respawn owner unavailable");
         orbBody=BODY_IDS.incrementAndGet();
         ticketLevel=target;
         if(changeLevel&&blocks!=null)play.replaceTicketedBlocks(blocks,digging);
         releaseDeathHold();deathBed=null;deathSettled=false;deathCheckpointReady=false;respawnRequested=false;stockDirectLethalHit=null;
+        liveScalarDeathKeep=null;
         if(itemTracker!=null)itemTracker.reset();
         if(fixedFrameTracker!=null)fixedFrameTracker.reset();
         if(orbTracker!=null)orbTracker.reset();

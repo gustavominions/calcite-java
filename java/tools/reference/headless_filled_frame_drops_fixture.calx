@@ -1,0 +1,34 @@
+fn birth(seeds:mut Seeds,id:i32,owner:i32,kind:i32){
+    let e=ItemEntity.new(id,seeds.take(id,23456u64),0.0,70.0,0.0,Tag.Item(kind))
+    let b=e.body
+    println("birth {id} {owner} {kind} {b.uuid.0} {b.uuid.1} {b.y_rot.to_bits()} {b.vx.to_bits()} {b.vy.to_bits()} {b.vz.to_bits()} {b.random.raw_seed()}")
+}
+pub fn main(){
+    var seeds=Seeds()
+    // Six preceding no-drops roots have constructor seeds, but no
+    // private drop roll or item constructor at their break.
+    for id in 1..7{_ = seeds.take(id,23456u64)}
+    var frames:List<Body>=[]
+    for id in 7..19{
+        frames.push(Body.made(id,seeds.take(id,23456u64),0.0,70.0,0.0,0.5f32,0.5f32,0.0f32,0.0))
+    }
+    let chance:[f32;12]=[0.0f32,1.0f32,0.5f32,0.25f32,0.75f32,1.0f32,0.0f32,1.0f32,0.5f32,0.25f32,0.75f32,1.0f32]
+    var next=19
+    for i in 0..12{
+        var h=frames[usize.wrap(i)]
+        // Source check_hanging -> hanging_loot: whole frame, then one
+        // private next_float for its held item, then make_drop in list order.
+        let before=h.random.raw_seed()
+        let roll=h.random.next_float()
+        let passes=roll<chance[usize.wrap(i)]
+        let contained=if passes{next+1}else{0}
+        println("chance {h.id} {before} {roll.to_bits()} {h.random.raw_seed()} {next} {contained}")
+        birth(mut seeds,next,h.id,1)
+        next+=1
+        if passes{
+            birth(mut seeds,next,h.id,2)
+            next+=1
+        }
+    }
+    println("end {next-1} {seeds.next}")
+}

@@ -532,6 +532,9 @@ public final class PreparedCohortService {
         default int stockEnvironmentalDamageRules(int savedMask){return savedMask;}
         /** Current stock block-drop rule at the existing mining completion cut. */
         default boolean stockBlockDrops(boolean saved){return saved;}
+        /** Current ordinary stock keep-inventory rule. Empty means the
+         * owner still uses its prepared death/respawn behavior. */
+        default Optional<Boolean> stockKeepInventory(){return Optional.empty();}
         default boolean skipNight(String dimension)throws IOException {return false;}
         /** After the existing sleep-owner wake loop; stock weather is reset at
          * this cut, separately from whether its clock advanced. */

@@ -80,6 +80,19 @@ public final class ResourcePackDownloadsTest {
                 check(downloads.withdraw(emptyHash),"exact root need not be inflated");
                 server.withPackDownloads(downloads);
                 var address=server.boundAddress();String target="/packs/"+hash+".zip",root="/"+hash+".zip";
+                // Explicit local folder artifact is a real separately
+                // produced ZIP; only this fixture registers and serves it.
+                Path folder=dir.resolve("folder");
+                Files.createDirectories(folder.resolve("assets/test"));
+                Files.writeString(folder.resolve("pack.mcmeta"),"{}");
+                Files.write(folder.resolve("assets/test/data.bin"),new byte[]{7,8,9});
+                var made=calcite.world.LocalResourcePackBuilder.build(folder,dir.resolve("built.zip"));
+                byte[] builtBytes=Files.readAllBytes(made.archive());
+                String builtHash=downloads.publish(made.archive(),"stock pack.zip");
+                same(builtHash,made.sha1(),"local folder content address");
+                response(request(server,worker,()->connect(address),"GET /packs/"+builtHash+".zip HTTP/1.1\r\n\r\n",false),
+                        200,builtBytes.length,0,0,builtBytes);
+                check(downloads.withdraw(builtHash),"local folder publication");
                 var a=request(server,worker,()->connect(address),"GET "+target+" HTTP/1.1\r\nRange: bytes=500-599\r\n\r\n",true);
                 response(a,206,size,500,599,Arrays.copyOfRange(bytes,500,600));
                 response(request(server,worker,()->connect(address),"GET "+root+" HTTP/1.0\r\nRange: bytes=-22\r\n\r\n",false),

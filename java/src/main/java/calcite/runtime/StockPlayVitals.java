@@ -298,6 +298,13 @@ public final class StockPlayVitals {
         if(keep){var xp=prior.experience();status.setExperience(xp.progress(),xp.level(),xp.total(),prior.xpSeed());}
         hurt=PlayerHurt.read(null,status);ticks=0;deathTime=0;pendingPluginXp=false;
     }
+    /** Narrow current-rule ordinary stock respawn: native retains XP seed,
+     * but copies the old score/XP only when the respawn keeps inventory.
+     * A prior death's already-zeroed dropped XP is never restored. */
+    void reviveStockScalar(boolean keep){
+        check();int seed=status.xpSeed();revive(keep);
+        if(!keep){status.setScore(0);status.setExperience(0,0,0,seed);}
+    }
     byte[] experiencePacket(){check();return PlayRespawnPackets.writeExperience(status.experience());}
     java.util.Optional<byte[]> setPluginFood(int food,float saturation) {
         check();

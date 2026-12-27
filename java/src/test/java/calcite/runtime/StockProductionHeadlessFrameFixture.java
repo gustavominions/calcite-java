@@ -21,8 +21,8 @@ public final class StockProductionHeadlessFrameFixture {
         var anchor=new BlockPos(c.x()*16+2+3*(index%4),70,c.z()*16+2+3*(index/4));
         return new StockHeadlessFrame.Body(new UUID(1793,((long)c.x()<<24)+(long)c.z()*2048+index),anchor,direction,glow,silent);
     }
-    private static ListTag vec(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
-    private static CompoundTag row(StockHeadlessFrame.Body q){
+    static ListTag vec(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
+    static CompoundTag row(StockHeadlessFrame.Body q){
         var f=new LinkedHashMap<String,Tag>();f.put("id",new StringTag(q.item()));f.put("UUID",LiveItemEntities.uuidTag(q.uuid()));
         f.put("Pos",vec(q.position()));f.put("Motion",vec(new Vec3(0,0,0)));
         float yaw=switch(q.direction()){case 2->180;case 4->90;case 5->270;default->0;};
@@ -30,7 +30,8 @@ public final class StockProductionHeadlessFrameFixture {
         f.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
         f.put("block_pos",new IntArrayTag(new int[]{q.anchor().x(),q.anchor().y(),q.anchor().z()}));
         f.put("Facing",new ByteTag((byte)q.direction()));f.put("Fixed",new ByteTag((byte)0));
-        f.put("ItemRotation",new ByteTag((byte)0));f.put("ItemDropChance",new FloatTag(1));f.put("Invisible",new ByteTag((byte)0));
+        f.put("ItemRotation",new ByteTag((byte)0));f.put("ItemDropChance",new FloatTag(q.dropChance()));f.put("Invisible",new ByteTag((byte)0));
+        if(q.contained()!=null)f.put("Item",q.contained());
         f.put("Fire",new ShortTag((short)0));if(q.silent())f.put("Silent",new ByteTag((byte)1));
         return new CompoundTag(f);
     }
@@ -52,7 +53,7 @@ public final class StockProductionHeadlessFrameFixture {
         return List.copyOf(out);
     }
     private static int state(String id){return REG.blockStates().decode(new StringTag("minecraft:"+id));}
-    private static void seed(Path root,ChunkPos c,List<CompoundTag> rows,Map<BlockPos,Integer> blocks)throws Exception{
+    static void seed(Path root,ChunkPos c,List<CompoundTag> rows,Map<BlockPos,Integer> blocks)throws Exception{
         var dir=root.resolve("dimensions/minecraft/overworld");Files.createDirectories(dir.resolve("region"));Files.createDirectories(dir.resolve("entities"));
         var doc=ChunkNbtDocument.createFull(c,-4);
         if(!blocks.isEmpty()){
@@ -90,7 +91,7 @@ public final class StockProductionHeadlessFrameFixture {
         }
     }
     public static IntSupplier allocator(){return new StockEntityIds();}
-    private static AutoCloseable held(PreparedCohortService.TicketedWorld owner,ChunkPos c)throws Exception{
+    static AutoCloseable held(PreparedCohortService.TicketedWorld owner,ChunkPos c)throws Exception{
         var level=owner.level(DIM);var hold=level.holdSpawn(c);
         try{
             for(var pos:halo(c))StockLocalBlockCommandOwnerTest.load(level,pos);
@@ -102,7 +103,7 @@ public final class StockProductionHeadlessFrameFixture {
             return hold;
         }catch(Exception|Error fail){hold.close();throw fail;}
     }
-    private static void turns(LiveItemEntities items,ChunkPos c,int first,int last)throws Exception{
+    static void turns(LiveItemEntities items,ChunkPos c,int first,int last)throws Exception{
         for(int tick=first;tick<=last;tick++)items.tick(List.of(c),tick,2);
         items.flush(last,()->{});
     }
@@ -114,7 +115,7 @@ public final class StockProductionHeadlessFrameFixture {
         var motion=new Vec3(r.nextDouble()*.2-.1,.2,r.nextDouble()*.2-.1);
         return new Birth(uuid,yaw,motion,r.snapshot());
     }
-    private static void reserved(SavedWorldStart save,long n)throws Exception{eq(save.stockConstructorSeeds().snapshot().next(),NOW+1+GOLDEN*n,"native constructor count");}
+    static void reserved(SavedWorldStart save,long n)throws Exception{eq(save.stockConstructorSeeds().snapshot().next(),NOW+1+GOLDEN*n,"native constructor count");}
     private static void droppedRows(List<CompoundTag> rows)throws Exception{
         eq(rows.size(),12,"all empty ordinary frames replaced by actual item rows");
         var frames=dropFrames();

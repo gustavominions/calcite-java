@@ -5,19 +5,25 @@ import calcite.game.Vec3;
 import calcite.game.Aabb;
 import calcite.game.EntityUuids;
 import calcite.wire.NbtCodec.*;
+import calcite.wire.ScalarItemStacks;
+import calcite.wire.ProtocolException;
+import calcite.world.StockItemData;
 import calcite.world.ChunkPos;
 import java.util.*;
 
-/** Canonical empty ordinary unfixed frame body from its held saved row.
+/** Canonical ordinary unfixed non-map frame body from its held saved row.
  * Native Hanging.made_box(false), drop_place and old tick check interval.
  * No map, item interaction, tracking or unknown saved body is admitted. */
 final class StockHeadlessFrame {
     private static final Set<String> FIELDS=Set.of("id","UUID","Pos","Motion","Rotation","fall_distance",
             "Fire","Air","OnGround","Invulnerable","PortalCooldown","NoGravity","Silent","Fixed","Facing",
-            "block_pos","ItemRotation","ItemDropChance","Invisible","Glowing","CustomNameVisible");
+            "block_pos","Item","ItemRotation","ItemDropChance","Invisible","Glowing","CustomNameVisible");
     private static final int[][] STEP={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}};
     private StockHeadlessFrame(){}
-    record Body(UUID uuid,BlockPos anchor,int direction,boolean glow,boolean silent){
+    record Body(UUID uuid,BlockPos anchor,int direction,boolean glow,boolean silent,CompoundTag contained,float dropChance){
+        Body(UUID uuid,BlockPos anchor,int direction,boolean glow,boolean silent){
+            this(uuid,anchor,direction,glow,silent,null,1F);
+        }
         BlockPos support(){int[] d=STEP[direction];return anchor.offset(-d[0],-d[1],-d[2]);}
         Vec3 position(){
             int[] d=STEP[direction];
@@ -42,6 +48,21 @@ final class StockHeadlessFrame {
         if(!(f.get("Fixed") instanceof ByteTag fixed)||fixed.value()!=0)return null;
         if(!(f.get("ItemRotation") instanceof ByteTag rotation)||rotation.value()<0||rotation.value()>7)return null;
         if(!(f.get("ItemDropChance") instanceof FloatTag chance)||!Float.isFinite(chance.value()))return null;
+        CompoundTag contained=null;
+        if(f.containsKey("Item")){
+            if(!(f.get("Item") instanceof CompoundTag item))return null;
+            var result=StockItemData.fromSavedPlay(item);
+            if(result.status()!=StockItemData.Read.DecodedStatus.OK||result.partial()||result.stack()==null)return null;
+            var stack=result.stack();String name=StockItemData.name(stack.item());
+            // Canonical one plain stock item only. A map-like stack or
+            // custom component must never enter an unframe/map owner.
+            if(stack.count()!=1||!stack.patch().isEmpty()||name.equals("minecraft:map")||
+                    ScalarItemStacks.stockFilledMap(name)||
+                    ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.MAP_ID)!=null)return null;
+            try{if(!item.equals(StockItemData.toSavedPlay(stack)))return null;}
+            catch(ProtocolException invalid){return null;}
+            contained=item;
+        }
         if(!(f.get("Invisible") instanceof ByteTag invisible)||(invisible.value()!=0&&invisible.value()!=1))return null;
         if(!(f.get("block_pos") instanceof IntArrayTag arr)||arr.value().length!=3||
                 !(f.get("Facing") instanceof ByteTag dir)||dir.value()<0||dir.value()>5)return null;
@@ -65,7 +86,7 @@ final class StockHeadlessFrame {
         float expectedPitch=dir.value()==0?90:dir.value()==1?-90:0;
         if(yaw.value()!=expectedYaw||pitch.value()!=expectedPitch)return null;
         var body=new Body(uuid,at,dir.value(),id.value().equals("minecraft:glow_item_frame"),
-                f.get("Silent") instanceof ByteTag silent&&silent.value()==1);
+                f.get("Silent") instanceof ByteTag silent&&silent.value()==1,contained,chance.value());
         if(!body.position().equals(pos))return null;
         return body;
     }

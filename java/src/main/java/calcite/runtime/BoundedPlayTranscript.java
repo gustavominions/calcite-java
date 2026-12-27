@@ -794,8 +794,15 @@ public final class BoundedPlayTranscript {
     }
 
     /** Commit a prepared ticketed respawn on the same connection and entity ID. */
+    @FunctionalInterface interface RespawnCommit {void finish(List<byte[]> packets)throws IOException;}
+
     boolean respawnTicketed(TicketedStockLevel target,AuthoritativeMovement.World collision,String dimension,
             calcite.game.Vec3 position,AuthoritativeMovement.Angles facing,List<byte[]> packets)throws IOException {
+        return respawnTicketed(target,collision,dimension,position,facing,packets,null);
+    }
+    boolean respawnTicketed(TicketedStockLevel target,AuthoritativeMovement.World collision,String dimension,
+            calcite.game.Vec3 position,AuthoritativeMovement.Angles facing,List<byte[]> packets,
+            RespawnCommit commit)throws IOException {
         var e=activePreparedPlay();if(e==null)return false;
         var s=e.session;var before=s.motion.snapshot();
         if(s.ticketLevel==null||s.realm==null||before.profile().body().alive()
@@ -814,6 +821,10 @@ public final class BoundedPlayTranscript {
             s.beginRealmWait(id,true);
             s.ticketRespawnRequested=false;
             if(s.punch!=null)s.punch.reset();
+            // The old body accepted its replacement and the new saved realm
+            // is attached. Only an admitted current-rule scalar owner may
+            // commit its inventory/vitals at this cut before publication.
+            if(commit!=null)commit.finish(packets);
             e.emit(packets);return true;
         }catch(IOException|RuntimeException failure){source.close();throw failure;}
     }

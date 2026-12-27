@@ -842,6 +842,35 @@ public final class StockPlayInventoryOwner {
     }
     DeathPlan prepareDeath(boolean keep)throws ProtocolException {check();return new DeathPlan(keep);}
 
+    /** Closed ordinary stock scalar state, for the current-rule death/respawn
+     * path only. No custom/nested/unknown can_drop decision is inferred. */
+    private static boolean scalarRespawnStack(Stack stack){
+        if(stack==null)return true;
+        if(stack.count()<=0)return false;
+        for(var change:stack.patch())
+            if(change.component()!=Component.DAMAGE||!(change.value() instanceof NumberValue n)||n.value()<0)
+                return false;
+        try{return StockItemData.toSavedPlay(stack)!=null;}
+        catch(ProtocolException unsupported){return false;}
+    }
+    boolean scalarClosedInventory(){
+        check();if(table!=null||storage!=null||station!=null||cursor!=null)return false;
+        for(int i=0;i<=4;i++)if(inventory.menuSlot(i)!=null)return false;
+        for(int i=0;i<PlayerInventory.SLOTS;i++)if(!scalarRespawnStack(inventory.slot(i,selected)))return false;
+        for(var slot:PlayerInventory.Equipment.values())if(!scalarRespawnStack(inventory.worn(slot)))return false;
+        return true;
+    }
+    /** Native respawned_player(keeps=false) copies no ordinary drop-capable
+     * scalar stacks. This is not another death/drop or statistic event. */
+    boolean discardProvenScalarRespawnInventory(){
+        check();if(!scalarClosedInventory())return false;
+        for(int i=0;i<PlayerInventory.SLOTS;i++)inventory.setSlot(i,selected,null);
+        for(var slot:PlayerInventory.Equipment.values())inventory.setWorn(slot,null);
+        inventory.changeWatchedHand(0);selected=0;
+        return true;
+    }
+
+
     public PlayContainerPackets.ContentUpdate<Stack> initialContent() {
         check();
         var slots = new ArrayList<Stack>(PlayerInventory.MENU_SLOTS);
