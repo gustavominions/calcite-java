@@ -19,6 +19,11 @@ import java.security.GeneralSecurityException;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.List;
 import java.util.Locale;
 import java.util.HashSet;
@@ -62,6 +67,13 @@ public final class LoginConfigurationSession {
     @FunctionalInterface public interface ConfigurationStartObserver {
         void started(LoginPackets.Profile profile) throws IOException;
     }
+    /** Existing verified cohort FIFO: work is consumed by the owner at its
+     * next configuration-event tick cut. Standalone transports have no such owner. */
+    @FunctionalInterface public interface ConfigurationDebugTurns {
+        void schedule(Runnable work)throws IOException;
+    }
+    private ConfigurationDebugTurns debugTurns;
+    public void observeConfigurationDebugTurns(ConfigurationDebugTurns turns){debugTurns=Objects.requireNonNull(turns);}
     public interface ConfigurationChannelObserver {
         List<String> channelNames() throws IOException;
         void received(String name,byte[] payload) throws IOException;
@@ -939,7 +951,10 @@ public final class LoginConfigurationSession {
     private Result configure(Channel channel, LoginPackets.Profile profile, PreparedScope prepared,
                              Optional<VelocityForwarding.Address> address) throws IOException {
         try{return configurationLoop(channel,profile,prepared,address);}
-        finally{try{endDeferred(channel);}finally{prepared.stopPreparation();}}
+        finally{
+            if(channel.about!=null)channel.about.close();
+            try{endDeferred(channel);}finally{prepared.stopPreparation();}
+        }
     }
     private static long monotonicMillis(){return System.nanoTime()/1_000_000L;}
     private static long checkHeartbeat(Channel channel)throws IOException{
@@ -982,6 +997,7 @@ public final class LoginConfigurationSession {
         channel.send(configuration.opening.get(offer));
         ConfigurationPackets.ClientInformation information = ConfigurationPackets.ClientInformation.defaults();
         var brand = new ClientBrand(Optional.empty(),false);
+        var about=new ConfigurationAbout(channel,brand,debugTurns);channel.about=about;
         boolean replied = false, accepted = false;
         boolean awaitingConduct = false, awaitingPack = false;
         for (int i = 0; i < CONFIGURATION_PACKETS_MAX; i++) {
@@ -997,30 +1013,24 @@ public final class LoginConfigurationSession {
                 disconnect(channel,ConnectionKeepAlive.TIMEOUT_TRANSLATION);
                 throw new ProtocolException("configuration keepalive timed out",deadline);
             }
+            about.drain(false);
             String name = PacketRegistry.name(CONFIGURATION, SERVERBOUND, new PacketReader(packet).varInt());
             switch (name) {
                 case "client_information" -> information = ConfigurationPackets.readClientInformation(packet);
                 case "custom_payload" -> {
                     var message = ConfigurationPackets.readCustomPayload(SERVERBOUND, packet);
-                    if (message.channel().equals("minecraft:brand")) {
-                        try { brand.accept(message.bytes()); }
-                        catch (ProtocolException invalid) {
-                            disconnect(channel,"disconnect.packetError");
-                            throw invalid;
-                        }
-                    } else if (message.channel().equals("minecraft:mod_list")) {
-                        try { channel.debugInfo.append(message.bytes()); }
-                        catch (ProtocolException invalid) {
-                            disconnect(channel,"disconnect.packetError");
-                            throw invalid;
-                        }
-                    }
+                    boolean debug=message.channel().equals("minecraft:brand")||message.channel().equals("minecraft:mod_list");
+                    // Standalone compatibility retains its direct validation.
+                    if(debug&&debugTurns==null)about.submit(message);
                     if(channelObserver!=null && (message.channel().equals("minecraft:register")||message.channel().equals("minecraft:unregister"))){
                         channelObserver.clientChannels(message.channel().equals("minecraft:register"),message.bytes());
                     }else if(channels.contains(message.channel())){
                         channelObserver.received(message.channel(),message.bytes());
                         flushConfigurationSends(channel);
                     }
+                    // CAL-3047: the existing registered channel callback is
+                    // already delivered before the native about work is queued.
+                    if(debug&&debugTurns!=null)about.submit(message);
                 }
                 case "pong" -> ConfigurationPackets.readPong(packet);
                 case "custom_click_action" -> ConfigurationPackets.readCustomClickAction(packet);
@@ -1043,6 +1053,7 @@ public final class LoginConfigurationSession {
                         channel.send(configuration.resourcePack);
                         awaitingPack = true;
                     } else {
+                        about.drain(true);
                         finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
                     }
                 }
@@ -1058,6 +1069,7 @@ public final class LoginConfigurationSession {
                     // UUID. Reports outside that task are observed by plugins in the original.
                     if (awaitingPack && reply.action().isTerminal()) {
                         awaitingPack = false;
+                        about.drain(true);
                         finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
                     }
                 }
@@ -1079,6 +1091,7 @@ public final class LoginConfigurationSession {
                         channel.send(configuration.resourcePack);
                         awaitingPack = true;
                     } else {
+                        about.drain(true);
                         finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),accepted,address,channel.alive.latencyMillis()));
                     }
                 }
@@ -1087,6 +1100,7 @@ public final class LoginConfigurationSession {
                     // The upstream logs an out-of-order JoinWorld completion while this task is
                     // pending and keeps serving configuration.
                     if (!channel.sentFinish) continue;
+                    about.drain(true);
                     return new Result(profile, information, brand.value(), accepted, address,channel.alive.latencyMillis());
                 }
                 default -> throw new ProtocolException("unsupported configuration packet " + name);
@@ -1106,8 +1120,63 @@ public final class LoginConfigurationSession {
                 Map.of("translate",new NbtCodec.StringTag(key)))));
     }
 
+    /** One configuration leg's bounded pending About work. The existing
+     * configuration frame/input budget also bounds this FIFO. Only the owner
+     * executes debug state changes; only the original socket writer sends errors. */
+    private static final class ConfigurationAbout {
+        private final Channel channel;
+        private final ClientBrand brand;
+        private final ConfigurationDebugTurns turns;
+        private final ArrayDeque<CompletableFuture<ProtocolException>> pending=new ArrayDeque<>();
+        private final AtomicReference<ProtocolException> failed=new AtomicReference<>();
+        private volatile boolean closed;
+        ConfigurationAbout(Channel channel,ClientBrand brand,ConfigurationDebugTurns turns){
+            this.channel=channel;this.brand=brand;this.turns=turns;
+        }
+        private void accept(ConfigurationPackets.CustomPayload payload)throws ProtocolException{
+            if(payload.channel().equals("minecraft:brand"))brand.accept(payload.bytes());
+            else channel.debugInfo.append(payload.bytes());
+        }
+        void submit(ConfigurationPackets.CustomPayload payload)throws IOException{
+            if(turns==null){
+                try{accept(payload);}catch(ProtocolException invalid){disconnect(channel,"disconnect.packetError");throw invalid;}
+                return;
+            }
+            var done=new CompletableFuture<ProtocolException>();pending.addLast(done);
+            var inbox=channel.deferred;
+            turns.schedule(()->{
+                if(closed||done.isCancelled())return;
+                var invalid=failed.get();
+                if(invalid==null){
+                    try{accept(payload);}
+                    catch(ProtocolException rejected){failed.compareAndSet(null,rejected);invalid=failed.get();}
+                    catch(RuntimeException unexpected){
+                        done.completeExceptionally(unexpected);inbox.ready(()->drain(false));return;
+                    }
+                }
+                done.complete(invalid);
+                if(invalid!=null)inbox.ready(()->drain(false));
+            });
+        }
+        /** At preparation/finish only, join all previous About work so
+         * immutable verifier-bound metadata and the existing mod state agree. */
+        void drain(boolean await)throws IOException{
+            while(!pending.isEmpty()){
+                var next=pending.getFirst();
+                if(!await&&!next.isDone())return;
+                ProtocolException invalid;
+                try{invalid=next.get(10,TimeUnit.SECONDS);}
+                catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("configuration debug turn interrupted",interrupted);}
+                catch(ExecutionException|TimeoutException error){throw new IOException("configuration debug turn failed",error);}
+                pending.removeFirst();
+                if(invalid!=null){disconnect(channel,"disconnect.packetError");throw invalid;}
+            }
+        }
+        void close(){closed=true;for(var next:pending)next.cancel(false);pending.clear();}
+    }
     private static final class Channel {
         private final ClientDebugInfo debugInfo=new ClientDebugInfo();
+        private ConfigurationAbout about;
         private ConfigurationInbox deferred;
         private ConnectionKeepAlive alive;
         private boolean postsBound,sentFinish;

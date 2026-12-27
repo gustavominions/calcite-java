@@ -3,6 +3,7 @@ package calcite.wire;
 import javax.crypto.CipherInputStream;
 import javax.crypto.CipherOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -43,6 +44,7 @@ public final class LoginConfigurationTest {
             ConfigurationPackets.MainHand.RIGHT, false, true, ConfigurationPackets.ParticleStatus.DECREASED);
 
     public static void main(String[] args) throws Exception {
+        if(args.length==1&&args[0].equals("--about")){deferredInitialAbout();return;}
         if(args.length==1&&args[0].equals("--keepalive")){
             configurationHeartbeat();return;
         }
@@ -59,6 +61,7 @@ public final class LoginConfigurationTest {
         registryReloadPlay();
         registryModList();
         duplicateInitialBrand();
+        deferredInitialAbout();
         nativeConductCodecs();
         conductsAndBenignConfig();
         nativeResourcePackCodecs();
@@ -103,6 +106,90 @@ public final class LoginConfigurationTest {
             try{f.result.get(4,TimeUnit.SECONDS);throw new AssertionError("duplicate brand admitted");}
             catch(ExecutionException expected){check(expected.getCause() instanceof ProtocolException,"duplicate brand protocol failure");}
         }
+    }
+
+    private static java.util.concurrent.LinkedBlockingQueue<Runnable> debugTurns(LoginConfigurationSession flow){
+        var queue=new java.util.concurrent.LinkedBlockingQueue<Runnable>();
+        flow.observeConfigurationDebugTurns(queue::add);return queue;
+    }
+    private static Runnable nextDebug(java.util.concurrent.LinkedBlockingQueue<Runnable> queue)throws Exception{
+        var work=queue.poll(4,TimeUnit.SECONDS);check(work!=null,"About must be queued");return work;
+    }
+    private static byte[] debugMod()throws ProtocolException{
+        var fields=new PacketWriter().varInt(1).string("example:client",256).varInt(1)
+                .string("example:revision",64).string("42",128).toByteArray();
+        return ConfigurationPackets.writeCustomPayload(SERVERBOUND,"minecraft:mod_list",fields);
+    }
+    private static void deferredInitialAbout()throws Exception{
+        // The decoder may finish registry transmission while debug work is
+        // still in the owner queue. Only the verifier-bound finish barrier
+        // waits for the native About result.
+        var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),
+                configuration(),SERVER_SESSION_ID,20,true);
+        var order=new java.util.concurrent.CopyOnWriteArrayList<String>();
+        flow.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
+            public List<String> channelNames(){return List.of("minecraft:brand");}
+            public void received(String channel,byte[] bytes)throws IOException{
+                check(channel.equals("minecraft:brand"),"no additional plugin channel");
+                check(new PacketReader(bytes).string(32767).equals("deferred-client"),"actual registered brand body");
+                order.add("callback");
+            }
+        });
+        var queue=new java.util.concurrent.LinkedBlockingQueue<Runnable>();
+        flow.observeConfigurationDebugTurns(work->{order.add("queued");queue.add(work);});
+        try(var f=new Fixture(flow)){
+            var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(20,PACKS,null,"minecraft:brand");
+            c.send(ConfigurationPackets.writeBrand(SERVERBOUND,"deferred-client"));c.send(debugMod());
+            c.send(ConfigurationPackets.writeCustomPayload(SERVERBOUND,"example:unregistered",new byte[]{1}));
+            c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+            ConfigurationPackets.readRegistry(c.receive());ConfigurationPackets.readTags(c.receive());
+            var brand=nextDebug(queue);var mods=nextDebug(queue);
+            check(order.equals(List.of("callback","queued","queued")),"registered plugin before About; unknown channel not queued");
+            check(!f.result.isDone(),"debug work not yet executed");brand.run();
+            check(!f.result.isDone(),"second About still pending");mods.run();
+            check(Arrays.equals(c.receive(),ConfigurationPackets.finish()),"finish waits for owner metadata");
+            c.send(ConfigurationPackets.acceptedFinish());
+            var result=f.result.get(4,TimeUnit.SECONDS);
+            check(result.profile().equals(AUTHENTICATED)&&result.clientBrand().orElseThrow().equals("deferred-client"),"verified owner metadata");
+            check(queue.isEmpty(),"unknown payload not scheduled");
+        }
+        // Both duplicate types are rejected only when their second About
+        // executes; the existing sole writer wakes even with no later input.
+        for(boolean brand:new boolean[]{true,false}){
+            var duplicate=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),configuration(),
+                    SERVER_SESSION_ID,TcpFrameCodec.DISABLED,true);
+            var turns=debugTurns(duplicate);
+            try(var f=new Fixture(duplicate)){
+                var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(TcpFrameCodec.DISABLED);
+                byte[] first=brand?ConfigurationPackets.writeBrand(SERVERBOUND,"first"):debugMod();
+                byte[] second=brand?ConfigurationPackets.writeBrand(SERVERBOUND,"second"):debugMod();
+                c.send(first);c.send(second);
+                var one=nextDebug(turns);var two=nextDebug(turns);
+                check(!f.result.isDone(),"duplicate was not evaluated by decoder");one.run();
+                check(!f.result.isDone(),"first About accepted");two.run();
+                var why=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(c.receive());
+                check(why.children().get("translate").equals(new NbtCodec.StringTag("disconnect.packetError")),"native duplicate translation");
+                try{f.result.get(4,TimeUnit.SECONDS);throw new AssertionError("deferred duplicate admitted");}
+                catch(ExecutionException invalid){
+                    check(invalid.getCause() instanceof ProtocolException&&invalid.getCause().getMessage().contains(brand?"Brand already set":"Duplicate mod property"),"deferred validation reason");
+                }
+            }
+        }
+        // About supplied after server finish remains part of this exact
+        // verified leg; the final ACK cannot lose its pending metadata.
+        var late=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),configuration(),
+                SERVER_SESSION_ID,TcpFrameCodec.DISABLED,true);
+        var turns=debugTurns(late);
+        try(var f=new Fixture(late)){
+            var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(TcpFrameCodec.DISABLED);
+            c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+            ConfigurationPackets.readRegistry(c.receive());ConfigurationPackets.readTags(c.receive());
+            check(Arrays.equals(c.receive(),ConfigurationPackets.finish()),"initial finish before late About");
+            c.send(ConfigurationPackets.writeBrand(SERVERBOUND,"late"));c.send(ConfigurationPackets.acceptedFinish());
+            var work=nextDebug(turns);check(!f.result.isDone(),"final ACK waits");work.run();
+            var result=f.result.get(4,TimeUnit.SECONDS);check(result.clientBrand().equals(Optional.of("late")),"late metadata preserved at handoff");
+        }
+        System.out.println("CAL-3047 owner About: deferred registry decode, registered plugin-before-queue, brand/mod duplicate only on tick, sole writer wake, late ACK metadata");
     }
 
     private static void successful(List<ConfigurationPackets.KnownPack> response, boolean expectsKnown, int threshold)

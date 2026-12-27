@@ -242,6 +242,13 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 &&sky&&!structures&&noise.equals("minecraft:overworld");
     }
 
+    @Override public Cohort resumeStrictLegacyBorder(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
+        if(!guardedPreTerrainOwner()||neighbors.stream().noneMatch(doc->doc.position().equals(pos)
+                &&LegacyProtoCompletion.strictLegacyBorderInput(doc,level.minY(),level.height()/16)))
+            throw new UnsupportedOperationException("strict legacy border requires its complete stock noise neighborhood");
+        return FreshStockDecoration.strictLegacyBorder(pos,noise,seed,level,source,surfaces,carvers,facts,neighbors);
+    }
+
     @Override public Cohort resume(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
         if(kind!=Kind.NOISE||neighbors.stream().noneMatch(d->d.position().equals(pos)
                 &&(LegacyProtoCompletion.supported(d)||LegacyProtoCompletion.savedPrefix(d,level.minY(),level.height()/16)

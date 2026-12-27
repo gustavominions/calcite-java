@@ -37,7 +37,9 @@ import java.util.function.LongSupplier;
 public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoCloseable {
     public sealed interface BorderInput permits BorderSlot,SavedBorder,TerrainInput {}
     public enum BorderSlot implements BorderInput { MISSING, OCCUPIED }
-    public record TerrainInput(ChunkNbtDocument document) implements BorderInput {}
+    public record TerrainInput(ChunkNbtDocument document,boolean strictLegacyBorder) implements BorderInput {
+        public TerrainInput(ChunkNbtDocument document){this(document,false);}
+    }
     public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration,SavedDecoration,ResumedTerrain {
         ChunkNbtDocument document();
     }
@@ -55,11 +57,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         private final ChunkNbtDocument document;
         private final List<ChunkNbtDocument> inputs;
         private final Map<ChunkPos,FreshStockDecoration.Column> columns;
+        private final boolean strictLegacyBorder;
         private ResumedTerrain(ChunkNbtDocument document,List<ChunkNbtDocument> inputs,
-                Map<ChunkPos,FreshStockDecoration.Column> columns){
+                Map<ChunkPos,FreshStockDecoration.Column> columns,boolean strictLegacyBorder){
             this.document=document;this.inputs=List.copyOf(inputs);this.columns=Map.copyOf(columns);
+            this.strictLegacyBorder=strictLegacyBorder;
         }
         public ChunkNbtDocument document(){return document;}
+        public boolean strictLegacyBorder(){return strictLegacyBorder;}
         public Map<ChunkPos,FreshStockDecoration.Column> columns(){return columns;}
         public boolean matches(List<ChunkNbtDocument> now)throws IOException{return sameInputs(inputs,now);}
     }
@@ -191,6 +196,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default StockWorldGeneration.Cohort resume(ChunkPos position,java.util.List<ChunkNbtDocument> neighbors)
                 throws IOException {
             throw new IOException("generator does not support legacy protochunks");
+        }
+        /** Optional exact saved-input border lane, separate from the prior
+         * legacy FULL fallback and its historical read-only dependencies. */
+        default StockWorldGeneration.Cohort resumeStrictLegacyBorder(ChunkPos position,List<ChunkNbtDocument> neighbors)
+                throws IOException {
+            throw new UnsupportedOperationException("generator does not support strict legacy border");
         }
     }
     private sealed interface BorderBody permits Decorated,SavedBorder {}
@@ -681,10 +692,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(center.isEmpty()||!java.util.Arrays.equals(center.get().bytes(),terrain.document().bytes()))
                     return CompletableFuture.completedFuture(null);
                 StockWorldGeneration.Cohort cohort;
-                try {cohort=generate.resume(at,neighbors);}
+                try {cohort=terrain.strictLegacyBorder()?generate.resumeStrictLegacyBorder(at,neighbors):generate.resume(at,neighbors);}
                 catch(UnsupportedOperationException unsupported){return CompletableFuture.completedFuture(null);}
                 return decorations.advance(cohort,permit).thenApply(columns->columns==null?null:
-                        new ResumedTerrain(center.get(),neighbors,columns));
+                        new ResumedTerrain(center.get(),neighbors,columns,terrain.strictLegacyBorder()));
             }
             var cohort=generate.begin(at,neighbors);
             return decorations.advance(cohort,permit)

@@ -64,7 +64,7 @@ public final class PreparedOrdinaryHelpTcpTest {
         }finally {
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);}
         }
-        System.out.println("Prepared encrypted loopback delivers the exact ordinary help feedback sequence and drains");
+        System.out.println("Prepared encrypted loopback delivers exact projected native help feedback, random/trigger and omitted signed-root refusals, then drains");
     }
 
     private static void exercise(Path root,PinnedVanillaRegistrySnapshot registry,LoginPackets.Profile profile)throws Exception {
@@ -118,16 +118,40 @@ public final class PreparedOrdinaryHelpTcpTest {
             send(out,PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(pos.teleportId(),pos.x(),pos.y(),
                     pos.z(),pos.yaw(),pos.pitch())));
             send(out,PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
+            var expected=new ArrayList<>(PreparedOrdinaryHelpTest.projectedFeedback());
+            var replies=new ArrayList<String>();
+            // Bound the first burst by the existing prepared input queue.
+            // Its last (unknown help) reply proves all earlier requests
+            // were processed before the additional negative/trigger cases.
             for (String command : List.of("help","help random","help list uuids","help bogus"))
                 send(out,PreparedOrdinaryHelpTest.command(command));
-
-            // EOF drains the owner's queued replies. Record every reply so a leaf incorrectly emitting is visible.
+            readReplies(in,replies,expected.size());
+            expect(expected,replies);
+            // The pinned native bare trigger usage is exactly what its
+            // targeted help returns; the two nonprojected signed roots
+            // must instead return the same original translated failure.
+            String trigger=expected.stream().filter(hex->{
+                try{return calcite.wire.PlayChatPresentation.decodeSystem(HexFormat.of().parseHex(hex)).content()
+                            .equals(new calcite.wire.NbtCodec.StringTag("/trigger <objective> [add|set]"));}
+                catch(IOException bad){throw new java.io.UncheckedIOException(bad);}
+            }).findFirst().orElseThrow();
+            String failed=expected.getLast();expected.add(trigger);expected.add(failed);expected.add(failed);
+            for(String command:List.of("help trigger","help msg","help me"))send(out,PreparedOrdinaryHelpTest.command(command));
+            readReplies(in,replies,expected.size());
+            // EOF drains any remaining replies. A leaf or omitted root
+            // incorrectly emitting extra feedback is still visible.
             client.shutdownOutput();
-            var replies=new ArrayList<String>();
             for(byte[] body;(body=FRAMES.read(in))!=null;)
                 if(name(MinecraftProtocol.State.PLAY,body).equals("system_chat"))replies.add(HexFormat.of().formatHex(body));
-            expect(PreparedOrdinaryHelpTest.resource("ordinary-help-feedback-779.hex"),replies);
+            expect(expected,replies);
             result.get(8,TimeUnit.SECONDS);
+        }
+    }
+
+    private static void readReplies(InputStream in,List<String> replies,int count)throws IOException{
+        while(replies.size()<count){
+            var body=read(in);
+            if(name(MinecraftProtocol.State.PLAY,body).equals("system_chat"))replies.add(HexFormat.of().formatHex(body));
         }
     }
 

@@ -1486,6 +1486,10 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&unkeyed&&!savedStructures&&guardedRetrogenOwner()
                         &&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)||emptySpawn.test(doc.position()));
             }
+            private boolean resumableStrictLegacyBorder(ChunkNbtDocument doc){
+                return realm.bounds().hasSky()&&LegacyProtoCompletion.strictLegacyBorderInput(doc,realm.bounds().minY(),realm.bounds().sections())
+                        &&unkeyed&&!savedStructures&&guardedRetrogenOwner();
+            }
             private boolean resumableTerrain(ChunkNbtDocument doc){
                 return savedNoise&&(LegacyProtoCompletion.terrain(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&emptySpawn.test(doc.position())||OVERWORLD.equals(realm.type())
@@ -1499,7 +1503,7 @@ public final class SavedWorldStart implements AutoCloseable {
             // Only replace the previous ordinary unlit promotion when the
             // complete physical generator dependency closure is actually
             // available. Otherwise preserve the existing FULL/light fallback.
-            private boolean completeOrdinaryHalo(ChunkPos center,List<ChunkNbtDocument> inputs){
+            private boolean completePlainFullHalo(ChunkPos center,List<ChunkNbtDocument> inputs){
                 var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1));
                 var byPosition=new HashMap<ChunkPos,ChunkNbtDocument>();
                 for(var doc:inputs)if(byPosition.put(doc.position(),doc)!=null)return false;
@@ -1531,7 +1535,8 @@ public final class SavedWorldStart implements AutoCloseable {
                             &&!resumableGuardedPreTerrain(original)
                             ||LegacyProtoCompletion.reachedLegacyTerrain(original,realm.bounds().minY(),realm.bounds().sections())
                             &&!guardedReachedLegacyOwner(at))return false;
-                    var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at));
+                    if(held.strictLegacyBorder()&&!resumableStrictLegacyBorder(original))return false;
+                    var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at),held.strictLegacyBorder());
                     if(parked.isEmpty()||savedStructures&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
                     // No authority to update a neighboring proto, POI file or later source image.
                     if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at)))return false;
@@ -1564,6 +1569,10 @@ public final class SavedWorldStart implements AutoCloseable {
                                 var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                                 if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                                 if(resumableTerrain(doc)||resumableGuardedPreTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
+                                if(resumableStrictLegacyBorder(doc)){
+                                    try{if(completePlainFullHalo(at,neighbors(at)))return new TicketedStockChunks.TerrainInput(doc,true);}
+                                    catch(IOException|IllegalArgumentException unavailable){/* keep the prior occupied-slot fallback */}
+                                }
                                 // The level-34 holder still carries the exact
                                 // physical source, not a normalized receipt.
                                 var marked=canonicalExistingProtoMarks(doc);
@@ -1733,7 +1742,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(ordinary!=null)return ordinary;
                 ChunkNbtDocument original,normalized;
                 java.util.List<ChunkNbtDocument> neighborhood;
-                boolean fromTerrain,guardedPreTerrain;
+                boolean fromTerrain,guardedPreTerrain,strictLegacyHeld;
                 synchronized(SavedWorldStart.this) {
                     check();
                     var bytes=VoidChunkFrontier.read(region,at);
@@ -1758,7 +1767,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             &&LegacyProtoCompletion.ordinaryDecoratedDependency(normalized,realm.bounds().minY(),realm.bounds().sections())){
                         try{
                             var inputs=neighbors(at);
-                            if(completeOrdinaryHalo(at,inputs))ordinaryInputs=inputs;
+                            if(completePlainFullHalo(at,inputs))ordinaryInputs=inputs;
                         }catch(IOException|IllegalArgumentException unavailable){/* retain the previous ordinary promotion's own storage checks */}
                     }
                     boolean ordinaryDecorated=ordinaryInputs!=null;
@@ -1815,6 +1824,9 @@ public final class SavedWorldStart implements AutoCloseable {
                             .orElseThrow(()->new IOException("legacy protochunk missing from its neighborhood"));
                     if(!java.util.Arrays.equals(normalized.bytes(),center.bytes()))
                         throw new IOException("legacy protochunk changed while reading its neighborhood");
+                    strictLegacyHeld=held instanceof TicketedStockChunks.ResumedTerrain prior&&prior.strictLegacyBorder()
+                            &&resumableStrictLegacyBorder(normalized)&&generator instanceof StockWorldGeneration stock
+                            &&dimension.equals(stock.dimension())&&expectedSettings.equals(stock.settings())&&prior.matches(neighborhood);
                 }
                 if(!permitted.get())return new SavedRead.Loaded(Optional.empty());
                 SavedRead.Finish finish=columns->{
@@ -1823,7 +1835,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     var completed=LegacyProtoCompletion.merge(normalized,generated,realm.bounds(),guardedPreTerrain);
                     synchronized(SavedWorldStart.this) {
                         if(!permitted.get())return Optional.empty();
-                        if(fromTerrain||guardedPreTerrain){
+                        if(fromTerrain||guardedPreTerrain||strictLegacyHeld){
                             var now=neighbors(at);
                             if(now.size()!=neighborhood.size())throw new IOException("saved terrain neighborhood changed");
                             for(int i=0;i<now.size();i++)if(!Arrays.equals(now.get(i).bytes(),neighborhood.get(i).bytes()))
@@ -1836,7 +1848,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         return loaded(at);
                     }
                 };
-                if((fromTerrain||guardedPreTerrain)&&held instanceof TicketedStockChunks.ResumedTerrain prior&&prior.matches(neighborhood))
+                if((fromTerrain||guardedPreTerrain||strictLegacyHeld)&&held instanceof TicketedStockChunks.ResumedTerrain prior&&prior.matches(neighborhood))
                     return new SavedRead.Promote(prior,finish);
                 return new SavedRead.Resume(generator.resume(at,neighborhood),finish);
             }

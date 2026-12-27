@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 
 /** Stock, plugin-free command eligibility only. This does not install command handlers. */
 public final class StockCommandTree {
@@ -25,6 +26,10 @@ public final class StockCommandTree {
         static final Map<Integer,ArgumentWire> WIRE=readWire();
     }
 
+    // One projection for the ordinary advertised tree and both kinds of
+    // read-only help. Signed message roots have their own verified owner
+    // and are not admitted by this private ordinary route.
+    private static final Set<String> ORDINARY_ROOTS=Set.of("help","list","trigger","random");
     private StockCommandTree() {}
 
     /** The ordinary commands implemented by the cohort owner. */
@@ -392,7 +397,7 @@ public final class StockCommandTree {
     public static Optional<List<String>> ordinaryHelp(int permissionLevel,String command) {
         requireOrdinaryPermission(permissionLevel);
         String root=command.split(" ",2)[0];
-        if(!List.of("help","list").contains(root))return Optional.empty();
+        if(!ORDINARY_ROOTS.contains(root))return Optional.empty();
         var last=CommandParser.firstContextLastNode(command,permissionLevel);
         return last.isEmpty()?Optional.empty():Optional.of(helpLines(last.getAsInt(),permissionLevel,"/"+command+" "));
     }
@@ -430,7 +435,7 @@ public final class StockCommandTree {
     private static List<Integer> eligibleChildren(CommandGrammar.Node node,int permission) {
         return node.children().stream().filter(child->Pinned.GRAMMAR.nodes.get(child).level()<=permission)
                 .filter(child->node!=Pinned.GRAMMAR.nodes.getFirst()||
-                        List.of("help","list","trigger","random").contains(Pinned.GRAMMAR.nodes.get(child).name())).toList();
+                        ORDINARY_ROOTS.contains(Pinned.GRAMMAR.nodes.get(child).name())).toList();
     }
 
     private static String usageText(int id) {
@@ -446,7 +451,7 @@ public final class StockCommandTree {
         copied.put(id,new Visible(children,target));
         for(int child:node.children()) {
             if(Pinned.GRAMMAR.nodes.get(child).level()>permission)continue;
-            if(id==0&&!List.of("help","list","trigger","random").contains(Pinned.GRAMMAR.nodes.get(child).name()))continue;
+            if(id==0&&!ORDINARY_ROOTS.contains(Pinned.GRAMMAR.nodes.get(child).name()))continue;
             children.add(child);
             copy(child,permission,copied);
         }

@@ -96,14 +96,25 @@ final class LegacyProtoCompletion {
      * an original-mob proof when the target precedes SPAWN. */
     static boolean guardedPreTerrainInput(ChunkNbtDocument doc,int minY,int sections){
         if(minY!=-64||sections!=24)return false;
-        if(lostTerrainRetrogenInput(doc,minY,sections))return true;
+        return lostTerrainRetrogenInput(doc,minY,sections)||preservedPreTerrainInput(doc,minY,sections,false);
+    }
+
+    /** The existing EMPTY/NOISE_BIOMES SPAWN/FULL FULL fallback stays
+     * unchanged. A separate complete guarded body can acquire the new
+     * strict detached border receipt, never implicit neighbor writes. */
+    static boolean strictLegacyBorderInput(ChunkNbtDocument doc,int minY,int sections){
+        return supported(doc)&&preservedPreTerrainInput(doc,minY,sections,true);
+    }
+
+    private static boolean preservedPreTerrainInput(ChunkNbtDocument doc,int minY,int sections,boolean oldSpawn){
+        if(minY!=-64||sections!=24)return false;
         var f=doc.tag().children();
         String stage=path(f.get("status"));
         if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
                 ||!new IntTag(minY>>4).equals(f.get("yPos"))
                 ||!BEFORE_TERRAIN.contains(stage)
                 ||!(f.get("retrogen") instanceof CompoundTag r)
-                ||!(parkedNeedsSpawnProof(doc)||ADDITIONAL_RETRO_STAGES.contains(stage)&&pastSpawnRetrogen(r))
+                ||!(parkedNeedsSpawnProof(doc)||(oldSpawn||ADDITIONAL_RETRO_STAGES.contains(stage))&&pastSpawnRetrogen(r))
                 ||!new ByteTag((byte)0).equals(f.get("isLightOn"))
                 ||!emptyStructures(f.get("structures"))||!canonicalReachedMetadata(doc)
                 ||!emptyList(f.get("block_ticks"))||!emptyList(f.get("fluid_ticks"))
@@ -306,10 +317,11 @@ final class LegacyProtoCompletion {
      * At a reached FEATURES or INITIALIZE_LIGHT target, retire the marker only
      * if the resulting ordinary legacy decoration is itself cold-admissible. */
     static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
-                    FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,boolean emptySpawnProof){
+                    FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,boolean emptySpawnProof,boolean strictLegacyBorder){
         var fields=new LinkedHashMap<>(source.tag().children());
         boolean lostTerrain=dim.hasSky()&&lostTerrainRetrogenInput(source,dim.minY(),dim.sections());
-        boolean preTerrain=dim.hasSky()&&guardedPreTerrainInput(source,dim.minY(),dim.sections())
+        boolean preTerrain=dim.hasSky()&&(guardedPreTerrainInput(source,dim.minY(),dim.sections())
+                ||strictLegacyBorder&&strictLegacyBorderInput(source,dim.minY(),dim.sections()))
                 &&(!parkedNeedsSpawnProof(source)||emptySpawnProof);
         boolean reachedTerrain=dim.hasSky()&&reachedLegacyTerrain(source,dim.minY(),dim.sections())&&emptySpawnProof;
         if(!(preTerrain||reachedTerrain||parkedRetrogen(source,dim.minY(),dim.sections())

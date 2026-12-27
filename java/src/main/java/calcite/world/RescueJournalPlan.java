@@ -280,13 +280,15 @@ final class RescueJournalPlan {
         catch(NumberFormatException overflow){return false;}
     }
     static boolean timedScheduleKey(String key){return key.equals("data/minecraft/scheduled_events.dat");}
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE}
+    static boolean timedRandomSequencesKey(String key){return key.equals("data/minecraft/random_sequences.dat");}
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
         if(timedScoreboardKey(key))return TimedSavedKind.SCOREBOARD;
         if(timedMapKey(key))return TimedSavedKind.MAP;
         if(timedScheduleKey(key))return TimedSavedKind.SCHEDULE;
+        if(timedRandomSequencesKey(key))return TimedSavedKind.RANDOM_SEQUENCES;
         return null;
     }
 
@@ -426,7 +428,8 @@ final class RescueJournalPlan {
                         }
                     }else if(timedSaved==TimedSavedKind.SCOREBOARD)validateTimedPlainScoreboard(data);
                     else if(timedSaved==TimedSavedKind.MAP)validateTimedStockMap(data);
-                    else validateTimedStockSchedule(data);
+                    else if(timedSaved==TimedSavedKind.SCHEDULE)validateTimedStockSchedule(data);
+                    else validateTimedStockRandomSequences(data);
                 }
             }
             case TERRAIN -> {
@@ -444,6 +447,35 @@ final class RescueJournalPlan {
         }
         if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
             throw new IOException("record data version does not match");
+    }
+
+    /** Native RandomSequences.pack writes its exact current state,
+     * never approximated numeric/partial rows. Validate two nonzero-
+     * pair words as data only: no generator construction, reseeding,
+     * new sequence, draw or loan in timed recovery. */
+    private static void validateTimedStockRandomSequences(CompoundTag data)throws IOException{
+        var fields=data.children();
+        if(!Set.of("salt","include_world_seed","include_sequence_id","sequences").containsAll(fields.keySet())
+                ||!(fields.get("salt") instanceof IntTag)||!(fields.get("sequences") instanceof CompoundTag sequences)
+                ||fields.get("include_world_seed")!=null&&!new ByteTag((byte)0).equals(fields.get("include_world_seed"))
+                ||fields.get("include_sequence_id")!=null&&!new ByteTag((byte)0).equals(fields.get("include_sequence_id")))
+            throw new IOException("native timed random sequences have unsupported saved envelope");
+        for(var row:sequences.children().entrySet()){
+            try{
+                if(!SavedIdentifierCodec.decode(row.getKey()).equals(row.getKey()))
+                    throw new IOException("native timed random sequences have noncanonical ID");
+            }catch(IllegalArgumentException invalid){
+                throw new IOException("native timed random sequences have invalid ID",invalid);
+            }
+            if(!(row.getValue() instanceof CompoundTag sequence)||!sequence.children().keySet().equals(Set.of("source"))
+                    ||!(sequence.children().get("source") instanceof LongArrayTag source))
+                throw new IOException("native timed random sequences have unsupported source");
+            long[] words=source.value();
+            // XoroshiroRandom.of would repair all-zero to GOLDEN/SILVER;
+            // a current exact saver cannot have emitted that pair.
+            if(words.length!=2||(words[0]|words[1])==0)
+                throw new IOException("native timed random sequences have noncanonical state");
+        }
     }
 
     /** Native TimerQueue.packed and the existing stock /schedule

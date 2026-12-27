@@ -276,7 +276,7 @@ public final class InterruptedBelowZeroRetrogenTest {
                     var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
                     var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
                     var border=disk.borderProbe().orElseThrow().inspect(CENTER);
-                    assert isEarly?border instanceof TicketedStockChunks.TerrainInput:border==TicketedStockChunks.BorderSlot.OCCUPIED;
+                    assert border instanceof TicketedStockChunks.TerrainInput candidate&&candidate.strictLegacyBorder()!=isEarly;
                     var cancelled=(TicketedStockChunks.SavedRead.Loaded)disk.readForTicket(CENTER,new AtomicBoolean(false),generator,null);
                     assert cancelled.body().isEmpty()&&Arrays.equals(before,read(folder,CENTER));
                     if(isEarly){
@@ -944,6 +944,112 @@ public final class InterruptedBelowZeroRetrogenTest {
                 +" malformed/positive mob/live-imposter refused");
     }
 
+    /** The historically supported direct FULL path is still the baseline.
+     * Only a separate strict level-34 receipt may now park its completed
+     * old preterrain SPAWN/FULL marker. */
+    private static void legacyPastSpawnBorder(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
+        var halo=new HashMap<ChunkPos,byte[]>();
+        for(var pos:required)if(!pos.equals(CENTER)){write(folder,input(pos,false));halo.put(pos,read(folder,pos));}
+        settings(root,false); // ordinary initial-mob draw is positive; marked past-SPAWN skips it.
+        var old=input(CENTER,true);int plains=REG.biomes().decode(new StringTag("minecraft:plains"));
+        for(int y=-4;y<0;y++)old=old.withSection(old.section(y).orElseThrow()
+                .withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0)));
+        int[] before=SavedTerrainColumns.blocks(old,LEVEL);
+        FreshStockLighting.Full reference=null;ChunkNbtDocument sample=null;int parkedCount=0;
+        for(String stage:List.of("empty","noise_biomes"))for(String target:List.of("spawn","full")){
+            var source=addedStage(old,stage,target);if(sample==null)sample=source;write(folder,source);
+            assert LegacyProtoCompletion.supported(source)&&LegacyProtoCompletion.strictLegacyBorderInput(source,-64,24)
+                    &&!LegacyProtoCompletion.guardedPreTerrainInput(source,-64,24);
+            FreshStockLighting.Full baseline;
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var observed=disk.borderProbe().orElseThrow().inspect(CENTER);
+                assert observed instanceof TicketedStockChunks.TerrainInput input&&input.strictLegacyBorder();
+                var direct=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                while(direct.cohort().advance()){}
+                baseline=direct.finish().save(direct.cohort().take().orElseThrow()).orElseThrow();
+            }
+            if(reference==null)reference=baseline;
+            else assert Arrays.equals(reference.document().bytes(),baseline.document().bytes())
+                    &&Arrays.equals(reference.packet().encode(),baseline.packet().encode());
+            var after=SavedTerrainColumns.blocks(baseline.document(),LEVEL);
+            for(int i=64*256;i<after.length;i++)assert before[i]==after[i];
+            var parked=ChunkNbtDocument.read(parkThroughBorder(root,folder,surfaces,carvers,facts,source,new ChunkPos(1,0),0));
+            assert LegacyProtoCompletion.parkedRetrogen(parked,-64,24)
+                    &&parked.status().orElseThrow().equals("minecraft:initialize_light")
+                    &&parked.tag().children().get("retrogen").equals(source.tag().children().get("retrogen"));
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                for(;;){assert read.cohort().nextDecoration()==null;if(!read.cohort().advance())break;}
+                var completed=read.finish().save(read.cohort().take().orElseThrow()).orElseThrow();
+                assert Arrays.equals(baseline.document().bytes(),completed.document().bytes())
+                        &&Arrays.equals(baseline.packet().encode(),completed.packet().encode());
+            }
+            directEarlyBorderPromotion(root,folder,surfaces,carvers,facts,source,baseline,false);
+            if(stage.equals("empty")&&target.equals("spawn")){
+                directEarlyBorderPromotion(root,folder,surfaces,carvers,facts,source,baseline,true);
+                for(int control=1;control<=3;control++)parkThroughBorder(root,folder,surfaces,carvers,facts,source,new ChunkPos(1,0),control);
+            }
+            for(var row:halo.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+            System.out.println("strict legacy border "+stage+" -> "+target+": "+parked.bytes().length+" marked bytes");
+            parkedCount++;
+        }
+        assert parkedCount==4&&reference!=null&&sample!=null;
+        // Existing direct legacy FULL receipt remains available without the
+        // complete strict border halo; the new border never gains authority.
+        var farther=new ChunkPos(3,0);var saved=ChunkNbtDocument.read(halo.get(farther));
+        var partial=with(saved,"status",new StringTag("minecraft:terrain"));write(folder,partial);write(folder,sample);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            assert disk.borderProbe().orElseThrow().inspect(CENTER)==TicketedStockChunks.BorderSlot.OCCUPIED;
+            assert disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null) instanceof TicketedStockChunks.SavedRead.Resume;
+            try{generator.resumeStrictLegacyBorder(CENTER,disk.neighbors(CENTER));throw new AssertionError("strict partial halo admitted");}
+            catch(UnsupportedOperationException refused){}
+            assert Arrays.equals(sample.bytes(),read(folder,CENTER));assert Arrays.equals(partial.bytes(),read(folder,farther));
+        }finally{write(folder,saved);}
+        // Actual feature attempt on a FULL stone neighbor cannot publish.
+        var writableHalo=new LinkedHashMap<ChunkPos,byte[]>();
+        for(var pos:FeatureDependencyPlan.window(CENTER,1))if(!pos.equals(CENTER)){
+            var neighbor=input(pos,true);
+            var fields=new LinkedHashMap<>(neighbor.tag().children());
+            fields.remove("retrogen");fields.remove("UpgradeData");fields.remove("blending_data");
+            fields.put("status",new StringTag("minecraft:full"));fields.put("isLightOn",new ByteTag((byte)1));
+            neighbor=neighbor.withTag(new CompoundTag(fields));
+            for(int y=-4;y<20;y++)neighbor=neighbor.withSection(neighbor.section(y).orElseThrow()
+                    .withPalette(RuntimePalette.Kind.BIOMES,REG.biomes(),new RuntimePalette(RuntimePalette.Kind.BIOMES,REG.biomes().size(),plains)));
+            write(folder,neighbor);writableHalo.put(pos,read(folder,pos));
+        }
+        write(folder,sample);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var co=generator.resumeStrictLegacyBorder(CENTER,disk.neighbors(CENTER));boolean refused=false;
+            try{while(co.advance()){}}
+            catch(UnsupportedOperationException failure){assert failure.getMessage().contains("imposter");refused=true;}
+            assert refused&&co.take().isEmpty();
+            assert Arrays.equals(sample.bytes(),read(folder,CENTER));
+            for(var row:writableHalo.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+        }finally{for(var pos:writableHalo.keySet())write(folder,ChunkNbtDocument.read(halo.get(pos)));}
+        var rawFields=new LinkedHashMap<>(sample.tag().children());rawFields.remove("isLightOn");
+        var legacy=sample.withTag(new CompoundTag(rawFields));write(folder,legacy);
+        assert LegacyProtoCompletion.supported(legacy)&&!LegacyProtoCompletion.strictLegacyBorderInput(legacy,-64,24);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            assert disk.borderProbe().orElseThrow().inspect(CENTER)==TicketedStockChunks.BorderSlot.OCCUPIED;
+            assert disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null) instanceof TicketedStockChunks.SavedRead.Resume;
+            assert Arrays.equals(legacy.bytes(),read(folder,CENTER));
+        }
+        System.out.println("strict legacy preterrain border: four repeated marked parks and held FULL under positive ordinary spawn draw, "
+                +reference.document().bytes().length+" FULL / "+reference.packet().encode().length+" packet bytes exact, stale/partial/withdrawn/imposter/legacy fallback controls");
+    }
+
     public static void main(String[] args)throws Exception{
         nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
@@ -956,6 +1062,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             if(args.length==1&&args[0].equals("stages")){additionalPreTerrainStages(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("terrain_target")){terrainTargetFamily(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("lost_terrain")){lostTerrainFamily(root,surfaces,carvers,facts);return;}
+            if(args.length==1&&args[0].equals("legacy_border")){legacyPastSpawnBorder(root,surfaces,carvers,facts);return;}
             settings(root,false);
             var folder=root.resolve("dimensions/minecraft/overworld/region");
             var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
@@ -1543,6 +1650,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             additionalPreTerrainStages(root,surfaces,carvers,facts);
             terrainTargetFamily(root,surfaces,carvers,facts);
             lostTerrainFamily(root,surfaces,carvers,facts);
+            legacyPastSpawnBorder(root,surfaces,carvers,facts);
             assert admitted==6&&rejected==3;
             System.out.println("CAL-3243 past-features/pre-SPAWN: six physical earlier-target resumes exact "+safeFull.bytes().length+" FULL bytes, three reached-target refusals, unproved seed refused by disk and direct generation");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}

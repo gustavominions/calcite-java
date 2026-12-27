@@ -250,8 +250,57 @@ proof, not an unrestricted old-version migration or end-to-end
 native server claim.
 
 Canonical historical retrogen target families from BIOMES through
-FULL now have scoped physical source coverage; the actual
-EMPTY/NOISE_BIOMES SPAWN/FULL older direct owner's broad level-34
-schedule, mutable imposter/partial dependencies, positive original
-mob/entity/structure/provider data and arbitrary legacy/corrupt
-records remain outside this scoped port.
+FULL now have scoped physical source coverage. The remaining older
+EMPTY/NOISE_BIOMES SPAWN/FULL level-34 schedule receives the separate
+strict receipt below; mutable imposter/partial dependencies,
+positive original mob/entity/structure/provider data and arbitrary
+legacy/corrupt records remain outside this scoped port.
+
+### Existing past-SPAWN preterrain source: strict border receipt
+
+For EMPTY or NOISE_BIOMES with target SPAWN/FULL, native saved_of
+still returns Saved.Retrogen and preserves both past_features and
+past_spawn. Its terrain is regenerated below zero, its old upper
+range stays read-only for decoration, and parked_with keeps the
+marker at INITIALIZE_LIGHT strictly below that target. The previous
+Java direct FULL source and its historical broader fallback remain
+unchanged.
+
+An explicit strict legacy border bit travels from the physical
+border inspection through the exact stock generation lane and the
+private ResumedTerrain receipt. It is issued only for a complete
+canonical old-range modern source and complete plain FULL halo.
+The detached generator treats those FULL neighbors as read-only
+imposters, refusing a real feature write; only the center may park.
+The original source, generator settings, whole halo and live
+permit must still match at withdrawal or FULL promotion. The
+ordinary initial-mob first draw is irrelevant for a real
+past-SPAWN target, which is already upgrading. No new marker,
+source status or generic positive initial-mob path is inferred.
+If the source or halo changes after the receipt, no reuse or park
+is authorized; the previous direct legacy FULL path may still
+perform its existing supported read and regenerate. A missing
+complete halo or noncanonical old marker retains the old occupied
+border/direct FULL behavior.
+
+`InterruptedBelowZeroRetrogenTest legacy_border` compares four real
+EMPTY/NOISE_BIOMES × SPAWN/FULL level-34 withdrawals and cold FULL
+resumes under a seed whose ordinary initial-mob first draw is
+positive. PARKED marker-bearing INITIALIZE_LIGHT bodies are
+17,176/17,191 bytes for SPAWN/FULL. All direct, held and cold
+promotions equal the prior direct owner byte-for-byte: 52,194-byte
+FULL and 48,309-byte packet, all 81,920 old nonnegative-Y cells
+unchanged, 224 physical neighbors intact, no repeated feature
+pass on cold reopen. Four held FULL receipts report Promote;
+a stale halo correctly reports Resume. Stale center/halo and a
+withdrawn worker cannot park. A real FULL-neighbor feature
+mutation refuses the strict body without changing either source
+or halo; incomplete halo and the historically accepted source
+without an explicit light flag still use the previous direct
+fallback but cannot acquire the new border receipt.
+
+These guarded cases cover the canonical historical below-zero
+status and target families, not all native scheduler lifecycles.
+Positive actual generator mob/entity/structure work, live
+imposter commits, arbitrary partial sources, custom providers and
+older/corrupt physical layouts remain distinct missing work.

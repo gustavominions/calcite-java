@@ -103,10 +103,15 @@ public final class StockNumericScorePersistenceTest {
                 // raw score rows or force a rescue publication.
                 run(score,access,"scoreboard players set int points -5");
                 assert Arrays.equals(before,Files.readAllBytes(file));
-                access.packets.clear();
+                eq(0,access.packets.size()); // native unchanged value sends nothing
                 owner.rescueTick(84);
                 run(score,access,"scoreboard players add frac points 2");
-                values(score.snapshot(),1);values(access.packets,1);
+                values(score.snapshot(),1);
+                // Native score_changed sends just the changed tracked row;
+                // it does not remove/re-add objectives and unrelated scores.
+                eq(1,access.packets.size());
+                eq(new PlayScoreboardPackets.SetScore("frac","points",1,Optional.empty(),Optional.empty()),
+                        PlayScoreboardPackets.decode(access.packets.getFirst()));
                 packed(file,1);
                 after=Files.readAllBytes(file);
                 var report=RescueJournalFrames.read(Files.readAllBytes(logs.resolve("journal-1.bin")));

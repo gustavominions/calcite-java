@@ -25,7 +25,8 @@ final class ConfigurationInbox implements AutoCloseable {
         notifyAll();
     }
 
-    // Posted once by the bounded world preparation. Only the connection writer sends its finish.
+    // Owner completion can wake this sole writer (spawn finish or deferred
+    // configuration About failure). Never write directly on the owner thread.
     synchronized void ready(SpawnReady ready){
         if(!closed){events.addLast(ready);notifyAll();}
     }

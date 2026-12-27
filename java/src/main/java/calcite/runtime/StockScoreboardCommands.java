@@ -848,13 +848,37 @@ public final class StockScoreboardCommands {
             if(!List.of("set","add","remove").contains(verb)||!in.more())return Optional.empty();
             if(READ_ONLY.contains(str(obj,"CriteriaName","dummy")))return reply(true,true,"commands.scoreboard.objectives.modify.readonly",text(name));
             int amount=Integer.parseInt(in.take()),total=0;
+            // Native touch/set_value sends one score iff freshly created
+            // or its value changed and the objective is tracked. Keep the
+            // older path for display-auto-update, whose full native holder
+            // display-name resolution is not represented here.
+            boolean delta=!autoUpdate(obj),shownScore=previous.contains(name);
+            var edits=delta?new LinkedHashMap<ScoreKey,CompoundTag>():null;
+            var packets=delta&&shownScore?new ArrayList<byte[]>():null;
             for(String h:who) {
-                var key=new ScoreKey(h,name);var score=scores.get(key);
-                if(score==null)score=newScore(h,name);
-                int after=verb.equals("set")?amount:verb.equals("add")?value(score)+amount:value(score)-amount;
-                total+=after;putScore(key,with(score,"Score",new IntTag(after)));
+                var key=new ScoreKey(h,name);
+                var score=delta?edits.getOrDefault(key,scores.get(key)):scores.get(key);
+                boolean fresh=score==null;
+                if(fresh)score=newScore(h,name);
+                int before=value(score);
+                int after=verb.equals("set")?amount:verb.equals("add")?before+amount:before-amount;
+                total+=after;
+                if(delta){
+                    if(!fresh&&after==before)continue;
+                    var changed=with(score,"Score",new IntTag(after));
+                    edits.put(key,changed);
+                    if(packets!=null)packets.add(new SetScore(h,name,after,Optional.ofNullable(changed.children().get("display")),
+                            formatOnWire(changed.children().get("format"))).encode());
+                }else putScore(key,with(score,"Score",new IntTag(after)));
             }
-            publish(previous,access);
+            if(delta){
+                // Pre-encoded deltas are not visible before the physical
+                // owner accepts the complete staged mutation. No score or
+                // journal write for a true no-op, and untracked edits are
+                // durable without any unrelated objective/slot packets.
+                if(!edits.isEmpty()){edits.forEach(this::putScore);save();}
+                if(packets!=null&&!packets.isEmpty())access.broadcast(List.copyOf(packets));
+            }else publish(previous,access);
             if(verb.equals("set"))return who.size()==1?reply(feedback,false,"commands.scoreboard.players.set.success.single",new TranslatableText.Text(shown),text(who.getFirst()),number(amount)):
                     reply(feedback,false,"commands.scoreboard.players.set.success.multiple",new TranslatableText.Text(shown),number(who.size()),number(amount));
             return who.size()==1?reply(feedback,false,"commands.scoreboard.players."+verb+".success.single",number(amount),new TranslatableText.Text(shown),text(who.getFirst()),number(total)):

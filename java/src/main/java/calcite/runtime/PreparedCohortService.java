@@ -716,7 +716,7 @@ public final class PreparedCohortService {
         var ticketed=new CompletableFuture<TicketedWorld>();
         var stockLocate=new AtomicReference<StockLiveLocate>();
         var privateLocate=new AtomicReference<StockLocateTcpAudit>();
-        var configurationEvents=new ConcurrentLinkedQueue<Runnable>();
+        var configurationEvents=new ConfigurationTurns();
         var shutdown=policy.shutdownStatus();
         shutdown.enter("saved world startup");
         try(listener;var world=openWorld(path,rescue,worldFactory);
@@ -769,6 +769,7 @@ public final class PreparedCohortService {
                         try{
                             var session=new LoginConfigurationSession(verifier,config,policy.sessionId(),
                                     policy.compressionThreshold(),policy.verifyAddress());
+                            session.observeConfigurationDebugTurns(configurationEvents::add);
                             if(afterTick.hasConfigurationChannels()||afterTick.hasPlayChannels())session.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
                                 public List<String> channelNames()throws IOException{
                                     return configurationResult(configurationEvents,afterTick::configurationChannelNames);
@@ -1397,11 +1398,7 @@ public final class PreparedCohortService {
                         if(worldOwner!=null)worldOwner.bringAutosaveForward(policy.rate().autosaveInterval(false));
                     }
                     afterTick.beforeTick(number);
-                    for (int i=0;i<64;i++) {
-                        var event=configurationEvents.poll();
-                        if(event==null)break;
-                        event.run();
-                    }
+                    for(var event:configurationEvents.cut(64))event.run();
                     // Retire exits that arrived between ticks before levels use their previous positions.
                     for(var slot:gates.snapshot())if(slot.finished)slot.closeOwner();
                     if(worldFactory!=null)tickSamples.begin(now,current.previousWorkNanos(),
@@ -1714,11 +1711,22 @@ public final class PreparedCohortService {
         }
     }
 
+    /** Atomically seal the existing configuration owner FIFO at each tick
+     * cut; arrivals while callbacks execute belong to a later tick. */
+    static final class ConfigurationTurns {
+        private final java.util.ArrayDeque<Runnable> pending=new java.util.ArrayDeque<>();
+        synchronized void add(Runnable event){pending.addLast(java.util.Objects.requireNonNull(event));}
+        synchronized List<Runnable> cut(int limit){
+            var batch=new ArrayList<Runnable>(Math.min(limit,pending.size()));
+            while(batch.size()<limit&&!pending.isEmpty())batch.add(pending.removeFirst());
+            return List.copyOf(batch);
+        }
+    }
     @FunctionalInterface private interface ConfigurationTurn {void run()throws IOException;}
-    private static void configurationTurn(ConcurrentLinkedQueue<Runnable> events,ConfigurationTurn turn)throws IOException {
+    private static void configurationTurn(ConfigurationTurns events,ConfigurationTurn turn)throws IOException {
         configurationResult(events,()->{turn.run();return null;});
     }
-    private static <T> T configurationResult(ConcurrentLinkedQueue<Runnable> events,Callable<T> turn)throws IOException{
+    private static <T> T configurationResult(ConfigurationTurns events,Callable<T> turn)throws IOException{
         var done=new CompletableFuture<T>();
         events.add(()->{
             if(done.isDone())return;

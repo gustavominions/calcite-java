@@ -19,9 +19,15 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public final class PreparedOrdinaryHelpTest {
+    // Intentional existing projected ordinary roots, independent of the
+    // implementation under test. Native signed aliases stay refused here.
+    private static final Set<String> PROJECTED=Set.of("help","list","random","trigger");
+    private static boolean projected(String command){return PROJECTED.contains(command.split(" ",2)[0]);}
+    private static boolean projectedLine(String line){return line.startsWith("/")&&projected(line.substring(1));}
     public static void main(String[] args)throws Exception {
         for (int permission : List.of(0,1)) {
             var full = route(permission, ChatVisibility.FULL, true);
@@ -29,7 +35,7 @@ public final class PreparedOrdinaryHelpTest {
             var quiet = route(permission, ChatVisibility.FULL, false);
             var hidden = route(permission, ChatVisibility.HIDDEN, true);
             var bare = resource("stock-command-help-779.txt").stream().filter(s->s.startsWith(permission+"\t"))
-                    .map(s->s.substring(2)).toList();
+                    .map(s->s.substring(2)).filter(PreparedOrdinaryHelpTest::projectedLine).toList();
             expect(bare, strings(reply(full,"help")));
             expect(bare, strings(reply(system,"help")));
             expect(List.of(), reply(quiet,"help"));
@@ -40,7 +46,7 @@ public final class PreparedOrdinaryHelpTest {
             var failure = reply(full,"help bogus");
             wire.addAll(failure);
             wire.addAll(reply(full,"help list uuids"));
-            expect(resource("ordinary-help-feedback-779.hex"),wire.stream().map(HexFormat.of()::formatHex).toList());
+            expect(projectedFeedback(),wire.stream().map(HexFormat.of()::formatHex).toList());
             expect(failure.stream().map(HexFormat.of()::formatHex).toList(),
                     reply(quiet,"help bogus").stream().map(HexFormat.of()::formatHex).toList());
             expect(List.of(),reply(hidden,"help bogus"));
@@ -51,7 +57,7 @@ public final class PreparedOrdinaryHelpTest {
                 String lookup = fromHex(cols[1]);
                 if (lookup.contains("§")) continue; // Detached native help accepts this but player ingress does not.
                 var sent = reply(full,"help "+lookup);
-                if (cols[2].equals("commands.help.failed")) {
+                if (cols[2].equals("commands.help.failed")||!projected(lookup)) {
                     expect(failure.stream().map(HexFormat.of()::formatHex).toList(),
                             sent.stream().map(HexFormat.of()::formatHex).toList());
                 } else {
@@ -72,7 +78,7 @@ public final class PreparedOrdinaryHelpTest {
                 StockCommandTree.ordinary(0),true));
         rejects(()->PreparedOrdinaryHelp.bind(result(ChatVisibility.FULL),7,new EntityEvent(7,(byte)26),
                 StockCommandTree.ordinary(0),true));
-        System.out.println("Prepared ordinary help matches the native command usage and exact feedback packet bodies");
+        System.out.println("Prepared ordinary help matches the four-root projection of native usage/feedback; omitted signed roots refused");
     }
 
     private static Result result(ChatVisibility visibility) {
@@ -108,6 +114,18 @@ public final class PreparedOrdinaryHelpTest {
             lines.add(((StringTag)message.content()).value());
         }
         return lines;
+    }
+
+    /** Preserve original native witness bytes; select only the already
+     * advertised ordinary roots, including native random sub-usages and
+     * the unchanged translated failure. */
+    static List<String> projectedFeedback()throws IOException{
+        var result=new ArrayList<String>();
+        for(String hex:resource("ordinary-help-feedback-779.hex")){
+            var message=PlayChatPresentation.decodeSystem(HexFormat.of().parseHex(hex));
+            if(!(message.content() instanceof StringTag text)||projectedLine(text.value()))result.add(hex);
+        }
+        return List.copyOf(result);
     }
 
     static List<String> resource(String name)throws IOException {

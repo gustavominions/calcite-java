@@ -122,6 +122,12 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 world,structures==null?null:structures.templates(),documents);
     }
 
+    static FreshStockDecoration strictLegacyBorder(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,Collection<ChunkNbtDocument> documents)throws IOException{
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                null,null,documents,List.of(center),null,Map.of(),true);
+    }
+
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates) {
@@ -161,6 +167,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
             List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,BaseSnapshot> suppliedBases) {
+        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,centers,pairBasis,suppliedBases,false);
+    }
+
+    private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
+            FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
+            List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder) {
         this.center=Objects.requireNonNull(center);
         sharedFresh=centers.size()==2;
         sharedBases=sharedFresh?new HashMap<>():Map.of();
@@ -180,7 +193,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         boolean guardedPreTerrain=centerInput!=null&&LegacyProtoCompletion.guardedPreTerrainInput(centerInput,level.minY(),level.height()/16);
         boolean reachedTerrain=savedTerrain&&LegacyProtoCompletion.reachedLegacyTerrain(centerInput,level.minY(),level.height()/16);
         boolean reachedOrdinary=savedTerrain&&LegacyProtoCompletion.ordinaryDecoratedDependency(centerInput,level.minY(),level.height()/16);
-        strictFullHalo=reachedTerrain||reachedOrdinary||guardedPreTerrain&&LegacyProtoCompletion.preFeaturesTargetRetrogen(centerInput);
+        if(strictLegacyBorder&&(centerInput==null||structureCheck!=null||!name.equals("minecraft:overworld")
+                ||!LegacyProtoCompletion.strictLegacyBorderInput(centerInput,level.minY(),level.height()/16)))
+            throw new UnsupportedOperationException("strict legacy border requires its complete stock saved source");
+        strictFullHalo=strictLegacyBorder||reachedTerrain||reachedOrdinary||guardedPreTerrain&&LegacyProtoCompletion.preFeaturesTargetRetrogen(centerInput);
         boolean reached=reachedTerrain||reachedOrdinary||savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
         if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy terrain/decoration needs unstructured stock generation");
         if(savedTerrain&&(LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)||reached)
