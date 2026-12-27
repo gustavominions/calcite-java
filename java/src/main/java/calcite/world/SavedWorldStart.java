@@ -531,12 +531,20 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public boolean replaceFrame(int id,calcite.runtime.StockMapScaling.MapData before,
                                                   calcite.runtime.StockMapScaling.MapData after){
                 synchronized(SavedWorldStart.this){
-                    if(!frameWritable(id,before)||!before.validFrameReplacement(after))return false;
+                    return frameWritable(id,before)&&before.validFrameReplacement(after)&&publishFrame(id,after);
+                }
+            }
+            @Override public boolean insertFrame(int id,calcite.runtime.StockMapScaling.MapData before,
+                                                calcite.runtime.StockMapScaling.MapData after,calcite.game.BlockPos at,int entity,int rotation){
+                synchronized(SavedWorldStart.this){
+                    return after!=null&&frameWritable(id,before)&&after.equals(before.insertFrame(at,entity,rotation))&&publishFrame(id,after);
+                }
+            }
+            private boolean publishFrame(int id,calcite.runtime.StockMapScaling.MapData after){
                     try{requireKnownSave();frameSources.get(id).verifyWritable();}
                     catch(IOException invalid){return false;}
                     maps.put(id,Optional.of(after));dirtyFrames.put(id,after);
                     return true;
-                }
             }
             @Override public void checkpointFrames()throws IOException{
                 synchronized(SavedWorldStart.this){

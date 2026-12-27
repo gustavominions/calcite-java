@@ -470,9 +470,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
         if(hooks instanceof LiveSimulationHooks live){
             live.blocks().bindFrameSignals(level,items);
-            items.bindFixedMapReceipts((id,anchor)->save.stockMapScaling().fixedFrameMapEligible(id,spec.dimension(),anchor),
-                    frame->save.stockMapScaling().tickFixedFrame(spec.dimension(),frame),
-                    id->save.stockMapScaling().notePhysicalMapFrame(id));
+            save.stockMapScaling().bindPhysicalFrames(items,spec.dimension());
             items.bindFixedFrameLoadSounds(live::fixedFrameLoadSound);
             if(live.stockLevelSoundSeeds()!=null){
                 items.bindResidentIdleAmbient(live::residentIdleAmbient);
@@ -1028,7 +1026,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     catch(InterruptedException stop){interrupted=true;}
                 }
             }
-        } finally{closed=true;if(interrupted)Thread.currentThread().interrupt();}
+        } finally{try{items.detachFrameMaps();}finally{closed=true;if(interrupted)Thread.currentThread().interrupt();}}
         if(portalSave!=null)portalSave.checkpoint(portalTimers);
     }
 

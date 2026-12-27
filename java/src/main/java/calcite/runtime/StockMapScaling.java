@@ -27,6 +27,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
          * may replace an already saved frame at its same anchor. */
         default boolean frameWritable(int id,MapData before){return false;}
         default boolean replaceFrame(int id,MapData before,MapData after){return false;}
+        default boolean insertFrame(int id,MapData before,MapData after,calcite.game.BlockPos anchor,int entity,int rotation){return false;}
         default void checkpointFrames()throws java.io.IOException{}
     }
 
@@ -263,8 +264,16 @@ public final class StockMapScaling implements IntFunction<Integer> {
             var position=(IntArrayTag)old.children().get("pos");
             int oldRotation=((IntTag)old.children().get("rotation")).value();
             if(((IntTag)old.children().get("entity_id")).value()==entity&&oldRotation==rotation)return this;
+            return withFrame(position,entity,rotation);
+        }
+        public MapData insertFrame(calcite.game.BlockPos at,int entity,int rotation){
+            if(!replaceableFrameSource()||entity<0||!frameRotation(rotation)||frameAt(at)!=null||
+                    ((ListTag)contents.frames()).elements().size()>=7)return null;
+            return withFrame(new IntArrayTag(new int[]{at.x(),at.y(),at.z()}),entity,rotation);
+        }
+        private MapData withFrame(IntArrayTag position,int entity,int rotation){
             var frame=new CompoundTag(Map.of("pos",position,"rotation",new IntTag(rotation),"entity_id",new IntTag(entity)));
-            // Native replaces an existing frame index key and packs its
+            // Native puts the actual frame index key and packs its
             // JavaHashMap order, not the live decoration list order.
             // At <=7 existing distinct keys no collision can grow a
             // table/tree. Reinsert the retained packed sequence and
@@ -341,6 +350,10 @@ public final class StockMapScaling implements IntFunction<Integer> {
     boolean fixedFrameMapEligible(int id){return delivery().fixedFrameMapEligible(id);}
     boolean fixedFrameMapEligible(int id,String dimension,calcite.game.BlockPos anchor){
         return delivery().fixedFrameMapEligible(id,dimension,anchor);
+    }
+    void bindPhysicalFrames(LiveItemEntities items,String dimension){delivery().bindPhysicalFrames(items,dimension);}
+    boolean insertFrame(int id,MapData before,MapData after,LiveItemEntities.FixedMapReceipt receipt){
+        return store.insertFrame(id,before,after,receipt.anchor(),receipt.entity(),receipt.rotation());
     }
     boolean frameWritable(int id,MapData data){return store.frameWritable(id,data);}
     boolean replaceFrame(int id,MapData before,MapData after){return store.replaceFrame(id,before,after);}

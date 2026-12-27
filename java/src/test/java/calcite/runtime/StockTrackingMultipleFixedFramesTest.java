@@ -195,14 +195,85 @@ public final class StockTrackingMultipleFixedFramesTest {
         }
         return out.toString();
     }
+    /** Actual missing anchor, not a stack-only or caller-provided change. */
+    private static void growth(Path root)throws Exception{
+        Files.createDirectories(root);SavedWorldStartTest.setUp(root);
+        var path=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
+        var six=new ArrayList<>(frameRows().elements());six.remove(2);six.set(1,savedFrame(1,64,4,103,0));
+        writeMap(path,new ListTag(10,six),false);var original=Files.readAllBytes(path);
+        var entities=new ItemEntityAnvil(Files.createDirectories(root.resolve("dimensions/minecraft/overworld/entities")));
+        var east=new ChunkPos(1,0);
+        entities.initializeIfAbsent(CENTER,List.of(frame("filled_map",4,7,false),frame("filled_map",6,7,false)),1,()->{});
+        entities.initializeIfAbsent(east,List.of(frame("filled_map",17,7,false)),1,()->{});
+        var originalSection=entities.read(CENTER);var eastSection=entities.read(east);
+        var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
+        var journal=Files.createDirectory(root.resolveSibling("growth-rescue"));byte[] last;
+        String expected="103:0:1,64,4 501:90:2,64,8 502:-90:2,64,13 503:270:4,64,10 504:180:5,64,9 103:90:4,64,4 500:0:12,64,4";
+        try(var world=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
+            var maps=world.stockMapScaling();var allocator=new AtomicInteger(100);
+            class FrameSpace implements LiveItemEntities.World,calcite.game.ExperienceOrb.World {
+                public boolean available(ChunkPos p){return p.equals(CENTER)||p.equals(east);}
+                public LiveItemEntities.Move move(Vec3 p,Vec3 v){throw new AssertionError();}
+                public LiveItemEntities.Fluid fluid(Vec3 p){return LiveItemEntities.Fluid.NONE;}
+                public double groundFriction(Vec3 p){return .6;}
+                public int minY(){return 0;}
+                public List<calcite.game.BodyKinematics.Contact> blocks(calcite.game.Aabb b){return List.of();}
+            }
+            var space=new FrameSpace();
+            var a=new LiveItemEntities(space,entities,allocator::incrementAndGet,()->{throw new AssertionError();});
+            var b=new LiveItemEntities(space,entities,allocator::incrementAndGet,()->{throw new AssertionError();});
+            maps.bindPhysicalFrames(a,OVER);maps.bindPhysicalFrames(b,OVER);
+            var source=maps.snapshot(7);
+            eq(source.validFrameReplacement(source.insertFrame(ANCHOR,999,90)),false);
+            eq(maps.fixedFrameMapEligible(7,OVER,ANCHOR),false); // old caller cannot add it
+            a.activate(CENTER);eq(allocator.get(),101);
+            b.activate(east);eq(allocator.get(),101); // one slot shared across regional owners
+            var ticket=Map.of(CENTER,12L);
+            a.tick(List.of(),ticket,1,2);
+            eq(maps.snapshot(7)==source,true);
+            world.checkpointStockMapFrames();eq(Arrays.equals(original,Files.readAllBytes(path)),true);
+            a.unload(CENTER);b.unload(east);b.activate(east);eq(allocator.get(),102);
+            a.activate(CENTER);eq(allocator.get(),102);
+            // Closing a second level owner also frees its unsaved reservation;
+            // a retained view in that retired owner can no longer tick the map.
+            b.detachFrameMaps();a.unload(CENTER);a.activate(CENTER);eq(allocator.get(),103);
+            try(var near=new Peer(world,maps,files,1,OVER,new Vec3(4,64,4),null);
+                var far=new Peer(world,maps,files,2,OVER,new Vec3(800,64,800),null);
+                var other=new Peer(world,maps,files,3,END,new Vec3(4,64,4),null)){
+                var stale=a.prepareResidents(List.of(),ticket);
+                eq(a.tickPrepared(stale,List.of(),Map.of(CENTER,13L),3,2),false);eq(maps.snapshot(7)==source,true);
+                b.tick(List.of(),Map.of(east,19L),4,2);near.expect(null);far.expect(null);other.expect(null);
+                eq(maps.snapshot(7)==source,true);b.unload(east);
+                a.tick(List.of(),ticket,4,2);
+                eq(rows(maps),expected);
+                var marks=List.of(icon(-51,-59,0),icon(-59,-59,4),icon(-61,-55,4),icon(-61,-50,12),icon(-59,-53,12),icon(-58,-54,8));
+                var packet=new PlayMapPackets.Update(7,(byte)1,true,Optional.of(marks),
+                        Optional.of(new PlayMapPackets.ColorPatch(0,0,128,128,COLORS))).encode();
+                eq(near.output.size(),1);eq(far.output.size(),1);eq(other.output.size(),0);
+                eq(Arrays.equals(near.output.removeFirst(),packet),true);eq(Arrays.equals(far.output.removeFirst(),packet),true);
+                eq(Arrays.equals(original,Files.readAllBytes(path)),true);
+                world.rescueTick(4);world.checkpointStockMapFrames();
+                last=Files.readAllBytes(path);eq(Arrays.equals(last,original),false);
+                a.unload(CENTER);b.activate(east);eq(allocator.get(),103);b.unload(east);
+            }
+        }
+        eq(entities.read(CENTER).digest(),originalSection.digest());eq(entities.read(east).digest(),eastSection.digest());
+        Files.write(path,original);
+        try(var world=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
+            eq(Arrays.equals(last,Files.readAllBytes(path)),true);eq(rows(world.stockMapScaling()),expected);
+        }
+    }
+    private static PlayMapPackets.Decoration icon(int x,int z,int dir){
+        return new PlayMapPackets.Decoration(1,(byte)x,(byte)z,(byte)dir,Optional.empty());
+    }
     public static void main(String[] args)throws Exception{
         var root=Files.createTempDirectory("stock-tracking-multiple-frames");
         try{
-            var output=exercise(root.resolve("positive"));
+            var output=exercise(root.resolve("positive"));growth(root.resolve("new-anchor"));
             if(args.length>0&&args[0].equals("--native-table"))System.out.print(output);
             else{
                 eq(digest(output.getBytes(java.nio.charset.StandardCharsets.US_ASCII)),"45cc21eedbf2d5a0718687eeba1c201c2f0165418d943ffb122dbed4c3236d14");
-                System.out.println("actual tracking fixed frame coexistence: two real frames, seven saved anchors, old/new entity-key collision, checkpoint/cold native order and existing recipients");
+                System.out.println("actual tracking fixed frame replacement and growth: shared capacity, six to seven anchors, live entity-key collision, exact recipient packets, physical checkpoint and cold rescue");
             }
         }finally{try(var paths=Files.walk(root)){for(var f:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }

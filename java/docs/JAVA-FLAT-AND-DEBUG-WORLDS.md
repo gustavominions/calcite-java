@@ -47,3 +47,28 @@ neighborhood could contain the entity display grid are declined until entity
 generation is supported. Inline noise settings and custom dimension types are
 outside this factory's supported settings. The ticketed world currently accepts
 the Overworld only.
+
+### Uniform stock Overworld dispatch
+
+Calx `src/server/play.calx` (`flat_dimension`, `World.generate_flat`) owns one
+adjusted ground for the uniform Overworld; only varying layouts enable the
+per-position generator. Java's stock selector now retains one private terrain
+prototype in the canonical -64/384 skylit Overworld when `!flat.varies`.
+A request materializes nine independently mutable columns before normal FULL
+lighting and persistence. No feature job or mutable lighting state is shared.
+Non-Overworlds, varying settings, block-entity/POI layers, border positions
+and solid single-state full sections keep the previous path. That last guard
+matters: a section built layer by layer starts with air in its palette; the
+generic filled-terrain handoff collapses a uniform non-air section to a single key.
+
+`UniformFlatGroundTest` runs both production and previous full dependency
+owners on four signed positions: classic grass, void air, luminous layers
+over an air gap, and layers truncated at the world ceiling. It also replays the
+native layered insertion order in an independent chunk. Across 36 columns,
+all compared live and noise-biome sections, six heightmaps, pending marks,
+ticks and side data agree. Four FULL packets (24,943 bytes) and four FULL NBT
+bodies (36,645 bytes) match the previous owner byte for byte, including a real
+Anvil close/reopen. A post-generation edit changes neither a neighbor nor the
+next request. These cases replace 900 terrain dependency steps plus 376
+decoration passes with 36 column materializations. These counts are not a
+timing measurement, a native light cache, or a complete native-server proof.

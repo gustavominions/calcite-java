@@ -324,6 +324,12 @@ public final class LiveItemEntities {
         FixedMapRun(FixedFramePresentation.View frame){this.frame=frame;}
     }
     private FixedMapAdmission fixedMapEligible=(id,at)->false;
+    private java.util.function.Consumer<FixedFramePresentation.View> enterFrameMap=v->{},leaveFrameMap=v->{};
+    void bindFrameMapLifetime(java.util.function.Consumer<FixedFramePresentation.View> enter,
+                              java.util.function.Consumer<FixedFramePresentation.View> leave){
+        check();if(!trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame map lifetime must bind before activation");
+        enterFrameMap=Objects.requireNonNull(enter);leaveFrameMap=Objects.requireNonNull(leave);
+    }
     private FixedMapReceiptTick fixedMapTick=frame->{};
     private java.util.function.IntConsumer fixedMapObserved=id->{};
     private java.util.function.Consumer<FixedFramePresentation.LoadSound> fixedFrameLoadSound=sound->{};
@@ -494,6 +500,7 @@ public final class LiveItemEntities {
                 if(uuid!=null&&!roots.add(uuid))duplicatedRoots.add(uuid);
             }
         }
+        try {
         for (var row : snapshot.entities()) {
             if(trackFixedFrames)observePhysicalFrameMaps(row,0);
             if(selectorNestedRoot(row.children()))selectorRiderUncertainty=true;
@@ -516,8 +523,9 @@ public final class LiveItemEntities {
                             return id;
                         },fixedMapEligible).ifPresent(frame->{
                             // Native read_entity emits this sound before reading the next row.
-                            if(frame.loadSound()!=null)fixedFrameLoadSound.accept(frame.loadSound());
                             frameViews.add(frame.view());
+                            if(frame.view().mapStack()!=null)enterFrameMap.accept(frame.view());
+                            if(frame.loadSound()!=null)fixedFrameLoadSound.accept(frame.loadSound());
                         });
                 continue;
             }
@@ -556,6 +564,9 @@ public final class LiveItemEntities {
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
         if(!column.keptLocal.isEmpty())keptLocalColumns.add(pos);
         for (var item : loaded) admit(item);
+        } finally {
+            if(!columns.containsKey(pos))for(var view:frameViews)if(view.mapStack()!=null)leaveFrameMap.accept(view);
+        }
     }
     record FrameColumn(ChunkPos pos,List<FixedFramePresentation.View> views){}
     List<FrameColumn> fixedFrameColumns(Vec3 viewer,double range,
@@ -1781,6 +1792,11 @@ public final class LiveItemEntities {
     public boolean hasColumnsOutside(Set<ChunkPos> held){
         check();return columns.keySet().stream().anyMatch(p->!held.contains(p));
     }
+    /** Release read-only physical frame lifetimes on level shutdown, including failed drains. */
+    void detachFrameMaps(){
+        check();
+        for(var column:columns.values())for(var run:column.fixedMaps)leaveFrameMap.accept(run.frame);
+    }
     /** Call after a successful flush before retiring a terrain column. */
     public void unload(ChunkPos pos) {
         check();
@@ -1789,7 +1805,10 @@ public final class LiveItemEntities {
         if (removed!=null) {
             keptLocalColumns.remove(pos);
             fixedMapColumns.remove(pos);
-            if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views())fixedFrameUuids.remove(frame.uuid());
+            if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views()){
+                fixedFrameUuids.remove(frame.uuid());
+                if(frame.mapStack()!=null)leaveFrameMap.accept(frame);
+            }
             var group=itemColumns.remove(pos);
             if(group!=null)for(var item:group.values())items.remove(item.uuid,item);
             orbs.unload(pos);fireworks.unload(pos);snowballs.unload(pos);mobs.unload(pos);

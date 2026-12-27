@@ -92,22 +92,37 @@ final class StockWorldRescue implements AutoCloseable {
             if(!OfflineWorldRecovery.journals(directory,768<<20).isEmpty())
                 throw new IOException("rescue journal appeared after completed recovery");
             String id = UUID.randomUUID().toString().replace("-", "");
-            boolean[] first={true};
-            var rotation = RescueJournalRotation.open(directory, "journal", maxBytes, () -> {
-                Path path = world.resolve("level.dat");
-                if (!Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile())
-                    throw new IOException("expected a regular level.dat");
-                byte[] bytes;
-                try (var input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
-                    bytes = AnvilCompression.readBounded(input, AnvilCompression.MAX_COMPRESSED_BYTES);
+            var headers = new RescueJournalRotation.HeaderSource() {
+                private boolean first=true;
+                private final Path path=world.resolve("level.dat");
+
+                @Override public RescueJournalFrames.Header current() throws IOException {
+                    if (!Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile())
+                        throw new IOException("expected a regular level.dat");
+                    byte[] bytes;
+                    try (var input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
+                        bytes = AnvilCompression.readBounded(input, AnvilCompression.MAX_COMPRESSED_BYTES);
+                    }
+                    String hash=SavedWorldWritePlan.digest(bytes);
+                    if(first&&firstLevelHash!=null&&!firstLevelHash.equals(hash))
+                        throw new IOException("level.dat changed before the first rescue journal header");
+                    first=false;
+                    return new RescueJournalFrames.Header(level, MinecraftProtocol.DATA_VERSION, id,
+                            hash, System.currentTimeMillis());
                 }
-                String hash=SavedWorldWritePlan.digest(bytes);
-                if(first[0]&&firstLevelHash!=null&&!firstLevelHash.equals(hash))
-                    throw new IOException("level.dat changed before the first rescue journal header");
-                first[0]=false;
-                return new RescueJournalFrames.Header(level, MinecraftProtocol.DATA_VERSION, id,
-                        hash, System.currentTimeMillis());
-            });
+
+                @Override public boolean temporarilyHeld(IOException denied) {
+                    // Only a held input on this actual stock header reader.
+                    // A missing/unparseable/unexpected path or an initial
+                    // header has no safe previously named journal to keep.
+                    return !first && lease.isValid() && !lease.isShared()
+                            && denied instanceof java.nio.file.FileSystemException file
+                            && path.toString().equals(file.getFile())
+                            && RescueLevelIdentity.retryableStartupRead(world,denied,
+                                System.getProperty("os.name","").startsWith("Windows"));
+                }
+            };
+            var rotation = RescueJournalRotation.open(directory, "journal", maxBytes, headers);
             return new StockWorldRescue(world,level,rotation);
         }
     }

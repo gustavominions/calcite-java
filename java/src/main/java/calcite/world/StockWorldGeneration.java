@@ -47,6 +47,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     private final Kind kind;
     private final ClimateBiomeSource source;
     private final FlatWorldSettings flat;
+    private final UniformFlatGround ground;
     private final SurfaceAssets surfaces;
     private final CarverAssets carvers;
     private final Path facts;
@@ -112,6 +113,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             case "minecraft:debug" -> { kind=Kind.DEBUG; noise=null; source=null; flat=null; }
             default -> throw new IllegalArgumentException("unsupported generator type");
         }
+        ground=kind==Kind.FLAT && this.dimension.equals("minecraft:overworld") && type.equals("minecraft:overworld")
+                && sky && level.minY()==-64 && level.height()==384 && !flat.varies(structures)
+                && UniformFlatGround.supports(flat,level) ? new UniformFlatGround(flat,level,seed) : null;
     }
 
     public CompoundTag settings() { return settings; }
@@ -243,7 +247,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                             structureAssets.assets(),structureAssets.pools(),structureAssets.templates())
                     :FreshStockDecoration.withoutStructures(pos,noise,seed,level,source,surfaces,carvers,facts,
                             structureAssets==null?null:structureAssets.templates());
-            case FLAT -> structures?FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets)
+            case FLAT -> ground!=null && UniformFlatGround.interior(pos) ? ground.begin(pos)
+                    :structures?FreshFlatDecoration.withStructures(pos,seed,level,flat,surfaces,facts,structureAssets)
                     :FreshFlatDecoration.withoutStructures(pos,seed,level,flat,surfaces,facts,
                             structureAssets==null?null:structureAssets.templates());
             case DEBUG -> new DebugCohort(pos,seed,level,FeatureFacts.open(facts),surfaces);

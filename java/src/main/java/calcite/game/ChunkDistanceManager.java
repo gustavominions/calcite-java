@@ -50,6 +50,7 @@ public final class ChunkDistanceManager {
         final LinkedHashMap<Long,MutableHolder> active = new LinkedHashMap<>();
         final LinkedHashMap<Long,MutableHolder> pending = new LinkedHashMap<>();
         final ChunkTickTable dropping = new ChunkTickTable();
+        final NearChunkLevels near = new NearChunkLevels();
         final LinkedHashSet<Long> changed = new LinkedHashSet<>();
         final LinkedHashSet<Long> blockOrder = new LinkedHashSet<>();
         final LinkedHashSet<Long> waitingOrder = new LinkedHashSet<>();
@@ -58,6 +59,9 @@ public final class ChunkDistanceManager {
         boolean modified;
 
         @Override public int level(long chunk) {
+            int cached=near.get(chunk);
+            if(cached>=0)return cached;
+            if(cached==NearChunkLevels.NONE)return NO_TICKET;
             var holder = active.get(chunk);
             return holder == null || dropping.get(chunk) != null ? NO_TICKET : holder.level;
         }
@@ -72,7 +76,13 @@ public final class ChunkDistanceManager {
             }
             if (holder != null) {
                 holder.level = level;
-                if (level <= MAX_LOADED) dropping.remove(chunk); else dropping.put(chunk,0L);
+                if (level <= MAX_LOADED) {
+                    dropping.remove(chunk);
+                    near.set(chunk,level);
+                } else {
+                    dropping.put(chunk,0L);
+                    near.remove(chunk);
+                }
             } else if (level <= MAX_LOADED) {
                 holder = pending.remove(chunk);
                 if (holder == null) {
@@ -81,6 +91,7 @@ public final class ChunkDistanceManager {
                     holder = new MutableHolder(++serial,level);
                 } else holder.level = level;
                 active.put(chunk,holder);
+                near.set(chunk,level);
                 modified = true;
             }
             if (holder != null) changed.add(chunk);
@@ -116,6 +127,7 @@ public final class ChunkDistanceManager {
 
     private static final class RadiusLevels implements ChunkLevelTracker.LevelStore {
         final ChunkTickTable values = new ChunkTickTable();
+        final NearChunkLevels near = new NearChunkLevels();
         final ChunkTickTable changed;
         final int maximum, absent;
         RadiusLevels(int maximum,int absent,boolean noteChanges) {
@@ -124,12 +136,21 @@ public final class ChunkDistanceManager {
             this.changed = noteChanges ? new ChunkTickTable() : null;
         }
         @Override public int level(long chunk) {
+            int cached=near.get(chunk);
+            if(cached>=0)return cached;
+            if(cached==NearChunkLevels.NONE)return absent;
             Long value = values.get(chunk);
             return value == null ? absent : value.intValue();
         }
         @Override public void setLevel(long chunk,int value) {
             int old = level(chunk);
-            if (value > maximum) values.remove(chunk); else values.put(chunk,(long)value);
+            if (value > maximum) {
+                values.remove(chunk);
+                near.remove(chunk);
+            } else {
+                values.put(chunk,(long)value);
+                near.set(chunk,value);
+            }
             if (changed != null) changed.putIfAbsent(chunk,(long)old);
         }
     }
@@ -473,6 +494,7 @@ public final class ChunkDistanceManager {
             iter.remove();
             var holder = holders.active.remove(chunk);
             if (holder == null) continue;
+            holders.near.remove(chunk);
             holders.pending.put(chunk,holder);
             holders.modified = true;
             holders.unloads.addLast(new Unload(chunk,holder.serial));
@@ -482,10 +504,23 @@ public final class ChunkDistanceManager {
     }
     public boolean unload() {
         var unload = holders.unloads.pollFirst();
-        if (unload == null) return false;
+        if (unload == null) {
+            releaseIdleLevelCaches();
+            return false;
+        }
         var holder = holders.pending.get(unload.chunk);
         if (holder != null && holder.serial == unload.serial) holders.pending.remove(unload.chunk);
         return true;
+    }
+
+    /** Called after the actual owner has drained unloads, not after mere ticket withdrawal.
+     * Mirrors the NearLevels part of native DistanceManager.shrink_idle. */
+    private void releaseIdleLevelCaches() {
+        if (!holders.active.isEmpty() || !holders.pending.isEmpty()) return;
+        holders.near.releaseEmpty();
+        if (simulated.values.isEmpty()) simulated.near.releaseEmpty();
+        if (natural.values.isEmpty()) natural.near.releaseEmpty();
+        if (playerLevels.values.isEmpty()) playerLevels.near.releaseEmpty();
     }
 
     /** Snapshot in original holder-future registration order for the level's readiness pass. */

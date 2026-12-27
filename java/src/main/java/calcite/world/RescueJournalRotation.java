@@ -17,6 +17,9 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 final class RescueJournalRotation implements AutoCloseable {
     @FunctionalInterface interface HeaderSource {
         RescueJournalFrames.Header current() throws IOException;
+        // A named stock journal may hold the last exact level identity even
+        // while a later optional header read is temporarily denied.
+        default boolean temporarilyHeld(IOException refused) { return false; }
     }
 
     record Entry(RescueJournalFrames.Record record, long generation, boolean force) {}
@@ -363,7 +366,22 @@ final class RescueJournalRotation implements AutoCloseable {
             long number = old.isEmpty() ? 1 : old.getLast().number + 1;
             if (number == 0) throw new IOException("journal ordinal exhausted");
             Path next = directory.resolve(prefix + "-" + Long.toUnsignedString(number) + ".bin");
-            var header = headers.current();
+            RescueJournalFrames.Header header;
+            try {
+                header = headers.current();
+            } catch (IOException refused) {
+                // CAL-3121: the batch is already synced. Unlike native's
+                // time/size fallback, leave its exact existing header in place.
+                // No new journal was opened and no identity check is relaxed.
+                if(!optionalCompaction || !headers.temporarilyHeld(refused))throw refused;
+                if(retained!=null) {
+                    retained.verifySource();
+                    retained.close();retained=null;
+                }
+                if(!canDeferCompaction(old,next))throw refused;
+                deferCompaction(refused);
+                return;
+            }
             byte[] nextHeader=RescueJournalWriter.start(header);
             long nextSize=addSize(nextHeader.length,retained==null?0:retained.rewrittenBytes());
             if(retained!=null)retained.verifySource();
@@ -377,10 +395,7 @@ final class RescueJournalRotation implements AutoCloseable {
                 // or ambiguous newer file, or a failed required base/prune, still fences.
                 if(!canDeferCompaction(old,next))throw refused;
                 if(retained!=null){retained.close();retained=null;}
-                if(!compactionDeferred)System.getLogger(RescueJournalRotation.class.getName()).log(
-                        System.Logger.Level.WARNING,"Could not start compacted rescue journal; keeping the durable active journal: "+refused.getCause());
-                compactionDeferred=true;
-                compactAt=saturatedAdd(size,maxBytes);
+                deferCompaction(refused.getCause());
                 return;
             }
             if(retained!=null){
@@ -431,6 +446,13 @@ final class RescueJournalRotation implements AutoCloseable {
             }
             throw failure;
         }
+    }
+
+    private void deferCompaction(Throwable refused) {
+        if(!compactionDeferred)System.getLogger(RescueJournalRotation.class.getName()).log(
+                System.Logger.Level.WARNING,"Could not start compacted rescue journal; keeping the durable active journal: "+refused);
+        compactionDeferred=true;
+        compactAt=saturatedAdd(size,maxBytes);
     }
 
     private boolean canDeferCompaction(List<Named> prior,Path next)throws IOException{

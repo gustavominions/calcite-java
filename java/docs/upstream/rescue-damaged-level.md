@@ -102,3 +102,31 @@ relax hash identity, retry an unknown IO failure, delay private-copy
 preview, or rerun partially performed recovery writes. Native time/
 size-only identity, generalized retry of later recovery stages and
 provider-specific recovery remain outside this slice.
+
+## Held level input during optional journal compaction (CAL-3121)
+
+Native `unread_by_journal` continues writing when the journal cannot read
+`level.dat`. It may identify a world by its metadata time and size, which
+this Java owner intentionally does not accept. For the already named stock
+journal, the actual format-2 writer now retains its exact known SHA-256
+header and all synced batches when only the primary level read for
+optional compaction is temporarily denied. No successor is created. The
+same exact-active-file-key, extent, retained-record and ordinal guards
+used for refused optional journal creation still apply; after the next
+eligible write with a readable level, the normal exact-hash compaction
+resumes. No new header is guessed and no journal is pruned on a denied
+input.
+
+The real POSIX command-storage owner wrote six changed values through
+the denial (three each in two worlds), preserving every earlier byte
+of each named journal and the exact current target values. One case
+then compacted into its second journal; the other closed with the original
+three-batch file. Both recovered the latest exact value after deleting
+the target and reopening the world. The original code failed on the
+first held-header write. Missing primary and an unexpected newer
+journal both retain the durable pending batch, reject the target write
+and fence the owner. Only recognized primary-path access/sharing denial
+is eligible. Initial identity, mandatory checkpoint/metadata-base
+publication, incompatible target, journal ambiguity and recovery
+validation remain strict; no time/size-only identity or provider path
+is added.

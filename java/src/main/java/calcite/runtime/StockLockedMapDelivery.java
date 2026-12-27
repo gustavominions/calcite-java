@@ -277,18 +277,70 @@ final class StockLockedMapDelivery {
         return held==null||held.data==data&&!held.partialSavedProjection;
     }
 
+    // A physical frame reserves one unsaved position during sidecar admission.
+    // All column owners of this saved map share this budget; no map changes
+    // until an actual due callback has at least one same-level recipient.
+    private final Map<Integer,Set<calcite.game.BlockPos>> pendingAnchors=new HashMap<>();
+    private boolean growable(int id,String dimension,calcite.game.BlockPos anchor){
+        check();
+        if(id<0||!dimension.equals("minecraft:overworld")||refused.contains(id)||unreadable.contains(id)||
+                savedDecorationLocks.containsKey(id))return false;
+        var data=read(id);
+        if(data==null||!data.replaceableFrameSource()||data.frameEntity(anchor)>=0)return false;
+        var held=state.get(id);
+        if(held!=null&&(held.data!=data||held.partialSavedProjection))return false;
+        var pending=pendingAnchors.getOrDefault(id,Set.of());
+        int rows=((calcite.wire.NbtCodec.ListTag)data.contents().frames()).elements().size();
+        if(pending.contains(anchor)||rows>=7)return false;
+        for(var at:pending)if(data.frameEntity(at)<0&&++rows>=7)return false;
+        return maps.frameWritable(id,data);
+    }
+    void bindPhysicalFrames(LiveItemEntities owner,String dimension){
+        check();
+        var active=new HashMap<Integer,FixedFramePresentation.View>();
+        var reservations=new HashSet<Integer>();
+        owner.bindFixedMapReceipts((id,at)->fixedFrameMapEligible(id,dimension,at)||growable(id,dimension,at),
+                frame->{
+                    var v=active.get(frame.entity());
+                    if(v!=null&&v.anchor().equals(frame.anchor())&&v.mapRotation()==frame.rotation()&&v.mapStack()==frame.stack())
+                        tickFixedFrame(dimension,frame.stack(),frame,reservations.contains(v.entity()));
+                },this::notePhysicalMapFrame);
+        owner.bindFrameMapLifetime(v->{
+            int id=map(v.mapStack()).id();
+            if(active.putIfAbsent(v.entity(),v)!=null)throw new IllegalStateException("duplicate live frame id");
+            if(growable(id,dimension,v.anchor())){
+                pendingAnchors.computeIfAbsent(id,k->new HashSet<>()).add(v.anchor());
+                reservations.add(v.entity());
+            }
+        },v->{
+            if(!active.remove(v.entity(),v)||!reservations.remove(v.entity()))return;
+            int id=map(v.mapStack()).id();var positions=pendingAnchors.get(id);
+            positions.remove(v.anchor());if(positions.isEmpty())pendingAnchors.remove(id);
+        });
+    }
+
     private record FrameCarrier(Carrier carrier,Pose pose,boolean hasMap){}
     void tickFixedFrame(String dimension,Stack stack)throws IOException{tickFixedFrame(dimension,stack,null);}
     void tickFixedFrame(String dimension,LiveItemEntities.FixedMapReceipt frame)throws IOException{
         tickFixedFrame(dimension,frame.stack(),frame);
     }
     private void tickFixedFrame(String dimension,Stack stack,LiveItemEntities.FixedMapReceipt frame)throws IOException{
+        tickFixedFrame(dimension,stack,frame,false);
+    }
+    private void tickFixedFrame(String dimension,Stack stack,LiveItemEntities.FixedMapReceipt frame,boolean growth)throws IOException{
         check();Objects.requireNonNull(dimension);
         // The physical fixed-frame admission has normalized count to one.
         // No user/guest named coordinates ever enter through this route.
         if(stack==null||stack.count()!=1||!mapItem(stack.item())||stack.patch().size()!=1)return;
         var row=map(stack);
-        if(row==null||!(frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor())))return;
+        if(row==null)return;
+        if(growth){
+            // Recheck the actual cache and save before mutating holder state.
+            var data=read(row.id());var prior=state.get(row.id());
+            if(!dimension.equals("minecraft:overworld")||refused.contains(row.id())||unreadable.contains(row.id())||
+                    savedDecorationLocks.containsKey(row.id())||data==null||!maps.frameWritable(row.id(),data)||
+                    prior!=null&&(prior.data!=data||prior.partialSavedProjection))return;
+        }else if(!(frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor())))return;
         var current=new ArrayList<FrameCarrier>();
         var all=new IdentityHashMap<Carrier,FrameCarrier>();
         for(var c:carriers){
@@ -308,21 +360,23 @@ final class StockLockedMapDelivery {
         for(var recipient:current){
             settled=held.tickFrame(recipient,all,settled);
             if(held.data.tracking()){
-                if(frame==null||!replaceActualFrame(held,frame)){refused.add(row.id());state.remove(row.id());return;}
+                if(frame==null||!replaceActualFrame(held,frame,growth)){refused.add(row.id());state.remove(row.id());return;}
             }
             var h=held.find(recipient.carrier());
             if(h!=null)held.send(h,recipient.carrier().publisher);
         }
     }
 
-    private boolean replaceActualFrame(MapState held,LiveItemEntities.FixedMapReceipt frame){
+    private boolean replaceActualFrame(MapState held,LiveItemEntities.FixedMapReceipt frame,boolean growth){
         var before=held.data;
-        var after=before.replaceFrame(frame.anchor(),frame.entity(),frame.rotation());
+        boolean add=growth&&before.frameEntity(frame.anchor())<0;
+        var after=add?before.insertFrame(frame.anchor(),frame.entity(),frame.rotation()):
+                before.replaceFrame(frame.anchor(),frame.entity(),frame.rotation());
         if(after==null)return false;
         if(!after.equals(before)){
-            if(!maps.replaceFrame(held.id,before,after))return false;
+            if(!(add?maps.insertFrame(held.id,before,after,frame):maps.replaceFrame(held.id,before,after)))return false;
             int old=before.frameEntity(frame.anchor());
-            if(old!=frame.entity())held.remove("frame-"+old);
+            if(old>=0&&old!=frame.entity())held.remove("frame-"+old);
             held.data=after;
         }
         held.decorate("frame-"+frame.entity(),1,frame.anchor().x(),frame.anchor().z(),frame.rotation(),
