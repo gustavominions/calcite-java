@@ -19,19 +19,23 @@ final class StockTeamBoard {
     // Native JavaHashSet<String> scans its default .75 table in bucket order,
     // preserving insertion order within each bucket. Removing doesn't shrink it.
     static final class Members {
-        final LinkedHashSet<String> inserted;
-        int capacity;
+        private final LinkedHashSet<String> inserted;
+        private int capacity;
         private List<String> ordered;
+        private ListTag packed;
         Members(){inserted=new LinkedHashSet<>();capacity=16;}
-        Members(Members old){inserted=new LinkedHashSet<>(old.inserted);capacity=old.capacity;ordered=old.ordered;}
+        Members(Members old){
+            inserted=new LinkedHashSet<>(old.inserted);capacity=old.capacity;
+            ordered=old.ordered;packed=old.packed;
+        }
         boolean contains(String name){return inserted.contains(name);}
-        void add(String name){
+        private void add(String name){
             if(inserted.add(name)){
-                ordered=null;
+                ordered=null;packed=null;
                 if(inserted.size()>capacity*3L/4)capacity=Math.multiplyExact(capacity,2);
             }
         }
-        void remove(String name){if(inserted.remove(name))ordered=null;}
+        private void remove(String name){if(inserted.remove(name)){ordered=null;packed=null;}}
         List<String> names(){
             // The same native bucket traversal is used for both the saved
             // team and its presentation packet. Cache its immutable view.
@@ -42,9 +46,28 @@ final class StockTeamBoard {
             }
             return ordered;
         }
+        ListTag packedNames(){
+            // ListTag and all StringTags are immutable. A metadata-only
+            // team replacement can keep this exact membership image and
+            // its ordering, rather than packing every player again.
+            if(packed==null)packed=new ListTag(8,names().stream().map(n->(Tag)new StringTag(n)).toList());
+            return packed;
+        }
     }
 
-    record Team(String name,CompoundTag raw,Members members,boolean mutable) {
+    static final class Team {
+        private final String name;
+        private final CompoundTag raw;
+        private final Members members;
+        private final boolean mutable;
+        private CompoundTag saved;
+        Team(String name,CompoundTag raw,Members members,boolean mutable){
+            this.name=name;this.raw=raw;this.members=members;this.mutable=mutable;
+        }
+        String name(){return name;}
+        Members members(){return members;}
+        boolean mutable(){return mutable;}
+
         String color(){return string(raw,"TeamColor",null);}
         Tag display(){return raw.children().getOrDefault("DisplayName",new StringTag(name));}
         Parameters params(){
@@ -59,6 +82,11 @@ final class StockTeamBoard {
             // mutation. Native's codec always emits Name and DisplayName,
             // and omits empty/default fields. Unknown policy rows stay raw.
             if(!mutable)return raw;
+            // Team rows and Members are immutable once published. All
+            // membership edits create a new Members and Team; visual
+            // changes create a Team with the prior Members. Thus every
+            // unrelated team retains its exact already-packed row.
+            if(saved!=null)return saved;
             var fields=new LinkedHashMap<String,Tag>();
             fields.put("Name",new StringTag(name));fields.put("DisplayName",display());
             if(color()!=null)fields.put("TeamColor",new StringTag(color()));
@@ -66,14 +94,15 @@ final class StockTeamBoard {
                 Tag value=component(raw,field,"");
                 if(!new StringTag("").equals(value))fields.put(field,value);
             }
-            if(!members.inserted.isEmpty())fields.put("Players",new ListTag(8,members.names().stream().map(n->(Tag)new StringTag(n)).toList()));
-            return new CompoundTag(fields);
+            if(!members.inserted.isEmpty())fields.put("Players",members.packedNames());
+            saved=new CompoundTag(fields);
+            return saved;
         }
         Team changedMembers(Members next){
             var fields=new LinkedHashMap<>(raw.children());
             // Native emits the nonempty player list only.
             if(next.inserted.isEmpty())fields.remove("Players");
-            else fields.put("Players",new ListTag(8,next.names().stream().map(n->(Tag)new StringTag(n)).toList()));
+            else fields.put("Players",next.packedNames());
             return new Team(name,new CompoundTag(fields),next,mutable);
         }
         Team changedText(String field,Tag next){

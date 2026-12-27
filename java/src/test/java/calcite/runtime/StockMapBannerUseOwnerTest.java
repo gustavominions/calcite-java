@@ -114,9 +114,28 @@ public final class StockMapBannerUseOwnerTest {
         }
         return List.copyOf(markers);
     }
-    private static ListTag plus(ListTag rows,CompoundTag extra){
-        var raw=new ArrayList<CompoundTag>();rows.elements().forEach(t->raw.add((CompoundTag)t));raw.add(extra);
-        return packed(raw.toArray(CompoundTag[]::new));
+    private static ListTag plus(ListTag rows,CompoundTag extra){return plusAtCapacity(rows,extra,0);}
+    private static ListTag plusAtCapacity(ListTag rows,CompoundTag extra,int cap){
+        var index=cap==0?new HashMap<String,Tag>():new HashMap<String,Tag>(cap);
+        var raw=new ArrayList<Tag>(rows.elements());raw.add(extra);
+        for(var row:raw){int[] p=((IntArrayTag)((CompoundTag)row).children().get("pos")).value();
+            index.put("banner-"+p[0]+","+p[1]+","+p[2],row);}
+        return new ListTag(10,List.copyOf(index.values()));
+    }
+    private static ListTag atCapacity(ListTag rows,int cap){
+        var index=new HashMap<String,Tag>(cap);
+        for(var row:rows.elements()){int[] p=((IntArrayTag)((CompoundTag)row).children().get("pos")).value();
+            index.put("banner-"+p[0]+","+p[1]+","+p[2],row);}
+        return new ListTag(10,List.copyOf(index.values()));
+    }
+    private static ListTag wideRows(int count){
+        var table=StockBannerIndex.read(null);var raw=new ArrayList<Tag>();
+        outer:for(int y=0;y<256;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+            var r=row(new BlockPos(x,y,z),null,"wide "+raw.size());
+            var next=table.put(r);if(next==null)continue;table=next;raw.add(r);
+            if(raw.size()==count)break outer;
+        }
+        eq(raw.size(),count);eq(StockBannerIndex.read(new ListTag(10,raw)),table);return new ListTag(10,raw);
     }
     private static void physical(Path root,String dimension,boolean tracking,long gameTime)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
@@ -141,12 +160,14 @@ public final class StockMapBannerUseOwnerTest {
         seedMap(root,8,data(OVER,16,true,null));seedMap(root,9,data(dimension,-1000,tracking,true,null));seedMap(root,10,data(dimension,16,tracking,false,null));
         byte[] original=Files.readAllBytes(file(root,7)),after;
         boolean grow=tracking&&dimension.equals(END);
-        var baseGrowth=growthRows();var collision=collisionRows();
-        byte[] beforeGrowth=null,afterGrowth=null,beforeCollision=null;
+        var baseGrowth=growthRows();var collision=collisionRows();var wide=wideRows(255);
+        byte[] beforeGrowth=null,afterGrowth=null,beforeCollision=null,beforeWide=null,afterWide=null;
         if(grow){
             seedMap(root,11,data(dimension,16,true,true,baseGrowth));
             seedMap(root,12,data(dimension,16,true,true,collision));
+            seedMap(root,13,data(dimension,16,false,true,wide));
             beforeGrowth=Files.readAllBytes(file(root,11));beforeCollision=Files.readAllBytes(file(root,12));
+            beforeWide=Files.readAllBytes(file(root,13));
         }
         var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-map-banner-use-rescue"));
         var kept=row(KEEP,"blue","keep");var changed=row(CHANGE,"blue","new");var red=row(RED,"red","same name");
@@ -224,31 +245,56 @@ public final class StockMapBannerUseOwnerTest {
                     var icons=new ArrayList<>(savedIcons(baseGrowth));icons.add(marker(21,3,"keep",true,spin));
                     await(a,b,11,icons);eq(maps.snapshot(11).contents().banners(),plus(baseGrowth,kept));
                     motion.set(motion(CHANGE,Mode.SURVIVAL,true));use(input,CHANGE,seq++,0,true);
-                    eq(stats.value("minecraft:used","minecraft:filled_map"),7); // thirteenth refused
-                    eq(maps.snapshot(11).contents().banners(),plus(baseGrowth,kept));
+                    icons.add(marker(21,5,"new",true,spin));await(a,b,11,icons);
+                    eq(maps.snapshot(11).contents().bannerIndex().capacity(),32);
                     motion.set(motion(KEEP,Mode.SURVIVAL,true));use(input,KEEP,seq++,0,true);
-                    await(a,b,11,savedIcons(baseGrowth));eq(maps.snapshot(11).contents().banners(),
-                            packed(baseGrowth.elements().toArray(CompoundTag[]::new)));
+                    icons.remove(marker(21,3,"keep",true,spin));await(a,b,11,icons);
                     motion.set(motion(CHANGE,Mode.SURVIVAL,true));use(input,CHANGE,seq++,0,true);
-                    icons=new ArrayList<>(savedIcons(baseGrowth));icons.add(marker(21,5,"new",true,spin));
-                    await(a,b,11,icons);eq(maps.snapshot(11).contents().banners(),plus(baseGrowth,changed));
-                    // Eight same-bin saved rows, below size threshold:
-                    // the actual ninth same-bin addition still refuses.
+                    await(a,b,11,savedIcons(baseGrowth));
+                    eq(maps.snapshot(11).contents().banners(),atCapacity(baseGrowth,32));
+                    eq(maps.snapshot(11).contents().bannerIndex().capacity(),32);
+                    motion.set(motion(RED,Mode.SURVIVAL,true));use(input,RED,seq++,0,true);
+                    icons=new ArrayList<>(savedIcons(baseGrowth));icons.add(marker(24,7,"same name",true,spin));
+                    await(a,b,11,icons);eq(maps.snapshot(11).contents().banners(),plusAtCapacity(baseGrowth,red,32));
+                    eq(maps.snapshot(11).contents().bannerIndex().capacity(),32);
+                    // Eight same-bin saved rows: ninth collision still
+                    // refuses before native treeification/early resize.
                     actor.inventory().setMenuSlot(36,map(12));
                     motion.set(motion(KEEP,Mode.SURVIVAL,true));use(input,KEEP,seq++,0,true);
-                    eq(stats.value("minecraft:used","minecraft:filled_map"),9);
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),11);
                     eq(maps.snapshot(12).contents().banners(),collision);
+                    // Near native bound: existing real 255-row
+                    // nontracking map shares the same actual recipients.
+                    actor.inventory().setMenuSlot(36,map(13));recipient.inventory().setMenuSlot(36,map(13));
+                    var high=new ArrayList<byte[]>();a.tick(g->{high.addAll(g);return true;});
+                    b.tick(g->{high.addAll(g);return true;});eq(high.size(),2);
+                    for(var p:high)eq(banners(p,13),savedIcons(wide));
+                    eq(maps.snapshot(13).contents().bannerIndex().capacity(),512);
+                    use(input,KEEP,seq++,0,true);
+                    var highIcons=new ArrayList<>(savedIcons(wide));highIcons.add(marker(21,3,"keep",true,spin));
+                    await(a,b,13,highIcons);eq(maps.snapshot(13).contents().banners(),plusAtCapacity(wide,kept,512));
+                    motion.set(motion(CHANGE,Mode.SURVIVAL,true));use(input,CHANGE,seq++,0,true); // refuse 257
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),12);
+                    motion.set(motion(KEEP,Mode.SURVIVAL,true));use(input,KEEP,seq++,0,true);
+                    await(a,b,13,savedIcons(wide));eq(maps.snapshot(13).contents().banners(),atCapacity(wide,512));
+                    motion.set(motion(CHANGE,Mode.SURVIVAL,true));use(input,CHANGE,seq++,0,true);
+                    highIcons=new ArrayList<>(savedIcons(wide));highIcons.add(marker(21,5,"new",true,spin));await(a,b,13,highIcons);
+                    eq(maps.snapshot(13).contents().banners(),plusAtCapacity(wide,changed,512));
+                    eq(maps.snapshot(13).contents().bannerIndex().capacity(),512);
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),14);
                     eq(Arrays.equals(beforeGrowth,Files.readAllBytes(file(root,11))),true);
                     eq(Arrays.equals(beforeCollision,Files.readAllBytes(file(root,12))),true);
+                    eq(Arrays.equals(beforeWide,Files.readAllBytes(file(root,13))),true);
                 }
                 eq(Arrays.equals(original,Files.readAllBytes(file(root,7))),true);
             }
             eq(Set.copyOf(level.fullDemand()),demand);saved.rescueTick(40);saved.checkpointStockMapFrames();after=Files.readAllBytes(file(root,7));
             eq(Arrays.equals(original,after),false);
             if(grow){afterGrowth=Files.readAllBytes(file(root,11));eq(Arrays.equals(beforeGrowth,afterGrowth),false);
+                afterWide=Files.readAllBytes(file(root,13));eq(Arrays.equals(beforeWide,afterWide),false);
                 eq(Arrays.equals(beforeCollision,Files.readAllBytes(file(root,12))),true);}
         }
-        Files.write(file(root,7),original);if(grow)Files.write(file(root,11),beforeGrowth);
+        Files.write(file(root,7),original);if(grow){Files.write(file(root,11),beforeGrowth);Files.write(file(root,13),beforeWide);}
         try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
             eq(Arrays.equals(after,Files.readAllBytes(file(root,7))),true);
             var maps=saved.stockMapScaling();eq(maps.snapshot(7).contents().banners(),last);
@@ -265,11 +311,19 @@ public final class StockMapBannerUseOwnerTest {
             if(grow){
                 eq(Arrays.equals(afterGrowth,Files.readAllBytes(file(root,11))),true);
                 eq(Arrays.equals(beforeCollision,Files.readAllBytes(file(root,12))),true);
-                eq(maps.snapshot(11).contents().banners(),plus(baseGrowth,changed));
+                eq(maps.snapshot(11).contents().banners(),plusAtCapacity(baseGrowth,red,32));
+                eq(maps.snapshot(11).contents().bannerIndex().capacity(),16);
+                eq(Arrays.equals(afterWide,Files.readAllBytes(file(root,13))),true);
+                eq(maps.snapshot(13).contents().banners(),plusAtCapacity(wide,changed,512));
                 var cold=inv(saved,maps,root,4);cold.inventory().setMenuSlot(36,map(11));
                 try(var c=maps.carrier(cold,()->true,()->p)){
                     var out=new ArrayList<byte[]>();c.tick(g->{out.addAll(g);return true;});eq(out.size(),1);
-                    eq(banners(out.getFirst(),11),savedIcons(plus(baseGrowth,changed)));
+                    eq(banners(out.getFirst(),11),savedIcons(plusAtCapacity(baseGrowth,red,32)));
+                }
+                cold.inventory().setMenuSlot(36,map(13));
+                try(var c=maps.carrier(cold,()->true,()->p)){
+                    var out=new ArrayList<byte[]>();c.tick(g->{out.addAll(g);return true;});eq(out.size(),1);
+                    eq(banners(out.getFirst(),13),savedIcons(plusAtCapacity(wide,changed,512)));
                 }
             }
         }
@@ -285,13 +339,19 @@ public final class StockMapBannerUseOwnerTest {
         var source=data(END,16,true,null);
         var at=new BlockPos(17,39,16);var one=source.toggleLiteralBanner(at,0,null);
         eq(one.contents().banners(),new ListTag(10,List.of(row(at,null,null))));
-        eq(one.toggleLiteralBanner(at,0,null),source); // native omits empty field
+        var removed=one.toggleLiteralBanner(at,0,null);
+        eq(removed.packedData(),source.packedData()); // native omits empty field
+        eq(removed.contents().bannerIndex().capacity(),16);eq(source.contents().bannerIndex().capacity(),0);
         eq(source.toggleLiteralBanner(new BlockPos(78,39,16),0,null)!=null,true);
         eq(source.toggleLiteralBanner(new BlockPos(79,39,16),0,null),null); // x+.5 outside ±63
         eq(source.toggleLiteralBanner(at,16,null),null);
         eq(source.toggleLiteralBanner(at,0,new CompoundTag(Map.of("text",new StringTag("rich")))),null);
         var twelve=source;for(int i=0;i<12;i++)twelve=twelve.toggleLiteralBanner(new BlockPos(17+i,39,16),1,null);
-        eq(twelve.toggleLiteralBanner(new BlockPos(29,39,16),1,null),null);
+        var thirteen=twelve.toggleLiteralBanner(new BlockPos(29,39,16),1,null);
+        eq(thirteen.contents().bannerIndex().capacity(),32);
+        var shrunk=thirteen.toggleLiteralBanner(new BlockPos(29,39,16),1,null);
+        eq(shrunk.contents().bannerIndex().capacity(),32);
+        eq(StockMapScaling.MapData.read(shrunk.packedData()).contents().bannerIndex().capacity(),16);
         eq(twelve.toggleLiteralBanner(at,1,null)!=null,true);
         eq(data(END,16,false,null).toggleLiteralBanner(at,0,null)!=null,true);
         eq(data(END,16,false,false,null).toggleLiteralBanner(at,0,null)!=null,true);
@@ -315,15 +375,60 @@ public final class StockMapBannerUseOwnerTest {
             System.out.println(line);
         }
     }
+    private static BlockPos at(Tag raw){
+        int[] p=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();return new BlockPos(p[0],p[1],p[2]);
+    }
+    private static void indexLine(int step,String op,BlockPos at,StockMapScaling.MapData source){
+        var line=new StringBuilder("step ").append(step).append(' ').append(op).append(' ');
+        if(at==null)line.append('-');else line.append(at.x()).append(',').append(at.y()).append(',').append(at.z());
+        line.append(' ').append(source.contents().bannerIndex().capacity());
+        for(var raw:source.contents().bannerIndex().rows()){
+            var p=at(raw);line.append(' ').append(p.x()).append(',').append(p.y()).append(',').append(p.z());
+        }
+        System.out.println(line);
+    }
+    private static void resizeBannerTable(){
+        var source=data(END,16,false,true,null);var raw=wideRows(256).elements();int step=0;
+        for(var entry:raw){
+            var at=at(entry);Tag name=((CompoundTag)entry).children().get("name");
+            source=source.toggleLiteralBanner(at,0,name);if(source==null)throw new AssertionError("unproved insert");
+            indexLine(++step,"+",at,source);
+        }
+        eq(source.contents().bannerIndex().capacity(),512);
+        for(int i=255;i>=12;i--){
+            var entry=raw.get(i);var at=at(entry);Tag name=((CompoundTag)entry).children().get("name");
+            source=source.toggleLiteralBanner(at,0,name);if(source==null)throw new AssertionError("unproved removal");
+            indexLine(++step,"-",at,source);
+        }
+        eq(source.contents().bannerIndex().capacity(),512);
+        // Cold data rehydrates the raw native packed row order into a
+        // fresh default table. It does not silently retain the live cap.
+        source=StockMapScaling.MapData.read(source.packedData());
+        eq(source.contents().bannerIndex().capacity(),16);indexLine(++step,"R",null,source);
+        for(int i=12;i<16;i++){
+            var entry=raw.get(i);var at=at(entry);Tag name=((CompoundTag)entry).children().get("name");
+            source=source.toggleLiteralBanner(at,0,name);if(source==null)throw new AssertionError("unproved cold insert");
+            indexLine(++step,"+",at,source);
+        }
+        eq(source.contents().bannerIndex().capacity(),32);
+        for(int i=0;i<16;i++){
+            var entry=raw.get(i);var at=at(entry);Tag name=((CompoundTag)entry).children().get("name");
+            source=source.toggleLiteralBanner(at,0,name);indexLine(++step,"-",at,source);
+        }
+        eq(source.contents().bannerIndex().capacity(),32);eq(source.contents().banners(),null);
+        var entry=raw.get(0);source=source.toggleLiteralBanner(at(entry),0,((CompoundTag)entry).children().get("name"));
+        indexLine(++step,"+",at(entry),source);eq(source.contents().bannerIndex().capacity(),32);
+    }
     public static void main(String[] args)throws Exception{
         if(args.length==1&&args[0].equals("--default-bin-table")){defaultBinTable();return;}
+        if(args.length==1&&args[0].equals("--resize-banner-table")){resizeBannerTable();return;}
         bounded();var root=Files.createTempDirectory("stock-map-banner-use");
         try{
             physical(root.resolve("end-tracking"),END,true,12345L);
             physical(root.resolve("end-untracked"),END,false,12345L);
             physical(root.resolve("nether-tracking"),NETHER,true,12345L);
             physical(root.resolve("nether-untracked"),NETHER,false,21474836480L);
-            System.out.println("physical locked map banner use: 4 tracked/untracked End/Nether worlds, 27 main-hand source uses, including native default-bin 11→12 growth/removal/reinsert, 8 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
+            System.out.println("physical locked map banner use: 4 tracked/untracked End/Nether worlds, 32 main-hand source uses, including native 11→13 growth/retained 32 bins and 255→256 growth/removal/reinsert, 8 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
         finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

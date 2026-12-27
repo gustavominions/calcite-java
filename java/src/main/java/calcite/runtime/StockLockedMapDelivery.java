@@ -379,7 +379,7 @@ final class StockLockedMapDelivery {
     }
     private boolean managedDrawOwners(int id,StockMapScaling.MapData data){
         // Managed frame drawing remains strictly tracking-only.
-        return data.tracking()&&ordinaryDrawOwners(id,data);
+        return data.managedFrameRasterSource()&&ordinaryDrawOwners(id,data);
     }
     private boolean ordinaryDrawOwners(int id,StockMapScaling.MapData data){
         if(!data.dryRasterSource()||unknownFrameObservation||unmanagedFrameMaps.contains(id))

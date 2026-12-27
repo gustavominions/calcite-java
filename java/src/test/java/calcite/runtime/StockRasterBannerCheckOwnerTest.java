@@ -42,19 +42,26 @@ public final class StockRasterBannerCheckOwnerTest {
             java.util.stream.Stream.of(MISS1,KEEP,DYE,MISS2,OUT,OLD,banner(16,40,-16,"red","last missing")),
             EXTRA.stream()).map(r->(Tag)r).toList());
     private static final ListTag FRAMES=new ListTag(10,List.of(FRAME));
-    private static ListTag survivors(){
+    private static final List<CompoundTag> WIDE_EXTRA=List.of(
+            banner(-800,41,-700,"red","wide extra a"),banner(-784,41,-700,"blue","wide extra b"));
+    private static final ListTag WIDE_ROWS=new ListTag(10,java.util.stream.Stream.concat(
+            ROWS.elements().stream(),WIDE_EXTRA.stream()).map(r->(Tag)r).toList());
+    private static ListTag survivors(){return survivors(false);}
+    private static ListTag survivors(boolean wide){
         // Native default 16-bin table, in independent saved index
         // order, not the live raw decoration order.
-        var index=new HashMap<String,Tag>();
+        var index=wide?new HashMap<String,Tag>(32):new HashMap<String,Tag>();
         index.put("banner-17,39,16",KEEP);index.put("banner--900,40,-900",OUT);
         for(var raw:EXTRA){int[] p=((IntArrayTag)raw.children().get("pos")).value();
             index.put("banner-"+p[0]+","+p[1]+","+p[2],raw);}
+        if(wide)for(var raw:WIDE_EXTRA){int[] p=((IntArrayTag)raw.children().get("pos")).value();index.put("banner-"+p[0]+","+p[1]+","+p[2],raw);}
 
         return new ListTag(10,List.copyOf(index.values()));
     }
-    private static StockMapScaling.MapData map(byte[] colors,Tag banners){
+    private static StockMapScaling.MapData map(byte[] colors,Tag banners){return map(colors,banners,FRAMES);}
+    private static StockMapScaling.MapData map(byte[] colors,Tag banners,Tag frames){
         return new StockMapScaling.MapData(END,CENTER,CENTER,4,true,false,false,
-                new StockMapScaling.SavedContents(new ByteArrayTag(colors),banners,FRAMES,null));
+                new StockMapScaling.SavedContents(new ByteArrayTag(colors),banners,frames,null));
     }
     private static int state(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
     private static CompoundTag entity(int x,int z,Tag name){
@@ -110,11 +117,13 @@ public final class StockRasterBannerCheckOwnerTest {
     private static PlayMapPackets.Update packet(List<byte[]> out)throws IOException{
         if(out.isEmpty())return null;eq(out.size(),1);return PlayMapPackets.decode(out.removeFirst());
     }
-    private static void physical(Path root,boolean markerOnly,boolean unsupported)throws Exception{
+    private static void physical(Path root,boolean markerOnly,boolean unsupported,boolean wide)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);StockEndMapRasterOwnerTest.seedEnd(root);seedBannerChunk(root,unsupported);
         byte[] beforeColors=BLANK.clone();
         if(markerOnly)beforeColors[126+127*128]=9;
-        var initial=map(beforeColors,ROWS);
+        var rawRows=wide?WIDE_ROWS:ROWS;var frameRows=wide?null:FRAMES;
+        var initial=map(beforeColors,rawRows,frameRows);
+        eq(initial.managedFrameRasterSource(),!wide);
         var file=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
         Files.write(file,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
                 "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",initial.packedData()))))));
@@ -151,15 +160,17 @@ public final class StockRasterBannerCheckOwnerTest {
                     if(step==1){
                         var initialNames=new ArrayList<>(List.of("last missing","keep","same name","missing two","unnamed","old"));
                         for(int i=0;i<5;i++)initialNames.add("unsampled "+i);
+                        if(wide)initialNames.addAll(List.of("wide extra a","wide extra b"));
                         eq(named(pa),initialNames);
                         eq(named(pb),named(pa));
                     }
                     if(step<14){
-                        eq(maps.snapshot(7).contents().banners(),ROWS);
+                        eq(maps.snapshot(7).contents().banners(),rawRows);
                     }else if(unsupported){
-                        eq(pa,null);eq(pb,null);eq(maps.snapshot(7).contents().banners(),ROWS);
+                        eq(pa,null);eq(pb,null);eq(maps.snapshot(7).contents().banners(),rawRows);
                     }else{
-                        eq(maps.snapshot(7).contents().banners(),survivors());
+                        eq(maps.snapshot(7).contents().banners(),survivors(wide));
+                        eq(maps.snapshot(7).contents().bannerIndex().capacity(),wide?32:16);
                         if(step==14){
                             if(markerOnly){eq(pa,null);eq(pb,null);}
                             else{
@@ -169,6 +180,7 @@ public final class StockRasterBannerCheckOwnerTest {
                         }else if(step==16){
                             var remaining=new ArrayList<>(List.of("keep","unnamed"));
                             for(int i=0;i<5;i++)remaining.add("unsampled "+i);
+                            if(wide)remaining.addAll(List.of("wide extra a","wide extra b"));
                             eq(named(pa),remaining);eq(named(pb),named(pa));
                             eq(pa.patch(),Optional.empty());eq(pb.patch(),Optional.empty());
                         }else{eq(pa,null);eq(pb,null);}
@@ -181,7 +193,7 @@ public final class StockRasterBannerCheckOwnerTest {
             // HashMap order even outside the actual drawable radius.
             eq(observations.size(),unsupported?4:5);
             var keys=observations.stream().map(s->s.substring(0,s.indexOf(':'))).toList();
-            var sameColumn=new HashMap<String,Tag>();sameColumn.put("banner-16,40,-16",MISS1);sameColumn.put("banner-16,41,-16",MISS2);
+            var sameColumn=wide?new HashMap<String,Tag>(32):new HashMap<String,Tag>();sameColumn.put("banner-16,40,-16",MISS1);sameColumn.put("banner-16,41,-16",MISS2);
             var expectedKeys=new ArrayList<>(sameColumn.keySet());
             expectedKeys.add("banner-17,39,16");expectedKeys.add("banner-18,39,16");
             if(!unsupported)expectedKeys.add("banner-19,39,16");
@@ -196,7 +208,8 @@ public final class StockRasterBannerCheckOwnerTest {
         try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
             eq(Arrays.equals(after,Files.readAllBytes(file)),true);
             var cold=saved.stockMapScaling().snapshot(7);
-            eq(cold.contents().banners(),unsupported?ROWS:survivors());eq(cold.contents().frames(),FRAMES);
+            eq(cold.contents().banners(),unsupported?rawRows:survivors(wide));eq(cold.contents().frames(),frameRows);
+            if(wide&&!unsupported)eq(cold.contents().bannerIndex().capacity(),16);
             eq(Arrays.equals(cold.contents().colors().value(),expected),true);
         }
     }
@@ -212,9 +225,10 @@ public final class StockRasterBannerCheckOwnerTest {
         eq(m.validDryRasterReplacement(empty),false);
         var root=Files.createTempDirectory("stock-map-banner-check");
         try{
-            physical(root.resolve("combined"),false,false);
-            physical(root.resolve("markers-only"),true,false);
-            physical(root.resolve("unknown"),false,true);
+            physical(root.resolve("combined"),false,false,false);
+            physical(root.resolve("markers-only"),true,false,false);
+            physical(root.resolve("unknown"),false,true,false);
+            physical(root.resolve("wide-retained"),false,false,true);
             System.out.println("native held End check_banners: duplicate and same-x/z index, out-of-radius missing rows, same literal retained, changed name/dye removed, marker-only and combined dirty cuts, ambiguity atomic refusal, exact checkpoint/cold rescue");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

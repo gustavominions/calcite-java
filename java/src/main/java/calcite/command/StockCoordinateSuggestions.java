@@ -70,28 +70,16 @@ public final class StockCoordinateSuggestions {
                 if(direct.isPresent())return direct;
             }
         }
-        if(text.startsWith("execute ")){
-            var nested=parsed(request,permission);
-            if(nested.isPresent())return nested;
-        }
-        if(text.startsWith("execute positioned ")){
-            var direct=group(request,slash+19,Kind.VECTOR,1);
-            if(direct.isPresent())return direct;
-        }
-        if(text.startsWith("execute if block ")){
-            var direct=group(request,slash+17,Kind.BLOCK,1);
-            if(direct.isPresent())return direct;
-        }
-        if(text.startsWith("execute unless block ")){
-            var direct=group(request,slash+21,Kind.BLOCK,1);
-            if(direct.isPresent())return direct;
-        }
-        if(!text.startsWith("execute ")&&!text.startsWith("item ")&&!text.startsWith("particle "))
+        // The native cursor owns execute's exact redirect boundary. A
+        // fallback literal prefix must not claim a parsed unprojected
+        // sibling such as positioned over or if loaded.
+        if(text.startsWith("execute "))return parsed(request,permission);
+        if(!text.startsWith("item ")&&!text.startsWith("particle ")&&!text.startsWith("loot "))
             return Optional.empty();
         return parsed(request,permission);
     }
 
-    /** Follow the already projected execute redirects and the supported item source
+    /** Follow the already projected execute redirects and the supported item/loot source
      * branches. The pinned parser supplies the argument boundary, including nested
      * commands; don't split selector, quoted or NBT text on an apparent literal. */
     private static Optional<PlayCommandSuggestions.Response> parsed(
@@ -110,6 +98,9 @@ public final class StockCoordinateSuggestions {
             case 1901 -> tail.equals(List.of(1899,1900,1901))?Kind.VECTOR:null;
             case 53,125 -> offset>0&&tail.isEmpty()?Kind.BLOCK:null;
             case 2140 -> tail.equals(List.of(2140))?Kind.BLOCK:null;
+            // Only the actual projected loot give/players/mine branch;
+            // unprojected loot targets do not gain a coordinate route.
+            case 1864 -> tail.equals(List.of(1765,1852,1853,1864))?Kind.BLOCK:null;
             case 1358,1359 -> tail.equals(List.of(1358))
                     ||tail.equals(List.of(1358,1359))?Kind.BLOCK:null;
             case 382,383,384 -> tail.equals(List.of(382))

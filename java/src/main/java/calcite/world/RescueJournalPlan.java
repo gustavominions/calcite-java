@@ -31,6 +31,8 @@ final class RescueJournalPlan {
     private static final Pattern PLAYER = Pattern.compile("players/data/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.dat");
     private static final Pattern TIMED_COMMAND_STORAGE=Pattern.compile("data/([a-z0-9_.-]+)/command_storage\\.dat");
     private static final Pattern TIMED_MAP=Pattern.compile("data/minecraft/maps/(0|[1-9][0-9]{0,9})\\.dat");
+    private static final Set<String> MAP_BANNER_COLORS=Set.of("orange","magenta","light_blue","yellow","lime","pink","gray",
+            "light_gray","cyan","purple","blue","brown","green","red","black"); // white is omitted by native pack
     private static final Set<String> MAP_DIMENSIONS=Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end");
     private static final Pattern SCALAR_OBJECTIVE=Pattern.compile("[A-Za-z0-9_.-]{1,128}");
     private static final Pattern SCALAR_HOLDER=Pattern.compile("[A-Za-z0-9_#.-]{1,128}");
@@ -443,7 +445,7 @@ final class RescueJournalPlan {
     /** Native MapData pack on a current ordinary physical map. This is
      * saved-data validation only, never a map ID allocation, live marker
      * receipt or drawing admission. The map index, custom dimensions,
-     * banners/marks and arbitrary saved frame shapes remain out. */
+     * guest marks and arbitrary saved frame/banner shapes remain out. */
     private static void validateTimedStockMap(CompoundTag data)throws IOException{
         calcite.runtime.StockMapScaling.MapData map;
         try{map=calcite.runtime.StockMapScaling.MapData.read(data);}
@@ -451,9 +453,32 @@ final class RescueJournalPlan {
         var fields=data.children();
         if(map==null||!MAP_DIMENSIONS.contains(map.dimension())||!map.packedData().equals(data)
                 ||!(fields.get("colors") instanceof ByteArrayTag raster)||raster.value().length!=128*128
-                ||map.contents().banners()!=null||map.contents().marks()!=null)
+                ||map.contents().marks()!=null)
             throw new IOException("native timed map has unsupported or noncanonical saved data");
         var saved=map.contents().frames();
+        var banners=map.contents().banners();
+        if(banners!=null){
+            // Native MapData.pack enumerates the position index in
+            // its stored order, with canonical int[3], omitted white
+            // and an optional component. Preserve that exact raw list
+            // and admit only the bounded literal owner. A saved marker
+            // is not evidence that its physical block still exists.
+            if(!map.locked()||saved!=null||!(banners instanceof ListTag rows)||rows.elementType()!=10
+                    ||rows.elements().isEmpty()||rows.elements().size()>12)
+                throw new IOException("native timed map has unsupported saved banner index");
+            var positions=new HashSet<IntArrayTag>();
+            for(var raw:rows.elements()){
+                if(!(raw instanceof CompoundTag banner))
+                    throw new IOException("native timed map has invalid saved banner");
+                var row=banner.children();
+                if(!Set.of("pos","color","name").containsAll(row.keySet())
+                        ||!(row.get("pos") instanceof IntArrayTag p)||p.value().length!=3||!positions.add(p)
+                        ||row.get("color")!=null&&(!(row.get("color") instanceof StringTag color)||!MAP_BANNER_COLORS.contains(color.value()))
+                        ||row.get("name")!=null&&(!(row.get("name") instanceof StringTag name)||name.value().length()>16384))
+                    throw new IOException("native timed map has unsupported or duplicate saved banner");
+            }
+            return;
+        }
         if(saved==null)return;
         // Existing locked Overworld tracking frame source only. Keep the
         // saved index as data and require its exact documented canonical

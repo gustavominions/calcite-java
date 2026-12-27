@@ -37,7 +37,15 @@ public final class StockCoordinateSuggestionsTest {
         choices(VECTOR,"1.5","1.5 ~","1.5 ~ ~");
         choices(VECTOR_XZ,"","~","~ ~");
         choices(COLUMN,"1","1 ~");
+        choices(COLUMN,"^","^ ^");
+        choices(COLUMN,"^1 ","^1 ^");
+        choices(COLUMN,"1.5");
         choices(COLUMN,"x");
+        choices(VECTOR_XZ,"1.5","1.5 ~");
+        choices(VECTOR_XZ,"^","^ ^");
+        choices(VECTOR_XZ,"^1 ","^1 ^");
+        choices(VECTOR_XZ,"~ ^");
+        choices(BLOCK,"^1.5 ^","^1.5 ^ ^");
         choices(BLOCK,"~ ^");
         choices(BLOCK," ");
         reply("/setblock ",10,"~","~ ~","~ ~ ~");
