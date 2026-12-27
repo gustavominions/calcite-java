@@ -17,7 +17,7 @@ public final class StockEmbeddedArrowSourceTest {
     private static final StringTag ARROW=new StringTag("minecraft:arrow"),STONE=new StringTag("minecraft:stone");
     private static ListTag vec(Vec3 v){return new ListTag(6,List.of(new DoubleTag(v.x()),new DoubleTag(v.y()),new DoubleTag(v.z())));}
     private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
-    private static CompoundTag row(int i,UUID owner,Vec3 pos,int life,int shake){
+    static CompoundTag row(int i,UUID owner,Vec3 pos,int life,int shake){
         var f=new LinkedHashMap<String,Tag>();f.put("id",ARROW);f.put("UUID",LiveItemEntities.uuidTag(new UUID(7,i)));
         if(owner!=null)f.put("Owner",LiveItemEntities.uuidTag(owner));
         f.put("HasBeenShot",new ByteTag((byte)1));f.put("LeftOwner",new ByteTag((byte)1));

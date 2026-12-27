@@ -46,3 +46,23 @@ decorated center's dependency is allowed because native `saved_of` returns
 Saved.Decorated independently of its later spawn work. All 224 neighbor
 bodies and the exact 50,146-byte center FULL output are preserved. A
 center with a feature pass still due cannot use these dependencies.
+
+### Ordinary decorated and reached-target dependencies
+
+Native `src/server/chunk_jobs.calx:saved_of` returns Saved.Decorated at
+FEATURES and INITIALIZE_LIGHT regardless of whether a retrogen record is
+still present. In the same read-only, already-decorated-center path, admit
+complete ordinary marker-free neighbors (no legacy blend or upgrade data)
+and complete reached-target old Overworld neighbors (exact 0..255 blend,
+sides-only upgrade data). This additional path requires structures
+disabled, typed current version, all 24 block, final-biome and noise-biome
+palettes, their six heightmaps, no unsupported ticks/marks, light, entities
+or structure data. Nothing here promotes or generates the neighbor.
+
+The physical test replaces two mixed-quart held neighbors with ordinary and
+reached-target marker-free bodies and adds another ordinary decorated outer
+neighbor whose stock seed has a due original-mob step. Its own promotion is
+refused; the already-decorated center finishes to exactly 50,146 bytes with
+no feature replay and all 224 raw neighboring bodies unchanged. A center
+still requiring its feature pass refuses this same neighborhood. No
+independent arbitrary proto generation or provider claim.

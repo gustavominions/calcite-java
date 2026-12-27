@@ -559,6 +559,34 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // or a real earlier contact's transient multiplier was consumed.
         return consumed||result.stuck()!=LiveItemEntities.ResidentStuck.NONE?new LiveItemEntities.DryInside(moved,result):null;
     }
+    @Override public LiveItemEntities.Move simpleDryCorpseInside(Vec3 feet,double width,double height,Vec3 wanted){
+        var b=simpleDryCover(feet,width,height,wanted);
+        if(b==null||heldAirRows(b))return null;
+        var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
+        var span=body.deflate((double)1.0e-5F).sweep(wanted.x(),wanted.y(),wanted.z());
+        boolean sticky=false;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
+                var value=reads.state(new BlockPos(x,y,z));
+                if(value.isEmpty())return null;
+                int state=value.getAsInt();
+                if(state<0||state>=shapes.stateCount())return null;
+                if(climbExitAir(state))continue;
+                // Native dead Mob.inside_walk uses an empty contact list.
+                // The known neutral shapes contribute neither a collider,
+                // speed factor nor airborne step. All berry ages are inert
+                // to this already dead body, even if its lateral delta is large.
+                if(!ResidentFallContact.dryStickyState(state,true)||!shapes.byState(state).boxes().isEmpty()
+                        ||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
+                        ||shapes.factors(registry.blockType(state)).speedFactor()!=1F)return null;
+                if(span.intersects(new Aabb(x,y,z,x+1.0,y+1.0,z+1.0)))sticky=true;
+            }
+        }
+        if(!sticky)return null;
+        var moved=moveBody(feet,wanted,width,height);
+        var end=new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z());
+        return !moved.onGround()&&moved.position().equals(end)&&moved.velocity().equals(wanted)?moved:null;
+    }
     @Override public LiveItemEntities.Move simpleDryCollision(Vec3 feet,double width,double height,Vec3 wanted){
         var b=simpleDryCover(feet,width,height,wanted);
         if(b==null||heldAirRows(b))return null;

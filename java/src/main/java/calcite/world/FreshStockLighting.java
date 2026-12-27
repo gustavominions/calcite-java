@@ -11,9 +11,58 @@ import calcite.wire.NbtCodec.*;
 public final class FreshStockLighting {
     private FreshStockLighting(){}
 
-    public record Full(ChunkPacket packet,SavedChunkTicks.Queues ticks,ChunkNbtDocument document) {
+    public record Full(ChunkPacket packet,SavedChunkTicks.Queues ticks,ChunkNbtDocument document,Handoff handoff) {
         public Full {Objects.requireNonNull(packet);Objects.requireNonNull(ticks);}
-        public Full(ChunkPacket packet,SavedChunkTicks.Queues ticks){this(packet,ticks,null);}
+        public Full(ChunkPacket packet,SavedChunkTicks.Queues ticks,ChunkNbtDocument document){this(packet,ticks,document,null);}
+        public Full(ChunkPacket packet,SavedChunkTicks.Queues ticks){this(packet,ticks,null,null);}
+
+        /** The live light owner can receive the generated engine's implicit
+         * empty layers, whereas an ordinary cold load receives only NBT. */
+        public SavedChunkFeed.LoadedChunk lightingBody(SavedChunkFeed.Dimension dimension)throws java.io.IOException {
+            var light=document.tag().children().get("isLightOn");
+            boolean lit=light instanceof ByteTag b && b.value()!=0;
+            var body=lit?SavedChunkFeed.decodeStock(document,dimension):SavedChunkFeed.decodeStockForLighting(document,dimension);
+            return lit&&handoff!=null&&handoff.document==document ? handoff.restore(body,dimension) : body;
+        }
+    }
+
+    /** CAL-3084/CAL-2583: the exact generated engine's empty-layer receipt.
+     * Only finish issues one; ordinary saves do not serialize these zero
+     * arrays and the published packet remains the checked NBT projection.
+     * The receipt can add present-but-implicit-zero layers only, never
+     * substitute a nonzero layer or authorize a different terrain body. */
+    public static final class Handoff {
+        private final ChunkNbtDocument document;
+        private final java.util.BitSet sky,block;
+
+        private Handoff(ChunkNbtDocument document,ChunkPacket.Light light) {
+            this.document=document;
+            sky=java.util.BitSet.valueOf(light.emptySkyMask());
+            block=java.util.BitSet.valueOf(light.emptyBlockMask());
+        }
+
+        private static List<NibbleLayer> restore(List<NibbleLayer> original,java.util.BitSet mask)throws java.io.IOException {
+            if(mask.length()>original.size())throw new java.io.IOException("generated empty light lies outside dimension");
+            var rows=new ArrayList<>(original);
+            for(int i=mask.nextSetBit(0);i>=0;i=mask.nextSetBit(i+1)){
+                if(rows.get(i)!=null)throw new java.io.IOException("generated implicit empty light conflicts with saved layer");
+                rows.set(i,new NibbleLayer(0));
+            }
+            return rows;
+        }
+
+        private SavedChunkFeed.LoadedChunk restore(SavedChunkFeed.LoadedChunk body,SavedChunkFeed.Dimension dimension)throws java.io.IOException {
+            if(!dimension.hasSky()&&!sky.isEmpty())throw new java.io.IOException("generated sky light in skyless dimension");
+            return new SavedChunkFeed.LoadedChunk(body.position(),body.world(),restore(body.sky(),sky),
+                    restore(body.block(),block),body.projected(),body.entityPositions(),body.originalDocument(),body.sourceDigest());
+        }
+    }
+
+    /** Called by the exact stock publication owner, using its checked
+     * packet and the same document that was physically committed. */
+    static Full publishedFull(Generated generated,ChunkPacket packet,SavedChunkTicks.Queues ticks) {
+        var source=generated.document();var handoff=generated.full().handoff();
+        return new Full(packet,ticks,source,handoff!=null&&handoff.document==source?handoff:null);
     }
     public record Generated(Full full,ChunkNbtDocument document,List<CompoundTag> entities,Map<Integer,PoiChunkData.Section> pois) {
         public Generated {Objects.requireNonNull(full);Objects.requireNonNull(document);entities=List.copyOf(entities);pois=Map.copyOf(pois);}
@@ -37,7 +86,7 @@ public final class FreshStockLighting {
         var document=save(column,light,SavedChunkTicks.WORLDGEN,gameTime,registry,false);
         // The wire/storage identity is the registry name. The server uses its own kind numbers.
         var owned=Objects.requireNonNull(tickCodec).read(center,document.tag());
-        return new Generated(new Full(packet,owned),document,column.entities(),column.pois());
+        return new Generated(new Full(packet,owned,document,new Handoff(document,packet.light())),document,column.entities(),column.pois());
     }
 
     /** A lit terrain document and its sidecars. No packet or negotiated client registry is implied. */

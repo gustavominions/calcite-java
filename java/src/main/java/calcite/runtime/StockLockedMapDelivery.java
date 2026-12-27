@@ -238,6 +238,13 @@ final class StockLockedMapDelivery {
             if(possibleHandDraw(id,data,carrier.inventory,carrier.inPlay,carrier::pose))return true;
         return false;
     }
+    /** Unlocked frame turns cannot themselves draw, but must never
+     * republish a stale raster after an unproved ordinary inventory turn.
+     * All existing frame/holder owners share the irreversible refusal. */
+    private boolean frameRasterSafe(int id,StockMapScaling.MapData data){
+        if(data.locked()||!possibleFrameRasterDraw(id,data))return true;
+        refused.add(id);state.remove(id);return false;
+    }
     /** A deliberately narrow saved-only frame map. Tracking FRAME icons
      * remain out. An unlocked nontracking map may only be published
      * while no actual current hand can possibly read a drawing cell. */
@@ -254,9 +261,7 @@ final class StockLockedMapDelivery {
         if(!supported(data)||data.tracking()||data.contents().frames()!=null)return false;
         if(!data.locked()){
             if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(data.dimension()))return false;
-            // Frame ticks themselves do not draw, but a subsequent frame
-            // must never republish pixels after an unproved inventory draw.
-            if(possibleFrameRasterDraw(id,data)){refused.add(id);state.remove(id);return false;}
+            if(!frameRasterSafe(id,data))return false;
         }
         var held=state.get(id);
         return held==null?StockSavedMapDecorations.read(data.contents())!=null:
@@ -271,7 +276,8 @@ final class StockLockedMapDelivery {
         check();
         if(id<0||refused.contains(id)||unreadable.contains(id)||savedDecorationLocks.containsKey(id))return false;
         var data=read(id);
-        if(data==null||!data.dimension().equals(dimension)||!data.replaceableFrameAt(anchor)||!maps.frameWritable(id,data))return false;
+        if(data==null||!data.dimension().equals(dimension)||!data.replaceableFrameAt(anchor)||
+                !frameRasterSafe(id,data)||!maps.frameWritable(id,data))return false;
         var held=state.get(id);
         return held==null||held.data==data&&!held.partialSavedProjection;
     }
@@ -284,7 +290,8 @@ final class StockLockedMapDelivery {
         check();
         if(id<0||refused.contains(id)||unreadable.contains(id)||savedDecorationLocks.containsKey(id))return false;
         var data=read(id);
-        if(data==null||!data.dimension().equals(dimension)||!data.replaceableFrameSource()||data.frameEntity(anchor)>=0)return false;
+        if(data==null||!data.dimension().equals(dimension)||!data.replaceableFrameSource()||data.frameEntity(anchor)>=0||
+                !frameRasterSafe(id,data))return false;
         var held=state.get(id);
         if(held!=null&&(held.data!=data||held.partialSavedProjection))return false;
         var pending=pendingAnchors.getOrDefault(id,Set.of());
@@ -333,7 +340,8 @@ final class StockLockedMapDelivery {
             // Recheck the actual cache and save before mutating holder state.
             var data=read(row.id());var prior=state.get(row.id());
             if(refused.contains(row.id())||unreadable.contains(row.id())||savedDecorationLocks.containsKey(row.id())||
-                    data==null||!data.dimension().equals(dimension)||!maps.frameWritable(row.id(),data)||
+                    data==null||!data.dimension().equals(dimension)||!frameRasterSafe(row.id(),data)||
+                    !maps.frameWritable(row.id(),data)||
                     prior!=null&&(prior.data!=data||prior.partialSavedProjection))return;
         }else if(!(frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor())))return;
         var current=new ArrayList<FrameCarrier>();

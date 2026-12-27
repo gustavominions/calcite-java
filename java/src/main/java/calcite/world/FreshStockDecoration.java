@@ -176,7 +176,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     // own initial-mob step may still be due (e.g. LIGHT target): this
                     // receipt gives no authority to advance or publish that neighbor.
                     if(doc==null||!savedRetroDecorated||!name.equals("minecraft:overworld")
-                            ||!decoratedStatus(doc)||!LegacyProtoCompletion.parkedRetrogen(doc,level.minY(),level.height()/16))
+                            ||!decoratedStatus(doc)||!(LegacyProtoCompletion.parkedRetrogen(doc,level.minY(),level.height()/16)
+                            ||structureCheck==null&&(LegacyProtoCompletion.reachedLegacyDecoration(doc,level.minY(),level.height()/16)
+                            ||LegacyProtoCompletion.ordinaryDecoratedDependency(doc,level.minY(),level.height()/16))))
                         throw new UnsupportedOperationException("saved terrain needs FULL dependency at "+pos);
                     retained.add(pos);
                 }

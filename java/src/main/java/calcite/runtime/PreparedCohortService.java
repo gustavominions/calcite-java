@@ -1407,7 +1407,14 @@ public final class PreparedCohortService {
                 }
                 public RegionScheduler.Placement barrier(calcite.world.SavedWorldStart unused)throws IOException {
                     var live=new ArrayList<PreparedWorldPlay>();
-                    for(var slot:gates.snapshot()){
+                    var peerCut=gates.snapshot();
+                    // Spawn owner IDs are an observation of the same active
+                    // cohort, not a recipient admission or interaction check.
+                    java.util.Map<UUID,Integer> knownArrowOwners=new java.util.HashMap<>();
+                    for(var slot:peerCut)if(slot.owner!=null&&!slot.closed&&!slot.finished&&slot.owner.entityInLevel())
+                        slot.owner.listedEntity().ifPresent(id->knownArrowOwners.put(slot.owner.peerId(),id));
+                    var arrowOwners=java.util.Map.copyOf(knownArrowOwners);
+                    for(var slot:peerCut){
                         if(tape!=null&&slot.owner!=null){
                             if(!slot.replayJoined){
                                 tape.playJoined(slot.sequence,slot.owner.replayInitialAdmission());slot.replayJoined=true;
@@ -1471,6 +1478,7 @@ public final class PreparedCohortService {
                                     try{slot.connection.close();}catch(IOException failure){slot.failure=failure;}
                                     continue;
                                 }
+                                slot.owner.arrowTrackingOwners(arrowOwners);
                                 slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));live.add(slot.owner);
                             }
                             catch(RuntimeException failure){

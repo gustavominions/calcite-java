@@ -24,8 +24,9 @@ The existing dimension-owned attribution cut can now enumerate current
 admitted arrow identities and recently expired identities (strict age <
 100 game ticks) only for the caller's current online owner set. The
 retained cache is runtime-only, disappears on cold world restart, and
-does not authorize interaction or emit packets. In particular Java has no
-stock arrow pairing tracker yet, and this does not claim arrow-to-sculk
+does not authorize interaction or emit packets itself. The separate
+[embedded-arrow tracker](JAVA-STOCK-EMBEDDED-ARROW-TRACKING.md) presents this
+physical owner, but neither slice claims arrow-to-sculk
 sensor/shrieker dispatch, first impact, falling, pickup, tipped/spectral
 arrows, tridents, or a live client shot path.
 

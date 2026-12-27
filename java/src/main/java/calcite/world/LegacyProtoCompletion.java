@@ -133,17 +133,31 @@ final class LegacyProtoCompletion {
      * unlit terrain, both biome grids and all six heightmaps. Its own stock mob step
      * still needs the same empty-seed proof as the early-target marked case. */
     static boolean reachedLegacyDecoration(ChunkNbtDocument doc,int minY,int sections){
+        var f=doc.tag().children();
+        if(!new CompoundTag(Map.of("min_section",new IntTag(0),"max_section",new IntTag(16))).equals(f.get("blending_data")))
+            return false;
+        if(f.containsKey("UpgradeData")&&(!(f.get("UpgradeData") instanceof CompoundTag upgrade)
+                ||!Set.of("Sides").equals(upgrade.children().keySet())
+                ||!(upgrade.children().get("Sides") instanceof ByteTag)))return false;
+        return markerFreeDecoration(doc,minY,sections);
+    }
+
+    /** Native saved_of also returns SAVED_DECORATED for an ordinary unlit proto.
+     * This is a read-only halo receipt, not permission to promote the proto or
+     * skip its original mob step. The caller must itself have finished decoration. */
+    static boolean ordinaryDecoratedDependency(ChunkNbtDocument doc,int minY,int sections){
+        var f=doc.tag().children();
+        return !f.containsKey("blending_data")&&!f.containsKey("UpgradeData")
+                &&markerFreeDecoration(doc,minY,sections);
+    }
+
+    private static boolean markerFreeDecoration(ChunkNbtDocument doc,int minY,int sections){
         if(minY!=-64||sections!=24)return false;
         var f=doc.tag().children();
         if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
                 ||!new IntTag(minY>>4).equals(f.get("yPos"))
                 ||f.containsKey("retrogen")||!Set.of("features","initialize_light").contains(path(f.get("status")))
                 ||!new ByteTag((byte)0).equals(f.get("isLightOn"))||!emptyStructures(f.get("structures")))return false;
-        if(!new CompoundTag(Map.of("min_section",new IntTag(0),"max_section",new IntTag(16))).equals(f.get("blending_data")))
-            return false;
-        if(f.containsKey("UpgradeData")&&(!(f.get("UpgradeData") instanceof CompoundTag upgrade)
-                ||!Set.of("Sides").equals(upgrade.children().keySet())
-                ||!(upgrade.children().get("Sides") instanceof ByteTag)))return false;
         if(!unlitDecoratedBody(doc,minY,sections)||!(f.get("Heightmaps") instanceof CompoundTag maps)
                 ||maps.children().size()!=WorldChunk.Heightmap.values().length)return false;
         var registry=VanillaWorldRegistries.v26_4_1();

@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Per-level loaded chunk scheduler translated from world/ticks.calx. Instantiate separately
@@ -252,16 +253,23 @@ public final class ScheduledBlockTicks {
     private final ChunkTickTable next = new ChunkTickTable();
     private final PriorityQueue<Alarm> alarms = new PriorityQueue<>();
     private final Set<Long> stalled = new HashSet<>();
+    // Native LevelTicks loose_at / sweep_at: a relocated row can be due
+    // before the first tick under its key, including a missing container.
+    private long looseAt=Long.MAX_VALUE;
+    private Long sweepAt;
 
     public void register(ChunkPos chunk) { register(chunk, List.of()); }
 
     public void register(ChunkPos chunk, List<Saved> saved) {
+        settle();
         long key = chunk.pack();
         containers.put(key, new Container(saved));
-        auditStalled(key);
+        var at=next.get(key);
+        if(at!=null)loosen(at);
     }
 
     public Optional<List<Saved>> unload(ChunkPos chunk, long time) {
+        settle();
         long key = chunk.pack();
         next.remove(key);
         stalled.remove(key);
@@ -277,6 +285,7 @@ public final class ScheduledBlockTicks {
 
     /** Pending saved delays take effect at first tick, not at chunk registration. */
     public void unpack(ChunkPos chunk, long gameTime) {
+        settle();
         long key = chunk.pack();
         Container c = containers.get(key);
         if (c == null || c.pending.isEmpty()) return;
@@ -285,13 +294,14 @@ public final class ScheduledBlockTicks {
         for (Saved n : c.pending) {
             var tick = new Tick(n.kind(), n.position(), gameTime + n.delay(), n.priority(), order++);
             c.queue.add(tick);
-            if (tick == c.queue.peek()) noteByPosition(tick);
+            if (tick == c.queue.peek()) noteByPosition(key,tick);
         }
         c.pending = List.of();
     }
 
     /** False if the destination chunk is unloaded; duplicates otherwise leave the prior tick intact. */
     public boolean schedule(Tick tick) {
+        settle();
         long key = tick.position().chunk().pack();
         Container c = containers.get(key);
         if (c == null) return false;
@@ -335,6 +345,7 @@ public final class ScheduledBlockTicks {
     }
 
     public List<ChunkPos> due(long time) {
+        settle();
         List<ChunkPos> chunks = new ArrayList<>();
         for (long key : next.keySet().stream().sorted().toList()) {
             Container c = containers.get(key);
@@ -358,37 +369,31 @@ public final class ScheduledBlockTicks {
 
     /** Recheck stalled chunks only when readiness changes, not just when their region changes. */
     public List<Owned> collect(long time, int limit, Set<ChunkPos> ticking, boolean recheckStalled) {
-        if (limit < 0) throw new IllegalArgumentException("negative tick limit");
         Objects.requireNonNull(ticking, "ticking");
-        if (recheckStalled && !stalled.isEmpty()) {
-            for (long key : stalled) armKnown(key);
-            stalled.clear();
-        }
-        if (alarms.isEmpty() || alarms.peek().at() > time) return List.of();
+        return collectInternal(time,limit,ticking::contains,recheckStalled,false);
+    }
 
-        var selected = new HashMap<Long, Due>();
-        while (!alarms.isEmpty() && alarms.peek().at() <= time) {
-            Alarm alarm = alarms.remove();
-            long key = alarm.key();
-            Long at = next.get(key);
-            if (at == null || at != alarm.at() || selected.containsKey(key)) continue;
-            Container c = containers.get(key);
-            Tick n = c == null ? null : c.queue.peek();
-            if (n == null) {
-                selected.put(key, null);
-                stalled.remove(key);
-            } else if (n.trigger() > time) {
-                noteNext(key, n.trigger());
-            } else if (!stalled.contains(key)) {
-                if (ticking.contains(ChunkPos.unpack(key))) selected.put(key, new Due(key, n));
-                else stalled.add(key);
-            }
+    /** Actual Level.take_block_ticks/take_fluid_ticks path: query readiness only
+     * for due candidates, leaving an unconsumed sweep staged when none can run.
+     * This owner still rechecks stalled chunks on every pass until it ports
+     * the native ticking-generation/readiness invalidation protocol. */
+    public List<Owned> collectReady(long time,int limit,Predicate<ChunkPos> ticking) {
+        return collectInternal(time,limit,Objects.requireNonNull(ticking),true,true);
+    }
+
+    private List<Owned> collectInternal(long time,int limit,Predicate<ChunkPos> ticking,
+                                        boolean recheckStalled,boolean deferEmptySweep) {
+        if (limit < 0) throw new IllegalArgumentException("negative tick limit");
+        var candidates=prepareDue(time,recheckStalled);
+        if(candidates.isEmpty()&&sweepAt==null)return List.of();
+        Set<Long> eligible=candidates.isEmpty()?Set.of():new HashSet<>();
+        for(long key:candidates) {
+            if(ticking.test(ChunkPos.unpack(key)))eligible.add(key);
+            else stalled.add(key);
         }
-        PriorityQueue<Due> due = new PriorityQueue<>(DUE_ORDER);
-        next.takeKeys(selected.keySet(), key -> {
-            Due d = selected.get(key);
-            if (d != null) due.add(d);
-        });
+        if(deferEmptySweep&&eligible.isEmpty())return List.of();
+        sweepAt=null;
+        PriorityQueue<Due> due = sortDue(time,eligible);
 
         List<Owned> out = new ArrayList<>();
         while (out.size() < limit && !due.isEmpty()) {
@@ -405,15 +410,116 @@ public final class ScheduledBlockTicks {
             }
             if (n == null) continue;
             if (out.size() < limit && n.trigger() <= time) due.add(new Due(key, n));
-            else noteByPosition(n);
+            else noteByPosition(key,n);
         }
-        for (Due d : due) noteByPosition(d.head());
+        for (Due d : due) noteByPosition(d.key(),d.head());
         return List.copyOf(out);
     }
 
-    private void noteByPosition(Tick n) {
-        // Upstream records this by tick position, not by the owning saved chunk.
-        noteNext(n.position().chunk().pack(), n.trigger());
+    /** The native heap discovery stage. Caller must collect or defer actual
+     * candidates. A sweep needed by a loose key is recorded, not applied until
+     * the drain or an intervening owner mutation. */
+    Set<Long> prepareDue(long time,boolean recheckStalled) {
+        if(sweepAt!=null&&sweepAt!=time)settle();
+        if(next.isEmpty())return Set.of();
+        if(time>=looseAt)sweepAt=time;
+        if((alarms.isEmpty()||alarms.peek().at()>time)&&(!recheckStalled||stalled.isEmpty()))return Set.of();
+        var candidates=new HashSet<Long>();
+        while(!alarms.isEmpty()&&alarms.peek().at()<=time) {
+            Alarm alarm=alarms.remove();
+            long key=alarm.key();
+            Long at=next.get(key);
+            if(at==null||at!=alarm.at()||stalled.contains(key))continue;
+            var c=containers.get(key);
+            Tick first=c==null?null:c.queue.peek();
+            if(first!=null) {
+                if(first.trigger()<=time)candidates.add(key);
+                else noteNext(key,first.trigger());
+            }
+        }
+        if(recheckStalled&&!stalled.isEmpty()) {
+            var previous=new ArrayList<>(stalled);
+            stalled.clear();
+            for(long key:previous) {
+                Long at=next.get(key);
+                var c=containers.get(key);
+                if(at==null||c==null)continue;
+                if(at>time) {
+                    arm(key,at);
+                    continue;
+                }
+                Tick first=c.queue.peek();
+                if(first!=null) {
+                    if(first.trigger()<=time)candidates.add(key);
+                    else noteNext(key,first.trigger());
+                }
+            }
+        }
+        return candidates;
+    }
+
+    /** Settle a pending loose-row sweep against the pre-mutation containers.
+     * It does not execute callbacks or consume live due work. */
+    private void settle() {
+        if(sweepAt==null)return;
+        long time=sweepAt;
+        sweepAt=null;
+        sortDue(time,Set.of());
+    }
+
+    private PriorityQueue<Due> sortDue(long time,Set<Long> eligible) {
+        var queue=new PriorityQueue<>(DUE_ORDER);
+        if(next.isEmpty())return queue;
+        boolean sweeping=time>=looseAt;
+        if(!sweeping&&eligible.isEmpty())return queue;
+        var chosen=new HashMap<Long,Due>();
+        if(!sweeping) {
+            // No loose row is due, so only caller-eligible keys need inspection.
+            for(long key:eligible) {
+                Long at=next.get(key);
+                if(at==null||at>time)continue;
+                var c=containers.get(key);
+                Tick first=c==null?null:c.queue.peek();
+                if(first!=null&&first.trigger()>time)noteNext(key,first.trigger());
+                else chosen.put(key,first==null?null:new Due(key,first));
+            }
+        } else {
+            long loose=Long.MAX_VALUE;
+            var later=new ArrayList<Map.Entry<Long,Long>>();
+            for(var row:next.entrySet()) {
+                long key=row.getKey(),at=row.getValue();
+                var c=containers.get(key);
+                Tick first=c==null?null:c.queue.peek();
+                if(at<=time) {
+                    if(first==null)chosen.put(key,null);
+                    else if(first.trigger()>time)later.add(Map.entry(key,first.trigger()));
+                    else if(eligible.contains(key))chosen.put(key,new Due(key,first));
+                } else if(at<loose&&(first==null||first.trigger()>at))loose=at;
+            }
+            looseAt=loose;
+            // Retime existing slots before removing selected keys, matching native.
+            for(var row:later)noteNext(row.getKey(),row.getValue());
+        }
+        next.takeKeys(chosen.keySet(),key->{
+            stalled.remove(key);
+            Due d=chosen.get(key);
+            if(d!=null)queue.add(d);
+        });
+        return queue;
+    }
+
+    private void loosen(long at){looseAt=Math.min(looseAt,at);}
+
+    private void noteByPosition(long owner,Tick n) {
+        // Native updateContainerScheduling uses the position's key even when
+        // its saved tick physically belongs to another chunk container.
+        long key=n.position().chunk().pack();
+        noteNext(key,n.trigger());
+        if(key!=owner) {
+            loosen(n.trigger());
+            Long old=next.get(owner);
+            if(old!=null)loosen(old);
+        }
     }
 
     private void noteNext(long key, long trigger) {
@@ -426,17 +532,13 @@ public final class ScheduledBlockTicks {
         alarms.add(new Alarm(key, trigger));
         if (alarms.size() > 4L * next.size() + 64) {
             alarms.clear();
-            next.forEach((k, at) -> alarms.add(new Alarm(k, at)));
+            next.forEach((k, at) -> {if(!stalled.contains(k))alarms.add(new Alarm(k, at));});
         }
     }
 
     private void armKnown(long key) {
         Long at = next.get(key);
         if (at != null) arm(key, at);
-    }
-
-    private void auditStalled(long key) {
-        if (stalled.contains(key)) armKnown(key);
     }
 
     public List<Tick> inArea(BlockPos min, BlockPos max) {
@@ -449,6 +551,7 @@ public final class ScheduledBlockTicks {
     }
 
     public void clearArea(BlockPos min, BlockPos max) {
+        settle();
         visitArea(min, max, key -> {
             Container c = containers.get(key);
             Tick before = c.queue.peek();
@@ -464,8 +567,7 @@ public final class ScheduledBlockTicks {
                 next.remove(key);
                 stalled.remove(key);
             } else {
-                noteByPosition(after);
-                if (after.position().chunk().pack() != key) auditStalled(key);
+                noteByPosition(key,after);
             }
         });
     }

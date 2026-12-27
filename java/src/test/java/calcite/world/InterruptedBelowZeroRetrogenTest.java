@@ -168,6 +168,35 @@ public final class InterruptedBelowZeroRetrogenTest {
         return read(folder,CENTER);
     }
 
+    private static void renewThroughTickets(Path root,Path folder,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+                    ChunkNbtDocument ordinary,ChunkNbtDocument full,boolean newer)throws Exception{
+        write(folder,ordinary);
+        byte[] expectedPark=ordinary.bytes();
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var graph=new ChunkDistanceManager();var jobs=new Jobs();
+            try(var chunks=new TicketedStockChunks(graph,disk,generator,jobs,true,TICKS,()->0L)){
+                for(int i=0;i<2;i++){
+                    graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,34));while(graph.update()){}
+                    chunks.advance(CENTER);jobs.drain();chunks.advance(CENTER);
+                    assert chunks.ready(CENTER).isEmpty()&&Arrays.equals(expectedPark,read(folder,CENTER));
+                    if(i==0){graph.removeTicket(CENTER.pack(),Type.PREGEN,34);while(graph.update()){}
+                        chunks.reap();assert Arrays.equals(expectedPark,read(folder,CENTER));}
+                }
+                if(newer){
+                    var replacement=with(ordinary,"fixture:renewed",new IntTag(1821));
+                    write(folder,replacement);
+                }
+                graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,33));while(graph.update()){}
+                chunks.advance(CENTER);jobs.drain();chunks.advance(CENTER);
+                var expected=newer?with(full,"fixture:renewed",new IntTag(1821)):full;
+                var found=chunks.full(CENTER).orElseThrow().document();
+                assert Arrays.equals(expected.bytes(),found.bytes())&&Arrays.equals(expected.bytes(),read(folder,CENTER));
+            }
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
@@ -393,6 +422,51 @@ public final class InterruptedBelowZeroRetrogenTest {
             write(folder,positiveOriginal);
             for(var entry:retainedNeighbors.entrySet())write(folder,entry.getValue());
             System.out.println("read-only retrogen dependencies: three LIGHT-target neighbors, one positive unadmitted mob step, all raw neighbors retained, exact center FULL");
+            // Native Saved.Decorated also covers ordinary and reached-target marker-free
+            // bodies. Build two from real previously detached inner peers and another
+            // from the physically saved outer peer; this last seed still requires mobs.
+            write(folder,decorated);
+            var markerFreeBytes=new HashMap<ChunkPos,ByteBuffer>();
+            for(var entry:retainedNeighbors.entrySet()){
+                var fields=new LinkedHashMap<>(entry.getValue().tag().children());fields.remove("retrogen");
+                if(entry.getKey().equals(retainedB)){fields.remove("blending_data");fields.remove("UpgradeData");}
+                var markerFree=entry.getValue().withTag(new CompoundTag(fields));
+                assert entry.getKey().equals(retainedA)?LegacyProtoCompletion.reachedLegacyDecoration(markerFree,-64,24)
+                        :LegacyProtoCompletion.ordinaryDecoratedDependency(markerFree,-64,24);
+                write(folder,markerFree);markerFreeBytes.put(entry.getKey(),ByteBuffer.wrap(read(folder,entry.getKey())));
+            }
+            var quartNeighborhood=new HashMap<ChunkPos,List<RuntimePalette>>();
+            var outerQuarts=SavedTerrainColumns.quarts(positiveOriginal,LEVEL);
+            for(var p:FeatureDependencyPlan.window(positiveNeighbor,1))quartNeighborhood.put(p,outerQuarts);
+            var outer=new FreshStockDecoration.Column(TerrainHandoff.assemble(positiveNeighbor,
+                    SavedTerrainColumns.terrain(positiveOriginal,LEVEL),0L,quartNeighborhood),new SavedChunkTicks.Queues(List.of(),List.of()));
+            var ordinary=parkedFeatures(with(positiveOriginal,"isLightOn",new ByteTag((byte)0)),outer);
+            assert LegacyProtoCompletion.ordinaryDecoratedDependency(ordinary,-64,24);
+            write(folder,ordinary);markerFreeBytes.put(positiveNeighbor,ByteBuffer.wrap(read(folder,positiveNeighbor)));
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                assert !LegacyProtoCompletion.initialStockSpawnEmpty(generator.seed(),positiveNeighbor);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                assert disk.borderProbe().orElseThrow().inspect(positiveNeighbor)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                try{disk.readForTicket(positiveNeighbor,new AtomicBoolean(true),generator,null);throw new AssertionError("ordinary positive mob step promoted");}
+                catch(IOException refused){}
+                var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                do{assert resume.cohort().nextDecoration()==null;}while(resume.cohort().advance());
+                assert Arrays.equals(full.bytes(),resume.finish().save(resume.cohort().take().orElseThrow()).orElseThrow().document().bytes());
+                for(var p:required)if(!p.equals(CENTER))assert markerFreeBytes.getOrDefault(p,previous.get(p)).equals(ByteBuffer.wrap(read(folder,p))):p;
+            }
+            write(folder,original);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("active center admitted ordinary dependency");}
+                catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency");}
+                assert Arrays.equals(original.bytes(),read(folder,CENTER));
+                for(var entry:markerFreeBytes.entrySet())assert entry.getValue().equals(ByteBuffer.wrap(read(folder,entry.getKey())));
+            }
+            write(folder,positiveOriginal);
+            for(var entry:retainedNeighbors.entrySet())write(folder,entry.getValue());
+            System.out.println("ordinary Saved.Decorated dependencies: 3 marker-free physical neighbors, positive own mob step refused, exact center FULL, no active feature writes");
 
             // A changed parked neighbor invalidates the detached cohort before
             // the center can be committed, even if only its metadata changed.
@@ -565,6 +639,11 @@ public final class InterruptedBelowZeroRetrogenTest {
                     assert Arrays.equals(safeFull.bytes(),resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow().document().bytes());
                 }
             }
+            // Repeated real level-34 epochs keep the same cold ordinary decoration
+            // until FULL is held; a changed physical source must replace the old receipt.
+            renewThroughTickets(root,folder,surfaces,carvers,facts,wantReached,safeFull,false);
+            renewThroughTickets(root,folder,surfaces,carvers,facts,wantReached,safeFull,true);
+            System.out.println("level-34 marker-free rehold: two real FULL ticket promotions, stale center reread retained");
             // Scheduler parking can also leave the ordinary FEATURES stage.
             var markerFreeFeatures=with(wantReached,"status",new StringTag("minecraft:features"));
             write(folder,markerFreeFeatures);

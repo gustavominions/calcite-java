@@ -1366,6 +1366,8 @@ final class LiveResidentMobs {
             if(!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still))return;
             var witness=!m.ground?world.simpleDryAir(m.pos,m.width(),m.height(),still):null;
             if(witness==null)witness=world.simpleDryFloor(m.pos,m.width(),m.height(),still,m.ground);
+            if(witness==null&&!m.ground&&knownCarryPeer(m))
+                witness=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),still);
             if(witness==null)return;
             // Native Chicken.aiStep scales the falling delta only AFTER
             // the snap and (disabled here) travel. Its alive-only egg clock
@@ -1380,6 +1382,14 @@ final class LiveResidentMobs {
         boolean entryGround=m.ground;
         var collision=!entryGround?world.simpleDryAir(m.pos,m.width(),m.height(),ask):null;
         if(collision==null)collision=world.simpleDryFloor(m.pos,m.width(),m.height(),ask,entryGround);
+        boolean neutralCollision=false;
+        if(collision==null&&!entryGround&&knownCarryPeer(m)){
+            collision=world.simpleDryCorpseInside(m.pos,m.width(),m.height(),ask);
+            if(collision==null){
+                collision=world.simpleDryCollision(m.pos,m.width(),m.height(),ask);
+                neutralCollision=collision!=null;
+            }
+        }
         if(collision==null)return;
         double dy=collision.position().y()-m.pos.y();
         // Positive-fall landing events/sounds need the full living fallOn
@@ -1388,11 +1398,12 @@ final class LiveResidentMobs {
         float friction=entryGround?1F-(1F-.6F)*1F:1F;
         float across=friction*(1F-(1F-.91F)*1F),up=1F-(1F-.98F)*1F;
         double gravity=m.noGravity?0:.08;
-        var carried=new Vec3(ask.x()*(double)across,
-                ((collision.onGround()?0:ask.y())-gravity)*(double)up,ask.z()*(double)across);
+        var delta=neutralCollision?collision.velocity():ask;
+        var carried=new Vec3(delta.x()*(double)across,
+                ((collision.onGround()?0:delta.y())-gravity)*(double)up,delta.z()*(double)across);
         // Dead Mob.inside_walk passes an empty contact list, but still runs
-        // check_fall_dy. Pure dry air/neutral support cannot reset its fall
-        // along the native long-motion ray. Accumulate actual displacement.
+        // check_fall_dy. Pure dry air, neutral support or these empty-shape
+        // sticky cells cannot reset its fall. Accumulate actual displacement.
         double fall=m.fallDistance;
         if(dy<0)fall-=dy;
         if(collision.onGround())fall=0;

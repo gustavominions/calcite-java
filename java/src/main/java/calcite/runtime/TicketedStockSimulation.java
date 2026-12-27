@@ -102,7 +102,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         return remainingBlocks.contains(new RunningBlock(kind,pos));
     }
     private void drainBlocks(long time){
-        runningBlocks=blocks.collect(time,65_536,tickingNow());
+        runningBlocks=blocks.collectReady(time,65_536,this::dueChunkTicking);
         try{
             while(runningBlockAt<runningBlocks.size()){
                 var owned=runningBlocks.get(runningBlockAt++);var t=owned.tick();
@@ -236,7 +236,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
             if(turn.normal){
                 drainBlocks(turn.gameTime);
                 checks.check(turn.gameTime,turn.work);
-                fluids.collect(turn.gameTime,65_536,tickingNow()).forEach(hooks::fluid);
+                fluids.collectReady(turn.gameTime,65_536,this::dueChunkTicking).forEach(hooks::fluid);
             }
         });
         turn.work=null;
@@ -297,6 +297,9 @@ public final class TicketedStockSimulation implements AutoCloseable {
         if(!turn.scheduled||!turn.chunkPhase||!turn.blockEntities||!turn.weather||(turn.sourceOrder&&(!turn.ownerBodies||!turn.natural)))
             throw new IllegalStateException("simulation turn parts still outstanding");
         pendingTurn=null;
+    }
+    private boolean dueChunkTicking(ChunkPos at) {
+        return prepared.containsKey(at)&&level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z()));
     }
     Set<ChunkPos> tickingNow(){
         var ticking=new LinkedHashSet<ChunkPos>();

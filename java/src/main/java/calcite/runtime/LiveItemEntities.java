@@ -140,6 +140,9 @@ public final class LiveItemEntities {
                                           boolean consumed){return null;}
         /** Airborne neutral full-cube contact, with native signed restitution. */
         default Move simpleDryCollision(Vec3 feet,double width,double height,Vec3 wanted){return null;}
+        /** Dry airborne retained dead body through inert web/berry cells;
+         * native Mob.inside_walk gives a corpse no living contacts. */
+        default Move simpleDryCorpseInside(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
         /** Neutral flat support across the complete horizontal carry and landing sweep. */
@@ -1341,6 +1344,17 @@ public final class LiveItemEntities {
     }
     List<LiveSnowballs.Burst> snowballBursts(){check();return snowballs.bursts();}
     List<LiveEmbeddedArrows.View> embeddedArrowViews(){check();return arrows.views();}
+    List<LiveEmbeddedArrows.Presentation> embeddedArrowPresentations(Vec3 viewer,double range,
+            java.util.function.Predicate<ChunkPos> sent,java.util.function.Predicate<ChunkPos> listed){
+        check();return arrows.presentations(viewer,range,sent,listed);
+    }
+    /** Current admitted local identity is read only for projectile spawn data. */
+    int embeddedArrowOwnerEntity(UUID uuid){
+        check();if(uuid==null)return 0;
+        int resident=mobs.entityId(uuid);if(resident>=0)return resident;
+        var item=items.get(uuid);if(item!=null)return item.entity;
+        return arrows.entityId(uuid);
+    }
     /** Only the current roster can resolve a retained ordinary saved arrow identity. */
     List<LiveEmbeddedArrows.ResponsibleSource> responsibleArrowSources(long gameTime,Set<UUID> online){
         check();return arrows.responsibleSources(gameTime,online);

@@ -19,16 +19,21 @@ final class LiveEmbeddedArrows {
     private static final StringTag TYPE=new StringTag("minecraft:arrow"),STONE=new StringTag("minecraft:stone");
     private static final CompoundTag ITEM=new CompoundTag(Map.of("id",TYPE,"count",new IntTag(1)));
     record View(int entity,UUID uuid,Vec3 position,int life,int shake){}
+    record Presentation(int entity,UUID uuid,UUID owner,Vec3 position,byte yaw,byte pitch,long updates){}
     record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible){}
     private record Gone(ResponsibleSource source,long time){}
     private static final class Arrow {
         final int entity; final UUID uuid,owner;final Vec3 pos;final CompoundTag original;final Legacy body;
-        int life,shake;
+        int life,shake;long trackerTurns,updates;
+        final byte yaw,pitch;
         Arrow(int entity,UUID uuid,UUID owner,Vec3 pos,CompoundTag root,int life,int shake,Legacy body){
             this.entity=entity;this.uuid=uuid;this.owner=owner;this.pos=pos;this.original=root;this.life=life;this.shake=shake;this.body=body;
+            var turn=ResidentRotation.load(root.children().get("Rotation"));
+            yaw=pack(turn.yaw());pitch=pack(turn.pitch());
         }
         ChunkPos column(){return ChunkPos.containing(pos.x(),pos.z());}
         View view(){return new View(entity,uuid,pos,life,shake);}
+        Presentation presentation(){return new Presentation(entity,uuid,owner,pos,yaw,pitch,updates);}
         ResponsibleSource source(){return new ResponsibleSource(entity,uuid,owner,owner);}
         CompoundTag save(){
             var fields=new LinkedHashMap<>(original.children());
@@ -53,6 +58,7 @@ final class LiveEmbeddedArrows {
     Optional<Legacy.State> bodyRandomState(UUID uuid){
         var row=rows.get(uuid);return row==null||row.body==null?Optional.empty():Optional.of(row.body.snapshot());
     }
+    private static byte pack(float angle){return (byte)Math.floor(angle*256F/360F);}
     private static boolean byteValue(Map<String,Tag> f,String key,int n){return new ByteTag((byte)n).equals(f.get(key));}
     private static boolean optionalByte(Map<String,Tag> f,String key,int n){return !f.containsKey(key)||byteValue(f,key,n);}
     boolean load(CompoundTag root,ChunkPos column)throws IOException{
@@ -100,6 +106,10 @@ final class LiveEmbeddedArrows {
                     if(!gone.isEmpty()&&gone.getLast().time()!=time)gone.removeIf(g->time-g.time()>=GONE_TICKS);
                     gone.add(new Gone(arrow.source(),time));
                 }
+            }else if(arrow.trackerTurns++%20==0){
+                // Tracker.of_arrow always emits PosRot at an interval even
+                // with zero displacement and unchanged angles.
+                arrow.updates++;
             }
         }
     }
@@ -108,6 +118,18 @@ final class LiveEmbeddedArrows {
     }
     void unload(ChunkPos column){rows.values().removeIf(a->a.column().equals(column));}
     List<View> views(){return rows.values().stream().map(Arrow::view).toList();}
+    List<Presentation> presentations(Vec3 viewer,double range,java.util.function.Predicate<ChunkPos> sent,
+                                     java.util.function.Predicate<ChunkPos> listed){
+        var out=new ArrayList<Presentation>();double limit=range*range;
+        for(var a:rows.values()){
+            double dx=a.pos.x()-viewer.x(),dz=a.pos.z()-viewer.z();
+            var column=a.column();
+            if(dx*dx+dz*dz<=limit&&sent.test(column)&&listed.test(column)&&world.embeddedArrowContact(a.pos))
+                out.add(a.presentation());
+        }
+        return List.copyOf(out);
+    }
+    int entityId(UUID uuid){var a=rows.get(uuid);return a==null?0:a.entity;}
     List<ResponsibleSource> responsibleSources(long time,Set<UUID> online){
         Objects.requireNonNull(online);
         var out=new ArrayList<ResponsibleSource>();

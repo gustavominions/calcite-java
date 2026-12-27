@@ -123,7 +123,11 @@ public final class StockTrackingFixedFrameReplacementTest {
             eq(maps.fixedFrameMapEligible(7),false);
             eq(maps.fixedFrameMapEligible(7,END,ANCHOR),false);
             eq(maps.fixedFrameMapEligible(7,OVER,new BlockPos(5,64,4)),false);
-            try(var near=new Peer(world,maps,files,1,OVER,new Vec3(4,64,4),null);
+            var drawInventory=new StockPlayInventoryOwner(null,0,()->true);
+            drawInventory.inventory().setSlot(0,0,new Stack(StockItemData.id("minecraft:filled_map"),1,
+                    List.of(new Change(Component.MAP_ID,new NumberValue(10)))));
+            try(var drawGuard=maps.observeFrameDraw(drawInventory,()->true,()->new StockLockedMapDelivery.Pose("draw",OVER,4,4,0,false));
+                var near=new Peer(world,maps,files,1,OVER,new Vec3(4,64,4),null);
                 var far=new Peer(world,maps,files,2,OVER,new Vec3(800,64,800),null);
                 var other=new Peer(world,maps,files,3,END,new Vec3(4,64,4),null)){
                 var allocator=new AtomicInteger(100);

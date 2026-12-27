@@ -1729,7 +1729,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     var generatedRows=generated.entities();
                     var mergedEntities=generatedRows.isEmpty()||priorEntities.digest().isEmpty()
                             ?generatedRows:prependGeneratedEntities(priorEntities,generatedRows);
-                    var full=new FreshStockLighting.Full(feed.fromDocument(document),ticks.read(at,document.tag()),document);
+                    var full=FreshStockLighting.publishedFull(generated,feed.fromDocument(document),ticks.read(at,document.tag()));
                     byte[] bytes=document.bytes();
                     long timestamp=Clock.systemUTC().instant().getEpochSecond();
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid chunk write timestamp");

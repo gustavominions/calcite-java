@@ -77,3 +77,12 @@ metadata/structures/entity cases, foreign generators, positive seed and
 unproved old work refuse. This does not port native save retry, generalized
 marker-free legacy upgrade work, initialization lighting ownership or
 general scheduler renewal.
+
+Two additional real ticket-graph cases re-hold the marker-free saved
+INITIALIZE_LIGHT source across successive level-34 epochs. Withdrawal
+does not rewrite the already saved body; neither decoration-only epoch
+publishes a FULL packet. The next level-33 request promotes to the exact
+50,041-byte baseline, and a metadata-only intervening disk change is
+retained rather than overwritten by the old detached border receipt.
+This tests the ordinary stock ticket renewal and cold-read path, not
+native scheduler object renewal or plugin queue migration.

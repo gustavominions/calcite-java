@@ -258,6 +258,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private LiveOrbTracker orbTracker;
     private LiveFireworkTracker fireworkTracker;
     private LiveSnowballTracker snowballTracker;
+    private LiveArrowTracker arrowTracker;
+    private java.util.Map<UUID,Integer> arrowOwners=java.util.Map.of();
+    void arrowTrackingOwners(java.util.Map<UUID,Integer> current){bindOwner();arrowOwners=current;}
     private LiveBlazeFireballTracker blazeFireballTracker;
     private LiveResidentMobTracker residentMobTracker;
     private final LiveFireworkDamage fireworkDamage=new LiveFireworkDamage();
@@ -729,6 +732,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             orbTracker=new LiveOrbTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:experience_orb"));
             fireworkTracker=new LiveFireworkTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:firework_rocket"));
             snowballTracker=new LiveSnowballTracker(StatisticRegistry.VANILLA_26_4_1.entityTypeId("minecraft:snowball"));
+            arrowTracker=new LiveArrowTracker();
             blazeFireballTracker=new LiveBlazeFireballTracker();
             residentMobTracker=new LiveResidentMobTracker(ticketRegistries);
             vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
@@ -1231,6 +1235,13 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     }
                     if(snowballTracker!=null){
                         var packets=snowballTracker.refresh(items.snowballViews(),items.snowballBursts(),motion.position(),play::preparedViewContains);
+                        if(!packets.isEmpty())play.emitPreparedPeer(packets);
+                    }
+                    if(arrowTracker!=null&&ticketLevel!=null){
+                        var packets=arrowTracker.refresh(items,motion.position(),play.preparedViewRadius(),
+                                play::preparedViewContains,ticketLevel::entitiesListed,
+                                uuid->uuid.equals(peerId())?entry.join().entityId():
+                                        (arrowOwners.containsKey(uuid)?arrowOwners.get(uuid):items.embeddedArrowOwnerEntity(uuid)));
                         if(!packets.isEmpty())play.emitPreparedPeer(packets);
                     }
                     if(blazeFireballTracker!=null){
@@ -1768,6 +1779,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(orbTracker!=null)orbTracker.reset();
         if(fireworkTracker!=null)fireworkTracker.reset();
         if(snowballTracker!=null)snowballTracker.reset();
+        if(arrowTracker!=null)arrowTracker.reset();
         if(blazeFireballTracker!=null)blazeFireballTracker.reset();
         if(residentMobTracker!=null)residentMobTracker.reset();
         if(mapCarrier!=null){mapCarrier.close();mapCarrier=null;}
@@ -1993,7 +2005,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var transfer=new PlaySavedRealmTransfer(ticketRegistries,landing,actor,view,request.facing(),VIEW_RADIUS,source,
                 null,ticketWorld.difficulty(request.dimension()).orElse(null));
         boolean moved=play.transferTicketedRealm(transfer,target,ticketCollision(request.dimension(),target));
-        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();if(fixedFrameTracker!=null)fixedFrameTracker.reset();if(orbTracker!=null)orbTracker.reset();if(fireworkTracker!=null)fireworkTracker.reset();if(snowballTracker!=null)snowballTracker.reset();if(blazeFireballTracker!=null)blazeFireballTracker.reset();if(residentMobTracker!=null)residentMobTracker.reset();
+        if(moved){ticketLevel=target;if(itemTracker!=null)itemTracker.reset();if(fixedFrameTracker!=null)fixedFrameTracker.reset();if(orbTracker!=null)orbTracker.reset();if(fireworkTracker!=null)fireworkTracker.reset();if(snowballTracker!=null)snowballTracker.reset();if(arrowTracker!=null)arrowTracker.reset();if(blazeFireballTracker!=null)blazeFireballTracker.reset();if(residentMobTracker!=null)residentMobTracker.reset();
             if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.dimension(source.dimension(),request.dimension(),advancementTime));
             if(targetBlocks!=null)play.replaceTicketedBlocks(targetBlocks,targetDig);}
         return moved;

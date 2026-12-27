@@ -765,7 +765,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         SavedChunkFeed.LoadedChunk center=null;
         if(current.editable==null) {
             var doc=current.full.document();
-            var decoded=lit(doc)?SavedChunkFeed.decodeStock(doc,dimension):SavedChunkFeed.decodeStockForLighting(doc,dimension);
+            var decoded=current.full.lightingBody(dimension);
             center=decoded;
             arrivals.add(new LiveChunkLighting.Admission(decoded,lit(doc)));
         }
@@ -778,7 +778,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             var body=entry.getValue();
             var doc=body.document();
-            var decoded=lit(doc)?SavedChunkFeed.decodeStock(doc,dimension):SavedChunkFeed.decodeStockForLighting(doc,dimension);
+            var decoded=body.lightingBody(dimension);
             var auxiliary=new Work(null);
             auxiliary.full=body;
             auxiliary.job=java.util.concurrent.CompletableFuture.completedFuture(Optional.of(body));
