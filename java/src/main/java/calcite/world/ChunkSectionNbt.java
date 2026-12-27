@@ -144,6 +144,14 @@ public final class ChunkSectionNbt {
         var fields = new LinkedHashMap<>(original.children());
         if (value == null) fields.remove(key);
         else fields.put(key, value);
+        return nativeOrder(fields);
+    }
+
+    ChunkSectionNbt nativeOrder() {
+        return nativeOrder(new LinkedHashMap<>(original.children()));
+    }
+
+    private static ChunkSectionNbt nativeOrder(LinkedHashMap<String, Tag> fields) {
         // Matches the section-field iteration order from the upstream 26.4.1 chunk writer.
         var ordered = new LinkedHashMap<String, Tag>();
         for (String name : List.of("noise_biomes", "block_states", "SkyLight", "biomes", "BlockLight", "Y")) {

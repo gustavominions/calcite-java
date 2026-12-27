@@ -417,13 +417,27 @@ final class LegacyProtoCompletion {
      * if the resulting ordinary legacy decoration is itself cold-admissible. */
     static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
                     FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,boolean emptySpawnProof,boolean strictLegacyBorder){
+        return parkAtInitializeLight(source,body,dim,emptySpawnProof,strictLegacyBorder,null);
+    }
+
+    static Optional<ChunkNbtDocument> parkStructuredGapAtInitializeLight(ChunkNbtDocument source,
+                    FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,FreshWorldTerrain.StructureProof proof){
+        if(proof==null||!proof.adapted()||!proof.position().equals(source.position())
+                ||!proof.structures().equals(source.tag().children().get("structures"))
+                ||!structuredGapSource(source,dim.minY(),dim.sections()))return Optional.empty();
+        return parkAtInitializeLight(source,body,dim,false,false,proof);
+    }
+
+    private static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
+                    FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,boolean emptySpawnProof,
+                    boolean strictLegacyBorder,FreshWorldTerrain.StructureProof gapProof){
         var fields=new LinkedHashMap<>(source.tag().children());
         boolean lostTerrain=dim.hasSky()&&lostTerrainRetrogenInput(source,dim.minY(),dim.sections());
         boolean preTerrain=dim.hasSky()&&(guardedPreTerrainInput(source,dim.minY(),dim.sections())
                 ||strictLegacyBorder&&strictLegacyBorderInput(source,dim.minY(),dim.sections()))
                 &&(!parkedNeedsSpawnProof(source)||emptySpawnProof);
         boolean reachedTerrain=dim.hasSky()&&reachedLegacyTerrain(source,dim.minY(),dim.sections())&&emptySpawnProof;
-        if(!(preTerrain||reachedTerrain||parkedRetrogen(source,dim.minY(),dim.sections())
+        if(!(preTerrain||reachedTerrain||gapProof!=null||parkedRetrogen(source,dim.minY(),dim.sections())
                 &&Set.of("features","terrain").contains(path(fields.get("status"))))
                 ||parkedNeedsSpawnProof(source)&&!emptySpawnProof
                 ||!body.entities().isEmpty()||!body.blockEntities().isEmpty()||!body.pois().isEmpty()
@@ -458,7 +472,8 @@ final class LegacyProtoCompletion {
             heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
         fields.put("Heightmaps",new CompoundTag(heights));
         var result=source.withTag(new CompoundTag(fields));
-        boolean accepted=reached?(lostTerrain?ordinaryDecoratedDependency(result,dim.minY(),dim.sections())
+        boolean accepted=gapProof!=null?structuredDecoratedRetrogenSource(result,dim.minY(),dim.sections())
+                :reached?(lostTerrain?ordinaryDecoratedDependency(result,dim.minY(),dim.sections())
                 :reachedLegacyDecoration(result,dim.minY(),dim.sections())):parkedRetrogen(result,dim.minY(),dim.sections());
         return accepted?Optional.of(result):Optional.empty();
     }
@@ -820,7 +835,10 @@ final class LegacyProtoCompletion {
                     if(next!=null&&next.tag().children().containsKey(key))section.put(key,next.tag().children().get(key));
                 }
                 if(old==null&&next!=null)section.putAll(next.tag().children());
-                sections.add(new CompoundTag(section));
+                var merged=new CompoundTag(section);
+                // The proved village-gap route can also be parked as a Decorated RegionChunk.
+                // Both native save routes repack the same section tags in stock writer order.
+                sections.add(gapProof==null?merged:new ChunkSectionNbt(merged).nativeOrder().tag());
             }
             fields.put("sections",new ListTag(10,sections));
             fields.put("block_entities",new ListTag(oldEntities.isEmpty()?0:10,new ArrayList<Tag>(oldEntities)));

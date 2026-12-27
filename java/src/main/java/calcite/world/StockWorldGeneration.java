@@ -381,6 +381,38 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return new StructuredRetrogenResume(cohort,proof);
     }
 
+    /** Opaque storage-issued proof for a positive old level-34 cut. It
+     * cannot be reused under another generator or physical center source. */
+    public static final class PositiveBorderReceipt {
+        private final StockWorldGeneration owner;
+        private final ChunkNbtDocument source;
+        private final FreshWorldTerrain.StructureProof proof;
+        private final boolean gap;
+        private PositiveBorderReceipt(StockWorldGeneration owner,ChunkNbtDocument source,
+                                      FreshWorldTerrain.StructureProof proof,boolean gap){
+            this.owner=owner;this.source=source;this.proof=proof;this.gap=gap;
+        }
+        FreshWorldTerrain.StructureProof proof(){return proof;}
+        boolean gap(){return gap;}
+    }
+
+    public record PositiveBorderResume(Cohort cohort,PositiveBorderReceipt receipt){}
+    PositiveBorderResume resumePositiveStructureBorder(ChunkNbtDocument doc,List<ChunkNbtDocument> physical,
+                   SavedChunkFeed.Dimension bounds,SavedTemplateGeometry geometry)throws IOException{
+        boolean gap=LegacyProtoCompletion.structuredGapSource(doc,bounds.minY(),bounds.sections());
+        if(!gap&&!LegacyProtoCompletion.structuredDecoratedRetrogenSource(doc,bounds.minY(),bounds.sections()))
+            throw new UnsupportedOperationException("positive border requires its marked old source");
+        var resumed=gap?resumeStructuredGapRetrogen(doc,physical,bounds,geometry):
+                resumeStructuredDecoratedRetrogen(doc,physical,bounds,geometry);
+        return new PositiveBorderResume(resumed.cohort(),new PositiveBorderReceipt(this,doc,resumed.proof(),gap));
+    }
+
+    boolean acceptsPositiveBorder(PositiveBorderReceipt receipt,ChunkNbtDocument doc)throws IOException{
+        return receipt!=null&&receipt.owner==this&&java.util.Arrays.equals(receipt.source.bytes(),doc.bytes())
+                &&receipt.proof.position().equals(doc.position())&&receipt.proof.adapted()
+                &&receipt.proof.structures().equals(doc.tag().children().get("structures"));
+    }
+
     @Override public Cohort resumeStrictLegacyBorder(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
         if(!guardedPreTerrainOwner()||neighbors.stream().noneMatch(doc->doc.position().equals(pos)
                 &&LegacyProtoCompletion.strictLegacyBorderInput(doc,level.minY(),level.height()/16)))

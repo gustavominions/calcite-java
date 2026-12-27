@@ -322,6 +322,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public ClockChange changeClock(String name,boolean add,int amount) {
                 return world.changeClock(name,add,amount);
             }
+            @Override public java.util.OptionalInt stockSleepingPercentage(String dimension){
+                return stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockTimeMarkersAvailable()
+                        &&save.stockDefaultClock(dimension).filter("minecraft:overworld"::equals).isPresent()
+                        &&!world.clocks().overrides().containsKey(dimension)
+                        ?java.util.OptionalInt.of(rules.value("players_sleeping_percentage")):java.util.OptionalInt.empty();
+            }
             @Override public boolean skipNight(String dimension){
                 return stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockSleepWake(dimension);
             }

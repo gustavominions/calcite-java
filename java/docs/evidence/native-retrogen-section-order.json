@@ -1,0 +1,81 @@
+{
+  "probe": "chunk_nbt",
+  "native_source_commit": "6dcf75e82372b44e2650dee6a5202024a3050121",
+  "compiler_commit": "d41d6e119a66983359184bdde464281da7c4debb",
+  "native_binary_sha256": "7a74ea653b08e45a6477dd72496fd91b462386f1a8f7d64af0d88313cc347cb2",
+  "bundle_sha256": "ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96",
+  "current_writer_path": "src/storage/chunk.calx:3697-3722",
+  "current_writer_file_sha256": "84d15cd7b90eead3823974480571bfd9102569bc5c8ef062b07bae92f728775a",
+  "scope": "Physical native chunk_nbt raw NBT section key order only; current writer inserts these same known fields into JavaHashMap. Not a whole retrogen corpus comparison.",
+  "cases": [
+    {
+      "status": "full",
+      "extra_fields": [],
+      "order": [
+        "block_states",
+        "biomes",
+        "Y"
+      ],
+      "bytes": 359,
+      "sha256": "240b4ea4d1e6589f799cce6245ed582f6f512977f923724e3ca7e75b11b60803"
+    },
+    {
+      "status": "full",
+      "extra_fields": [
+        "BlockLight"
+      ],
+      "order": [
+        "block_states",
+        "biomes",
+        "BlockLight",
+        "Y"
+      ],
+      "bytes": 2424,
+      "sha256": "9979c5141a85949ce50cf371044a96bc131b786fadca1a9a2904b26a28d9a403"
+    },
+    {
+      "status": "full",
+      "extra_fields": [
+        "SkyLight"
+      ],
+      "order": [
+        "block_states",
+        "SkyLight",
+        "biomes",
+        "Y"
+      ],
+      "bytes": 2422,
+      "sha256": "b6574e4c8eea872cca43275c58e3db57aa618fb4d4bfb5cbadb8659d36f9363a"
+    },
+    {
+      "status": "full",
+      "extra_fields": [
+        "BlockLight",
+        "SkyLight"
+      ],
+      "order": [
+        "block_states",
+        "SkyLight",
+        "biomes",
+        "BlockLight",
+        "Y"
+      ],
+      "bytes": 4487,
+      "sha256": "d962d50c4713542f1b6d377f698aedba94491b1756fc6869aa5373c8eaf6523d"
+    },
+    {
+      "status": "initialize_light",
+      "extra_fields": [
+        "noise_biomes"
+      ],
+      "order": [
+        "noise_biomes",
+        "block_states",
+        "biomes",
+        "Y"
+      ],
+      "bytes": 436,
+      "sha256": "9dad5305b0a70d3efdb7bbe6b96d8a979953ecdeaa1ba6ef8baea0913053bb39"
+    }
+  ]
+}

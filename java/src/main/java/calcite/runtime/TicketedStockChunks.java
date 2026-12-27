@@ -37,12 +37,14 @@ import java.util.function.LongSupplier;
 public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoCloseable {
     public sealed interface BorderInput permits BorderSlot,SavedBorder,TerrainInput {}
     public enum BorderSlot implements BorderInput { MISSING, OCCUPIED }
-    public record TerrainInput(ChunkNbtDocument document,boolean strictLegacyBorder,boolean zeroStructureBorder) implements BorderInput {
+    public record TerrainInput(ChunkNbtDocument document,boolean strictLegacyBorder,boolean zeroStructureBorder,boolean positiveStructureBorder) implements BorderInput {
         public TerrainInput {
-            if(strictLegacyBorder&&zeroStructureBorder)throw new IllegalArgumentException("two incompatible terrain border receipts");
+            if((strictLegacyBorder?1:0)+(zeroStructureBorder?1:0)+(positiveStructureBorder?1:0)>1)
+                throw new IllegalArgumentException("incompatible terrain border receipts");
         }
-        public TerrainInput(ChunkNbtDocument document){this(document,false,false);}
-        public TerrainInput(ChunkNbtDocument document,boolean strictLegacyBorder){this(document,strictLegacyBorder,false);}
+        public TerrainInput(ChunkNbtDocument document){this(document,false,false,false);}
+        public TerrainInput(ChunkNbtDocument document,boolean strictLegacyBorder){this(document,strictLegacyBorder,false,false);}
+        public TerrainInput(ChunkNbtDocument document,boolean strictLegacyBorder,boolean zeroStructureBorder){this(document,strictLegacyBorder,zeroStructureBorder,false);}
     }
     public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration,SavedDecoration,ResumedTerrain {
         ChunkNbtDocument document();
@@ -62,14 +64,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         private final List<ChunkNbtDocument> inputs;
         private final Map<ChunkPos,FreshStockDecoration.Column> columns;
         private final boolean strictLegacyBorder,zeroStructureBorder;
+        private final StockWorldGeneration.PositiveBorderReceipt positiveReceipt;
         private ResumedTerrain(ChunkNbtDocument document,List<ChunkNbtDocument> inputs,
-                Map<ChunkPos,FreshStockDecoration.Column> columns,boolean strictLegacyBorder,boolean zeroStructureBorder){
+                Map<ChunkPos,FreshStockDecoration.Column> columns,boolean strictLegacyBorder,boolean zeroStructureBorder,
+                StockWorldGeneration.PositiveBorderReceipt positiveReceipt){
             this.document=document;this.inputs=List.copyOf(inputs);this.columns=Map.copyOf(columns);
-            this.strictLegacyBorder=strictLegacyBorder;this.zeroStructureBorder=zeroStructureBorder;
+            this.strictLegacyBorder=strictLegacyBorder;this.zeroStructureBorder=zeroStructureBorder;this.positiveReceipt=positiveReceipt;
         }
         public ChunkNbtDocument document(){return document;}
         public boolean strictLegacyBorder(){return strictLegacyBorder;}
         public boolean zeroStructureBorder(){return zeroStructureBorder;}
+        public StockWorldGeneration.PositiveBorderReceipt positiveReceipt(){return positiveReceipt;}
         public Map<ChunkPos,FreshStockDecoration.Column> columns(){return columns;}
         public boolean matches(List<ChunkNbtDocument> now)throws IOException{return sameInputs(inputs,now);}
     }
@@ -147,6 +152,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default java.util.List<ChunkNbtDocument> neighborsForZeroStructureBorder(ChunkPos position)throws IOException {
             throw new IOException("storage cannot provide zero-structure border inputs");
         }
+        /** Only a source-proved marked positive old border uses this
+         * physical start window and opaque generator proof. */
+        default java.util.List<ChunkNbtDocument> neighborsForPositiveStructureBorder(ChunkPos at)throws IOException{
+            throw new IOException("storage cannot provide positive-structure border inputs");
+        }
+        default Optional<StockWorldGeneration.PositiveBorderResume> resumePositiveStructureBorder(
+                ChunkNbtDocument center,List<ChunkNbtDocument> physical,Generate generator,AtomicBoolean permitted)throws IOException{
+            return Optional.empty();
+        }
+
         /** Recheck absence and the permit under the storage lock; return the existing column if present. */
         Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos position,FreshStockLighting.Generated generated,
                                                           AtomicBoolean permitted)throws IOException;
@@ -706,19 +721,29 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(!at.equals(saved.document().position()))throw new IOException("saved border chunk position differs from its slot");
                 return CompletableFuture.completedFuture(saved);
             }
-            var neighbors=input instanceof TerrainInput t&&t.zeroStructureBorder()
-                    ?storage.neighborsForZeroStructureBorder(at):storage.neighbors(at);
+            var neighbors=input instanceof TerrainInput t&&t.positiveStructureBorder()
+                    ?storage.neighborsForPositiveStructureBorder(at)
+                    :input instanceof TerrainInput t&&t.zeroStructureBorder()?storage.neighborsForZeroStructureBorder(at):storage.neighbors(at);
             if(!permit.get())return CompletableFuture.completedFuture(null);
             if(input instanceof TerrainInput terrain){
                 var center=neighbors.stream().filter(doc->at.equals(doc.position())).findFirst();
                 if(center.isEmpty()||!java.util.Arrays.equals(center.get().bytes(),terrain.document().bytes()))
                     return CompletableFuture.completedFuture(null);
                 StockWorldGeneration.Cohort cohort;
-                try {cohort=terrain.zeroStructureBorder()?generate.resumeZeroStructureRetrogen(at,neighbors)
-                        :terrain.strictLegacyBorder()?generate.resumeStrictLegacyBorder(at,neighbors):generate.resume(at,neighbors);}
-                catch(UnsupportedOperationException unsupported){return CompletableFuture.completedFuture(null);}
+                StockWorldGeneration.PositiveBorderReceipt positiveReceipt;
+                try {
+                    if(terrain.positiveStructureBorder()){
+                        var positive=storage.resumePositiveStructureBorder(center.get(),neighbors,generate,permit);
+                        if(positive.isEmpty())return CompletableFuture.completedFuture(null);
+                        cohort=positive.orElseThrow().cohort();positiveReceipt=positive.orElseThrow().receipt();
+                    }else{
+                        cohort=terrain.zeroStructureBorder()?generate.resumeZeroStructureRetrogen(at,neighbors)
+                                :terrain.strictLegacyBorder()?generate.resumeStrictLegacyBorder(at,neighbors):generate.resume(at,neighbors);
+                        positiveReceipt=null;
+                    }
+                }catch(UnsupportedOperationException unsupported){return CompletableFuture.completedFuture(null);}
                 return decorations.advance(cohort,permit).thenApply(columns->columns==null?null:
-                        new ResumedTerrain(center.get(),neighbors,columns,terrain.strictLegacyBorder(),terrain.zeroStructureBorder()));
+                        new ResumedTerrain(center.get(),neighbors,columns,terrain.strictLegacyBorder(),terrain.zeroStructureBorder(),positiveReceipt));
             }
             var cohort=generate.begin(at,neighbors);
             return decorations.advance(cohort,permit)

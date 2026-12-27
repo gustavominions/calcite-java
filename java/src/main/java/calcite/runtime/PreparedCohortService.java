@@ -521,6 +521,9 @@ public final class PreparedCohortService {
             throw new IOException("world time markers are unavailable");
         }
         /** Move this dimension's effective day clock to its next morning marker. */
+        /** Current admitted stock sleep rule; detached and recorded owners
+         * retain their original saved rule. */
+        default java.util.OptionalInt stockSleepingPercentage(String dimension){return java.util.OptionalInt.empty();}
         default boolean skipNight(String dimension)throws IOException {return false;}
         /** After the existing sleep-owner wake loop; stock weather is reset at
          * this cut, separately from whether its clock advanced. */
@@ -1798,13 +1801,21 @@ public final class PreparedCohortService {
         for(var entry:byDimension.entrySet()){
             var players=entry.getValue();
             if(players.stream().noneMatch(PreparedWorldPlay::sleeping))continue;
-            long required=Math.max(1,(players.size()*(long)world.sleepingPercentage()+99)/100);
+            var livePercent=owner.stockSleepingPercentage(entry.getKey());
+            long required=livePercent.isPresent()?stockSleepersNeeded(players.size(),livePercent.getAsInt()):
+                    Math.max(1,(players.size()*(long)world.sleepingPercentage()+99)/100);
             long rested=players.stream().filter(p->p.sleeping()&&p.sleepTicks()>=100).count();
             if(rested<required)continue;
             owner.skipNight(entry.getKey());
             for(var player:players)if(player.sleeping())player.wakeFromSleep();
             owner.sleepWeather(entry.getKey());
         }
+    }
+
+    /** Native SleepStatus.sleepersNeeded: wrapping i32 product, then f32
+     * conversion/division followed by ceil and saturating i32 conversion. */
+    static int stockSleepersNeeded(int active,int percent){
+        return Math.max(1,(int)Math.ceil((float)(active*percent)/100F));
     }
 
     /** Atomically seal the existing configuration owner FIFO at each tick

@@ -1592,6 +1592,30 @@ public final class SavedWorldStart implements AutoCloseable {
                 }
                 return neighbors(position,true);
             }
+            @Override public List<ChunkNbtDocument> neighborsForPositiveStructureBorder(ChunkPos position)throws IOException{
+                synchronized(SavedWorldStart.this){
+                    check();
+                    var bytes=VoidChunkFrontier.read(region,position);
+                    if(bytes.isEmpty())return List.of();
+                    var doc=ChunkNbtDocument.read(bytes.orElseThrow());
+                    if(!doc.position().equals(position)||!resumablePositiveStructureBorder(doc))return List.of();
+                }
+                return neighbors(position,true);
+            }
+            @Override public Optional<StockWorldGeneration.PositiveBorderResume> resumePositiveStructureBorder(
+                    ChunkNbtDocument center,List<ChunkNbtDocument> physical,TicketedStockChunks.Generate generator,
+                    java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
+                synchronized(SavedWorldStart.this){
+                    check();
+                    if(!permitted.get()||!resumablePositiveStructureBorder(center)
+                            ||!(generator instanceof StockWorldGeneration stock)||!dimension.equals(stock.dimension())
+                            ||!expectedSettings.equals(stock.settings()))return Optional.empty();
+                    if(!Arrays.equals(center.bytes(),VoidChunkFrontier.read(region,center.position()).orElse(null)))
+                        return Optional.empty();
+                    return Optional.of(stock.resumePositiveStructureBorder(center,physical,realm.bounds(),savedTemplateGeometry));
+                }
+            }
+
             // The strict native reference proof uses the same physical
             // region span/lane; never generate or ticket missing slots.
             private java.util.List<ChunkNbtDocument> neighbors(ChunkPos center,boolean structureReceipt)throws IOException {
@@ -1689,6 +1713,10 @@ public final class SavedWorldStart implements AutoCloseable {
                 return zeroStructureOwner()&&emptySpawn.test(doc.position())
                         &&LegacyProtoCompletion.ordinaryDecoratedDependency(doc,realm.bounds().minY(),realm.bounds().sections());
             }
+            private boolean resumablePositiveStructureBorder(ChunkNbtDocument doc){
+                return zeroStructureOwner()&&(LegacyProtoCompletion.structuredGapSource(doc,realm.bounds().minY(),realm.bounds().sections())
+                        ||LegacyProtoCompletion.structuredDecoratedRetrogenSource(doc,realm.bounds().minY(),realm.bounds().sections()));
+            }
             private boolean resumableZeroStructureRetrogen(ChunkNbtDocument doc){
                 return zeroStructureOwner()
                         &&!LegacyProtoCompletion.ordinaryDecoratedDependency(doc,realm.bounds().minY(),realm.bounds().sections())
@@ -1743,18 +1771,25 @@ public final class SavedWorldStart implements AutoCloseable {
                             ||!expectedSettings.equals(stock.settings())||pendingPois.containsKey(at))return false;
                     var original=held.document();var body=held.columns().get(at);
                     if(body==null||!original.position().equals(at))return false;
-                    boolean zero=held.zeroStructureBorder();
-                    if(zero){
+                    boolean zero=held.zeroStructureBorder(),positive=held.positiveReceipt()!=null;
+                    if(positive){
+                        var receipt=held.positiveReceipt();
+                        // Cold already-decorated source needs no second physical
+                        // park. A fresh positive gap may publish its own parked cut.
+                        if(!receipt.gap()||!resumablePositiveStructureBorder(original)||!stock.acceptsPositiveBorder(receipt,original))
+                            return false;
+                    }else if(zero){
                         if(!resumableZeroStructureRetrogen(original))return false;
                     }else if(LegacyProtoCompletion.guardedPreTerrainInput(original,realm.bounds().minY(),realm.bounds().sections())
                             &&!resumableGuardedPreTerrain(original)
                             ||LegacyProtoCompletion.reachedLegacyTerrain(original,realm.bounds().minY(),realm.bounds().sections())
                             &&!guardedReachedLegacyOwner(at))return false;
                     if(held.strictLegacyBorder()&&!resumableStrictLegacyBorder(original))return false;
-                    var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at),held.strictLegacyBorder());
-                    if(parked.isEmpty()||savedStructures&&!zero&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
+                    var parked=positive?LegacyProtoCompletion.parkStructuredGapAtInitializeLight(original,body,realm.bounds(),held.positiveReceipt().proof()):
+                            LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at),held.strictLegacyBorder());
+                    if(parked.isEmpty()||savedStructures&&!zero&&!positive&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
                     // No authority to update a neighboring proto, POI file or later source image.
-                    if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at,zero)))return false;
+                    if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at,zero||positive)))return false;
                     byte[] before=original.bytes(),encoded=AnvilCompression.DEFLATE.compress(parked.orElseThrow().bytes());
                     boolean writing=false;
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
@@ -1783,6 +1818,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
                                 var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                                 if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                                if(resumablePositiveStructureBorder(doc))return new TicketedStockChunks.TerrainInput(doc,false,false,true);
                                 if(resumableZeroStructureRetrogen(doc))return new TicketedStockChunks.TerrainInput(doc,false,true);
                                 if(resumableTerrain(doc)||resumableGuardedPreTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
                                 if(resumableStrictLegacyBorder(doc)){
@@ -2031,13 +2067,17 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!Arrays.equals(original.bytes(),normalized.bytes()))
                             throw new IOException(kind+" requires a canonical physical source");
                         var physical=neighbors(at,true);
-                        var resume=positiveGap?stock.resumeStructuredGapRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry)
-                                :stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry);
-                        return new SavedRead.Resume(resume.cohort(),columns->{
+                        var prior=held instanceof TicketedStockChunks.ResumedTerrain h&&h.positiveReceipt()!=null
+                                &&h.positiveReceipt().gap()==positiveGap&&stock.acceptsPositiveBorder(h.positiveReceipt(),normalized)
+                                &&h.matches(physical)?h:null;
+                        var resume=prior==null?(positiveGap?stock.resumeStructuredGapRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry)
+                                :stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry)):null;
+                        var proof=prior==null?resume.proof():prior.positiveReceipt().proof();
+                        SavedRead.Finish finish=columns->{
                             if(!permitted.get())return Optional.empty();
                             var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
-                            var completed=positiveGap?LegacyProtoCompletion.mergeStructuredGap(normalized,generated,realm.bounds(),resume.proof())
-                                    :LegacyProtoCompletion.completeStructuredDecoration(normalized,generated,realm.bounds(),resume.proof());
+                            var completed=positiveGap?LegacyProtoCompletion.mergeStructuredGap(normalized,generated,realm.bounds(),proof)
+                                    :LegacyProtoCompletion.completeStructuredDecoration(normalized,generated,realm.bounds(),proof);
                             synchronized(SavedWorldStart.this){
                                 if(!permitted.get())return Optional.empty();
                                 var now=neighbors(at,true);
@@ -2051,7 +2091,8 @@ public final class SavedWorldStart implements AutoCloseable {
                                 save(at,original,completed,permitted);
                                 return permitted.get()?loaded(at):Optional.empty();
                             }
-                        });
+                        };
+                        return prior==null?new SavedRead.Resume(resume.cohort(),finish):new SavedRead.Promote(prior,finish);
                     }
                     boolean positiveLit=reachedLight||positiveOwner
                             &&LegacyProtoCompletion.structuredLitRetrogenSource(normalized,realm.bounds());
