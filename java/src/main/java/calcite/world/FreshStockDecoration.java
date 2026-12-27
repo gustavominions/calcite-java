@@ -78,7 +78,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
     private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs;
-    private final boolean strictFullHalo;
+    private final boolean strictFullHalo,positiveGap;
     private List<StockWorldGeneration.LateDecoration> late=List.of();
     private final LegacyTerrainBlender.Region blendRegion;
     private int terrainNext, decorationNext,generatedTerrain,provedStructureBases,adaptedBases,verifiedStructureBases;
@@ -152,6 +152,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             throw new UnsupportedOperationException("retrogen has nonzero fresh structure influence");
         return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
                 null,null,documents,List.of(center),null,Map.of(),false,proof);
+    }
+
+    static FreshStockDecoration positiveGapRetrogen(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,FreshWorldTerrain world,
+            FreshWorldTerrain.StructureProof proof,Collection<ChunkNbtDocument> documents)throws IOException{
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                world,null,documents,List.of(center),null,Map.of(),false,proof);
     }
 
     static FreshStockDecoration strictLegacyBorder(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
@@ -228,7 +235,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
             List<ChunkPos> centers,SharedBasis sharedBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder,
-            FreshWorldTerrain.StructureProof zeroStructureProof) {
+            FreshWorldTerrain.StructureProof structureReceipt) {
         this.center=Objects.requireNonNull(center);
         sharedFresh=centers.size()>1;
         sharedBases=sharedFresh?new HashMap<>():Map.of();
@@ -244,20 +251,28 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             throw new IllegalArgumentException("duplicate saved generation neighbor");
         saved=Map.copyOf(byPosition);
         var centerInput=saved.get(center);
-        savedTerrain=centerInput!=null&&LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16);
-        boolean guardedPreTerrain=centerInput!=null&&LegacyProtoCompletion.guardedPreTerrainInput(centerInput,level.minY(),level.height()/16);
+        positiveGap=structureReceipt!=null&&structureReceipt.adapted();
+        savedTerrain=centerInput!=null&&(LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16)
+                ||positiveGap&&LegacyProtoCompletion.structuredGapTerrainSource(centerInput,level.minY(),level.height()/16));
+        boolean guardedPreTerrain=centerInput!=null&&(LegacyProtoCompletion.guardedPreTerrainInput(centerInput,level.minY(),level.height()/16)
+                ||positiveGap&&LegacyProtoCompletion.structuredGapPreTerrainSource(centerInput,level.minY(),level.height()/16));
         boolean reachedTerrain=savedTerrain&&LegacyProtoCompletion.reachedLegacyTerrain(centerInput,level.minY(),level.height()/16);
         boolean reachedOrdinary=savedTerrain&&LegacyProtoCompletion.ordinaryDecoratedDependency(centerInput,level.minY(),level.height()/16);
         if(strictLegacyBorder&&(centerInput==null||structureCheck!=null||!name.equals("minecraft:overworld")
                 ||!LegacyProtoCompletion.strictLegacyBorderInput(centerInput,level.minY(),level.height()/16)))
             throw new UnsupportedOperationException("strict legacy border requires its complete stock saved source");
-        if(zeroStructureProof!=null&&(centerInput==null||structureCheck!=null||!name.equals("minecraft:overworld")
+        if(positiveGap&&(centerInput==null||structureCheck==null||templates!=null||!name.equals("minecraft:overworld")
+                ||!LegacyProtoCompletion.structuredGapSource(centerInput,level.minY(),level.height()/16)
+                ||!structureReceipt.structures().equals(centerInput.tag().children().get("structures"))
+                ||!structureCheck.acceptsStructureProof(center,structureReceipt)||!structureCheck.noPlacementVillageGap(center)))
+            throw new UnsupportedOperationException("wrong positive village gap retrogen receipt");
+        if(!positiveGap&&structureReceipt!=null&&(centerInput==null||structureCheck!=null||!name.equals("minecraft:overworld")
                 ||!LegacyProtoCompletion.zeroStructureRetrogenSource(centerInput,level.minY(),level.height()/16)
-                ||zeroStructureProof.seed()!=seed||!name.equals(zeroStructureProof.noise())||!level.equals(zeroStructureProof.level())
-                ||zeroStructureProof.source()!=source||!center.equals(zeroStructureProof.position())
-                ||!LegacyProtoCompletion.emptyStructures(zeroStructureProof.structures())||zeroStructureProof.adapted()))
+                ||structureReceipt.seed()!=seed||!name.equals(structureReceipt.noise())||!level.equals(structureReceipt.level())
+                ||structureReceipt.source()!=source||!center.equals(structureReceipt.position())
+                ||!LegacyProtoCompletion.emptyStructures(structureReceipt.structures())||structureReceipt.adapted()))
             throw new UnsupportedOperationException("wrong zero-structure retrogen receipt");
-        strictFullHalo=zeroStructureProof!=null||strictLegacyBorder||reachedTerrain||reachedOrdinary
+        strictFullHalo=structureReceipt!=null||strictLegacyBorder||reachedTerrain||reachedOrdinary
                 ||guardedPreTerrain&&LegacyProtoCompletion.preFeaturesTargetRetrogen(centerInput);
         boolean reached=reachedTerrain||reachedOrdinary||savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
         if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy terrain/decoration needs unstructured stock generation");
@@ -280,13 +295,15 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
         decorationPlan=FeatureDependencyPlan.passes(centers,1);
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);
+        if(positiveGap&&required.stream().anyMatch(pos->Math.abs((long)pos.x()-center.x())>8||Math.abs((long)pos.z()-center.z())>8))
+            throw new UnsupportedOperationException("village gap exceeds the proved physical start window");
         for(var pos:required){
             var doc=saved.get(pos);
             if(doc!=null&&LegacyProtoCompletion.preTerrainStage(doc)
                     &&doc.tag().children().get("retrogen") instanceof CompoundTag marker
                     &&marker.children().get("has_below_zero_retrogen") instanceof calcite.wire.NbtCodec.ByteTag flag&&flag.value()!=0
                     &&(LegacyProtoCompletion.parkedNeedsSpawnProof(doc)||!LegacyProtoCompletion.supported(doc))
-                    &&(!pos.equals(center)||!guardedPreTerrain||structureCheck!=null||!name.equals("minecraft:overworld")
+                    &&(!pos.equals(center)||!guardedPreTerrain||structureCheck!=null&&!positiveGap||!name.equals("minecraft:overworld")
                     ||LegacyProtoCompletion.parkedNeedsSpawnProof(doc)&&!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
                 throw new UnsupportedOperationException("pre-terrain retrogen still requires its stock initial-mob generation proof or admitted source");
         }
@@ -295,7 +312,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(guardedPreTerrain||strictFullHalo)for(var pos:required)if(!pos.equals(center)){
             var doc=saved.get(pos);
             if(doc==null||!SavedTerrainColumns.full(doc)
-                    ||!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures"))
+                    ||!positiveGap&&!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures"))
                     ||doc.tag().children().get("block_entities")!=null
                     &&!(doc.tag().children().get("block_entities") instanceof calcite.wire.NbtCodec.ListTag list&&list.elements().isEmpty()))
                 throw new UnsupportedOperationException("guarded retrogen needs a plain FULL dependency at "+pos);
@@ -315,7 +332,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             // The current Java resume owner has no saved-structure placement handoff. Accept
             // this path only if the detached region contains no such metadata and the
             // generator's stock starts/references confirm there is no placement for center.
-            if(structureCheck!=null&&saved.values().stream().anyMatch(doc->
+            if(!positiveGap&&structureCheck!=null&&saved.values().stream().anyMatch(doc->
                     !LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures"))))
                 throw new UnsupportedOperationException("saved terrain has structure metadata requiring placement handoff");
             for(var pos:required)if(!pos.equals(center)){
@@ -345,7 +362,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(structureCheck!=null) for(var pos:required)
             if(pos.x() < -limit+8 || pos.x() >= limit-8 || pos.z() < -limit+8 || pos.z() >= limit-8)
                 throw new IllegalArgumentException("structure neighborhood crosses the world boundary");
-        if(savedTerrain&&structureCheck!=null&&structureCheck.hasStructureInfluence(center))
+        if(!positiveGap&&savedTerrain&&structureCheck!=null&&structureCheck.hasStructureInfluence(center))
             throw new UnsupportedOperationException("saved terrain needs a structure placement handoff");
         var ordered=new ArrayList<>(required);
         ordered.sort(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
@@ -379,7 +396,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         try {
             if(terrainNext<terrainPlan.size()) {
                 var pos=terrainPlan.get(terrainNext);
-                if(structureCheck!=null&&templates==null&&structureCheck.hasStructureInfluence(pos))
+                if(!positiveGap&&structureCheck!=null&&templates==null&&structureCheck.hasStructureInfluence(pos))
                     throw new UnsupportedOperationException("structure placement is required at "+pos);
                 var document=saved.get(pos);
                 requireSupportedSaved(document);
@@ -406,7 +423,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     var filter=old.isEmpty()?null:LegacyCarvingFilter.fromDocuments(pos,old);
                     var blender=blender(pos);
                     var retro=retrogen(document)?ChunkRetrogen.read(document,level):null;
-                    if(placesStructures()) base=structureCheck.filteredTerrain(pos,filter,blender,this::biome,retro);
+                    if(placesStructures()||positiveGap&&center.equals(pos)) base=structureCheck.filteredTerrain(pos,filter,blender,this::biome,retro);
                     else if(retro!=null) base=terrain.blendedRetrogen(pos.x(),pos.z(),level,retro,null,filter,blender,this::biome);
                     else base=terrain.blendedChunk(pos.x(),pos.z(),level,null,filter,blender,this::biome);
                 }
@@ -485,7 +502,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
         try {
             for(var chunk:chunks.values()) if(templates==null&&chunk.hasRealBlockEntities()
-                    ||sharedFresh&&(!chunk.blockEntities.isEmpty()||!chunk.entities.isEmpty()||!chunk.savedPois().isEmpty())) {
+                    ||(sharedFresh||positiveGap)&&(!chunk.blockEntities.isEmpty()||!chunk.entities.isEmpty()||!chunk.savedPois().isEmpty())) {
                 failed=true;
                 return Optional.empty();
             }

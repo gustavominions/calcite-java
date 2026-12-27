@@ -775,20 +775,28 @@ final class LiveResidentMobs {
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
         if(savedAmbientSeeds!=null&&canonicalSavedAmbient(mob)){
             var seed=savedAmbientSeeds.apply(id);
-            if(seed.isPresent())mob.savedAmbientRandom=WorldgenRandom.Legacy.fromState(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+            if(seed.isPresent()){
+                var nativeBirth=ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong());
+                // Chicken's constructor draws EggLayTime after yaw, even
+                // when the canonical save subsequently supplies a timer.
+                // A missing field keeps precisely that constructor value.
+                if(mob.chickenEgg!=null&&!f.containsKey("EggLayTime"))mob.eggTime=nativeBirth.eggTime();
+                mob.savedAmbientRandom=WorldgenRandom.Legacy.fromState(nativeBirth.state());
+            }
         }
         add(mob);return true;
     }
     // Source Mob.made: cow/pig/sheep/mooshroom have Body UUID and the
-    // Living yaw draw, no Brain or extra constructor draw. The exact
-    // saved adult NoAI root has no unresolved timer/effect/rider inputs.
+    // Living yaw draw, no Brain or extra constructor draw; chicken adds
+    // the next_int_below(6000) constructor timer. Its private receipt
+    // ends before a lay, as general fresh-drop RNG is still unproved.
     private static final Set<String> SAVED_AMBIENT_FIELDS=Set.of("id","UUID","Pos","Motion","Rotation","Health",
             "NoAI","NoGravity","PersistenceRequired","OnGround","Silent","variant","sound_variant","Type","Color","Sheared",
             "Age","ForcedAge","InLove","AgeLocked","DeathTime","HurtTime","Fire","Invulnerable","fall_distance",
-            "current_impulse_context_reset_grace_time","Air","PortalCooldown");
+            "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
     private static boolean canonicalSavedAmbient(Mob mob){
         if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||
-                mob.name.equals("minecraft:pig")||mob.name.equals("minecraft:sheep")))return false;
+                mob.name.equals("minecraft:pig")||mob.name.equals("minecraft:sheep")||mob.name.equals("minecraft:chicken")))return false;
         if(!mob.noAi()||!mob.noGravity||mob.growth==null||!mob.growth.persistent()||mob.growth.age()!=0||mob.growth.locked())return false;
         var f=mob.original.children();
         if(!SAVED_AMBIENT_FIELDS.containsAll(f.keySet())||!(f.get("UUID") instanceof IntArrayTag u)||u.length()!=4||
@@ -811,6 +819,12 @@ final class LiveResidentMobs {
         if(!savedAmbientDefault(f.get("fall_distance"),new DoubleTag(0)))return false;
         if(!savedAmbientDefault(f.get("Air"),new ShortTag((short)300)))return false;
         if(!savedAmbientBoolean(f.get("Silent")))return false;
+        if(mob.chickenEgg!=null){
+            // Only normal saved adult unmounted chickens before their
+            // first due lay. Do not accept arbitrary or malformed timers.
+            if(!savedAmbientDefault(f.get("IsChickenJockey"),new ByteTag((byte)0))||mob.jockey||
+                    f.containsKey("EggLayTime")&&!(f.get("EggLayTime") instanceof IntTag t&&t.value()>=1&&t.value()<=11999))return false;
+        }else if(f.containsKey("EggLayTime")||f.containsKey("IsChickenJockey"))return false;
         if(mob.appearance!=null){
             if(f.containsKey("variant")&&!(f.get("variant") instanceof StringTag t&&Set.of("minecraft:temperate","minecraft:warm","minecraft:cold").contains(t.value())))return false;
             if(f.containsKey("sound_variant")&&!(f.get("sound_variant") instanceof StringTag t&&t.value().equals(mob.appearance.sound())
@@ -1364,7 +1378,7 @@ final class LiveResidentMobs {
                 &&(m.chickenEgg==null||m.eggTime>1||m.eggTime==1&&stockEggVariant(m))
                 &&(m.blaze!=null||!m.name.equals("minecraft:zombie")||sunBurning!=null&&!sunDue)
                 &&knownCarryPeer(m)&&plainLifecycle(f);
-        if(!plain||privateSaved&&(m.ground||!m.growth.persistent()||m.growth.locked())
+        if(!plain||privateSaved&&(m.ground||!m.growth.persistent()||m.growth.locked()||m.chickenEgg!=null&&m.eggTime<=1)
                 ||owner==null||!owner.simpleCarryResidents(m.box(),zero)||!isolatedDryCarry(m,zero)
                 ||(m.ground?world.simpleDryFloor(m.pos,m.width(),m.height(),zero,true):
                     world.simpleDryAir(m.pos,m.width(),m.height(),zero))==null){

@@ -81,10 +81,22 @@ static void reload(cx_jtable* m){
 }
 static const char* ref(Node* nodes,cx_i32 n){return n<0?"~":nodes[n].key+7;}
 int main(void){
-    char op,at[64],key[64];cx_jtable m={0};
+    char op,at[64],key[64];cx_jtable m={0},frames={0};
+    int frame_mode=0;
     for(int step=1;scanf(" %c %63s",&op,at)==2;step++){
         char checked[257][64];int nchecked=0;
-        if(op=='R')reload(&m);
+        if(op=='R'){
+            reload(&m);if(frame_mode)reload(&frames);
+        }
+        else if(op=='F'){
+            // The world's MapData owns an independent frame table.
+            // Its value replacement or insertion never touches the
+            // retained native banner tree.
+            int n=snprintf(key,sizeof key,"frame-%s",at);assert(n>0&&n<(int)sizeof(key));
+            frame_mode=1;
+            if(find(&frames,key)<0)put(&frames,key);
+            assert(!frames.tree);
+        }
         else if(op=='C'){
             // Native check_banners first gathers every key of this
             // physical column in *current* JavaHashMap iteration order.
@@ -121,9 +133,14 @@ int main(void){
         if(op=='C'){
             printf(" @");for(int i=0;i<nchecked;i++)printf(" %s",checked[i]+7);
         }
+        if(frame_mode){
+            printf(" #F");Node* rows=frames.nodes;
+            for(cx_u32 b=0;b<frames.cap;b++)
+                for(cx_i32 i=cx_jt_first(frames.heads[b]);i>=0;i=rows[i].next)printf(" %s",rows[i].key+6);
+        }
         puts("");
     }
-    cx_jt_free(&m,sizeof(Node));
+    cx_jt_free(&m,sizeof(Node));cx_jt_free(&frames,sizeof(Node));
 }
 """
 

@@ -82,7 +82,7 @@ final class NativeRecoveryAttempt {
         var timed=plan.timedWitness();
         if(timed!=null&&!timed.equals(RescuePastMarks.requireTimed(world,timed.name())))
             throw new IOException("native timed written-past mark changed during initial selection");
-        byte[] timedBytes=timed==null?null:timedWitness(SavedWorldWritePlan.digest(marker),timed,plan.timedFiles(),plan.timedOversized(),plan.timedOversizedNewer());
+        byte[] timedBytes=timed==null?null:timedWitness(SavedWorldWritePlan.digest(marker),timed,plan.timedFiles(),plan.timedOversized(),plan.timedOversizedOnly(),plan.timedOversizedNewer());
         if(timedBytes!=null&&timedBytes.length>MARKER_LIMIT)throw new IOException("timed written-past witness exceeds bound");
         Path attempt=rescue.resolve("recovering-"+id),part=rescue.resolve("recovering-"+id+".part");
         Files.createDirectory(part);
@@ -133,7 +133,7 @@ final class NativeRecoveryAttempt {
     }
 
     private static byte[] timedWitness(String markerDigest,RescuePastMarks.Timed mark,Map<String,String> witnesses,
-                                       boolean oversized,Set<String> newer){
+                                       boolean oversized,boolean readOnly,Set<String> newer){
         var text=new StringBuilder("calcite-rescue-timed-past\nformat=1\nmark=").append(mark.name())
                 .append("\nsecond=").append(mark.second()).append("\nmodified-ms=").append(mark.modifiedMillis())
                 .append("\nattempt-sha256=").append(markerDigest).append('\n');
@@ -141,7 +141,9 @@ final class NativeRecoveryAttempt {
         // newer families are absent. Each stock file family has a sorted
         // checksum, and mixed terrain has its exact initial slot digest.
         for(var family:TimedFamily.values())
-            appendTimedFamily(text,timedFamily(witnesses,family),family.family,family.rowKind);
+            appendTimedFamily(text,timedFamily(witnesses,family),
+                    readOnly&&family==TimedFamily.TERRAIN?"readonly-terrain":family.family,
+                    readOnly&&family==TimedFamily.TERRAIN?"readonly":family.rowKind);
         if(oversized){
             // Native's untouched newest-oversized choice is distinct
             // from retaining a newer readable LastUpdate. Keep the
@@ -194,7 +196,7 @@ final class NativeRecoveryAttempt {
     private static TimedWitnessData verifyTimedWitness(byte[] raw,String markerDigest,RescuePastMarks.Timed mark,
                                                          RescueJournalPlan.Plan plan)throws IOException{
         var witnessKeys=plan.timedWitnessKeys();
-        String prefix=new String(timedWitness(markerDigest,mark,Map.of(),false,Set.of()),StandardCharsets.UTF_8);
+        String prefix=new String(timedWitness(markerDigest,mark,Map.of(),false,false,Set.of()),StandardCharsets.UTF_8);
         String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
         if(!text.startsWith(prefix)||!text.endsWith("\n"))
             throw new IOException("native timed written-past mark differs from attempt's persisted selection");
@@ -203,7 +205,9 @@ final class NativeRecoveryAttempt {
         for(var family:TimedFamily.values()){
             var keys=new HashSet<String>();
             for(String key:witnessKeys)if(TimedFamily.of(key)==family)keys.add(key);
-            var parsed=verifyTimedFamily(remaining,keys,family.family,family.rowKind);
+            var parsed=verifyTimedFamily(remaining,keys,
+                    plan.timedOversizedOnly()&&family==TimedFamily.TERRAIN?"readonly-terrain":family.family,
+                    plan.timedOversizedOnly()&&family==TimedFamily.TERRAIN?"readonly":family.rowKind);
             witnesses.putAll(parsed.rows());remaining=parsed.remaining();
         }
         var newer=new HashSet<String>();
@@ -223,7 +227,7 @@ final class NativeRecoveryAttempt {
             remaining="";
         }
         if(!remaining.isEmpty()||!witnesses.keySet().equals(witnessKeys)||
-                !Arrays.equals(raw,timedWitness(markerDigest,mark,witnesses,plan.timedOversized(),newer)))
+                !Arrays.equals(raw,timedWitness(markerDigest,mark,witnesses,plan.timedOversized(),plan.timedOversizedOnly(),newer)))
             throw new IOException("native timed written-past witness set differs");
         return new TimedWitnessData(Map.copyOf(witnesses),Set.copyOf(newer));
     }
@@ -296,7 +300,7 @@ final class NativeRecoveryAttempt {
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.BORDER));
             if(plan.timedClockBackupDigest()!=null&&timedImage(replaced,RescueJournalPlan.CLOCK_BACKUP,true)!=null)
                 throw new IOException("retained clock-level backup is not a replacement target");
-            if(plan.timedTerrainWitness())verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN),selection);
+            if(plan.timedTerrainWitness())verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN),selection,false);
         }
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
         if(attributes(destination)!=null)throw new IOException("attempt archive already exists: "+destination);
@@ -306,6 +310,11 @@ final class NativeRecoveryAttempt {
                         target->keep(world,replaced,target)):
                 StockRescueReplay.applyOwnedTimedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
                         target->keep(world,replaced,target),selection);
+        // A read-only omitted-only cut has not touched any world slot;
+        // the just-kept observed MCA must nevertheless be the exact
+        // current witnessed slot/header before the original logs move.
+        if(selection!=null&&plan.timedOversizedOnly())
+            verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN),selection,true);
         // Move the exact logs into the attempt before archiving it. A cut during these
         // renames is recoverable from the union of the two folders.
         for(var entry:rootLogs.entrySet()){
@@ -340,11 +349,15 @@ final class NativeRecoveryAttempt {
 
     private record TimedRegion(String folder,int x,int z){}
     private static void verifyTimedTerrainBeforeImages(Path world,Path replaced,RescueJournalPlan.Plan plan,
-                                                        Map<String,String> originals,StockRescueReplay.TimedSelection selection)throws IOException{
+                                                        Map<String,String> originals,StockRescueReplay.TimedSelection selection,boolean requireOmittedKept)throws IOException{
         var grouped=new LinkedHashMap<TimedRegion,java.util.List<ChunkPos>>();
         for(var batch:plan.regions())for(var edit:batch.edits()){
             var at=edit.position();
             grouped.computeIfAbsent(new TimedRegion(batch.folder(),at.regionX(),at.regionZ()),unused->new java.util.ArrayList<>()).add(at);
+        }
+        if(plan.timedOversizedOnly())for(String key:plan.oversizedTerrain()){
+            var slot=RescueJournalPlan.oversizedOnlySlot(key);var at=slot.position();
+            grouped.computeIfAbsent(new TimedRegion(slot.folder(),at.regionX(),at.regionZ()),unused->new java.util.ArrayList<>()).add(at);
         }
         var checkedDimensions=new HashSet<Path>();
         for(var entry:grouped.entrySet()){
@@ -360,6 +373,13 @@ final class NativeRecoveryAttempt {
                     String slot=RescueJournalPlan.terrainKey(key.folder(),at);
                     String original=originals.get(slot);
                     if(original==null)throw new IOException("native timed written-past terrain witness missing: "+slot);
+                    if(plan.timedOversizedOnly()){
+                        if(requireOmittedKept&&prior==null)throw new IOException("native timed omitted-only observed MCA copy missing: "+slot);
+                        if(!original.equals(omittedOnlyDigest(region,at))||prior!=null&&!original.equals(omittedOnlyDigest(prior,at))
+                                ||((long)region.timestamp(at)>=plan.timedWitness().second())!=selection.oversizedNewer().contains(slot))
+                            throw new IOException("native timed omitted-only current/kept slot/header differs: "+slot);
+                        continue;
+                    }
                     if(prior!=null&&!original.equals(timedTerrainDigest(prior,at)))
                         throw new IOException("native timed written-past terrain before-image differs: "+slot);
                     if(!original.equals(timedTerrainDigest(region,at))&&prior==null)
@@ -373,6 +393,13 @@ final class NativeRecoveryAttempt {
                 }
             }
         }
+    }
+
+    private static String omittedOnlyDigest(AnvilRegionFile region,ChunkPos at)throws IOException{
+        if(region.isExternal(at))throw new IOException("native timed omitted-only terrain is external: "+at);
+        var raw=region.readJournalRecord(at).orElseThrow(()->new IOException("native timed omitted-only terrain missing: "+at));
+        RescueJournalPlan.validateRetainedTerrain(at,raw);
+        return RescueJournalPlan.omittedOnlyTerrainDigest(region.timestamp(at),raw);
     }
 
     private static String timedTerrainDigest(AnvilRegionFile region,ChunkPos at)throws IOException{

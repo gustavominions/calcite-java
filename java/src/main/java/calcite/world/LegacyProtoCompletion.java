@@ -107,6 +107,54 @@ final class LegacyProtoCompletion {
     }
 
     private static boolean preservedPreTerrainInput(ChunkNbtDocument doc,int minY,int sections,boolean oldSpawn){
+        return preservedPreTerrainInput(doc,minY,sections,oldSpawn,false);
+    }
+
+    /** Positive reference-only village gap source; exact native start and
+     * actual no-placement proof is required from the generator. */
+    private static boolean structuredGapReferenceSource(ChunkNbtDocument doc){
+        var f=doc.tag().children();
+        if(!(f.get("retrogen") instanceof CompoundTag r)||!pastSpawnRetrogen(r)
+                ||!new ByteTag((byte)1).equals(r.children().get("has_below_zero_retrogen"))
+                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(r.children().keySet())
+                ||!structuredFields(f.get("structures")))return false;
+        var structures=(CompoundTag)f.get("structures");
+        return ((CompoundTag)structures.children().get("starts")).children().isEmpty()
+                &&((CompoundTag)structures.children().get("References")).children().keySet().equals(Set.of("minecraft:village_plains"));
+    }
+
+    static boolean structuredGapPreTerrainSource(ChunkNbtDocument doc,int minY,int sections){
+        return structuredGapReferenceSource(doc)&&preservedPreTerrainInput(doc,minY,sections,true,true);
+    }
+
+    /** Parked native TERRAIN has already generated the below-zero terrain.
+     * Require both saved biome grids and valid WG heights; only the fenced
+     * center feature step still runs. */
+    static boolean structuredGapTerrainSource(ChunkNbtDocument doc,int minY,int sections){
+        var f=doc.tag().children();
+        if(!structuredGapReferenceSource(doc)||!parkedRetrogen(doc,minY,sections,true)
+                ||!path(f.get("status")).equals("terrain")||!new ByteTag((byte)0).equals(f.get("isLightOn"))
+                ||!new IntTag(minY>>4).equals(f.get("yPos"))||!canonicalReachedMetadata(doc)
+                ||!(f.get("Heightmaps") instanceof CompoundTag maps)
+                ||!maps.children().containsKey("WORLD_SURFACE_WG")||!maps.children().containsKey("OCEAN_FLOOR_WG"))return false;
+        var reg=VanillaWorldRegistries.v26_4_1();
+        var world=new WorldChunk(minY,sections,ChunkProperties.vanilla26_4_1());
+        try{
+            for(var entry:maps.children().entrySet()){
+                if(!(entry.getValue() instanceof LongArrayTag words))return false;
+                world.setHeightWords(WorldChunk.Heightmap.valueOf(entry.getKey()),words.value());
+            }
+            for(var section:doc.sections())if(section.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
+                    ||section.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).isEmpty())return false;
+        }catch(IllegalArgumentException invalid){return false;}
+        return true;
+    }
+
+    static boolean structuredGapSource(ChunkNbtDocument doc,int minY,int sections){
+        return structuredGapPreTerrainSource(doc,minY,sections)||structuredGapTerrainSource(doc,minY,sections);
+    }
+
+    private static boolean preservedPreTerrainInput(ChunkNbtDocument doc,int minY,int sections,boolean oldSpawn,boolean structured){
         if(minY!=-64||sections!=24)return false;
         var f=doc.tag().children();
         String stage=path(f.get("status"));
@@ -116,7 +164,7 @@ final class LegacyProtoCompletion {
                 ||!(f.get("retrogen") instanceof CompoundTag r)
                 ||!(parkedNeedsSpawnProof(doc)||(oldSpawn||ADDITIONAL_RETRO_STAGES.contains(stage))&&pastSpawnRetrogen(r))
                 ||!new ByteTag((byte)0).equals(f.get("isLightOn"))
-                ||!emptyStructures(f.get("structures"))||!canonicalReachedMetadata(doc)
+                ||(structured?!structuredFields(f.get("structures")):!emptyStructures(f.get("structures")))||!canonicalReachedMetadata(doc)
                 ||!emptyList(f.get("block_ticks"))||!emptyList(f.get("fluid_ticks"))
                 ||SavedPostProcessing.hasMarks(doc))return false;
         var raw=r.children();
@@ -678,9 +726,25 @@ final class LegacyProtoCompletion {
     }
     static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
                                   SavedChunkFeed.Dimension dimension,boolean provedPreTerrainRetrogen)throws IOException {
-        boolean carriedTerrain=savedPrefix(source,dimension.minY(),dimension.sections());
+        return merge(source,result,dimension,provedPreTerrainRetrogen,null);
+    }
+
+    static ChunkNbtDocument mergeStructuredGap(ChunkNbtDocument source,FreshStockLighting.Generated result,
+                         SavedChunkFeed.Dimension dimension,FreshWorldTerrain.StructureProof proof)throws IOException{
+        if(!structuredGapSource(source,dimension.minY(),dimension.sections())||proof==null||!proof.adapted()
+                ||!proof.position().equals(source.position())||!proof.structures().equals(source.tag().children().get("structures"))
+                ||!emptyList(result.document().tag().children().get("block_entities"))||!result.pois().isEmpty())
+            throw new IOException("retrogen village gap lost its immutable source");
+        return merge(source,result,dimension,false,proof);
+    }
+
+    private static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
+                                  SavedChunkFeed.Dimension dimension,boolean provedPreTerrainRetrogen,
+                                  FreshWorldTerrain.StructureProof gapProof)throws IOException {
+        boolean carriedTerrain=savedPrefix(source,dimension.minY(),dimension.sections())
+                ||gapProof!=null&&structuredGapTerrainSource(source,dimension.minY(),dimension.sections());
         boolean lostTerrain=provedPreTerrainRetrogen&&lostTerrainRetrogenInput(source,dimension.minY(),dimension.sections());
-        if(!supported(source)&&!carriedTerrain
+        if(!supported(source)&&!carriedTerrain&&gapProof==null
                 &&!(provedPreTerrainRetrogen&&dimension.hasSky()&&guardedPreTerrainInput(source,dimension.minY(),dimension.sections())))
             throw new IOException("unsupported saved protochunk");
         var generated=result.document();

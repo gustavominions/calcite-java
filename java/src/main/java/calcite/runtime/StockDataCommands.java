@@ -28,6 +28,9 @@ public final class StockDataCommands {
         if(saved==null)throw new IOException("command storage owner is not bound");
         return saved;
     }
+
+    /** Existing read-only loaded namespace key view for command completion. */
+    public List<String> completionKeys()throws IOException{return saved==null?List.of():owner().completionKeys();}
     private record Id(String namespace,String path) {
         static Id read(String raw) {
             String name=raw.indexOf(':')<0?"minecraft:"+raw:raw;
@@ -57,21 +60,21 @@ public final class StockDataCommands {
     static java.util.OptionalInt storageNumber(SavedWorldStart.CommandStorageReader reader,StorageQuery query)throws IOException{
         return query.path.singleNumericInt(reader.read(query.id.namespace,query.id.path));
     }
-    /** A compiled numeric loan of one immutable, stamped namespace. It always
-     * checks the real owner's read receipt before reusing the scalar. Detached
-     * readers without a stamp remain uncached. No data/provider authority. */
+    /** A compiled numeric loan of one immutable, stamped namespace image. It always
+     * checks the real owner's version receipt before reusing the scalar. Detached
+     * readers without a receipt remain uncached. No data/provider authority. */
     static final class StorageNumberLens {
         private final SavedWorldStart.CommandStorageReader reader;
         private final StorageQuery query;
-        private long stamp=-1;
+        private Object version;
         private java.util.OptionalInt cached=java.util.OptionalInt.empty();
         StorageNumberLens(SavedWorldStart.CommandStorageReader reader,StorageQuery query){this.reader=reader;this.query=query;}
         java.util.OptionalInt get()throws IOException{
-            long current=reader.namespaceStamp(query.id.namespace,query.id.path);
-            if(current<0){stamp=-1;return storageNumber(reader,query);}
-            if(current!=stamp){
+            Object current=reader.namespaceVersion(query.id.namespace,query.id.path);
+            if(current==null){version=null;return storageNumber(reader,query);}
+            if(current!=version){
                 var read=storageNumber(reader,query);
-                cached=read;stamp=current;
+                cached=read;version=current;
             }
             return cached;
         }

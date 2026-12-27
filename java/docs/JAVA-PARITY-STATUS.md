@@ -9,7 +9,8 @@ Functional equivalence comes first. Performance is a later, separately measured 
 The native source-history audit after the sync from `6dcf75e8` is kept
 in [the 112-revision delta ledger](upstream/0a957126-delta.json).
 Run `python3 java/tools/port-status.py` (or `--json`) from the repository
-root for its current verified counts. A partial revision has some
+root for its current verified counts. Add `--pending` for the list of
+remaining native revision IDs and subjects. A partial revision has some
 functional evidence but still has unported behavior. The percentage of
 revisions with evidence is not a completed-port percentage, and the
 distinct affected Calx paths are not missing Java files. The historical

@@ -332,7 +332,13 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return StockSavedMapDecorations.readLiteralBoundaryRows(contents.banners())!=null;
         }
         private boolean canonicalFrameBanners(){
-            if(!canonicalBannerRows()||contents.bannerIndex()!=null&&!contents.bannerIndex().listOnly())return false;
+            if(!canonicalBannerRows())return false;
+            // A locked actual frame can preserve the independent
+            // canonical literal banner tree's exact native receipt.
+            // Physical unlocked raster, rich trees, and frame-table
+            // collision/row bounds remain outside this extension.
+            if(contents.bannerIndex()!=null&&!contents.bannerIndex().listOnly())
+                return locked&&canonicalLiteralBannerRows();
             if(contents.banners()==null)return true;
             var keys=new HashSet<IntArrayTag>();
             for(var raw:((ListTag)contents.banners()).elements())

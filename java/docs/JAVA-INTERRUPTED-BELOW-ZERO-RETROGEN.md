@@ -15,3 +15,90 @@ Regression (actual JDK21, asset files from the pinned stock generator, assertion
 * StructuredEmptyTerrainResumeTest: pass, 225 physical inputs, same FULL bytes 17,707, all neighboring slots unchanged.
 
 Scope/limitations: This does not implement native global parking/renewal of arbitrary unfinished neighboring terrain or FEATURES chunks, nor partial-disk serialization by the ticket owner, late cross-column writes into live FULL imposters, saved real entities/starts handoff or retrogen targets other than SPAWN/FULL. The test constructs a physical FEATURES record from real decoration output, not a Java automatic shutdown partially parked record. Deliberately impossible dependencies refuse without a write, and no whole-source or native cross-language equivalence is claimed. No change on performance branch or any publication.
+
+### Positive reference-only village gap before terrain
+
+The native `scheduler.calx::retro_starts` retains a saved start
+under its ID, keeping the old structure set occupied, and only
+adds an absent fresh start whose entire piece extent is below
+zero and whose set was not occupied. The guarded Java positive
+source now requires the actual current structure engine's
+start maps to match every physical slot in the native 17×17
+reference window; all 288 surrounding slots must already be
+FULL. The center's exact fresh/saved structure metadata must
+match and contain no own start, only one village-plains
+reference family, with actual positive density inputs. Thus
+this cut introduces no missing fresh start or new ownership.
+
+The existing village pieces are actual immutable jigsaw
+pieces, all above zero, and **none may intersect the center's
+writable X/Z area**. Native `placing.calx::place_immutable_in_area`
+skips every such piece; its `after_place` hook only handles
+pyramids and mansions, not this village. This is not a blanket
+permission to skip a structure placement above zero (native
+entity addition itself is not restricted to below zero).
+The center uses the real stock beardifier in its blended
+retrogen terrain; it does not substitute zero density or
+invent a structure. The next rank feature step uses the
+existing below-zero write fence and strict imposter refusal;
+it cannot write any neighboring slot or publish generated
+entities, block entities or POIs. The ordinary physical
+terrain/biome guard and past-SPAWN requirement remain.
+The FULL receipt rechecks all physical source bytes before
+writing, preserves the old starts/references and unrelated
+saved fields, and refuses a starts-loader rewrite.
+
+`StructuredGapRetrogenResumeTest` uses an actual stock
+seed-42 fixed-plains village gap at (6,7): three rigid
+density inputs and 77 genuine referenced jigsaw pieces, with
+no intersecting center piece. Both the authored old **plains**
+quart source and separate authored old **the_void** quart
+source (current generator remains fixed plains) complete
+through the real positive owner. The old terrain is authored;
+the physical start/refs and active beardifier are the genuine
+stock engine's. Their independent ordinary no-structure
+old-terrain controls give the same blocks/light; the distant
+village's density is above the regenerated old cut, and its
+exact structural fields are retained. Plains changes 1,940
+below-zero cells (50,001-byte FULL body / 46,248-byte packet);
+void changes 860 (45,502 / 42,119 bytes). Both preserve all
+81,920 y>=0 blocks and 288 neighboring physical FULL slots
+byte-for-byte, with exact cold reopens and one center-only
+feature pass. Six refusal controls cover withdrawn/foreign
+generation, absent outer slot, mismatched center reference,
+changed outer proof, and the actual reference-only center
+(4,8) whose village piece intersects the writable area.
+The latter never acquires the gap continuation. This is a
+focused old-source family, not general positive retrogen,
+new wholly-below-zero start placement, arbitrary custom
+metadata or live performance evidence.
+
+#### The same positive village gap already parked at TERRAIN
+
+The native `make_terrain` branch reads the saved TERRAIN
+body (not a new terrain job). The same exact positive
+reference-window/no-placement proof therefore admits a marked
+past-SPAWN TERRAIN source with both biome grids, complete
+saved block columns, the canonical old range and valid
+world-generation heightmaps. The stock cohort restores that
+body instead of invoking the positive beardifier/terrain job
+again; only the one center below-zero feature pass remains.
+The strict FULL-halo imposter fence and entity/POI refusal
+remain the same. The completed body uses the saved-prefix
+merge, i.e. restores stored ticks/marks and biome containers
+rather than treating it as a fresh old-range reconstruction.
+
+The standalone village gap suite now also checks this
+physical TERRAIN prefix with an authored gold block below
+zero, distinct retained quart and upscaled biome cells, both
+scheduled tick kinds and an inert post-processing mark. The
+actual feature-only result matches the independent ordinary
+saved-prefix owner and its cold packet exactly: 50,662 FULL
+NBT bytes / 46,762 packet bytes; 1,536 quart cells, 98,304
+upscaled biome cells, and all 81,920 y>=0 block cells retained.
+The below-zero gold marker, two zero-delay saved ticks and
+post mark survive, with 288 physical FULL neighbors unchanged
+and only one center feature step. Missing WG heightmaps fail
+the new source predicate. This does not enable a village
+piece intersecting the center, ordinary non-upgrading feature
+execution, new positive entities or new structure placement.

@@ -682,29 +682,41 @@ public final class SavedWorldStart implements AutoCloseable {
         /** Native namespace stamp; -1 for detached/unversioned readers.
          * A real reader must check its world lease even on a cache hit. */
         default long namespaceStamp(String namespace,String path)throws IOException{return -1;}
+        /** Opaque owned immutable-image receipt, including the native stamp.
+         * A staged held edit can publish a new image at that same stamp. */
+        default Object namespaceVersion(String namespace,String path)throws IOException{return null;}
     }
     public synchronized CommandStorageReader commandStorageReader()throws IOException {
         var storage=stockCommandStorage(root);
         return new CommandStorageReader(){
             public CompoundTag read(String namespace,String path)throws IOException{return storage.read(namespace,path);}
             public long namespaceStamp(String namespace,String path)throws IOException{return storage.namespaceStamp(namespace,path);}
+            public Object namespaceVersion(String namespace,String path)throws IOException{return storage.namespaceVersion(namespace,path);}
         };
     }
 
     public final class StockCommandStorage {
-        private record Namespace(WorldTimeFiles.Image source,CompoundTag payload,CompoundTag contents,long stamp) {
+        private record Namespace(WorldTimeFiles.Image source,CompoundTag payload,CompoundTag contents,long stamp,Object version) {
+            Namespace(WorldTimeFiles.Image source,CompoundTag payload,CompoundTag contents,long stamp){
+                this(source,payload,contents,stamp,new Object());
+            }
             Namespace stamped(long next){return new Namespace(source,payload,contents,next);}
         }
         private static final CompoundTag EMPTY=new CompoundTag(Map.of());
         private final Thread owner=Thread.currentThread();
         private final Map<String,Namespace> namespaces=new HashMap<>();
         private long stamps;
+        private long namesAt=-1;
+        private List<String> names=List.of();
         private StockCommandStorage(){}
 
-        private void check(String namespace,String path)throws IOException{
+        private void checkOwner()throws IOException{
             active();requireKnownSave();
             if(Thread.currentThread()!=owner||lock.isShared())
                 throw new IOException("command storage requires its world owner");
+        }
+        private void check(String namespace,String path)throws IOException{
+            checkOwner();
             if(!namespace.matches("[a-z0-9_.-]+")||namespace.equals(".")||namespace.equals("..")
                     ||!path.matches("[a-z0-9/_.-]+"))
                 throw new IOException("invalid saved command storage ID");
@@ -741,6 +753,25 @@ public final class SavedWorldStart implements AutoCloseable {
         }
         private long namespaceStamp(String namespace,String path)throws IOException{
             synchronized(SavedWorldStart.this){check(namespace,path);return load(namespace).stamp();}
+        }
+
+        private Object namespaceVersion(String namespace,String path)throws IOException{
+            synchronized(SavedWorldStart.this){check(namespace,path);return load(namespace).version();}
+        }
+
+        /** Native CommandStorage.keys: only namespaces read or made by this
+         * owner so far. No namespace/file/directory discovery or mutation. */
+        public List<String> completionKeys()throws IOException{
+            synchronized(SavedWorldStart.this){
+                checkOwner();
+                if(stamps!=namesAt){
+                    var next=new ArrayList<String>();
+                    namespaces.forEach((namespace,state)->state.contents().children().keySet().forEach(path->next.add(namespace+":"+path)));
+                    next.sort(String::compareTo);
+                    names=List.copyOf(next);namesAt=stamps;
+                }
+                return names;
+            }
         }
 
         /** One owned path-edit cut; the immutable before-image is never lent
@@ -806,6 +837,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 });
                 if(stampOnAccept)stamps=stamp;
                 namespaces.put(namespace,new Namespace(image,next,contents,stamp));
+                // A held path edit already took its native stamp at begin.
+                // Do not reuse a key list observed on its staged before-image.
+                namesAt=-1;
             }catch(IOException|RuntimeException failure){
                 if(publication.part==null)throw failure;
                 var uncertain=new SaveWriteUncertain(publication.part,failure);
@@ -1905,27 +1939,32 @@ public final class SavedWorldStart implements AutoCloseable {
                             promotion=lit;
                         }
                     }
-                    if(promotion.isEmpty()&&zeroStructureOwner()
+                    boolean positiveGap=promotion.isEmpty()&&zeroStructureOwner()
+                            &&LegacyProtoCompletion.structuredGapSource(normalized,realm.bounds().minY(),realm.bounds().sections());
+                    if(positiveGap||promotion.isEmpty()&&zeroStructureOwner()
                             &&LegacyProtoCompletion.structuredDecoratedRetrogenSource(normalized,realm.bounds().minY(),realm.bounds().sections())){
+                        String kind=positiveGap?"structured village gap retrogen":"structured decorated retrogen";
                         if(!(generator instanceof StockWorldGeneration stock)
                                 ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings()))
-                            throw new IOException("structured decorated retrogen requires its stock generation owner");
+                            throw new IOException(kind+" requires its stock generation owner");
                         if(!Arrays.equals(original.bytes(),normalized.bytes()))
-                            throw new IOException("structured decorated retrogen requires a canonical physical source");
+                            throw new IOException(kind+" requires a canonical physical source");
                         var physical=neighbors(at,true);
-                        var resume=stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds());
+                        var resume=positiveGap?stock.resumeStructuredGapRetrogen(normalized,physical,realm.bounds())
+                                :stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds());
                         return new SavedRead.Resume(resume.cohort(),columns->{
                             if(!permitted.get())return Optional.empty();
                             var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
-                            var completed=LegacyProtoCompletion.completeStructuredDecoration(normalized,generated,realm.bounds(),resume.proof());
+                            var completed=positiveGap?LegacyProtoCompletion.mergeStructuredGap(normalized,generated,realm.bounds(),resume.proof())
+                                    :LegacyProtoCompletion.completeStructuredDecoration(normalized,generated,realm.bounds(),resume.proof());
                             synchronized(SavedWorldStart.this){
                                 if(!permitted.get())return Optional.empty();
                                 var now=neighbors(at,true);
-                                if(now.size()!=physical.size())throw new IOException("structured decorated retrogen physical source changed");
+                                if(now.size()!=physical.size())throw new IOException(kind+" physical source changed");
                                 for(int i=0;i<now.size();i++)if(!Arrays.equals(now.get(i).bytes(),physical.get(i).bytes()))
-                                    throw new IOException("structured decorated retrogen physical source changed");
+                                    throw new IOException(kind+" physical source changed");
                                 if(!canonicalStarts(completed).tag().equals(completed.tag()))
-                                    throw new IOException("structured decorated retrogen would change its old starts");
+                                    throw new IOException(kind+" would change its old starts");
                                 readForPoi.put(original,normalized.sections());
                                 normalizedForPoi.put(original,normalized);
                                 save(at,original,completed,permitted);

@@ -28,6 +28,10 @@ Earlier ordinary unmarked oversized recovery is unchanged.
 The separately documented mixed command-storage slice now
 admits exactly the existing minecraft command-storage file
 alongside this terrain, with additional cross-file fences.
+A separate wholly oversized-only read-only slice observes
+existing inline slots without any fallback/replacement;
+mixing those no-fallback slots with this replacement
+history still refuses.
 
 Initial native header-kept slots suppress the newest oversized
 notice. Earlier headers with strictly newer LastUpdate keep

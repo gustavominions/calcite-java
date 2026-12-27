@@ -6,6 +6,7 @@ import calcite.wire.NbtCodec.Tag;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 
 /** Fresh stock terrain through the carving stage. Each instance belongs to one generation worker. */
@@ -154,6 +155,31 @@ public final class FreshWorldTerrain {
         requireBounds(position);
         if(starts==null) throw new IllegalStateException("structure generation is disabled");
         return new StockStructurePlacement(assets,starts.placementView(),templates,facts,region,position,seed);
+    }
+
+    /** Native placing.calx skips every jigsaw piece outside the center's
+     * writable X/Z area. For an old plains-village gap, all pieces are
+     * above zero and after_place has no village hook. No placement, entity
+     * or mutable structure state can result from that step, even though
+     * nearby rigid boxes/junctions still supply the real density adapter. */
+    boolean noPlacementVillageGap(ChunkPos pos){
+        requireBounds(pos);
+        if(starts==null||!starts.startsAt(pos.x(),pos.z()).isEmpty())return false;
+        var refs=new StructureReferences(assets,starts,pos.x(),pos.z());
+        String village="minecraft:village_plains";
+        if(!refs.saved().children().keySet().equals(Set.of(village)))return false;
+        var found=refs.startsFor(village,starts);
+        if(found.isEmpty())return false;
+        int x=pos.x()<<4,z=pos.z()<<4;
+        for(var start:found){
+            if(start.pieces().isEmpty())return false;
+            for(var piece:start.pieces()){
+                var box=piece.box();
+                if(!piece.id().equals("minecraft:jigsaw")||box.minY()<0
+                        ||box.maxX()>=x&&box.minX()<=x+15&&box.maxZ()>=z&&box.minZ()<=z+15)return false;
+            }
+        }
+        return true;
     }
 
     /** The native reference window consults starts owned by each physical slot. */

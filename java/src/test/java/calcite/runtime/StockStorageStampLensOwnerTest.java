@@ -28,6 +28,7 @@ public final class StockStorageStampLensOwnerTest {
         Counting(SavedWorldStart.CommandStorageReader actual){this.actual=actual;}
         public CompoundTag read(String namespace,String path)throws IOException{reads++;return actual.read(namespace,path);}
         public long namespaceStamp(String namespace,String path)throws IOException{stamps++;return actual.namespaceStamp(namespace,path);}
+        public Object namespaceVersion(String namespace,String path)throws IOException{stamps++;return actual.namespaceVersion(namespace,path);}
     }
     private static void stamp(SavedWorldStart.CommandStorageReader reader,String namespace,long want)throws IOException{
         eq(reader.namespaceStamp(namespace,"a"),want);
@@ -126,18 +127,25 @@ public final class StockStorageStampLensOwnerTest {
                 },StockDataCommands.storageQuery("fixture:a","v"));
                 get(unversioned,12);get(unversioned,12);eq(unversionedReads.get(),2);
                 allocation(reader);stamp(reader,PERF,14);
+                // Deliberately observe the owner after native begin-stamp but
+                // before its staged durable commit. The image token must change
+                // again at the same numeric stamp, not reuse the old scalar.
+                var staged=owner.beginChange(FIXTURE,"a");stamp(reader,FIXTURE,15);get(a,12);
+                int stagedReads=countA.reads;
+                owner.finishChange(staged,number(21),1,false);stamp(reader,FIXTURE,15);get(a,21);
+                eq(countA.reads,stagedReads+1);
             }
             // Existing saved-world lease check throws on close even before
             // the owner-specific IOException gates. A cache hit must not hide it.
             try{closed.get();throw new AssertionError("closed cached lens was accepted");}
             catch(IllegalStateException refused){eq(refused.getMessage(),"saved world lease is closed");}
             try(var cold=SavedWorldStart.open(root)){
-                var reader=cold.commandStorageReader();stamp(reader,FIXTURE,1);eq(reader.read(FIXTURE,"a"),number(12));
+                var reader=cold.commandStorageReader();stamp(reader,FIXTURE,1);eq(reader.read(FIXTURE,"a"),number(21));
                 stamp(reader,OTHER,2);eq(reader.read(OTHER,"x"),number(17));
                 stamp(reader,MISSING,3);eq(reader.read(MISSING,"box"),number(9));
-                var fresh=new StockDataCommands.StorageNumberLens(reader,StockDataCommands.storageQuery("fixture:a","v"));get(fresh,12);
+                var fresh=new StockDataCommands.StorageNumberLens(reader,StockDataCommands.storageQuery("fixture:a","v"));get(fresh,21);
             }
-            System.out.println("native projected stamps 0..14, namespace isolation, no-op/always/failed attempt, stale cut+file refusal, cache/owner fence and three cold namespaces");
+            System.out.println("native projected stamps 0..15, same-stamp committed image receipt and namespace isolation, no-op/always/failed attempt, stale cut+file refusal, cache/owner fence and three cold namespaces");
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

@@ -113,14 +113,42 @@ public final class StockTrackingBannerFixedFramesTest {
         }
         out.add(icon(1,2,3,4,null));if(both)out.add(icon(1,3,3,12,null));return List.copyOf(out);
     }
-    private static void exercise(Path root,boolean locked,boolean rich)throws Exception{
+    private static List<PlayMapPackets.Decoration> treeExpected(ListTag rows,boolean both){
+        var out=new ArrayList<PlayMapPackets.Decoration>();
+        for(var raw:rows.elements()){
+            var fields=((CompoundTag)raw).children();int[] p=((IntArrayTag)fields.get("pos")).value();
+            int dye=fields.get("color") instanceof StringTag d?DyeColor.fromSaved(d.value()).ordinal():0;
+            var name=StockSavedMapDecorations.plainLiteralName(fields.get("name"));
+            // All fixture coordinates are ordinary in-range 0..15,
+            // scale1: each pixel is two blocks and the packet's
+            // half-pixel byte recovers that integer coordinate.
+            out.add(icon(10+dye,p[0],p[2],8,name==null?null:name.value()));
+        }
+        out.add(icon(1,2,3,4,null));if(both)out.add(icon(1,3,3,12,null));return List.copyOf(out);
+    }
+    private static List<PlayMapPackets.Decoration> expected(ListTag rows,boolean rich,boolean tree,boolean both,boolean cold){
+        return tree?treeExpected(rows,both):rich?richExpected(rows,both):cold?cold():live(both);
+    }
+    private static void exercise(Path root,boolean locked,boolean rich)throws Exception{exercise(root,locked,rich,false);}
+    private static void exercise(Path root,boolean locked,boolean rich,boolean tree)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         var path=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
-        var rawRows=rich?RICH_RAW:RAW;var packedRows=rich?RICH_PACKED:PACKED;
-        file(path,data(locked,rawRows,new ListTag(10,List.of(frameRow(A,99,180)))));
+        var rawRows=tree?StockBannerTreeIndexTest.frameTreeRows(254):rich?RICH_RAW:RAW;
+        var receipt=StockBannerIndex.read(rawRows);
+        var packedRows=tree?(ListTag)receipt.pack():rich?RICH_PACKED:PACKED;
+        var source=data(locked,rawRows,new ListTag(10,List.of(frameRow(A,99,180))));
+        if(tree){
+            eq(receipt.capacity(),512);eq(receipt.listOnly(),false);eq(source.replaceableFrameSource(),true);
+            eq(rawRows.equals(packedRows),false);
+        }
+        file(path,source);
         byte[] original=Files.readAllBytes(path),after;
         var store=new ItemEntityAnvil(Files.createDirectories(root.resolve("dimensions/minecraft/overworld/entities")));
-        store.initializeIfAbsent(CENTER,List.of(physical(A,4),physical(B,5)),1,()->{});
+        // At the exact old combined 256-row limit, a third actual
+        // anchor has no reservation authority. It stays unchanged
+        // in its physical sidecar rather than reusing another receipt.
+        store.initializeIfAbsent(CENTER,tree?List.of(physical(A,4),physical(B,5),physical(new BlockPos(4,64,3),4)):
+                List.of(physical(A,4),physical(B,5)),1,()->{});
         var side=store.read(CENTER);
         var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-rescue"));
         var savedFrames=new ListTag(10,List.of(frameRow(A,101,90),frameRow(B,102,270)));
@@ -132,13 +160,21 @@ public final class StockTrackingBannerFixedFramesTest {
             try(var near=new Peer(maps,"near",OVER,3);var far=new Peer(maps,"far",OVER,800);var other=new Peer(maps,"other",END,3)){
                 var listed=Map.of(CENTER,1L);
                 owner.tick(List.of(),listed,0,2);
-                exact(near,rich?richExpected(rawRows,false):live(false),locked,true);exact(far,rich?richExpected(rawRows,false):live(false),locked,true);eq(other.out.size(),0);
+                exact(near,expected(rawRows,rich,tree,false,false),locked,true);
+                exact(far,expected(rawRows,rich,tree,false,false),locked,true);eq(other.out.size(),0);
                 eq(maps.snapshot(7).contents().banners(),packedRows);eq(maps.snapshot(7).contents().frames(),savedFrames);
+                eq(maps.snapshot(7).contents().bannerIndex(),receipt);
+                if(tree){
+                    eq(maps.snapshot(7).frameEntity(new BlockPos(4,64,3)),-1);
+                    eq(maps.snapshot(7).canReserveFrames(Set.of(),new BlockPos(4,64,3)),false);
+                    eq(((ListTag)maps.snapshot(7).contents().banners()).elements().size()+2,256);
+                }
                 eq(Arrays.equals(original,Files.readAllBytes(path)),true);
                 for(int t=1;t<=20;t++){
                     owner.tick(List.of(CENTER),listed,t,2);
                     if(t!=20){eq(near.out.size(),0);eq(far.out.size(),0);}
-                    else{exact(near,rich?richExpected(rawRows,true):live(true),locked,false);exact(far,rich?richExpected(rawRows,true):live(true),locked,false);}
+                    else{exact(near,expected(rawRows,rich,tree,true,false),locked,false);
+                        exact(far,expected(rawRows,rich,tree,true,false),locked,false);}
                     eq(other.out.size(),0);
                 }
                 // Repacking the independent saved banner index is not
@@ -152,6 +188,7 @@ public final class StockTrackingBannerFixedFramesTest {
         try(var world=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
             eq(Arrays.equals(after,Files.readAllBytes(path)),true);
             var maps=world.stockMapScaling();eq(maps.snapshot(7).contents().banners(),packedRows);
+            eq(maps.snapshot(7).contents().bannerIndex(),StockBannerIndex.read(packedRows));
             eq(maps.snapshot(7).contents().frames(),savedFrames);eq(maps.snapshot(7).locked(),locked);
             eq(Arrays.equals(maps.snapshot(7).contents().colors().value(),COLORS),true);
             var uuid=new UUID(1290,1);var inv=new PlayerInventory<Stack>();
@@ -162,7 +199,7 @@ public final class StockTrackingBannerFixedFramesTest {
             files.save(uuid,raw);
             var inventory=new StockPlayInventoryOwner(files.load(uuid).orElseThrow().data(),0,()->true,null,maps,world.stockPlayerInventory());
             // Outside the raster: even the unlocked cold map has no drawing.
-            try(var peer=new Peer(maps,"cold",OVER,800,inventory)){exact(peer,rich?richExpected(packedRows,true):cold(),locked,true);}
+            try(var peer=new Peer(maps,"cold",OVER,800,inventory)){exact(peer,expected(packedRows,rich,tree,true,true),locked,true);}
         }
     }
     private static void bounds(){
@@ -196,13 +233,35 @@ public final class StockTrackingBannerFixedFramesTest {
         eq(before.validFrameReplacement(valid),true);
         eq(before.validFrameReplacement(data(true,RAW,valid.contents().frames())),false);
         eq(before.validFrameReplacement(data(true,new ListTag(10,List.of(WHITE)),valid.contents().frames())),false);
+        // The tree owner is precisely literal and locked. Existing
+        // combined raw row budget and same anchor CAS are unchanged.
+        var tree=StockBannerTreeIndexTest.frameTreeRows(254);
+        var treeSource=data(true,tree,frameRows);
+        eq(treeSource.replaceableFrameSource(),true);
+        eq(data(false,tree,frameRows).replaceableFrameSource(),false);
+        eq(data(false,tree,frameRows).dryRasterSource(),false);
+        var replaced=treeSource.replaceFrame(A,101,90);
+        eq(treeSource.validFrameReplacement(replaced),true);
+        var coldOnly=data(true,replaced.contents().banners(),replaced.contents().frames());
+        eq(coldOnly.contents().bannerIndex().equals(replaced.contents().bannerIndex()),false);
+        eq(treeSource.validFrameReplacement(coldOnly),false);
+        var full=treeSource.insertFrame(B,102,270);eq(full!=null,true);
+        eq(full.insertFrame(new BlockPos(4,64,3),103,90),null);
+        var richTree=new ArrayList<>(tree.elements());var first=(CompoundTag)richTree.getFirst();
+        var fields=new HashMap<>(first.children());fields.put("name",tag("{text:'bold',bold:1b}"));
+        richTree.set(0,new CompoundTag(fields));
+        eq(data(true,new ListTag(10,richTree),frameRows).replaceableFrameSource(),false);
+        var tooWide=StockBannerTreeIndexTest.frameTreeRows(256);
+        eq(data(true,tooWide,null).insertFrame(A,101,90),null);
+        eq(data(true,tooWide,frameRows).replaceableFrameSource(),false);
     }
     public static void main(String[] args)throws Exception{
         bounds();var root=Files.createTempDirectory("stock-tracking-banner-frame");
         try{
             exercise(root.resolve("locked"),true,false);exercise(root.resolve("unlocked"),false,false);
             exercise(root.resolve("rich-locked"),true,true);exercise(root.resolve("rich-unlocked"),false,true);
-            System.out.println("canonical passive banners + frames: eight physical frames, sixteen live and four cold exact packets; independent packed order; reactive/budget/CAS refusals");
+            exercise(root.resolve("tree-locked"),true,false,true);
+            System.out.println("canonical passive banners + frames: ten physical frame receipts, twenty live and five cold exact packets; locked 254-row native banner tree at cap512 independent of two actual anchors, third/budget/rich/unlocked/CAS refusals");
         }finally{try(var paths=Files.walk(root)){for(var f:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 }

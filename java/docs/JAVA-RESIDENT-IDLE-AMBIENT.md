@@ -132,3 +132,41 @@ Ten previous suites pass, including 4,800 explicit native idle rows,
 constructor and orb private-stream controls. This is the narrow actual
 production saved idle sound subset, not full natural/fresh/death or mob
 AI parity, native global sound order or performance parity.
+
+## Selected saved chicken before first due lay
+
+The ordinary production saved-root subset now also admits a canonical
+persistent adult chicken with NoAI, NoGravity, positive ordinary
+motion zeros and no rider. Native `Mob.built` draws the chicken's
+initial `6000 + next_int_below(6000)` timer after UUID and yaw.
+Native `load_from` overrides it only where a saved field is present.
+The selected constructor receipt retains that draw in its post-birth
+private state; a missing timer initializes from the native constructor,
+a typed saved positive timer within the stock range remains as saved.
+A jockey, baby, malformed/out-of-range timer, or unproved variant
+never selects this private stream. Other ordinary roots still reject
+the chicken-only saved fields.
+
+Before the first due egg turn, the existing strict held dry stationary
+isolation and ambient sound path apply. When the timer reaches one at
+entry, the production private receipt retires before any ambient draw
+on that next unproved lay turn. It cannot start again in that live
+body; broad fresh egg/drop RNG and the legacy gift path stay unchanged.
+No new recipient, authority, entity birth, ticket or replay surface
+is admitted by this change. The fully seeded fixture's common ambient
+and egg stream is unchanged.
+
+`OnlineSavedChickenIdleTest` uses the actual stock factory and physical
+Anvil rows, all three stock variants, classic and picky sounds and
+both audible/Silent controls. Independent Java Random constructor and
+native ambient recurrence compare 1,620 pre-lay body states and nine
+exact positional packet bodies; unload/reload produces three new
+constructor receipts while retaining the three saved countdowns.
+Six noncanonical timer/variant/jockey/baby checks refuse. The first
+due legacy brown egg still persists while the selected private source
+ends and its fresh item RNG remains disabled. Another independent
+exclusive cold owner compares 270 pre-lay turns and two packets; the
+actual recorded factory remains legacy. The historical actual factory
+uses the wrong UUID-derived timer when the saved timer is absent.
+This is a source-derived native constructor and pre-lay receipt, not
+a claim of native full chicken gift/level order or fresh-drop parity.

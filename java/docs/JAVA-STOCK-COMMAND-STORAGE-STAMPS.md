@@ -26,21 +26,26 @@ Native malformed-file partial loading and partially-mutated in-memory
 path failures are **not** simulated by this durable Java owner.
 
 The existing read-only `CommandStorageReader` can expose the real
-namespace stamp. Every stamp check also validates the actual world
-owner/lease and lazily resolves that namespace; detached readers have no
-stamp and retain the old uncached behavior. `StockDataCommands` uses
+namespace stamp and an opaque immutable-image version receipt. Every
+receipt check also validates the actual world owner/lease and lazily
+resolves that namespace; detached readers have no version receipt and
+retain the old uncached behavior. A held staged edit takes its native
+stamp at begin, but can publish a new immutable image at that same
+stamp. Each actual image publication changes the version receipt as
+well. A read between begin and finish therefore cannot cache the old
+image under the committed version. `StockDataCommands` uses
 the typed edit cut for its existing remove/modify and execute-store
 paths (root merge still calls the existing root set only on real
 change, and source evaluation remains first). The selected stock
 `StockBlockLoot.LensPredicates` storage numeric provider now lends the
-cached immutable scalar for the same namespace stamp; an altered
-namespace re-evaluates the exact existing typed path. This is a scoped
+cached immutable scalar for the same namespace version; an altered
+stamp or committed image re-evaluates the exact existing typed path. This is a scoped
 numeric value loan, not native general region-wide map/scoreboard
 lending, plugin capability or new command authority. No new execution
 path, wire, permission or registry admission is introduced.
 
 `StockStorageStampLensOwnerTest`: actual saved owner source-projected
-stamps 0..14, missing/known lazy loads, no-op held edit/root merge/root
+stamps 0..15, same-stamp committed-image observation and refresh, missing/known lazy loads, no-op held edit/root merge/root
 set, missing target/delete/always-store, independent namespace, late
 failed staged edit byte preservation, stale receipt and physical stale
 image refusal (no external overwrite), unversioned fallback, cached

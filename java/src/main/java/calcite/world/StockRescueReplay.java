@@ -66,8 +66,9 @@ final class StockRescueReplay implements AutoCloseable {
     private record RegionPlan(boolean missing, List<ChunkTarget> chunks) {
         boolean needsWrite() { return missing || chunks.stream().anyMatch(ChunkTarget::changed); }
     }
+    private record OmittedReadOnly(RegionTarget region,ChunkPos position,String digest) {}
     private record Prepared(RescueJournalPlan.Plan plan, List<FileTarget> files, Map<RegionTarget,RegionPlan> regions,
-                            List<LargeTerrain> oversized) {}
+                            List<LargeTerrain> oversized,List<OmittedReadOnly> omittedReadOnly,String omittedLevelDigest) {}
     @FunctionalInterface interface AfterWrite { void applied(String key) throws IOException; }
     @FunctionalInterface interface BeforeWrite { void keep(Path target) throws IOException; }
 
@@ -261,6 +262,12 @@ final class StockRescueReplay implements AutoCloseable {
             // Preserve each exact region before-image before the first such force/rewrite.
             if(ready.plan.markedPast()){
                 for(var target:ready.regions.keySet())before.keep(target.path());
+                // Read-only omitted slots have no replacement region;
+                // archive the observed whole MCA without reissuing or
+                // forcing any world file.
+                var observed=new java.util.LinkedHashSet<Path>();
+                for(var omitted:ready.omittedReadOnly)observed.add(omitted.region().path());
+                for(var path:observed)before.keep(path);
                 for(var row:ready.files)before.keep(row.path());
                 if(ready.plan.timedClockBackupDigest()!=null)verifyCompletedTimedMetadata(ready);
                 if(ready.plan.timedOversized())verifyCompletedTimedOversized(ready);
@@ -278,6 +285,10 @@ final class StockRescueReplay implements AutoCloseable {
         var checked=new java.util.HashSet<Path>();
         for(var key:ready.regions.keySet())
             requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),checked);
+        for(var row:ready.omittedReadOnly){
+            var key=row.region();
+            requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),checked);
+        }
     }
 
     private void verifyTimedOversizedFiles(Prepared ready)throws IOException{
@@ -326,6 +337,10 @@ final class StockRescueReplay implements AutoCloseable {
     private void verifyCompletedTimedOversized(Prepared ready)throws IOException{
         verifyTimedOversizedPins(ready);
         verifyTimedOversizedFiles(ready);
+        if(ready.omittedLevelDigest()!=null&&!ready.omittedLevelDigest().equals(SavedWorldWritePlan.digest(read(world.resolve("level.dat")))))
+            throw new IOException("native timed omitted-only level identity changed before retirement");
+        for(var row:ready.omittedReadOnly)if(!row.digest().equals(omittedReadOnlyDigest(world,row.region(),row.position(),true)))
+            throw new IOException("native timed omitted-only slot changed before retirement: "+row.position());
         for(var entry:ready.regions.entrySet()){
             var key=entry.getKey();
             requireDirectories(world,key.folder());
@@ -417,11 +432,18 @@ final class StockRescueReplay implements AutoCloseable {
         requireDirectory(world);
         StorageProviderPin.requireAnvil(world);
         var plan = RescueLevelIdentity.plan(world,level,journals,fingerprint);
+        String omittedLevelDigest=null;
+        if(plan.timedOversizedOnly()){
+            var read=RescueJournalFrames.read(journals.values().iterator().next());
+            omittedLevelDigest=read.header().levelHash();
+            if(!omittedLevelDigest.equals(SavedWorldWritePlan.digest(read(world.resolve("level.dat")))))
+                throw new IOException("native timed omitted-only level identity changed during preflight");
+        }
         if(selection!=null&&(!selection.witness().equals(plan.timedWitness())||
                 !plan.markedKeys().containsAll(selection.older())))
             throw new IOException("native timed written-past mark/selection differs from its persisted plan");
         if(selection!=null&&(!plan.oversizedTerrain().containsAll(selection.oversizedNewer())
-                ||!selection.older().containsAll(selection.oversizedNewer())
+                ||!plan.timedOversizedOnly()&&!selection.older().containsAll(selection.oversizedNewer())
                 ||!plan.timedOversized()&&!selection.oversizedNewer().isEmpty()))
             throw new IOException("native timed oversized newer selection differs");
         var retained=new java.util.HashSet<String>();
@@ -484,13 +506,34 @@ final class StockRescueReplay implements AutoCloseable {
         }
         var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
         var oversized=new LinkedHashMap<String,Boolean>();
+        var omittedReadOnly=new ArrayList<OmittedReadOnly>();
         for(String key:plan.oversizedTerrain()){
             // Omitted-only slots still name ordinary Anvil stores, never a pinned provider.
             String name=key.substring(0,key.lastIndexOf('/'));
             Path folder=resolveTarget(world,name);
             requireAnvilFolder(world,name,folder,checkedDimensions);
             replayDirectories(world,folder,false);
-            oversized.put(key,false);
+            if(plan.timedOversizedOnly()){
+                var slot=RescueJournalPlan.oversizedOnlySlot(key);
+                var at=slot.position();var region=new RegionTarget(folder,at.regionX(),at.regionZ());
+                String original=selection==null?null:selection.fileDigests().get(key);
+                String observed=omittedReadOnlyDigest(world,region,at,privateCopy);
+                if(selection!=null&&!observed.equals(original))
+                    throw new IOException("native timed omitted-only current raw slot/header differs: "+key);
+                // Re-open with exact same body/header digest before choosing
+                // the native read-only suppression disposition.
+                try(var file=AnvilRegionFile.openReadOnly(folder,at.regionX(),at.regionZ())){
+                    byte[] raw=file.readJournalRecord(at).orElseThrow(()->new IOException("native timed omitted-only slot missing: "+key));
+                    if(file.isExternal(at)||!observed.equals(RescueJournalPlan.omittedOnlyTerrainDigest(file.timestamp(at),raw)))
+                        throw new IOException("native timed omitted-only slot changed during selection: "+key);
+                    boolean newer=(long)file.timestamp(at)>=plan.timedWitness().second();
+                    if(selection!=null&&newer!=selection.oversizedNewer().contains(key))
+                        throw new IOException("native timed omitted-only header selection differs: "+key);
+                    if(newer)oversizedNewer.add(key);else oversized.put(key,false);
+                }
+                fileDigests.put(key,observed);
+                omittedReadOnly.add(new OmittedReadOnly(region,at,observed));
+            }else oversized.put(key,false);
         }
         for (var batch : plan.regions()) {
             Path folder = resolveTarget(world, batch.folder());
@@ -594,7 +637,24 @@ final class StockRescueReplay implements AutoCloseable {
             plan=plan.withOlder(plan.markedKeys().stream().filter(retained::contains).toList()).withTimedFiles(fileDigests).withTimedOversizedNewer(oversizedNewer);
         }
         return new Prepared(plan,files,regions,oversized.entrySet().stream()
-                .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList());
+                .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList(),List.copyOf(omittedReadOnly),omittedLevelDigest);
+    }
+
+    /** A wholly omitted timed saver observes existing stock inline
+     * records and their exact signed header, without a replacement
+     * target, sidecar or region rewrite. */
+    private static String omittedReadOnlyDigest(Path world,RegionTarget key,ChunkPos at,boolean privateCopy)throws IOException{
+        requireDirectories(world,key.folder());
+        requireRegular(key.path());if(privateCopy)requireUnshared(key.path());
+        if(attributesIfPresent(key.folder().resolve(at.externalFilename()))!=null)
+            throw new IOException("native timed omitted-only external sidecar refused: "+at);
+        try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){
+            if(!region.diagnostics().isEmpty()||region.isExternal(at))
+                throw new IOException("native timed omitted-only requires intact inline region: "+at);
+            byte[] raw=region.readJournalRecord(at).orElseThrow(()->new IOException("native timed omitted-only slot missing: "+at));
+            RescueJournalPlan.validateRetainedTerrain(at,raw);
+            return RescueJournalPlan.omittedOnlyTerrainDigest(region.timestamp(at),raw);
+        }
     }
 
     /** Actual preceding level body is a read-only witness, never

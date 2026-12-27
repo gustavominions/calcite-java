@@ -182,6 +182,7 @@ public final class StockStorageLootLensOwnerTest {
                     var counted=new SavedWorldStart.CommandStorageReader(){
                         public CompoundTag read(String namespace,String path)throws java.io.IOException{lensReads.incrementAndGet();return actualReader.read(namespace,path);}
                         public long namespaceStamp(String namespace,String path)throws java.io.IOException{return actualReader.namespaceStamp(namespace,path);}
+                        public Object namespaceVersion(String namespace,String path)throws java.io.IOException{return actualReader.namespaceVersion(namespace,path);}
                     };
                     var lentLoot=loot.withSelectedStorageBlockLoot(save.dataPacks(),counted,save.scoreReader());
                     var noLoanDraw=new java.util.Random(1){@Override protected int next(int bits){throw new AssertionError("selected storage value drew RNG");}};

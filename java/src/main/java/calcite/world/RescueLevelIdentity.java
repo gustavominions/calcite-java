@@ -216,6 +216,10 @@ final class RescueLevelIdentity {
         var plan=RescueJournalPlan.plan(level,original.bytes(),journals,fingerprint,RescuePastMarks.names(world));
         if(plan.allPastMark()!=null)RescuePastMarks.requireAll(world,plan.allPastMark());
         if(plan.timedPastMark()!=null)plan=plan.withTimed(RescuePastMarks.requireTimed(world,plan.timedPastMark()));
+        if(plan.timedOversizedOnly()){
+            if(original.previous())throw new IOException("native timed omitted-only recovery requires the existing current level identity");
+            requireCurrent(original.bytes(),"level.dat");
+        }
         if(original.previous()){
             // Native recovery leaves the primary as-is when there is no
             // level record. Exact journal identity still uses the known

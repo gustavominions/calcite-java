@@ -83,6 +83,227 @@ public final class StructuredLitRetrogenResumeTest {
         try{direct(disk,gen);throw new AssertionError("bad source admitted: "+phrase);}
         catch(UnsupportedOperationException|IOException refused){check(refused.getMessage().contains(phrase),refused.toString());}
     }
+    private static final CompoundTag EMPTY_STRUCTURE=new CompoundTag(Map.of("starts",new CompoundTag(Map.of()),
+            "References",new CompoundTag(Map.of())));
+    private static ChunkNbtDocument oldGapSource(ChunkPos at,boolean old,String biome,CompoundTag structures){
+        var doc=ChunkNbtDocument.createFull(at,-4);
+        var fields=new LinkedHashMap<>(doc.tag().children());
+        fields.put("structures",structures);fields.put("isLightOn",new ByteTag((byte)(old?0:1)));
+        if(old){
+            fields.put("status",new StringTag("minecraft:noise_biomes"));
+            fields.put("retrogen",new CompoundTag(Map.of("target_status",new StringTag("minecraft:full"),
+                    "statuses_to_rerun",new ListTag(8,List.of(new StringTag("minecraft:biomes"),new StringTag("minecraft:terrain"),
+                            new StringTag("minecraft:features"))),"has_below_zero_retrogen",new ByteTag((byte)1))));
+            fields.put("blending_data",new CompoundTag(Map.of("min_section",new IntTag(0),"max_section",new IntTag(16))));
+            fields.put("fixture:old_gap",new IntTag(3243));
+        }
+        var reg=VanillaWorldRegistries.v26_4_1();
+        int biomeId=reg.biomes().decode(new StringTag(biome));
+        var quart=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes().size(),biomeId);
+        var blocksBiome=new RuntimePalette(RuntimePalette.Kind.BIOMES,reg.biomes().size(),biomeId);
+        var sections=new ArrayList<Tag>();
+        int stone=SurfaceAssets.state("minecraft:stone"),deep=SurfaceAssets.state("minecraft:deepslate");
+        for(int y=-4;y<20;y++){
+            var blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates().size(),
+                    old?(y<0?deep:y<4?stone:0):SurfaceAssets.state("minecraft:bedrock"));
+            if(old&&y==4)for(int j=0;j<7;j++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                blocks.set(x,j,z,SurfaceAssets.state(j==6?"minecraft:grass_block":j>=3?"minecraft:dirt":"minecraft:stone"));
+            var section=ChunkSectionNbt.create(y).withPalette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates(),blocks)
+                    .withPalette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes(),quart)
+                    .withPalette(RuntimePalette.Kind.BIOMES,reg.biomes(),blocksBiome);
+            sections.add(section.tag());
+        }
+        fields.put("sections",new ListTag(10,sections));return doc.withTag(new CompoundTag(fields));
+    }
+    private static Map<ChunkPos,FreshStockDecoration.Column> drainGap(ChunkPos at,TicketedStockChunks.SavedRead.Resume resume){
+        int feature=0;
+        for(;;){
+            var next=resume.cohort().nextDecoration();
+            if(next!=null){check(next.equals(at),"positive old terrain tried a neighboring feature");feature++;}
+            if(!resume.cohort().advance())break;
+        }
+        check(feature==1,"exact single center feature pass");
+        check(resume.cohort().lateDecorations().isEmpty(),"unexpected late write");
+        return resume.cohort().take().orElseThrow();
+    }
+    private static void parkedTerrainGap(Path root,Path folder,ChunkPos at,FreshWorldTerrain.StructureProof proof,
+                    SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockWorldGeneration.Structures assets,
+                    ClimateBiomeSource source,FreshWorldTerrain world)throws Exception{
+        var old=with(oldGapSource(at,true,"minecraft:plains",proof.structures()),"status",new StringTag("minecraft:terrain"));
+        var reg=VanillaWorldRegistries.v26_4_1();var rows=new ArrayList<Tag>();
+        int gold=SurfaceAssets.state("minecraft:gold_block"),voidBiome=reg.biomes().decode(new StringTag("minecraft:the_void"));
+        for(var section:old.sections()){
+            if(section.y()!=-3){rows.add(section.tag());continue;}
+            var blocks=section.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).orElseThrow();
+            var quarts=section.palette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes()).orElseThrow();
+            var blockBiomes=section.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).orElseThrow();
+            blocks.set(8,12,8,gold);quarts.set(2,1,2,voidBiome);blockBiomes.set(8,4,8,voidBiome);
+            rows.add(section.withPalette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates(),blocks)
+                    .withPalette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes(),quarts)
+                    .withPalette(RuntimePalette.Kind.BIOMES,reg.biomes(),blockBiomes).tag());
+        }
+        old=with(old,"sections",new ListTag(10,rows));
+        var post=new ArrayList<Tag>();
+        for(int y=-4;y<20;y++)post.add(y==-3?new ListTag(2,List.of(new ShortTag((short)(2<<8|4<<4|3))))
+                :new ListTag(0,List.of()));
+        old=with(old,"PostProcessing",new ListTag(9,post));
+        var blockTick=new calcite.game.ScheduledBlockTicks.Saved(SurfaceAssets.state("minecraft:deepslate"),
+                new calcite.game.BlockPos((at.x()<<4)+1,-29,(at.z()<<4)+3),0,1);
+        var fluidTick=new calcite.game.ScheduledBlockTicks.Saved(1,new calcite.game.BlockPos((at.x()<<4)+2,-27,(at.z()<<4)+4),0,2);
+        var tags=new LinkedHashMap<>(old.tag().children());
+        tags.putAll(TICKS.pack(0,new SavedChunkTicks.Queues(List.of(blockTick),List.of(fluidTick))).children());
+        old=old.withTag(new CompoundTag(tags));
+        var terrain=SavedChunkFeed.decodeStockForLighting(with(old,"status",new StringTag("minecraft:full")),BOUNDS).world();
+        terrain.primeHeightmaps(EnumSet.allOf(WorldChunk.Heightmap.class));
+        var heights=new LinkedHashMap<String,Tag>();
+        for(var kind:WorldChunk.Heightmap.values())heights.put(kind.name(),new LongArrayTag(terrain.heightWords(kind)));
+        old=with(old,"Heightmaps",new CompoundTag(heights));
+        check(LegacyProtoCompletion.structuredGapTerrainSource(old,-64,24)&&!LegacyProtoCompletion.structuredGapPreTerrainSource(old,-64,24),
+                "positive parked TERRAIN shape");
+        check(!LegacyProtoCompletion.structuredGapTerrainSource(with(old,"Heightmaps",new CompoundTag(Map.of())),-64,24),
+                "missing WG heightmaps refused");
+        var halo=new LinkedHashMap<ChunkPos,byte[]>();var controls=new ArrayList<ChunkNbtDocument>();
+        for(var p:FeatureDependencyPlan.window(at,8)){
+            var doc=p.equals(at)?old:oldGapSource(p,false,"minecraft:plains",world.savedStructures(p));
+            write(folder,doc);if(!p.equals(at))halo.put(p,doc.bytes());controls.add(with(doc,"structures",EMPTY_STRUCTURE));
+        }
+        byte[] fullBytes,packet;
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+            var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+            var columns=drainGap(at,resume);
+            var retained=columns.get(at).terrain().noiseBiomes();var sourceQuarts=SavedTerrainColumns.quarts(old,LEVEL);
+            check(retained.size()==24,"all parked quart containers retained");
+            for(int i=0;i<24;i++){
+                var have=RuntimePalette.unpack(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes().size(),retained.get(i));
+                for(int n=0;n<64;n++)check(have.get(n)==sourceQuarts.get(i).get(n),"parked quart changed");
+            }
+            for(var section:old.sections()){
+                var savedBiomes=section.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).orElseThrow();
+                for(int y=0;y<16;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                    check(columns.get(at).terrain().column().biome(x,section.y()*16+y,z)==savedBiomes.get(x,y,z),"parked upscaled biome changed");
+            }
+            check(columns.get(at).terrain().column().block(8,-36,8)==gold,"old below-zero terrain marker regenerated");
+            var originalTicks=SavedChunkTicks.WORLDGEN.read(at,old.tag());
+            check(columns.get(at).ticks().blocks().containsAll(originalTicks.blocks())&&columns.get(at).ticks().fluids().containsAll(originalTicks.fluids())
+                    &&columns.get(at).terrain().postProcessing().get(1).contains(2<<8|4<<4|3),"parked ticks or post mark lost");
+            var result=resume.finish().save(columns).orElseThrow();
+            var control=controls.stream().filter(d->d.position().equals(at)).findFirst().orElseThrow();
+            var independent=FreshStockDecoration.open(at,DIM,SEED,LEVEL,source,surfaces,carvers,facts,null,false,controls);
+            while(independent.advance()){}
+            var expected=LegacyProtoCompletion.merge(control,FreshStockLighting.finish(at,independent.take().orElseThrow(),true,TICKS,0),BOUNDS);
+            expected=with(expected,"structures",proof.structures());
+            fullBytes=expected.bytes();packet=SavedChunkFeed.decodeStock(expected,BOUNDS).packet().encode();
+            check(Arrays.equals(result.document().bytes(),fullBytes)&&Arrays.equals(result.packet().encode(),packet)
+                    &&Arrays.equals(read(folder,at),fullBytes),"parked positive TERRAIN wrong saved output");
+            var oldBlocks=SavedTerrainColumns.blocks(old,LEVEL);var newBlocks=SavedTerrainColumns.blocks(result.document(),LEVEL);
+            for(int i=64*256;i<oldBlocks.length;i++)check(oldBlocks[i]==newBlocks[i],"parked old y>=0 changed");
+            check(result.ticks().blocks().contains(blockTick)&&result.ticks().fluids().contains(fluidTick)
+                    &&SavedPostProcessing.hasMarks(result.document()),"physical parked ticks/mark lost");
+        }
+        try(var owner=SavedWorldStart.open(root)){
+            var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+            var cold=disk.load(at).orElseThrow();
+            check(Arrays.equals(cold.document().bytes(),fullBytes)&&Arrays.equals(cold.packet().encode(),packet),"parked positive TERRAIN cold mismatch");
+        }
+        for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"parked positive TERRAIN wrote neighbor");
+        System.out.println("parked positive village TERRAIN: "+fullBytes.length+" NBT / "+packet.length+
+                " packet bytes, 1536 retained quarts / 98304 upscaled biome cells, gold marker, two ticks, post mark, one feature step, 288 physical FULL inputs unchanged");
+    }
+
+    private static void gap(SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockWorldGeneration.Structures assets,
+                            ClimateBiomeSource source,FreshWorldTerrain world)throws Exception{
+        var at=new ChunkPos(6,7);var proof=world.structureProof(at);
+        var crossing=new ChunkPos(4,8);var crossingProof=world.structureProof(crossing);
+        check(proof.adapted()&&world.noPlacementVillageGap(at)&&!world.noPlacementVillageGap(crossing)
+                &&crossingProof.adapted()&&((CompoundTag)crossingProof.structures().children().get("starts")).children().isEmpty(),
+                "actual positive reference-only village gap and intersecting control");
+        var root=Files.createTempDirectory("structured-gap-retrogen");
+        try{
+            SavedWorldStartTest.setUp(root);settings(root);var folder=root.resolve("dimensions/minecraft/overworld/region");
+            for(String biome:List.of("minecraft:plains","minecraft:the_void")){
+                var halo=new LinkedHashMap<ChunkPos,byte[]>();var controls=new ArrayList<ChunkNbtDocument>();
+                var original=oldGapSource(at,true,biome,proof.structures());
+                check(LegacyProtoCompletion.structuredGapPreTerrainSource(original,-64,24),"positive old terrain shape");
+                for(var p:FeatureDependencyPlan.window(at,8)){
+                    var doc=p.equals(at)?original:oldGapSource(p,false,biome,world.savedStructures(p));write(folder,doc);
+                    if(!p.equals(at))halo.put(p,doc.bytes());controls.add(with(doc,"structures",EMPTY_STRUCTURE));
+                }
+                byte[] fullBytes,packet;
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    if(biome.equals("minecraft:plains")){
+                        check(((TicketedStockChunks.SavedRead.Loaded)disk.readForTicket(at,new AtomicBoolean(false),gen,null)).body().isEmpty(),
+                                "withdrawn positive gap");
+                        try{disk.readForTicket(at,new AtomicBoolean(true),p->{throw new AssertionError("foreign generator activated");},null);
+                            throw new AssertionError("foreign generator admitted positive gap");
+                        }catch(IOException refused){check(refused.getMessage().contains("requires its stock generation owner"),refused.toString());}
+                        var outer=new ChunkPos(at.x()-8,at.z()-8);var old=ChunkNbtDocument.read(halo.get(outer));
+                        clear(folder,outer);
+                        try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("missing gap proof admitted");}
+                        catch(UnsupportedOperationException refused){check(refused.getMessage().contains("complete physical 17x17 slot"),refused.toString());}
+                        write(folder,old);
+                        var altered=new CompoundTag(Map.of("starts",new CompoundTag(Map.of()),"References",
+                                new CompoundTag(Map.of("minecraft:village_plains",new LongArrayTag(new long[]{outer.pack()})))));
+                        write(folder,with(original,"structures",altered));
+                        try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("wrong gap ref admitted");}
+                        catch(UnsupportedOperationException refused){check(refused.getMessage().contains("center influence differs from stock proof"),refused.toString());}
+                        write(folder,original);
+                        var stale=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+                        var body=drainGap(at,stale);write(folder,with(old,"fixture:newer",new IntTag(1821)));
+                        try{stale.finish().save(body);throw new AssertionError("stale gap proof published");}
+                        catch(IOException refused){check(refused.getMessage().contains("physical source changed"),refused.toString());}
+                        write(folder,old);
+                        check(Arrays.equals(read(folder,at),original.bytes()),"positive gap refusal controls preserved source");
+                    }
+                    var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+                    var result=resume.finish().save(drainGap(at,resume)).orElseThrow();
+                    var control=controls.stream().filter(d->d.position().equals(at)).findFirst().orElseThrow();
+                    // Independent ordinary old-terrain owner with no structures. The
+                    // distant actual village adapter is above the below-zero work;
+                    // it must not change the completed old-range result.
+                    var independent=FreshStockDecoration.strictLegacyBorder(at,DIM,SEED,LEVEL,source,surfaces,carvers,facts,controls);
+                    while(independent.advance()){}
+                    var expected=LegacyProtoCompletion.merge(control,FreshStockLighting.finish(at,independent.take().orElseThrow(),true,TICKS,0),BOUNDS);
+                    expected=with(expected,"structures",proof.structures());
+                    fullBytes=expected.bytes();packet=SavedChunkFeed.decodeStock(expected,BOUNDS).packet().encode();
+                    check(Arrays.equals(result.document().bytes(),fullBytes)&&Arrays.equals(read(folder,at),fullBytes)
+                                    &&Arrays.equals(result.packet().encode(),packet),
+                            "actual village gap lost retained structures or differed in old terrain/light");
+                    var oldBlocks=SavedTerrainColumns.blocks(original,LEVEL);var freshBlocks=SavedTerrainColumns.blocks(result.document(),LEVEL);
+                    int changed=0;
+                    for(int i=0;i<oldBlocks.length;i++)if(oldBlocks[i]!=freshBlocks[i]){
+                        check(i<64*256,"old y>=0 changed");changed++;
+                    }
+                    check(changed>0&&result.document().tag().children().get("structures").equals(proof.structures()),"old source exact starts/refs and real terrain");
+                    System.out.println("positive village gap "+biome+": "+fullBytes.length+" NBT / "+packet.length+
+                            " packet bytes, "+changed+" changed below-zero cells, 288 physical FULL inputs unchanged");
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var cold=disk.load(at).orElseThrow();
+                    check(Arrays.equals(cold.document().bytes(),fullBytes)&&Arrays.equals(cold.packet().encode(),packet),"positive old village gap cold exact");
+                }
+                for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"positive old terrain wrote neighbor");
+            }
+            parkedTerrainGap(root,folder,at,proof,surfaces,carvers,facts,assets,source,world);
+            // Same actual village structure data but a center with an
+            // intersecting native jigsaw piece must not use the gap owner.
+            var crossed=oldGapSource(crossing,true,"minecraft:plains",crossingProof.structures());
+            check(LegacyProtoCompletion.structuredGapPreTerrainSource(crossed,-64,24),"intersecting reference source shape");
+            for(var p:FeatureDependencyPlan.window(crossing,8))write(folder,p.equals(crossing)?crossed:
+                    oldGapSource(p,false,"minecraft:plains",world.savedStructures(p)));
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                try{disk.readForTicket(crossing,new AtomicBoolean(true),gen,null);throw new AssertionError("intersecting village admitted");}
+                catch(UnsupportedOperationException refused){check(refused.getMessage().contains("would require piece placement"),refused.toString());}
+                check(Arrays.equals(read(folder,crossing),crossed.bytes()),"intersecting source preserved");
+            }
+            System.out.println("structured village gap: 3 physical/cold FULL+packet pairs, 6 refusal controls, no neighboring write");
+            System.out.println("ok");
+        }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
+    }
+
     public static void main(String... args)throws Exception{
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS",
                 "CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
@@ -93,6 +314,7 @@ public final class StructuredLitRetrogenResumeTest {
                 JigsawPools.openStock(verified),StockStructureTemplates.open(verified));
         var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome","minecraft:plains"));
         var world=FreshWorldTerrain.withStructures(DIM,SEED,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
+        if(args.length==1&&args[0].equals("gap")){gap(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
         var proof=world.structureProof(CENTER);
         var starts=(CompoundTag)proof.structures().children().get("starts");
         var refs=(CompoundTag)proof.structures().children().get("References");

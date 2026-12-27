@@ -51,8 +51,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ledger", type=Path, default=Path(__file__).resolve().parent.parent / "docs/upstream/0a957126-delta.json")
     parser.add_argument("--json", action="store_true", help="emit machine-readable counts")
+    parser.add_argument("--pending", action="store_true", help="include pending native revision IDs, states and subjects")
     args = parser.parse_args()
-    status = summarize(json.loads(args.ledger.read_text(encoding="utf-8")))
+    ledger = json.loads(args.ledger.read_text(encoding="utf-8"))
+    status = summarize(ledger)
+    if args.pending:
+        status["pending_revisions"] = [
+            {"commit": row["commit"], "status": row["functional_port_audit"], "subject": row["subject"]}
+            for row in ledger["commits"] if row["functional_port_audit"] in PENDING
+        ]
     if args.json:
         print(json.dumps(status, indent=2, sort_keys=True))
         return
@@ -64,6 +71,9 @@ def main():
     print(f"pending revisions touch {status['distinct_native_production_calx_paths_touched_by_pending']} distinct native production .calx paths")
     print(f"separate: {status['native_qa']} native QA, {status['non_java']} non-Java, {status['deferred_performance']} performance")
     print("evidence coverage is not full port completion, a Java file count, or official-client parity")
+    if args.pending:
+        for row in status["pending_revisions"]:
+            print(f"{row['commit'][:8]} {row['status']}: {row['subject']}")
 
 
 if __name__ == "__main__":

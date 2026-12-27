@@ -484,6 +484,8 @@ final class OnlineServer {
                         var playerTarget=calcite.command.StockPlayerTargetSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->calcite.command.StockPlayerTargetSuggestions.rosterNames(roster.get()));
                         if(playerTarget.isPresent())return playerTarget.orElseThrow();
+                        var storageKey=calcite.command.StockCommandStorageSuggestions.suggestions(request,operatorLevel(player.id()),dataCommands::completionKeys);
+                        if(storageKey.isPresent())return storageKey.orElseThrow();
                         var world=liveWorld.get();
                         var lootTable=calcite.command.StockLootTableSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->world==null?List.of():world.blockLoot().map(calcite.runtime.StockBlockLoot::commandLootTableNames).orElse(List.of()));

@@ -257,16 +257,21 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
      * No fresh placement, terrain generation or mob-generation code is called. */
     FreshWorldTerrain.StructureProof proveStructuredLitRetrogen(ChunkNbtDocument center,
                     List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds)throws IOException{
-        return proveStructuredRetrogen(center,physical,bounds,false);
+        return proveStructuredRetrogen(center,physical,bounds,0).proof();
     }
 
-    private FreshWorldTerrain.StructureProof proveStructuredRetrogen(ChunkNbtDocument center,
-                    List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds,boolean decorated)throws IOException{
-        String prefix=decorated?"structured decorated retrogen":"structured lit retrogen";
+    private record ProvenStructuredRetrogen(FreshWorldTerrain world,FreshWorldTerrain.StructureProof proof){}
+    private ProvenStructuredRetrogen proveStructuredRetrogen(ChunkNbtDocument center,
+                    List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds,int stage)throws IOException{
+        String prefix=switch(stage){case 0->"structured lit retrogen";case 1->"structured decorated retrogen";
+            case 2->"structured village gap retrogen";default->throw new IllegalArgumentException("structured proof stage");};
+        boolean admitted=switch(stage){case 0->LegacyProtoCompletion.structuredLitRetrogenSource(center,bounds);
+            case 1->LegacyProtoCompletion.structuredDecoratedRetrogenSource(center,bounds.minY(),bounds.sections());
+            case 2->LegacyProtoCompletion.structuredGapSource(center,bounds.minY(),bounds.sections());
+            default->false;};
         if(kind!=Kind.NOISE||!dimension.equals("minecraft:overworld")||!dimensionType.equals("minecraft:overworld")
                 ||!sky||!structures||structureAssets==null||!noise.equals("minecraft:overworld")
-                ||(decorated?!LegacyProtoCompletion.structuredDecoratedRetrogenSource(center,bounds.minY(),bounds.sections())
-                    :!LegacyProtoCompletion.structuredLitRetrogenSource(center,bounds)))
+                ||!admitted)
             throw new UnsupportedOperationException(prefix+" requires matching stock structure owner");
         var at=center.position();
         int limit=30_000_000>>4;
@@ -292,15 +297,31 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             if(!actual.savedStarts(pos).equals(physicalStarts))
                 throw new UnsupportedOperationException(prefix+" saved starts differ from stock proof at "+pos);
         }
-        return proof;
+        return new ProvenStructuredRetrogen(actual,proof);
     }
 
-    record StructuredDecoratedResume(Cohort cohort,FreshWorldTerrain.StructureProof proof){}
+    record StructuredRetrogenResume(Cohort cohort,FreshWorldTerrain.StructureProof proof){}
+    /** Exact positive reference-only old terrain whose native village
+     * pieces cannot be placed in this center. Fresh starts are identical to
+     * saved starts (so retro_starts neither introduces nor replaces one). */
+    StructuredRetrogenResume resumeStructuredGapRetrogen(ChunkNbtDocument center,List<ChunkNbtDocument> physical,
+                                                          SavedChunkFeed.Dimension bounds)throws IOException{
+        var admitted=proveStructuredRetrogen(center,physical,bounds,2);
+        var proof=admitted.proof();var actual=admitted.world();
+        var own=physical.stream().filter(doc->doc.position().equals(center.position())).findFirst().orElseThrow();
+        if(!java.util.Arrays.equals(center.bytes(),own.bytes()))
+            throw new IOException("structured village gap retrogen center changed during proof");
+        if(!actual.noPlacementVillageGap(center.position()))
+            throw new UnsupportedOperationException("structured village gap retrogen would require piece placement");
+        var cohort=FreshStockDecoration.positiveGapRetrogen(center.position(),noise,seed,level,source,surfaces,carvers,
+                facts,actual,proof,physical);
+        return new StructuredRetrogenResume(cohort,proof);
+    }
     /** Direct retained-column lighting handoff; no terrain, biome, feature,
      * structure placement or original mob job is acquired. */
-    StructuredDecoratedResume resumeStructuredDecoratedRetrogen(ChunkNbtDocument center,List<ChunkNbtDocument> physical,
+    StructuredRetrogenResume resumeStructuredDecoratedRetrogen(ChunkNbtDocument center,List<ChunkNbtDocument> physical,
                                                                   SavedChunkFeed.Dimension bounds)throws IOException{
-        var proof=proveStructuredRetrogen(center,physical,bounds,true);
+        var proof=proveStructuredRetrogen(center,physical,bounds,1).proof();
         var byPosition=new java.util.HashMap<ChunkPos,ChunkNbtDocument>();
         for(var doc:physical)byPosition.put(doc.position(),doc);
         var at=center.position();
@@ -328,7 +349,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 taken=true;return Optional.of(Map.copyOf(columns));
             }
         };
-        return new StructuredDecoratedResume(cohort,proof);
+        return new StructuredRetrogenResume(cohort,proof);
     }
 
     @Override public Cohort resumeStrictLegacyBorder(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {

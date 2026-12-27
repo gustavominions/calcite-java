@@ -26,8 +26,9 @@ family. The prior 257th tracked-count boundary was initially list-only;
 the next bounded extension (below) admits its same native tree receipt.
 A subsequent bounded unlocked source slice (below) admits exact native
 ordered raster removals and the same existing guarded item-on turn.
-The existing managed physical frame source proof still does not admit
-a tree. Existing ordinary literal and strict display/copy
+The original managed physical frame source proof excluded trees;
+the separate locked physical continuation below retains that proof
+for every other index and source bound. Existing ordinary literal and strict display/copy
 source gates, actor inventory, held banner proof, active recipients,
 physical save CAS and checkpoint/rescue remain unchanged. No new read,
 ticket, recipient, frame/guest authority or arbitrary key domain is
@@ -162,3 +163,45 @@ holders and exact pixel/marker cadence. Another physical click
 cannot create the 258th row; removal/reinsertion follows the same
 retained tree receipt and keeps the raster intact. All prior
 independent copy/display/physical frame limits remain unchanged.
+
+## locked physical frame coexistence with retained banner tree
+
+The native `MapData.read`, `tick_carried_by` and `pack` keep two
+independent JavaHashMaps for banners and frames. The canonical
+literal locked tracking-frame owner now admits an existing native
+banner tree, preserving its exact retained capacity, chain and
+node links through an actual frame replacement or growth. The
+existing frame-anchor receipt, map's stock dimension, pending
+reservation/physical map CAS, independent bounded list-only frame
+index, combined raw row cap256, actual existing recipients and
+checkpoint/rescue remain unchanged. This does not admit an
+unlocked physical frame with a banner tree, rich/dynamic tree
+labels, an arbitrary 257-row combined map, a frame tree, or
+destruction/unload semantics.
+
+`StockBannerTreeIndexTest --native-frame-tree` /
+`check_banner_index_tree.py` drives two independent tables through
+the pinned unmodified native C table engine. The exact physical
+fixture starts with 254 visible literal rows and a capacity512
+banner tree. A separate saved-frame insertion, actual same-anchor
+value replacement, and distinct anchor growth leave every live
+banner node/link/color and its packed chain intact. A cold read
+reconstructs both tables using the actual packed order. Native
+and Java agree over **258 operations, 307,658 bytes**, SHA-256
+`7bcdf38bfda66fc08bcd9429aea00db03edd7f2a9d17d9a59f15e7e2049c2b94`.
+
+`StockTrackingBannerFixedFramesTest` adds a true locked map in the
+existing disposable Overworld entity sidecar. Two actual fixed
+frames replace ID99 at its saved anchor with ID101 and reserve
+then grow a distinct ID102 anchor. A third actual anchor cannot
+reserve the 257th combined row, its original sidecar remains
+untouched, and no additional recipient is admitted. The two
+existing same-level packet sinks receive exact first and later
+marker/raster packets, the other-level sink receives none, and
+the cold packet takes the packed banner order rather than the
+prior live marker order. The map's exact physical checkpoint is
+recovered byte-for-byte; its cold tree is reconstructed instead
+of spuriously preserving prior links. The frame CAS refuses a
+replacement with reconstructed links even when the packed rows
+coincide, and rich/unlocked tree or over-cap combined sources
+remain refused.

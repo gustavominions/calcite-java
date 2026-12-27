@@ -84,6 +84,7 @@ final class RescueJournalPlan {
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
         boolean mixedTimed(){return timedWitness!=null&&!files.isEmpty()&&!regions.isEmpty();}
         boolean timedOversized(){return timedWitness!=null&&!oversizedTerrain.isEmpty();}
+        boolean timedOversizedOnly(){return timedOversized()&&files.isEmpty()&&regions.isEmpty();}
         boolean timedTerrainWitness(){return mixedTimed()||timedOversized();}
         // Homogeneous historical sidecars retain their exact format. The
         // mixed cut binds every admitted original file AND every targeted
@@ -92,6 +93,7 @@ final class RescueJournalPlan {
             var keys=new HashSet<String>();
             for(var row:files)keys.add(row.key());
             if(timedClockBackupDigest!=null)keys.add(CLOCK_BACKUP);
+            if(timedOversizedOnly())keys.addAll(oversizedTerrain);
             if(timedTerrainWitness())for(var region:regions)for(var edit:region.edits())
                 keys.add(terrainKey(region.folder(),edit.position()));
             return Set.copyOf(keys);
@@ -171,6 +173,7 @@ final class RescueJournalPlan {
         var latest = new LinkedHashMap<String,Seen>();
         var oversized=new LinkedHashMap<String,Long>();
         var timedOversizedSeen=new HashSet<String>();
+        var timedOversizedOnlySeen=new HashSet<String>();
         Log previous = null;
         String allPastMark=null,timedPastMark=null,timedClockBackupDigest=null;
         long tick = 0, batches = 0, torn = 0;
@@ -228,7 +231,8 @@ final class RescueJournalPlan {
                             // explicitly bound canonical saved-data owners.
                             // Other file classes, all-past metadata and external
                             // records stay unadmitted. A narrow timed newest
-                            // oversized cut needs an existing readable prior.
+                            // oversized replacement needs an existing readable prior;
+                            // a separate wholly omitted-only history is read-only.
                             boolean terrain=target.kind==Kind.TERRAIN&&payload.length<=255L*AnvilRegionFile.SECTOR_BYTES;
                             boolean player=timedPastMark!=null&&target.kind==Kind.PLAYER;
                             boolean saved=timedPastMark!=null&&target.kind==Kind.SAVED&&timedSavedKind(key)!=null;
@@ -239,9 +243,10 @@ final class RescueJournalPlan {
                         catch(AnvilCompression.SizeLimit quota){
                             if(mark!=null){
                                 if(timedPastMark==null||target.kind!=Kind.TERRAIN||!ordinaryTimedOversizedFolder(target.folder)
-                                        ||latest.get(key)==null||Long.compareUnsigned(latest.get(key).tick,record.tick())>=0)
+                                        ||latest.get(key)!=null&&Long.compareUnsigned(latest.get(key).tick,record.tick())>=0)
                                     throw unsupportedMark(log.name,mark);
                                 timedOversizedSeen.add(key);
+                                if(latest.get(key)==null)timedOversizedOnlySeen.add(key);
                             }
                             // CAL-3208: only the explicit gzip/deflate inflated stream limit of terrain.
                             // Framing/CRC, target, journal kind and compressed-size cap passed.
@@ -291,14 +296,16 @@ final class RescueJournalPlan {
                 }
             }
         }
+        boolean omittedOnly=timedPastMark!=null&&!timedOversizedOnlySeen.isEmpty()&&latest.isEmpty()
+                &&timedOversizedOnlySeen.equals(oversized.keySet());
         if(timedPastMark!=null&&!timedOversizedSeen.isEmpty()&&(!timedOversizedSeen.equals(oversized.keySet())
-                ||!latest.keySet().containsAll(oversized.keySet())
-                ||!ordinaryTimedOversizedMix(latest)))
+                ||!omittedOnly&&(!timedOversizedOnlySeen.isEmpty()
+                        ||!latest.keySet().containsAll(oversized.keySet())||!ordinaryTimedOversizedMix(latest))))
             throw unsupportedMark(previous.name,timedPastMark);
         if(timedPastMark!=null&&latest.keySet().stream().anyMatch(RescueJournalPlan::pairedMetadataKey)
                 &&(!pairedMetadata(latest.keySet())||timedClockBackupDigest==null))
             throw unsupportedMark(previous.name,timedPastMark);
-        if((allPastMark!=null||timedPastMark!=null)&&latest.isEmpty())throw unsupportedMark(previous.name,allPastMark!=null?allPastMark:timedPastMark);
+        if((allPastMark!=null||timedPastMark!=null)&&latest.isEmpty()&&!omittedOnly)throw unsupportedMark(previous.name,allPastMark!=null?allPastMark:timedPastMark);
         if (batches != 0) {
             String current = currentLevel == null ? "" : digest(currentLevel);
             if (!known.contains(current) && !saverKnown.contains(current))
@@ -336,6 +343,23 @@ final class RescueJournalPlan {
             return false;
         }
         return true;
+    }
+
+    /** Exact existing ordinary slot of the read-only omitted-only
+     * family. It is never inserted into the replacement region plan. */
+    record ReadOnlyTerrain(String folder,ChunkPos position){}
+    static ReadOnlyTerrain oversizedOnlySlot(String key)throws IOException{
+        var target=target(key);
+        if(target.kind!=Kind.TERRAIN||!ordinaryTimedOversizedFolder(target.folder))
+            throw new IOException("unsupported native timed omitted-only terrain slot");
+        return new ReadOnlyTerrain(target.folder,target.position);
+    }
+
+    /** Bind the original signed header and raw inline stream as one
+     * witness. Since an omitted-only cut never rewrites its slot, even
+     * same-class timestamp drift must refuse rather than reinterpret it. */
+    static String omittedOnlyTerrainDigest(int timestamp,byte[] raw){
+        return SavedWorldWritePlan.digest(ByteBuffer.allocate(4+raw.length).putInt(timestamp).put(raw).array());
     }
 
     private static boolean ordinaryTimedOversizedFolder(String folder){

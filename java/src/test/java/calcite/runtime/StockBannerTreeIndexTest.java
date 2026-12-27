@@ -41,6 +41,7 @@ public final class StockBannerTreeIndexTest {
     private static String hashKey(BlockPos p){return "banner-"+p.x()+","+p.y()+","+p.z();}
     private static final class Trace {
         private StockBannerIndex t=StockBannerIndex.read(null);private final boolean emit;
+        private List<String> frames;
         int step;
         Trace(boolean emit){this.emit=emit;}
         void put(CompoundTag row){
@@ -58,6 +59,19 @@ public final class StockBannerTreeIndexTest {
             t=t.removeOrdered(keys);if(t==null)throw new AssertionError("native group refused");
             line("C",x+","+z,keys);return keys;
         }
+        void frame(StockMapScaling.MapData data,BlockPos at){
+            eq(data.contents().bannerIndex(),t);readFrames(data);
+            line("F",at);
+        }
+        void coldFrame(StockMapScaling.MapData data){
+            t=StockBannerIndex.read(t.pack());eq(data.contents().bannerIndex(),t);
+            readFrames(data);line("R",(BlockPos)null);
+        }
+        private void readFrames(StockMapScaling.MapData data){
+            frames=((ListTag)data.contents().frames()).elements().stream().map(raw->{
+                var p=at((CompoundTag)raw);return p.x()+","+p.y()+","+p.z();
+            }).toList();
+        }
         void line(String op,BlockPos p){
             line(op,p==null?"-":p.x()+","+p.y()+","+p.z(),null);
         }
@@ -74,6 +88,9 @@ public final class StockBannerTreeIndexTest {
             }
             if(checked!=null){
                 line.append(" @");for(var key:checked)line.append(' ').append(ref(key));
+            }
+            if(frames!=null){
+                line.append(" #F");for(var frame:frames)line.append(' ').append(frame);
             }
             System.out.println(line);
         }
@@ -165,6 +182,25 @@ public final class StockBannerTreeIndexTest {
         }
         if(!emit)System.out.println("native final-capacity banner boundary: "+tr.step+" operations, two exact 256→257→256→257→cold→256 retained tree sequences at 512");
     }
+    static ListTag frameTreeRows(int count){
+        var rows=treeBoundaryRows(false).elements().subList(0,count);
+        return new ListTag(10,List.copyOf(rows));
+    }
+    private static void frameTreeTrace(boolean emit){
+        var tr=new Trace(emit);var raw=frameTreeRows(254);
+        var a=new BlockPos(2,64,3);var b=new BlockPos(3,64,3);
+        var frame=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{a.x(),a.y(),a.z()}),
+                "entity_id",new IntTag(99),"rotation",new IntTag(180)));
+        var map=new StockMapScaling.MapData("minecraft:overworld",0,0,1,true,false,true,
+                new StockMapScaling.SavedContents(new ByteArrayTag(new byte[16384]),raw,new ListTag(10,List.of(frame)),null));
+        for(var row:raw.elements())tr.put((CompoundTag)row);
+        eq(tr.t.listOnly(),false);tr.frame(map,a);
+        map=map.replaceFrame(a,101,90);tr.frame(map,a);
+        map=map.insertFrame(b,102,270);tr.frame(map,b);
+        eq(map.insertFrame(new BlockPos(4,64,3),103,90),null);
+        var cold=StockMapScaling.MapData.read(map.packedData());tr.coldFrame(cold);
+        if(!emit)System.out.println("native independent banner tree and frame index: "+tr.step+" operations, actual cap512 receipt unaffected by frame replacement/growth, exact cold reconstruction");
+    }
     private static void rasterTrace(boolean emit){
         var tr=new Trace(emit);
         for(boolean keepTree:List.of(true,false)){
@@ -252,6 +288,7 @@ public final class StockBannerTreeIndexTest {
     public static void main(String[] args){
         if(args.length>0&&args[0].equals("--native-raster"))rasterTrace(true);
         else if(args.length>0&&args[0].equals("--native-boundary"))boundaryTrace(true);
-        else{exercise(args.length>0&&args[0].equals("--native-table"));if(args.length==0){rasterTrace(false);boundaryTrace(false);}}
+        else if(args.length>0&&args[0].equals("--native-frame-tree"))frameTreeTrace(true);
+        else{exercise(args.length>0&&args[0].equals("--native-table"));if(args.length==0){rasterTrace(false);boundaryTrace(false);frameTreeTrace(false);}}
     }
 }
