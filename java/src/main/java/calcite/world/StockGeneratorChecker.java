@@ -21,9 +21,15 @@ public final class StockGeneratorChecker {
     private StockGeneratorChecker(){}
     public record Run(int workers,boolean reversed){}
     public record Done(Run run,int chunks,int peakActive,int sharedPairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
-                       int sharedStructureProofs,int sharedAdaptedBases,int verifiedStructureBases){
-        public Done(Run run,int chunks,int peakActive){this(run,chunks,peakActive,0,0,0,0,0,0);}
-        public Done(Run run,int chunks,int peakActive,int sharedPairs){this(run,chunks,peakActive,sharedPairs,0,0,0,0,0);}
+                       int sharedStructureProofs,int sharedAdaptedBases,int verifiedStructureBases,
+                       int sharedSquares,int sharedTerrainSquares){
+        public Done(Run run,int chunks,int peakActive){this(run,chunks,peakActive,0,0,0,0,0,0,0,0);}
+        public Done(Run run,int chunks,int peakActive,int sharedPairs){this(run,chunks,peakActive,sharedPairs,0,0,0,0,0,0,0);}
+        public Done(Run run,int chunks,int peakActive,int sharedPairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
+                    int sharedStructureProofs,int sharedAdaptedBases,int verifiedStructureBases){
+            this(run,chunks,peakActive,sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,
+                    sharedAdaptedBases,verifiedStructureBases,0,0);
+        }
     }
     public record Mismatch(ChunkPos chunk,Run baseline,Run compared,BlockPos at,
                            String kind,String before,String after,List<String> parts){
@@ -80,9 +86,8 @@ public final class StockGeneratorChecker {
         if(!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(selected))
             throw new IllegalArgumentException("there's no stock dimension "+selected);
         var scan=scanOrder(requested);
-        // All assets opened from verified local exports. Each worker owns the
-        // template decoder cache and ordinary generator, never sharing the
-        // mutable StockStructureTemplates decode map across threads.
+        // One checked immutable stock catalog per invocation. Each worker
+        // owns its own template decoder cache and ordinary generator.
         var factory=new Factory(inputs,seed,selected);
         Path temp=Files.createTempDirectory("calcite-check-generator-");
         try{
@@ -101,20 +106,23 @@ public final class StockGeneratorChecker {
             return new Result(requested.size(),reports,null);
         }finally{delete(temp);}
     }
-    /** Surface/carver/structure facts and decoded immutable jigsaw data are
-     * detached, read-only. Each actual worker opens a separate stock template
-     * owner because its on-demand decoder holds mutable HashMap state. */
+    /** One offline check owns the authenticated source archive and immutable
+     * catalog. A worker creates only its own on-demand mutable decoder,
+     * never reopening the original bundle or sharing decoded mutable state. */
     private static final class Factory {
-        final StockGeneratorRenderer.Inputs inputs;final CompoundTag settings;final String dimension;
+        final Path features;final CompoundTag settings;final String dimension;
         final SurfaceAssets surfaces;final CarverAssets carvers;final StructureAssets assets;final JigsawPools pools;
+        final StockStructureTemplates templates;
         Factory(StockGeneratorRenderer.Inputs inputs,long seed,String dimension)throws IOException{
-            this.inputs=inputs;this.dimension=dimension;settings=StockWorldInitializer.settings(seed,false,false);
+            this.features=inputs.features();this.dimension=dimension;settings=StockWorldInitializer.settings(seed,false,false);
             surfaces=SurfaceAssets.open(inputs.surfaces());carvers=CarverAssets.open(inputs.carvers());
-            assets=StructureAssets.open(inputs.structures(),inputs.vanillaBundle());pools=JigsawPools.openStock(inputs.vanillaBundle());
+            var verified=VerifiedVanillaBundle.open(inputs.vanillaBundle());
+            assets=StructureAssets.open(inputs.structures(),verified);pools=JigsawPools.openStock(verified);
+            templates=StockStructureTemplates.open(verified);
         }
         StockWorldGeneration open()throws IOException{
-            return StockWorldGeneration.open(settings,dimension,surfaces,carvers,inputs.features(),
-                    new StockWorldGeneration.Structures(assets,pools,StockStructureTemplates.open(inputs.vanillaBundle())));
+            return StockWorldGeneration.open(settings,dimension,surfaces,carvers,features,
+                    new StockWorldGeneration.Structures(assets,pools,templates.detachedWorker()));
         }
     }
     private static SavedRun make(Factory factory,Path region,Run run,List<ChunkPos> order,Consumer<String> progress)throws IOException{
@@ -125,7 +133,7 @@ public final class StockGeneratorChecker {
         var working=new AtomicInteger();var peak=new AtomicInteger();
         var entities=new HashMap<ChunkPos,List<CompoundTag>>();
         var pois=new HashMap<ChunkPos,Map<Integer,PoiChunkData.Section>>();
-        long last=System.nanoTime();int made=0,sharedPairs=0,sharedTerrainPairs=0,sharedGeneratedTerrain=0,sharedStructureProofs=0,sharedAdaptedBases=0,verifiedStructureBases=0;
+        long last=System.nanoTime();int made=0,sharedPairs=0,sharedTerrainPairs=0,sharedGeneratedTerrain=0,sharedStructureProofs=0,sharedAdaptedBases=0,verifiedStructureBases=0,sharedSquares=0,sharedTerrainSquares=0;
         // Native requests batches of up to 1024. Only this thread owns the
         // private Anvil directories; workers hand completed immutable documents
         // back, so adjacent writes cannot race at a region header.
@@ -133,15 +141,19 @@ public final class StockGeneratorChecker {
             try{
                 for(int at=0;at<order.size();at+=BATCH){
                     int end=Math.min(order.size(),at+BATCH);
-                    // Use adjacent pairs only when the batch still supplies every
-                    // requested worker. Non-adjacent row jumps and positive stock
+                    // Use a compact requested square (or adjacent pair) only when
+                    // the batch still supplies every requested worker. Non-adjacent
+                    // row jumps and positive stock
                     // structure/feature owners retain independent mutable cuts
                     // and may reuse only their proven immutable bases.
                     int submitted=0;boolean pairJobs=active<=8&&end-at>=2*active;
+                    boolean squareJobs=active<=4&&end-at>=4*active;
                     for(int j=at;j<end;){
                         var first=order.get(j++);
                         var group=List.of(first);
-                        if(pairJobs&&j<end){
+                        if(squareJobs&&j+3<=end&&FeatureDependencyPlan.compactSquare(order.subList(j-1,j+3))){
+                            group=List.copyOf(order.subList(j-1,j+3));j+=3;
+                        }else if(pairJobs&&j<end){
                             var next=order.get(j);
                             if(Math.abs((long)first.x()-next.x())+Math.abs((long)first.z()-next.z())==1){
                                 group=List.of(first,next);j++;
@@ -159,7 +171,10 @@ public final class StockGeneratorChecker {
                     }
                     for(int j=0;j<submitted;j++){
                         var group=work.take().get();
-                        if(group.sharedFeatures())sharedPairs++;
+                        if(group.centers().size()==4){
+                            if(group.sharedFeatures())sharedSquares++;
+                            else if(group.sharedTerrainSteps()>0)sharedTerrainSquares++;
+                        }else if(group.sharedFeatures())sharedPairs++;
                         else if(group.sharedTerrainSteps()>0)sharedTerrainPairs++;
                         sharedGeneratedTerrain+=group.sharedTerrainSteps();
                         sharedStructureProofs+=group.structureProofs();sharedAdaptedBases+=group.adaptedBases();
@@ -187,12 +202,12 @@ public final class StockGeneratorChecker {
             }
         }
         if(made!=order.size())throw new IOException("generator check did not save every chunk");
-        return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,sharedAdaptedBases,verifiedStructureBases),Map.copyOf(entities),Map.copyOf(pois));
+        return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,sharedAdaptedBases,verifiedStructureBases,sharedSquares,sharedTerrainSquares),Map.copyOf(entities),Map.copyOf(pois));
     }
     private static GeneratedGroup generateGroup(StockWorldGeneration owner,List<ChunkPos> positions)throws IOException{
         var results=new ArrayList<Center>();
-        if(positions.size()==2){
-            var shared=owner.detachedPair(positions);
+        if(positions.size()==2||positions.size()==4){
+            var shared=positions.size()==4?owner.detachedSquare(positions):owner.detachedPair(positions);
             if(shared.isPresent()){
                 var pair=shared.orElseThrow();var bodies=pair.bodies();
                 for(var center:positions)results.add(new Center(center,Objects.requireNonNull(bodies.get(center))));

@@ -19,6 +19,8 @@ public final class StockLocalBlockCommandOwnerTest {
     private static final BlockPos FIRST=new BlockPos(8,64,10),SECOND=new BlockPos(6,64,9),
             EYES=new BlockPos(8,65,11),WORLD_RELATIVE=new BlockPos(8,64,12),
             RESET=new BlockPos(8,64,7),STAIRS=new BlockPos(9,64,14),SUGGESTED=new BlockPos(9,64,8);
+    private static final BlockPos CONDITION_SELECTED=new BlockPos(11,64,10),CLONED=new BlockPos(12,64,10),CLONE_SKIPPED=new BlockPos(12,64,11),
+            FILTERED=new BlockPos(13,64,10),FILTER_SKIPPED=new BlockPos(14,64,10);
     private static final String STAIR_STATE="minecraft:oak_stairs[facing=north,half=top,shape=straight,waterlogged=false]";
     private static int id(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
     private static final SavedChunkTicks TICKS=new SavedChunkTicks(new SavedChunkTicks.Names(){
@@ -110,6 +112,28 @@ public final class StockLocalBlockCommandOwnerTest {
                             ||live.state(EYES).orElseThrow()!=id("stone")||live.state(WORLD_RELATIVE).orElseThrow()!=id("dirt")
                             ||live.state(RESET).orElseThrow()!=id("stone")||live.state(new BlockPos(8,64,11)).orElseThrow()!=0)
                         throw new AssertionError("wrong local-world or eye-anchored block positions");
+                    // Exact existing type-only block predicate owner, selected from
+                    // native block-name completion without property/tag/NBT expansion.
+                    String ifBlock=completeType("/execute if block 8 64 10 sto","minecraft:stone");
+                    var ifReply=StockExecuteCommand.execute(ifBlock+" run setblock 11 64 10 dirt",2,true,p,List.of(p),owner,dispatcher).orElseThrow();
+                    checkReply(ifReply);
+                    String unlessBlock=completeType("/execute unless block 8 64 10 sto","minecraft:stone");
+                    var unlessReply=StockExecuteCommand.execute(unlessBlock+" run setblock 11 64 10 stone",2,true,p,List.of(p),owner,dispatcher).orElseThrow();
+                    if(!unlessReply.isEmpty()||live.state(CONDITION_SELECTED).orElseThrow()!=id("dirt"))
+                        throw new AssertionError("selected block condition did not preserve false branch");
+                    for(var target:List.of(CLONED,CLONE_SKIPPED,FILTERED,FILTER_SKIPPED))if(live.state(target).orElseThrow()!=0)
+                        throw new AssertionError("type-filter fixture not empty");
+                    String clone=completeType("/clone 8 64 10 8 64 11 12 64 10 filtered sto","minecraft:stone");
+                    checkTranslation(StockWorldCommands.execute(clone,2,true,p,owner).orElseThrow(),"commands.clone.success");
+                    if(live.state(CLONED).orElseThrow()!=id("stone")||live.state(CLONE_SKIPPED).orElseThrow()!=0)
+                        throw new AssertionError("projected clone filter source");
+                    checkReply(StockWorldCommands.execute("setblock 13 64 10 stone",2,true,p,owner).orElseThrow());
+                    checkReply(StockWorldCommands.execute("setblock 14 64 10 dirt",2,true,p,owner).orElseThrow());
+                    String fill=completeType("/fill 13 64 10 14 64 10 glass replace sto","minecraft:stone");
+                    if(StockWorldCommands.execute(fill,1,true,p,owner).isPresent())throw new AssertionError("type filter permission changed");
+                    checkTranslation(StockWorldCommands.execute(fill,2,true,p,owner).orElseThrow(),"commands.fill.success");
+                    if(live.state(FILTERED).orElseThrow()!=id("glass")||live.state(FILTER_SKIPPED).orElseThrow()!=id("dirt"))
+                        throw new AssertionError("projected fill filter state");
                     if(StockWorldCommands.execute("setblock ^ ~ ^ minecraft:stone",2,true,p,owner).isPresent())
                         throw new AssertionError("mixed local/world accepted");
                     var updates=pubs.drain();
@@ -130,11 +154,27 @@ public final class StockLocalBlockCommandOwnerTest {
                         states.get(RESET.x()&15,RESET.y()&15,RESET.z()&15)!=id("stone")
                         ||states.get(SUGGESTED.x()&15,SUGGESTED.y()&15,SUGGESTED.z()&15)!=id("dirt"))
                     throw new AssertionError("local/anchor edits not preserved in reopened save");
+                if(states.get(CONDITION_SELECTED.x()&15,CONDITION_SELECTED.y()&15,CONDITION_SELECTED.z()&15)!=id("dirt")||
+                        states.get(CLONED.x()&15,CLONED.y()&15,CLONED.z()&15)!=id("stone")||
+                        states.get(CLONE_SKIPPED.x()&15,CLONE_SKIPPED.y()&15,CLONE_SKIPPED.z()&15)!=0||
+                        states.get(FILTERED.x()&15,FILTERED.y()&15,FILTERED.z()&15)!=id("glass")||
+                        states.get(FILTER_SKIPPED.x()&15,FILTER_SKIPPED.y()&15,FILTER_SKIPPED.z()&15)!=id("dirt"))
+                    throw new AssertionError("completed block filters not preserved in reopened save");
             }
         }finally {try(var walk=Files.walk(root)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
-        System.out.println("local block commands: seven real saved-world edits, nested eyes/feet and anchor reset, rejection, Anvil reopen");
+        System.out.println("local block commands: seven baseline edits, selected execute/clone/fill type-filter queries and five additional real edits, Anvil reopen");
     }
 
+    static String completeType(String text,String choice){
+        var response=calcite.command.StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(28,text),2).orElseThrow();
+        if(!response.suggestions().contains(choice))throw new AssertionError("missing block type: "+response);
+        return text.substring(1,response.start())+choice+text.substring(response.start()+response.length());
+    }
+    static void checkTranslation(List<byte[]> packets,String expected)throws Exception{
+        if(packets.size()!=1)throw new AssertionError("reply count");
+        var n=(CompoundTag)PlayChatPresentation.decodeSystem(packets.getFirst()).content();
+        if(!new StringTag(expected).equals(n.children().get("translate")))throw new AssertionError(n);
+    }
     static void checkReply(List<byte[]> packets)throws Exception {
         if(packets.size()!=1)throw new AssertionError("reply count");
         var n=(CompoundTag)PlayChatPresentation.decodeSystem(packets.getFirst()).content();

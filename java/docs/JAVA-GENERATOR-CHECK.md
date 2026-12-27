@@ -175,3 +175,103 @@ parallel/reversed independent controls. Wrong seed, source, position,
 reference or changed ordered density inputs fail the same proof check.
 This does not port a new structure type, arbitrary custom/provider terrain
 or native shared mutable structure placement.
+
+### Compact four-center checker closure
+
+Native `worldgen/generator.calx:rank_of` has the same nine-color
+ordering; `worldgen/scheduler.calx` states that a decoration depends
+on the 3×3 terrain and lower-ranked decorations within two, and
+finishing depends on the surrounding nine decorated chunks.
+Transitive closure over that fixed lower-rank predecessor relation
+distributes over union: the closure of four requested centers is
+the union of their four independent closures, with rank order
+unchanged by request permutation. Native `render/generate.calx:each_way`
+requests each ordered batch (up to 1024) and checks alternate
+worker widths and reversed order.
+
+The actual private Java checker can now hand a bounded compact
+2×2 of four **already requested, consecutive** centers to the
+same read-only union owner. No new requested position, larger
+live radius, mutation of shared terrain or additional ticket
+is admitted. A noncompact/duplicate group is not admitted.
+The batch still supplies at least the requested worker width.
+Existing adjacent pairs and independent fallback remain.
+
+Any actual feature write throws before changing the shared base;
+all four normal mutable owners then independently redo their
+feature cuts against the proven immutable terrain. For positive
+stock structures, each immutable base carries its exact
+starts/references/beardifier receipt, and each independent
+mutable fork recomputes it with the actual stock owner before
+using the base. No structure placement is shared. The checker
+retains separate counters for four-center observational squares
+and terrain-only squares (pairs retain their existing counters).
+
+`SharedSquareGeneratorCheckTest` compares each checker result
+to four explicit independent sequential stock owners, and to
+actual width-2 and reversed-width-2 comparison runs; reads
+physical NBT and decoded packet bytes, checks native unnamed
+entity sidecars, and the checker also compares POIs. The runs
+give the following exact results:
+
+* No-write End square: 900 terrain / 376 feature passes vs
+  270 terrain / 118 rank passes; 12 exact checker FULL bodies
+  (47,760 bytes) and packets (12,492 bytes), no entity rows.
+* Positive End feature square: 900 / 376 vs 225 / 94;
+  four independent normal mutable cuts, 12 exact FULL bodies
+  (327,843 bytes) and packets (289,398 bytes), two native
+  unnamed End-crystal rows per run.
+* Stock seed-42 Nether fossil square: 900 / 376 vs 270 / 118;
+  270 real structure proofs, four density-adapted immutable
+  bases and 900 independently recomputed receipts, 12 exact
+  FULL bodies (579,153 bytes) and packets (504,141 bytes).
+  Actual fossil starts survive in the physical saves.
+
+These are work counts for the detached checker, not a native
+executable timing, TPS or live generation performance proof.
+An attempted four-worker comparison with a bounded 800 MB heap
+exposed the prior repeated worker-local archive reads; the
+above passing proof uses explicit independent sequential and
+two-worker controls. The separate immutable-archive owner
+follow-up addresses this memory issue rather than hiding it.
+
+### One verified archive/catalog, private worker decoder ownership
+
+The four-worker positive-cut failure above was in repeated
+`VerifiedVanillaBundle.open` during worker-local template setup,
+not in the square closure. The detached checker now opens one
+authenticated archive for the whole check, passes the same
+immutable nested server bytes to structure-set, pool and raw
+template/processor loaders, and retains only their local parsed
+data. The private Factory no longer retains the bundle pathname.
+For the actual workers, the raw compressed template bytes are a
+private immutable catalog; processor JSON maps/lists are recursively
+immutable and preserve iteration order. The workers fork four
+private mutable on-demand decoded-template maps; they do not
+share template decoder objects or mutate the catalog.
+
+This removes the previous worker-time archive verification and
+template extraction work. For the three actual runs with widths
+1, 4 and reversed 4, there are nine actual worker owners: the
+old source called outer-bundle verification once for structure
+assets, once for jigsaw pools and once per template owner (11
+opens), and parsed the template archive nine times. The new
+Factory authenticates the outer archive once, builds the raw
+catalog once, and forks zero-decoded private owners. There is
+no global/cross-check/live cache or changed hash authentication.
+
+`SharedSquareGeneratorCheckTest` verifies that four independent
+workers see the same catalog but have separate empty decoder
+maps; concurrent decoding of the real fossil_1 template yields
+separate equal template objects, decoding fossil_2 in one worker
+does not populate the others, and attempts to mutate both the
+processor map and its nested list fail. All three above scenarios
+now also pass with 1, 4 and reversed 4 workers under the same
+800 MB heap where the previous positive End case failed: 12
+exact physical FULL bodies and packets per scene, same structure
+proof and density-adaptation counts, native unnamed entity
+sidecars and explicit sequential independent reference owners.
+The four-worker controls actually have peak four and neither
+pair nor square terrain reuse. This is an authenticated-input
+work reduction and bounded memory proof, not an elapsed-time
+or whole-server performance claim.

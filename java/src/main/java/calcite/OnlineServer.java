@@ -482,9 +482,17 @@ final class OnlineServer {
                         var recipe=calcite.command.StockRecipeArguments.suggestions(request,operatorLevel(player.id()),learnableRecipes);
                         if(recipe.isPresent())return recipe.orElseThrow();
                         var world=liveWorld.get();
+                        var lootTable=calcite.command.StockLootTableSuggestions.suggestions(request,operatorLevel(player.id()),
+                                ()->world==null?List.of():world.blockLoot().map(calcite.runtime.StockBlockLoot::commandLootTableNames).orElse(List.of()));
+                        if(lootTable.isPresent())return lootTable.orElseThrow();
                         if(world!=null){
                             var watch=calcite.runtime.StockStopwatchCommand.suggestions(request,operatorLevel(player.id()),world.stopwatches());
                             if(watch.isPresent())return watch.orElseThrow();
+                        }
+                        if(world!=null){
+                            var predicates=calcite.command.StockSelectedPredicateSuggestions.suggestions(request,operatorLevel(player.id()),
+                                    ()->world.blockLoot().map(calcite.runtime.StockBlockLoot::selectedLensPredicateNames).orElse(List.of()));
+                            if(predicates.isPresent())return predicates.orElseThrow();
                         }
                         var coordinates=calcite.command.StockCoordinateSuggestions.suggestions(request,operatorLevel(player.id()));
                         if(coordinates.isPresent())return coordinates.orElseThrow();

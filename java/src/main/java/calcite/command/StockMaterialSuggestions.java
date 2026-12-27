@@ -24,6 +24,11 @@ final class StockMaterialSuggestions {
             // setblock / fill actual block-state argument, not their filter predicates.
             case 2141 -> tail.equals(List.of(2140,2141))?block(request,at.start()):Optional.empty();
             case 1360 -> tail.equals(List.of(1358,1359,1360))?block(request,at.start()):Optional.empty();
+            // Native BlockPredicateArgument: these existing owners compare only
+            // the stock block type. Properties, tags and NBT are not executable.
+            case 54,126 -> tail.isEmpty()?blockType(request,at.start()):Optional.empty();
+            case 1366 -> tail.equals(List.of(1358,1359,1360,1361,1366))?blockType(request,at.start()):Optional.empty();
+            case 394 -> tail.equals(List.of(382,383,384,385,394))?blockType(request,at.start()):Optional.empty();
             case 1643 -> tail.equals(List.of(1642,1643))?item(request,at.start()):Optional.empty();
             // item replace/fill/override, entity or block, with an explicit item stack.
             case 1662 -> tail.equals(List.of(1648,1649,1650,1651,1652,1662))?item(request,at.start()):Optional.empty();
@@ -103,6 +108,21 @@ final class StockMaterialSuggestions {
         }
         choices.sort(String.CASE_INSENSITIVE_ORDER);
         return reply(request,r.at,choices);
+    }
+
+    private static Optional<PlayCommandSuggestions.Response> blockType(PlayCommandSuggestions.Request request,int start) {
+        String typed=request.command().substring(start);
+        // These stock owners consume a single plain type identifier. Do not
+        // advertise native tags, property/NBT predicates or an extra token.
+        if(typed.indexOf(' ')>=0||typed.indexOf('#')>=0||typed.indexOf('[')>=0||typed.indexOf('{')>=0||
+                typed.indexOf('\"')>=0||typed.indexOf('\'')>=0)return Optional.empty();
+        var reader=new CommandReader(request.command(),start);
+        try{
+            String type=reader.identifier();
+            if(reader.at>start&&!reader.more()&&CommandBlockProperties.defined(type))
+                return reply(request,reader.at,List.of());
+        }catch(CommandReader.Syntax invalid){/* native resource prefix matching */}
+        return resource(request,start,CommandBlockProperties.names());
     }
 
     private static Optional<PlayCommandSuggestions.Response> block(PlayCommandSuggestions.Request request,int start) {

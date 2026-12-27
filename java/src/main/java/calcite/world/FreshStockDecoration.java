@@ -65,9 +65,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final StockDecorator decorator;
     private final List<ChunkPos> terrainPlan, decorationPlan, outputPositions;
     private final boolean sharedFresh;
-    private record PairBasis(List<ChunkPos> centers,ClimateBiomeSource source,CarverAssets carvers,
+    private record SharedBasis(List<ChunkPos> centers,ClimateBiomeSource source,CarverAssets carvers,
                              StockWorldGeneration.Structures assets,boolean structures,boolean positiveStructures){}
-    private final PairBasis pairBasis;
+    private final SharedBasis sharedBasis;
     // These values are detached immutable NoiseTerrain.Chunk snapshots. FeatureRegion.Chunk
     // always constructs its own dense mutable states and post lists from them.
     private record BaseSnapshot(NoiseTerrain.Chunk terrain,FreshWorldTerrain.StructureProof structureProof){}
@@ -175,6 +175,20 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(centers.size()!=2)throw new IllegalArgumentException("expected two centers");
         var a=centers.getFirst();var b=centers.getLast();
         if(Math.abs((long)a.x()-b.x())+Math.abs((long)a.z()-b.z())!=1)return Optional.empty();
+        return sharedCenters(centers,name,seed,level,source,surfaces,carvers,facts,assets,structures);
+    }
+
+    static Optional<FreshStockDecoration> sharedSquare(List<ChunkPos> centers,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StockWorldGeneration.Structures assets,boolean structures)throws IOException{
+        if(!FeatureDependencyPlan.compactSquare(centers))return Optional.empty();
+        return sharedCenters(centers,name,seed,level,source,surfaces,carvers,facts,assets,structures);
+    }
+
+    private static Optional<FreshStockDecoration> sharedCenters(List<ChunkPos> centers,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StockWorldGeneration.Structures assets,boolean structures)throws IOException{
+        var a=centers.getFirst();
         var check=structures?FreshWorldTerrain.withStructures(name,seed,level,source,surfaces,carvers,assets.assets(),assets.pools()):null;
         var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(centers,1));
         int limit=30_000_000>>4;
@@ -186,7 +200,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(positive&&(assets==null||assets.templates()==null))return Optional.empty();
         return Optional.of(new FreshStockDecoration(a,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
                 check,assets==null?null:assets.templates(),List.of(),centers,
-                new PairBasis(List.copyOf(centers),source,carvers,assets,structures,positive),Map.of()));
+                new SharedBasis(List.copyOf(centers),source,carvers,assets,structures,positive),Map.of()));
     }
 
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
@@ -198,30 +212,30 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
-            List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,BaseSnapshot> suppliedBases) {
-        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,centers,pairBasis,suppliedBases,false);
+            List<ChunkPos> centers,SharedBasis sharedBasis,Map<ChunkPos,BaseSnapshot> suppliedBases) {
+        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,centers,sharedBasis,suppliedBases,false);
     }
 
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
-            List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder) {
-        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,centers,pairBasis,suppliedBases,
+            List<ChunkPos> centers,SharedBasis sharedBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder) {
+        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,centers,sharedBasis,suppliedBases,
                 strictLegacyBorder,null);
     }
 
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
-            List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder,
+            List<ChunkPos> centers,SharedBasis sharedBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder,
             FreshWorldTerrain.StructureProof zeroStructureProof) {
         this.center=Objects.requireNonNull(center);
-        sharedFresh=centers.size()==2;
+        sharedFresh=centers.size()>1;
         sharedBases=sharedFresh?new HashMap<>():Map.of();
-        this.pairBasis=pairBasis;this.suppliedBases=suppliedBases;
+        this.sharedBasis=sharedBasis;this.suppliedBases=suppliedBases;
         if(!suppliedBases.isEmpty()&&(sharedFresh||!documents.isEmpty()))
             throw new IllegalArgumentException("immutable fresh bases cannot carry saved or shared mutable jobs");
-        if(sharedFresh&&!documents.isEmpty())throw new IllegalArgumentException("fresh shared pair cannot carry saved inputs");
+        if(sharedFresh&&!documents.isEmpty())throw new IllegalArgumentException("fresh shared closure cannot carry saved inputs");
         var output=new java.util.LinkedHashSet<ChunkPos>();
         for(var at:centers)output.addAll(FeatureDependencyPlan.window(at,1));
         outputPositions=List.copyOf(output);
@@ -382,7 +396,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 }else if(savedTerrain||document!=null&&(SavedTerrainColumns.full(document)||lateInputs.contains(pos))) {
                     base=SavedTerrainColumns.terrain(document,level);
                 } else if(saved.isEmpty()) {
-                    if(sharedFresh&&pairBasis.positiveStructures()){
+                    if(sharedFresh&&sharedBasis.positiveStructures()){
                         var proven=structureCheck.provenTerrain(pos);base=proven.terrain();structureProof=proven.proof();
                         provedStructureBases++;if(structureProof.adapted())adaptedBases++;
                     }else if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
@@ -409,7 +423,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             if(decorationNext<decorationPlan.size()) {
                 // A known positive structure never enters the observational
                 // union. Its mutable placement/feature cuts are independent.
-                if(sharedFresh&&pairBasis.positiveStructures())throw new FeatureRegion.SharedWriteRequired();
+                if(sharedFresh&&sharedBasis.positiveStructures())throw new FeatureRegion.SharedWriteRequired();
                 var pos=decorationPlan.get(decorationNext);
                 var prior=saved.get(pos);
                 if(alreadyDecorated(pos,prior)) {
@@ -450,17 +464,17 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
      * Keep only immutable pre-decoration terrain and return independent normal owners.
      * No mutable union chunk, feature caches, marks or queues survive the fork. */
     List<FreshStockDecoration> forkAfterWrite(){
-        if(!sharedFresh||!sharedWriteRefused||taken||pairBasis==null
+        if(!sharedFresh||!sharedWriteRefused||taken||sharedBasis==null
                 ||terrainNext!=terrainPlan.size()||sharedBases.size()!=terrainPlan.size()
-                ||pairBasis.positiveStructures()&&sharedBases.values().stream().anyMatch(base->base.structureProof()==null))
+                ||sharedBasis.positiveStructures()&&sharedBases.values().stream().anyMatch(base->base.structureProof()==null))
             throw new IllegalStateException("no complete refused shared terrain receipt");
         var bases=Map.copyOf(sharedBases);
         chunks.clear();quarts.clear();sharedBases.clear();taken=true;
         var result=new ArrayList<FreshStockDecoration>();
-        for(var pos:pairBasis.centers()){
-            var check=pairBasis.structures()?FreshWorldTerrain.withStructures(settings.name(),seed,level,pairBasis.source(),
-                    surfaces,pairBasis.carvers(),pairBasis.assets().assets(),pairBasis.assets().pools()):null;
-            result.add(new FreshStockDecoration(pos,settings.name(),seed,level,pairBasis.source(),surfaces,pairBasis.carvers(),facts,
+        for(var pos:sharedBasis.centers()){
+            var check=sharedBasis.structures()?FreshWorldTerrain.withStructures(settings.name(),seed,level,sharedBasis.source(),
+                    surfaces,sharedBasis.carvers(),sharedBasis.assets().assets(),sharedBasis.assets().pools()):null;
+            result.add(new FreshStockDecoration(pos,settings.name(),seed,level,sharedBasis.source(),surfaces,sharedBasis.carvers(),facts,
                     check,templates,List.of(),List.of(pos),null,bases));
         }
         return List.copyOf(result);

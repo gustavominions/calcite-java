@@ -37,12 +37,34 @@ public final class StockStructureTemplates {
         }
         boolean entities() { return !entityAnchors.isEmpty(); }
     }
-    private final Map<String,byte[]> raw;
-    private final Map<String,Object> processors;
+    /** All raw compressed bytes were authenticated before this one catalog
+     * was built. No byte array leaves this private object. Processor JSON
+     * is recursively frozen because detached workers may read it together. */
+    private record Catalog(Map<String,byte[]> raw,Map<String,Object> processors){}
+    private final Catalog catalog;
     private final Map<String,Template> decoded=new HashMap<>();
 
-    private StockStructureTemplates(Map<String,byte[]> raw,Map<String,Object> processors) {
-        this.raw=Map.copyOf(raw); this.processors=Map.copyOf(processors);
+    private StockStructureTemplates(Catalog catalog) { this.catalog=catalog; }
+
+    /** New mutable decoder ownership over the same immutable verified
+     * catalog, without reopening a pathname or sharing decoded templates. */
+    StockStructureTemplates detachedWorker(){return new StockStructureTemplates(catalog);}
+    boolean sharesCatalog(StockStructureTemplates other){return catalog==other.catalog;}
+    int decodedCount(){return decoded.size();}
+
+    private static Object frozenJson(Object value){
+        if(value instanceof Map<?,?> map){
+            var copy=new java.util.LinkedHashMap<String,Object>();
+            for(var row:map.entrySet())copy.put((String)row.getKey(),frozenJson(row.getValue()));
+            return java.util.Collections.unmodifiableMap(copy);
+        }
+        if(value instanceof List<?> list){
+            var copy=new ArrayList<Object>(list.size());
+            for(var row:list)copy.add(frozenJson(row));
+            return java.util.Collections.unmodifiableList(copy);
+        }
+        // Strict parser scalars are immutable; null remains a JSON null.
+        return value;
     }
 
     /** Open the pinned official bundle without extracting files. */
@@ -64,17 +86,17 @@ public final class StockStructureTemplates {
                     if(raw.put(key,data)!=null) throw new IOException("duplicate stock template");
                 } else if(path.startsWith(PROCESSORS)&&path.endsWith(".json")) {
                     String key="minecraft:"+path.substring(PROCESSORS.length(),path.length()-5);
-                    Object value=JsonReader.parseFrame(new String(bounded(zip,1<<20),StandardCharsets.UTF_8));
+                    Object value=frozenJson(JsonReader.parseFrame(new String(bounded(zip,1<<20),StandardCharsets.UTF_8)));
                     if(processors.put(key,value)!=null) throw new IOException("duplicate stock processor list");
                 }
             }
         }
         if(raw.isEmpty()||processors.isEmpty()) throw new IOException("missing stock structure resources");
-        return new StockStructureTemplates(raw,processors);
+        return new StockStructureTemplates(new Catalog(Map.copyOf(raw),Map.copyOf(processors)));
     }
 
     Object processors(String id) {
-        Object value=processors.get(id);
+        Object value=catalog.processors().get(id);
         if(value==null) throw new UnsupportedOperationException("unknown stock processor list "+id);
         return value;
     }
@@ -84,7 +106,7 @@ public final class StockStructureTemplates {
     }
 
     private Template decode(String id) {
-        byte[] bytes=raw.get(id);
+        byte[] bytes=catalog.raw().get(id);
         if(bytes==null) throw new UnsupportedOperationException("unknown stock template "+id);
         try {
             byte[] nbt;

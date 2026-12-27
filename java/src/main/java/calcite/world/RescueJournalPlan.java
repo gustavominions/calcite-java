@@ -26,10 +26,11 @@ import static calcite.wire.NbtCodec.*;
 final class RescueJournalPlan {
     private static final int VERSION = MinecraftProtocol.DATA_VERSION;
     static final String CLOCK_LEVEL="level.dat", CLOCK_BACKUP="level.dat_old", CLOCK_BANK="data/minecraft/world_clocks.dat";
-    static final String WEATHER_BANK="data/minecraft/weather.dat";
-    private static final Set<String> CLOCK_PAIR=Set.of(CLOCK_LEVEL,CLOCK_BANK),WEATHER_PAIR=Set.of(CLOCK_LEVEL,WEATHER_BANK);
-    private static boolean pairedMetadata(Set<String> keys){return keys.equals(CLOCK_PAIR)||keys.equals(WEATHER_PAIR);}
-    private static boolean pairedMetadataKey(String key){return CLOCK_PAIR.contains(key)||key.equals(WEATHER_BANK);}
+    static final String WEATHER_BANK="data/minecraft/weather.dat", RULES_BANK="data/minecraft/game_rules.dat";
+    private static final Set<String> CLOCK_PAIR=Set.of(CLOCK_LEVEL,CLOCK_BANK),WEATHER_PAIR=Set.of(CLOCK_LEVEL,WEATHER_BANK),RULES_PAIR=Set.of(CLOCK_LEVEL,RULES_BANK);
+    private static boolean pairedMetadata(Set<String> keys){return keys.equals(CLOCK_PAIR)||keys.equals(WEATHER_PAIR)||keys.equals(RULES_PAIR);}
+    private static boolean pairedMetadataKey(String key){return CLOCK_PAIR.contains(key)||key.equals(WEATHER_BANK)||key.equals(RULES_BANK);}
+    private static final Set<String> TIMED_VEGETATION_RULES=Set.of("minecraft:random_tick_speed","minecraft:spread_vines","minecraft:max_snow_accumulation_height");
     private static final Set<String> STOCK_CLOCK_NAMES=Set.of("minecraft:overworld","minecraft:the_end");
     private static final int FILE_RECORD = 1;
     private static final int MAX_PROGRESS_BYTES = 8 << 20;
@@ -242,12 +243,21 @@ final class RescueJournalPlan {
                             throw new IOException("an entity thread's log holds a file");
                         Seen old = latest.get(key);
                         if(timedPastMark!=null&&key.equals(CLOCK_LEVEL)){
+                            if(batch.records().stream().anyMatch(row->row.key().equals(RULES_BANK))){
+                                var identity=timedClockLevelIdentity(payload);
+                                var metadata=(CompoundTag)((CompoundTag)identity.tag()).children().get("Data");
+                                if(metadata.children().containsKey("enabled_features")||LevelData.parse(metadata).features()!=LevelData.VANILLA_FEATURES)
+                                    throw new IOException("native timed rules require the ordinary vanilla feature set");
+                            }
                             if(old!=null&&!timedClockLevelIdentity(old.payload()).equals(timedClockLevelIdentity(payload)))
                                 throw new IOException("native timed clock-level cuts change immutable world metadata");
                             timedClockBackupDigest=old==null?header.levelHash():digest(old.payload());
                             if(!timedClockBackupDigest.matches("[0-9a-f]{64}"))
                                 throw new IOException("native timed clock-level cut lacks exact prior level identity");
                         }
+                        if(old!=null&&timedPastMark!=null&&key.equals(RULES_BANK)
+                                &&!timedPreservedRuleFields(old.payload()).equals(timedPreservedRuleFields(payload)))
+                            throw new IOException("native timed game rule checkpoints change unsupported or authority rules");
                         if(old!=null&&timedPastMark!=null&&timedTicketDimension(key)!=null
                                 &&!timedForcedTicketRows(old.payload()).equals(timedForcedTicketRows(payload)))
                             throw new IOException("native timed portal checkpoints change read-only forced ticket anchors");
@@ -315,7 +325,7 @@ final class RescueJournalPlan {
         var match=TIMED_TICKETS.matcher(key);
         return match.matches()?match.group(1):null;
     }
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS,CLOCK_LEVEL,CLOCK_BANK,WEATHER_BANK}
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS,CLOCK_LEVEL,CLOCK_BANK,WEATHER_BANK,RULES_BANK}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
@@ -327,6 +337,7 @@ final class RescueJournalPlan {
         if(key.equals(CLOCK_LEVEL))return TimedSavedKind.CLOCK_LEVEL;
         if(key.equals(CLOCK_BANK))return TimedSavedKind.CLOCK_BANK;
         if(key.equals(WEATHER_BANK))return TimedSavedKind.WEATHER_BANK;
+        if(key.equals(RULES_BANK))return TimedSavedKind.RULES_BANK;
         return null;
     }
 
@@ -471,7 +482,8 @@ final class RescueJournalPlan {
                     else if(timedSaved==TimedSavedKind.RANDOM_SEQUENCES)validateTimedStockRandomSequences(data);
                     else if(timedSaved==TimedSavedKind.TICKETS)validateTimedStockTickets(data);
                     else if(timedSaved==TimedSavedKind.CLOCK_BANK)validateTimedStockClockBank(data);
-                    else validateTimedStockWeatherBank(data);
+                    else if(timedSaved==TimedSavedKind.WEATHER_BANK)validateTimedStockWeatherBank(data);
+                    else validateTimedStockRulesBank(data);
                 }
             }
             case TERRAIN -> {
@@ -521,6 +533,26 @@ final class RescueJournalPlan {
         var fields=new LinkedHashMap<>(((CompoundTag)root.children().get("Data")).children());
         fields.remove("Time");fields.remove("LastPlayed");
         return new NbtCodec.Named(doc.name(),new CompoundTag(Map.of("Data",new CompoundTag(fields))));
+    }
+
+    /** The complete native ordinary-feature GameRuleMap, as
+     * emitted by the current stock owner. No missing/defaulted,
+     * alias, extra, feature-only or numerically coerced entries. */
+    private static void validateTimedStockRulesBank(CompoundTag data)throws IOException{
+        var rules=new StockGameRules(data,false);
+        if(rules.needsInitialSave()||rules.snapshot().values().size()!=58||!rules.snapshot().pack().equals(data))
+            throw new IOException("native timed game rules are not a canonical ordinary stock pack");
+    }
+    /** Only the three already-owned vegetation rule changes are
+     * represented by this physical checkpoint slice. All other
+     * game/command/safety rules must remain exact in every journal
+     * record and the current physical file; no command or permission
+     * is evaluated by this validator. */
+    static CompoundTag timedPreservedRuleFields(byte[] bytes)throws IOException{
+        var root=(CompoundTag)NbtCodec.readNamed(AnvilCompression.GZIP.decompress(bytes),DEFAULT_LIMITS).tag();
+        var fields=new LinkedHashMap<>(((CompoundTag)root.children().get("data")).children());
+        for(String name:TIMED_VEGETATION_RULES) fields.remove(name);
+        return new CompoundTag(fields);
     }
 
     /** Native WeatherData.pack of the existing global weather bank.

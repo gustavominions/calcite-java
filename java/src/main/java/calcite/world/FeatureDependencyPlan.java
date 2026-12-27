@@ -21,9 +21,20 @@ public final class FeatureDependencyPlan {
         return passes(List.of(center),radius);
     }
 
-    /** The dependency closure of a bounded group of requested centers. */
+    /** Exactly the four distinct positions of a compact 2x2 requested cut. */
+    static boolean compactSquare(List<ChunkPos> centers){
+        if(centers.size()!=4||new HashSet<>(centers).size()!=4)return false;
+        int minX=centers.stream().mapToInt(ChunkPos::x).min().orElseThrow(),maxX=centers.stream().mapToInt(ChunkPos::x).max().orElseThrow();
+        int minZ=centers.stream().mapToInt(ChunkPos::z).min().orElseThrow(),maxZ=centers.stream().mapToInt(ChunkPos::z).max().orElseThrow();
+        return (long)maxX-minX==1&&(long)maxZ-minZ==1;
+    }
+
+    /** The monotone lower-rank dependency closure distributes over union.
+     * Beyond the existing one/two-center paths only a compact four-center
+     * offline cut is admitted; no larger live task radius is created. */
     static List<ChunkPos> passes(List<ChunkPos> centers,int radius){
-        if(radius<0||radius>8||centers.isEmpty()||centers.size()>2)throw new IllegalArgumentException("invalid fresh pair radius");
+        if(radius<0||radius>8||centers.isEmpty()||centers.size()>2&&!compactSquare(centers))
+            throw new IllegalArgumentException("invalid bounded fresh closure");
         var needed=new HashSet<ChunkPos>();
         var pending=new ArrayList<ChunkPos>();
         for(var center:centers)for(var pos:window(center,radius))if(needed.add(pos))pending.add(pos);

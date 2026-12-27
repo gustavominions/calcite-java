@@ -266,16 +266,25 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return begin(pos,neighbors);
     }
 
-    record DetachedPair(Map<ChunkPos,FreshStockLighting.Storage> bodies,boolean sharedFeatures,int terrainSteps,
+    record DetachedGroup(Map<ChunkPos,FreshStockLighting.Storage> bodies,boolean sharedFeatures,int terrainSteps,
                         int provedStructureBases,int adaptedBases,int verifiedStructureBases) {
-        DetachedPair{bodies=Map.copyOf(bodies);}
+        DetachedGroup{bodies=Map.copyOf(bodies);}
     }
 
     /** Detached stock checker only: share a fresh immutable terrain closure.
      * Observational feature passes share a read-only union as well; known
      * structures and actual feature writes require independent normal owners
      * over those same bases (with exact structure proof checks where needed). */
-    Optional<DetachedPair> detachedPair(List<ChunkPos> positions)throws IOException{
+    Optional<DetachedGroup> detachedPair(List<ChunkPos> positions)throws IOException{
+        return detachedCenters(positions,false);
+    }
+
+    Optional<DetachedGroup> detachedSquare(List<ChunkPos> positions)throws IOException{
+        if(!FeatureDependencyPlan.compactSquare(positions))return Optional.empty();
+        return detachedCenters(positions,true);
+    }
+
+    private Optional<DetachedGroup> detachedCenters(List<ChunkPos> positions,boolean square)throws IOException{
         if(kind!=Kind.NOISE||!settings.equals(StockWorldInitializer.settings(seed,false,false)))return Optional.empty();
         String stock=switch(dimension){
             case "minecraft:overworld" -> level.minY()==-64&&level.height()==384&&sky ? "minecraft:overworld" : "";
@@ -285,15 +294,16 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         };
         if(!stock.equals(noise))return Optional.empty();
         try{
-            var pair=FreshStockDecoration.sharedPair(positions,noise,seed,level,source,surfaces,carvers,facts,structureAssets,structures);
+            var pair=square?FreshStockDecoration.sharedSquare(positions,noise,seed,level,source,surfaces,carvers,facts,structureAssets,structures)
+                    :FreshStockDecoration.sharedPair(positions,noise,seed,level,source,surfaces,carvers,facts,structureAssets,structures);
             if(pair.isEmpty())return Optional.empty();
             var cohort=pair.orElseThrow();
             var finished=new LinkedHashMap<ChunkPos,FreshStockLighting.Storage>();
             try{
                 drainDetached(cohort);
             }catch(FeatureRegion.SharedWriteRequired writable){
-                // The shared job did not perform the write. Reproduce both
-                // independent feature cuts over exactly its immutable base terrain.
+                // The shared job did not perform the write. Reproduce every
+                // requested independent feature cut over exactly its immutable base terrain.
                 var forks=cohort.forkAfterWrite();int verified=0;
                 for(int i=0;i<forks.size();i++){
                     var independent=forks.get(i);var pos=positions.get(i);
@@ -307,7 +317,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                     finished.put(pos,FreshStockLighting.finishStorage(pos,columns.orElseThrow(),sky,
                             SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock()));
                 }
-                return Optional.of(new DetachedPair(finished,false,cohort.generatedTerrainSteps(),cohort.provedStructureBases(),cohort.adaptedBases(),verified));
+                return Optional.of(new DetachedGroup(finished,false,cohort.generatedTerrainSteps(),cohort.provedStructureBases(),cohort.adaptedBases(),verified));
             }
             var shared=cohort.take();
             if(shared.isEmpty())return Optional.empty();
@@ -317,7 +327,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 for(var at:FeatureDependencyPlan.window(center,1))halo.put(at,Objects.requireNonNull(columns.get(at)));
                 finished.put(center,FreshStockLighting.finishStorage(center,halo,sky,SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock()));
             }
-            return Optional.of(new DetachedPair(finished,true,cohort.generatedTerrainSteps(),cohort.provedStructureBases(),cohort.adaptedBases(),0));
+            return Optional.of(new DetachedGroup(finished,true,cohort.generatedTerrainSteps(),cohort.provedStructureBases(),cohort.adaptedBases(),0));
         }catch(UnsupportedOperationException unadmitted){return Optional.empty();}
     }
 

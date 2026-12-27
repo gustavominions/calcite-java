@@ -61,7 +61,7 @@ public final class StockScalarSuggestions {
         // Do not parse unrelated command families or intercept their suggestion providers.
         if(!(text.startsWith("gamemode ")||text.startsWith("execute ")
                 ||text.startsWith("time ")||text.startsWith("weather ")||text.startsWith("waypoint modify ")
-                ||text.startsWith("setblock ")||text.startsWith("fill ")||text.startsWith("give ")
+                ||text.startsWith("setblock ")||text.startsWith("fill ")||text.startsWith("clone ")||text.startsWith("give ")
                 ||text.startsWith("item ")||text.startsWith("clear ")||text.startsWith("particle ")
                 ||text.startsWith("gamerule ")))return Optional.empty();
 

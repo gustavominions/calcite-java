@@ -73,6 +73,7 @@ public final class CommandParser {
     private final int level;
     private final Function<String,Set<String>> snapshotNames;
     private final boolean literalMessages;
+    private Set<String> selectedPredicateCompletionNames; // only explicit completion parse
     private int budget;
 
     private CommandParser(String text,int level,Function<String,Set<String>> snapshotNames) {
@@ -147,7 +148,18 @@ public final class CommandParser {
 
     static CompletionCursor completionCursor(String text,int level,
             Function<String,Set<String>> snapshotNames) {
-        var parser=checked(text,level,snapshotNames);
+        return completionCursor(checked(text,level,snapshotNames));
+    }
+    /** Only for the dedicated named selected-predicate completion. The
+     * ordinary detached validation and execution/signable parses keep
+     * their existing reloadable registry refusals. */
+    static CompletionCursor selectedPredicateCompletionCursor(String text,int level,Set<String> names) {
+        var parser=checked(text,level,name->null);
+        parser.selectedPredicateCompletionNames=Set.copyOf(names);
+        return completionCursor(parser);
+    }
+    private static CompletionCursor completionCursor(CommandParser parser){
+        String text=parser.text;
         int cursor=text.length(), root=0, start=text.startsWith("/")?1:0;
         var contexts=parser.nodes(root,start,ROOT).contexts.list();
         var path=new ArrayList<Integer>();
@@ -333,7 +345,18 @@ public final class CommandParser {
             case "nbt_tag" -> r.snbt(false);
             case "nbt_path" -> CommandNbtPath.parse(r);
             case "slot_source","item_slot" -> CommandSlotArgument.parse(r,node.parser().equals("slot_source"));
-            case "loot_predicate" -> CommandSlotArgument.reloadableValidation(r,"minecraft:predicate");
+            case "loot_predicate" -> {
+                if(selectedPredicateCompletionNames==null)CommandSlotArgument.reloadableValidation(r,"minecraft:predicate");
+                else {
+                    // Earlier named predicates may redirect to later
+                    // execute modifiers. Do not read inline predicates or
+                    // pretend a broader reloadable registry is available.
+                    int start=r.at;
+                    String id=r.identifier();
+                    if(r.at==start||r.text.charAt(start)==':'||!selectedPredicateCompletionNames.contains(id))
+                        throw r.error("argument.resource_or_id.no_such_element",id,"minecraft:predicate");
+                }
+            }
             case "loot_table" -> CommandSlotArgument.reloadableValidation(r,"minecraft:loot_table");
             case "context_float_provider","context_int_provider","item_modifier" ->
                     CommandSlotArgument.reloadableValidation(r,"minecraft:"+node.parser());

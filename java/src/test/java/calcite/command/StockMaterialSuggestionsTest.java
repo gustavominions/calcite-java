@@ -84,6 +84,15 @@ public final class StockMaterialSuggestionsTest {
         check("/setblock 1 2 3 water[level=",28,28,"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
         check("/setblock 1 2 3 oak_stairs[half=top,shape=straight,facing=north,waterlogged=false",81,81,"]");
         check("/fill 1 2 3 4 5 6 oak_st",18,24,"minecraft:dark_oak_stairs", "minecraft:oak_stairs", "minecraft:pale_oak_stairs");
+        large("/execute if block 1 2 3 ",24,24,1000,"2c4790dbce335e5bbc9bf16345a1bb9f7b507e8750e0b4d39189dae38b3b3483");
+        large("/fill 1 2 3 4 5 6 stone replace ",32,32,1000,"2c4790dbce335e5bbc9bf16345a1bb9f7b507e8750e0b4d39189dae38b3b3483");
+        large("/clone 1 2 3 4 5 6 7 8 9 filtered ",34,34,1000,"2c4790dbce335e5bbc9bf16345a1bb9f7b507e8750e0b4d39189dae38b3b3483");
+        check("/execute if block 1 2 3 oak_st",24,30,"minecraft:dark_oak_stairs","minecraft:oak_stairs","minecraft:pale_oak_stairs");
+        check("/execute unless block 1 2 3 dirt",0,0);
+        check("/execute if block 1 2 3 oak_stairs",0,0);
+        check("/execute run execute unless block 1 2 3 oak_st",40,46,"minecraft:dark_oak_stairs","minecraft:oak_stairs","minecraft:pale_oak_stairs");
+        check("/fill 1 2 3 4 5 6 stone replace oak_st",32,38,"minecraft:dark_oak_stairs","minecraft:oak_stairs","minecraft:pale_oak_stairs");
+        check("/clone 1 2 3 4 5 6 7 8 9 filtered oak_st",34,40,"minecraft:dark_oak_stairs","minecraft:oak_stairs","minecraft:pale_oak_stairs");
         check("/fill ~ ~ ~ ~1 ~1 ~1 stone",0,0);
         check("/fill 1 2 3 4 5 6 oak_stairs[half=",34,34,"bottom", "top");
         check("/execute anchored eyes run setblock ^ ^ ^2 oak_st",43,49,"minecraft:dark_oak_stairs", "minecraft:oak_stairs", "minecraft:pale_oak_stairs");
@@ -134,7 +143,8 @@ public final class StockMaterialSuggestionsTest {
             if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,text),permission).isPresent())
                 throw new AssertionError("unexpected permission: "+text);
         for(String text:List.of("/setblock 1 2 3 chest{","/setblock 1 2 3 oak_stairs[\"facing",
-                "/fill 1 2 3 4 5 6 stone replace ","/execute if block 1 2 3 oak_st","/summon pig ",
+                "/fill 1 2 3 4 5 6 stone replace #logs","/execute if block 1 2 3 oak_stairs[","/execute unless block 1 2 3 chest{",
+                "/clone 1 2 3 4 5 6 7 8 9 filtered #logs","/clone 1 2 3 4 5 6 7 8 9 strict filtered oak_st","/summon pig ",
                 "/item modify entity @s weapon.mainhand ","/give @s diamond "))
             if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,text),2).isPresent())
                 throw new AssertionError("unsupported route: "+text);

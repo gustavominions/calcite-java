@@ -187,7 +187,11 @@ final class StockRescueReplay implements AutoCloseable {
                 if(row.beforeDigest()!=null&&!row.beforeDigest().equals(SavedWorldWritePlan.digest(read(row.path))))
                     throw new IOException("native timed written-past current file changed after preflight: "+row.path);
                 if(before!=null)before.keep(row.path);
-                if(ready.plan.timedClockBackupDigest()!=null)verifyClockBackup(world,ready.plan,true);
+                if(ready.plan.timedClockBackupDigest()!=null){
+                    verifyClockBackup(world,ready.plan,true);
+                    if(row.beforeDigest()==null||!row.beforeDigest().equals(SavedWorldWritePlan.digest(read(row.path))))
+                        throw new IOException("native timed metadata bank changed after its before-image: "+row.path);
+                }
                 replace(row.path, row.bytes);
                 fileWrites++;
                 witness.applied(world.relativize(row.path).toString().replace('\\','/'));
@@ -354,6 +358,8 @@ final class StockRescueReplay implements AutoCloseable {
                 RescueJournalPlan.validateTimedFile(row.key(),prior);
                 if(ticketDimension!=null&&!RescueJournalPlan.timedForcedTicketRows(prior).equals(RescueJournalPlan.timedForcedTicketRows(bytes)))
                     throw new IOException("native timed portal checkpoint changes read-only forced ticket anchors: "+path);
+                if(row.key().equals(RescueJournalPlan.RULES_BANK)&&!RescueJournalPlan.timedPreservedRuleFields(prior).equals(RescueJournalPlan.timedPreservedRuleFields(bytes)))
+                    throw new IOException("native timed game rule checkpoint changes unsupported or authority rules: "+path);
                 beforeDigest=SavedWorldWritePlan.digest(prior);
                 // Native older_than_world uses nonempty current file and strictly
                 // later modification milliseconds. Unlike terrain's >= seconds,

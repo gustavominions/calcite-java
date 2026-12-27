@@ -118,8 +118,22 @@ public final class StockInlineLootCommandTest {
         return "{pools:[{rolls:1,entries:[{type:item,name:"+name+",modifier:"+modifier+"}]}]}";
     }
     public static void main(String[] args)throws Exception{
-        var stock=StockBlockLoot.load(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")),
-                PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
+        var bundle=calcite.world.VerifiedVanillaBundle.open(Path.of(System.getenv("CALCITE_TEST_SERVER_JAR")));
+        var stock=StockBlockLoot.load(bundle,PinnedVanillaRegistrySnapshot.load(Path.of(System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT"))));
+        var names=new java.util.TreeSet<String>();String prefix="data/minecraft/loot_table/";
+        try(var entries=bundle.serverEntries()){
+            for(var entry=entries.getNextEntry();entry!=null;entry=entries.getNextEntry()){
+                String path=entry.getName();if(path.startsWith(prefix)&&path.endsWith(".json"))
+                    if(!names.add("minecraft:"+path.substring(prefix.length(),path.length()-5)))throw new AssertionError("duplicate official table");
+            }
+        }
+        var all=stock.commandLootTableNames();
+        if(all.size()!=1473||!all.equals(List.copyOf(names)))throw new AssertionError("official reloadable loot registry");
+        String sha=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(
+                String.join("|",all).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        if(!sha.equals("4cf99b7fce405eb338f245b68d28e193f348e69003f3d8504d46ad01087bb180"))throw new AssertionError("verified table names hash");
+        var capped=calcite.command.StockLootTableSuggestions.suggestions(new calcite.wire.PlayCommandSuggestions.Request(83,"/loot give Tester loot "),2,stock::commandLootTableNames).orElseThrow();
+        if(!capped.suggestions().equals(all.subList(0,1000)))throw new AssertionError("native response cap/order");
         var owner=new Owner(stock);
         var warnings=new Warnings();var logger=Logger.getLogger(StockBlockLoot.class.getName());
         logger.addHandler(warnings);boolean prior=logger.getUseParentHandlers();logger.setUseParentHandlers(false);
@@ -179,8 +193,16 @@ public final class StockInlineLootCommandTest {
 
             // Named and quoted resource operands resolve the same native table and sequence.
             String name="minecraft:gameplay/cat_morning_gift";
+            var beforeSelection=owner.sequences.packed();
+            String partial="/loot give Tester loot morning_gift";
+            var selected=calcite.command.StockLootTableSuggestions.suggestions(new calcite.wire.PlayCommandSuggestions.Request(83,partial),2,
+                    owner.loot::commandLootTableNames).orElseThrow();
+            if(!selected.suggestions().equals(List.of(name))||selected.start()+selected.length()!=partial.length()||
+                    !owner.sequences.packed().equals(beforeSelection)||!owner.random.bounds.isEmpty()||!owner.sent.isEmpty()||!owner.inserts.isEmpty())
+                throw new AssertionError("actual registry lookup mutated loot owner");
+            String chosen=partial.substring("/loot give Tester loot ".length(),selected.start())+selected.suggestions().getFirst();
             var independent=stock.withSequences(()->expectedSequences);
-            for(String arg:List.of(name,"\""+name+"\"","'"+name+"'")){
+            for(String arg:List.of(chosen,"\""+name+"\"","'"+name+"'")){
                 var expectedDrop=independent.namedDrops(name,null,()->{throw new AssertionError("wrong bank");});
                 owner.giveTable(arg);
                 assert owner.inserts.stream().map(Insert::stack).toList().equals(expectedDrop);

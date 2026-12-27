@@ -56,6 +56,7 @@ public final class StockBlockLoot {
     private final Map<String,String> sequenceNames;
     private final boolean sheepShearing;
     private final Map<String,Object> documents, predicates;
+    private final List<String> commandLootTableNames;
     private final Map<String,Set<Integer>> itemTags, blockTags, enchantTags;
     private final StockLootItemFacts itemFunctions;
     private final VanillaWorldRegistries blocks = VanillaWorldRegistries.v26_4_1();
@@ -71,6 +72,7 @@ public final class StockBlockLoot {
             Map<String,Set<Integer>> items,Map<String,Set<Integer>> blocks,Map<String,Set<Integer>> enchantments,
             StockLootItemFacts itemFunctions) {
         this.documents=Map.copyOf(documents);this.predicates=Map.copyOf(predicates);
+        commandLootTableNames=this.documents.keySet().stream().map(name->"minecraft:"+name).sorted().toList();
         sheepShearing=StockSheepShearingLoot.matches(this.documents);
         this.itemFunctions=itemFunctions;
         sequences=null;
@@ -129,6 +131,7 @@ public final class StockBlockLoot {
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences,
                            Map<String,Table> storageTables,Map<String,String> rejectedStorage,LensSource lenses) {
         documents=base.documents;predicates=base.predicates;
+        commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
         tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;
@@ -192,10 +195,46 @@ public final class StockBlockLoot {
     // first referencing it from a block table. Resolve against the same
     // captured pack and bound read-only world lens, never the generic loot
     // registry. Compilation does not touch storage, score data or randomness.
-    private record LensSource(calcite.pack.ServerDataPacks packs,
-                              calcite.world.SavedWorldStart.CommandStorageReader reader,
-                              calcite.world.SavedWorldStart.ScoreReader scores) {
+    private static final class LensCatalogueBudget {
+        private long remaining=16L<<20;
+        private boolean exhausted;
+        void read(int size){
+            if(size>remaining){exhausted=true;throw bad("selected lens catalogue compile budget");}
+            remaining-=size;
+        }
+    }
+    private static final class LensSource {
+        private final calcite.pack.ServerDataPacks packs;
+        private final calcite.world.SavedWorldStart.CommandStorageReader reader;
+        private final calcite.world.SavedWorldStart.ScoreReader scores;
+        private List<String> admitted;
+        LensSource(calcite.pack.ServerDataPacks packs,calcite.world.SavedWorldStart.CommandStorageReader reader,
+                   calcite.world.SavedWorldStart.ScoreReader scores){
+            this.packs=packs;this.reader=reader;this.scores=scores;
+        }
         LensPredicates compiler(){return new LensPredicates(packs,reader,scores);}
+        synchronized List<String> admittedNames(){
+            if(admitted!=null)return admitted;
+            // Only the selected captured pack data, and only named
+            // predicates the existing compiler can really admit. Preserve
+            // per-root reference limits; also bound the entire catalogue.
+            var names=packs.selectedPredicateNames(4096,8L<<20).orElse(List.of());
+            var found=new ArrayList<String>();var budget=new LensCatalogueBudget();
+            for(String name:names){
+                try{
+                    new LensPredicates(packs,reader,scores,budget).reference(name);
+                    found.add(name);
+                }catch(UnsupportedLoot|IllegalArgumentException refused){
+                    if(budget.exhausted){admitted=List.of();return admitted;}
+                }
+            }
+            admitted=List.copyOf(found);return admitted;
+        }
+    }
+    /** Read-only completion catalogue. Compilation does not invoke
+     * score/storage readers, draw randomness, or register a predicate. */
+    public List<String> selectedLensPredicateNames(){
+        return selectedLenses==null?List.of():selectedLenses.admittedNames();
     }
     static final class SelectedLensPredicate {
         private final LensCheck check;
@@ -250,12 +289,17 @@ public final class StockBlockLoot {
         private final calcite.pack.ServerDataPacks packs;
         private final calcite.world.SavedWorldStart.CommandStorageReader reader;
         private final calcite.world.SavedWorldStart.ScoreReader scores;
+        private final LensCatalogueBudget catalogueBudget;
         private final Map<String,Optional<byte[]>> resources=new HashMap<>();
         private final Map<String,LensCheck> compiled=new HashMap<>();
         private final Set<String> reading=new HashSet<>();
         LensPredicates(calcite.pack.ServerDataPacks packs,calcite.world.SavedWorldStart.CommandStorageReader reader,
                        calcite.world.SavedWorldStart.ScoreReader scores){
-            this.packs=packs;this.reader=reader;this.scores=scores;
+            this(packs,reader,scores,null);
+        }
+        LensPredicates(calcite.pack.ServerDataPacks packs,calcite.world.SavedWorldStart.CommandStorageReader reader,
+                       calcite.world.SavedWorldStart.ScoreReader scores,LensCatalogueBudget catalogueBudget){
+            this.packs=packs;this.reader=reader;this.scores=scores;this.catalogueBudget=catalogueBudget;
         }
         private static String canonical(String id){
             String value=id.indexOf(':')<0?"minecraft:"+id:id;
@@ -270,6 +314,7 @@ public final class StockBlockLoot {
             return resources.computeIfAbsent(id,key->{
                 int colon=key.indexOf(':');
                 var raw=packs.resource(key.substring(0,colon),"predicate/"+key.substring(colon+1)+".json");
+                if(catalogueBudget!=null&&raw.isPresent())catalogueBudget.read(raw.orElseThrow().length);
                 if(raw.isPresent()&&raw.orElseThrow().length>1<<20)return Optional.of(new byte[0]); // selected but not admissible
                 return raw;
             });
@@ -476,6 +521,9 @@ public final class StockBlockLoot {
     Set<Integer> itemTagIds(String name){return tag(itemTags,name);}
     /** Immutable names in the item tag registry used by the executable predicate resolver. */
     public Set<String> itemTagNames(){return itemTags.keySet();}
+    /** Names from the existing verified stock reloadable table registry. No
+     * compile, context evaluation, RNG advance or new table admission here. */
+    public List<String> commandLootTableNames(){return commandLootTableNames;}
     Set<Integer> enchantmentTagIds(String name){return tag(enchantTags,name);}
 
     /** The existing stock sheep shear has its actual unsheared/color context

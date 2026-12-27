@@ -54,3 +54,20 @@ prior player save remains the backup. For the test, set
 
 This does not affect the default listener, create books for missing saves,
 run crafting, grant or revoke recipes, or install a live reload path.
+
+## Recovered pinned fixture verification
+
+The local recipe export was regenerated from the unchanged reference
+`2246d8100a78d9ab7784a3907e5d95fb0e051c80` with the official Calx
+nightly `202612162121` (`34c6db6258fa2dc92ddef2946e2702d3eb702c76`).
+Compiler and LLVM 23.1.5 archive digests matched the published release
+SHA-256 values. The original 26.4.1 catalog had 2,107 rows, and its
+SHA-256 (`c7d8eae60e69ff0664644d5bdfbaa271f1ce8839264ffbdfb1c46d6011f59bd0`)
+matched the pinned reference. The 438 property and 382 stonecutter
+rows matched their pinned digests independently. At Java revision
+`cc07cbf0241e879e842b76e1a6d610218598ba02`,
+`PreparedSavedRecipeBookTcpTest` passed with the recovered native
+exports and pinned protocol-779 registry: real encrypted loopback
+save/reconnect, original NBT and Play bodies. This is a synthetic
+client fixture, not a stock Mojang client acceptance test. Generated
+archives and Mojang-derived exports are not committed.

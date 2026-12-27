@@ -158,6 +158,23 @@ public final class ServerDataPacks {
         return Map.copyOf(out);
     }
 
+    /** Metadata for a bounded named predicate catalogue. Only the
+     * already captured winning selected resources are considered; no
+     * bytes are cloned or files opened to enumerate names. */
+    public Optional<List<String>> selectedPredicateNames(int maxNames,long maxBytes) {
+        if(maxNames<0||maxBytes<0)throw new IllegalArgumentException("predicate catalogue bounds");
+        var names=new ArrayList<String>();long bytes=0;
+        String prefix="predicate/",suffix=".json";
+        for(var entry:overrides.entrySet()){
+            var id=entry.getKey();String path=id.path();
+            if(!path.startsWith(prefix)||!path.endsWith(suffix))continue;
+            if(names.size()>=maxNames||entry.getValue().length>maxBytes-bytes)return Optional.empty();
+            bytes+=entry.getValue().length;
+            names.add(id.namespace()+":"+path.substring(prefix.length(),path.length()-suffix.length()));
+        }
+        names.sort(String::compareTo);return Optional.of(List.copyOf(names));
+    }
+
     /** Lists tag declarations in pack order, including any caller-supplied stock layers. */
     public RegistryTagDeclarations.Collected tags(String group, List<Pack<byte[]>> stock) {
         var packs = new ArrayList<>(stock);
