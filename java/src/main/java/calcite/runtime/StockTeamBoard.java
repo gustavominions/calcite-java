@@ -29,13 +29,17 @@ final class StockTeamBoard {
             ordered=old.ordered;packed=old.packed;
         }
         boolean contains(String name){return inserted.contains(name);}
-        private void add(String name){
-            if(inserted.add(name)){
-                ordered=null;packed=null;
-                if(inserted.size()>capacity*3L/4)capacity=Math.multiplyExact(capacity,2);
-            }
+        private boolean add(String name){
+            if(!inserted.add(name))return false;
+            ordered=null;packed=null;
+            if(inserted.size()>capacity*3L/4)capacity=Math.multiplyExact(capacity,2);
+            return true;
         }
-        private void remove(String name){if(inserted.remove(name)){ordered=null;packed=null;}}
+        private boolean remove(String name){
+            if(!inserted.remove(name))return false;
+            ordered=null;packed=null;
+            return true;
+        }
         List<String> names(){
             // The same native bucket traversal is used for both the saved
             // team and its presentation packet. Cache its immutable view.
@@ -82,10 +86,10 @@ final class StockTeamBoard {
             // mutation. Native's codec always emits Name and DisplayName,
             // and omits empty/default fields. Unknown policy rows stay raw.
             if(!mutable)return raw;
-            // Team rows and Members are immutable once published. All
-            // membership edits create a new Members and Team; visual
-            // changes create a Team with the prior Members. Thus every
-            // unrelated team retains its exact already-packed row.
+            // Published Team rows are immutable. A staged owner copies
+            // Members once before its first edit and invalidates this
+            // cache on every change. Unrelated teams retain their exact
+            // already-packed rows.
             if(saved!=null)return saved;
             var fields=new LinkedHashMap<String,Tag>();
             fields.put("Name",new StringTag(name));fields.put("DisplayName",display());
@@ -98,13 +102,15 @@ final class StockTeamBoard {
             saved=new CompoundTag(fields);
             return saved;
         }
-        Team changedMembers(Members next){
-            var fields=new LinkedHashMap<>(raw.children());
-            // Native emits the nonempty player list only.
-            if(next.inserted.isEmpty())fields.remove("Players");
-            else fields.put("Players",next.packedNames());
-            return new Team(name,new CompoundTag(fields),next,mutable);
+        private Team editMembers(){
+            if(!mutable)throw new IllegalStateException("unsupported team membership");
+            // Raw contains metadata; canonical saved() derives Players
+            // from the staged member owner. Do not sort or pack them
+            // between individual changes in the same command.
+            return new Team(name,raw,new Members(members),mutable);
         }
+        private void addMember(String member){if(members.add(member))saved=null;}
+        private void removeMember(String member){if(members.remove(member))saved=null;}
         Team changedText(String field,Tag next){
             var fields=new LinkedHashMap<>(raw.children());
             fields.put(field,next);
@@ -121,6 +127,9 @@ final class StockTeamBoard {
     // of every team. A staged copy detaches on its first membership mutation.
     private HashMap<String,String> teamOf;
     private boolean ownsTeamOf=true;
+    // One exclusive Members cut per edited team in this command stage.
+    // Forking a board revokes both stages' ownership before either edits.
+    private final Set<String> ownedMembers=new HashSet<>();
     private ObjectiveSuggestionNames order;
 
     private StockTeamBoard(){teams=new LinkedHashMap<>();teamOf=new HashMap<>();order=ObjectiveSuggestionNames.fromTeams(List.of());}
@@ -130,6 +139,7 @@ final class StockTeamBoard {
         // a membership mutation actually occurs. Read-only/visual stages
         // do not copy thousands of unrelated member keys.
         ownsTeamOf=false;old.ownsTeamOf=false;
+        old.ownedMembers.clear();
     }
     private void mutateTeamOf(){
         if(!ownsTeamOf){teamOf=new HashMap<>(teamOf);ownsTeamOf=true;}
@@ -208,27 +218,44 @@ final class StockTeamBoard {
     Team create(String name){
         var raw=new CompoundTag(Map.of("Name",new StringTag(name),"DisplayName",new StringTag(name)));
         var t=new Team(name,raw,new Members(),true);
-        teams.put(name,t);order=order.added(name);return t;
+        teams.put(name,t);ownedMembers.add(name);order=order.added(name);return t;
     }
     void remove(String name){
         Team gone=teams.remove(name);
+        ownedMembers.remove(name);
         if(gone!=null&&!gone.members.inserted.isEmpty()){
             mutateTeamOf();
             for(String member:gone.members.inserted)teamOf.remove(member,name);
         }
         order=order.removed(name);
     }
-    void color(String name,String color){teams.put(name,team(name).changedColor(color));}
-    void visual(String name,String field,Tag value){teams.put(name,team(name).changedText(field,value));}
+    void color(String name,String color){
+        // Old and new metadata rows share Members. Revoke the editable
+        // lease so a later membership change cannot mutate the prior row.
+        ownedMembers.remove(name);
+        teams.put(name,team(name).changedColor(color));
+    }
+    void visual(String name,String field,Tag value){
+        ownedMembers.remove(name);
+        teams.put(name,team(name).changedText(field,value));
+    }
+    private Team editMembers(String name){
+        var current=team(name);
+        if(!current.mutable)throw new IllegalStateException("unsupported team membership");
+        if(ownedMembers.add(name)){
+            current=current.editMembers();
+            teams.put(name,current);
+        }
+        return current;
+    }
     void addMember(String name,String member){
-        var old=team(name);
         String previous=teamOf.get(member);
         if(previous!=null&&!previous.equals(name))throw new IllegalStateException("member's previous team not removed");
-        var set=new Members(old.members);set.add(member);teams.put(name,old.changedMembers(set));
+        editMembers(name).addMember(member);
         if(previous==null){mutateTeamOf();teamOf.put(member,name);}
     }
     void removeMember(String name,String member){
-        var old=team(name);var set=new Members(old.members);set.remove(member);teams.put(name,old.changedMembers(set));
+        editMembers(name).removeMember(member);
         if(name.equals(teamOf.get(member))){mutateTeamOf();teamOf.remove(member,name);}
     }
     Tag packed(){

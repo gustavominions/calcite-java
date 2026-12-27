@@ -213,6 +213,95 @@ public final class StockRasterBannerCheckOwnerTest {
             eq(Arrays.equals(cold.contents().colors().value(),expected),true);
         }
     }
+    private static ListTag earlyRows(){
+        // Nine keys in the exact same low-64 bin of an actual
+        // sampled source pixel. A native cold load triggers 16→32
+        // while retaining the nine-key *list* chain.
+        String first="banner-16,40,0";int h=first.hashCode();int bin=(h^(h>>>16))&63;
+        var rows=new ArrayList<Tag>();
+        outer:for(int x=16;x<32;x++)for(int z=0;z<32;z++)for(int y=38;y<=41;y++){
+            String key="banner-"+x+","+y+","+z;int k=key.hashCode();
+            if(((k^(k>>>16))&63)==bin)rows.add(banner(x,y,z,"red","early "+rows.size()));
+            if(rows.size()==9)break outer;
+        }
+        eq(rows.size(),9);return new ListTag(10,rows);
+    }
+    private static void physicalEarly(Path root)throws Exception{
+        Files.createDirectories(root);SavedWorldStartTest.setUp(root);StockEndMapRasterOwnerTest.seedEnd(root);
+        var raw=earlyRows();var initial=map(BLANK,raw,null);
+        eq(initial.contents().bannerIndex().capacity(),32);
+        eq(initial.dryRasterSource(),true);eq(initial.managedFrameRasterSource(),false);
+        var file=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
+        Files.write(file,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
+                "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",initial.packedData()))))));
+        byte[] before=Files.readAllBytes(file),after;
+        var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-rescue"));
+        var expected=BLANK.clone();expected[126+127*128]=9;expected[127+126*128]=9;
+        try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20);
+            var world=new TicketedStockWorld.MultiDimension(saved,List.of(StockEndMapRasterOwnerTest.spec(root,OVER),
+                    StockEndMapRasterOwnerTest.spec(root,END)))){
+            var level=world.level(END);var tickets=new ArrayList<TicketSavedData.Restored>();
+            for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)tickets.add(new TicketSavedData.Restored(new ChunkPos(x,z),
+                    new ChunkTickets.Ticket(ChunkTickets.Type.PREGEN,33)));
+            level.restoreTickets(tickets);for(var p:level.fullDemand())StockLocalBlockCommandOwnerTest.load(level,p);
+            var demand=Set.copyOf(level.fullDemand());var maps=saved.stockMapScaling();
+            var observed=new ArrayList<String>();
+            StockDryMapRaster.Read read=new StockDryMapRaster.Read(){
+                public Optional<WorldChunk.DryMapPixel> pixel(String d,int x,int z,int scale){
+                    return d.equals(END)?level.stockMapPixel(x,z,scale):Optional.empty();
+                }
+                public StockDryMapRaster.BannerMatch banner(String d,StockDryMapRaster.Banner b){
+                    eq(d,END);var match=level.stockMapBanner(b);eq(match,StockDryMapRaster.BannerMatch.GONE);
+                    observed.add(b.key());return match;
+                }
+            };
+            var inRange=new java.util.concurrent.atomic.AtomicBoolean(true);
+            var aOut=new ArrayList<byte[]>();var bOut=new ArrayList<byte[]>();
+            try(var a=maps.carrier(inv(saved,maps,root,1,0),()->true,()->pose("a",inRange.get()),read);
+                var b=maps.carrier(inv(saved,maps,root,2,9),()->true,()->pose("b",false),read)){
+                for(int step=1;step<=16;step++){
+                    if(step==15)inRange.set(false);
+                    a.tick(group->{aOut.addAll(group);return true;});
+                    b.tick(group->{bOut.addAll(group);return true;});
+                    var pa=packet(aOut);var pb=packet(bOut);
+                    if(step==1){
+                        var names=java.util.stream.IntStream.range(0,9).mapToObj(i->"early "+i).toList();
+                        eq(named(pa),names);eq(named(pb),names);
+                    }
+                    if(step<14)eq(maps.snapshot(7).contents().banners(),raw);
+                    else{
+                        eq(maps.snapshot(7).contents().banners(),null);
+                        eq(maps.snapshot(7).contents().bannerIndex().capacity(),32);
+                        if(step==14){
+                            eq(pa.patch(),Optional.of(new PlayMapPackets.ColorPatch(126,126,2,2,new byte[]{0,9,9,0})));
+                            eq(pb.patch(),pa.patch());eq(pa.decorations(),Optional.empty());eq(pb.decorations(),Optional.empty());
+                        }else if(step==16){
+                            eq(named(pa),List.of());eq(named(pb),List.of());
+                            eq(pa.patch(),Optional.empty());eq(pb.patch(),Optional.empty());
+                        }
+                    }
+                    eq(Arrays.equals(before,Files.readAllBytes(file)),true);
+                }
+            }
+            eq(observed,initial.rasterBanners().stream().sorted(Comparator
+                    .comparingInt((StockDryMapRaster.Banner b)->b.x()>>4)
+                    .thenComparingInt(b->b.z()>>4)
+                    .thenComparingInt(StockDryMapRaster.Banner::x)
+                    .thenComparingInt(StockDryMapRaster.Banner::z))
+                    .map(StockDryMapRaster.Banner::key).toList());
+            eq(observed.size(),9);eq(Set.copyOf(level.fullDemand()),demand);
+            eq(Arrays.equals(maps.snapshot(7).contents().colors().value(),expected),true);
+            saved.rescueTick(14);saved.checkpointStockMapFrames();after=Files.readAllBytes(file);
+            eq(Arrays.equals(before,after),false);
+        }
+        Files.write(file,before);
+        try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
+            eq(Arrays.equals(after,Files.readAllBytes(file)),true);
+            var cold=saved.stockMapScaling().snapshot(7);
+            eq(cold.contents().banners(),null);eq(cold.contents().bannerIndex().capacity(),0);
+            eq(Arrays.equals(cold.contents().colors().value(),expected),true);
+        }
+    }
     public static void main(String[] args)throws Exception{
         var m=map(BLANK,ROWS);
         eq(m.dryRasterSource(),true);
@@ -229,7 +318,8 @@ public final class StockRasterBannerCheckOwnerTest {
             physical(root.resolve("markers-only"),true,false,false);
             physical(root.resolve("unknown"),false,true,false);
             physical(root.resolve("wide-retained"),false,false,true);
-            System.out.println("native held End check_banners: duplicate and same-x/z index, out-of-radius missing rows, same literal retained, changed name/dye removed, marker-only and combined dirty cuts, ambiguity atomic refusal, exact checkpoint/cold rescue");
+            physicalEarly(root.resolve("early-collision"));
+            System.out.println("native held End check_banners: duplicate and same-x/z index, out-of-radius missing rows, same literal retained, changed name/dye removed, marker-only and combined dirty cuts, ambiguity atomic refusal, nine-long early-split list removal and retained 32/cold0, exact checkpoint/cold rescue");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

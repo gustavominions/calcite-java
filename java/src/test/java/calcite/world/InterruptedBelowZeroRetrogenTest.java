@@ -638,7 +638,7 @@ public final class InterruptedBelowZeroRetrogenTest {
         for(String stage:List.of("empty","structure_starts","structure_references","noise_biomes","biomes")){
             var initial=addedStage(old,stage,"terrain");write(folder,initial);
             assert LegacyProtoCompletion.guardedPreTerrainInput(initial,-64,24)
-                    &&LegacyProtoCompletion.terrainTargetRetrogen(initial);
+                    &&LegacyProtoCompletion.preFeaturesTargetRetrogen(initial);
             FreshStockLighting.Full body;
             try(var owner=SavedWorldStart.open(root)){
                 var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
@@ -751,6 +751,199 @@ public final class InterruptedBelowZeroRetrogenTest {
                 +" packet bytes exact, two cold parks and held FULL, past-features/positive-mob/malformed/live-imposter controls");
     }
 
+    /** Produce the actual 5013 -> 5116 -> 5122 lost-terrain layout, not
+     * an invented empty modern marker. The owner still accepts only the
+     * already-current physical image, as the other guarded retrogen cuts do. */
+    private static ChunkNbtDocument migratedLostTerrain(String oldStatus,String oldTarget,boolean sparse)throws Exception{
+        var original=input(CENTER,true);
+        var fields=new LinkedHashMap<>(original.tag().children());
+        fields.remove("status");fields.remove("retrogen");fields.remove("UpgradeData");
+        fields.put("DataVersion",new IntTag(5012));
+        fields.put("Status",new StringTag("minecraft:"+oldStatus));
+        fields.put("below_zero_retrogen",new CompoundTag(Map.of("target_status",new StringTag("minecraft:"+oldTarget),
+                "missing_bedrock",new LongArrayTag(new long[]{1L}))));
+        var sections=new ArrayList<Tag>();
+        for(var sec:original.sections()){
+            if(sparse&&Math.floorMod(sec.y(),3)!=0)continue;
+            var stale=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes().size(),
+                    REG.biomes().decode(new StringTag("minecraft:desert")));
+            var s=new LinkedHashMap<>(sec.withPalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes(),stale).tag().children());
+            s.put("biomes",s.remove("noise_biomes"));sections.add(new CompoundTag(s));
+        }
+        fields.put("sections",new ListTag(sections.isEmpty()?0:10,sections));
+        var legacy=original.withTag(new CompoundTag(fields));
+        var modern=legacy.historicalChunkWithItemsThrough(ChunkNbtDocument.DATA_VERSION_26_4_1,DIM,"minecraft:noise").document();
+        modern=with(modern,"DataVersion",new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1));
+        assert !modern.tag().children().containsKey("Heightmaps")&&!modern.tag().children().containsKey("blending_data");
+        assert !modern.tag().children().containsKey("below_zero_retrogen");
+        for(var sec:modern.sections())assert !sec.tag().children().containsKey("block_states");
+        assert LegacyProtoCompletion.lostTerrainRetrogenInput(modern,-64,24)
+                &&LegacyProtoCompletion.guardedPreTerrainInput(modern,-64,24);
+        return modern;
+    }
+
+    private static void lostTerrainFamily(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
+        var halo=new HashMap<ChunkPos,byte[]>();
+        for(var pos:required)if(!pos.equals(CENTER)){write(folder,input(pos,false));halo.put(pos,read(folder,pos));}
+        settings(root,true);
+        int plains=REG.biomes().decode(new StringTag("minecraft:plains"));
+        FreshStockLighting.Full reference=null;ChunkNbtDocument sample=null;int count=0;
+        int quarts=0,newBlocks=0;
+        for(String oldStatus:List.of("empty","structure_starts","structure_references","biomes")){
+            for(String target:List.of("noise","surface")){
+                var source=migratedLostTerrain(oldStatus,target,oldStatus.equals("biomes"));write(folder,source);
+                if(sample==null)sample=source;
+                assert source.status().orElseThrow().equals("minecraft:"+(oldStatus.equals("biomes")?"noise_biomes":oldStatus));
+                FreshStockLighting.Full body;
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    assert disk.borderProbe().orElseThrow().inspect(CENTER) instanceof TicketedStockChunks.TerrainInput;
+                    var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                    var cohort=(FreshStockDecoration)read.cohort();
+                    for(var quart:cohort.quart(CENTER))for(int i=0;i<64;i++){assert quart.get(i)==plains;quarts++;}
+                    var terrain=generator.retrogen(source,disk.neighbors(CENTER));
+                    for(int y=0;y<320;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                        assert terrain.state(x,y,z)==0:"lost old terrain reconstructed above zero";
+                    int passes=0;
+                    for(;;){if(CENTER.equals(read.cohort().nextDecoration()))passes++;if(!read.cohort().advance())break;}
+                    assert passes==1;
+                    body=read.finish().save(read.cohort().take().orElseThrow()).orElseThrow();
+                    assert body.document().status().orElseThrow().equals("minecraft:full")
+                            &&!body.document().tag().children().containsKey("retrogen")&&!body.document().tag().children().containsKey("blending_data");
+                    for(var quart:SavedTerrainColumns.quarts(body.document(),LEVEL))for(int i=0;i<64;i++)assert quart.get(i)==plains;
+                    assert Arrays.equals(body.document().bytes(),read(folder,CENTER));
+                }
+                if(reference==null){
+                    reference=body;var states=SavedTerrainColumns.blocks(body.document(),LEVEL);
+                    for(int i=0;i<64*256;i++)if(states[i]!=0)newBlocks++;
+                    assert newBlocks>0;
+                    for(int y=-64;y<0;y++)assert states[(y+64)*256]==0:"missing bedrock column not air";
+                }else{
+                    assert Arrays.equals(reference.packet().encode(),body.packet().encode());
+                    assert Arrays.equals(reference.document().bytes(),body.document().bytes());
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    var cold=disk.load(CENTER).orElseThrow();
+                    assert Arrays.equals(body.document().bytes(),cold.document().bytes())
+                            &&Arrays.equals(body.packet().encode(),cold.packet().encode());
+                }
+                for(var row:halo.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+                count++;
+            }
+        }
+        assert count==8&&reference!=null&&sample!=null&&quarts==12288;
+        directEarlyBorderPromotion(root,folder,surfaces,carvers,facts,sample,reference,false);
+        var parked=ChunkNbtDocument.read(parkThroughBorder(root,folder,surfaces,carvers,facts,sample,new ChunkPos(1,0),0));
+        assert LegacyProtoCompletion.ordinaryDecoratedDependency(parked,-64,24)&&!parked.tag().children().containsKey("retrogen");
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+            for(;;){assert read.cohort().nextDecoration()==null;if(!read.cohort().advance())break;}
+            var completed=read.finish().save(read.cohort().take().orElseThrow()).orElseThrow();
+            assert Arrays.equals(reference.document().bytes(),completed.document().bytes())
+                    &&Arrays.equals(reference.packet().encode(),completed.packet().encode());
+        }
+        write(folder,parked);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var graph=new ChunkDistanceManager();var jobs=new Jobs();
+            try(var chunks=new TicketedStockChunks(graph,disk,generator,jobs,true,TICKS,()->0L)){
+                graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,33));while(graph.update()){}
+                chunks.advance(CENTER);jobs.drain();chunks.advance(CENTER);
+                var found=chunks.full(CENTER).orElseThrow();
+                assert Arrays.equals(reference.document().bytes(),found.document().bytes())
+                        &&Arrays.equals(reference.packet().encode(),found.packet().encode()):"ordinary lost terrain cold FULL differs";
+            }
+        }
+        assert Arrays.equals(reference.document().bytes(),read(folder,CENTER));
+        for(var row:halo.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+        // Ordinary complete decoration is not new authority for a missing
+        // dependency. With an incomplete farther halo, the existing ordinary
+        // FULL/light promotion still works, without calling generation.
+        var farther=new ChunkPos(3,0);var saved=ChunkNbtDocument.read(halo.get(farther));
+        var partial=with(saved,"status",new StringTag("minecraft:terrain"));write(folder,partial);write(folder,parked);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var legacy=disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+            assert legacy instanceof TicketedStockChunks.SavedRead.Loaded loaded&&loaded.body().isPresent();
+            assert Arrays.equals(partial.bytes(),read(folder,farther));
+        }finally{write(folder,saved);}
+        // Even without its own old area the scheduler still gets the
+        // neighbor's blender. The stale desert in the lost source must not
+        // be used as a retained old grid; this real blended halo uses ocean.
+        var blendedPos=new ChunkPos(1,0);var originalHalo=ChunkNbtDocument.read(halo.get(blendedPos));
+        var blended=with(originalHalo,"blending_data",BLENDING);
+        int ocean=REG.biomes().decode(new StringTag("minecraft:ocean"));
+        for(int y=-4;y<20;y++)blended=blended.withSection(blended.section(y).orElseThrow()
+                .withPalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes(),new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes().size(),ocean))
+                .withPalette(RuntimePalette.Kind.BIOMES,REG.biomes(),new RuntimePalette(RuntimePalette.Kind.BIOMES,REG.biomes().size(),ocean)));
+        write(folder,blended);write(folder,sample);
+        int blendedCount=0;
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+            var cohort=(FreshStockDecoration)read.cohort();
+            var blend=new LegacyTerrainBlender.Region(disk.neighbors(CENTER)).at(CENTER);
+            long seed=((LongTag)generator.settings().children().get("seed")).value();
+            var fallback=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome","minecraft:plains"))
+                    .resolver(new ClimateRouter("minecraft:overworld",seed));
+            var q=cohort.quart(CENTER);
+            for(int y=-4;y<20;y++)for(int x=0;x<4;x++)for(int dy=0;dy<4;dy++)for(int z=0;z<4;z++){
+                String want=blend.biomeAtQuart(x,y*4+dy,z,fallback);int expected=REG.biomes().decode(new StringTag(want));
+                assert q.get(y+4).get(x,dy,z)==expected;
+                if(expected==ocean)blendedCount++;
+            }
+            assert blendedCount>0:"neighbor blend did not exercise native fresh-biome input";
+            assert Arrays.equals(sample.bytes(),read(folder,CENTER))&&Arrays.equals(blended.bytes(),read(folder,blendedPos));
+        }finally{write(folder,originalHalo);}
+        // The live imposter guard is also exercised in the lost-target owner.
+        var writableHalo=new LinkedHashMap<ChunkPos,byte[]>();
+        for(var pos:FeatureDependencyPlan.window(CENTER,1))if(!pos.equals(CENTER)){
+            var neighbor=input(pos,true);
+            var fields=new LinkedHashMap<>(neighbor.tag().children());
+            fields.remove("retrogen");fields.remove("UpgradeData");fields.remove("blending_data");
+            fields.put("status",new StringTag("minecraft:full"));fields.put("isLightOn",new ByteTag((byte)1));
+            neighbor=neighbor.withTag(new CompoundTag(fields));
+            for(int y=-4;y<20;y++)neighbor=neighbor.withSection(neighbor.section(y).orElseThrow()
+                    .withPalette(RuntimePalette.Kind.BIOMES,REG.biomes(),new RuntimePalette(RuntimePalette.Kind.BIOMES,REG.biomes().size(),plains)));
+            write(folder,neighbor);writableHalo.put(pos,read(folder,pos));
+        }
+        write(folder,sample);boolean imposter=false;
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var read=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+            try{while(read.cohort().advance()){}}
+            catch(UnsupportedOperationException refused){assert refused.getMessage().contains("imposter");imposter=true;}
+            assert imposter&&read.cohort().take().isEmpty();
+            assert Arrays.equals(sample.bytes(),read(folder,CENTER));
+            for(var row:writableHalo.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+        }finally{for(var pos:writableHalo.keySet())write(folder,ChunkNbtDocument.read(halo.get(pos)));}
+        var misplaced=sample.withSection(input(CENTER,true).section(0).orElseThrow());
+        var bad=List.of(misplaced,with(sample,"blending_data",BLENDING),with(sample,"Heightmaps",new CompoundTag(Map.of())),
+                with(sample,"retrogen",new CompoundTag(Map.of("target_status",new StringTag("minecraft:biomes"),
+                        "has_below_zero_retrogen",new ByteTag((byte)1),"statuses_to_rerun",RETRO.children().get("statuses_to_rerun")))));
+        for(var doc:bad){
+            assert !LegacyProtoCompletion.guardedPreTerrainInput(doc,-64,24);
+            assert Arrays.equals(doc.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,doc,new ChunkPos(1,0),0));
+        }
+        settings(root,false);
+        assert Arrays.equals(sample.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,sample,new ChunkPos(1,0),0));
+        System.out.println("native lost-terrain BIOMES target: 8 physical 5013/5116/5122 migrated cuts, "+quarts
+                +" fresh quarts, "+newBlocks+" generated lower cells, "+reference.document().bytes().length+" FULL / "
+                +reference.packet().encode().length+" packet bytes exact; "+blendedCount+" neighbor-blended quarts, held FULL and cold marker-free park,"
+                +" malformed/positive mob/live-imposter refused");
+    }
+
     public static void main(String[] args)throws Exception{
         nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
@@ -762,6 +955,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             if(args.length==1&&args[0].equals("early")){preTerrainTargets(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("stages")){additionalPreTerrainStages(root,surfaces,carvers,facts);return;}
             if(args.length==1&&args[0].equals("terrain_target")){terrainTargetFamily(root,surfaces,carvers,facts);return;}
+            if(args.length==1&&args[0].equals("lost_terrain")){lostTerrainFamily(root,surfaces,carvers,facts);return;}
             settings(root,false);
             var folder=root.resolve("dimensions/minecraft/overworld/region");
             var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
@@ -1348,6 +1542,7 @@ public final class InterruptedBelowZeroRetrogenTest {
             preTerrainTargets(root,surfaces,carvers,facts);
             additionalPreTerrainStages(root,surfaces,carvers,facts);
             terrainTargetFamily(root,surfaces,carvers,facts);
+            lostTerrainFamily(root,surfaces,carvers,facts);
             assert admitted==6&&rejected==3;
             System.out.println("CAL-3243 past-features/pre-SPAWN: six physical earlier-target resumes exact "+safeFull.bytes().length+" FULL bytes, three reached-target refusals, unproved seed refused by disk and direct generation");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}

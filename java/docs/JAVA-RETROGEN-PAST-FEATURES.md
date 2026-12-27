@@ -177,11 +177,81 @@ changing either source or halo. Positive initial-mob seed, impossible
 still-marked reached TERRAIN and malformed saved WG maps remain
 refused.
 
-Remaining native status-family limits: datafixed NOISE/SURFACE/BIOMES
-targets that discarded blocks and lack the old blend range need a
-different proof; older, partial or malformed palettes; arbitrary
-positive saved structures, external imposter writes, original positive
-mobs and custom registry/biome/provider data remain outside. Existing
+Remaining native scope after the TERRAIN cut includes the distinct
+datafixed NOISE/SURFACE→BIOMES lost-terrain body, covered next, as well
+as older, partial or malformed palettes, arbitrary positive saved
+structures, external imposter writes, original positive mobs and
+custom registry/biome/provider data. Existing
 EMPTY/NOISE_BIOMES SPAWN/FULL pre-terrain direct path is preserved; its
 broader border scheduling is separate. No whole native server parity
 claim is implied by the bounded physical Java cut.
+
+
+### BIOMES target: the old terrain was lost by a different datafix
+
+Native `datafix/chunk.calx:merge_terrain_status` (5013) maps historical
+NOISE/SURFACE to BIOMES and, when that was the retrogen target, removes
+all block containers, heightmaps and blending. MoveNoiseBiomesFix (5116)
+keeps the true below-zero marker and ordered rerun interval; 5122 skips
+blending for a BIOMES target. This is **not** the preserved old
+terrain receipt. Native `predict_status` first promotes an older
+bedrock-bearing pre-noise status to NOISE or later; BIOMES is therefore
+the earliest canonical target in this historical datafix family.
+`saved_of` returns Saved.Retrogen with past_features=false and
+past_spawn=false. `old_chunk_of` has no old-area input in the absence
+of blending, so the scheduler uses the fresh biome grid (still with
+possible blending from neighbors), not retro_biomes over stale saved
+quarts. `make_retro` generates only -64..-1 over the padded old air
+body; ordinary unrestricted decoration and the initial-mob step are
+still due.
+
+Admit only the already-current exact migrated shape: pre-BIOMES
+status, typed true marker ending at BIOMES, no old blend, no block
+containers anywhere, no heightmaps/upgrade/tick/entity/structure
+payload, optional valid stale biome palettes, and unique in-range
+section records. The matching stock Overworld owner requires the
+empty original-mob proof and a plain FULL halo. Imposter writes
+refuse rather than disappear. The old complete preserved-terrain
+admission remains separate. Sparse old section records and complete
+old obsolete biome-only sections are given the same generated
+section identity/order on publication; unknown source metadata is
+not discarded. No arbitrary partially missing-block old terrain is
+interpreted as this datafix.
+
+An actual level-34 detaching owner may park the lost-target result
+at INITIALIZE_LIGHT without its marker or blend. The cold source is
+then native ordinary Saved.Decorated. For an exact complete ordinary
+unlit stock body with an actual 225-slot plain generator dependency
+closure, the matching stock/empty-mob owner resumes saved terrain,
+runs no feature pass, then finishes FULL lighting and heightmaps.
+The previous direct promotion remains available if that complete
+closure or matching generator is absent. There is no synthetic lost
+marker, and no new authority over neighboring columns.
+
+`InterruptedBelowZeroRetrogenTest lost_terrain` creates eight real
+historical 5012 images (NOISE/SURFACE × four saved stages), runs the
+existing 5013/5116/5122 migration and stamps current version before
+writing them to actual Anvil slots. Both sparse and complete old
+section shapes produce byte-identical 66,411-byte FULL bodies and
+62,653-byte packets, including cold reopen, while regenerating all
+12,288 tested stale-desert quarts to the actual fresh plains and
+16,280 lower blocks. Independent terrain cuts preserve all 81,920
+air cells above zero in each run. An additional physical old FULL
+neighbor supplies 1,024 ocean-blended quarts to the lost-source
+fresh grid without retaining the source's stale desert quarts.
+The actual held FULL receipt and marker-free ordinary cold park
+both match the direct result byte-for-byte, without feature replay.
+A distant partial halo retains the previous ordinary promotion;
+positive live imposter writes leave source and halo unchanged.
+Malformed mixed preserved/lost blocks, blend, heightmaps or rerun
+list, and a positive original-mob draw all refuse. These are exact
+physical Java results and source-level native datafix/scheduler
+proof, not an unrestricted old-version migration or end-to-end
+native server claim.
+
+Canonical historical retrogen target families from BIOMES through
+FULL now have scoped physical source coverage; the actual
+EMPTY/NOISE_BIOMES SPAWN/FULL older direct owner's broad level-34
+schedule, mutable imposter/partial dependencies, positive original
+mob/entity/structure/provider data and arbitrary legacy/corrupt
+records remain outside this scoped port.

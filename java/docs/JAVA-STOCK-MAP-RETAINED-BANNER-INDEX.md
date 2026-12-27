@@ -17,7 +17,7 @@ retained table through the existing map CAS / pending checkpoint owner;
 the before-image and after-index receipt must agree. At insertion time the
 live table is recreated explicitly at its *retained* capacity and the
 exact prior packed chain order is checked. The accepted list-only path
-rejects a ninth collision before *any* native insertion; both initial
+rejected a ninth collision before *any* native insertion in this initial retained-table slice (see subsequent early collision split witness); both initial
 read and later growth prove every actual source bin, not only a final
 size-derived bound. It supports all ordinary load-driven sizes through
 512 bins for 256 unique rows (existing map projection bound; not the
@@ -35,7 +35,7 @@ tracking/frame/banner bound, independent of the broader ordinary
 banner-only index. Neither actual frame authority, item-use gate,
 recipient registration, held chunk capability, map source/physical
 checkpoint access, new ticket, or guest/rich-label behavior is widened.
-No collision-triggered early resize, tree bins, arbitrary noncanonical
+The subsequent early-collision split is a separate list-only extension. No tree bins, arbitrary noncanonical
 row or 257th map marker is claimed.
 
 ## native and physical evidence

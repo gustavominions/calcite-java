@@ -938,15 +938,18 @@ public final class PreparedWorldPlay implements AutoCloseable {
         String label = "players/stats/" + joined.player() + ".json";
         try {
             var document = prepared.savedStatistics(source,joined).orElse(null);
+            // The explicit dry-walking loopback owns only an admitted
+            // pose and read-only statistics view. Ordinary/cohort Play
+            // still stages valid UUID-bound progress on clean drain.
             if (document == null) {
-                statisticsWritable=true;
+                statisticsWritable=!dryWalking;
                 return new PlayerStatistics(false);
             }
             if (document.fallback()!=calcite.world.HistoricalPlayerProgress.Fallback.NONE)
                 logger.log(System.Logger.Level.WARNING,label + " was read without upgrading: " + document.fallback());
             var decoded = PlayerStatistics.fromTree(document.data(),label,false);
             decoded.diagnostics().forEach(message -> logger.log(System.Logger.Level.WARNING,message));
-            statisticsWritable=document.fallback()==calcite.world.HistoricalPlayerProgress.Fallback.NONE
+            statisticsWritable=!dryWalking&&document.fallback()==calcite.world.HistoricalPlayerProgress.Fallback.NONE
                     && document.version()!=null && document.version()<=calcite.wire.MinecraftProtocol.DATA_VERSION
                     && decoded.diagnostics().isEmpty();
             return decoded.stats();

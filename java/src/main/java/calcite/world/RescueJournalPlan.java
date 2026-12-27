@@ -15,6 +15,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -278,12 +279,14 @@ final class RescueJournalPlan {
         try{return Integer.parseInt(matched.group(1))>=0;}
         catch(NumberFormatException overflow){return false;}
     }
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP}
+    static boolean timedScheduleKey(String key){return key.equals("data/minecraft/scheduled_events.dat");}
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
         if(timedScoreboardKey(key))return TimedSavedKind.SCOREBOARD;
         if(timedMapKey(key))return TimedSavedKind.MAP;
+        if(timedScheduleKey(key))return TimedSavedKind.SCHEDULE;
         return null;
     }
 
@@ -422,7 +425,8 @@ final class RescueJournalPlan {
                             }
                         }
                     }else if(timedSaved==TimedSavedKind.SCOREBOARD)validateTimedPlainScoreboard(data);
-                    else validateTimedStockMap(data);
+                    else if(timedSaved==TimedSavedKind.MAP)validateTimedStockMap(data);
+                    else validateTimedStockSchedule(data);
                 }
             }
             case TERRAIN -> {
@@ -440,6 +444,54 @@ final class RescueJournalPlan {
         }
         if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
             throw new IOException("record data version does not match");
+    }
+
+    /** Native TimerQueue.packed and the existing stock /schedule
+     * owner's ordinary function/function-tag names. This validates
+     * only saved references, never resolves, dispatches or executes
+     * a callback, and never admits foreign callback types. */
+    private static void validateTimedStockSchedule(CompoundTag data)throws IOException{
+        if(!data.children().keySet().equals(Set.of("events"))
+                ||!(data.children().get("events") instanceof ListTag rows)
+                ||(rows.elements().isEmpty()?rows.elementType()!=0:rows.elementType()!=10))
+            throw new IOException("native timed schedule has unsupported saved envelope");
+        for(var raw:rows.elements()){
+            if(!(raw instanceof CompoundTag event))throw new IOException("native timed schedule has invalid event");
+            var row=event.children();
+            if(!row.keySet().equals(Set.of("trigger_time","id","callback"))
+                    ||!(row.get("trigger_time") instanceof LongTag)
+                    ||!(row.get("id") instanceof StringTag name)
+                    ||!(row.get("callback") instanceof CompoundTag callback))
+                throw new IOException("native timed schedule has unsupported event");
+            var call=callback.children();
+            if(!call.keySet().equals(Set.of("type","id"))
+                    ||!(call.get("type") instanceof StringTag kind)
+                    ||!(call.get("id") instanceof StringTag id))
+                throw new IOException("native timed schedule has unsupported callback");
+            try{
+                if(id.value().endsWith(":")||!SavedIdentifierCodec.parse(id.value()).equals(id.value()))
+                    throw new IOException("native timed schedule has noncanonical callback ID");
+            }catch(IllegalArgumentException invalid){
+                throw new IOException("native timed schedule has invalid callback ID",invalid);
+            }
+            String expected=switch(kind.value()){
+                case "minecraft:function" -> id.value();
+                case "minecraft:function_tag" -> "#"+id.value();
+                default -> throw new IOException("native timed schedule has unsupported callback type");
+            };
+            if(!name.value().equals(expected))
+                throw new IOException("native timed schedule has unsupported event name");
+        }
+        try{
+            // Native load re-enqueues in saved insertion order and
+            // deduplicates a name/time. Require the exact current pack:
+            // no dropped aliases/duplicates, sorted trigger times and
+            // preserved same-time insertion order, no dirty rewrite.
+            if(!SavedScheduledFunctions.loadStrict(Optional.of(data)).packed().equals(data))
+                throw new IOException("native timed schedule is not a canonical timer queue");
+        }catch(IllegalArgumentException invalid){
+            throw new IOException("native timed schedule cannot be read exactly",invalid);
+        }
     }
 
     /** Native MapData pack on a current ordinary physical map. This is

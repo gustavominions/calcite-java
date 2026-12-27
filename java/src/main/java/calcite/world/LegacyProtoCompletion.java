@@ -50,11 +50,53 @@ final class LegacyProtoCompletion {
     private static final Set<String> ADDITIONAL_RETRO_STAGES=Set.of("structure_starts","structure_references","biomes");
     static boolean preTerrainStage(ChunkNbtDocument doc){return BEFORE_TERRAIN.contains(path(doc.tag().children().get("status")));}
 
+    /** Historical 5013 NOISE/SURFACE targets become BIOMES and lose all
+     * block containers, heightmaps and blending. 5116 preserves the below-zero
+     * marker/rerun interval; 5122 cannot recreate blending for this early target.
+     * This is intentionally disjoint from preserved old terrain. */
+    static boolean lostTerrainRetrogenInput(ChunkNbtDocument doc,int minY,int sections){
+        if(minY!=-64||sections!=24)return false;
+        var f=doc.tag().children();
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(minY>>4).equals(f.get("yPos"))
+                ||!Set.of("empty","structure_starts","structure_references","noise_biomes").contains(path(f.get("status")))
+                ||!new ByteTag((byte)0).equals(f.get("isLightOn"))
+                ||!emptyStructures(f.get("structures"))||!emptyList(f.get("entities"))||!emptyList(f.get("block_entities"))
+                ||!emptyList(f.get("block_ticks"))||!emptyList(f.get("fluid_ticks"))||SavedPostProcessing.hasMarks(doc)
+                ||!(f.get("sections") instanceof ListTag rows)||rows.elementType()!=10&&!rows.elements().isEmpty()
+                ||!(f.get("retrogen") instanceof CompoundTag r)
+                ||!path(r.children().get("target_status")).equals("biomes")
+                ||!retrogenTarget(r).equals("biomes"))return false;
+        for(String key:List.of("blending_data","Heightmaps","UpgradeData","below_zero_retrogen","carving_mask"))
+            if(f.containsKey(key))return false;
+        var raw=r.children();
+        if(!new ByteTag((byte)1).equals(raw.get("has_below_zero_retrogen"))
+                ||!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8
+                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(raw.keySet()))
+            return false;
+        for(var stage:stages.elements())if(!Set.of("structure_starts","structure_references","noise_biomes","biomes").contains(path(stage)))return false;
+        if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
+                ||words.value().length>4))return false;
+        var seen=new HashSet<Integer>();
+        var registry=VanillaWorldRegistries.v26_4_1().biomes();
+        try{
+            for(var sec:doc.sections()){
+                if(sec.y()<(minY>>4)||sec.y()>=(minY>>4)+sections||!seen.add(sec.y()))return false;
+                for(String key:List.of("block_states","BlockLight","SkyLight"))
+                    if(sec.tag().children().containsKey(key))return false;
+                sec.validatePalette(RuntimePalette.Kind.NOISE_BIOMES,registry);
+                sec.validatePalette(RuntimePalette.Kind.BIOMES,registry);
+            }
+        }catch(IllegalArgumentException invalid){return false;}
+        return true;
+    }
+
     /** Recognize new guarded pre-terrain inputs; the old EMPTY/NOISE_BIOMES
      * SPAWN/FULL path remains separate. The physical receipt alone is not
      * an original-mob proof when the target precedes SPAWN. */
     static boolean guardedPreTerrainInput(ChunkNbtDocument doc,int minY,int sections){
         if(minY!=-64||sections!=24)return false;
+        if(lostTerrainRetrogenInput(doc,minY,sections))return true;
         var f=doc.tag().children();
         String stage=path(f.get("status"));
         if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
@@ -67,7 +109,7 @@ final class LegacyProtoCompletion {
                 ||!emptyList(f.get("block_ticks"))||!emptyList(f.get("fluid_ticks"))
                 ||SavedPostProcessing.hasMarks(doc))return false;
         var raw=r.children();
-        if(RETRO_STAGE.indexOf(retrogenTarget(r))<0
+        if(RETRO_STAGE.indexOf(retrogenTarget(r))<1
                 ||!new ByteTag((byte)1).equals(raw.get("has_below_zero_retrogen"))
                 ||!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8
                 ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(raw.keySet()))
@@ -92,7 +134,7 @@ final class LegacyProtoCompletion {
         return parkedNeedsSpawnProof(doc)&&guardedPreTerrainInput(doc,minY,sections);
     }
 
-    private static final List<String> RETRO_STAGE=List.of("terrain","features","initialize_light","light","spawn","full");
+    private static final List<String> RETRO_STAGE=List.of("biomes","terrain","features","initialize_light","light","spawn","full");
     private static String retrogenTarget(CompoundTag retro) {
         var decoded=ChunkNbtSnapshot.savedRetrogen(retro);
         if(decoded==null)return "";
@@ -106,6 +148,7 @@ final class LegacyProtoCompletion {
             String stage=path(entry);
             if(!STAGES.contains(stage)||!seen.add(stage))return "";
         }
+        if(target.equals("biomes"))return seen.contains("biomes")?target:"";
         return seen.contains("terrain")&&(target.equals("terrain")||seen.contains("features"))?target:"";
     }
     private static boolean pastSpawnRetrogen(CompoundTag retro) {
@@ -116,14 +159,14 @@ final class LegacyProtoCompletion {
     // Callers must separately validate the pre-terrain/parked physical body.
     static boolean parkedNeedsSpawnProof(ChunkNbtDocument doc){
         return doc.tag().children().get("retrogen") instanceof CompoundTag r
-                &&Set.of("terrain","features","initialize_light","light").contains(path(r.children().get("target_status")));
+                &&Set.of("biomes","terrain","features","initialize_light","light").contains(path(r.children().get("target_status")));
     }
     /** Below-zero terrain generation and below-zero-only decoration are
      * distinct native flags. A TERRAIN target never finished features. */
-    static boolean terrainTargetRetrogen(ChunkNbtDocument doc){
+    static boolean preFeaturesTargetRetrogen(ChunkNbtDocument doc){
         return doc.tag().children().get("retrogen") instanceof CompoundTag r
                 &&new ByteTag((byte)1).equals(r.children().get("has_below_zero_retrogen"))
-                &&path(r.children().get("target_status")).equals("terrain");
+                &&Set.of("biomes","terrain").contains(path(r.children().get("target_status")));
     }
 
     static boolean initialStockSpawnEmpty(long seed,ChunkPos at){
@@ -265,6 +308,7 @@ final class LegacyProtoCompletion {
     static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
                     FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,boolean emptySpawnProof){
         var fields=new LinkedHashMap<>(source.tag().children());
+        boolean lostTerrain=dim.hasSky()&&lostTerrainRetrogenInput(source,dim.minY(),dim.sections());
         boolean preTerrain=dim.hasSky()&&guardedPreTerrainInput(source,dim.minY(),dim.sections())
                 &&(!parkedNeedsSpawnProof(source)||emptySpawnProof);
         boolean reachedTerrain=dim.hasSky()&&reachedLegacyTerrain(source,dim.minY(),dim.sections())&&emptySpawnProof;
@@ -283,9 +327,10 @@ final class LegacyProtoCompletion {
         var sections=new ArrayList<Tag>(dim.sections());
         for(int y=dim.minY()>>4;y<(dim.minY()>>4)+dim.sections();y++){
             var generated=terrain.storageSection(y,GeneratedBlockRegistry.stock(),true);
-            var prior=source.section(y).orElseThrow();
+            var prior=source.section(y).orElse(null);
+            if(prior==null&&!lostTerrain)return Optional.empty();
             // Copy unknown section data but replace the three generated palettes.
-            var section=new LinkedHashMap<>(prior.tag().children());
+            var section=new LinkedHashMap<String,Tag>(prior==null?Map.of():prior.tag().children());
             section.putAll(generated.tag().children()); sections.add(new CompoundTag(section));
         }
         fields.put("sections",new ListTag(10,sections));
@@ -302,13 +347,15 @@ final class LegacyProtoCompletion {
             heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
         fields.put("Heightmaps",new CompoundTag(heights));
         var result=source.withTag(new CompoundTag(fields));
-        boolean accepted=reached?reachedLegacyDecoration(result,dim.minY(),dim.sections()):parkedRetrogen(result,dim.minY(),dim.sections());
+        boolean accepted=reached?(lostTerrain?ordinaryDecoratedDependency(result,dim.minY(),dim.sections())
+                :reachedLegacyDecoration(result,dim.minY(),dim.sections())):parkedRetrogen(result,dim.minY(),dim.sections());
         return accepted?Optional.of(result):Optional.empty();
     }
 
     static boolean savedPrefix(ChunkNbtDocument doc,int minY,int sections){
         return terrain(doc,minY,sections)||parkedRetrogen(doc,minY,sections)
-                ||reachedLegacyTerrain(doc,minY,sections)||reachedLegacyDecoration(doc,minY,sections);
+                ||reachedLegacyTerrain(doc,minY,sections)||reachedLegacyDecoration(doc,minY,sections)
+                ||ordinaryDecoratedDependency(doc,minY,sections);
     }
 
     static boolean terrain(ChunkNbtDocument doc,int minY,int sections){
@@ -516,6 +563,7 @@ final class LegacyProtoCompletion {
     static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
                                   SavedChunkFeed.Dimension dimension,boolean provedPreTerrainRetrogen)throws IOException {
         boolean carriedTerrain=savedPrefix(source,dimension.minY(),dimension.sections());
+        boolean lostTerrain=provedPreTerrainRetrogen&&lostTerrainRetrogenInput(source,dimension.minY(),dimension.sections());
         if(!supported(source)&&!carriedTerrain
                 &&!(provedPreTerrainRetrogen&&dimension.hasSky()&&guardedPreTerrainInput(source,dimension.minY(),dimension.sections())))
             throw new IOException("unsupported saved protochunk");
@@ -557,6 +605,11 @@ final class LegacyProtoCompletion {
             for(int y:ys) {
                 var old=oldSections.get(y);var next=newSections.get(y);
                 var section=new LinkedHashMap<String,Tag>(old==null?Map.of():old.tag().children());
+                // The 5013 shape can omit whole sections. Within its regenerated
+                // terrain range, use the same section identity/order as one
+                // whose old record kept only its obsolete biome container.
+                if(lostTerrain&&old==null&&next!=null&&y>=dimension.minSection()&&y<dimension.minSection()+dimension.sections())
+                    section.put("Y",next.tag().children().get("Y"));
                 for(String key:List.of("block_states","biomes","noise_biomes","SkyLight","BlockLight")) {
                     section.remove(key);
                     if(next!=null&&next.tag().children().containsKey(key))section.put(key,next.tag().children().get(key));

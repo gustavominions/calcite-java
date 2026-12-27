@@ -1496,6 +1496,28 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&(LegacyProtoCompletion.reachedLegacyTerrain(doc,realm.bounds().minY(),realm.bounds().sections())
                         ||LegacyProtoCompletion.reachedLegacyDecoration(doc,realm.bounds().minY(),realm.bounds().sections())));
             }
+            // Only replace the previous ordinary unlit promotion when the
+            // complete physical generator dependency closure is actually
+            // available. Otherwise preserve the existing FULL/light fallback.
+            private boolean completeOrdinaryHalo(ChunkPos center,List<ChunkNbtDocument> inputs){
+                var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1));
+                var byPosition=new HashMap<ChunkPos,ChunkNbtDocument>();
+                for(var doc:inputs)if(byPosition.put(doc.position(),doc)!=null)return false;
+                for(var pos:required)if(!pos.equals(center)){
+                    var doc=byPosition.get(pos);
+                    if(doc==null||!SavedTerrainColumns.full(doc)
+                            ||!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures"))
+                            ||doc.tag().children().get("block_entities")!=null
+                            &&!(doc.tag().children().get("block_entities") instanceof ListTag list&&list.elements().isEmpty()))return false;
+                    var seen=new HashSet<Integer>();
+                    for(var sec:doc.sections())if(sec.y()>=realm.bounds().minSection()&&sec.y()<realm.bounds().minSection()+realm.bounds().sections()){
+                        if(!seen.add(sec.y())||!sec.tag().children().containsKey("block_states")
+                                ||!sec.tag().children().containsKey("noise_biomes")||!sec.tag().children().containsKey("biomes"))return false;
+                    }
+                    if(seen.size()!=realm.bounds().sections())return false;
+                }
+                return true;
+            }
             @Override public boolean parkResumedBorder(ChunkPos at,TicketedStockChunks.ResumedTerrain held,
                     TicketedStockChunks.Generate generator,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
                 synchronized(SavedWorldStart.this){
@@ -1726,7 +1748,22 @@ public final class SavedWorldStart implements AutoCloseable {
                     var input=unchanged&&version==ChunkNbtDocument.DATA_VERSION_26_4_1?original:generationInput(bytes.orElseThrow(),at);
                     normalized=version==ChunkNbtDocument.DATA_VERSION_26_4_1?canonicalExistingProtoMarks(input):input;
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
-                    var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
+                    // A complete, ordinary stock Saved.Decorated body is a
+                    // generator source, not an already-lit FULL promotion. The
+                    // actual ordinary empty-mob/halo owner finishes it with
+                    // its saved terrain and without replaying features.
+                    List<ChunkNbtDocument> ordinaryInputs=null;
+                    if(version==ChunkNbtDocument.DATA_VERSION_26_4_1&&generator instanceof StockWorldGeneration stock
+                            &&dimension.equals(stock.dimension())&&expectedSettings.equals(stock.settings())&&guardedReachedLegacyOwner(at)
+                            &&LegacyProtoCompletion.ordinaryDecoratedDependency(normalized,realm.bounds().minY(),realm.bounds().sections())){
+                        try{
+                            var inputs=neighbors(at);
+                            if(completeOrdinaryHalo(at,inputs))ordinaryInputs=inputs;
+                        }catch(IOException|IllegalArgumentException unavailable){/* retain the previous ordinary promotion's own storage checks */}
+                    }
+                    boolean ordinaryDecorated=ordinaryInputs!=null;
+                    var promotion=ordinaryDecorated?Optional.<ChunkNbtDocument>empty():LegacyProtoCompletion.promote(normalized,
+                            version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
                     if(promotion.isEmpty()&&(normalized.tag().children().containsKey("retrogen")
                             ||normalized.status().filter(s->s.equals("minecraft:light")||s.equals("light")).isPresent())&&guardedRetrogenOwner()){
                         var lit=normalized.tag().children().containsKey("retrogen")
@@ -1763,16 +1800,17 @@ public final class SavedWorldStart implements AutoCloseable {
                         save(at,original,promoted,permitted);
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
-                    fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableTerrain(normalized);
+                    fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&(ordinaryDecorated||resumableTerrain(normalized));
                     guardedPreTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableGuardedPreTerrain(normalized);
                     if((guardedPreTerrain||fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections())
                             ||LegacyProtoCompletion.reachedLegacyTerrain(normalized,realm.bounds().minY(),realm.bounds().sections())
-                            ||LegacyProtoCompletion.reachedLegacyDecoration(normalized,realm.bounds().minY(),realm.bounds().sections())))
+                            ||LegacyProtoCompletion.reachedLegacyDecoration(normalized,realm.bounds().minY(),realm.bounds().sections())
+                            ||ordinaryDecorated))
                             &&(!(generator instanceof StockWorldGeneration stock)
                             ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings())))
                         throw new IOException("saved terrain requires its stock generation owner");
                     if(!fromTerrain&&!guardedPreTerrain&&!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
-                    neighborhood=neighbors(at);
+                    neighborhood=ordinaryDecorated?ordinaryInputs:neighbors(at);
                     var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()
                             .orElseThrow(()->new IOException("legacy protochunk missing from its neighborhood"));
                     if(!java.util.Arrays.equals(normalized.bytes(),center.bytes()))

@@ -8,7 +8,8 @@ import java.util.*;
  * capacity is live state, not an NBT field: native pack enumerates bins,
  * native removal does not shrink them, and native cold read starts fresh.
  * The admitted list-only operations match the pinned native resize/split
- * runtime and reject a ninth collision before native treeification.
+ * runtime, including collision-driven 16/32-bin growth, and refuse
+ * an insertion which would actually enter a tree bin.
  */
 record StockBannerIndex(int capacity,List<CompoundTag> rows) {
     private static final int MAX=StockSavedMapDecorations.MAX_ROWS;
@@ -17,34 +18,32 @@ record StockBannerIndex(int capacity,List<CompoundTag> rows) {
         rows=List.copyOf(rows);
         if(capacity!=0&&(capacity<16||capacity>512||Integer.bitCount(capacity)!=1)||
                 rows.size()>MAX||rows.size()>capacity*3/4)throw new IllegalArgumentException("banner table capacity");
+        var seen=new HashSet<String>();int previous=-1;
+        for(var row:rows){
+            var key=key(row);if(key==null||!seen.add(key))throw new IllegalArgumentException("banner table key");
+            int bin=bin(key,capacity);
+            if(bin<previous)throw new IllegalArgumentException("banner table order");
+            previous=bin;
+        }
     }
     static String key(CompoundTag row){
         if(!(row.children().get("pos") instanceof IntArrayTag at))return null;
         int[] p=at.value();return p.length==3?"banner-"+p[0]+","+p[1]+","+p[2]:null;
     }
     private static int bin(String key,int capacity){int h=key.hashCode();return (h^(h>>>16))&(capacity-1);}
-    private static int[] counts(Set<String> keys,int capacity){
-        int[] bins=new int[capacity];for(var key:keys)bins[bin(key,capacity)]++;return bins;
-    }
     /** Native default-table cold read in raw NBT order, last duplicate
-     * wins without moving the key. Prove the actual incoming bin before
-     * each insert, including every pre-resize table. */
+     * wins without moving the key. Both threshold and collision-driven
+     * list splits retain the precise native previous chain order. */
     static StockBannerIndex read(Tag raw){
         if(raw==null)return EMPTY;
         if(!(raw instanceof ListTag list)||list.elements().size()>MAX)return null;
-        var table=new HashMap<String,CompoundTag>();int capacity=0;
-        int[] bins=null;
+        var table=EMPTY;
         for(var entry:list.elements()){
             if(!(entry instanceof CompoundTag row))return null;
-            String key=key(row);if(key==null)return null;
-            if(!table.containsKey(key)){
-                if(capacity==0){capacity=16;bins=new int[16];}
-                if(++bins[bin(key,capacity)]>8)return null;
-            }
-            table.put(key,row);
-            if(table.size()>capacity*3/4){capacity*=2;bins=counts(table.keySet(),capacity);}
+            table=table.put(row);
+            if(table==null)return null;
         }
-        return new StockBannerIndex(capacity,List.copyOf(table.values()));
+        return table;
     }
     /** The encoded raw rows and the live table enumerate the same
      * last-wins values. The raw order itself may be distinct. */
@@ -64,23 +63,44 @@ record StockBannerIndex(int capacity,List<CompoundTag> rows) {
     CompoundTag get(String key){
         for(var row:rows)if(key.equals(key(row)))return row;return null;
     }
-    /** Rehydrate the retained table, never the fresh size-derived default.
-     * Existing packed bin order reconstructs each exact chain. All
-     * admitted bins are lists; no tree shape or early resize is invented. */
+    /** The retained packed list contains each native bin chain,
+     * in actual bin order. Append a new key to its actual bin's tail.
+     * A ninth collision below 64 bins calls native treeify_bin, which
+     * instead doubles the table. This may leave a chain longer than
+     * eight after the split; rebuilding via ordinary HashMap.put on
+     * that retained capacity would prematurely treeify it. Keep its
+     * explicit list order and reject only a genuine tree transition. */
     StockBannerIndex put(CompoundTag row){
         String key=key(row);if(key==null)return null;
         int cap=capacity==0?16:capacity;
-        var table=new HashMap<String,CompoundTag>(cap);
-        for(var old:rows)table.put(key(old),old);
-        if(!List.copyOf(table.values()).equals(rows))throw new IllegalStateException("lost live banner table order");
-        if(!table.containsKey(key)){
-            if(table.size()>=MAX)return null;
-            int depth=counts(table.keySet(),cap)[bin(key,cap)];
-            if(depth>=8)return null;
+        int target=bin(key,cap),at=0,depth=0;
+        for(int i=0;i<rows.size();i++){
+            var old=rows.get(i);String oldKey=key(old);
+            if(oldKey.equals(key)){
+                var next=new ArrayList<>(rows);next.set(i,row);
+                return new StockBannerIndex(cap,next);
+            }
+            int bucket=bin(oldKey,cap);
+            if(bucket<=target)at=i+1;
+            if(bucket==target)depth++;
         }
-        table.put(key,row);
-        if(table.size()>cap*3/4)cap*=2;
-        return new StockBannerIndex(cap,List.copyOf(table.values()));
+        if(rows.size()>=MAX||depth>=8&&cap>=64)return null;
+        var next=new ArrayList<>(rows);next.add(at,row);
+        if(depth>=8){
+            cap*=2;split(next,cap);
+        }
+        // Native put invokes collision growth before it increments
+        // len and checks the ordinary three-quarter load threshold.
+        if(next.size()>cap*3/4){
+            cap*=2;split(next,cap);
+        }
+        return new StockBannerIndex(cap,next);
+    }
+    private static void split(List<CompoundTag> rows,int cap){
+        // Doubling never merges two old bins. A stable ordering by
+        // the new bin retains the old chain order within both halves,
+        // exactly as the native list split.
+        rows.sort(Comparator.comparingInt(row->bin(key(row),cap)));
     }
     StockBannerIndex remove(Set<String> keys){
         if(keys.isEmpty())return this;

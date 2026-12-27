@@ -48,12 +48,12 @@ public final class PreparedDryOptionsTcpTest {
             var stats=Files.createDirectories(root.resolve("players/stats")).resolve(PROFILE.id()+".json");
             String original="{\"DataVersion\":2709,\"stats\":{\"minecraft:custom\":{\"play_one_minute\":19}}}";
             Files.writeString(stats,original);
-            Files.writeString(stats.resolveSibling("other_player.json"),
-                    "{\"DataVersion\":5141,\"stats\":{\"minecraft:custom\":{\"minecraft:jump\":41}}}");
+            String other="{\"DataVersion\":5141,\"stats\":{\"minecraft:custom\":{\"minecraft:jump\":41}}}";
+            Files.writeString(stats.resolveSibling("other_player.json"),other);
             exercise(root,registry,saves,false);
             exercise(root,registry,saves,true);
             expect(original,Files.readString(stats));
-            expect(true,Files.isRegularFile(stats.resolveSibling("other_player.json")));
+            expect(other,Files.readString(stats.resolveSibling("other_player.json")));
         }finally {
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }

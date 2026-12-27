@@ -2,7 +2,7 @@
 """Native list-only banner table capacity/order witness, including cold read.
 
 The pinned JavaHashMap runtime is compiled unmodified. The harness uses its
-generated list put/take shape, threshold resize, stable native split and spare
+generated list put/take shape, threshold/early resize, stable native split and spare
 node reuse. R repacks in current native iteration order and cold-reads into
 a fresh default table, just as native MapData does.
 """
@@ -20,6 +20,7 @@ HARNESS = r"""
 #include <stdio.h>
 #include <string.h>
 typedef struct {cx_i32 hash,next; char key[64];} Node;
+void cx_jt_treeify_bin(cx_jtable*,cx_usize,cx_jt_order,cx_i32);
 void* cx_alloc(cx_usize n){return malloc(n);}
 void* cx_realloc(void* p,cx_usize old,cx_usize n){(void)old;return realloc(p,n);}
 void cx_free(void* p,cx_usize n){(void)n;free(p);}
@@ -37,11 +38,12 @@ static void put(cx_jtable* m,const char* key){
         Node* nodes=m->nodes;depth++;
         assert(strcmp(nodes[i].key,key)!=0);tail=i;
     }
-    // Native treeify/early collision resize is outside this receipt.
-    assert(depth<8&&m->len<256);
+    // Native early 16/32-bin resize is admitted; a real tree is not.
+    assert((depth<8||m->cap<64)&&m->len<256);
     cx_i32 i=cx_jt_new_node(m,sizeof(Node));
     Node* nodes=m->nodes;nodes[i]=(Node){(cx_i32)h,-1,""};strcpy(nodes[i].key,key);
     if(tail<0)m->heads[b]=i+1;else nodes[tail].next=i;
+    if(depth>=8)cx_jt_treeify_bin(m,sizeof(Node),order,(cx_i32)h);
     if(++m->len>m->thr)cx_jt_resize(m,sizeof(Node),order);
     assert(!m->tree);
 }
