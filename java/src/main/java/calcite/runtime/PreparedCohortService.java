@@ -39,7 +39,19 @@ public final class PreparedCohortService {
      * or making a test's timeout change the shutdown policy. */
     public static final class ShutdownStatus {
         private volatile String waitingFor="server startup";
+        private volatile java.util.function.Supplier<SavedWorldStart.RegionWaitCounts> regionWaits;
         public String waitingFor(){return waitingFor;}
+        public String waitingForDetails(){
+            String phase=waitingFor;
+            var source=regionWaits;
+            if(source==null||phase.equals("nothing"))return phase;
+            var cut=source.get();
+            if(cut.total()==0)return phase;
+            return phase+" ("+cut.queuedWrites()+" queued region writes, "+cut.queuedReads()+
+                    " queued region reads, active "+(cut.writing()?"region write":cut.reading()?"region read":"none")+")";
+        }
+        private void bind(SavedWorldStart world){regionWaits=world::regionWaitCounts;}
+        private void retire(){regionWaits=null;enter("nothing");}
         private void enter(String phase){waitingFor=phase;}
     }
 
@@ -712,6 +724,7 @@ public final class PreparedCohortService {
                     policy.stallSnapshotFolder(),java.time.Clock.systemDefaultZone(),System.err::println);
             var storage=Executors.newSingleThreadExecutor(Thread.ofPlatform().name("calcite-cohort-storage").factory());
             var peers=Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("calcite-cohort-connection-",0).factory())) {
+            shutdown.bind(world);
             if(worldFactory!=null){
                 world.enableTicketedBootstrap();
                 world.enqueueStockFirstLevel(storage);
@@ -1677,7 +1690,7 @@ public final class PreparedCohortService {
                 try{listener.close();}finally{accept.join();}
             }
         }finally{
-            shutdown.enter("nothing");
+            shutdown.retire();
         }
     }
 

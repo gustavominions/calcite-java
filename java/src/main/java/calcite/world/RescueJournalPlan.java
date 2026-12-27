@@ -30,6 +30,8 @@ final class RescueJournalPlan {
     private static final Pattern COMPONENT = Pattern.compile("[a-z0-9_.-]+");
     private static final Pattern PLAYER = Pattern.compile("players/data/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.dat");
     private static final Pattern TIMED_COMMAND_STORAGE=Pattern.compile("data/([a-z0-9_.-]+)/command_storage\\.dat");
+    private static final Pattern TIMED_MAP=Pattern.compile("data/minecraft/maps/(0|[1-9][0-9]{0,9})\\.dat");
+    private static final Set<String> MAP_DIMENSIONS=Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end");
     private static final Pattern SCALAR_OBJECTIVE=Pattern.compile("[A-Za-z0-9_.-]{1,128}");
     private static final Pattern SCALAR_HOLDER=Pattern.compile("[A-Za-z0-9_#.-]{1,128}");
     private static final Set<String> SCOREBOARD_FIELDS=Set.of("Objectives","PlayerScores","DisplaySlots","Teams");
@@ -268,11 +270,18 @@ final class RescueJournalPlan {
 
     static boolean timedStopwatchesKey(String key){return key.equals("data/minecraft/stopwatches.dat");}
     static boolean timedScoreboardKey(String key){return key.equals("data/minecraft/scoreboard.dat");}
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD}
+    static boolean timedMapKey(String key){
+        var matched=TIMED_MAP.matcher(key);
+        if(!matched.matches())return false;
+        try{return Integer.parseInt(matched.group(1))>=0;}
+        catch(NumberFormatException overflow){return false;}
+    }
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
         if(timedScoreboardKey(key))return TimedSavedKind.SCOREBOARD;
+        if(timedMapKey(key))return TimedSavedKind.MAP;
         return null;
     }
 
@@ -410,7 +419,8 @@ final class RescueJournalPlan {
                                 throw new IOException("native timed stopwatches has an unsupported saved ID",malformed);
                             }
                         }
-                    }else validateTimedPlainScoreboard(data);
+                    }else if(timedSaved==TimedSavedKind.SCOREBOARD)validateTimedPlainScoreboard(data);
+                    else validateTimedStockMap(data);
                 }
             }
             case TERRAIN -> {
@@ -428,6 +438,40 @@ final class RescueJournalPlan {
         }
         if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
             throw new IOException("record data version does not match");
+    }
+
+    /** Native MapData pack on a current ordinary physical map. This is
+     * saved-data validation only, never a map ID allocation, live marker
+     * receipt or drawing admission. The map index, custom dimensions,
+     * banners/marks and arbitrary saved frame shapes remain out. */
+    private static void validateTimedStockMap(CompoundTag data)throws IOException{
+        calcite.runtime.StockMapScaling.MapData map;
+        try{map=calcite.runtime.StockMapScaling.MapData.read(data);}
+        catch(IllegalArgumentException invalid){throw new IOException("native timed map has unsupported saved data",invalid);}
+        var fields=data.children();
+        if(map==null||!MAP_DIMENSIONS.contains(map.dimension())||!map.packedData().equals(data)
+                ||!(fields.get("colors") instanceof ByteArrayTag raster)||raster.value().length!=128*128
+                ||map.contents().banners()!=null||map.contents().marks()!=null)
+            throw new IOException("native timed map has unsupported or noncanonical saved data");
+        var saved=map.contents().frames();
+        if(saved==null)return;
+        // Existing locked Overworld tracking frame source only. Keep the
+        // saved index as data and require its exact documented canonical
+        // row shape, not a new physical entity or guest authority.
+        if(!map.locked()||!map.tracking()||!map.dimension().equals("minecraft:overworld")
+                ||!(saved instanceof ListTag frames)||frames.elementType()!=10
+                ||frames.elements().isEmpty()||frames.elements().size()>7)
+            throw new IOException("native timed map has unsupported saved frame index");
+        var positions=new HashSet<IntArrayTag>();
+        for(var raw:frames.elements()){
+            if(!(raw instanceof CompoundTag frame))throw new IOException("native timed map has invalid saved frame");
+            var row=frame.children();
+            if(!row.keySet().equals(Set.of("pos","rotation","entity_id"))
+                    ||!(row.get("pos") instanceof IntArrayTag position)||position.value().length!=3||!positions.add(position)
+                    ||!(row.get("rotation") instanceof IntTag rotation)||rotation.value()<-90||rotation.value()>270||rotation.value()%90!=0
+                    ||!(row.get("entity_id") instanceof IntTag entity)||entity.value()<0)
+                throw new IOException("native timed map has unsupported or duplicate saved frame");
+        }
     }
 
     private static List<Tag> scoreboardRows(Map<String,Tag> fields,String key)throws IOException{

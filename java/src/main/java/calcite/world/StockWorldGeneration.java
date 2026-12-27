@@ -227,7 +227,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     public Cohort begin(ChunkPos pos,Collection<ChunkNbtDocument> neighbors) throws IOException {
         Objects.requireNonNull(pos);
         if(!guardedPreTerrainOwner()&&neighbors.stream().anyMatch(d->d.position().equals(pos)
-                &&LegacyProtoCompletion.guardedPreTerrainInput(d,level.minY(),level.height()/16)))
+                &&(LegacyProtoCompletion.guardedPreTerrainInput(d,level.minY(),level.height()/16)
+                ||LegacyProtoCompletion.reachedLegacyTerrain(d,level.minY(),level.height()/16))))
             throw new UnsupportedOperationException("pre-terrain retrogen requires its stock overworld generation owner");
         if(kind==Kind.NOISE&&!neighbors.isEmpty())
             return FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,facts,

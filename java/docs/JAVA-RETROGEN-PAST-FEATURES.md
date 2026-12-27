@@ -138,3 +138,50 @@ runs park and cold-resume exactly to their same-seed direct reference.
 The three earlier-target positive-draw paths, nonstock dimension type,
 positive structure metadata and missing block/per-block-biome containers remain refused.
 All 224 physical neighbors remain unchanged in each admitted closure.
+
+
+### TERRAIN target: actual ordinary decoration remains due
+
+Native historical CARVERS migrates to TERRAIN in
+`datafix/chunk.calx:merge_terrain_status`. Unlike historical
+NOISE/SURFACE (now BIOMES, losing block-state containers), this
+below-zero retrogen still has a complete old terrain and canonical
+0..255 blending range. Native `saved_of` and `scheduler.retros` record
+both past_features=false and past_spawn=false. TERRAIN still rebuilds
+below zero; DECORATE is **not** below-zero-only. Once TERRAIN is
+reached and its marker removed, the native read returns SAVED_TERRAIN
+with ordinary decoration due, not a fresh terrain job.
+
+Admit all five before-terrain status IDs and the marker-free reached
+TERRAIN body through the same exact stock Overworld, no-structures,
+empty-mob, full-closure owner. A marker-free terrain needs complete unlit
+stock section palettes and valid saved WORLD_SURFACE_WG/OCEAN_FLOOR_WG
+maps. The existing parking owner can now store the completed decoration
+at INITIALIZE_LIGHT without the marker. No new authority over adjacent
+FULL columns: for this unrestricted-feature family the old FULL halo is
+restored as an actual read-only imposter, and a mutating feature attempt
+towards it refuses the detached cohort, rather than dropping the native
+live imposter write. It may still perform positive center features.
+
+`InterruptedBelowZeroRetrogenTest terrain_target`: all five real
+pre-terrain status resumes and a physical marker-free TERRAIN cut from
+the independent terrain engine produce exactly 58,903 FULL bytes and
+54,505 packet bytes. Generation changes 16,383 lower cells and
+3,753 real upper cells; the same source with a past-FEATURES marker
+preserves all old upper cells. Two actual level-34 withdrawals park
+marker-free completions and cold FULL resumes run no feature pass;
+an actual held dirty-cut receipt promotes directly. All 224 FULL
+neighbor slots remain unchanged. A stone FULL halo produces a real
+feature write into an imposter and refuses the whole cohort without
+changing either source or halo. Positive initial-mob seed, impossible
+still-marked reached TERRAIN and malformed saved WG maps remain
+refused.
+
+Remaining native status-family limits: datafixed NOISE/SURFACE/BIOMES
+targets that discarded blocks and lack the old blend range need a
+different proof; older, partial or malformed palettes; arbitrary
+positive saved structures, external imposter writes, original positive
+mobs and custom registry/biome/provider data remain outside. Existing
+EMPTY/NOISE_BIOMES SPAWN/FULL pre-terrain direct path is preserved; its
+broader border scheduling is separate. No whole native server parity
+claim is implied by the bounded physical Java cut.

@@ -73,7 +73,7 @@ final class FeatureRegion {
     private final Map<StructureMobKey,Integer> structureMobCounts=new HashMap<>();
     private final NoiseTerrain.Level level;
     private boolean skyLight=true;
-    private boolean belowZeroWrites,sharedReadOnly;
+    private boolean belowZeroWrites,sharedReadOnly,strictImposterWrites;
     private final int cx,cz;
     private final BiomeZoom zoom;
     @FunctionalInterface
@@ -330,6 +330,15 @@ final class FeatureRegion {
     /** A detached rank-union pair may not assume its later passes were part
      * of either independent center's cut. Allow only observational passes. */
     FeatureRegion withSharedReadOnly(){sharedReadOnly=true;return this;}
+    /** The caller has no storage authority for any FULL neighbor. Native would
+     * send its imposter writes to the live owner; this detached path must refuse
+     * rather than silently drop one. The private center remains writable. */
+    FeatureRegion withStrictImposterWrites(){strictImposterWrites=true;return this;}
+    private void refuseImposterWrite(Chunk chunk){
+        if(strictImposterWrites&&chunk.imposter)
+            throw new UnsupportedOperationException("saved terrain requires a live imposter write");
+    }
+
     static final class SharedWriteRequired extends UnsupportedOperationException{
         SharedWriteRequired(){super("shared feature pass needs an independent writable owner");}
     }
@@ -457,6 +466,7 @@ final class FeatureRegion {
         if(!writableY(at.y))return false;
         var c=chunk(at.x,at.z);
         if(c==null||state<0||state>=PROPERTIES.stateCount()) return false;
+        refuseImposterWrite(c);
         if(c.imposter)return true;
         refuseSharedWrite();
         // ProtoChunk returns void air outside its height; the region still handles write side effects.
@@ -524,6 +534,7 @@ final class FeatureRegion {
         if(!writableY(p.y))return;
         var c=resolve(p.x,p.z);
         if(c==null||!c.blockEntities.containsKey(p)) return;
+        refuseImposterWrite(c);
         refuseSharedWrite();
         fields.putIfAbsent("components",new CompoundTag(Map.of()));
         fields.put("id",new StringTag(kind));
@@ -714,12 +725,14 @@ final class FeatureRegion {
 
     void addEntity(Pos p,Tag nbt) {
         var chunk=resolve(p.x,p.z);
+        if(chunk!=null)refuseImposterWrite(chunk);
         if(chunk!=null&&!chunk.imposter){refuseSharedWrite();chunk.entities.add(nbt);}
     }
 
     void mark(Pos at) {
         if(!writableY(at.y))return;
         var c=chunk(at.x,at.z);
+        if(c!=null&&!outside(at.y))refuseImposterWrite(c);
         if(c!=null&&!c.imposter&&!outside(at.y)){
             refuseSharedWrite();
             c.post.get((at.y-level.minY())>>4).add((at.x&15)|((at.y&15)<<4)|((at.z&15)<<8));
@@ -728,6 +741,7 @@ final class FeatureRegion {
 
     void schedule(boolean fluid,int kind,Pos at,int priority) {
         var c=chunk(at.x,at.z);
+        if(c!=null)refuseImposterWrite(c);
         if(c!=null&&!c.imposter){refuseSharedWrite();(fluid?c.fluidsScheduled:c.blocksScheduled).schedule(new Tick(kind,at,priority));}
     }
 

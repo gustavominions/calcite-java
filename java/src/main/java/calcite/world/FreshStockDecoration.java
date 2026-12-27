@@ -78,6 +78,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final Map<ChunkPos,ChunkNbtDocument> saved;
     private final boolean savedTerrain, savedRetroDecorated;
     private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs;
+    private final boolean strictTerrainRetrogen;
     private List<StockWorldGeneration.LateDecoration> late=List.of();
     private final LegacyTerrainBlender.Region blendRegion;
     private int terrainNext, decorationNext,generatedTerrain,provedStructureBases,adaptedBases,verifiedStructureBases;
@@ -177,8 +178,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         var centerInput=saved.get(center);
         savedTerrain=centerInput!=null&&LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16);
         boolean guardedPreTerrain=centerInput!=null&&LegacyProtoCompletion.guardedPreTerrainInput(centerInput,level.minY(),level.height()/16);
-        boolean reached=savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
-        if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy decoration needs unstructured stock generation");
+        boolean reachedTerrain=savedTerrain&&LegacyProtoCompletion.reachedLegacyTerrain(centerInput,level.minY(),level.height()/16);
+        strictTerrainRetrogen=reachedTerrain||guardedPreTerrain&&LegacyProtoCompletion.terrainTargetRetrogen(centerInput);
+        boolean reached=reachedTerrain||savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
+        if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy terrain/decoration needs unstructured stock generation");
         if(savedTerrain&&(LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)||reached)
                 &&(!name.equals("minecraft:overworld")||!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
             throw new UnsupportedOperationException("parked retrogen still requires an initial-mob generation step");
@@ -210,7 +213,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         }
         if(!suppliedBases.isEmpty()&&!suppliedBases.keySet().containsAll(required))
             throw new IllegalArgumentException("incomplete immutable terrain base receipt");
-        if(guardedPreTerrain)for(var pos:required)if(!pos.equals(center)){
+        if(guardedPreTerrain||strictTerrainRetrogen)for(var pos:required)if(!pos.equals(center)){
             var doc=saved.get(pos);
             if(doc==null||!SavedTerrainColumns.full(doc)
                     ||!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures"))
@@ -332,6 +335,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
                 var body=new FeatureRegion.Chunk(base);
                 if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
+                else if(strictTerrainRetrogen&&!pos.equals(center))body.restoreSaved(document,true);
                 else if(lateInputs.contains(pos))body.restoreSaved(document,false);
                 chunks.put(pos,body);
                 terrainNext++;
@@ -354,7 +358,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                                 &&!settings.name().equals("minecraft:end"));
                 // A past-features retrogen has already decorated its old terrain.
                 // Vanilla's WorldGenRegion permits writes only from -64 to -1.
-                if(retrogen(prior))region.withBelowZeroWrites();
+                if(retrogen(prior)&&!LegacyProtoCompletion.terrainTargetRetrogen(prior))region.withBelowZeroWrites();
+                if(strictTerrainRetrogen)region.withStrictImposterWrites();
                 if(sharedFresh)region.withSharedReadOnly();
                 var placement=placesStructures()?structureCheck.placement(pos,templates,facts,region):null;
                 decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList(),
@@ -495,7 +500,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         // Pre-SPAWN targets still had features in their original chunk.
         // The constructor separately admits early pre-terrain inputs only with
         // the stock original-mob proof; the new decoration is below zero.
-        return Set.of("features","initialize_light","light").contains(status)
+        return Set.of("terrain","features","initialize_light","light").contains(status)
                 &&(LegacyProtoCompletion.preTerrainStage(document)||document.status().map(s->s.replace("minecraft:",""))
                 .filter(s->Set.of("terrain","features","initialize_light").contains(s)).isPresent());
     }

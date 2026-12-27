@@ -58,6 +58,7 @@ public final class StockRegionReadPriorityTest {
             var second=deep.stageOrdinaryRegion(List.of(d,c)).orElseThrow();
             var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
             var secondEntered=new CountDownLatch(1);var secondRelease=new CountDownLatch(1);
+            var readEntered=new CountDownLatch(1);var readRelease=new CountDownLatch(1);
             var inbox=owner.stockRegionInbox;
             var pending1=inbox.submit(FIRST,10,held(first,entered,release));
             try{
@@ -72,9 +73,31 @@ public final class StockRegionReadPriorityTest {
                 var probe=clients.submit(()->over.borderProbe().orElseThrow().inspect(INDEPENDENT));
                 var savedStarts=clients.submit(()->over.savedStarts(INDEPENDENT).isPresent());
                 waitReads(inbox,5);
+                var heldRead=inbox.ask(OTHER,()->{
+                    readEntered.countDown();
+                    try{if(!readRelease.await(5,TimeUnit.SECONDS))throw new IOException("read diagnostic gate");}
+                    catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
+                    return over.load(INDEPENDENT).orElseThrow().document().bytes();
+                });
+                assert heldRead!=null;waitReads(inbox,6);
+                // Diagnostics must be available even when the real storage and inbox
+                // monitors are held by another thread.
+                synchronized(owner){synchronized(inbox){
+                    var diagnostic=new CompletableFuture<SavedWorldStart.RegionWaitCounts>();
+                    Thread.ofVirtual().start(()->diagnostic.complete(owner.regionWaitCounts()));
+                    var cut=diagnostic.get(1,TimeUnit.SECONDS);
+                    assert cut.equals(new SavedWorldStart.RegionWaitCounts(1,6,true,false)):cut;
+                    assert cut.total()==8;
+                }}
                 assert Arrays.equals(raw(root,DEEP,C),c.expected().bytes());
                 assert !independent.isDone()&&!same.isDone();
-                release.countDown();pending1.await();assert secondEntered.await(5,TimeUnit.SECONDS);
+                release.countDown();pending1.await();assert readEntered.await(5,TimeUnit.SECONDS);
+                var duringRead=owner.regionWaitCounts();
+                assert duringRead.equals(new SavedWorldStart.RegionWaitCounts(1,1,false,true)):duringRead;
+                readRelease.countDown();assert Arrays.equals(heldRead.await(),unaffected);
+                assert secondEntered.await(5,TimeUnit.SECONDS);
+                var duringWrite=owner.regionWaitCounts();
+                assert duringWrite.equals(new SavedWorldStart.RegionWaitCounts(0,1,true,false)):duringWrite;
                 assert Arrays.equals(independent.get(1,TimeUnit.SECONDS),unaffected);
                 assert starts.get(1,TimeUnit.SECONDS).read().isPresent();
                 assert probe.get(1,TimeUnit.SECONDS)==calcite.runtime.TicketedStockChunks.BorderSlot.OCCUPIED;
@@ -82,13 +105,16 @@ public final class StockRegionReadPriorityTest {
                 assert !same.isDone()&&Arrays.equals(raw(root,DEEP,C),c.expected().bytes());
                 secondRelease.countDown();pending2.await();
                 assert Arrays.equals(same.get(5,TimeUnit.SECONDS),c.updated().bytes());
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1);
+                while(owner.regionWaitCounts().total()!=0&&System.nanoTime()<until)Thread.sleep(1);
+                assert owner.regionWaitCounts().total()==0;
                 assert Arrays.equals(raw(root,OVER,A),a.updated().bytes())&&Arrays.equals(raw(root,DEEP,D),d.updated().bytes());
                 assert Arrays.equals(raw(root,OVER,INDEPENDENT),unaffected);
                 var journal=RescueJournalFrames.read(Files.readAllBytes(logs.resolve("journal-1.bin")));
                 assert journal.problem()==null&&journal.torn()==0&&journal.batches().size()==2;
                 assert journal.batches().get(0).records().getFirst().key().contains("/minecraft/overworld/");
                 assert journal.batches().get(1).records().getFirst().key().contains("/fixture/deep/");
-            }finally{release.countDown();secondRelease.countDown();}
+            }finally{release.countDown();readRelease.countDown();secondRelease.countDown();}
         }
     }
     /** Clock-controlled policy checks still use actual saved-world stage

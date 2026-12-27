@@ -651,6 +651,37 @@ public final class StockScoreboardCommands {
         return isName&&visual!=null?reply(feedback,false,message,new TranslatableText.Text(visual),holder,shown):
                 reply(feedback,false,message,holder,shown);
     }
+    // Native ScoreboardAction.Get returns the actual signed i32, including
+    // successful zero. The existing packet-only dispatcher must not infer
+    // that value from feedback, which can be disabled or localized.
+    record ScoreGetOutcome(boolean success,int result,List<byte[]> packets) {}
+    private record FixedGet(String holder,String objective) {}
+    private static Optional<FixedGet> fixedGet(String command,int permission)throws IOException{
+        if(permission<2||permission>4||!command.startsWith("scoreboard players get ")
+                ||!StockCommandInput.valid(command,permission))return Optional.empty();
+        var in=new StockCommandInput(command);in.take();in.take();in.take();
+        String holder=in.take(),objective=in.take();
+        // Only literal fake holders are independent of the player/selector
+        // view. No new selection, entity or scoreboard mutation is admitted.
+        if(in.more()||!holder.matches("#[A-Za-z0-9_.+-]+"))return Optional.empty();
+        return Optional.of(new FixedGet(holder,objective));
+    }
+    static boolean canGetFixed(String command,int permission)throws IOException{return fixedGet(command,permission).isPresent();}
+    synchronized Optional<ScoreGetOutcome> getFixedOutcome(String command,int permission,boolean feedback)throws IOException{
+        var query=fixedGet(command,permission);
+        return query.isEmpty()?Optional.empty():Optional.of(getScore(query.get().holder,query.get().objective,feedback));
+    }
+    private ScoreGetOutcome getScore(String holder,String objective,boolean feedback)throws IOException{
+        var obj=objectives.get(objective);
+        if(obj==null)return new ScoreGetOutcome(false,0,
+                reply(true,true,"arguments.objective.notFound",text(objective)).orElseThrow());
+        var score=scores.get(new ScoreKey(holder,objective));
+        if(score==null)return new ScoreGetOutcome(false,0,
+                reply(true,true,"commands.scoreboard.players.get.null",text(objective),text(holder)).orElseThrow());
+        int number=value(score);
+        return new ScoreGetOutcome(true,number,reply(feedback,false,"commands.scoreboard.players.get.success",
+                text(holder),number(number),new TranslatableText.Text(title(obj,objective))).orElseThrow());
+    }
     public synchronized Optional<List<byte[]>> execute(String command,int permission,boolean feedback,PreparedCohortService.Player source,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
         if(permission<0||permission>4)return Optional.empty();
@@ -771,11 +802,7 @@ public final class StockScoreboardCommands {
             }
             if(name==null)return Optional.empty();
             Tag shown=title(obj,name);
-            if(verb.equals("get")) {
-                String h=who.getFirst();var score=scores.get(new ScoreKey(h,name));
-                if(score==null)return reply(true,true,"commands.scoreboard.players.get.null",text(name),text(h));
-                return reply(feedback,false,"commands.scoreboard.players.get.success",text(h),number(value(score)),new TranslatableText.Text(shown));
-            }
+            if(verb.equals("get"))return Optional.of(getScore(who.getFirst(),name,feedback).packets());
             if(verb.equals("enable")) {
                 if(!str(obj,"CriteriaName","dummy").equals("trigger"))return reply(true,true,"commands.scoreboard.players.enable.invalid");
                 int changed=0;

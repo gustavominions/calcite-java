@@ -106,14 +106,16 @@ final class NativeRecoveryAttempt {
 
     private enum TimedFamily {
         PLAYER("players","player"), COMMAND("command-storage","command"),
-        STOPWATCH("stopwatches","stopwatch"), SCOREBOARD("scoreboard","scoreboard"), TERRAIN("terrain","terrain");
+        STOPWATCH("stopwatches","stopwatch"), SCOREBOARD("scoreboard","scoreboard"),
+        MAP("maps","map"), TERRAIN("terrain","terrain");
         final String family,rowKind;
         TimedFamily(String family,String rowKind){this.family=family;this.rowKind=rowKind;}
         static TimedFamily of(String key){
             if(key.startsWith("players/data/"))return PLAYER;
             if(RescueJournalPlan.timedCommandStorageKey(key))return COMMAND;
             if(RescueJournalPlan.timedStopwatchesKey(key))return STOPWATCH;
-            return RescueJournalPlan.timedScoreboardKey(key)?SCOREBOARD:TERRAIN;
+            if(RescueJournalPlan.timedScoreboardKey(key))return SCOREBOARD;
+            return RescueJournalPlan.timedMapKey(key)?MAP:TERRAIN;
         }
     }
     private static Map<String,String> timedFamily(Map<String,String> witnesses,TimedFamily family){
@@ -248,6 +250,7 @@ final class NativeRecoveryAttempt {
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.COMMAND));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.STOPWATCH));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.SCOREBOARD));
+            verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.MAP));
             if(plan.mixedTimed())verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN));
         }
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);

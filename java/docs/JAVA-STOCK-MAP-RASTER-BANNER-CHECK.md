@@ -10,7 +10,7 @@ radius/dither mask. It checks x then z and same-position columns in native
 HashMap order. The last raw duplicate position determines the saved index;
 the independent live raw marker insertion order remains intact until removal.
 
-The bounded ordinary banner source is at most seven raw rows. Its native
+The bounded ordinary banner source is at most twelve raw rows. Its native
 default 16-bucket list-only index cannot resize or treeify. Removing entries
 preserves surviving index order; the durable rewrite omits an empty banner
 index. Existing canonical frame rows retain their independently packed index.
@@ -42,8 +42,8 @@ destructive lifecycle, or authority expansion is implemented here.
 ## focused evidence
 
 `StockRasterBannerCheckOwnerTest`: three independent real End Anvil worlds,
-25 FULL held columns each, two physical saved-player map holders each. Six
-unique banner positions with seven raw rows, a retained saved frame, same-x/z
+25 FULL held columns each, two physical saved-player map holders each. Eleven
+unique banner positions with twelve raw rows, a retained saved frame, same-x/z
 missing rows (including samples outside the radius), retained same-dye literal,
 changed literal, changed dye. A successful blank-raster draw publishes the
 native exact 2x2 patch; a prefilled raster produces marker-only dirty commit.

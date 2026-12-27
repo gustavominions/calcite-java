@@ -96,6 +96,12 @@ public final class SavedWorldStart implements AutoCloseable {
     private final Map<StockRegionInbox.Region,TicketedStockChunks.Storage.RegionWrite> stagedStockRegions=new LinkedHashMap<>();
     private final Set<TicketedStockChunks.Storage.RegionSave> awaitingStockRegionResults=new HashSet<>();
     final StockRegionInbox stockRegionInbox=new StockRegionInbox(); // one world lease's internal I/O lane
+    /** CAL-2257: a read-only coherent observation of this world's actual
+     * accepted region I/O. Never acquire the world or inbox monitor. */
+    public record RegionWaitCounts(int queuedWrites,int queuedReads,boolean writing,boolean reading){
+        public int total(){return queuedWrites+queuedReads+(writing||reading?1:0);}
+    }
+    public RegionWaitCounts regionWaitCounts(){return stockRegionInbox.diagnostic();}
     private <T> T ordinaryRegionRead(String dimension,ChunkPos at,StockRegionInbox.Read<T> operation)throws IOException {
         return ordinaryRegionRead(new StockRegionInbox.Region(dimension,at.regionX(),at.regionZ()),operation);
     }
@@ -1505,7 +1511,8 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)
                         ||guardedRetrogenOwner()&&emptySpawn.test(doc.position()))
                         ||guardedReachedLegacyOwner(doc.position())
-                        &&LegacyProtoCompletion.reachedLegacyDecoration(doc,realm.bounds().minY(),realm.bounds().sections()));
+                        &&(LegacyProtoCompletion.reachedLegacyTerrain(doc,realm.bounds().minY(),realm.bounds().sections())
+                        ||LegacyProtoCompletion.reachedLegacyDecoration(doc,realm.bounds().minY(),realm.bounds().sections())));
             }
             @Override public boolean parkResumedBorder(ChunkPos at,TicketedStockChunks.ResumedTerrain held,
                     TicketedStockChunks.Generate generator,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
@@ -1517,7 +1524,9 @@ public final class SavedWorldStart implements AutoCloseable {
                     var original=held.document();var body=held.columns().get(at);
                     if(body==null||!original.position().equals(at))return false;
                     if(LegacyProtoCompletion.guardedPreTerrainInput(original,realm.bounds().minY(),realm.bounds().sections())
-                            &&!resumableGuardedPreTerrain(original))return false;
+                            &&!resumableGuardedPreTerrain(original)
+                            ||LegacyProtoCompletion.reachedLegacyTerrain(original,realm.bounds().minY(),realm.bounds().sections())
+                            &&!guardedReachedLegacyOwner(at))return false;
                     var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at));
                     if(parked.isEmpty()||savedStructures&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
                     // No authority to update a neighboring proto, POI file or later source image.
@@ -1775,6 +1784,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableTerrain(normalized);
                     guardedPreTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableGuardedPreTerrain(normalized);
                     if((guardedPreTerrain||fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections())
+                            ||LegacyProtoCompletion.reachedLegacyTerrain(normalized,realm.bounds().minY(),realm.bounds().sections())
                             ||LegacyProtoCompletion.reachedLegacyDecoration(normalized,realm.bounds().minY(),realm.bounds().sections())))
                             &&(!(generator instanceof StockWorldGeneration stock)
                             ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings())))

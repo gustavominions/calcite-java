@@ -165,11 +165,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return firstArrowBlockHit(p,motion,false);
     }
     @Override public calcite.game.BlockRaycast.Hit firstArrowBlockHit(Vec3 p,Vec3 motion,boolean ownerless){
-        if(ordinaryArrowSound==null||motion.y()!=0.||motion.x()!=0.&&motion.z()!=0.||
-                Math.abs(motion.x())+Math.abs(motion.z())<.25||Math.abs(motion.x())+Math.abs(motion.z())>4.)return null;
-        var to=new Vec3(p.x()+motion.x(),p.y(),p.z()+motion.z());
+        double length=Math.abs(motion.x())+Math.abs(motion.y())+Math.abs(motion.z());
+        if(ordinaryArrowSound==null||!Double.isFinite(length)||length<.25||length>4.)return null;
+        boolean spatial=motion.y()!=0.||motion.x()!=0.&&motion.z()!=0.;
+        var to=new Vec3(p.x()+motion.x(),p.y()+motion.y(),p.z()+motion.z());
         var body=new Aabb(p.x()-.25,p.y(),p.z()-.25,p.x()+.25,p.y()+.5,p.z()+.25);
-        var sweep=body.sweep(motion.x(),0.,motion.z()).inflate(1.,1.,1.);
+        var sweep=body.sweep(motion.x(),motion.y(),motion.z()).inflate(1.,1.,1.);
         var border=growthBorder.get();
         if(border==null||!border.contains(sweep)||border.close(p.x(),p.z(),sweep))return null;
         var column=ChunkPos.containing(p.x(),p.z());
@@ -178,12 +179,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // Actual swept stock air/stone, or exactly one ownerless target
         // first hit, with enough shell for ordinary block-effects traversal.
         if(sweep.minY()<minY||sweep.maxY()>=maxY||!level.fullResident(column))return null;
-        BlockPos target=null;
+        BlockPos target=null;int solids=0;
         for(int x=(int)Math.floor(sweep.minX());x<=Math.floor(sweep.maxX());x++)
             for(int y=(int)Math.floor(sweep.minY());y<=Math.floor(sweep.maxY());y++)
                 for(int z=(int)Math.floor(sweep.minZ());z<=Math.floor(sweep.maxZ());z++){
                     var at=new BlockPos(x,y,z);int s=level.block(at).orElse(-1);
-                    if(s==0||s==EMBEDDED_STONE)continue;
+                    if(s==0)continue;
+                    // New vertical/oblique paths admit just one full cube
+                    // in the entire shell: no DDA edge/corner competitor.
+                    if(spatial&&++solids>1)return null;
+                    if(s==EMBEDDED_STONE)continue;
                     if(!ownerless||blockImpacts==null||!targetState(s)||target!=null)return null;
                     target=at;
                 }
@@ -192,12 +197,28 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(hit==null||hit.missed()||hit.border())return null;
         int struck=level.block(hit.block()).orElse(-1);
         if(target==null?struck!=EMBEDDED_STONE:!hit.block().equals(target)||!targetState(struck))return null;
-        var expected=motion.x()>0?calcite.game.FlowingFluid.Direction.WEST:motion.x()<0?calcite.game.FlowingFluid.Direction.EAST:
-                motion.z()>0?calcite.game.FlowingFluid.Direction.NORTH:calcite.game.FlowingFluid.Direction.SOUTH;
-        if(hit.face()!=expected)return null;
+        // Native ray face must oppose the corresponding incoming component.
+        // Spatial admissions prove the hit strictly inside that full-cube face,
+        // far enough from its edges for the native signum backoff and probe.
+        boolean approaches=switch(hit.face()){
+            case WEST->motion.x()>0.;case EAST->motion.x()<0.;
+            case DOWN->motion.y()>0.;case UP->motion.y()<0.;
+            case NORTH->motion.z()>0.;case SOUTH->motion.z()<0.;
+        };
+        if(!approaches||spatial&&!interiorArrowFace(hit))return null;
         int sensors=arrowLandSensors(hit.block());
         return sensors<0||sensors>0&&(target!=null||arrowLandPrepare==null)?null:hit;
     }
+    private static boolean interiorArrowFace(calcite.game.BlockRaycast.Hit hit){
+        var p=hit.point();var b=hit.block();
+        double x=p.x()-b.x(),y=p.y()-b.y(),z=p.z()-b.z();
+        return switch(hit.face()){
+            case WEST,EAST->interior(y)&&interior(z);
+            case DOWN,UP->interior(x)&&interior(z);
+            case NORTH,SOUTH->interior(x)&&interior(y);
+        };
+    }
+    private static boolean interior(double coordinate){return coordinate>.125&&coordinate<.875;}
     private int arrowLandSensors(BlockPos at){
         // Native PROJECTILE_LAND radius16. Admit no block entity or a unique
         // ordinary saved sensor in this hit column; no generic receivers.

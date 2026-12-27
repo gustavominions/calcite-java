@@ -42,3 +42,5 @@ controls retain the source, 26 total recovery controls with scalar
 tests. This is a physical source-derived Java fixture, not a native
 binary or real power-loss claim; rich/non-default policies and
 broader source families remain outside the scope.
+
+Follow-up: [existing stock map data](JAVA-NATIVE-TIMED-STOCK-MAPS.md) is another narrowly validated timed ordinary file family; map allocation and guest authority remain out.

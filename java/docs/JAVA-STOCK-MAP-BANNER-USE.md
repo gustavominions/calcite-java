@@ -18,7 +18,7 @@ guest marker or external recipient is introduced.
 
 The admitted map is locked, tracking or nontracking, ordinary same realm, no saved
 frames or guest/extra marks, no observed physical frame and no copied live
-decoration provenance. Up to seven raw literal banner rows retain the
+decoration provenance. Up to twelve raw literal banner rows retain the
 default 16-bin native HashMap order. A same-position same-dye/same-name
 marker toggles off, whereas changed dye/name replaces the index and
 preserves the live decoration's insertion position. A new key uses the
@@ -30,7 +30,7 @@ receipt, native wrapping i32 arithmetic and no day/relative/client clock.
 A missing receipt refuses the action; cold saved projection uses ordinary
 180-degree rotation. An empty banner index is omitted. The existing map owner caps the total
 shown decorations conservatively before insertion; the bounded source
-rejects a new eighth unique banner rather than claiming general tracked
+rejects a new thirteenth unique banner or ninth same-bin addition rather than claiming general tracked
 limit parity.
 
 Only the exact source map before-image is eligible for the existing saved
@@ -54,17 +54,45 @@ reported as implemented.
 Nether, each tracking and nontracking), 25 FULL held columns and two existing
 saved-player carriers per world, two standing banners and one wall banner.
 Five actual UseItemOn ingress successes per world (insert/remove/reinsert,
-same-key name replacement, new wall-banner marker), twenty ITEM_USED total, untouched held
+same-key name replacement, new wall-banner marker), twenty-four ITEM_USED total for the literal-name slice, untouched held
 map count and no terrain events. Exact live banner marker positions/order
 and half-block-to-integer cold positions; original map bytes until the
 checkpoint and byte-exact physical cold journal rescue. Negative actual
 ingress controls cover protection, hidden column, offhand, reach, spectator,
 Adventure, not loaded, wrong map realm, outside radius, unlocked/missing
 map, absent map ID and non-banner. Pure bounds cover the native half-block
-edge, empty removal, rich label refusal and bounded seven-key capacity.
+edge, empty removal, rich label refusal and bounded twelve-key capacity.
 Independent unchanged FULL demand and no new terrain acquisition. Actual Nether game-time values 12345
 and 21474836480 exercise the ordinary and wrapping i32 rotations, while
 missing clock authority refuses the use and increments no statistics.
 
 This is a narrow stock interaction witness, not all map item-use or
 official-client parity.
+
+
+## default native table growth
+
+The bounded live banner index now reaches the native default 16-bin
+HashMap threshold of twelve entries, not an arbitrary seven. The existing
+canonical-source proof bounds bins to eight keys, and every new key
+rechecks the actual 16-bin collision depth before insertion. A ninth
+same-bin addition or thirteenth unique key is refused; native resize or
+treeification is not modeled by this slice. Deletions keep the native
+16-bin table, so reconstructing packed survivors retains the actual order.
+
+The physical locked End growth witness starts with eleven saved raw
+markers, grows to twelve by using an actual banner, refuses a thirteenth,
+removes the inserted key, and inserts another actual banner. Two existing
+carriers get exact live insertion order and marker-only deltas; the
+independent packed index becomes exact cold order after checkpoint and
+byte-exact rescue. A separate eight-same-bin saved map refuses the actual
+ninth key without changing statistics or file bytes. The raster witness
+also now checks twelve raw rows (eleven unique), with independent surviving
+packed order, unchanged physical holder authority and atomic refusal.
+No frame-size or tracked-limit expansion beyond the proved default table.
+
+The local pinned native C witness
+`python java/tools/reference/check_banner_index_default.py CALX_CHECKOUT JAVA_TABLE`
+compiles the unchanged `d41d6e11` JavaHashMap runtime and uses its generated
+list-only put/take order. It matches 22 Java mutations (1,909 bytes),
+SHA-256 `3efa87c274773a552b84253b28a77a8c50fbec2862a35ae6906402342cd133ea`.

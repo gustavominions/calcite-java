@@ -30,9 +30,13 @@ public final class StockSelectedLensExecuteOwnerTest {
         var p=pack.resolve(name);Files.createDirectories(p.getParent());Files.writeString(p,text);
     }
     private static String reference(String name){return "{\"condition\":\"minecraft:reference\",\"name\":\""+name+"\"}";}
-    private static String key(byte[] packet)throws Exception{
+    private static CompoundTag feedback(byte[] packet)throws Exception{
         var tag=(CompoundTag)PlayChatPresentation.decodeSystem(packet).content();
         if(tag.children().get("extra") instanceof ListTag l)tag=(CompoundTag)l.elements().getFirst();
+        return tag;
+    }
+    private static String key(byte[] packet)throws Exception{
+        var tag=feedback(packet);
         // The native predicate test is a boolean condition, not numeric.
         if(tag.children().containsKey("with"))throw new AssertionError("unexpected condition count");
         return ((StringTag)tag.children().get("translate")).value();
@@ -51,7 +55,7 @@ public final class StockSelectedLensExecuteOwnerTest {
             this.world=world;storage=new StockDataCommands(root);storage.bind(save);board=StockScoreboardCommands.open(save);
         }
         Optional<List<byte[]>> exec(String command,int permission,boolean feedback,PreparedCohortService.Player source)throws IOException{
-            return StockExecuteCommand.execute(command,permission,feedback,source,PEERS,world,null,storage,
+            return StockExecuteCommand.execute(command,permission,feedback,source,PEERS,world,null,storage,board,
                     (nested,who,players)->{
                         calls.add((who==null?"console":who.name())+" "+permission+" "+nested);
                         return dispatch(nested,permission,feedback,who);
@@ -105,6 +109,9 @@ public final class StockSelectedLensExecuteOwnerTest {
                     +"execute store result storage lent:box v int 1 run data get storage lent:other five\n"
                     +"execute if predicate lent:five run data modify storage lent:other kept set value 1\n"
                     +"execute unless predicate lent:five run data modify storage lent:other impossible set value 2\n");
+            // Exact native storage_commands.calx::lent:stored body.
+            put(pack,"data/lent/function/stored.mcfunction","execute store result storage lent:box v int 1 run scoreboard players get #n five\n"
+                    +"execute if predicate lent:five run data modify storage lent:other kept set value 1\n");
             Path damaged=root.resolve("data/damaged/command_storage.dat");Files.createDirectories(damaged.getParent());
             byte[] damagedBytes={1,2,3};Files.write(damaged,damagedBytes);
             Path file=root.resolve("data/lent/command_storage.dat");
@@ -161,6 +168,56 @@ public final class StockSelectedLensExecuteOwnerTest {
                 eq(save.commandStorageReader().read("lent","box").children().get("v"),new IntTag(5));
                 StockStorageLootJournalWitness.verify(logs,file,6);
                 StockStorageLootJournalWitness.verifyKey(logs,root.resolve("data/minecraft/scoreboard.dat"),"data/minecraft/scoreboard.dat",3);
+                // Typed fixed-holder get uses the same existing scoreboard
+                // read, not decoded localized feedback or a second dispatcher.
+                save.rescueTick(8);r.mutate("scoreboard players set #n five -7");
+                byte[] boardBefore=Files.readAllBytes(root.resolve("data/minecraft/scoreboard.dat"));
+                var direct=r.board.execute("scoreboard players get #n five",2,true,A,PEERS,BOARD_ACCESS).orElseThrow();
+                save.rescueTick(9);
+                var returned=r.exec("execute store result storage lent:typed negative byte 2 run scoreboard players get #n five",2,true,A).orElseThrow();
+                eq(returned.size(),1);eq(Arrays.equals(returned.getFirst(),direct.getFirst()),true);
+                eq(r.exec("execute store success storage lent:typed success int 1 run scoreboard players get #n five",2,false,A).orElseThrow(),List.of());
+                var reader=save.commandStorageReader();
+                eq(reader.read("lent","typed").children().get("negative"),new ByteTag((byte)-14));
+                eq(reader.read("lent","typed").children().get("success"),new IntTag(1));
+                eq(Arrays.equals(boardBefore,Files.readAllBytes(root.resolve("data/minecraft/scoreboard.dat"))),true);
+                save.rescueTick(10);r.mutate("scoreboard players set #n five 0");
+                eq(r.exec("execute store result storage lent:typed zero int 1 run scoreboard players get #n five",2,false,null).orElseThrow(),List.of());
+                eq(r.exec("execute store success storage lent:typed zero_success byte 1 run scoreboard players get #n five",2,false,null).orElseThrow(),List.of());
+                eq(reader.read("lent","typed").children().get("zero"),new IntTag(0));
+                eq(reader.read("lent","typed").children().get("zero_success"),new ByteTag((byte)1));
+                save.rescueTick(11);r.mutate("scoreboard players set #n five -2147483648");
+                eq(r.exec("execute store result storage lent:typed minimum double 0.5 run scoreboard players get #n five",2,false,A).orElseThrow(),List.of());
+                eq(reader.read("lent","typed").children().get("minimum"),new DoubleTag(-1073741824.0));
+                save.rescueTick(12);
+                var absent=r.exec("execute store result storage lent:typed missing_objective int 1 run scoreboard players get #n missing",2,true,A).orElseThrow();
+                eq(absent.size(),1);eq(feedback(absent.getFirst()).children().get("translate"),new StringTag("arguments.objective.notFound"));
+                eq(reader.read("lent","typed").children().get("missing_objective"),new IntTag(0));
+                eq(r.exec("execute store success storage lent:typed fork_missing byte 1 if data storage lent:other five run scoreboard players get #missing five",2,true,A).orElseThrow(),List.of());
+                eq(reader.read("lent","typed").children().get("fork_missing"),new ByteTag((byte)0));
+                eq(save.scoreReader().score("#missing","five"),OptionalInt.empty());
+                // Refuse new holder scope and mutating score commands before
+                // they can affect either saved owner.
+                var unchanged=Files.readAllBytes(file);
+                for(String terminal:List.of("scoreboard players get @s five","scoreboard players get @a five","scoreboard players get * five",
+                        "scoreboard players get Peer1 five","scoreboard players set #n five 99","scoreboard players get #n five extra"))
+                    eq(r.exec("execute store result storage lent:typed refused int 1 run "+terminal,2,true,A).isPresent(),false);
+                eq(r.exec("execute store result storage lent:typed refused int 1 run scoreboard players get #n five",1,true,A).isPresent(),false);
+                eq(Arrays.equals(unchanged,Files.readAllBytes(file)),true);
+                save.rescueTick(13);r.mutate("data remove storage lent:other kept");
+                r.mutate("data modify storage lent:box v set value 4");
+                r.mutate("scoreboard players set #n five 5");
+                eq(reader.read("lent","other").children().containsKey("kept"),false);
+                // The original two-line native function, without changing
+                // its scoreboard-returning command or the predicate.
+                save.rescueTick(14);r.dispatch("function lent:stored",4,false,null).orElseThrow();
+                eq(reader.read("lent","box").children().get("v"),new IntTag(5));
+                eq(reader.read("lent","other").children().get("kept"),new IntTag(1));
+                eq(r.calls,List.of("Peer1 2 data modify storage lent:other direct set value 1",
+                        "console 2 data modify storage lent:other kept set value 1",
+                        "console 2 data modify storage lent:other kept set value 1"));
+                StockStorageLootJournalWitness.verify(logs,file,17);
+                StockStorageLootJournalWitness.verifyKey(logs,root.resolve("data/minecraft/scoreboard.dat"),"data/minecraft/scoreboard.dat",7);
                 // Restore file before the cold owner captures it.
                 put(pack,"data/lent/predicate/five.json",FIVE);
             }
@@ -170,8 +227,12 @@ public final class StockSelectedLensExecuteOwnerTest {
                 var r=new Runner(owner,save,root);
                 r.test("execute if predicate ref_five",true,A);
                 r.test("execute if predicate lent:five",true,null);
-                r.test("execute if predicate lent:score",false,A);
+                r.test("execute if predicate lent:score",true,A);
                 r.test("execute if predicate lent:score_missing",false,A);
+                eq(save.commandStorageReader().read("lent","typed").children().get("negative"),new ByteTag((byte)-14));
+                eq(save.commandStorageReader().read("lent","typed").children().get("zero_success"),new ByteTag((byte)1));
+                eq(save.commandStorageReader().read("lent","typed").children().get("minimum"),new DoubleTag(-1073741824.0));
+                eq(save.commandStorageReader().read("lent","typed").children().get("fork_missing"),new ByteTag((byte)0));
                 eq(save.commandStorageReader().read("lent","other").children().get("direct"),new IntTag(1));
                 eq(save.commandStorageReader().read("lent","other").children().get("kept"),new IntTag(1));
                 eq(save.commandStorageReader().read("lent","other").children().containsKey("impossible"),false);
@@ -182,7 +243,7 @@ public final class StockSelectedLensExecuteOwnerTest {
                 try{loot.selectedLensPredicate("lent:five");throw new AssertionError("disabled predicate compiled");}
                 catch(StockBlockLoot.UnsupportedLoot expected){}
             }
-            System.out.println("selected named deterministic execute conditions: 19 direct feedback checks plus fork/quiet/redirect checks, 19 grammar/authority refusals plus disabled pack, 2 existing-dispatch effects, 6 exact storage +3 scoreboard journal writes and cold owner");
+            System.out.println("selected named deterministic execute conditions: 19 direct feedback checks plus fork/quiet/redirect checks, 19 predicate +7 fixed-score store refusals plus disabled pack, 3 existing-dispatch effects, 17 exact storage +7 scoreboard journal writes and cold owner; exact native lent:stored function, typed signed/zero/failed results");
         }finally{
             try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}
         }

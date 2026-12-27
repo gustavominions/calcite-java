@@ -104,7 +104,8 @@ final class LiveEmbeddedArrows {
                 pos.y()<world.minY()||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
         if(flying){
             if(!soleRoot||seeds==null||life.value()!=0||shake.value()!=0||!byteValue(f,"LeftOwner",1)||
-                    pitch.value()!=0F||yaw.value()!=ResidentRotation.direction(motion.x(),motion.z())||
+                    pitch.value()!=ResidentRotation.direction(motion.y(),Math.sqrt(motion.x()*motion.x()+motion.z()*motion.z()))||
+                    yaw.value()!=ResidentRotation.direction(motion.x(),motion.z())||
                     world.firstArrowBlockHit(pos,motion,owner==null)==null)return false;
         }else if(motion.x()!=0.||motion.y()!=0.||motion.z()!=0.||!world.embeddedArrowContact(pos,state))return false;
         int entity=ids.getAsInt();if(entity<0||rows.containsKey(uuid))throw new IOException("duplicate arrow identity");
@@ -124,7 +125,7 @@ final class LiveEmbeddedArrows {
                 var hit=world.firstArrowBlockHit(arrow.pos,arrow.motion,arrow.owner==null);
                 if(hit==null||!clear.test(hit.block()))continue;
                 var p=hit.point();double back=(double).05F;
-                var landed=new Vec3(p.x()-Math.signum(arrow.motion.x())*back,p.y(),
+                var landed=new Vec3(p.x()-Math.signum(arrow.motion.x())*back,p.y()-Math.signum(arrow.motion.y())*back,
                         p.z()-Math.signum(arrow.motion.z())*back);
                 var proposed=world.prepareArrowLand(hit,arrow.uuid,arrow.owner,time);
                 if(proposed.isEmpty()||!world.embeddedArrowContact(landed,proposed.get().struckState())||

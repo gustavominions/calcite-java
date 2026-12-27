@@ -26,14 +26,19 @@ public final class StockArrowTargetHitTest {
     private static final long SOUND_SEED=6123;
     private static final Vec3 ZERO=new Vec3(0,0,0);
     private record Shot(Vec3 start,Vec3 motion,Direction face,Vec3 hit,int power){
-        Vec3 landed(){double back=(double).05F;return new Vec3(hit.x()-Math.signum(motion.x())*back,hit.y(),hit.z()-Math.signum(motion.z())*back);}
+        Vec3 landed(){double back=(double).05F;return new Vec3(hit.x()-Math.signum(motion.x())*back,hit.y()-Math.signum(motion.y())*back,hit.z()-Math.signum(motion.z())*back);}
         float yaw(){return ResidentRotation.direction(motion.x(),motion.z());}
+        float pitch(){return ResidentRotation.direction(motion.y(),Math.sqrt(motion.x()*motion.x()+motion.z()*motion.z()));}
     }
     private static final List<Shot> SHOTS=List.of(
         new Shot(new Vec3(6.5,6.25,8.5),new Vec3(2,0,0),Direction.WEST,new Vec3(8,6.25,8.5),8),
         new Shot(new Vec3(10.5,6.625,8.5),new Vec3(-2,0,0),Direction.EAST,new Vec3(9,6.625,8.5),12),
         new Shot(new Vec3(8.875,6.5,6.5),new Vec3(0,0,2),Direction.NORTH,new Vec3(8.875,6.5,8),4),
-        new Shot(new Vec3(8.02,6.5,10.5),new Vec3(0,0,-2),Direction.SOUTH,new Vec3(8.02,6.5,9),1));
+        new Shot(new Vec3(8.02,6.5,10.5),new Vec3(0,0,-2),Direction.SOUTH,new Vec3(8.02,6.5,9),1),
+        new Shot(new Vec3(8.25,4.5,8.5),new Vec3(0,2,0),Direction.DOWN,new Vec3(8.25,6,8.5),8),
+        new Shot(new Vec3(8.5,8.5,8.375),new Vec3(0,-2,0),Direction.UP,new Vec3(8.5,7,8.375),12),
+        new Shot(new Vec3(6.5,6,8.8125),new Vec3(2,.5,-.25),Direction.WEST,new Vec3(8,6.375,8.625),12),
+        new Shot(new Vec3(8.1875,4.5,9),new Vec3(.25,2,-.5),Direction.DOWN,new Vec3(8.375,6,8.625),12));
     private static int target(int power){
         return R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:target"),
                 "properties",new CompoundTag(Map.of("power",new StringTag(""+power))))));
@@ -43,7 +48,7 @@ public final class StockArrowTargetHitTest {
         var f=new LinkedHashMap<>(StockEmbeddedArrowSourceTest.row(1,P,shot.start,0,0).children());
         if(!owned)f.remove("Owner");
         f.remove("inBlockState");f.put("inGround",new ByteTag((byte)0));f.put("Motion",vector(shot.motion));
-        f.put("Rotation",new ListTag(5,List.of(new FloatTag(shot.yaw()),new FloatTag(0F))));return new CompoundTag(f);
+        f.put("Rotation",new ListTag(5,List.of(new FloatTag(shot.yaw()),new FloatTag(shot.pitch()))));return new CompoundTag(f);
     }
     private static CompoundTag embedded(Shot shot,int before,int life,int shake){
         var f=new LinkedHashMap<>(flying(shot,false).children());
@@ -177,7 +182,7 @@ public final class StockArrowTargetHitTest {
     public static void main(String[] args)throws Exception{
         for(var shot:SHOTS)run(shot,"good");
         for(String mode:List.of("prior","same","refusal","stale","owner","listener","secondTarget","veto"))run(SHOTS.getFirst(),mode);
-        System.out.println("ownerless target arrow: 4 physical horizontal faces/powers, 7 exact hit sounds and cold pulse releases, native pre-power saved state, prior/no-refresh and same-power timers, durable refusal and stale receipt, 4 scoped refusals");
+        System.out.println("ownerless target arrow: 6 physical cardinal faces + 2 interior oblique hits, 11 exact hit sounds and cold pulse releases, native pre-power saved state, prior/no-refresh and same-power timers, durable refusal and stale receipt, 4 scoped refusals");
     }
     private static final class Columns implements TicketedStockChunks.Storage {
         final Path dir;final int before;final boolean prior,listener,second;boolean refuse;

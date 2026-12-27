@@ -191,7 +191,7 @@ final class OnlineServer {
             stopping.set(true);
             try {
                 if(!finished.await(30,TimeUnit.SECONDS)){
-                    String waiting=status.waitingFor();
+                    String waiting=status.waitingForDetails();
                     System.err.println("Server shutdown still waiting for "+
                             (waiting.equals("nothing")?"remaining server resources":waiting)+".");
                 }
@@ -353,7 +353,7 @@ final class OnlineServer {
                                 world.stopwatches(),null,null);
                         if(stopwatch.isPresent())return stopwatch.map(calcite.runtime.StockStopwatchCommand.Outcome::packets);
                         var watchCondition=calcite.runtime.StockExecuteCommand.execute(command,permission,false,null,List.of(),
-                                world,null,dataCommands,(nested,source,players)->consoleCommand(nested,permission));
+                                world,null,dataCommands,scoreboard.get(),(nested,source,players)->consoleCommand(nested,permission));
                         if(watchCondition.isPresent())return watchCondition;
                         String[] parts=command.split(" ",-1);
                         if(permission>=2&&parts.length>=2&&parts.length<=3&&parts[0].equals("gamerule")) {
@@ -531,7 +531,7 @@ final class OnlineServer {
                                 (target,path)->dataCommands.functionArguments(target,path,player,players));
                         if(function.isPresent())return function;
                         var execute=calcite.runtime.StockExecuteCommand.execute(command,permission,commandFeedback.get(),
-                                player,players,world,access,dataCommands,(nested,source,online)->dispatch(source,nested,online,access,permission));
+                                player,players,world,access,dataCommands,scoreboard.get(),(nested,source,online)->dispatch(source,nested,online,access,permission));
                         if(execute.isPresent())return execute;
                         var stopwatch=calcite.runtime.StockStopwatchCommand.execute(command,permission,commandFeedback.get(),
                                 world.stopwatches(),player,access);

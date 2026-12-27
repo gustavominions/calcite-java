@@ -52,7 +52,7 @@ public final class CohortShutdownStatusTest {
                         }));
                 try{
                     reached(callbackEntered,stopped);
-                    check(policy.shutdownStatus().waitingFor().equals("server-stopping callbacks"),policy.shutdownStatus().waitingFor());
+                    check(policy.shutdownStatus().waitingForDetails().equals("server-stopping callbacks"),policy.shutdownStatus().waitingForDetails());
                     check(!stopped.isDone(),"stop completed while callback held");
                     check(Arrays.equals(before,Files.readAllBytes(world.resolve("level.dat"))),"save ran too early");
                     assertLeaseHeld(world);
@@ -65,7 +65,7 @@ public final class CohortShutdownStatusTest {
                     releaseSave.countDown();
                     var complete=stopped.get(20,TimeUnit.SECONDS);
                     check(complete.exits().isEmpty(),"unexpected peers");
-                    check(policy.shutdownStatus().waitingFor().equals("nothing"),policy.shutdownStatus().waitingFor());
+                    check(policy.shutdownStatus().waitingForDetails().equals("nothing"),policy.shutdownStatus().waitingForDetails());
                     check(Arrays.equals(before,Files.readAllBytes(world.resolve("level.dat_old"))),"backup does not match original");
                     check(LevelDatFile.readCurrent(world).time()==12346,"metadata save not published");
                     try(var reopened=SavedWorldStart.open(world)){check(reopened.metadata().time()==12346,"lease not released or save missing");}

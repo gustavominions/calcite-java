@@ -235,6 +235,9 @@ public final class StockMapScaling implements IntFunction<Integer> {
         // treeification can change chain order. Rebuilding from the
         // last packed order therefore preserves the exact live table.
         static final int MAX_FRAME_ROWS=StockSavedMapDecorations.MAX_ROWS;
+        // Native pre-resize 16-bucket index: threshold 12, no
+        // more than eight colliding keys in any bucket.
+        private static final int DEFAULT_BANNER_LIMIT=12;
         private List<Tag> frameRows(){
             return contents.frames()==null?List.of():((ListTag)contents.frames()).elements();
         }
@@ -398,7 +401,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
 
         /** The bounded stock drawing shape. Non-ceiling banner checks
-         * retain a seven-raw-row list-only index: deletion never shrinks
+         * retain a default-bin list-only index: deletion never shrinks
          * its native 16-slot HashMap and rehydrating its packed survivors
          * retains that exact table order. Physical frames are gated
          * independently by the existing delivery owner. */
@@ -411,7 +414,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             // banner index only, never a saved or physical frame index.
             if(tracking){if(!replaceableFrameSource())return false;}
             else if(contents.frames()!=null||!canonicalFrameBanners())return false;
-            return contents.banners()==null||dimension.equals("minecraft:the_nether")||bannerCount()<=7;
+            return contents.banners()==null||dimension.equals("minecraft:the_nether")||bannerCount()<=DEFAULT_BANNER_LIMIT;
         }
         List<StockDryMapRaster.Banner> rasterBanners(){
             if(contents.banners()==null||dimension.equals("minecraft:the_nether"))return List.of();
@@ -475,12 +478,12 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
 
         /** Bounded existing stock map: literal banner
-         * index only, no frame/guest rows. ≤7 raw rows retain the native
+         * index only, no frame/guest rows. ≤12 raw rows retain the native
          * default 16-bin order across both insertion and removal. */
         public boolean literalBannerToggleSource(){
             if(!locked&&!dryRasterSource()||contents.frames()!=null||contents.marks()!=null||
                     !Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
-                    !canonicalFrameBanners()||bannerCount()>7)return false;
+                    !canonicalFrameBanners()||bannerCount()>DEFAULT_BANNER_LIMIT)return false;
             if(contents.banners()!=null)for(var raw:((ListTag)contents.banners()).elements()){
                 var m=((CompoundTag)raw).children();
                 if(m.get("name")!=null&&StockSavedMapDecorations.plainLiteralName(m.get("name"))==null)return false;
@@ -521,7 +524,15 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     Objects.equals(StockSavedMapDecorations.plainLiteralName(prior.children().get("name")),name))
                 index.remove(key);
             else{
-                if(!index.containsKey(key)&&index.size()>=7)return null;
+                if(!index.containsKey(key)){
+                    if(index.size()>=DEFAULT_BANNER_LIMIT)return null;
+                    // The source proof alone cannot authorize an
+                    // incoming ninth collision in its actual default
+                    // 16-bin table. That may resize/treeify natively.
+                    int[] bins=new int[16];
+                    for(var existing:index.keySet())if(!incrementBin(bins,existing))return null;
+                    if(!incrementBin(bins,key))return null;
+                }
                 index.put(key,row);
             }
             Tag banners=index.isEmpty()?null:new ListTag(10,List.copyOf(index.values()));

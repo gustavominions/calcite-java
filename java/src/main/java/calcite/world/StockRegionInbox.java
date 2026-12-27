@@ -42,6 +42,17 @@ final class StockRegionInbox implements AutoCloseable {
     private final LongSupplier nanoTime;
     private Thread lane;
     private boolean running,closed;
+    // Queue cardinalities + active operation kind in one coherent volatile word.
+    // A stalled physical write/read can never block the shutdown diagnostic.
+    private int activeKind; // 0 idle, 1 write, 2 read; inbox monitor only
+    private volatile int diagnostic;
+    private void publishDiagnostic(){
+        diagnostic=writes.size()|(reads.size()<<8)|(activeKind<<16);
+    }
+    SavedWorldStart.RegionWaitCounts diagnostic(){
+        int cut=diagnostic;
+        return new SavedWorldStart.RegionWaitCounts(cut&255,(cut>>>8)&255,(cut>>>16)==1,(cut>>>16)==2);
+    }
     private long sequence,heldBytes;
     private long readsDueThrough; // reads queued when an overdue region was selected
 
@@ -88,7 +99,7 @@ final class StockRegionInbox implements AutoCloseable {
         var task=new FutureTask<Void>(()->{try(capture){capture.publish();}return null;});
         synchronized(this){
             if(!closed&&writes.size()<WRITE_CAPACITY&&bytes>=0&&bytes<=(16L<<20)){
-                writes.addLast(new Write(region,nanoTime.getAsLong(),++sequence,bytes,task));heldBytes+=bytes;wake();
+                writes.addLast(new Write(region,nanoTime.getAsLong(),++sequence,bytes,task));heldBytes+=bytes;publishDiagnostic();wake();
                 return new Pending(task);
             }
         }
@@ -112,7 +123,7 @@ final class StockRegionInbox implements AutoCloseable {
                 if(closed)throw new IOException("stock region inbox is closed");
                 if(!running&&writes.isEmpty()&&reads.isEmpty())return null;
                 var task=new FutureTask<T>(operation::run);
-                reads.addLast(new Ask(scope,++sequence,task));wake();return new PendingRead<>(task);
+                reads.addLast(new Ask(scope,++sequence,task));publishDiagnostic();wake();return new PendingRead<>(task);
             }
         }finally{if(interrupted)Thread.currentThread().interrupt();}
     }
@@ -134,10 +145,10 @@ final class StockRegionInbox implements AutoCloseable {
         // already in the inbox their turn, unless held by an earlier write.
         if(readable!=null&&heldBytes<WRITE_HELD_BYTES&&(oldest==null||readable.sequence<=readsDueThrough
                 ||nanoTime.getAsLong()-oldest.since<WRITE_WAIT_NS)){
-            reads.remove(readable);return readable.task;
+            reads.remove(readable);activeKind=2;return readable.task;
         }
         if(oldest!=null){
-            writes.removeFirst();heldBytes-=oldest.bytes;readsDueThrough=sequence;return oldest.task;
+            writes.removeFirst();heldBytes-=oldest.bytes;readsDueThrough=sequence;activeKind=1;return oldest.task;
         }
         return null;
     }
@@ -145,12 +156,13 @@ final class StockRegionInbox implements AutoCloseable {
         for(;;){
             FutureTask<?> task;
             synchronized(this){
+                activeKind=0;
                 while((task=next())==null){
-                    running=false;notifyAll();
+                    running=false;publishDiagnostic();notifyAll();
                     if(closed)return;
                     try{wait();}catch(InterruptedException ignored){} // never cancel accepted receipts
                 }
-                running=true;notifyAll();
+                running=true;publishDiagnostic();notifyAll();
             }
             task.run(); // outside inbox monitor; can enter the real storage owner
         }

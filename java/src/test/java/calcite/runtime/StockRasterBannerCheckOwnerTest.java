@@ -36,14 +36,20 @@ public final class StockRasterBannerCheckOwnerTest {
     private static final CompoundTag OUT=banner(-900,40,-900,null,null);
     private static final CompoundTag FRAME=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{-884,40,-884}),
             "rotation",new IntTag(90),"entity_id",new IntTag(23)));
-    private static final ListTag ROWS=new ListTag(10,List.of(MISS1,KEEP,DYE,MISS2,OUT,OLD,
-            banner(16,40,-16,"red","last missing")));
+    private static final List<CompoundTag> EXTRA=java.util.stream.IntStream.range(0,5).mapToObj(i->
+            banner(-880+i*16,40,-800,null,"unsampled "+i)).toList();
+    private static final ListTag ROWS=new ListTag(10,java.util.stream.Stream.concat(
+            java.util.stream.Stream.of(MISS1,KEEP,DYE,MISS2,OUT,OLD,banner(16,40,-16,"red","last missing")),
+            EXTRA.stream()).map(r->(Tag)r).toList());
     private static final ListTag FRAMES=new ListTag(10,List.of(FRAME));
     private static ListTag survivors(){
         // Native default 16-bin table, in independent saved index
         // order, not the live raw decoration order.
         var index=new HashMap<String,Tag>();
         index.put("banner-17,39,16",KEEP);index.put("banner--900,40,-900",OUT);
+        for(var raw:EXTRA){int[] p=((IntArrayTag)raw.children().get("pos")).value();
+            index.put("banner-"+p[0]+","+p[1]+","+p[2],raw);}
+
         return new ListTag(10,List.copyOf(index.values()));
     }
     private static StockMapScaling.MapData map(byte[] colors,Tag banners){
@@ -143,7 +149,9 @@ public final class StockRasterBannerCheckOwnerTest {
                     b.tick(group->{bOut.addAll(group);return true;});
                     var pa=packet(aOut);var pb=packet(bOut);
                     if(step==1){
-                        eq(named(pa),List.of("last missing","keep","same name","missing two","unnamed","old"));
+                        var initialNames=new ArrayList<>(List.of("last missing","keep","same name","missing two","unnamed","old"));
+                        for(int i=0;i<5;i++)initialNames.add("unsampled "+i);
+                        eq(named(pa),initialNames);
                         eq(named(pb),named(pa));
                     }
                     if(step<14){
@@ -159,7 +167,9 @@ public final class StockRasterBannerCheckOwnerTest {
                                 eq(pb.patch(),pa.patch());eq(pa.decorations(),Optional.empty());eq(pb.decorations(),Optional.empty());
                             }
                         }else if(step==16){
-                            eq(named(pa),List.of("keep","unnamed"));eq(named(pb),named(pa));
+                            var remaining=new ArrayList<>(List.of("keep","unnamed"));
+                            for(int i=0;i<5;i++)remaining.add("unsampled "+i);
+                            eq(named(pa),remaining);eq(named(pb),named(pa));
                             eq(pa.patch(),Optional.empty());eq(pb.patch(),Optional.empty());
                         }else{eq(pa,null);eq(pb,null);}
                     }

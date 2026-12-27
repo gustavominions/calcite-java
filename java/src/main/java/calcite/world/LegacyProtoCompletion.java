@@ -67,7 +67,7 @@ final class LegacyProtoCompletion {
                 ||!emptyList(f.get("block_ticks"))||!emptyList(f.get("fluid_ticks"))
                 ||SavedPostProcessing.hasMarks(doc))return false;
         var raw=r.children();
-        if(RETRO_STAGE.indexOf(retrogenTarget(r))<1
+        if(RETRO_STAGE.indexOf(retrogenTarget(r))<0
                 ||!new ByteTag((byte)1).equals(raw.get("has_below_zero_retrogen"))
                 ||!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8
                 ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(raw.keySet()))
@@ -99,14 +99,14 @@ final class LegacyProtoCompletion {
         var r=decoded.children();
         String target=path(r.get("target_status"));
         if(!(r.get("has_below_zero_retrogen") instanceof ByteTag flag)||flag.value()==0
-                ||RETRO_STAGE.indexOf(target)<1
+                ||RETRO_STAGE.indexOf(target)<0
                 ||!(r.get("statuses_to_rerun") instanceof ListTag stages))return "";
         var seen=new HashSet<String>();
         for(var entry:stages.elements()) {
             String stage=path(entry);
             if(!STAGES.contains(stage)||!seen.add(stage))return "";
         }
-        return seen.contains("terrain")&&seen.contains("features")?target:"";
+        return seen.contains("terrain")&&(target.equals("terrain")||seen.contains("features"))?target:"";
     }
     private static boolean pastSpawnRetrogen(CompoundTag retro) {
         return Set.of("spawn","full").contains(retrogenTarget(retro));
@@ -116,8 +116,16 @@ final class LegacyProtoCompletion {
     // Callers must separately validate the pre-terrain/parked physical body.
     static boolean parkedNeedsSpawnProof(ChunkNbtDocument doc){
         return doc.tag().children().get("retrogen") instanceof CompoundTag r
-                &&Set.of("features","initialize_light","light").contains(path(r.children().get("target_status")));
+                &&Set.of("terrain","features","initialize_light","light").contains(path(r.children().get("target_status")));
     }
+    /** Below-zero terrain generation and below-zero-only decoration are
+     * distinct native flags. A TERRAIN target never finished features. */
+    static boolean terrainTargetRetrogen(ChunkNbtDocument doc){
+        return doc.tag().children().get("retrogen") instanceof CompoundTag r
+                &&new ByteTag((byte)1).equals(r.children().get("has_below_zero_retrogen"))
+                &&path(r.children().get("target_status")).equals("terrain");
+    }
+
     static boolean initialStockSpawnEmpty(long seed,ChunkPos at){
         var random=WorldgenRandom.legacy(0);
         random.setDecorationSeed(seed,at.x()<<4,at.z()<<4);
@@ -171,6 +179,33 @@ final class LegacyProtoCompletion {
                 sec.validatePalette(RuntimePalette.Kind.BIOMES,registry.biomes());
             }
         }catch(IllegalArgumentException|NoSuchElementException invalid){return false;}
+        return true;
+    }
+
+    /** The below-zero terrain has already reached its TERRAIN target and
+     * dropped its marker, but its ordinary (unrestricted) feature step is due.
+     * Accept only a complete old-range unlit source with exact stock palettes
+     * and the terrain's WG maps; the caller supplies the empty mob proof. */
+    static boolean reachedLegacyTerrain(ChunkNbtDocument doc,int minY,int sections){
+        if(minY!=-64||sections!=24||!canonicalReachedMetadata(doc))return false;
+        var f=doc.tag().children();
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(minY>>4).equals(f.get("yPos"))||f.containsKey("retrogen")
+                ||!path(f.get("status")).equals("terrain")
+                ||!new ByteTag((byte)0).equals(f.get("isLightOn"))||!emptyStructures(f.get("structures"))
+                ||!unlitDecoratedBody(doc,minY,sections)||!(f.get("Heightmaps") instanceof CompoundTag maps)
+                ||!maps.children().containsKey("WORLD_SURFACE_WG")||!maps.children().containsKey("OCEAN_FLOOR_WG"))return false;
+        var reg=VanillaWorldRegistries.v26_4_1();
+        var shape=new WorldChunk(minY,sections,ChunkProperties.vanilla26_4_1());
+        try{
+            for(var entry:maps.children().entrySet()){
+                var kind=WorldChunk.Heightmap.valueOf(entry.getKey());
+                if(!(entry.getValue() instanceof LongArrayTag words))return false;
+                shape.setHeightWords(kind,words.value());
+            }
+            for(var sec:doc.sections())if(sec.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
+                    ||sec.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).isEmpty())return false;
+        }catch(IllegalArgumentException invalid){return false;}
         return true;
     }
 
@@ -232,7 +267,8 @@ final class LegacyProtoCompletion {
         var fields=new LinkedHashMap<>(source.tag().children());
         boolean preTerrain=dim.hasSky()&&guardedPreTerrainInput(source,dim.minY(),dim.sections())
                 &&(!parkedNeedsSpawnProof(source)||emptySpawnProof);
-        if(!(preTerrain||parkedRetrogen(source,dim.minY(),dim.sections())
+        boolean reachedTerrain=dim.hasSky()&&reachedLegacyTerrain(source,dim.minY(),dim.sections())&&emptySpawnProof;
+        if(!(preTerrain||reachedTerrain||parkedRetrogen(source,dim.minY(),dim.sections())
                 &&Set.of("features","terrain").contains(path(fields.get("status"))))
                 ||parkedNeedsSpawnProof(source)&&!emptySpawnProof
                 ||!body.entities().isEmpty()||!body.blockEntities().isEmpty()||!body.pois().isEmpty()
@@ -240,7 +276,7 @@ final class LegacyProtoCompletion {
             return Optional.empty();
         var terrain=body.terrain();var world=terrain.column();
         if(world.minY()!=dim.minY()||world.sectionCount()!=dim.sections())return Optional.empty();
-        boolean reached=RETRO_STAGE.indexOf(retrogenTarget((CompoundTag)fields.get("retrogen")))
+        boolean reached=reachedTerrain||RETRO_STAGE.indexOf(retrogenTarget((CompoundTag)fields.get("retrogen")))
                 <=RETRO_STAGE.indexOf("initialize_light");
         fields.put("status",new StringTag("minecraft:initialize_light"));
         if(reached)fields.remove("retrogen");
@@ -271,7 +307,8 @@ final class LegacyProtoCompletion {
     }
 
     static boolean savedPrefix(ChunkNbtDocument doc,int minY,int sections){
-        return terrain(doc,minY,sections)||parkedRetrogen(doc,minY,sections)||reachedLegacyDecoration(doc,minY,sections);
+        return terrain(doc,minY,sections)||parkedRetrogen(doc,minY,sections)
+                ||reachedLegacyTerrain(doc,minY,sections)||reachedLegacyDecoration(doc,minY,sections);
     }
 
     static boolean terrain(ChunkNbtDocument doc,int minY,int sections){
