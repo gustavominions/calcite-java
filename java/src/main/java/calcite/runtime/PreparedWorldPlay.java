@@ -1847,6 +1847,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 ticketWorld.liveItems(dimension).orElse(null),dimension.equals("minecraft:the_nether"),ticketShapes,peerId());
         use.withPlayerEntity(entry.join().entityId());
         use.withStations(hooks.stations());
+        if(!world.dataPacks().hasWorldChanges()&&realm.type().equals(dimension)&&
+                realm.ceiling()==dimension.equals("minecraft:the_nether")&&
+                (dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end")))
+            use.withMapBannerUse(world.stockMapScaling(),dimension,ticketWorld::authoritativeGameTime);
         var mapSoundSeeds=hooks.stockLevelSoundSeeds();
         if(mapSoundSeeds!=null&&punch!=null)use.withEmptyMapUse(world.stockMapScaling(),dimension,mapSoundSeeds,
                 body->{if(peerSound!=null)peerState().ifPresent(state->peerSound.accept(state,body));},

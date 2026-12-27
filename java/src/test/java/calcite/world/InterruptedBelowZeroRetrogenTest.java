@@ -197,6 +197,44 @@ public final class InterruptedBelowZeroRetrogenTest {
         }
     }
 
+    private static void directEarlyBorderPromotion(Path root,Path folder,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+                    ChunkNbtDocument initial,FreshStockLighting.Full expected,boolean staleHalo)throws Exception{
+        write(folder,initial);
+        var neighbor=new ChunkPos(1,0);var prior=ChunkNbtDocument.read(read(folder,neighbor));
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            // Observe through the unchanged physical owner, forwarding every
+            // storage call including starts/lease/park and the real FULL cut.
+            int[] receipts={0,0};
+            var observed=(TicketedStockChunks.Storage)java.lang.reflect.Proxy.newProxyInstance(
+                    TicketedStockChunks.Storage.class.getClassLoader(),new Class<?>[]{TicketedStockChunks.Storage.class},
+                    (proxy,method,args)->{
+                        try{
+                            var result=method.invoke(disk,args);
+                            if(result instanceof TicketedStockChunks.SavedRead.Promote)receipts[0]++;
+                            if(result instanceof TicketedStockChunks.SavedRead.Resume)receipts[1]++;
+                            return result;
+                        }catch(java.lang.reflect.InvocationTargetException error){throw error.getCause();}
+                    });
+            var graph=new ChunkDistanceManager();var jobs=new Jobs();
+            try(var chunks=new TicketedStockChunks(graph,observed,generator,jobs,true,TICKS,()->0L)){
+                graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,34));while(graph.update()){}
+                chunks.advance(CENTER);jobs.drain();chunks.advance(CENTER);
+                assert chunks.ready(CENTER).isEmpty()&&Arrays.equals(initial.bytes(),read(folder,CENTER));
+                if(staleHalo)write(folder,with(prior,"fixture:newer",new IntTag(1821)));
+                graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,33));while(graph.update()){}
+                chunks.advance(CENTER);jobs.drain();chunks.advance(CENTER);
+                var found=chunks.full(CENTER).orElseThrow();
+                assert Arrays.equals(expected.document().bytes(),found.document().bytes())
+                        &&Arrays.equals(expected.packet().encode(),found.packet().encode());
+                assert Arrays.equals(expected.document().bytes(),read(folder,CENTER));
+                assert receipts[0]==(staleHalo?0:1)&&receipts[1]==(staleHalo?1:0)
+                        :"wrong real ticket receipt "+Arrays.toString(receipts);
+            }
+        }finally{if(staleHalo)write(folder,prior);}
+    }
+
     /** Physical pre-terrain early targets: compare the complete generated body to a
      * marked SPAWN-target run under the very same stock seed, terrain and halo. */
     private static void preTerrainTargets(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
@@ -233,13 +271,12 @@ public final class InterruptedBelowZeroRetrogenTest {
                 assert LegacyProtoCompletion.earlyRetrogenInput(initial,-64,24)==isEarly;
                 if(isEarly)early=initial;
                 write(folder,initial);byte[] before=read(folder,CENTER);
-                FreshStockLighting.Full body;
+                FreshStockLighting.Full body;ChunkNbtDocument expectedPark=null;
                 try(var owner=SavedWorldStart.open(root)){
                     var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
                     var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
-                    // Only the FULL owner is admitted for this pre-terrain source; a
-                    // level-34 withdrawal/persisted marker handoff is separate work.
-                    assert disk.borderProbe().orElseThrow().inspect(CENTER)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                    var border=disk.borderProbe().orElseThrow().inspect(CENTER);
+                    assert isEarly?border instanceof TicketedStockChunks.TerrainInput:border==TicketedStockChunks.BorderSlot.OCCUPIED;
                     var cancelled=(TicketedStockChunks.SavedRead.Loaded)disk.readForTicket(CENTER,new AtomicBoolean(false),generator,null);
                     assert cancelled.body().isEmpty()&&Arrays.equals(before,read(folder,CENTER));
                     if(isEarly){
@@ -268,6 +305,13 @@ public final class InterruptedBelowZeroRetrogenTest {
                         while(resumed.cohort().advance()){}
                         columns=resumed.cohort().take().orElseThrow();
                     }
+                    if(isEarly){
+                        expectedPark=with(parkedFeatures(initial,columns.get(CENTER)),"status",new StringTag("minecraft:initialize_light"));
+                        if(!target.equals("light")){
+                            var fields=new LinkedHashMap<>(expectedPark.tag().children());fields.remove("retrogen");
+                            expectedPark=expectedPark.withTag(new CompoundTag(fields));
+                        }
+                    }
                     body=resumed.finish().save(columns).orElseThrow();
                     assert Arrays.equals(body.document().bytes(),read(folder,CENTER));
                 }
@@ -279,6 +323,42 @@ public final class InterruptedBelowZeroRetrogenTest {
                     assert baseline!=null&&Arrays.equals(baseline.document().bytes(),body.document().bytes());
                     assert Arrays.equals(baseline.packet().encode(),body.packet().encode());
                     accepted++;
+                    var neighbor=new ChunkPos(1,0);
+                    var parked=ChunkNbtDocument.read(parkThroughBorder(root,folder,surfaces,carvers,facts,initial,neighbor,0));
+                    assert parked.status().orElseThrow().equals("minecraft:initialize_light");
+                    assert expectedPark!=null&&parked.tag().equals(expectedPark.tag()):"parked body differs from independent decorated cut";
+                    if(target.equals("light")){
+                        assert parked.tag().children().get("retrogen").equals(initial.tag().children().get("retrogen"));
+                        assert LegacyProtoCompletion.parkedRetrogen(parked,-64,24);
+                    }else{
+                        assert !parked.tag().children().containsKey("retrogen");
+                        assert LegacyProtoCompletion.reachedLegacyDecoration(parked,-64,24);
+                    }
+                    assert parked.tag().children().get("UpgradeData").equals(UPGRADE)
+                            &&parked.tag().children().get("blending_data").equals(BLENDING);
+                    try(var owner=SavedWorldStart.open(root)){
+                        var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                        var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                        var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                        int passes=0;
+                        for(;;){
+                            if(CENTER.equals(resumed.cohort().nextDecoration()))passes++;
+                            if(!resumed.cohort().advance())break;
+                        }
+                        assert passes==0:"parked early retrogen replayed its feature pass";
+                        var reloaded=resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow();
+                        assert Arrays.equals(baseline.document().bytes(),reloaded.document().bytes())
+                                &&Arrays.equals(baseline.packet().encode(),reloaded.packet().encode());
+                    }
+                    if(target.equals("light")){
+                        renewThroughTickets(root,folder,surfaces,carvers,facts,parked,baseline.document(),false);
+                        directEarlyBorderPromotion(root,folder,surfaces,carvers,facts,initial,baseline,false);
+                        if(stage.equals("empty"))directEarlyBorderPromotion(root,folder,surfaces,carvers,facts,initial,baseline,true);
+                    }
+                    if(stage.equals("empty")&&target.equals("light"))
+                        for(int control=1;control<=3;control++)parkThroughBorder(root,folder,surfaces,carvers,facts,initial,neighbor,control);
+                    write(folder,body.document());
+                    System.out.println("pre-terrain border "+stage+" -> "+target+": "+parked.bytes().length+" parked bytes, exact cold FULL, no feature replay");
                 }else{
                     baseline=body;
                     int[] input=SavedTerrainColumns.blocks(source,LEVEL),actual=SavedTerrainColumns.blocks(body.document(),LEVEL);
@@ -331,10 +411,20 @@ public final class InterruptedBelowZeroRetrogenTest {
             catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency");}
             assert Arrays.equals(early.bytes(),read(folder,CENTER));
         }
+        // A physically partial dependency must not get a border grant by
+        // merely looking like a readable slot.
+        var incomplete=new ChunkPos(2,0);var prior=ChunkNbtDocument.read(halo.get(incomplete));
+        var partial=with(prior,"status",new StringTag("minecraft:terrain"));
+        write(folder,partial);
+        assert Arrays.equals(early.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,early,new ChunkPos(1,0),0));
+        assert Arrays.equals(partial.bytes(),read(folder,incomplete));
+        write(folder,prior);
         settings(root,false);
+        assert Arrays.equals(early.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,early,new ChunkPos(1,0),0));
         try(var owner=SavedWorldStart.open(root)){
             var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
             var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            assert disk.borderProbe().orElseThrow().inspect(CENTER)==TicketedStockChunks.BorderSlot.OCCUPIED;
             try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("positive original-mob seed admitted");}
             catch(IOException refused){}
             try{generator.resume(CENTER,disk.neighbors(CENTER));throw new AssertionError("direct positive mob seed admitted");}
@@ -342,7 +432,8 @@ public final class InterruptedBelowZeroRetrogenTest {
             assert Arrays.equals(early.bytes(),read(folder,CENTER));
         }
         System.out.println("six physical EMPTY/NOISE_BIOMES early-target exact FULL/cold packets, "+halo.size()
-                +" unchanged neighboring slots per run; stale halo, foreign owner, four malformed sources and positive mob seed refused");
+                +" unchanged neighboring slots per run; six actual border parks, two held FULL receipts, one stale-halo regeneration; "
+                +"staleness/withdrawal/partial neighbor, foreign owner, four malformed sources and positive mob seed refused");
     }
 
     public static void main(String[] args)throws Exception{

@@ -111,6 +111,28 @@ public final class LiveBlockUseIngress {
         emptyMapSwing.accept(hand);
         return true;
     }
+    private StockMapScaling bannerMapOwner;
+    private String bannerMapDimension;
+    private Supplier<java.util.OptionalLong> bannerMapTime;
+    void withMapBannerUse(StockMapScaling owner,String dimension,Supplier<java.util.OptionalLong> time){
+        check();if(bannerMapOwner!=null)throw new IllegalStateException("map banner owner already bound");
+        bannerMapOwner=Objects.requireNonNull(owner);bannerMapDimension=Objects.requireNonNull(dimension);
+        bannerMapTime=Objects.requireNonNull(time);
+    }
+    private boolean mapOnBanner(PlayerBlockUse.Interaction<Stack> click){
+        // Preserve the existing ingress gates, including the main-hand
+        // selection, visible block, reach, border, protection, loading,
+        // plugin/cooldown and spectator dispatch. No other hand route.
+        if(bannerMapOwner==null||click.hit().hand()!=Hand.MAIN||!Objects.equals(click.held(),inventory.held())||
+                click.player().mode()==calcite.game.AuthoritativeMovement.Mode.ADVENTURE||
+                inventory.tableOpen())return false;
+        var banner=world.stockMapBannerAt(click.hit().pos(),click.state());if(banner==null)return false;
+        try{
+            if(!bannerMapOwner.toggleBanner(click.held(),bannerMapDimension,banner,bannerMapTime.get()))return false;
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        inventory.countUsed(click.held().item());return true;
+    }
+
     private PreparedWorldPlay.BlockPlacementHandler placement;
     private Predicate<PlayerBlockUse.Interaction<Stack>> bedUse;
     private Predicate<PlayerBlockUse.Interaction<Stack>> anchorUse;
@@ -405,6 +427,8 @@ public final class LiveBlockUseIngress {
                     || LiveNoteBlocks.head(StockItemData.name(stack.item()))||blocks.redstoneItem(StockItemData.name(stack.item())));
         }
         @Override public boolean useItem(PlayerBlockUse.Interaction<Stack> click, Void unused, PlayerBlockUse.Effects<Stack> effects) {
+            if(click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:filled_map")&&
+                    TicketedStockChunks.stockBannerDye(click.state())>=0)return mapOnBanner(click);
             if(click.hit().hand()==Hand.MAIN&&click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:flint_and_steel")
                     &&blocks.flintLight(click.hit().pos(),click.state(),click.held(),player().mode(),inventory))return true;
             if(click.hit().hand()==Hand.MAIN&&click.held()!=null&&StockItemData.name(click.held().item()).equals("minecraft:fire_charge")

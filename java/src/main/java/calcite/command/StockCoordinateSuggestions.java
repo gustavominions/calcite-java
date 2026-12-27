@@ -86,7 +86,8 @@ public final class StockCoordinateSuggestions {
             var direct=group(request,slash+21,Kind.BLOCK,1);
             if(direct.isPresent())return direct;
         }
-        if(!text.startsWith("execute ")&&!text.startsWith("item "))return Optional.empty();
+        if(!text.startsWith("execute ")&&!text.startsWith("item ")&&!text.startsWith("particle "))
+            return Optional.empty();
         return parsed(request,permission);
     }
 
@@ -104,6 +105,9 @@ public final class StockCoordinateSuggestions {
         var tail=path.subList(offset,path.size());
         Kind kind=switch(cursor.parent()){
             case 307 -> offset>0&&tail.isEmpty()?Kind.VECTOR:null;
+            case 1900 -> tail.equals(List.of(1899,1900))?Kind.VECTOR:null;
+            // Centered position and uncentered delta differ only when evaluated, not parsed.
+            case 1901 -> tail.equals(List.of(1899,1900,1901))?Kind.VECTOR:null;
             case 53,125 -> offset>0&&tail.isEmpty()?Kind.BLOCK:null;
             case 2140 -> tail.equals(List.of(2140))?Kind.BLOCK:null;
             case 1358,1359 -> tail.equals(List.of(1358))

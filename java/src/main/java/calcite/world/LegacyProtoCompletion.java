@@ -213,8 +213,9 @@ final class LegacyProtoCompletion {
     static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
                     FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,boolean emptySpawnProof){
         var fields=new LinkedHashMap<>(source.tag().children());
-        if(!parkedRetrogen(source,dim.minY(),dim.sections())
-                ||!Set.of("features","terrain").contains(path(fields.get("status")))
+        boolean preTerrain=dim.hasSky()&&earlyRetrogenInput(source,dim.minY(),dim.sections())&&emptySpawnProof;
+        if(!(preTerrain||parkedRetrogen(source,dim.minY(),dim.sections())
+                &&Set.of("features","terrain").contains(path(fields.get("status"))))
                 ||parkedNeedsSpawnProof(source)&&!emptySpawnProof
                 ||!body.entities().isEmpty()||!body.blockEntities().isEmpty()||!body.pois().isEmpty()
                 ||!emptyStructures(body.structures())||!source.position().equals(body.terrain().position()))

@@ -45,3 +45,5 @@ cut after actual command publication and before inline region save
 verify exact bytes and journal/witness. Twelve malformed/policy/
 unknown-image and before-image controls refuse. This is a source-
 derived physical Java fixture, not a native binary or power-loss claim.
+
+Follow-up: [stock stopwatches](JAVA-NATIVE-TIMED-STOPWATCHES.md) admits its exact canonical saved map in the same guarded timed cut; other generic saved data remains refused.

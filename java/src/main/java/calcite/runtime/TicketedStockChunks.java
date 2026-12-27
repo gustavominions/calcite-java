@@ -951,36 +951,57 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         var regs=calcite.world.VanillaWorldRegistries.v26_4_1();
         int state=held.world().block(banner.x()&15,banner.y(),banner.z()&15);
         if(state<0||state>=regs.blockStates().size())return unknown;
-        int type=regs.blockType(state),dye=-1;
+        int dye=stockBannerDye(state);
+        if(dye!=banner.color())return gone; // no banner or a proven different stock dye
+        var name=literalBannerName(current,banner.x(),banner.y(),banner.z());
+        Tag saved=banner.name();
+        if(name==null||saved!=null&&!(saved instanceof StringTag))return unknown;
+        return Objects.equals(name.value(),saved)?StockDryMapRaster.BannerMatch.SAME:gone;
+    }
+
+    static int stockBannerDye(int state){
+        var regs=calcite.world.VanillaWorldRegistries.v26_4_1();
+        if(state<0||state>=regs.blockStates().size())return -1;
+        int type=regs.blockType(state);
         for(var color:calcite.wire.ScalarItemStacks.DyeColor.values()){
             String prefix="minecraft:"+color.saved();
-            if(type==regs.blockTypeId(prefix+"_banner")||type==regs.blockTypeId(prefix+"_wall_banner")){
-                dye=color.ordinal();break;
-            }
+            if(type==regs.blockTypeId(prefix+"_banner")||type==regs.blockTypeId(prefix+"_wall_banner"))return color.ordinal();
         }
-        if(dye!=banner.color())return gone; // no banner or a proven different stock dye
-        // The native banner color comes from the block, its optional
-        // name from the current block entity. Use the current FULL
-        // document, not the stale original loaded document.
+        return -1;
+    }
+    private record BannerName(Tag value){}
+    private BannerName literalBannerName(Work current,int bx,int by,int bz){
+        // Current FULL, not the original loaded document or a separate
+        // storage read. Native absent block entity gives an absent name.
         Tag entries=current.full.document().tag().children().get("block_entities");
         CompoundTag found=null;
         if(entries!=null){
-            if(!(entries instanceof ListTag rows)||!rows.elements().isEmpty()&&rows.elementType()!=10)return unknown;
+            if(!(entries instanceof ListTag rows)||!rows.elements().isEmpty()&&rows.elementType()!=10)return null;
             for(var raw:rows.elements()){
-                if(!(raw instanceof CompoundTag row))return unknown;
+                if(!(raw instanceof CompoundTag row))return null;
                 var fields=row.children();
                 if(!(fields.get("x") instanceof IntTag x)||!(fields.get("y") instanceof IntTag y)||
-                        !(fields.get("z") instanceof IntTag z))return unknown;
-                if(x.value()!=banner.x()||y.value()!=banner.y()||z.value()!=banner.z())continue;
-                if(found!=null||!new StringTag("minecraft:banner").equals(fields.get("id")))return unknown;
+                        !(fields.get("z") instanceof IntTag z))return null;
+                if(x.value()!=bx||y.value()!=by||z.value()!=bz)continue;
+                if(found!=null||!new StringTag("minecraft:banner").equals(fields.get("id")))return null;
                 found=row;
             }
         }
         Tag name=found==null?null:found.children().get("CustomName");
-        Tag saved=banner.name();
-        if(name!=null&&(!(name instanceof StringTag text)||text.value().length()>16384)||
-                saved!=null&&!(saved instanceof StringTag))return unknown;
-        return Objects.equals(name,saved)?StockDryMapRaster.BannerMatch.SAME:gone;
+        return name==null||name instanceof StringTag text&&text.value().length()<=16384?new BannerName(name):null;
+    }
+
+    /** Exact item-use receipt from the existing current FULL holder,
+     * rechecking the clicked state's identity; no alternate lookup. */
+    StockDryMapRaster.Banner stockMapBannerAt(calcite.game.BlockPos at,int expectedState){
+        check();int dye=stockBannerDye(expectedState);if(dye<0)return null;
+        var p=new ChunkPos(at.x()>>4,at.z()>>4);var current=sendable(p);
+        if(current==null||current.full.document()==null)return null;
+        var held=lighting.column(p).orElse(null);
+        if(held==null||at.y()<held.world().minY()||at.y()>=held.world().maxYExclusive()||
+                held.world().block(at.x()&15,at.y(),at.z()&15)!=expectedState)return null;
+        var name=literalBannerName(current,at.x(),at.y(),at.z());if(name==null)return null;
+        return new StockDryMapRaster.Banner("banner-"+at.x()+","+at.y()+","+at.z(),at.x(),at.y(),at.z(),dye,name.value());
     }
 
     /** The native ceiling noise still requires the current published

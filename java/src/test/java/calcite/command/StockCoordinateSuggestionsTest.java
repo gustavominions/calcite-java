@@ -64,6 +64,11 @@ public final class StockCoordinateSuggestionsTest {
         reply("/item replace entity @s weapon.mainhand from block 1",51,"1 ~","1 ~ ~");
         reply("/item fill block 1 2 3 container.0 from block ^",46,"^ ^","^ ^ ^");
         reply("/execute as @s run item modify block 1 2",37,"1 2 ~");
+        reply("/particle minecraft:flame ",26,"~","~ ~","~ ~ ~");
+        reply("/particle minecraft:flame 1.5",26,"1.5 ~","1.5 ~ ~");
+        reply("/particle minecraft:flame 1 2 3 ^",32,"^ ^","^ ^ ^");
+        reply("/particle minecraft:flame 1 2 3 -0.5 0",32,"-0.5 0 ~");
+        reply("/execute at @s run particle minecraft:flame 1 2 3 ",50,"~","~ ~","~ ~ ~");
         for(int level:new int[]{0,1,5})if(StockCoordinateSuggestions.suggestions(
                 new PlayCommandSuggestions.Request(1,"/setblock "),level).isPresent())
             throw new AssertionError("ineligible coordinate route");

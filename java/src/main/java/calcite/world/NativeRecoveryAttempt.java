@@ -105,12 +105,14 @@ final class NativeRecoveryAttempt {
     }
 
     private enum TimedFamily {
-        PLAYER("players","player"), COMMAND("command-storage","command"), TERRAIN("terrain","terrain");
+        PLAYER("players","player"), COMMAND("command-storage","command"),
+        STOPWATCH("stopwatches","stopwatch"), TERRAIN("terrain","terrain");
         final String family,rowKind;
         TimedFamily(String family,String rowKind){this.family=family;this.rowKind=rowKind;}
         static TimedFamily of(String key){
             if(key.startsWith("players/data/"))return PLAYER;
-            return RescueJournalPlan.timedCommandStorageKey(key)?COMMAND:TERRAIN;
+            if(RescueJournalPlan.timedCommandStorageKey(key))return COMMAND;
+            return RescueJournalPlan.timedStopwatchesKey(key)?STOPWATCH:TERRAIN;
         }
     }
     private static Map<String,String> timedFamily(Map<String,String> witnesses,TimedFamily family){
@@ -123,9 +125,9 @@ final class NativeRecoveryAttempt {
         var text=new StringBuilder("calcite-rescue-timed-past\nformat=1\nmark=").append(mark.name())
                 .append("\nsecond=").append(mark.second()).append("\nmodified-ms=").append(mark.modifiedMillis())
                 .append("\nattempt-sha256=").append(markerDigest).append('\n');
-        // Preserve the homogeneous historical sidecars byte-for-byte. The
-        // bounded mixed cut adds an independently checksummed terrain row
-        // section with the exact encoded record of each initial slot.
+        // Preserve each earlier admitted sidecar byte-for-byte when its
+        // newer families are absent. Each stock file family has a sorted
+        // checksum, and mixed terrain has its exact initial slot digest.
         for(var family:TimedFamily.values())
             appendTimedFamily(text,timedFamily(witnesses,family),family.family,family.rowKind);
         return text.toString().getBytes(StandardCharsets.UTF_8);
@@ -243,6 +245,7 @@ final class NativeRecoveryAttempt {
         if(selection!=null){
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.PLAYER));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.COMMAND));
+            verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.STOPWATCH));
             if(plan.mixedTimed())verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN));
         }
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
@@ -324,7 +327,7 @@ final class NativeRecoveryAttempt {
 
     private static Path timedImage(Path base,String key,boolean optional)throws IOException{
         // Keys passed here are already validated canonical player primary or
-        // command-storage namespace files or ordinary region filenames
+        // canonical stock saved-data files or ordinary region filenames
         // derived from the journal's stock plan.
         var parts=key.split("/");
         Path current=base;

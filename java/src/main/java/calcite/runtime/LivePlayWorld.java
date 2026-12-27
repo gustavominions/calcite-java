@@ -170,6 +170,9 @@ public final class LivePlayWorld {
     }
     long gameTime() { check(); return simulation().gameTime(); }
     public OptionalInt state(BlockPos pos) { check(); return level.block(pos); }
+    StockDryMapRaster.Banner stockMapBannerAt(BlockPos at,int expectedState){
+        check();return level.stockMapBannerAt(at,expectedState);
+    }
     /** Read the saved block entity from the currently held column. */
     public Optional<CompoundTag> blockEntity(BlockPos pos) {
         check();

@@ -551,6 +551,13 @@ public final class SavedWorldStart implements AutoCloseable {
                     return rasterWritable(id,before)&&before.validDryRasterReplacement(after,removed)&&publishFrame(id,after);
                 }
             }
+            @Override public boolean replaceBanner(int id,calcite.runtime.StockMapScaling.MapData before,
+                    calcite.runtime.StockMapScaling.MapData after,calcite.game.BlockPos at,int color,Tag name){
+                synchronized(SavedWorldStart.this){
+                    return after!=null&&before!=null&&before.literalBannerToggleSource()&&mapWritable(id,before)&&
+                            after.equals(before.toggleLiteralBanner(at,color,name))&&publishFrame(id,after);
+                }
+            }
             @Override public boolean replaceFrame(int id,calcite.runtime.StockMapScaling.MapData before,
                                                   calcite.runtime.StockMapScaling.MapData after){
                 synchronized(SavedWorldStart.this){
@@ -1438,6 +1445,10 @@ public final class SavedWorldStart implements AutoCloseable {
             private boolean guardedReachedLegacyOwner(ChunkPos at){
                 return unkeyed&&!savedStructures&&guardedRetrogenOwner()&&emptySpawn.test(at);
             }
+            private boolean resumableEarlyRetrogen(ChunkNbtDocument doc){
+                return realm.bounds().hasSky()&&LegacyProtoCompletion.earlyRetrogenInput(doc,realm.bounds().minY(),realm.bounds().sections())
+                        &&guardedReachedLegacyOwner(doc.position());
+            }
             private boolean resumableTerrain(ChunkNbtDocument doc){
                 return savedNoise&&(LegacyProtoCompletion.terrain(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&emptySpawn.test(doc.position())||OVERWORLD.equals(realm.type())
@@ -1456,6 +1467,8 @@ public final class SavedWorldStart implements AutoCloseable {
                             ||!expectedSettings.equals(stock.settings())||pendingPois.containsKey(at))return false;
                     var original=held.document();var body=held.columns().get(at);
                     if(body==null||!original.position().equals(at))return false;
+                    if(LegacyProtoCompletion.earlyRetrogenInput(original,realm.bounds().minY(),realm.bounds().sections())
+                            &&!resumableEarlyRetrogen(original))return false;
                     var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at));
                     if(parked.isEmpty()||savedStructures&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
                     // No authority to update a neighboring proto, POI file or later source image.
@@ -1488,7 +1501,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
                                 var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                                 if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
-                                if(resumableTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
+                                if(resumableTerrain(doc)||resumableEarlyRetrogen(doc))return new TicketedStockChunks.TerrainInput(doc);
                                 // The level-34 holder still carries the exact
                                 // physical source, not a normalized receipt.
                                 var marked=canonicalExistingProtoMarks(doc);
@@ -1711,8 +1724,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
                     fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableTerrain(normalized);
-                    earlyRetrogen=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&guardedReachedLegacyOwner(at)&&realm.bounds().hasSky()
-                            &&LegacyProtoCompletion.earlyRetrogenInput(normalized,realm.bounds().minY(),realm.bounds().sections());
+                    earlyRetrogen=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableEarlyRetrogen(normalized);
                     if((earlyRetrogen||fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections())
                             ||LegacyProtoCompletion.reachedLegacyDecoration(normalized,realm.bounds().minY(),realm.bounds().sections())))
                             &&(!(generator instanceof StockWorldGeneration stock)
@@ -1745,7 +1757,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         return loaded(at);
                     }
                 };
-                if(fromTerrain&&held instanceof TicketedStockChunks.ResumedTerrain prior&&prior.matches(neighborhood))
+                if((fromTerrain||earlyRetrogen)&&held instanceof TicketedStockChunks.ResumedTerrain prior&&prior.matches(neighborhood))
                     return new SavedRead.Promote(prior,finish);
                 return new SavedRead.Resume(generator.resume(at,neighborhood),finish);
             }

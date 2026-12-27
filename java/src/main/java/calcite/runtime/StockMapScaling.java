@@ -33,6 +33,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         default boolean replaceRaster(int id,MapData before,MapData after,Set<String> removed){
             return removed.isEmpty()&&replaceRaster(id,before,after);
         }
+        default boolean replaceBanner(int id,MapData before,MapData after,calcite.game.BlockPos at,int color,Tag name){return false;}
         default void checkpointFrames()throws java.io.IOException{}
     }
 
@@ -469,6 +470,55 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     Objects.equals(next.contents.frames(),packedRasterFrames());
         }
 
+        /** Bounded existing stock locked map: literal banner
+         * index only, no frame/guest rows. ≤7 raw rows retain the native
+         * default 16-bin order across both insertion and removal. */
+        public boolean literalBannerToggleSource(){
+            if(!locked||contents.frames()!=null||contents.marks()!=null||
+                    !Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
+                    !canonicalFrameBanners()||bannerCount()>7)return false;
+            if(contents.banners()!=null)for(var raw:((ListTag)contents.banners()).elements()){
+                var m=((CompoundTag)raw).children();
+                if(m.get("name")!=null&&!(m.get("name") instanceof StringTag))return false;
+            }
+            return true;
+        }
+        CompoundTag bannerAt(calcite.game.BlockPos at){
+            if(contents.banners()==null)return null;
+            var target=new IntArrayTag(new int[]{at.x(),at.y(),at.z()});
+            var rows=((ListTag)contents.banners()).elements();
+            for(int i=rows.size()-1;i>=0;i--){
+                var row=(CompoundTag)rows.get(i);if(target.equals(row.children().get("pos")))return row;
+            }
+            return null;
+        }
+        /** Exact native toggle for one already source-proved literal
+         * banner; the durable index is independent of live decorations. */
+        public MapData toggleLiteralBanner(calcite.game.BlockPos at,int color,Tag name){
+            if(!literalBannerToggleSource()||color<0||color>=16||
+                    name!=null&&(!(name instanceof StringTag text)||text.value().length()>16384))return null;
+            double dx=(at.x()+.5-centerX)/(1<<scale),dz=(at.z()+.5-centerZ)/(1<<scale);
+            if(dx< -63.0||dx>63.0||dz< -63.0||dz>63.0)return null;
+            String key=bannerKey(new int[]{at.x(),at.y(),at.z()});
+            var index=new java.util.HashMap<String,Tag>();
+            if(contents.banners()!=null)for(var raw:((ListTag)contents.banners()).elements()){
+                var p=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();index.put(bannerKey(p),raw);
+            }
+            var fields=new java.util.HashMap<String,Tag>();
+            fields.put("pos",new IntArrayTag(new int[]{at.x(),at.y(),at.z()}));
+            if(color!=0)fields.put("color",new StringTag(calcite.wire.ScalarItemStacks.DyeColor.values()[color].saved()));
+            if(name!=null)fields.put("name",name);
+            var row=new CompoundTag(fields);
+            if(row.equals(index.get(key)))index.remove(key);
+            else{
+                if(!index.containsKey(key)&&index.size()>=7)return null;
+                index.put(key,row);
+            }
+            Tag banners=index.isEmpty()?null:new ListTag(10,List.copyOf(index.values()));
+            return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,
+                    new SavedContents(contents.colors(),banners,null,null));
+        }
+
         private static int center(int coordinate, int size) {
             return (int)(Math.floorDiv((long)coordinate + 64, size) * size + size / 2 - 64);
         }
@@ -531,6 +581,12 @@ public final class StockMapScaling implements IntFunction<Integer> {
     }
     void tickFixedFrame(String dimension,LiveItemEntities.FixedMapReceipt frame)throws java.io.IOException{
         delivery().tickFixedFrame(dimension,frame);
+    }
+    boolean toggleBanner(Stack stack,String dimension,StockDryMapRaster.Banner banner,java.util.OptionalLong time)throws java.io.IOException{
+        return delivery().toggleBanner(stack,dimension,banner,time);
+    }
+    boolean replaceBanner(int id,MapData before,MapData after,calcite.game.BlockPos at,int color,Tag name){
+        return store.replaceBanner(id,before,after,at,color,name);
     }
     public StockMapScaling(Store store) { this.store = Objects.requireNonNull(store); }
 

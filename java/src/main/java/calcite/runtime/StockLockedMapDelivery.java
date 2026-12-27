@@ -273,6 +273,38 @@ final class StockLockedMapDelivery {
         }
         return true;
     }
+    /** The actual item-use ingress supplies this one already-verified
+     * selected map and physical banner. It never joins a holder or
+     * sends anything: the ordinary map recipient turn remains owner. */
+    boolean toggleBanner(Stack stack,String dimension,StockDryMapRaster.Banner banner,OptionalLong time)throws IOException{
+        check();
+        var row=map(stack);
+        if(row==null||row.item()!=FILLED_MAP||stack.patch().size()!=1||row.target()!=null||row.unsupportedNamed()||
+                refused.contains(row.id())||unreadable.contains(row.id())||savedDecorationLocks.containsKey(row.id())||
+                unknownFrameObservation||observedPhysicalFrameMaps.contains(row.id())||banner==null)return false;
+        var before=read(row.id());
+        if(before==null||!before.dimension().equals(dimension)||!before.literalBannerToggleSource()||
+                dimension.equals("minecraft:the_nether")&&time.isEmpty())return false;
+        var at=new calcite.game.BlockPos(banner.x(),banner.y(),banner.z());
+        var after=before.toggleLiteralBanner(at,banner.color(),banner.name());if(after==null)return false;
+        var held=state.get(row.id());boolean created=false;
+        if(held==null){
+            var saved=StockSavedMapDecorations.read(before.contents());if(saved==null)return false;
+            held=new MapState(row.id(),before,saved,false);created=true;
+        }else if(held.data!=before||held.partialSavedProjection)return false;
+        // A bounded source index alone is not a proof of the native
+        // tracked decoration count. All shown decorations bound it
+        // from above. Guest/explorer accumulated marks stay out.
+        if(held.decorations.containsKey("+")||
+                after.bannerAt(at)!=null&&held.decorations.size()>256)return false;
+        if(!maps.replaceBanner(row.id(),before,after,at,banner.color(),banner.name()))return false;
+        held.data=after;
+        if(after.bannerAt(at)==null)held.remove(banner.key());
+        else held.decorate(banner.key(),10+banner.color(),banner.x()+.5,banner.z()+.5,180.0,
+                Optional.ofNullable(banner.name()),true,time);
+        if(created)state.put(row.id(),held);
+        return true;
+    }
     private static boolean hasMapId(Stack stack,int id){
         var row=map(stack);return row!=null&&row.id()==id;
     }

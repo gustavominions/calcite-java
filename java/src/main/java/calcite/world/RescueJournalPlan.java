@@ -57,7 +57,7 @@ final class RescueJournalPlan {
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
         boolean mixedTimed(){return timedWitness!=null&&!files.isEmpty()&&!regions.isEmpty();}
         // Homogeneous historical sidecars retain their exact format. The
-        // mixed cut binds every player's original file AND every targeted
+        // mixed cut binds every admitted original file AND every targeted
         // ordinary terrain slot's original encoded record.
         Set<String> timedWitnessKeys(){
             var keys=new HashSet<String>();
@@ -182,15 +182,15 @@ final class RescueJournalPlan {
                         if(mark!=null){
                             // Timed stock families have distinct exact
                             // validators: inline terrain, UUID primaries and
-                            // the canonical command-storage namespace file.
+                            // explicitly bound canonical saved-data owners.
                             // Other file classes, all-past metadata, external
                             // and oversized records stay unadmitted.
                             boolean terrain=target.kind==Kind.TERRAIN&&payload.length<=255L*AnvilRegionFile.SECTOR_BYTES;
                             boolean player=timedPastMark!=null&&target.kind==Kind.PLAYER;
-                            boolean command=timedPastMark!=null&&target.kind==Kind.SAVED&&timedCommandStorageKey(key);
-                            if(payload.length==0||(!terrain&&!player&&!command))throw unsupportedMark(log.name,mark);
+                            boolean saved=timedPastMark!=null&&target.kind==Kind.SAVED&&timedSavedKind(key)!=null;
+                            if(payload.length==0||(!terrain&&!player&&!saved))throw unsupportedMark(log.name,mark);
                         }
-                        try { validate(target,payload,mark!=null&&timedPastMark!=null&&timedCommandStorageKey(key)); }
+                        try { validate(target,payload,mark!=null&&timedPastMark!=null?timedSavedKind(key):null); }
                         catch(AnvilCompression.SizeLimit quota){
                             if(mark!=null)throw unsupportedMark(log.name,mark);
                             // CAL-3208: only the explicit gzip/deflate inflated stream limit of terrain.
@@ -255,12 +255,20 @@ final class RescueJournalPlan {
         return matched.matches()&&!matched.group(1).equals(".")&&!matched.group(1).equals("..");
     }
 
+    static boolean timedStopwatchesKey(String key){return key.equals("data/minecraft/stopwatches.dat");}
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES}
+    private static TimedSavedKind timedSavedKind(String key){
+        if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
+        if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
+        return null;
+    }
+
     static void validateTimedFile(String key,byte[] bytes)throws IOException{
         var target=target(key);
-        boolean command=target.kind==Kind.SAVED&&timedCommandStorageKey(key);
-        if((target.kind!=Kind.PLAYER&&!command)||bytes==null||bytes.length==0)
+        var saved=target.kind==Kind.SAVED?timedSavedKind(key):null;
+        if((target.kind!=Kind.PLAYER&&saved==null)||bytes==null||bytes.length==0)
             throw new IOException("native timed written-past mark requires a readable current stock file: "+key);
-        validate(target,bytes,command);
+        validate(target,bytes,saved);
     }
 
     static void validateRetainedTerrain(ChunkPos at,byte[] record)throws IOException{
@@ -315,9 +323,9 @@ final class RescueJournalPlan {
     }
 
     private static void validate(Target target,byte[] bytes)throws IOException{
-        validate(target,bytes,false);
+        validate(target,bytes,null);
     }
-    private static void validate(Target target, byte[] bytes,boolean timedCommandStorage) throws IOException {
+    private static void validate(Target target, byte[] bytes,TimedSavedKind timedSaved) throws IOException {
         if (target.position != null && bytes.length == 0) return;
         if (target.kind == Kind.PROGRESS) {
             if (bytes.length > MAX_PROGRESS_BYTES) throw new IOException("player progress exceeds the offline limit");
@@ -361,19 +369,35 @@ final class RescueJournalPlan {
             }
             case SAVED -> {
                 if (!fields.containsKey("data")) throw new IOException("saved record is missing data");
-                if(timedCommandStorage){
-                    // The real stock CommandStorage owner reads the namespace
-                    // file's contents as resource paths -> compounds. Narrow
-                    // timed admission to that canonical current saved-data
-                    // envelope, not arbitrary saved NBT or a foreign schema.
+                if(timedSaved!=null){
+                    // Only exact current stock saved-data envelopes; no
+                    // arbitrary saved NBT, partial read or foreign schema.
                     if(!fields.keySet().equals(Set.of("DataVersion","data"))
-                            ||!(fields.get("data") instanceof CompoundTag data)
-                            ||!data.children().keySet().equals(Set.of("contents"))
-                            ||!(data.children().get("contents") instanceof CompoundTag contents))
-                        throw new IOException("native timed command storage has an unsupported saved envelope");
-                    for(var row:contents.children().entrySet())
-                        if(!row.getKey().matches("[a-z0-9/_.-]+")||!(row.getValue() instanceof CompoundTag))
-                            throw new IOException("native timed command storage has an unsupported contents entry");
+                            ||!(fields.get("data") instanceof CompoundTag data))
+                        throw new IOException("native timed stock saved data has an unsupported envelope");
+                    if(timedSaved==TimedSavedKind.COMMAND_STORAGE){
+                        if(!data.children().keySet().equals(Set.of("contents"))
+                                ||!(data.children().get("contents") instanceof CompoundTag contents))
+                            throw new IOException("native timed command storage has an unsupported saved envelope");
+                        for(var row:contents.children().entrySet())
+                            if(!row.getKey().matches("[a-z0-9/_.-]+")||!(row.getValue() instanceof CompoundTag))
+                                throw new IOException("native timed command storage has an unsupported contents entry");
+                    }else{
+                        // Native world.stopwatches.pack writes canonical IDs
+                        // and elapsed i64 values. A partial or alias-numeric
+                        // load is not an exact saved owner cut for recovery.
+                        if(!data.children().keySet().equals(Set.of("stopwatches"))
+                                ||!(data.children().get("stopwatches") instanceof CompoundTag watches))
+                            throw new IOException("native timed stopwatches has an unsupported saved envelope");
+                        for(var row:watches.children().entrySet()){
+                            try{
+                                if(!(row.getValue() instanceof LongTag)||!SavedIdentifierCodec.decode(row.getKey()).equals(row.getKey()))
+                                    throw new IOException("native timed stopwatches has an unsupported saved entry");
+                            }catch(IllegalArgumentException malformed){
+                                throw new IOException("native timed stopwatches has an unsupported saved ID",malformed);
+                            }
+                        }
+                    }
                 }
             }
             case TERRAIN -> {

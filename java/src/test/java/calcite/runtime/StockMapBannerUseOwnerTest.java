@@ -1,0 +1,211 @@
+package calcite.runtime;
+
+import calcite.game.*;
+import calcite.game.AuthoritativeMovement.Mode;
+import calcite.wire.*;
+import calcite.wire.NbtCodec.*;
+import calcite.wire.ScalarItemStacks.*;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.world.*;
+import calcite.game.BlockPos;
+import java.io.IOException;
+import java.nio.file.*;
+import java.time.Clock;
+import java.util.*;
+import java.util.concurrent.atomic.*;
+
+public final class StockMapBannerUseOwnerTest {
+    private static final String OVER="minecraft:overworld",END="minecraft:the_end",NETHER="minecraft:the_nether";
+    private static final int MAP=StockItemData.id("minecraft:filled_map");
+    private static final byte[] BLANK=new byte[16384];
+    private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
+    private static final BlockPos KEEP=new BlockPos(17,39,16),CHANGE=new BlockPos(18,39,16),RED=new BlockPos(19,39,16);
+    private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
+    private static CompoundTag row(BlockPos at,String dye,String name){
+        var fields=new HashMap<String,Tag>();fields.put("pos",new IntArrayTag(new int[]{at.x(),at.y(),at.z()}));
+        if(dye!=null)fields.put("color",new StringTag(dye));if(name!=null)fields.put("name",new StringTag(name));
+        return new CompoundTag(fields);
+    }
+    private static StockMapScaling.MapData data(String dim,int cx,boolean locked,Tag banners){
+        return data(dim,cx,true,locked,banners);
+    }
+    private static StockMapScaling.MapData data(String dim,int cx,boolean tracking,boolean locked,Tag banners){
+        return new StockMapScaling.MapData(dim,cx,16,0,tracking,false,locked,
+                new StockMapScaling.SavedContents(new ByteArrayTag(BLANK),banners,null,null));
+    }
+    private static Path file(Path root,int id){return root.resolve("data/minecraft/maps/"+id+".dat");}
+    private static void seedMap(Path root,int id,StockMapScaling.MapData map)throws IOException{
+        Files.createDirectories(file(root,id).getParent());
+        Files.write(file(root,id),AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
+                "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",map.packedData()))))));
+    }
+    private static Stack map(int id){return new Stack(MAP,1,List.of(new Change(Component.MAP_ID,new NumberValue(id))));}
+    private static StockPlayInventoryOwner inv(SavedWorldStart saved,StockMapScaling maps,Path root,int serial)throws Exception{
+        var inv=new PlayerInventory<Stack>();inv.setSlot(0,0,map(7));
+        var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());var uuid=new UUID(9741,serial);
+        files.save(uuid,StockPlayerSlots.write(new CompoundTag(Map.of("DataVersion",new IntTag(PlayerSaveFiles.VERSION))),inv,0));
+        return new StockPlayInventoryOwner(files.load(uuid).orElseThrow().data(),0,()->true,null,maps,saved.stockPlayerInventory());
+    }
+    private static AuthoritativeMovement.Snapshot motion(BlockPos at,Mode mode,boolean loaded){
+        var p=new Vec3(at.x()+.5,at.y(),at.z()-.5);var zero=new Vec3(0,0,0);
+        var physics=new AuthoritativeMovement.Physics(p,zero,true,false,false,false,null,false);
+        return new AuthoritativeMovement.Snapshot(physics,new AuthoritativeMovement.Angles(0,0),
+                new AuthoritativeMovement.Profile(mode,AuthoritativeMovement.Abilities.SURVIVAL,
+                        AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER),
+                p,p,zero,0,0,0,false,0,loaded,false);
+    }
+    private static void use(LiveBlockUseIngress input,BlockPos p,int sequence,int hand,boolean sent)throws Exception{
+        input.receive(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(hand,p.pack(),
+                PlayerBlockUse.Face.UP.ordinal(),.5f,.5f,.5f,false,false,sequence)),ignored->{},ignored->sent);
+        var ack=new ArrayList<byte[]>();input.beginTick(ack::add);
+        if(!ack.isEmpty())eq(Arrays.equals(ack.getFirst(),PlayDiggingBinding.ack(sequence)),true);
+    }
+    private static PlayMapPackets.Decoration marker(int type,int x,String name,boolean live,int spin){
+        return new PlayMapPackets.Decoration(type,(byte)x,(byte)(live?1:0),(byte)(live?spin:8),Optional.of(new StringTag(name)));
+    }
+    private static List<PlayMapPackets.Decoration> banners(byte[] payload)throws IOException{
+        var map=PlayMapPackets.decode(payload);eq(map.mapId(),7);eq(map.locked(),true);
+        return map.decorations().orElseThrow().stream().filter(m->m.type()>=10).toList();
+    }
+    private static void await(StockLockedMapDelivery.Carrier a,StockLockedMapDelivery.Carrier b,List<PlayMapPackets.Decoration> expected)throws Exception{
+        var aa=new ArrayList<byte[]>();var bb=new ArrayList<byte[]>();
+        for(int n=0;n<6;n++){
+            a.tick(group->{aa.addAll(group);return true;});b.tick(group->{bb.addAll(group);return true;});
+        }
+        eq(aa.size(),1);eq(bb.size(),1);
+        for(var payload:List.of(aa.getFirst(),bb.getFirst())){
+            eq(banners(payload),expected);eq(PlayMapPackets.decode(payload).patch(),Optional.empty());
+        }
+    }
+    private static ListTag packed(CompoundTag... rows){
+        var index=new HashMap<String,Tag>();for(var row:rows){
+            int[] p=((IntArrayTag)row.children().get("pos")).value();index.put("banner-"+p[0]+","+p[1]+","+p[2],row);
+        }
+        return new ListTag(10,List.copyOf(index.values()));
+    }
+    private static void physical(Path root,String dimension,boolean tracking,long gameTime)throws Exception{
+        Files.createDirectories(root);SavedWorldStartTest.setUp(root);
+        if(dimension.equals(NETHER))StockCeilingMapRasterOwnerTest.seedNether(root);else StockEndMapRasterOwnerTest.seedEnd(root);
+        // Native LevelData.time (not day or relative tick) is the
+        // exact source of live Nether banner rotation.
+        var levelDat=root.resolve("level.dat");
+        Named meta;try(var in=Files.newInputStream(levelDat)){meta=NbtCodec.readCompressedNamed(in,NbtCodec.DEFAULT_LIMITS);}
+        var rootFields=new HashMap<>(((CompoundTag)meta.tag()).children());
+        var dataFields=new HashMap<>(((CompoundTag)rootFields.get("Data")).children());
+        dataFields.put("Time",new LongTag(gameTime));rootFields.put("Data",new CompoundTag(dataFields));
+        Files.write(levelDat,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named(meta.name(),new CompoundTag(rootFields)))));
+        StockRasterBannerCheckOwnerTest.seedBannerChunk(root,dimension,false);
+        int phase=(int)(gameTime/10L),spin=dimension.equals(NETHER)?((phase*phase*34187121+phase*121)>>15)&15:8;
+        var old=row(CHANGE,"blue","old");
+        seedMap(root,7,data(dimension,16,tracking,true,new ListTag(10,List.of(old))));
+        seedMap(root,8,data(OVER,16,true,null));seedMap(root,9,data(dimension,-1000,tracking,true,null));seedMap(root,10,data(dimension,16,tracking,false,null));
+        byte[] original=Files.readAllBytes(file(root,7)),after;
+        var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-map-banner-use-rescue"));
+        var kept=row(KEEP,"blue","keep");var changed=row(CHANGE,"blue","new");var red=row(RED,"red","same name");
+        ListTag last=packed(changed,kept,red);
+        try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20);
+            var levels=new TicketedStockWorld.MultiDimension(saved,List.of(StockEndMapRasterOwnerTest.spec(root,OVER),
+                    StockEndMapRasterOwnerTest.spec(root,dimension)))){
+            eq(levels.authoritativeGameTime(),OptionalLong.of(gameTime));
+            var level=levels.level(dimension);var tickets=new ArrayList<TicketSavedData.Restored>();
+            for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)tickets.add(new TicketSavedData.Restored(new ChunkPos(x,z),
+                    new ChunkTickets.Ticket(ChunkTickets.Type.PREGEN,33)));
+            level.restoreTickets(tickets);for(var p:level.fullDemand())StockLocalBlockCommandOwnerTest.load(level,p);
+            var demand=Set.copyOf(level.fullDemand());var maps=saved.stockMapScaling();var actor=inv(saved,maps,root,1);
+            var recipient=inv(saved,maps,root,2);var stats=new PlayerStatistics(true);actor.bindStatistics(stats);
+            var world=new LivePlayWorld(level,false,e->{throw new AssertionError("banner toggle mutated terrain");});
+            var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                public void destroyWithDrops(BlockPos p,int limit){throw new AssertionError();}
+                public void event(BlockPos p,int id,int data){throw new AssertionError();}
+                public void sound(BlockPos p,String id){throw new AssertionError();}
+                public void blockChanged(BlockPos p){throw new AssertionError();}
+            },new Random(1),1,2,false,false,false);
+            var blocks=new LiveBlockUpdates(world,key->REG.blockStates().decode(new StringTag(key)),fluids,512);
+            var motion=new AtomicReference<>(motion(KEEP,Mode.SURVIVAL,true));var protect=new AtomicBoolean();
+            var swings=new AtomicInteger();
+            var input=new LiveBlockUseIngress(world,blocks,actor,motion::get,()->false,0,256,
+                    p->true,p->protect.get(),box->true,h->swings.incrementAndGet(),null,false,MovementShapeCatalog.builtin(),new UUID(9741,1));
+            input.withPlayerEntity(1);
+            // Real existing authoritative world clock, with a missing
+            // receipt control for the Nether mutation.
+            var timeAvailable=new AtomicBoolean(true);
+            input.withMapBannerUse(maps,dimension,()->timeAvailable.get()?levels.authoritativeGameTime():OptionalLong.empty());
+            var poseA=new StockLockedMapDelivery.Pose("a",dimension,17,16,0,false,levels.authoritativeGameTime());
+            var poseB=new StockLockedMapDelivery.Pose("b",dimension,20,16,0,false,levels.authoritativeGameTime());
+            try(var a=maps.carrier(actor,()->true,()->poseA);var b=maps.carrier(recipient,()->true,()->poseB)){
+                var initial=new ArrayList<byte[]>();a.tick(g->{initial.addAll(g);return true;});
+                b.tick(g->{initial.addAll(g);return true;});
+                eq(initial.size(),2);for(var p:initial)eq(banners(p),List.of(marker(21,4,"old",false,spin)));
+                int seq=1;
+                if(dimension.equals(NETHER)){timeAvailable.set(false);use(input,KEEP,seq++,0,true);timeAvailable.set(true);}
+                protect.set(true);use(input,KEEP,seq++,0,true);protect.set(false);
+                use(input,KEEP,seq++,0,false);use(input,KEEP,seq++,1,true);
+                motion.set(motion(new BlockPos(100,39,100),Mode.SURVIVAL,true));use(input,KEEP,seq++,0,true);
+                motion.set(motion(KEEP,Mode.SPECTATOR,true));use(input,KEEP,seq++,0,true);
+                motion.set(motion(KEEP,Mode.ADVENTURE,true));use(input,KEEP,seq++,0,true);
+                motion.set(motion(KEEP,Mode.SURVIVAL,false));use(input,KEEP,seq++,0,true);
+                motion.set(motion(KEEP,Mode.SURVIVAL,true));
+                for(int id:List.of(8,9,10,999)){actor.inventory().setMenuSlot(36,map(id));use(input,KEEP,seq++,0,true);}
+                actor.inventory().setMenuSlot(36,new Stack(MAP,1,List.of()));use(input,KEEP,seq++,0,true);
+                actor.inventory().setMenuSlot(36,map(7));use(input,new BlockPos(17,40,16),seq++,0,true);
+                eq(maps.snapshot(7).contents().banners(),new ListTag(10,List.of(old)));eq(stats.value("minecraft:used","minecraft:filled_map"),0);
+                eq(swings.get(),0);
+                use(input,KEEP,seq++,0,true);eq(maps.snapshot(7).contents().banners(),packed(old,kept));
+                await(a,b,List.of(marker(21,4,"old",false,spin),marker(21,3,"keep",true,spin)));
+                use(input,KEEP,seq++,0,true);eq(maps.snapshot(7).contents().banners(),packed(old));
+                await(a,b,List.of(marker(21,4,"old",false,spin)));
+                use(input,KEEP,seq++,0,true);
+                await(a,b,List.of(marker(21,4,"old",false,spin),marker(21,3,"keep",true,spin)));
+                motion.set(motion(CHANGE,Mode.SURVIVAL,true));use(input,CHANGE,seq++,0,true);
+                await(a,b,List.of(marker(21,5,"new",true,spin),marker(21,3,"keep",true,spin)));
+                motion.set(motion(RED,Mode.SURVIVAL,true));use(input,RED,seq++,0,true);
+                await(a,b,List.of(marker(21,5,"new",true,spin),marker(21,3,"keep",true,spin),marker(24,7,"same name",true,spin)));
+                eq(maps.snapshot(7).contents().banners(),last);eq(actor.held(),map(7));
+                eq(stats.value("minecraft:used","minecraft:filled_map"),5);
+                eq(Arrays.equals(original,Files.readAllBytes(file(root,7))),true);
+            }
+            eq(Set.copyOf(level.fullDemand()),demand);saved.rescueTick(40);saved.checkpointStockMapFrames();after=Files.readAllBytes(file(root,7));
+            eq(Arrays.equals(original,after),false);
+        }
+        Files.write(file(root,7),original);
+        try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
+            eq(Arrays.equals(after,Files.readAllBytes(file(root,7))),true);
+            var maps=saved.stockMapScaling();eq(maps.snapshot(7).contents().banners(),last);
+            var p=new StockLockedMapDelivery.Pose("cold",dimension,17,16,0,false,OptionalLong.of(gameTime));
+            try(var c=maps.carrier(inv(saved,maps,root,3),()->true,()->p)){
+                var out=new ArrayList<byte[]>();c.tick(g->{out.addAll(g);return true;});eq(out.size(),1);
+                var expected=last.elements().stream().map(raw->{
+                    var fields=((CompoundTag)raw).children();int[] at=((IntArrayTag)fields.get("pos")).value();
+                    var dye=((StringTag)fields.get("color")).value();String name=((StringTag)fields.get("name")).value();
+                    return marker(dye.equals("red")?24:21,(at[0]-16)*2,name,false,spin);
+                }).toList();
+                eq(banners(out.getFirst()),expected);
+            }
+        }
+    }
+    private static void bounded(){
+        var source=data(END,16,true,null);
+        var at=new BlockPos(17,39,16);var one=source.toggleLiteralBanner(at,0,null);
+        eq(one.contents().banners(),new ListTag(10,List.of(row(at,null,null))));
+        eq(one.toggleLiteralBanner(at,0,null),source); // native omits empty field
+        eq(source.toggleLiteralBanner(new BlockPos(78,39,16),0,null)!=null,true);
+        eq(source.toggleLiteralBanner(new BlockPos(79,39,16),0,null),null); // x+.5 outside ±63
+        eq(source.toggleLiteralBanner(at,16,null),null);
+        eq(source.toggleLiteralBanner(at,0,new CompoundTag(Map.of("text",new StringTag("rich")))),null);
+        var seven=source;for(int i=0;i<7;i++)seven=seven.toggleLiteralBanner(new BlockPos(17+i,39,16),1,null);
+        eq(seven.toggleLiteralBanner(new BlockPos(24,39,16),1,null),null);
+        eq(seven.toggleLiteralBanner(at,1,null)!=null,true);
+        eq(data(END,16,false,null).toggleLiteralBanner(at,0,null),null);
+        eq(data(NETHER,16,true,null).toggleLiteralBanner(at,0,null)!=null,true);
+    }
+    public static void main(String[] args)throws Exception{
+        bounded();var root=Files.createTempDirectory("stock-map-banner-use");
+        try{
+            physical(root.resolve("end-tracking"),END,true,12345L);
+            physical(root.resolve("end-untracked"),END,false,12345L);
+            physical(root.resolve("nether-tracking"),NETHER,true,12345L);
+            physical(root.resolve("nether-untracked"),NETHER,false,21474836480L);
+            System.out.println("physical locked map banner use: 4 tracked/untracked End/Nether worlds, 20 main-hand source uses, 8 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
+        finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+    }
+}

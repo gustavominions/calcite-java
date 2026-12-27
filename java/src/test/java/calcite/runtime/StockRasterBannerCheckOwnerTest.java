@@ -55,7 +55,8 @@ public final class StockRasterBannerCheckOwnerTest {
         if(name!=null)fields.put("CustomName",name);
         return new CompoundTag(fields);
     }
-    private static void seedBannerChunk(Path root,boolean unsupported)throws IOException{
+    static void seedBannerChunk(Path root,boolean unsupported)throws IOException{seedBannerChunk(root,END,unsupported);}
+    static void seedBannerChunk(Path root,String dimension,boolean unsupported)throws IOException{
         var pos=new ChunkPos(1,1);
         var w=new WorldChunk(0,16,ChunkProperties.vanilla26_4_1());
         var blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
@@ -80,7 +81,7 @@ public final class StockRasterBannerCheckOwnerTest {
         tags.put("block_entities",new ListTag(10,List.of(entity(17,16,new StringTag("keep")),
                 entity(18,16,unsupported?new CompoundTag(Map.of("text",new StringTag("old"),"bold",new ByteTag((byte)1))):new StringTag("new")),
                 entity(19,16,new StringTag("same name")))));
-        try(var region=AnvilRegionFile.open(root.resolve("dimensions/minecraft/the_end/region"),0,0,false)){
+        try(var region=AnvilRegionFile.open(root.resolve("dimensions/"+dimension.replace(':','/')+"/region"),0,0,false)){
             doc.withTag(new CompoundTag(tags)).writeTo(region,AnvilCompression.DEFLATE,2);
         }
     }

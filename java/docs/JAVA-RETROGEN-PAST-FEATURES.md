@@ -58,10 +58,9 @@ owner, no structures or custom registry/data changes, exact old 0..255
 blend range, canonical marker and complete unlit palettes, no pending
 source ticks/marks/entities, an exact empty first original-mob draw, and
 a plain physical FULL dependency closure. The saved halo is rechecked
-before publication; the source marker is cleared only at FULL. No new
-border/parked pre-terrain authority and no positive original-mob or
-partial-neighbor generation. Keep the earlier SPAWN/FULL admission
-unchanged.
+before publication. The FULL promotion clears the retrogen marker.
+The earlier SPAWN/FULL admission stays unchanged; no positive
+original-mob or partial-neighbor generation.
 
 `InterruptedBelowZeroRetrogenTest early` uses datafix-shaped ordered rerun
 intervals and six early-target physical completions against two same-seed
@@ -74,3 +73,30 @@ cannot publish; a foreign owner, cancelled read, malformed marker/body,
 missing FULL dependency and positive first original-mob draw are
 refused. These are actual Java generation/storage results with a native
 source and RNG witness, not new end-to-end Calx server equivalence.
+
+
+### Actual level-34 withdrawal and FULL rehold
+
+Native `worldgen/generator.calx:parked_with` chooses the maximum actual
+part-way stage (INITIALIZE_LIGHT after decoration) and retains the
+below-zero marker only while that stage remains behind its target.
+The same proven early pre-terrain source can now acquire the existing
+private `ResumedTerrain` border body. No physical write occurs on the
+worker. A withdrawal parks it only under the matching stock owner and
+the existing permit/source/halo/no-POI storage fences. FEATURES and
+INITIALIZE_LIGHT targets lose the marker; LIGHT retains the exact
+original marker and rerun interval. The subsequent FULL read uses the
+existing immutable receipt if it is still exact, otherwise regenerates
+from the current physical closure. This admits no neighboring write
+or unsupported seed.
+
+Six real 34→withdrawal→cold FULL runs produced independently checked
+18,894-byte marker-free parked bodies and 19,207/19,123-byte LIGHT
+marker bodies (EMPTY/NOISE_BIOMES). Each cold FULL and packet matches
+the direct same-seed 52,147/48,309-byte completion, with zero repeated
+feature passes and all 224 neighboring slots intact. Two actual 34→33
+held transitions return `SavedRead.Promote`, a changed halo returns
+`SavedRead.Resume` instead, and two additional parked reholds complete
+exactly. Stale center/halo, withdrawn worker, physical partial neighbor,
+foreign owner and positive initial-mob controls cannot publish a
+parked body.
