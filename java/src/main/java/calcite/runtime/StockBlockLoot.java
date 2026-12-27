@@ -51,6 +51,7 @@ public final class StockBlockLoot {
     // projection; ordinary named/inline command loot remains unchanged.
     private final Map<String,Table> storageBlockTables;
     private final Map<String,String> rejectedStorageBlocks;
+    private final LensSource selectedLenses;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
     private final boolean sheepShearing;
@@ -94,7 +95,7 @@ public final class StockBlockLoot {
             catch(UnsupportedLoot|IllegalArgumentException bad){invalid.put(key,bad.getMessage());}
         }
         tables=Map.copyOf(compiled);rejected=Map.copyOf(invalid);
-        storageBlockTables=Map.of();rejectedStorageBlocks=Map.of();
+        storageBlockTables=Map.of();rejectedStorageBlocks=Map.of();selectedLenses=null;
         blockKeys=stockKeys(this.blocks);
         blockTables=new Table[blockKeys.length];
         for(int type=0;type<blockKeys.length;type++)if(blockKeys[type]!=null)blockTables[type]=tables.get(blockKeys[type]);
@@ -123,10 +124,10 @@ public final class StockBlockLoot {
     }
 
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences) {
-        this(base,sequences,base.storageBlockTables,base.rejectedStorageBlocks);
+        this(base,sequences,base.storageBlockTables,base.rejectedStorageBlocks,base.selectedLenses);
     }
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences,
-                           Map<String,Table> storageTables,Map<String,String> rejectedStorage) {
+                           Map<String,Table> storageTables,Map<String,String> rejectedStorage,LensSource lenses) {
         documents=base.documents;predicates=base.predicates;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
@@ -134,6 +135,7 @@ public final class StockBlockLoot {
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
+        selectedLenses=lenses;
     }
     public StockBlockLoot withSequences(Supplier<SavedRandomSequences> sequences) {
         return new StockBlockLoot(this,java.util.Objects.requireNonNull(sequences));
@@ -180,8 +182,29 @@ public final class StockBlockLoot {
             try{additions.put(key,storageTable(parsed,compiler));}
             catch(UnsupportedLoot|IllegalArgumentException invalid){failures.put(key,invalid.getMessage());}
         }
-        if(additions.isEmpty()&&failures.isEmpty())return this;
-        return new StockBlockLoot(this,sequences,additions,failures);
+        var source=packs.hasWorldChanges()?new LensSource(packs,reader,scores):null;
+        if(additions.isEmpty()&&failures.isEmpty()&&source==null&&selectedLenses==null
+                &&storageBlockTables.isEmpty()&&rejectedStorageBlocks.isEmpty())return this;
+        return new StockBlockLoot(this,sequences,additions,failures,source);
+    }
+
+    // A command may itself name a selected deterministic predicate, without
+    // first referencing it from a block table. Resolve against the same
+    // captured pack and bound read-only world lens, never the generic loot
+    // registry. Compilation does not touch storage, score data or randomness.
+    private record LensSource(calcite.pack.ServerDataPacks packs,
+                              calcite.world.SavedWorldStart.CommandStorageReader reader,
+                              calcite.world.SavedWorldStart.ScoreReader scores) {
+        LensPredicates compiler(){return new LensPredicates(packs,reader,scores);}
+    }
+    static final class SelectedLensPredicate {
+        private final LensCheck check;
+        private SelectedLensPredicate(LensCheck check){this.check=check;}
+        boolean matches(){return check.matches();}
+    }
+    SelectedLensPredicate selectedLensPredicate(String name){
+        if(selectedLenses==null)throw bad("selected world lens predicate unavailable");
+        return new SelectedLensPredicate(selectedLenses.compiler().reference(name));
     }
 
     private static boolean lensMarker(byte[] raw){

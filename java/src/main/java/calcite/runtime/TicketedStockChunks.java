@@ -955,8 +955,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(dye!=banner.color())return gone; // no banner or a proven different stock dye
         var name=literalBannerName(current,banner.x(),banner.y(),banner.z());
         Tag saved=banner.name();
-        if(name==null||saved!=null&&!(saved instanceof StringTag))return unknown;
-        return Objects.equals(name.value(),saved)?StockDryMapRaster.BannerMatch.SAME:gone;
+        var literal=StockSavedMapDecorations.plainLiteralName(saved);
+        if(name==null||saved!=null&&literal==null)return unknown;
+        return Objects.equals(name.value(),literal)?StockDryMapRaster.BannerMatch.SAME:gone;
     }
 
     static int stockBannerDye(int state){

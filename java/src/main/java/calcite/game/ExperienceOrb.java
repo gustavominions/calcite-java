@@ -31,6 +31,10 @@ public final class ExperienceOrb {
             return false;
         }
         default List<Aabb> collisionEntities(ExperienceOrb orb) { return List.of(); }
+        /** Actual saved-body receipt owner may supply native closest_space
+         * after following and the start collision; default leaves all
+         * existing detached/fresh/legacy orb movement unchanged. */
+        default Vec3 savedBodyEscape(ExperienceOrb orb,boolean colliding,boolean followed,Legacy random){return null;}
         default float supportFriction(ExperienceOrb orb, BlockPos support) { return .6F; }
         default float speedFactor(ExperienceOrb orb, BlockPos support) { return 1; }
         default float blockBounce(ExperienceOrb orb, BlockPos support) { return 0; }
@@ -187,6 +191,10 @@ public final class ExperienceOrb {
         if (ticks % 20 == 1) world.matchMerges(this);
         if (removed) return;
         follow(players, retained);
+        if(bodyRandom!=null){
+            var escape=world.savedBodyEscape(this,colliding,following!=null,bodyRandom);
+            if(escape!=null){velocity=escape;syncRequired=true;}
+        }
         double fallSpeed = velocity.y();
         Vec3 before = position;
         Vec3 requested=velocity;

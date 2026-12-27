@@ -64,12 +64,14 @@ public final class StockExecuteCommand {
     private record ItemQuery(int[] slots,Predicate<Stack> predicate) {}
     private record StopwatchQuery(String id,StockStopwatchCommand.Range range) {}
     private record Op(String kind,List<String> args,ItemQuery itemQuery,StopwatchQuery stopwatch,
-                      StockDataCommands.StorageQuery storage,StockDataCommands.StoreQuery store) {
-        Op(String kind,List<String> args){this(kind,args,null,null,null,null);}
-        Op(String kind,List<String> args,ItemQuery itemQuery){this(kind,args,itemQuery,null,null,null);}
-        Op(String kind,List<String> args,StopwatchQuery stopwatch){this(kind,args,null,stopwatch,null,null);}
-        Op(String kind,List<String> args,StockDataCommands.StorageQuery storage){this(kind,args,null,null,storage,null);}
-        Op(String kind,List<String> args,StockDataCommands.StoreQuery store){this(kind,args,null,null,null,store);}
+                      StockDataCommands.StorageQuery storage,StockDataCommands.StoreQuery store,
+                      StockBlockLoot.SelectedLensPredicate predicate) {
+        Op(String kind,List<String> args){this(kind,args,null,null,null,null,null);}
+        Op(String kind,List<String> args,ItemQuery itemQuery){this(kind,args,itemQuery,null,null,null,null);}
+        Op(String kind,List<String> args,StopwatchQuery stopwatch){this(kind,args,null,stopwatch,null,null,null);}
+        Op(String kind,List<String> args,StockDataCommands.StorageQuery storage){this(kind,args,null,null,storage,null,null);}
+        Op(String kind,List<String> args,StockDataCommands.StoreQuery store){this(kind,args,null,null,null,store,null);}
+        Op(String kind,List<String> args,StockBlockLoot.SelectedLensPredicate predicate){this(kind,args,null,null,null,null,predicate);}
     }
     private record Plan(List<Op> ops,String command,Plan nested) {}
     private static final class Budget {int branches;}
@@ -100,9 +102,13 @@ public final class StockExecuteCommand {
                 if(world==null)throw new IllegalArgumentException();
                 try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).enchantmentTagIds(name);}
                 catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
+            },name->{
+                if(world==null)throw new IllegalArgumentException();
+                try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).selectedLensPredicate(name);}
+                catch(StockBlockLoot.UnsupportedLoot unsupported){throw new IllegalArgumentException(unsupported);}
             });
             // The game-loop function source has no player entity or relative position.
-            // Only the already-positionless stopwatch/storage conditions may run here.
+            // Only position-independent stopwatch/storage and deterministic selected lens conditions may run here.
             boolean hasStore=hasStore(plan);
             // Preserve the existing dispatcher/authority for all ordinary
             // execute plans. A store plan is admitted only with an exact
@@ -119,7 +125,7 @@ public final class StockExecuteCommand {
         catch(Limit exceeded) {return reply(true,true,"commands.execute.failed");}
     }
     private static boolean positionless(Plan plan){
-        return !plan.ops.isEmpty()&&plan.ops.stream().allMatch(op->op.stopwatch!=null||op.storage!=null||op.store!=null)
+        return !plan.ops.isEmpty()&&plan.ops.stream().allMatch(op->op.stopwatch!=null||op.storage!=null||op.store!=null||op.predicate!=null)
                 &&(plan.nested==null||positionless(plan.nested));
     }
     private static boolean hasStore(Plan plan){
@@ -135,7 +141,8 @@ public final class StockExecuteCommand {
     private static final class Limit extends RuntimeException {}
 
     private static Plan parse(Words input,int depth,Function<String,Set<Integer>> itemTags,
-            Function<String,Set<Integer>> enchantmentTags) {
+            Function<String,Set<Integer>> enchantmentTags,
+            Function<String,StockBlockLoot.SelectedLensPredicate> predicates) {
         if(depth>MAX_NESTING)throw new IllegalArgumentException();
         if(!input.take().equals("execute"))throw new IllegalArgumentException();
         var ops=new ArrayList<Op>();
@@ -145,7 +152,7 @@ public final class StockExecuteCommand {
             if(kind.equals("run")) {
                 if(!input.more())throw new IllegalArgumentException();
                 if(input.text.startsWith("execute ",input.at))
-                    return new Plan(List.copyOf(ops),null,parse(input,depth+1,itemTags,enchantmentTags));
+                    return new Plan(List.copyOf(ops),null,parse(input,depth+1,itemTags,enchantmentTags,predicates));
                 return new Plan(List.copyOf(ops),input.rest(),null);
             }
             var args=new ArrayList<String>();
@@ -219,6 +226,14 @@ public final class StockExecuteCommand {
                         if(!input.take().equals("storage"))throw new IllegalArgumentException();
                         var query=StockDataCommands.storageQuery(input.take(),input.take());
                         ops.add(new Op(kind,List.copyOf(args),query));
+                        if(!input.more())return new Plan(List.copyOf(ops),null,null);
+                        continue;
+                    } else if(type.equals("predicate")){
+                        // Resolve the selected named lens before any dispatch.
+                        // Inline/random/entity predicates and arbitrary callbacks
+                        // remain outside this grammar.
+                        var predicate=predicates.apply(input.take());
+                        ops.add(new Op(kind,List.copyOf(args),predicate));
                         if(!input.more())return new Plan(List.copyOf(ops),null,null);
                         continue;
                     } else if(type.equals("stopwatch")){
@@ -393,6 +408,17 @@ public final class StockExecuteCommand {
                                                     reply(feedback,false,"commands.execute.conditional.pass"));
                                     packets.addAll(result.orElseThrow());
                                 }
+                                continue;
+                            }
+                        }else if(op.predicate!=null){
+                            // A refused lens read is not false, especially for
+                            // "unless". Preserve the existing unsupported route.
+                            try{pass=op.predicate.matches();}
+                            catch(StockBlockLoot.UnsupportedLoot refused){throw new IllegalArgumentException(refused);}
+                            if(terminal){
+                                if(++budget.branches>MAX_BRANCHES)throw new Limit();
+                                if(pass==op.kind.equals("if"))packets.addAll(reply(feedback,false,"commands.execute.conditional.pass").orElseThrow());
+                                else if(!forked)packets.addAll(reply(true,true,"commands.execute.conditional.fail").orElseThrow());
                                 continue;
                             }
                         }else if(op.stopwatch!=null){

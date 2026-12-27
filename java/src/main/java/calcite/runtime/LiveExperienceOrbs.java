@@ -30,6 +30,8 @@ final class LiveExperienceOrbs {
     private static final class Resident {
         final ExperienceOrb orb;final CompoundTag original;final float pitch;
         long admission,honeyLandings;
+        boolean savedEscapeSeed,savedEscapeRetired;
+        void retireSavedEscape(){if(savedEscapeSeed){savedEscapeSeed=false;savedEscapeRetired=true;}}
         double fallDistance;
         Resident(ExperienceOrb orb,CompoundTag original,float pitch){
             this.orb=orb;this.original=original;this.pitch=pitch;
@@ -57,18 +59,20 @@ final class LiveExperienceOrbs {
     private long admission;
     private java.util.function.IntToLongFunction bodySeeds;
     private java.util.function.IntFunction<java.util.OptionalLong> savedBodySeeds;
+    private java.util.function.Predicate<ExperienceOrb> savedEscapeOwnerGate=ignored->false;
     void bindBodySeeds(java.util.function.IntToLongFunction seeds){
         if(bodySeeds!=null||savedBodySeeds!=null||!orbs.isEmpty())throw new IllegalStateException("orb body seed source already in use");
         bodySeeds=Objects.requireNonNull(seeds);
     }
-    /** Stock production receipt for a canonical loaded orb only. It does
-     * not affect prepareAward's new constructor or current legacy tick loops. */
-    void bindSavedBodySeeds(java.util.function.IntFunction<java.util.OptionalLong> seeds){
+    /** Stock production receipt for canonical loaded orbs. The active
+     * escape hook is separate from the constructor-only observation and
+     * never affects prepareAward or the all-body fixture. */
+    void bindSavedBodySeeds(java.util.function.IntFunction<java.util.OptionalLong> seeds,java.util.function.Predicate<ExperienceOrb> escapeGate){
         if(bodySeeds!=null||savedBodySeeds!=null||!orbs.isEmpty())throw new IllegalStateException("orb body seed source already in use");
-        savedBodySeeds=Objects.requireNonNull(seeds);
+        savedBodySeeds=Objects.requireNonNull(seeds);savedEscapeOwnerGate=Objects.requireNonNull(escapeGate);
     }
     Optional<Legacy.State> bodyRandomState(UUID uuid){
-        var r=orbs.get(uuid);return r==null?Optional.empty():r.orb.bodyRandomState();
+        var r=orbs.get(uuid);return r==null||r.savedEscapeRetired?Optional.empty():r.orb.bodyRandomState();
     }
     private void admit(Resident r){r.admission=++admission;orbs.put(r.orb.uuid(),r);enter(r,r.column());}
     private void enter(Resident r,ChunkPos column){byColumn.computeIfAbsent(column,k->new TreeMap<>()).put(r.admission,r);}
@@ -152,7 +156,9 @@ final class LiveExperienceOrbs {
         var orb=seed.isEmpty()?ExperienceOrb.restoreAirborne(id,uuid,rotation.yaw(),p,v,saved,floating):
                 ExperienceOrb.restoreSeeded(id,seed.getAsLong(),uuid,rotation.yaw(),p,v,saved,floating);
         orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
-        admit(new Resident(orb,tag,rotation.pitch()));return true;
+        var resident=new Resident(orb,tag,rotation.pitch());
+        resident.savedEscapeSeed=seed.isPresent()&&savedBodySeeds!=null&&!orb.onGround()&&terrain.savedOrbEscapeCandidate(p);
+        admit(resident);return true;
     }
     static boolean nativeRejectedPosition(Tag pos){
         // Numeric list partial results use the first three values. Calx's clamp
@@ -207,6 +213,18 @@ final class LiveExperienceOrbs {
             public float supportFriction(ExperienceOrb o,calcite.game.BlockPos p){return physics.supportFriction(o,p);}
             public float speedFactor(ExperienceOrb o,calcite.game.BlockPos p){return physics.speedFactor(o,p);}
             public float blockBounce(ExperienceOrb o,calcite.game.BlockPos p){return physics.blockBounce(o,p);}
+            @Override public Vec3 savedBodyEscape(ExperienceOrb o,boolean colliding,boolean followed,Legacy random){
+                var resident=orbs.get(o.uuid());if(resident==null||!resident.savedEscapeSeed)return null;
+                Vec3 escape=null;
+                // Native probes the moved box only after following/merges.
+                // This production receipt is only the isolated, headless,
+                // continuously colliding dry branch. No unsupported history
+                // can later resume the same private source.
+                if(colliding&&!followed&&players.isEmpty()&&savedEscapeOwnerGate.test(o)&&isolatedSavedEscape(o))
+                    escape=terrain.savedOrbEscape(o,random);
+                if(escape==null)resident.retireSavedEscape();
+                return escape;
+            }
             @Override public void applyBlockEffects(ExperienceOrb o,Vec3 old,Vec3 requested){
                 physics.applyBlockEffects(o,old,requested);
                 var resident=orbs.get(o.uuid());
@@ -239,11 +257,17 @@ final class LiveExperienceOrbs {
         var retired=orbs.values().iterator();
         while(retired.hasNext()){var r=retired.next();if(r.orb.removed()){leave(r,r.column());retired.remove();}}
     }
+    private boolean isolatedSavedEscape(ExperienceOrb orb){
+        var area=orb.box().inflate(2,2,2);
+        for(var r:candidates(area))if(r.orb!=orb&&!r.orb.removed()&&area.intersects(r.orb.box()))return false;
+        return true;
+    }
+    private void retireSavedEscape(ExperienceOrb orb){var r=orbs.get(orb.uuid());if(r!=null)r.retireSavedEscape();}
     private void merge(ExperienceOrb into){
         var area=into.box().inflate(.5,.5,.5);
         for(var r:candidates(area)){
             var other=r.orb;if(other==into||other.removed()||!area.intersects(other.box()))continue;
-            if(into.takeIn(other)){dirty.add(r.column());var p=into.position();dirty.add(ChunkPos.containing(p.x(),p.z()));}
+            if(into.takeIn(other)){retireSavedEscape(into);r.retireSavedEscape();dirty.add(r.column());var p=into.position();dirty.add(ChunkPos.containing(p.x(),p.z()));}
         }
     }
     /** Take one member of a stack of orbs, as the player's contact turn does. */
@@ -251,7 +275,7 @@ final class LiveExperienceOrbs {
         var found=orbs.values().stream().filter(r->!r.orb.removed()&&contact.intersects(r.orb.box())).toList();
         if(found.isEmpty())return java.util.Optional.empty();
         var r=found.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(found.size()));
-        var view=view(r);r.orb.consumeOne();dirty.add(r.column());
+        var view=view(r);r.retireSavedEscape();r.orb.consumeOne();dirty.add(r.column());
         collections.addLast(new Pickup(++serial,view.uuid(),view.entity(),collector));
         if(collections.size()>4096)collections.removeFirst();
         if(r.orb.removed())remove(r);

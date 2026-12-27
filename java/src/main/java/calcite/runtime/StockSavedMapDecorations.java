@@ -154,6 +154,32 @@ final class StockSavedMapDecorations {
             case null,default->false;
         };
     }
+    /** Native Component.read_nbt single-element lists and literal
+     * contents all describe the exact same no-style/no-sibling
+     * component. The map's raw saved name remains unchanged: only
+     * its semantic comparison with the already canonical actual
+     * banner name uses this projection. Never unwrap arbitrary
+     * compounds, evaluate a component or admit styles/extra fields. */
+    static StringTag plainLiteralName(Tag raw){
+        Tag current=raw;
+        for(int depth=0;depth<16;depth++){
+            if(current instanceof StringTag text)return text.value().length()<=MAX_ONE_LABEL?text:null;
+            if(current instanceof CompoundTag box){
+                var f=box.children();
+                if(f.keySet().equals(Set.of("text"))||f.keySet().equals(Set.of("type","text"))&&
+                        new StringTag("text").equals(f.get("type"))){
+                    if(f.get("text") instanceof StringTag text&&text.value().length()<=MAX_ONE_LABEL)return text;
+                }
+                return null;
+            }
+            if(current instanceof ListTag list&&list.elements().size()==1){
+                current=list.elements().getFirst(); // ordinary physical singleton, no heterogeneous wrapper
+                continue;
+            }
+            return null;
+        }
+        return null;
+    }
     private record Label(Tag canonical,int units,int wire){}
     /** Native decoration_name parses a saved component and sends its
      * Component.to_nbt, not the original compound. Share the existing

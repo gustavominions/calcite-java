@@ -30,7 +30,9 @@ public final class StockRasterBannerCheckOwnerTest {
     private static final CompoundTag MISS2=banner(16,41,-16,"blue","missing two");
     private static final CompoundTag OLD=banner(18,39,16,"blue","old");
     private static final CompoundTag DYE=banner(19,39,16,"blue","same name");
-    private static final CompoundTag KEEP=banner(17,39,16,"blue","keep");
+    private static final CompoundTag KEEP=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{17,39,16}),
+            "color",new StringTag("blue"),"name",new ListTag(10,List.of(new CompoundTag(Map.of(
+                    "type",new StringTag("text"),"text",new StringTag("keep")))))));
     private static final CompoundTag OUT=banner(-900,40,-900,null,null);
     private static final CompoundTag FRAME=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{-884,40,-884}),
             "rotation",new IntTag(90),"entity_id",new IntTag(23)));
@@ -78,7 +80,7 @@ public final class StockRasterBannerCheckOwnerTest {
         var doc=ChunkNbtDocument.createFull(pos,0);var tags=new HashMap<>(doc.tag().children());
         tags.put("sections",new ListTag(10,sections));tags.put("Heightmaps",new CompoundTag(heights));
         tags.put("isLightOn",new ByteTag((byte)1));
-        tags.put("block_entities",new ListTag(10,List.of(entity(17,16,new StringTag("keep")),
+        tags.put("block_entities",new ListTag(10,List.of(entity(17,16,new CompoundTag(Map.of("text",new StringTag("keep")))),
                 entity(18,16,unsupported?new CompoundTag(Map.of("text",new StringTag("old"),"bold",new ByteTag((byte)1))):new StringTag("new")),
                 entity(19,16,new StringTag("same name")))));
         try(var region=AnvilRegionFile.open(root.resolve("dimensions/"+dimension.replace(':','/')+"/region"),0,0,false)){

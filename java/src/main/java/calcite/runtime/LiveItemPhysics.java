@@ -490,6 +490,11 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             for(int z=(floor(body.minZ()-1e-7)-1)>>4;z<=((floor(body.maxZ()+1e-7)+1)>>4);z++)
                 if(!available(new ChunkPos(x,z)))return null;
         if(blocks(body).isEmpty())return null;
+        return closestSpace(raw,position,velocity,random);
+    }
+    // Body.closest_space itself is shared by items and orbs; their entry
+    // collision, gravity and subsequent collision movement are distinct.
+    private Vec3 closestSpace(Aabb raw,Vec3 position,Vec3 velocity,calcite.world.WorldgenRandom.Legacy random){
         double x=position.x(),y=(raw.minY()+raw.maxY())/2.0,z=position.z();
         int px=floor(x),py=floor(y),pz=floor(z);double dx=x-px,dy=y-py,dz=z-pz;
         int best=4;double closest=Double.MAX_VALUE;
@@ -501,8 +506,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
             double toward=switch(d){case 0->dz;case 1->1-dz;case 2->dx;case 3->1-dx;default->1-dy;};
             if(toward<closest){closest=toward;best=d;}
         }
-        // Body.closest_space's float draw and signed float multiplication, then the ordinary
-        // no-physics translation. The non-selected components are cut by exactly .75.
+        // Body.closest_space's float draw and signed float multiplication shared by both
+        // callers. The non-selected components are cut by exactly .75.
         float speed=random.nextFloat()*.2F+.1F;
         double out=(best==0||best==2?-1F:1F)*speed;
         double vx=velocity.x()*.75,vy=velocity.y()*.75,vz=velocity.z()*.75;
@@ -514,11 +519,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
                 ||key.equals("minecraft:grass_block[snowy=false]");
     }
-    @Override public boolean savedItemEscapeCandidate(Vec3 position){
+    @Override public boolean savedItemEscapeCandidate(Vec3 position){return savedEscapeCandidate(position,.25,.25);}
+    @Override public boolean savedOrbEscapeCandidate(Vec3 position){return savedEscapeCandidate(position,.5,.5);}
+    private boolean savedEscapeCandidate(Vec3 position,double width,double height){
         if(!shapes.pinnedStock()||residentFluids==null||grazingEdits==null||level.hasRegisteredPlayers())return false;
         // At physical admission only a genuinely overlapping neutral cube
         // earns a private stream. Ordinary air items do not pay a shell scan.
-        var box=box(position).deflate(1e-7);
+        var box=new Aabb(position.x()-width/2,position.y(),position.z()-width/2,position.x()+width/2,position.y()+height,position.z()+width/2).deflate(1e-7);
         for(int z=floor(box.minZ());z<=floor(box.maxZ());z++)for(int y=floor(box.minY());y<=floor(box.maxY());y++)
             for(int x=floor(box.minX());x<=floor(box.maxX());x++){
                 var state=level.block(new BlockPos(x,y,z));
@@ -527,22 +534,32 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return false;
     }
     @Override public Vec3 savedItemEscape(Vec3 position,Vec3 velocity,calcite.world.WorldgenRandom.Legacy random){
+        return drySavedEscapeShell(position,velocity,.25,.25)?itemEscape(position,velocity,random):null;
+    }
+    @Override public Vec3 savedOrbEscape(calcite.game.ExperienceOrb orb,calcite.world.WorldgenRandom.Legacy random){
+        var p=orb.position();var v=orb.velocity();var body=orb.box();
+        if(!drySavedEscapeShell(p,v,.5,.5)||blocks(body).isEmpty()||blocks(body.move(v.x(),v.y(),v.z())).isEmpty())return null;
+        // Native ExperienceOrb does NOT set no_physics: this only selects
+        // the velocity before its existing real body collision resolution.
+        return closestSpace(body,p,v,random);
+    }
+    private boolean drySavedEscapeShell(Vec3 position,Vec3 velocity,double width,double height){
         if(level.hasRegisteredPlayers()||grazingEdits==null||!grazingEdits.stablePassiveSupport()
-                ||Math.abs(velocity.x())>.31||Math.abs(velocity.y())>.31||Math.abs(velocity.z())>.31)return null;
+                ||!LiveItemEntities.boundedDryCarry(velocity)||Math.abs(velocity.x())>.31||Math.abs(velocity.y())>.31||Math.abs(velocity.z())>.31)return false;
         // A closest-space draw changes one component to at most .3F and
         // scales the other two by .75. The complete two-block shell about
         // the start contains the five side queries, all possible endpoints
         // and the fluid/inside/border collision footprint without loading.
-        var bounds=simpleDryCover(position,.25,.25,new Vec3(0,0,0));
-        if(bounds==null)return null;
+        var bounds=simpleDryCover(position,width,height,new Vec3(0,0,0));
+        if(bounds==null)return false;
         try(var reads=new HeldCollisionReads(level)){
             for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)for(int x=bounds.x0;x<=bounds.x1;x++){
-                var state=reads.state(new BlockPos(x,y,z));if(state.isEmpty())return null;
+                var state=reads.state(new BlockPos(x,y,z));if(state.isEmpty())return false;
                 int id=state.getAsInt();if(climbExitAir(id))continue;
-                if(!inertEscapeCube(id)||residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return null;
+                if(!inertEscapeCube(id)||residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return false;
             }
         }
-        return itemEscape(position,velocity,random);
+        return true;
     }
     private boolean fullEscapeBlock(BlockPos at,int state){
         if(ResidentPistonShape.moving(state)){var moved=piston(at);return moved!=null&&moved.whole();}

@@ -96,8 +96,13 @@ public final class StockMapBannerUseOwnerTest {
         Files.write(levelDat,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named(meta.name(),new CompoundTag(rootFields)))));
         StockRasterBannerCheckOwnerTest.seedBannerChunk(root,dimension,false);
         int phase=(int)(gameTime/10L),spin=dimension.equals(NETHER)?((phase*phase*34187121+phase*121)>>15)&15:8;
-        var old=row(CHANGE,"blue","old");
-        seedMap(root,7,data(dimension,16,tracking,true,new ListTag(10,List.of(old))));
+        var old=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{CHANGE.x(),CHANGE.y(),CHANGE.z()}),
+                "color",new StringTag("blue"),"name",new CompoundTag(Map.of("text",new StringTag("old")))));
+        var rawKeep=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{KEEP.x(),KEEP.y(),KEEP.z()}),
+                "color",new StringTag("blue"),"name",new ListTag(10,List.of(new CompoundTag(Map.of(
+                        "type",new StringTag("text"),"text",new StringTag("keep")))))));
+        var rawRows=new ListTag(10,List.of(old,rawKeep));
+        seedMap(root,7,data(dimension,16,tracking,true,rawRows));
         seedMap(root,8,data(OVER,16,true,null));seedMap(root,9,data(dimension,-1000,tracking,true,null));seedMap(root,10,data(dimension,16,tracking,false,null));
         byte[] original=Files.readAllBytes(file(root,7)),after;
         var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-map-banner-use-rescue"));
@@ -135,7 +140,7 @@ public final class StockMapBannerUseOwnerTest {
             try(var a=maps.carrier(actor,()->true,()->poseA);var b=maps.carrier(recipient,()->true,()->poseB)){
                 var initial=new ArrayList<byte[]>();a.tick(g->{initial.addAll(g);return true;});
                 b.tick(g->{initial.addAll(g);return true;});
-                eq(initial.size(),2);for(var p:initial)eq(banners(p),List.of(marker(21,4,"old",false,spin)));
+                eq(initial.size(),2);for(var p:initial)eq(banners(p),List.of(marker(21,4,"old",false,spin),marker(21,2,"keep",false,spin)));
                 int seq=1;
                 if(dimension.equals(NETHER)){timeAvailable.set(false);use(input,KEEP,seq++,0,true);timeAvailable.set(true);}
                 protect.set(true);use(input,KEEP,seq++,0,true);protect.set(false);
@@ -148,8 +153,13 @@ public final class StockMapBannerUseOwnerTest {
                 for(int id:List.of(8,9,10,999)){actor.inventory().setMenuSlot(36,map(id));use(input,KEEP,seq++,0,true);}
                 actor.inventory().setMenuSlot(36,new Stack(MAP,1,List.of()));use(input,KEEP,seq++,0,true);
                 actor.inventory().setMenuSlot(36,map(7));use(input,new BlockPos(17,40,16),seq++,0,true);
-                eq(maps.snapshot(7).contents().banners(),new ListTag(10,List.of(old)));eq(stats.value("minecraft:used","minecraft:filled_map"),0);
+                eq(maps.snapshot(7).contents().banners(),rawRows);eq(stats.value("minecraft:used","minecraft:filled_map"),0);
                 eq(swings.get(),0);
+                // The existing map's raw singleton typed literal and the actual
+                // active banner's canonical StringTag are semantically equal.
+                // Remove, rather than replacing the marker with a new shape.
+                use(input,KEEP,seq++,0,true);eq(maps.snapshot(7).contents().banners(),packed(old));
+                await(a,b,List.of(marker(21,4,"old",false,spin)));
                 use(input,KEEP,seq++,0,true);eq(maps.snapshot(7).contents().banners(),packed(old,kept));
                 await(a,b,List.of(marker(21,4,"old",false,spin),marker(21,3,"keep",true,spin)));
                 use(input,KEEP,seq++,0,true);eq(maps.snapshot(7).contents().banners(),packed(old));
@@ -161,7 +171,7 @@ public final class StockMapBannerUseOwnerTest {
                 motion.set(motion(RED,Mode.SURVIVAL,true));use(input,RED,seq++,0,true);
                 await(a,b,List.of(marker(21,5,"new",true,spin),marker(21,3,"keep",true,spin),marker(24,7,"same name",true,spin)));
                 eq(maps.snapshot(7).contents().banners(),last);eq(actor.held(),map(7));
-                eq(stats.value("minecraft:used","minecraft:filled_map"),5);
+                eq(stats.value("minecraft:used","minecraft:filled_map"),6);
                 eq(Arrays.equals(original,Files.readAllBytes(file(root,7))),true);
             }
             eq(Set.copyOf(level.fullDemand()),demand);saved.rescueTick(40);saved.checkpointStockMapFrames();after=Files.readAllBytes(file(root,7));
@@ -184,6 +194,13 @@ public final class StockMapBannerUseOwnerTest {
         }
     }
     private static void bounded(){
+        var literal=new StringTag("exact ☆");
+        eq(StockSavedMapDecorations.plainLiteralName(literal),literal);
+        eq(StockSavedMapDecorations.plainLiteralName(new CompoundTag(Map.of("text",literal))),literal);
+        eq(StockSavedMapDecorations.plainLiteralName(new ListTag(10,List.of(
+                new CompoundTag(Map.of("text",literal,"type",new StringTag("text")))))) ,literal);
+        eq(StockSavedMapDecorations.plainLiteralName(new CompoundTag(Map.of("text",literal,"bold",new ByteTag((byte)0)))),null);
+        eq(StockSavedMapDecorations.plainLiteralName(new ListTag(8,List.of(literal,literal))),null);
         var source=data(END,16,true,null);
         var at=new BlockPos(17,39,16);var one=source.toggleLiteralBanner(at,0,null);
         eq(one.contents().banners(),new ListTag(10,List.of(row(at,null,null))));
@@ -206,7 +223,7 @@ public final class StockMapBannerUseOwnerTest {
             physical(root.resolve("end-untracked"),END,false,12345L);
             physical(root.resolve("nether-tracking"),NETHER,true,12345L);
             physical(root.resolve("nether-untracked"),NETHER,false,21474836480L);
-            System.out.println("physical locked map banner use: 4 tracked/untracked End/Nether worlds, 20 main-hand source uses, 8 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
+            System.out.println("physical locked map banner use: 4 tracked/untracked End/Nether worlds, 24 main-hand source uses, 8 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
         finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

@@ -118,7 +118,18 @@ public final class StockCoordinateSuggestions {
                     !tail.isEmpty()&&tail.getFirst()==1648?Kind.BLOCK:null;
             default -> null;
         };
-        return kind==null?Optional.empty():at(request,kind,Math.min(cursor.start(),request.command().length()));
+        if(kind==null)return Optional.empty();
+        int start=Math.min(cursor.start(),request.command().length());
+        if(cursor.parent()==307) {
+            // Native sibling literal "as" is part of the projected stock execute
+            // tree. "over" isn't: it requires a heightmap owner not implemented here.
+            String typed=request.command().substring(start);
+            var matches=new ArrayList<>(complete(kind,typed));
+            if(!typed.equals("as")&&"as".startsWith(typed.toLowerCase(Locale.ROOT)))matches.add("as");
+            matches.sort(java.util.Comparator.comparing(x->x.toLowerCase(Locale.ROOT)));
+            return response(request,start,List.copyOf(matches));
+        }
+        return at(request,kind,start);
     }
 
     private static Optional<PlayCommandSuggestions.Response> group(
@@ -138,7 +149,11 @@ public final class StockCoordinateSuggestions {
 
     private static Optional<PlayCommandSuggestions.Response> at(
             PlayCommandSuggestions.Request request,Kind kind,int start) {
-        var found=complete(kind,request.command().substring(start));
+        return response(request,start,complete(kind,request.command().substring(start)));
+    }
+
+    private static Optional<PlayCommandSuggestions.Response> response(
+            PlayCommandSuggestions.Request request,int start,List<String> found) {
         // Brigadier merges an empty suggestion set to StringRange.at(0).
         return Optional.of(found.isEmpty()
                 ?new PlayCommandSuggestions.Response(request.id(),0,0,List.of())

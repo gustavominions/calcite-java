@@ -483,7 +483,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     !canonicalFrameBanners()||bannerCount()>7)return false;
             if(contents.banners()!=null)for(var raw:((ListTag)contents.banners()).elements()){
                 var m=((CompoundTag)raw).children();
-                if(m.get("name")!=null&&!(m.get("name") instanceof StringTag))return false;
+                if(m.get("name")!=null&&StockSavedMapDecorations.plainLiteralName(m.get("name"))==null)return false;
             }
             return true;
         }
@@ -513,7 +513,13 @@ public final class StockMapScaling implements IntFunction<Integer> {
             if(color!=0)fields.put("color",new StringTag(calcite.wire.ScalarItemStacks.DyeColor.values()[color].saved()));
             if(name!=null)fields.put("name",name);
             var row=new CompoundTag(fields);
-            if(row.equals(index.get(key)))index.remove(key);
+            // The raw saved name can be a native literal compound or
+            // singleton component list. Native same_banner compares
+            // Component equality, not NBT shape.
+            var prior=(CompoundTag)index.get(key);
+            if(prior!=null&&Objects.equals(prior.children().get("color"),fields.get("color"))&&
+                    Objects.equals(StockSavedMapDecorations.plainLiteralName(prior.children().get("name")),name))
+                index.remove(key);
             else{
                 if(!index.containsKey(key)&&index.size()>=7)return null;
                 index.put(key,row);

@@ -195,6 +195,8 @@ public final class LiveItemEntities {
          * each draw; no detached implementation gains a seeded turn. */
         default boolean savedItemEscapeCandidate(Vec3 position){return false;}
         default Vec3 savedItemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
+        default boolean savedOrbEscapeCandidate(Vec3 position){return false;}
+        default Vec3 savedOrbEscape(calcite.game.ExperienceOrb orb,WorldgenRandom.Legacy random){return null;}
         default ItemSurface itemSurface(Vec3 previous,Move moved){return new ItemSurface(1F,moved.onGround()?(float)groundFriction(moved.position()):.6F);}
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
         /** A witnessed ordinary grounded corpse travel; absent outside the supported stock case. */
@@ -583,7 +585,7 @@ public final class LiveItemEntities {
             throw new IllegalStateException("bind native constructor receipts before loading");
         constructorReservations=Objects.requireNonNull(reservations);
         arrows.bindStationarySeeds(this::takeSelectedConstructor);
-        orbs.bindSavedBodySeeds(this::takeSelectedConstructor);
+        orbs.bindSavedBodySeeds(this::takeSelectedConstructor,this::isolatedSavedOrbEscape);
     }
     private java.util.OptionalLong takeSelectedConstructor(int id){
         var seed=constructorReservations.selected(lastConstructor,id);
@@ -2180,6 +2182,11 @@ public final class LiveItemEntities {
             }
         }
         return count;
+    }
+    private boolean isolatedSavedOrbEscape(calcite.game.ExperienceOrb orb){
+        return !orb.onGround()&&simpleCarryResidents(orb.box(),new Vec3(0,0,0))&&items.isEmpty()
+                &&mobs.views().isEmpty()&&mobs.fireballViews().isEmpty()&&fireworks.views().isEmpty()
+                &&snowballs.views().isEmpty()&&arrows.count()==0;
     }
     private boolean isolatedSavedItemEscape(Item item){
         // No opaque hard-collider roots (checked in simpleCarryResidents),
