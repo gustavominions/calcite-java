@@ -82,8 +82,8 @@ must be at least seven **existing** members of a current tree that
 share one bin even at that largest prospective capacity. Native split
 untreeifies a side of at most six nodes. Thus this witness tree survives
 every intermediate split and every subset/order of those actual due
-insertions; no valid reservation can turn the admitted source into a
-previously unproved list-only owner. The new actual replacement is
+insertions; this initial conservative slice avoided turning an admitted
+source into a previously unproved list-only owner. The new actual replacement is
 still checked against the complete native receipt and physical before
 image. No new source, reader, recipient, ticket, sidecar authority,
 unlocked tree, mixed banner/frame tree or cap is admitted. The old
@@ -105,10 +105,10 @@ Pinned native C structural witness modes on `StockFrameTreeIndexTest`:
 * `growth-weak`: native index-only counterexample; the current
   48-row tree has 6 and 5 members in the prospective split bins.
   A raw native table insertion into the five-member side at 49
-  untreeifies both sides (six each). The real owner refuses this
-  reservation and does not publish that result. The corresponding
-  47-row source permits one reservation without resize but rejects
-  a concurrent second that could cross the unproved split.
+  untreeifies both sides (six each). The initial owner
+  refused this reservation without publishing that result. The
+  corresponding 47-row source permitted one reservation without resize
+  but rejected a concurrent second crossing the previously unproved split.
   **49 operations, 19,210 bytes**, SHA-256
   `b625eddd02126b27694658685c2a54f07d886503d5556104b40b3aff52a5294a`.
 
@@ -125,3 +125,64 @@ nothing, all physical sidecar digests are unchanged, and each
 physical map's exact checkpoint is recovered byte-for-byte and cold
 packet order is checked. Across these two worlds: three actual
 growth anchors, six exact live and two exact cold packets.
+
+## complete bounded canonical literal locked fixed-frame indexes
+
+Both independent exact retained receipts now support every native
+list/tree shape in the **canonical literal locked tracking fixed-frame**
+source, within the same pre-existing combined raw row cap256 and actual
+physical anchor reservation and CAS. This means collision-triggered
+early resize, actual treeification, native split that retains a tree
+or untreeifies a side, and coexistence of both native red-black tables.
+The ordinary prior list-bin proof remains unchanged for the distinct
+unlocked/rich source; guest/plugin marks, nonfixed lifecycle,
+unlocked frame trees and rich trees remain refused.
+
+The real locked literal source remains the exact same owner after
+every native table shape transition, including after a cold read.
+Therefore the early split-survival conservative guard introduced in
+the initial tree-growth slice is no longer necessary for this source.
+Before any tentative reservation, the actual shared current
+pending-anchor budget still counts the raw existing banner/frame rows,
+all outstanding distinct positions and the new position against
+256. Both immutable native receipts independently preserve packed
+chain order, capacity and live links, while the existing frame marker
+insertion order and actual same-level packet sinks are unchanged.
+The previous conservative collision-reservation tests are retained
+on the distinct unsupported unlocked index source.
+
+Pinned native C and corresponding actual physical tests:
+
+* `StockCanonicalLockedFrameIndexesTest early`: eight existing
+  same-bin list keys at capacity16, then three actual new anchors
+  reserved by three real physical regional owners and due in the
+  reverse order. Native ninth grows capacity32, tenth grows64,
+  eleventh treeifies at64, with exact packed order and cold table.
+  **12 operations, 1,291 bytes**, SHA-256
+  `3b17b6c73c4d4066d7b2310f659558afbda1e9b0154043b736d016dfa9e4c809`.
+* `StockCanonicalLockedFrameIndexesTest mixed`: map starts with
+  240 canonical literal banner keys in a capacity512 tree and 14
+  separate frame keys in a capacity64 tree. The actual independent
+  frame index admits one replacement and two distinct new anchors
+  to the combined total256. A third actual regional reservation is
+  refused at the same shared combined cap. Every native banner and
+  frame chain, link and color is compared in both independent tables
+  and through cold reconstruction. **258 operations, 310,486 bytes**,
+  SHA-256 `aa37870e0a80a3476026d9153779853f96737261eca49d31f1dcc639395e02e1`.
+* `StockFrameTreeIndexTest growth-weak`: the previously conservative
+  rejected 48-row frame tree is now an admitted physical case.
+  Actual G2 due growth 48→49 splits both sides to lists; the already
+  reserved G1 then grows the exact retained list to50, with exact
+  native cold reconstruction. **51 operations, 20,065 bytes**,
+  SHA-256 `07537bf234072140b17afbc46f481130836922a58777d2047964d81b7b28668a`.
+
+The actual early and mixed owner worlds exercise five distinct
+new physical anchors and one existing replacement, with eight
+exact live and two cold packets, all six entity sidecars unchanged
+and exact physical map rescue. The added weak-split world performs
+two actual new physical anchors, with four exact live and one cold
+packet, unchanged sidecars, no-receiver/stale controls and exact
+cold rescue. No new audience, terrain authority, map allocation,
+nonfixed destruction/unframing, or plugin marks is introduced.
+This closes the bounded locked literal canonical fixed-frame
+saved index domain, not all native hanging behavior.

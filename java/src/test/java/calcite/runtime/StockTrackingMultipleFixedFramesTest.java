@@ -52,8 +52,9 @@ public final class StockTrackingMultipleFixedFramesTest {
                 savedFrame(4,64,10,503,270),
                 savedFrame(5,64,9,504,180)));
     }
-    private static void writeMap(Path path,Tag frames,boolean unknown)throws IOException{
-        var data=new StockMapScaling.MapData(OVER,64,64,1,true,false,true,
+    private static void writeMap(Path path,Tag frames,boolean unknown)throws IOException{writeMap(path,frames,unknown,true);}
+    private static void writeMap(Path path,Tag frames,boolean unknown,boolean locked)throws IOException{
+        var data=new StockMapScaling.MapData(OVER,64,64,1,true,false,locked,
                 new StockMapScaling.SavedContents(new ByteArrayTag(COLORS),null,frames,null)).packedData();
         if(unknown){
             var fields=new HashMap<>(data.children());fields.put("unknown",new StringTag("untouched"));data=new CompoundTag(fields);
@@ -116,7 +117,10 @@ public final class StockTrackingMultipleFixedFramesTest {
         var collisions=new ArrayList<Tag>(frameRows().elements());
         collisions.addAll(List.of(savedFrame(3,64,0,601,0),savedFrame(5,64,15,602,90),
                 savedFrame(8,64,13,603,0),savedFrame(8,64,4,604,0)));
-        writeMap(folder.resolve("8.dat"),new ListTag(10,collisions),false);
+        // Earlier conservative collision guard remains exact for
+        // the unsupported unlocked index source. The corresponding
+        // canonical locked source now has its native retained receipt.
+        writeMap(folder.resolve("8.dat"),new ListTag(10,collisions),false,false);
         var duplicate=new ArrayList<Tag>(frameRows().elements());duplicate.set(0,savedFrame(9,64,4,77,0));duplicate.set(1,savedFrame(9,64,4,78,90));
         writeMap(folder.resolve("9.dat"),new ListTag(10,duplicate),true);
         writeMap(folder.resolve("10.dat"),frameRows(),false); // actual anchor (10,64,4) absent
@@ -203,7 +207,10 @@ public final class StockTrackingMultipleFixedFramesTest {
         var path=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
         var eight=new ArrayList<>(frameRows().elements());eight.remove(2);eight.set(1,savedFrame(1,64,4,103,0));
         eight.addAll(List.of(savedFrame(3,64,0,601,0),savedFrame(5,64,15,602,90)));
-        writeMap(path,new ListTag(10,eight),false);var original=Files.readAllBytes(path);
+        // Retain this deliberately conservative collision-reservation
+        // witness for the existing unlocked/no-hand-draw source.
+        // The canonical locked source now ports the native full index.
+        writeMap(path,new ListTag(10,eight),false,false);var original=Files.readAllBytes(path);
         var entities=new ItemEntityAnvil(Files.createDirectories(root.resolve("dimensions/minecraft/overworld/entities")));
         var east=new ChunkPos(1,0);
         entities.initializeIfAbsent(CENTER,List.of(frame("filled_map",4,7,false),frameAt(new BlockPos(6,64,1),7,606)),1,()->{});
@@ -250,7 +257,7 @@ public final class StockTrackingMultipleFixedFramesTest {
                 a.tick(List.of(),ticket,4,2);
                 eq(rows(maps),expected);
                 var marks=List.of(icon(-51,-59,0),icon(-59,-59,4),icon(-61,-55,4),icon(-61,-50,12),icon(-59,-53,12),icon(-58,-54,8),icon(-60,-63,0),icon(-58,-48,4));
-                var packet=new PlayMapPackets.Update(7,(byte)1,true,Optional.of(marks),
+                var packet=new PlayMapPackets.Update(7,(byte)1,false,Optional.of(marks),
                         Optional.of(new PlayMapPackets.ColorPatch(0,0,128,128,COLORS))).encode();
                 eq(near.output.size(),1);eq(far.output.size(),1);eq(other.output.size(),0);
                 eq(Arrays.equals(near.output.removeFirst(),packet),true);eq(Arrays.equals(far.output.removeFirst(),packet),true);

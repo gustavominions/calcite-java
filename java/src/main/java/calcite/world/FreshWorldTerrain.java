@@ -130,6 +130,17 @@ public final class FreshWorldTerrain {
         return structureInputs(center,view).proof();
     }
 
+    /** The native saved-start loader has proved these physical immutable
+     * stock jigsaws, not a prediction of current generation. Build the
+     * actual reference index and exact density receipt over that saved cut. */
+    StructureProof retainedSavedJigsawProof(ChunkPos center,Map<ChunkPos,CompoundTag> physicalStarts,
+                                        SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+        requireBounds(center);
+        if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
+        var view=starts.retainedSavedJigsawWindow(center,physicalStarts,geometry,templates,facts);
+        return structureInputs(center,view).proof();
+    }
+
     boolean acceptsStructureProof(ChunkPos position,StructureProof proof){
         return proof!=null&&proof.seed()==seed&&noiseName.equals(proof.noise())&&level.equals(proof.level())
                 &&proof.source()==sourceDefinition&&position.equals(proof.position())&&proof.equals(structureProof(position));

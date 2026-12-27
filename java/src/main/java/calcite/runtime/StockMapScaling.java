@@ -336,20 +336,23 @@ public final class StockMapScaling implements IntFunction<Integer> {
             }
             return StockSavedMapDecorations.readLiteralBoundaryRows(contents.banners())!=null;
         }
+        /** Both native independent indexes retain their actual table
+         * receipt for the bounded literal locked source. The earlier
+         * low-bin proof remains the distinct unlocked/rich source gate. */
+        private boolean exactLockedFrameIndexes(){
+            return locked&&contents.bannerIndex()!=null&&contents.frameIndex()!=null&&canonicalLiteralBannerRows();
+        }
         private boolean canonicalFrameBanners(){
             if(!canonicalBannerRows())return false;
-            // A locked actual frame can preserve the independent
-            // canonical literal banner tree's exact native receipt.
-            // Physical unlocked raster, rich trees, and frame-table
-            // collision/row bounds remain outside this extension.
-            if(contents.bannerIndex()!=null&&!contents.bannerIndex().listOnly())
-                return locked&&canonicalLiteralBannerRows();
+            if(exactLockedFrameIndexes())return true;
+            if(contents.bannerIndex()!=null&&!contents.bannerIndex().listOnly())return false;
             if(contents.banners()==null)return true;
             var keys=new HashSet<IntArrayTag>();
             for(var raw:((ListTag)contents.banners()).elements())
                 keys.add((IntArrayTag)((CompoundTag)raw).children().get("pos"));
-            // Preserve the existing physical-frame source proof;
-            // broader ordinary banner index ownership never expands it.
+            // Preserve the earlier unlocked/rich physical source
+            // proof; only the exact locked literal source can use
+            // all native table shapes.
             return listOnly(keys,true);
         }
         private Tag packedFrameBanners(){
@@ -384,19 +387,19 @@ public final class StockMapScaling implements IntFunction<Integer> {
             }
             var index=contents.frameIndex();
             if(index==null)return false;
-            if(!index.listOnly())return locked&&contents.banners()==null; // exact canonical locked frame-only tree
-            return listOnly(positions,false);
+            if(exactLockedFrameIndexes())return true;
+            return index.listOnly()&&listOnly(positions,false);
         }
         boolean canReserveFrames(Set<calcite.game.BlockPos> pending,calcite.game.BlockPos at){
             if(!replaceableFrameSource()||frameAt(at)!=null||pending.contains(at)||contents.frameIndex()==null)return false;
             int count=frameRows().size()+bannerCount()+1;
-            if(!contents.frameIndex().listOnly()){
-                // The exact locked frame-only receipt supports every
-                // insertion order; prove the actual outstanding budget
-                // cannot drop the owner into an unproved list after a
-                // native split, before granting even a tentative anchor.
+            if(exactLockedFrameIndexes()){
+                // Actual receipts support every native early/list/tree
+                // transition at this bounded source. Every possible
+                // reservation/due order stays in the same exact owner,
+                // including a native split that untreeifies a bin.
                 for(var p:pending)if(frameAt(p)==null&&++count>MAX_FRAME_ROWS)return false;
-                return contents.frameIndex().canGrowTree(count);
+                return count<=MAX_FRAME_ROWS;
             }
             // A later due turn need not run in reservation order.
             // Count unsaved reservations against the CURRENT proof
@@ -442,7 +445,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         public MapData insertFrame(calcite.game.BlockPos at,int entity,int rotation){
             if(entity<0||!frameRotation(rotation)||!canReserveFrames(Set.of(),at))return null;
             var next=withFrame(new IntArrayTag(new int[]{at.x(),at.y(),at.z()}),entity,rotation);
-            return !contents.frameIndex().listOnly()&&next!=null&&!next.replaceableFrameSource()?null:next;
+            return exactLockedFrameIndexes()&&next!=null&&!next.replaceableFrameSource()?null:next;
         }
         private MapData withFrame(IntArrayTag position,int entity,int rotation){
             var frame=new CompoundTag(Map.of("pos",position,"rotation",new IntTag(rotation),"entity_id",new IntTag(entity)));

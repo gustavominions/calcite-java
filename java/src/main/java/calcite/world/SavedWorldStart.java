@@ -1976,7 +1976,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             throw new IOException(kind+" requires a canonical physical source");
                         var physical=neighbors(at,true);
                         var resume=positiveGap?stock.resumeStructuredGapRetrogen(normalized,physical,realm.bounds())
-                                :stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds());
+                                :stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry);
                         return new SavedRead.Resume(resume.cohort(),columns->{
                             if(!permitted.get())return Optional.empty();
                             var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
@@ -2011,7 +2011,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!Arrays.equals(original.bytes(),normalized.bytes()))
                             throw new IOException("structured lit retrogen requires a canonical physical source");
                         var physical=neighbors(at,true);
-                        var proof=stock.proveStructuredLitRetrogen(normalized,physical,realm.bounds());
+                        var proof=stock.proveStructuredLitRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry);
                         promotion=LegacyProtoCompletion.promoteStructuredLitRetrogen(normalized,realm.bounds(),proof);
                         if(promotion.isEmpty())throw new IOException("structured lit retrogen proof did not match its source");
                     }

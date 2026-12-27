@@ -224,3 +224,72 @@ village start with counter 1 or 7 (respectively), preserving
 every surrounding saved byte through their center-only
 feature work. No additional tickets, structure placement,
 terrain rewrite or entity handoff are enabled.
+
+### Retained canonical stock immutable jigsaws, not a fresh-seed prediction
+
+Native `scheduler.calx::read_saved_starts`, the worker's
+reloaded starts and `in_fresh_order` retain the saved
+geometry of an already-decorated or already-lit chunk.
+A different current generator seed does not itself replace
+those pieces or insert a new start. The strict fresh-geometry
+proof above remains the first route and is still required
+for preterrain or TERRAIN feature work.
+
+For an already-decorated or already-lit positive stock
+source only, the actual bound saved-template loader can now
+prove a different old structure shape. Every positive
+physical start in the native 17×17 window must be a
+canonical known stock immutable jigsaw: the actual
+`SavedTemplateStarts` and `SavedTemplateGeometry` loader must
+return the exact saved tags and reconstructed piece boxes,
+the actual stock template sizes and named processor lists
+must exist, and named feature-pool point boxes must have a
+known verified stock placed-feature ID. Generated template
+overrides and custom pack resources are refused. The one
+new inline processor form is exactly the native empty
+processor holder (native `jigsaw.calx::processors_key`
+returns no processor for this); nonempty inline processors,
+inline features and unresolved/corner-constrained elements
+are still outside. Non-jigsaw positive saved starts outside
+the strict fresh proof do not gain admission.
+
+The bounded disposable start index retains those actual
+loaded starts in native fresh-match order followed by the
+remaining saved order, inserting **no** unsaved fresh starts.
+The actual `StructureReferences`/beardifier owner then
+proves the center's exact positive saved refs and complete
+geometry. All 289 current physical slots and all raw start
+counters are retained; unknown center references or a
+different loader result refuse. The existing reached-target
+empty original-mob seed proof, physical compare-before-write,
+light-only continuation, and canonical-source preservation
+are unchanged. No terrain, feature, structure placement,
+mob generation or extra ticket is acquired.
+
+`RetainedSavedJigsawRetrogenTest` creates real seed-42
+adapted stock terrain and actual immutable stock starts,
+then uses the supported saved loader to author their
+canonical stored shape and a settled old body. Under a
+different **current** seed 43, the native retained physical
+start view proves both:
+* Trial chamber (17,7), 313 actual template pieces:
+  194,211 FULL NBT bytes / 15,472 packet bytes.
+* Plains village (9,11), 77 actual pieces (67 legacy
+  templates and 10 named stock feature point elements):
+  70,283 / 25,732 bytes.
+
+Each passes marked LIGHT, marked INITIALIZE_LIGHT and the
+two marker-free reached equivalents (the actual current
+spawn draw proves empty), against the independent old
+lighting result with exact cold reloads and all 288
+surrounding physical FULL slots unchanged. Unbound saved
+loader, changed piece box, unknown named processor, nonempty
+inline processor, wrong saved ref and generated template
+override all refuse without publication; unknown named
+feature also refuses in the village case. A changed
+current seed with a positive ordinary initial-mob draw
+refuses both marker-free light and decorated old shapes.
+The saved-template layer precedence and fresh-start tests
+also pass. This is the retained immutable stock saved-jigsaw
+family, not general historical/custom/NBT structure decoding
+or renewed positive structure placement.

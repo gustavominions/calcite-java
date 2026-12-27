@@ -35,6 +35,48 @@ final class SavedTemplateStarts {
         return document.withTag(new CompoundTag(root));
     }
 
+    /** Exactly reproducible canonical native-loaded immutable stock jigsaw
+     * start. Only the existing saved-piece loader reconstructs its box;
+     * an unresolved or rewritten piece cannot become a physical receipt. */
+    static java.util.Optional<StructureStarts.Start> exactStockJigsawStart(String name,ChunkPos at,CompoundTag saved,
+                                                     SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+        if(!name.equals(SavedStructureIndex.stock(name))||!geometry.stockJigsawStructure(name)
+                ||!(saved.children().get("references") instanceof IntTag references)||references.value()<0
+                ||!(saved.children().get("Children") instanceof ListTag children)||children.elementType()!=10
+                ||children.elements().isEmpty())return java.util.Optional.empty();
+        var pieces=new ArrayList<StructureStarts.Piece>();
+        for(var value:children.elements()){
+            if(!(value instanceof CompoundTag piece))return java.util.Optional.empty();
+            var fields=piece.children();
+            if(!new StringTag("minecraft:jigsaw").equals(fields.get("id"))
+                    ||!geometry.stockJigsawElement(fields.get("pool_element"),templates,facts)
+                    ||!(fields.get("BB") instanceof IntArrayTag bb)||bb.value().length!=6
+                    ||!(fields.get("O") instanceof IntTag direction)||!(fields.get("GD") instanceof IntTag depth)
+                    ||!(fields.get("ground_level_delta") instanceof IntTag delta)||Math.abs((long)delta.value())>4096
+                    ||!(fields.get("junctions") instanceof ListTag junctions))return java.util.Optional.empty();
+            int[] b=bb.value();
+            if(b[0]<-30_000_000||b[3]>30_000_000||b[2]<-30_000_000||b[5]>30_000_000
+                    ||b[1]<-2048||b[4]>2047||b[0]>b[3]||b[1]>b[4]||b[2]>b[5])return java.util.Optional.empty();
+            for(var key:List.of("PosX","PosZ"))if(!(fields.get(key) instanceof IntTag pos)||Math.abs((long)pos.value())>30_000_000)return java.util.Optional.empty();
+            if(!(fields.get("PosY") instanceof IntTag posY)||posY.value()<-2048||posY.value()>2047)return java.util.Optional.empty();
+            for(var valueJ:junctions.elements()){
+                if(!(valueJ instanceof CompoundTag j))return java.util.Optional.empty();
+                for(var key:List.of("source_x","source_z","source_ground_y","delta_y")){
+                    if(!(j.children().get(key) instanceof IntTag n)||Math.abs((long)n.value())>
+                            (key.equals("source_x")||key.equals("source_z")?30_000_000:4096))return java.util.Optional.empty();
+                }
+            }
+            var extra=new LinkedHashMap<>(fields);
+            for(var key:List.of("id","BB","O","GD"))extra.remove(key);
+            pieces.add(new StructureStarts.Piece("minecraft:jigsaw",new StructureStarts.Box(b[0],b[1],b[2],b[3],b[4],b[5]),
+                    direction.value(),depth.value(),Map.copyOf(extra)));
+        }
+        var canonical=start(name,at,saved,geometry,OptionalLong.empty());
+        if(!saved.equals(canonical))return java.util.Optional.empty();
+        var result=new StructureStarts.Start(name,at.x(),at.z(),references.value(),List.copyOf(pieces));
+        return result.tag().equals(saved)?java.util.Optional.of(result):java.util.Optional.empty();
+    }
+
     private static CompoundTag start(String name,ChunkPos at,CompoundTag saved,SavedTemplateGeometry geometry,OptionalLong seed) {
         var fields=saved.children();
         if(!(fields.get("Children") instanceof ListTag pieces)||pieces.elements().isEmpty())return null;
@@ -187,8 +229,15 @@ final class SavedTemplateStarts {
         }
     }
 
-    // Inline processors and custom density constraints need their full codecs
-    // before the saved loader can safely discard or canonicalize a piece.
+    // Nonempty inline processors and custom density constraints need their
+    // full codecs. Native jigsaw.processors_key explicitly returns empty for
+    // an inline empty list, so this exact no-processor holder is safe.
+    static boolean emptyInlineProcessors(Tag data){
+        return data instanceof CompoundTag holder&&holder.children().keySet().equals(Set.of("processors"))
+                &&holder.children().get("processors") instanceof ListTag list&&list.elements().isEmpty();
+    }
+
+
     private static boolean ordinaryElement(Tag element) {
         if(!(element instanceof CompoundTag row))return false;
         var fields=row.children();
@@ -197,7 +246,8 @@ final class SavedTemplateStarts {
         return switch(kind){
             case "minecraft:empty_pool_element" -> true;
             case "minecraft:single_pool_element","minecraft:legacy_single_pool_element" ->
-                    fields.get("processors") instanceof StringTag id&&BlockEntitySaveOracle.parseId(id.value()).id()!=null;
+                    fields.get("processors") instanceof StringTag id&&BlockEntitySaveOracle.parseId(id.value()).id()!=null
+                    ||emptyInlineProcessors(fields.get("processors"));
             case "minecraft:feature_pool_element" -> fields.get("feature") instanceof StringTag id
                     &&BlockEntitySaveOracle.parseId(id.value()).id()!=null;
             case "minecraft:list_pool_element" -> fields.get("elements") instanceof ListTag children

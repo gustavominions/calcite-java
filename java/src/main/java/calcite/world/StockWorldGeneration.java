@@ -256,13 +256,13 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
      * metadata and entire native start window match the actual stock engine.
      * No fresh placement, terrain generation or mob-generation code is called. */
     FreshWorldTerrain.StructureProof proveStructuredLitRetrogen(ChunkNbtDocument center,
-                    List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds)throws IOException{
-        return proveStructuredRetrogen(center,physical,bounds,0).proof();
+                    List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds,SavedTemplateGeometry geometry)throws IOException{
+        return proveStructuredRetrogen(center,physical,bounds,0,geometry).proof();
     }
 
     private record ProvenStructuredRetrogen(FreshWorldTerrain world,FreshWorldTerrain.StructureProof proof){}
     private ProvenStructuredRetrogen proveStructuredRetrogen(ChunkNbtDocument center,
-                    List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds,int stage)throws IOException{
+                    List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds,int stage,SavedTemplateGeometry geometry)throws IOException{
         String prefix=switch(stage){case 0->"structured lit retrogen";case 1->"structured decorated retrogen";
             case 2->"structured village gap retrogen";default->throw new IllegalArgumentException("structured proof stage");};
         boolean admitted=switch(stage){case 0->LegacyProtoCompletion.structuredLitRetrogenSource(center,bounds)
@@ -287,7 +287,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 structureAssets.assets(),structureAssets.pools());
         var fresh=actual.structureProof(at);
         var centerStructures=(CompoundTag)center.tag().children().get("structures");
-        if(!fresh.adapted()||!Objects.equals(fresh.structures().children().get("References"),centerStructures.children().get("References")))
+        boolean freshInfluence=fresh.adapted()&&Objects.equals(fresh.structures().children().get("References"),centerStructures.children().get("References"));
+        boolean savedLoaderAllowed=geometry!=null&&stage!=2;
+        if(!freshInfluence&&!savedLoaderAllowed)
             throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
         var physicalStarts=new LinkedHashMap<ChunkPos,CompoundTag>();
         for(int z=at.z()-8;z<=at.z()+8;z++)for(int x=at.x()-8;x<=at.x()+8;x++){
@@ -301,10 +303,22 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             var stored=(CompoundTag)((CompoundTag)doc.tag().children().get("structures")).children().get("starts");
             physicalStarts.put(pos,stored);
         }
-        var proof=actual.retainedStructureCountProof(at,physicalStarts);
-        if(!proof.structures().equals(centerStructures)||!proof.density().equals(fresh.density()))
-            throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
-        return new ProvenStructuredRetrogen(actual,proof);
+        try{
+            if(!freshInfluence)throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
+            var proof=actual.retainedStructureCountProof(at,physicalStarts);
+            if(!proof.structures().equals(centerStructures)||!proof.density().equals(fresh.density()))
+                throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
+            return new ProvenStructuredRetrogen(actual,proof);
+        }catch(UnsupportedOperationException freshMismatch){
+            if(!savedLoaderAllowed)throw freshMismatch;
+            // Native saved start ownership after terrain/decoration is
+            // authoritative. Only the exact stock immutable jigsaw loader
+            // can explain geometry not present in current fresh generation.
+            var proof=actual.retainedSavedJigsawProof(at,physicalStarts,geometry,structureAssets.templates(),FeatureFacts.open(facts));
+            if(!proof.adapted()||!proof.structures().equals(centerStructures))
+                throw new UnsupportedOperationException(prefix+" center influence differs from retained saved jigsaw proof");
+            return new ProvenStructuredRetrogen(actual,proof);
+        }
     }
 
     record StructuredRetrogenResume(Cohort cohort,FreshWorldTerrain.StructureProof proof){}
@@ -313,7 +327,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
      * saved starts (so retro_starts neither introduces nor replaces one). */
     StructuredRetrogenResume resumeStructuredGapRetrogen(ChunkNbtDocument center,List<ChunkNbtDocument> physical,
                                                           SavedChunkFeed.Dimension bounds)throws IOException{
-        var admitted=proveStructuredRetrogen(center,physical,bounds,2);
+        var admitted=proveStructuredRetrogen(center,physical,bounds,2,null);
         var proof=admitted.proof();var actual=admitted.world();
         var own=physical.stream().filter(doc->doc.position().equals(center.position())).findFirst().orElseThrow();
         if(!java.util.Arrays.equals(center.bytes(),own.bytes()))
@@ -327,8 +341,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     /** Direct retained-column lighting handoff; no terrain, biome, feature,
      * structure placement or original mob job is acquired. */
     StructuredRetrogenResume resumeStructuredDecoratedRetrogen(ChunkNbtDocument center,List<ChunkNbtDocument> physical,
-                                                                  SavedChunkFeed.Dimension bounds)throws IOException{
-        var proof=proveStructuredRetrogen(center,physical,bounds,1).proof();
+                                                                  SavedChunkFeed.Dimension bounds,SavedTemplateGeometry geometry)throws IOException{
+        var proof=proveStructuredRetrogen(center,physical,bounds,1,geometry).proof();
         var byPosition=new java.util.HashMap<ChunkPos,ChunkNbtDocument>();
         for(var doc:physical)byPosition.put(doc.position(),doc);
         var at=center.position();

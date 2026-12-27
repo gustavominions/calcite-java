@@ -181,3 +181,39 @@ ordered cut that must be implemented and tested, not a second tick loop.
 
 Until those prerequisites land, we have proved real startup RNG ownership and
 bounded stock position scanning, not production split-world execution.
+
+## Actual ordinary stock placement diagnostics
+
+The prepared cohort's actual barrier requests the owned world's
+`regionPlacement()`, maps the already admitted player identities to
+their existing cohort slot ordering, and hands that read-only placement
+to `WholeRegions`. The anonymous ordinary OnlineWorldFactory decorator
+had inherited an empty placement, so even the diagnostic view in the
+regular server never represented live ticket/player anchors. The
+exclusive vanilla nonrecording factory now forwards the existing
+MultiDimension owner observation. No new ticket is created, no entity
+or recipient moves between execution owners, and no region worker is
+enabled. Recorded factories still return the previous empty diagnostic
+placement; `WholeRegions.ownership()` remains the whole owner.
+
+`StockRegionPlacementTcpTest` exercises two actual synthetic
+authenticated encrypted loopback players, separated by 32 chunks in
+the Nether, and one actual physically saved Overworld forced ticket
+(radius one). The already owned real player positions/realm and
+existing ticket are observed at the actual completed barrier. After
+both players are playing, precisely one dimension is split-eligible;
+retiring one peer returns to zero. One run compared all 29 actual
+world-phase JFR events with the previous barrier's calculated layout,
+including both transitions. The test compares the entire observed
+variable-length sequence, not a fixed timing/count assertion.
+Other phases have diagnostic value -1. Both players drain their
+healthy saves, and the physical forced ticket row is unchanged.
+
+`OnlineRegionPlacementGateTest` proves the existing forced anchor
+through the actual ordinary factory and confirms the actual recorded
+factory's previous empty view. The old ordinary factory returns an
+empty placement despite that physical anchor. The existing
+`RegionSplitPolicyTest` also passes its eight source-native cases and
+4,000 independent component comparisons. This is a prerequisite
+for #1800/D2616's real regional scheduling, not activation of the
+parallel scheduler, native apart-ticks or a throughput/TPS claim.

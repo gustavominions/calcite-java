@@ -275,6 +275,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
             @Override public List<PreparedCohortService.DimensionShutdownWait> shutdownWaits(){return world.shutdownWaits();}
             public TicketedStockLevel level() { return world.level(); }
+            @Override public calcite.runtime.RegionScheduler.Placement regionPlacement(){
+                return stockSelectorOwner?world.regionPlacement():calcite.runtime.RegionScheduler.Placement.empty();
+            }
             public calcite.world.StockGameRules stockGameRules(){return rules;}
             public boolean setGameRule(String name,int value){return world.setGameRule(name,value);}
             public List<calcite.runtime.StockGameRuleCommands.ClientChange> drainClientRuleUpdates(){

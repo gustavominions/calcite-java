@@ -24,6 +24,8 @@ def summarize(ledger):
         raise ValueError(f"unknown audit states: {sorted(unknown)}")
     evidence = sum(counts[state] for state in EVIDENCE)
     pending = sum(counts[state] for state in PENDING)
+    verified = counts["verified_focused_behavior"] + counts["verified_existing_behavior"]
+    functional_scope = verified + pending
     paths = {
         path for row in rows if row["functional_port_audit"] in PENDING
         for path in row["paths"]
@@ -36,7 +38,9 @@ def summarize(ledger):
         "revisions": total,
         "revisions_with_some_functional_evidence": evidence,
         "evidence_percent": round(100 * evidence / total, 2),
-        "verified_focused_or_existing": counts["verified_focused_behavior"] + counts["verified_existing_behavior"],
+        "verified_focused_or_existing": verified,
+        "functional_revision_scope": functional_scope,
+        "verified_functional_scope_percent": round(100 * verified / functional_scope, 2) if functional_scope else None,
         "partial": counts["partial"],
         "audited_gap": counts["audited_gap"],
         "functional_revisions_pending": pending,
@@ -65,7 +69,10 @@ def main():
         return
     print(f"native {status['native_base'][:8]} .. {status['native_head'][:8]}")
     print(f"functional evidence: {status['revisions_with_some_functional_evidence']}/{status['revisions']} ({status['evidence_percent']:.2f}%)")
-    print(f"verified focused/existing: {status['verified_focused_or_existing']}")
+    if status["functional_revision_scope"]:
+        print(f"verified focused/existing: {status['verified_focused_or_existing']}/{status['functional_revision_scope']} ({status['verified_functional_scope_percent']:.2f}% of functional revision scope)")
+    else:
+        print("verified focused/existing: no functional revisions in this ledger")
     print(f"remaining functional revisions: {status['functional_revisions_pending']} "
           f"({status['partial']} partial, {status['audited_gap']} gaps)")
     print(f"pending revisions touch {status['distinct_native_production_calx_paths_touched_by_pending']} distinct native production .calx paths")

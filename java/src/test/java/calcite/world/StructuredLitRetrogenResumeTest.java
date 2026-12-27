@@ -43,7 +43,8 @@ public final class StructuredLitRetrogenResumeTest {
     private static void clear(Path folder,ChunkPos at)throws Exception{
         try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){file.clear(at,71);}
     }
-    private static void settings(Path root)throws Exception{
+    private static void settings(Path root)throws Exception{settings(root,SEED);}
+    private static void settings(Path root,long seed)throws Exception{
         var file=root.resolve("data/minecraft/world_gen_settings.dat");
         var image=WorldTimeFiles.Image.capture(file);
         var prior=(CompoundTag)((CompoundTag)WorldTimeFiles.document(image).tag()).children().get("data");
@@ -52,7 +53,7 @@ public final class StructuredLitRetrogenResumeTest {
         dims.put(DIM,new CompoundTag(Map.of("type",new StringTag(DIM),"generator",new CompoundTag(Map.of(
                 "type",new StringTag("minecraft:noise"),"settings",new StringTag(DIM),"biome_source",BIOME)))));
         fields.put("dimensions",new CompoundTag(dims));fields.put("generate_structures",new ByteTag((byte)1));
-        fields.put("seed",new LongTag(SEED));WorldTimeFiles.writeSavedData(image,new CompoundTag(fields),ignored->{});
+        fields.put("seed",new LongTag(seed));WorldTimeFiles.writeSavedData(image,new CompoundTag(fields),ignored->{});
     }
     private static ChunkNbtDocument litStage(ChunkNbtDocument full,String stage,String target){
         var flags=new CompoundTag(Map.of("target_status",new StringTag("minecraft:"+target),
@@ -406,6 +407,167 @@ public final class StructuredLitRetrogenResumeTest {
         }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 
+    private static void retainedJigsaw(SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+                    StockWorldGeneration.Structures assets,ClimateBiomeSource source,FreshWorldTerrain oldWorld,ChunkPos at,String id)throws Exception{
+        long currentSeed=43;
+        var oldStart=oldWorld.savedStarts(at).children().get(id);
+        check(oldStart instanceof CompoundTag,"actual old stock jigsaw start");
+        var root=Files.createTempDirectory("retained-saved-jigsaw");
+        try{
+            SavedWorldStartTest.setUp(root);settings(root);
+            var folder=root.resolve("dimensions/minecraft/overworld/region");
+            var cols=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
+            for(var p:FeatureDependencyPlan.window(at,1)){
+                var made=oldWorld.assemble(p);
+                cols.put(p,new FreshStockDecoration.Column(made.terrain(),new SavedChunkTicks.Queues(List.of(),List.of()),made.structures()));
+            }
+            var full=FreshStockLighting.finish(at,cols,true,TICKS,0).document();
+            full=with(with(full,"PostProcessing",new ListTag(0,List.of())),
+                    "blending_data",new CompoundTag(Map.of("min_section",new IntTag(0),"max_section",new IntTag(16))));
+            // Old world retains this actual own saved jigsaw, not newly
+            // predicted starts. Other slots have explicit empty old starts.
+            full=with(full,"structures",new CompoundTag(Map.of("starts",new CompoundTag(Map.of(id,oldStart)),
+                    "References",new CompoundTag(Map.of(id,new LongArrayTag(new long[]{at.pack()}))))));
+            SavedTemplateGeometry geom;
+            try(var owner=SavedWorldStart.open(root)){
+                geom=new SavedTemplateGeometry(assets.assets(),owner.dataPacks(),root.resolve("generated"));
+                full=SavedTemplateStarts.reload(full,geom,OptionalLong.of(SEED));
+            }
+            var oldStructures=(CompoundTag)full.tag().children().get("structures");
+            var savedStarts=(CompoundTag)oldStructures.children().get("starts");
+            var saved=(CompoundTag)savedStarts.children().get(id);
+            var stockFacts=FeatureFacts.open(facts);
+            check(SavedTemplateStarts.exactStockJigsawStart(id,at,saved,geom,assets.templates(),stockFacts).isPresent(),
+                    "actual stock loader reconstructs old jigsaw exactly");
+            var fresh=FreshWorldTerrain.withStructures(DIM,currentSeed,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
+            check(!fresh.structureProof(at).structures().equals(oldStructures),"actual current seed fresh start differs from old");
+            settings(root,currentSeed);
+            var halo=new LinkedHashMap<ChunkPos,byte[]>();
+            var physicalStarts=new LinkedHashMap<ChunkPos,CompoundTag>();
+            for(var p:FeatureDependencyPlan.window(at,8)){
+                if(p.equals(at)){physicalStarts.put(p,savedStarts);continue;}
+                var doc=oldGapSource(p,false,"minecraft:plains",EMPTY_STRUCTURE);
+                if(cols.containsKey(p))doc=retainedTerrain(doc,cols.get(p));
+                write(folder,doc);halo.put(p,doc.bytes());
+                physicalStarts.put(p,(CompoundTag)EMPTY_STRUCTURE.children().get("starts"));
+            }
+            var actualOld=fresh.retainedSavedJigsawProof(at,physicalStarts,geom,assets.templates(),stockFacts);
+            check(actualOld.adapted()&&actualOld.structures().equals(oldStructures),"effective old physical stock index and beardifier");
+            byte[] expectedPacket=SavedChunkFeed.decodeStock(full,BOUNDS).packet().encode();
+            var lit=litStage(full,"light","full");var decorated=decoratedStage(full,cols.get(at),"initialize_light","full");
+            write(folder,lit);
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("unbound saved loader proof admitted");}
+                catch(UnsupportedOperationException refused){check(refused.getMessage().contains("center influence differs from stock proof")
+                        ||refused.getMessage().contains("saved starts differ from stock proof"),refused.toString());}
+                check(Arrays.equals(read(folder,at),lit.bytes()),"unbound source changed");
+            }
+            var oldPiece=(CompoundTag)((ListTag)saved.children().get("Children")).elements().getFirst();
+            var originalElement=(CompoundTag)oldPiece.children().get("pool_element");
+            String template=((StringTag)originalElement.children().get("location")).value();
+            var alteredBox=new LinkedHashMap<>(oldPiece.children());
+            int[] bb=((IntArrayTag)alteredBox.get("BB")).value().clone();bb[4]++;
+            alteredBox.put("BB",new IntArrayTag(bb));
+            var alteredProcessor=new LinkedHashMap<>(originalElement.children());
+            alteredProcessor.put("processors",new StringTag("minecraft:not_a_stock_processor"));
+            var badProcessor=new LinkedHashMap<>(oldPiece.children());badProcessor.put("pool_element",new CompoundTag(alteredProcessor));
+            var inline=new LinkedHashMap<>(originalElement.children());
+            inline.put("processors",new CompoundTag(Map.of("processors",new ListTag(10,List.of(new CompoundTag(
+                    Map.of("processor_type",new StringTag("minecraft:nop"))))))));
+            var badInline=new LinkedHashMap<>(oldPiece.children());badInline.put("pool_element",new CompoundTag(inline));
+            for(var invalidPiece:List.of(new CompoundTag(alteredBox),new CompoundTag(badProcessor),new CompoundTag(badInline))){
+                var children=new ArrayList<>(((ListTag)saved.children().get("Children")).elements());children.set(0,invalidPiece);
+                var fields=new LinkedHashMap<>(saved.children());fields.put("Children",new ListTag(10,children));
+                var invalid=with(lit,"structures",new CompoundTag(Map.of("starts",new CompoundTag(Map.of(id,new CompoundTag(fields))),
+                        "References",oldStructures.children().get("References"))));
+                write(folder,invalid);
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("unproved old jigsaw admitted");}
+                    catch(UnsupportedOperationException refused){check(refused.getMessage().contains("no exact stock jigsaw loader proof"),refused.toString());}
+                    check(Arrays.equals(read(folder,at),invalid.bytes()),"unproved old jigsaw source changed");
+                }
+            }
+            var wrongRef=with(lit,"structures",new CompoundTag(Map.of("starts",savedStarts,
+                    "References",new CompoundTag(Map.of(id,new LongArrayTag(new long[]{new ChunkPos(at.x()-8,at.z()-8).pack()}))))));
+            write(folder,wrongRef);
+            try(var owner=SavedWorldStart.open(root)){
+                owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("wrong old saved ref admitted");}
+                catch(UnsupportedOperationException refused){check(refused.getMessage().contains("center influence differs from retained saved jigsaw proof"),refused.toString());}
+                check(Arrays.equals(read(folder,at),wrongRef.bytes()),"bad saved reference changed source");
+            }
+            if(id.equals("minecraft:village_plains")){
+                var children=new ArrayList<>(((ListTag)saved.children().get("Children")).elements());
+                int index=-1;
+                for(int i=0;i<children.size();i++)if(((CompoundTag)((CompoundTag)children.get(i)).children().get("pool_element"))
+                        .children().containsKey("feature")){index=i;break;}
+                check(index>=0,"actual named feature jigsaw piece");
+                var piece=new LinkedHashMap<>(((CompoundTag)children.get(index)).children());
+                var element=new LinkedHashMap<>(((CompoundTag)piece.get("pool_element")).children());
+                element.put("feature",new StringTag("minecraft:not_a_stock_feature"));piece.put("pool_element",new CompoundTag(element));
+                children.set(index,new CompoundTag(piece));
+                var fields=new LinkedHashMap<>(saved.children());fields.put("Children",new ListTag(10,children));
+                var invalid=with(lit,"structures",new CompoundTag(Map.of("starts",new CompoundTag(Map.of(id,new CompoundTag(fields))),
+                        "References",oldStructures.children().get("References"))));
+                write(folder,invalid);
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("unknown named feature admitted");}
+                    catch(UnsupportedOperationException refused){check(refused.getMessage().contains("no exact stock jigsaw loader proof"),refused.toString());}
+                    check(Arrays.equals(read(folder,at),invalid.bytes()),"unknown feature changed source");
+                }
+            }
+            write(folder,lit);
+            var override=root.resolve("generated/minecraft/structure/"+template.substring(10)+".nbt");
+            Files.createDirectories(override.getParent());Files.write(override,new byte[]{1,2,3,4});
+            try(var owner=SavedWorldStart.open(root)){
+                owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("generated template override admitted");}
+                catch(UnsupportedOperationException refused){check(refused.getMessage().contains("no exact stock jigsaw loader proof"),refused.toString());}
+                check(Arrays.equals(read(folder,at),lit.bytes()),"generated override changed old source");
+            }finally{Files.delete(override);}
+            var stages=new ArrayList<>(List.of(lit,decorated));
+            if(LegacyProtoCompletion.initialStockSpawnEmpty(currentSeed,at)){
+                stages.add(without(lit,"retrogen"));stages.add(without(decorated,"retrogen"));
+            }
+            for(var stage:stages){
+                write(folder,stage);
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var read=disk.readForTicket(at,new AtomicBoolean(true),gen,null);FreshStockLighting.Full got;
+                    if(read instanceof TicketedStockChunks.SavedRead.Resume resume)got=resume.finish().save(drain(resume)).orElseThrow();
+                    else got=((TicketedStockChunks.SavedRead.Loaded)read).body().orElseThrow();
+                    check(Arrays.equals(got.document().bytes(),full.bytes())&&Arrays.equals(got.packet().encode(),expectedPacket)
+                            &&Arrays.equals(read(folder,at),full.bytes()),"old loaded geometry/light changed");
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var cold=disk.load(at).orElseThrow();
+                    check(Arrays.equals(cold.document().bytes(),full.bytes())&&Arrays.equals(cold.packet().encode(),expectedPacket),"old loaded jigsaw cold mismatch");
+                }
+                for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"old loaded jigsaw wrote neighbor");
+            }
+            long unsafeSeed=currentSeed;while(LegacyProtoCompletion.initialStockSpawnEmpty(unsafeSeed,at))unsafeSeed++;
+            settings(root,unsafeSeed);
+            for(var unsafe:List.of(without(lit,"retrogen"),without(decorated,"retrogen"))){
+                write(folder,unsafe);
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("old loader bypassed positive mob draw");}
+                    catch(IOException refused){check(refused.getMessage().contains("empty initial-mob proof"),refused.toString());}
+                    check(Arrays.equals(read(folder,at),unsafe.bytes()),"old positive-draw source changed");
+                }
+            }
+            write(folder,full);
+            for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"old positive draw wrote neighbor");
+            System.out.println("retained native old "+id+" under changed seed: "+((ListTag)saved.children().get("Children")).elements().size()+
+                    " exact loader pieces, "+stages.size()+" physical/cold FULL+packet pairs "+full.bytes().length+"/"+expectedPacket.length+
+                    " bytes; 288 FULL slots unchanged; unbound loader/changed BB/unknown feature or processor/inline processor/wrong refs/generated override/positive mob draw refused");
+        }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
+    }
+
     public static void main(String... args)throws Exception{
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS",
                 "CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
@@ -418,6 +580,11 @@ public final class StructuredLitRetrogenResumeTest {
         var world=FreshWorldTerrain.withStructures(DIM,SEED,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
         if(args.length==1&&args[0].equals("gap")){gap(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
         if(args.length==1&&args[0].equals("empty_start")){emptyRetainedStarts(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
+        if(args.length==1&&args[0].equals("saved_jigsaw")){
+            retainedJigsaw(surfaces,carvers,facts,assets,source,world,new ChunkPos(17,7),"minecraft:trial_chambers");
+            retainedJigsaw(surfaces,carvers,facts,assets,source,world,CENTER,"minecraft:village_plains");
+            System.out.println("ok");return;
+        }
         var proof=world.structureProof(CENTER);
         var starts=(CompoundTag)proof.structures().children().get("starts");
         var refs=(CompoundTag)proof.structures().children().get("References");

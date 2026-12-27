@@ -40,6 +40,76 @@ final class SavedTemplateGeometry {
         return name.equals("minecraft:monument")&&packs.includesStock("minecraft",path)&&packs.resource("minecraft",path).isEmpty();
     }
 
+    /** Strict stock-only saved jigsaw source: a current world override or
+     * unrecognized template/processor is not authority to reconstruct an
+     * older physical start. No placement/template decoding is done. */
+    boolean stockJigsawStructure(String name){
+        if(!name.startsWith("minecraft:")||!assets.registryOrder().contains(name))return false;
+        String resource="worldgen/structure/"+name.substring(10)+".json";
+        return "minecraft:jigsaw".equals(assets.definition(name).get("type"))
+                &&packs.includesStock("minecraft",resource)&&packs.resource("minecraft",resource).isEmpty();
+    }
+
+    boolean stockJigsawElement(Tag data,StockStructureTemplates templates,FeatureFacts facts){
+        if(!(data instanceof CompoundTag row))return false;
+        var fields=row.children();
+        String type=id(fields.get("element_type"));
+        String projection=SavedStructureIndex.text(fields,"projection");
+        if(type==null||!java.util.Set.of("rigid","terrain_matching").contains(projection))return false;
+        return switch(type){
+            case "minecraft:single_pool_element","minecraft:legacy_single_pool_element" -> {
+                if(!fields.keySet().equals(java.util.Set.of("element_type","location","processors","projection"))
+                        ||!(fields.get("location") instanceof StringTag location))yield false;
+                String name=location.value();
+                if(!name.startsWith("minecraft:")||!assets.hasTemplate(name)||!canonicalStockPath(name.substring(10)))yield false;
+                var size=assets.size(name);
+                if(size.x()<=0||size.y()<=0||size.z()<=0)yield false;
+                String resource="structure/"+name.substring(10)+".nbt";
+                if(!noGeneratedOverride(generated.resolve("minecraft").resolve(resource))
+                        ||!packs.includesStock("minecraft",resource)||packs.resource("minecraft",resource).isPresent())yield false;
+                var processors=fields.get("processors");
+                if(SavedTemplateStarts.emptyInlineProcessors(processors))yield true;
+                if(!(processors instanceof StringTag processor))yield false;
+                String proc=processor.value();
+                if(!proc.startsWith("minecraft:")||!canonicalStockPath(proc.substring(10)))yield false;
+                String processorPath="worldgen/processor_list/"+proc.substring(10)+".json";
+                if(!packs.includesStock("minecraft",processorPath)||packs.resource("minecraft",processorPath).isPresent())yield false;
+                try{templates.processors(proc);yield true;}
+                catch(UnsupportedOperationException unknown){yield false;}
+            }
+            case "minecraft:list_pool_element" -> fields.keySet().equals(java.util.Set.of("element_type","projection","elements"))
+                    &&fields.get("elements") instanceof ListTag children&&!children.elements().isEmpty()
+                    &&children.elements().stream().allMatch(child->stockJigsawElement(child,templates,facts));
+            case "minecraft:feature_pool_element" -> {
+                if(!fields.keySet().equals(java.util.Set.of("element_type","projection","feature"))
+                        ||!(fields.get("feature") instanceof StringTag feature))yield false;
+                String name=feature.value();
+                if(!name.startsWith("minecraft:")||!canonicalStockPath(name.substring(10))
+                        ||facts.findDefinition("placed_feature",name)==null)yield false;
+                String resource="worldgen/placed_feature/"+name.substring(10)+".json";
+                yield packs.includesStock("minecraft",resource)&&packs.resource("minecraft",resource).isEmpty();
+            }
+            case "minecraft:empty_pool_element" -> fields.keySet().equals(java.util.Set.of("element_type","projection"));
+            default -> false;
+        };
+    }
+
+    private static boolean canonicalStockPath(String path){
+        for(var part:path.split("/",-1))if(part.isEmpty()||part.equals(".")||part.equals(".."))return false;
+        return true;
+    }
+
+    private boolean noGeneratedOverride(Path file){
+        try{
+            for(Path parent=file.getParent();parent!=null;parent=parent.getParent()){
+                if(!Files.readAttributes(parent,BasicFileAttributes.class,NOFOLLOW).isDirectory())return false;
+                if(parent.equals(generated))break;
+            }
+            return Files.notExists(file,NOFOLLOW);
+        }catch(NoSuchFileException missing){return true;}
+        catch(IOException unavailable){return false;}
+    }
+
     StructureStarts.Box piece(String kind,Map<String,Tag> fields,StructureStarts.Box saved) {
         var resolved=loadedBox(kind,fields);
         return resolved==null?saved:resolved;

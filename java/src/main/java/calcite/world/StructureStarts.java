@@ -161,6 +161,41 @@ final class StructureStarts {
         return view;
     }
 
+    /** Native in_fresh_order over explicitly saved starts. For an
+     * already-decorated/lit positive source, the old canonical immutable
+     * stock jigsaw loader may prove geometry that differs from the current
+     * prediction; no absent fresh start is inserted. */
+    StructureStarts retainedSavedJigsawWindow(ChunkPos center,Map<ChunkPos,CompoundTag> physical,
+                                             SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+        var view=placementView();
+        for(int z=center.z()-8;z<=center.z()+8;z++)for(int x=center.x()-8;x<=center.x()+8;x++){
+            var pos=new ChunkPos(x,z);var saved=physical.get(pos);
+            if(saved==null)throw new UnsupportedOperationException("missing explicit saved start map at "+pos);
+            // Match native fresh ordering, then the remaining loaded HashMap entries.
+            var remaining=new HashMap<>(saved.children());var retained=new ArrayList<Start>();
+            for(var fresh:startsAt(x,z)){
+                var tag=remaining.remove(fresh.id());
+                if(tag!=null)retained.add(provedSavedStart(pos,fresh.id(),tag,geometry,templates,facts));
+            }
+            for(var entry:remaining.entrySet())
+                retained.add(provedSavedStart(pos,entry.getKey(),entry.getValue(),geometry,templates,facts));
+            view.starts.put(pos,List.copyOf(retained));
+        }
+        return view;
+    }
+
+    private static Start provedSavedStart(ChunkPos pos,String name,Tag tag,
+                                          SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+        if(tag instanceof CompoundTag raw){
+            // In the old-geometry route every positive physical start needs
+            // the actual saved loader proof, even if a fresh prediction
+            // happens to match it. No unknown neighboring piece is ignored.
+            var loaded=SavedTemplateStarts.exactStockJigsawStart(name,pos,raw,geometry,templates,facts);
+            if(loaded.isPresent())return loaded.orElseThrow();
+        }
+        throw new UnsupportedOperationException("saved start has no exact stock jigsaw loader proof at "+pos+" for "+name);
+    }
+
     private NoiseTerrain.Column column(int x,int z) {
         return flatColumn==null?terrain.column(x,z,level):flatColumn;
     }

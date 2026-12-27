@@ -16,23 +16,23 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Exact locked existing-anchor replacement over an actual native
  * independent frame-key tree, without granting tree growth. */
 public final class StockFrameTreeIndexTest {
-    private static final String OVER="minecraft:overworld",END="minecraft:the_end";
-    private static final ChunkPos CENTER=new ChunkPos(0,0);
+    static final String OVER="minecraft:overworld",END="minecraft:the_end";
+    static final ChunkPos CENTER=new ChunkPos(0,0);
     private static final BlockPos A=new BlockPos(4,64,4),C=new BlockPos(15,240,15);
-    private static final byte[] COLORS=new byte[16384];
+    static final byte[] COLORS=new byte[16384];
     static{for(int i=0;i<COLORS.length;i++)COLORS[i]=(byte)(i*37+9);}
-    private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
-    private static int spread(BlockPos p){
+    static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
+    static int spread(BlockPos p){
         int h=("frame-"+p.x()+","+p.y()+","+p.z()).hashCode();return h^(h>>>16);
     }
-    private static BlockPos at(CompoundTag row){
+    static BlockPos at(CompoundTag row){
         int[] p=((IntArrayTag)row.children().get("pos")).value();return new BlockPos(p[0],p[1],p[2]);
     }
-    private static CompoundTag row(BlockPos at,int id,int rotation){
+    static CompoundTag row(BlockPos at,int id,int rotation){
         return new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{at.x(),at.y(),at.z()}),
                 "entity_id",new IntTag(id),"rotation",new IntTag(rotation)));
     }
-    private static int entity(CompoundTag row){return ((IntTag)row.children().get("entity_id")).value();}
+    static int entity(CompoundTag row){return ((IntTag)row.children().get("entity_id")).value();}
     private static BlockPos b(){
         for(int y=1;y<255;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
             var p=new BlockPos(x,y,z);
@@ -83,7 +83,7 @@ public final class StockFrameTreeIndexTest {
         }
         void growth(StockMapScaling.MapData next,BlockPos p){
             var prior=index;index=next.contents().frameIndex();
-            eq(index.rows().size(),prior.rows().size()+1);eq(index.listOnly(),false);
+            eq(index.rows().size(),prior.rows().size()+1);
             line("T",p);
         }
         void cold(StockMapScaling.MapData map){
@@ -121,25 +121,25 @@ public final class StockFrameTreeIndexTest {
         t.replacement(later,B);t.cold(StockMapScaling.MapData.read(later.packedData()));
         if(!emit)System.out.println("native frame tree "+count+": "+t.step+" operations at cap"+t.index.capacity()+", two actual replacement keys across two cold generations");
     }
-    private static CompoundTag physical(BlockPos p,int facing,int serial){
+    static CompoundTag physical(BlockPos p,int facing,int serial){
         return new CompoundTag(Map.of("id",new StringTag("minecraft:item_frame"),"UUID",LiveItemEntities.uuidTag(new UUID(1991,serial)),
                 "Pos",new ListTag(6,List.of(new DoubleTag(p.x()+.5),new DoubleTag(p.y()+.5),new DoubleTag(p.z()+.5))),
                 "block_pos",new IntArrayTag(new int[]{p.x(),p.y(),p.z()}),"Facing",new ByteTag((byte)facing),
                 "Fixed",new ByteTag((byte)1),"Item",new CompoundTag(Map.of("id",new StringTag("minecraft:filled_map"),
                     "count",new IntTag(1),"components",new CompoundTag(Map.of("minecraft:map_id",new IntTag(7)))))));
     }
-    private static void seed(Path path,StockMapScaling.MapData source)throws IOException{
+    static void seed(Path path,StockMapScaling.MapData source)throws IOException{
         Files.write(path,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
                 "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",source.packedData()))))));
     }
-    private static PlayMapPackets.Decoration icon(CompoundTag row){
+    static PlayMapPackets.Decoration icon(CompoundTag row){
         var p=at(row);int rot=((IntTag)row.children().get("rotation")).value()/90*4;
         return new PlayMapPackets.Decoration(1,(byte)p.x(),(byte)p.z(),(byte)rot,Optional.empty());
     }
-    private static List<PlayMapPackets.Decoration> icons(List<? extends Tag> rows){
+    static List<PlayMapPackets.Decoration> icons(List<? extends Tag> rows){
         return rows.stream().map(r->icon((CompoundTag)r)).toList();
     }
-    private static final class Peer implements AutoCloseable{
+    static final class Peer implements AutoCloseable{
         final StockLockedMapDelivery.Carrier carrier;
         final ArrayList<byte[]> out=new ArrayList<>();
         Peer(StockMapScaling maps,String name,String dim,double position,StockPlayInventoryOwner inv)throws Exception{
@@ -151,7 +151,7 @@ public final class StockFrameTreeIndexTest {
         }
         public void close(){carrier.close();}
     }
-    private static void exact(Peer p,List<PlayMapPackets.Decoration> rows,boolean first)throws Exception{
+    static void exact(Peer p,List<PlayMapPackets.Decoration> rows,boolean first)throws Exception{
         eq(p.out.size(),1);
         var expected=new PlayMapPackets.Update(7,(byte)1,true,Optional.of(rows),
                 first?Optional.of(new PlayMapPackets.ColorPatch(0,0,128,128,COLORS)):Optional.empty()).encode();
@@ -251,7 +251,7 @@ public final class StockFrameTreeIndexTest {
         }
         throw new AssertionError("no actual growth anchor");
     }
-    private static final BlockPos G1=newAnchor(0,16,spread(A)&127),G2=newAnchor(16,32,(spread(A)&127)^64);
+    static final BlockPos G1=newAnchor(0,16,spread(A)&127),G2=newAnchor(16,32,(spread(A)&127)^64);
     private static void colliders(List<BlockPos> positions,Set<BlockPos> seen,int count,int mask,int target){
         int found=0;
         outer:for(int y=1;y<255;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
@@ -261,7 +261,7 @@ public final class StockFrameTreeIndexTest {
         }
         eq(found,count);
     }
-    private static ListTag growthRows(int count,boolean weak){
+    static ListTag growthRows(int count,boolean weak){
         var positions=new ArrayList<BlockPos>();var seen=new HashSet<BlockPos>();
         if(count==255)colliders(positions,seen,12,511,spread(A)&511);
         else{
@@ -281,28 +281,29 @@ public final class StockFrameTreeIndexTest {
         return raw;
     }
     private static void growthGuards(){
-        // A pending pair can reach 49 at cap64. This source's one
-        // current tree has only 6 and 5 existing members in its
-        // final cap128 split bins; no unconditional tree survival.
+        // Both native split sides at most six are a fully retained
+        // list receipt now, only for the canonical literal locked owner.
         var pending=data(true,growthRows(47,true));
         eq(pending.canReserveFrames(Set.of(),G1),true);
-        eq(pending.canReserveFrames(Set.of(G1),G2),false);
+        eq(pending.canReserveFrames(Set.of(G1),G2),true);
         var atThreshold=data(true,growthRows(48,true));
-        eq(atThreshold.canReserveFrames(Set.of(),G2),false);
-        eq(atThreshold.insertFrame(G2,102,270),null);
-        // Native hash-table insertion itself is well-defined, but
-        // this real owner refuses the unsupported list result.
-        var unsupported=atThreshold.contents().frameIndex().put(row(G2,102,270));
-        eq(unsupported.capacity(),128);eq(unsupported.listOnly(),true);
+        eq(atThreshold.canReserveFrames(Set.of(),G2),true);
+        var next=atThreshold.insertFrame(G2,102,270);eq(next!=null,true);
+        eq(next.contents().frameIndex().capacity(),128);eq(next.contents().frameIndex().listOnly(),true);
+        eq(next.replaceableFrameSource(),true);
+        eq(data(false,next.contents().frames()).replaceableFrameSource(),false);
     }
     private static void weakTrace(){
         var raw=growthRows(48,true);var source=data(true,raw);var tr=new Trace(true);
         for(var r:raw.elements())tr.put((CompoundTag)r);
-        eq(source.canReserveFrames(Set.of(),G2),false);
-        // This is a native index-only counterexample witness. The
-        // real physical owner refuses this insertion entirely.
-        tr.index=tr.index.put(row(G2,102,270));
-        eq(tr.index.capacity(),128);eq(tr.index.listOnly(),true);tr.line("T",G2);
+        eq(source.canReserveFrames(Set.of(G1),G2),true);
+        // Actual native insertion untreeifies the previous frame
+        // tree, then the already reserved next anchor still belongs
+        // to the exact locked receipt owner and can grow its list.
+        var first=source.insertFrame(G2,102,270);tr.growth(first,G2);
+        eq(tr.index.capacity(),128);eq(tr.index.listOnly(),true);
+        var next=first.insertFrame(G1,101,90);tr.growth(next,G1);eq(tr.index.listOnly(),true);
+        tr.cold(StockMapScaling.MapData.read(next.packedData()));
     }
     private static void growthTrace(boolean full,boolean emit){
         var raw=growthRows(full?255:47,false);var source=data(true,raw);
@@ -328,9 +329,10 @@ public final class StockFrameTreeIndexTest {
         if(!emit)System.out.println("native frame tree growth "+(full?"255→256":"47→49")+
                 ": "+tr.step+" operations, exact due order and final split/cold");
     }
-    private static void physicalGrowth(Path root,boolean full)throws Exception{
+    private static void physicalGrowth(Path root,boolean full)throws Exception{physicalGrowth(root,full,false);}
+    private static void physicalGrowth(Path root,boolean full,boolean weak)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
-        var raw=growthRows(full?255:47,false);var source=data(true,raw);
+        var raw=growthRows(full?255:weak?48:47,weak);var source=data(true,raw);
         var first=source.insertFrame(full?G1:G2,full?101:102,full?90:270);
         var afterMap=full?first:first.insertFrame(G1,101,90);
         var path=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
@@ -381,7 +383,8 @@ public final class StockFrameTreeIndexTest {
                 eq(maps.snapshot(7),afterMap);eq(maps.snapshot(7).frameEntity(G1),101);
                 eq(maps.snapshot(7).frameEntity(G2),full?-1:102);
                 eq(maps.snapshot(7).contents().frameIndex().capacity(),full?512:128);
-                eq(maps.snapshot(7).contents().frameIndex().rows().size(),full?256:49);
+                eq(maps.snapshot(7).contents().frameIndex().rows().size(),full?256:weak?50:49);
+                eq(maps.snapshot(7).contents().frameIndex().listOnly(),weak);
                 eq(Arrays.equals(original,Files.readAllBytes(path)),true);
                 saved.rescueTick(41);saved.checkpointStockMapFrames();after=Files.readAllBytes(path);
                 eq(Arrays.equals(original,after),false);a.unload(CENTER);b.unload(east);
@@ -416,7 +419,8 @@ public final class StockFrameTreeIndexTest {
         try{
             physical(root.resolve("small"),12);physical(root.resolve("wide"),256);
             physicalGrowth(root.resolve("growth-split"),false);physicalGrowth(root.resolve("growth-full"),true);
-            System.out.println("locked physical frame trees: eight actual anchor replacements across two generations at cap64/512; three actual growth anchors in reverse due/shared-cap order, exact native two-sided split, four sidecars unmodified, twenty-two live and four cold exact packets; no-recipient, stale and weak-split reservation controls, exact map rescue");
+            physicalGrowth(root.resolve("growth-weak"),false,true);
+            System.out.println("locked physical frame trees: eight actual anchor replacements across two generations at cap64/512; five actual growth anchors in reverse due/shared-cap order, exact native retained/untreeified two-sided splits, unchanged sidecars, twenty-six live and five cold exact packets; no-recipient, stale, unlocked and cap controls, exact map rescue");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }
