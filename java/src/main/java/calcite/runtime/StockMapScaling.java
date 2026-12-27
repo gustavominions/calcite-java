@@ -246,7 +246,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
 
         /** Reading native banners inserts by position, but their live
          * decoration order comes from the raw saved list. Only exact
-         * canonical literal rows with distinct positions and a proved
+         * canonical passive rows with distinct positions and a proved
          * list-only table may accompany a writable tracking frame. */
         private boolean canonicalFrameBanners(){
             if(contents.banners()==null)return true;
@@ -258,10 +258,9 @@ public final class StockMapScaling implements IntFunction<Integer> {
                 if(!Set.of("pos","color","name").containsAll(m.keySet())||
                         !(m.get("pos") instanceof IntArrayTag pos)||pos.value().length!=3||!keys.add(pos)||
                         !SavedContents.canonicalBannerColor(m.get("color"))||
-                        m.containsKey("name")&&!(m.get("name") instanceof StringTag)||
                         !incrementBin(bins,bannerKey(pos.value())))return false;
             }
-            return StockSavedMapDecorations.copyableBannerLabels(contents.banners());
+            return StockSavedMapDecorations.writableFrameBannerLabels(contents.banners());
         }
         private Tag packedFrameBanners(){
             if(contents.banners()==null)return null;

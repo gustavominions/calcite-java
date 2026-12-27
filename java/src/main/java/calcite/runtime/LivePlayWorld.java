@@ -267,6 +267,19 @@ public final class LivePlayWorld {
         Tag id=expected.children().get("id");
         if(frequency<1||frequency>15||
                 !new StringTag("minecraft:sculk_sensor").equals(id)&&!new StringTag("minecraft:calibrated_sculk_sensor").equals(id))return false;
+        return editSavedVibrationState(pos,expected,listener,"last_vibration_frequency",frequency,before,state,3,null);
+    }
+
+    /** Commit the non-summoning shrieker's state, cleared listener and warning level together. */
+    boolean editSavedShrieker(BlockPos pos,CompoundTag expected,CompoundTag listener,int before,int state,
+                              Runnable particles,Runnable after)throws IOException{
+        check();flush();
+        if(!new StringTag("minecraft:sculk_shrieker").equals(expected.children().get("id")))return false;
+        return editSavedVibrationState(pos,expected,listener,"warning_level",0,before,state,2,new PowerFeedback(particles,after));
+    }
+
+    private boolean editSavedVibrationState(BlockPos pos,CompoundTag expected,CompoundTag listener,String field,
+            int value,int before,int state,int flags,PowerFeedback feedback)throws IOException{
         var center=new ChunkPos(pos.x()>>4,pos.z()>>4);
         var loaded=level.editable(center);
         var current=level.block(pos);
@@ -281,9 +294,9 @@ public final class LivePlayWorld {
             var root=new LinkedHashMap<>(change.document().tag().children());
             var rows=new ArrayList<Tag>(((ListTag)root.get("block_entities")).elements());
             int index=rows.indexOf(expected);
-            if(index<0)throw new IOException("held sensor row vanished during activation");
+            if(index<0)throw new IOException("held vibration row vanished during activation");
             var fields=new LinkedHashMap<>(expected.children());
-            fields.put("listener",listener);fields.put("last_vibration_frequency",new IntTag(frequency));
+            fields.put("listener",listener);fields.put(field,new IntTag(value));
             var updated=new CompoundTag(fields);
             rows.set(index,updated);root.put("block_entities",new ListTag(10,rows));
             var packet=change.packet();var projected=new ArrayList<>(packet.blockEntities());
@@ -293,9 +306,10 @@ public final class LivePlayWorld {
                     change.document().withTag(new CompoundTag(root))));
             combined=true;
         }
-        if(!combined)throw new IOException("saved sensor activation omitted its column");
+        if(!combined)throw new IOException("saved vibration activation omitted its column");
         var source=edit.orElseThrow();
-        finishReplacement(new LiveChunkEditor.Edit(source.block(),changes,source.lights()),before,3);
+        queueReplacement(new LiveChunkEditor.Edit(source.block(),changes,source.lights()),before,flags,feedback);
+        flush();
         return true;
     }
 

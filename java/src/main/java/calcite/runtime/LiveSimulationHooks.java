@@ -123,6 +123,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.dripleafVibrations(vibrations::dripleafChanged);
         randomBlocks.stockDripstone(new LiveStockDripstone(world,fluids,blocks::blockKind));
     }
+    void arrowVibrationSources(LiveItemEntities items,java.util.Set<java.util.UUID> online){
+        vibrations.arrowSources(items,online);
+    }
     public LivePlayWorld world() { return world; }
     public void bindEyeblossomFeedback(LiveBlockPublications out,String dimension){
         eyeblossoms.feedback(update->out.particles(dimension,update));

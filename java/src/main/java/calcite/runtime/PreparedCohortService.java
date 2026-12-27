@@ -492,6 +492,8 @@ public final class PreparedCohortService {
         }
         default Optional<byte[]> drainDifficultyUpdate(){return Optional.empty();}
         default Optional<LiveSimulationHooks> liveHooks(String dimension)throws IOException { return Optional.empty(); }
+        /** Existing admitted in-world player cut just before the simulation turn. */
+        default void arrowVibrationPlayers(java.util.Set<UUID> online){}
         /** Bind the cohort-wide entity ID allocator on the world owner before ticking. */
         default void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {}
         /** Route upward block displacement to the admitted players of each dimension. */
@@ -1401,6 +1403,10 @@ public final class PreparedCohortService {
                 public void world(calcite.world.SavedWorldStart unused,long now)throws IOException {
                     if(worldFactory!=null){
                         var tickWorld=ticketed.getNow(null);
+                        var online=new java.util.HashSet<UUID>();
+                        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.finished&&!slot.closed&&slot.owner.entityInLevel())
+                            online.add(slot.owner.peerId());
+                        tickWorld.arrowVibrationPlayers(java.util.Set.copyOf(online));
                         tickWorld.tick();
                         sendWeatherChanges(tickWorld.drainWeatherUpdates(),gates,afterTick);
                     }

@@ -9,23 +9,14 @@ import java.util.Optional;
 /** Calx flat_dimension/generate_flat: a uniform Overworld owns one adjusted ground;
  * materialized columns, unlike the template, are mutable and must never be shared. */
 final class UniformFlatGround {
-    private final NoiseTerrain.Chunk terrain;
-    private final List<RuntimePalette> quarts;
-    private final long seed;
+    private final WorldChunk ground;
+    private final List<RuntimePalette.DiskData> quarts;
+    private final List<List<Integer>> post;
     private static final SavedChunkTicks.Queues EMPTY_TICKS=new SavedChunkTicks.Queues(List.of(),List.of());
 
-    static boolean supports(FlatWorldSettings flat,NoiseTerrain.Level level) {
-        int[] layers=flat.originalLayers();
-        for(int state:layers)
+    static boolean supports(FlatWorldSettings flat) {
+        for(int state:flat.originalLayers())
             if(BlockEntityStates.hasBlockEntity(state)||StockPoiStates.type(state)>=0)return false;
-        // FlatWorld.layered_lit inserts into an air-seeded palette. The generic terrain
-        // handoff compacts one non-air state filling a whole section to a singleton.
-        // Don't select this path when both wire encodings would not be identical.
-        for(int base=0;base+16<=Math.min(level.height(),layers.length);base+=16){
-            if(layers[base]==0)continue;
-            int end=base+1;while(end<base+16 && layers[end]==layers[base])end++;
-            if(end==base+16)return false;
-        }
         return true;
     }
 
@@ -36,13 +27,31 @@ final class UniformFlatGround {
         return p.x()>=-bound && p.x()<bound && p.z()>=-bound && p.z()<bound;
     }
 
-    UniformFlatGround(FlatWorldSettings flat,NoiseTerrain.Level level,long seed) {
-        terrain=flat.terrain(level,true);
+    UniformFlatGround(FlatWorldSettings flat,NoiseTerrain.Level level) {
+        var props=ChunkProperties.vanilla26_4_1();
         var biomes=VanillaWorldRegistries.v26_4_1().biomes();
-        var palette=new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,biomes.size(),biomes.decode(new StringTag(flat.biome())));
-        // Private palettes are read only by TerrainHandoff; the live block and biome palettes are new for each slot.
-        quarts=java.util.Collections.nCopies(level.height()>>4,palette);
-        this.seed=seed;
+        int biome=biomes.decode(new StringTag(flat.biome()));
+        ground=new WorldChunk(level.minY(),level.height()>>4,props,biome);
+        // Native FlatWorld.layered_lit sets a whole layer on the air-seeded chunk.
+        // In particular a fully solid section still has the unused air wire slot.
+        int[] layers=flat.adjustedLayers();
+        for(int row=0;row<Math.min(layers.length,level.height());row++){
+            int state=layers[row];
+            if(state!=0)for(int x=0;x<16;x++)for(int z=0;z<16;z++)
+                ground.setBlock(x,level.minY()+row,z,state);
+        }
+        // Keep all six maps at the same terrain cut as TerrainHandoff.assemble.
+        var column=flat.column(level,true);
+        var heights=new BitStorage(32-Integer.numberOfLeadingZeros(level.height()),256);
+        for(int i=0;i<256;i++)heights.set(i,column.worldSurface()-level.minY());
+        ground.setHeightWords(WorldChunk.Heightmap.WORLD_SURFACE_WG,heights.words());
+        for(int i=0;i<256;i++)heights.set(i,column.oceanFloor()-level.minY());
+        ground.setHeightWords(WorldChunk.Heightmap.OCEAN_FLOOR_WG,heights.words());
+        ground.primeHeightmaps(java.util.Set.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
+                WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES));
+        quarts=java.util.Collections.nCopies(level.height()>>4,
+                new RuntimePalette(RuntimePalette.Kind.NOISE_BIOMES,biomes.size(),biome).pack());
+        post=java.util.Collections.nCopies(level.height()>>4,List.of());
     }
 
     StockWorldGeneration.Cohort begin(ChunkPos center) {
@@ -54,9 +63,7 @@ final class UniformFlatGround {
             public boolean advance() {
                 if(next>=positions.size())return false;
                 var pos=positions.get(next);
-                var neighbors=new HashMap<ChunkPos,List<RuntimePalette>>();
-                for(var at:FeatureDependencyPlan.window(pos,1))neighbors.put(at,quarts);
-                bodies.put(pos,new FreshStockDecoration.Column(TerrainHandoff.assemble(pos,terrain,seed,neighbors),EMPTY_TICKS));
+                bodies.put(pos,new FreshStockDecoration.Column(TerrainHandoff.uniformGround(pos,ground,quarts,post),EMPTY_TICKS));
                 next++;
                 return true;
             }

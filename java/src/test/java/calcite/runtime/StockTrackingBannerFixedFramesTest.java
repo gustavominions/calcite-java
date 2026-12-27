@@ -34,6 +34,19 @@ public final class StockTrackingBannerFixedFramesTest {
             FAR=banner(800,800,"red",new StringTag("outside")),GRAY=banner(1,1,"gray",null);
     private static final ListTag RAW=new ListTag(10,List.of(BLUE,WHITE,ORANGE,FAR,GRAY));
     private static final ListTag PACKED=new ListTag(10,List.of(WHITE,ORANGE,GRAY,FAR,BLUE));
+    private static Tag tag(String value){
+        var parsed=CommandSnbtPrefix.read(value,0).orElseThrow();
+        eq(parsed.translation(),null);eq(parsed.end(),value.length());return parsed.value();
+    }
+    // These passive forms already have native direct map label fixtures.
+    // The persistent banner rows retain their exact original raw NBT.
+    private static final CompoundTag R_BLUE=banner(5,9,"blue",tag("{text:'Blue 🌊',color:'#a0b1c2',bold:1b,extra:[{text:'A',color:'gold'},'] ']}")),
+            R_WHITE=banner(2,3,null,tag("{text:'plain',type:'text'}")),
+            R_ORANGE=banner(9,10,"orange",tag("{translate:'item.minecraft.filled_map',with:[{keybind:'key.jump',font:'uniform',shadow_color:5b}],font:'alt',shadow_color:[0d,1d,0.5d,0.25d],extra:[{text:'A',font:'uniform',shadow_color:3s}]}")),
+            R_FAR=banner(800,800,"red",tag("{text:'outside',italic:1b}")),
+            R_GRAY=banner(1,1,"gray",tag("[' ~',{text:'★',underlined:1b,italic:0b}]"));
+    private static final ListTag RICH_RAW=new ListTag(10,List.of(R_BLUE,R_WHITE,R_ORANGE,R_FAR,R_GRAY));
+    private static final ListTag RICH_PACKED=new ListTag(10,List.of(R_WHITE,R_ORANGE,R_GRAY,R_FAR,R_BLUE));
     private static CompoundTag frameRow(BlockPos at,int entity,int rotation){
         return new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{at.x(),at.y(),at.z()}),
                 "entity_id",new IntTag(entity),"rotation",new IntTag(rotation)));
@@ -85,10 +98,26 @@ public final class StockTrackingBannerFixedFramesTest {
                 first?Optional.of(new PlayMapPackets.ColorPatch(0,0,128,128,COLORS)):Optional.empty()).encode();
         eq(Arrays.equals(expected,peer.out.removeFirst()),true);
     }
-    private static void exercise(Path root,boolean locked)throws Exception{
+    private static List<PlayMapPackets.Decoration> richExpected(ListTag banners,boolean both){
+        // Use the independently native-verified direct display codec for
+        // the rich labels; frame admission must neither reinterpret the
+        // NBT nor reorder these existing markers.
+        var labels=StockSavedMapDecorations.readDirect(new StockMapScaling.SavedContents(
+                new ByteArrayTag(COLORS),banners,null,null));
+        eq(labels.partial(),false);eq(labels.marks().size(),5);
+        var out=new ArrayList<PlayMapPackets.Decoration>();
+        for(var mark:labels.marks()){
+            if(mark.x()==2)eq(mark.name(),Optional.of(new StringTag("plain")));
+            if(Math.abs(mark.x())>126||Math.abs(mark.z())>126)continue;
+            out.add(new PlayMapPackets.Decoration(mark.kind(),(byte)mark.x(),(byte)mark.z(),(byte)8,mark.name()));
+        }
+        out.add(icon(1,2,3,4,null));if(both)out.add(icon(1,3,3,12,null));return List.copyOf(out);
+    }
+    private static void exercise(Path root,boolean locked,boolean rich)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         var path=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
-        file(path,data(locked,RAW,new ListTag(10,List.of(frameRow(A,99,180)))));
+        var rawRows=rich?RICH_RAW:RAW;var packedRows=rich?RICH_PACKED:PACKED;
+        file(path,data(locked,rawRows,new ListTag(10,List.of(frameRow(A,99,180)))));
         byte[] original=Files.readAllBytes(path),after;
         var store=new ItemEntityAnvil(Files.createDirectories(root.resolve("dimensions/minecraft/overworld/entities")));
         store.initializeIfAbsent(CENTER,List.of(physical(A,4),physical(B,5)),1,()->{});
@@ -99,17 +128,17 @@ public final class StockTrackingBannerFixedFramesTest {
             var maps=world.stockMapScaling();var ids=new AtomicInteger(100);
             var owner=new LiveItemEntities(new LiveFixedFrameSignalsTest.Space(),store,ids::incrementAndGet,()->{throw new AssertionError();});
             maps.bindPhysicalFrames(owner,OVER);owner.activate(CENTER);eq(ids.get(),102);
-            eq(maps.snapshot(7).contents().banners(),RAW);
+            eq(maps.snapshot(7).contents().banners(),rawRows);
             try(var near=new Peer(maps,"near",OVER,3);var far=new Peer(maps,"far",OVER,800);var other=new Peer(maps,"other",END,3)){
                 var listed=Map.of(CENTER,1L);
                 owner.tick(List.of(),listed,0,2);
-                exact(near,live(false),locked,true);exact(far,live(false),locked,true);eq(other.out.size(),0);
-                eq(maps.snapshot(7).contents().banners(),PACKED);eq(maps.snapshot(7).contents().frames(),savedFrames);
+                exact(near,rich?richExpected(rawRows,false):live(false),locked,true);exact(far,rich?richExpected(rawRows,false):live(false),locked,true);eq(other.out.size(),0);
+                eq(maps.snapshot(7).contents().banners(),packedRows);eq(maps.snapshot(7).contents().frames(),savedFrames);
                 eq(Arrays.equals(original,Files.readAllBytes(path)),true);
                 for(int t=1;t<=20;t++){
                     owner.tick(List.of(CENTER),listed,t,2);
                     if(t!=20){eq(near.out.size(),0);eq(far.out.size(),0);}
-                    else{exact(near,live(true),locked,false);exact(far,live(true),locked,false);}
+                    else{exact(near,rich?richExpected(rawRows,true):live(true),locked,false);exact(far,rich?richExpected(rawRows,true):live(true),locked,false);}
                     eq(other.out.size(),0);
                 }
                 // Repacking the independent saved banner index is not
@@ -122,7 +151,7 @@ public final class StockTrackingBannerFixedFramesTest {
         Files.write(path,original);
         try(var world=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
             eq(Arrays.equals(after,Files.readAllBytes(path)),true);
-            var maps=world.stockMapScaling();eq(maps.snapshot(7).contents().banners(),PACKED);
+            var maps=world.stockMapScaling();eq(maps.snapshot(7).contents().banners(),packedRows);
             eq(maps.snapshot(7).contents().frames(),savedFrames);eq(maps.snapshot(7).locked(),locked);
             eq(Arrays.equals(maps.snapshot(7).contents().colors().value(),COLORS),true);
             var uuid=new UUID(1290,1);var inv=new PlayerInventory<Stack>();
@@ -133,16 +162,24 @@ public final class StockTrackingBannerFixedFramesTest {
             files.save(uuid,raw);
             var inventory=new StockPlayInventoryOwner(files.load(uuid).orElseThrow().data(),0,()->true,null,maps,world.stockPlayerInventory());
             // Outside the raster: even the unlocked cold map has no drawing.
-            try(var peer=new Peer(maps,"cold",OVER,800,inventory)){exact(peer,cold(),locked,true);}
+            try(var peer=new Peer(maps,"cold",OVER,800,inventory)){exact(peer,rich?richExpected(packedRows,true):cold(),locked,true);}
         }
     }
     private static void bounds(){
         var frameRows=new ListTag(10,List.of(frameRow(A,99,180)));
         eq(data(true,RAW,frameRows).replaceableFrameSource(),true);
+        eq(data(true,RICH_RAW,frameRows).replaceableFrameSource(),true);
+        for(var invalidName:List.of("{selector:'@a'}","{score:{name:'p',objective:'x'}}",
+                "{nbt:'foo',entity:'@s'}","{text:'click',click_event:{action:'suggest_command',command:'/say hello'}}",
+                "{text:'hover',hover_event:{action:'show_text',value:'hello'}}",
+                "{translate:'x',with:[{selector:'@a'}]}","{text:'x',extra:[{text:'nested',hover_event:{action:'show_text',value:'y'}}]}",
+                "{text:'x',shadow_color:[1f,0f,1f]}","[]")){
+            eq(data(true,new ListTag(10,List.of(banner(1,1,null,tag(invalidName)))),frameRows).replaceableFrameSource(),false);
+        }
         for(var invalid:List.of(new ListTag(10,List.of(WHITE,WHITE)),
                 new ListTag(10,List.of(banner(1,1,"white",null))),
                 new ListTag(10,List.of(banner(1,1,"absent_dye",null))),
-                new ListTag(10,List.of(banner(1,1,null,new CompoundTag(Map.of("text",new StringTag("rich")))))))){
+                new ListTag(10,List.of(banner(1,1,null,new CompoundTag(Map.of("selector",new StringTag("@a")))))))){
             eq(data(true,invalid,frameRows).replaceableFrameSource(),false);
         }
         var groups=new ArrayList<ArrayList<Tag>>();for(int i=0;i<64;i++)groups.add(new ArrayList<>());
@@ -163,8 +200,9 @@ public final class StockTrackingBannerFixedFramesTest {
     public static void main(String[] args)throws Exception{
         bounds();var root=Files.createTempDirectory("stock-tracking-banner-frame");
         try{
-            exercise(root.resolve("locked"),true);exercise(root.resolve("unlocked"),false);
-            System.out.println("canonical banners + frames: four physical frames, eight live and two cold exact packets, independent packed hash order, literal/budget/CAS refusals");
+            exercise(root.resolve("locked"),true,false);exercise(root.resolve("unlocked"),false,false);
+            exercise(root.resolve("rich-locked"),true,true);exercise(root.resolve("rich-unlocked"),false,true);
+            System.out.println("canonical passive banners + frames: eight physical frames, sixteen live and four cold exact packets; independent packed order; reactive/budget/CAS refusals");
         }finally{try(var paths=Files.walk(root)){for(var f:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 }

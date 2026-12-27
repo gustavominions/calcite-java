@@ -587,6 +587,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         breedingStatistics=Objects.requireNonNull(receipt);
         if(items!=null)items.bindBreedingStatistics(breedingStatistics);
     }
+    @Override public void arrowVibrationPlayers(java.util.Set<java.util.UUID> online){
+        check();liveHooks().ifPresent(h->h.arrowVibrationSources(items,online));
+    }
     @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
         check();
         return spec.dimension().equals(dimension)?java.util.Optional.ofNullable(items):java.util.Optional.empty();
@@ -684,6 +687,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 if(!updates.isEmpty())packets.put(entry.getKey(),updates);
             }
             return Map.copyOf(packets);
+        }
+        @Override public void arrowVibrationPlayers(java.util.Set<java.util.UUID> online){
+            check();for(var world:dimensions.values())world.arrowVibrationPlayers(online);
         }
         public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension){return world(dimension).liveHooks();}
         public void restoreSavedTickets(SavedWorldStart save)throws IOException {

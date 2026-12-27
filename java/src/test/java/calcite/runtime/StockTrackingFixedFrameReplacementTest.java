@@ -51,7 +51,7 @@ public final class StockTrackingFixedFrameReplacementTest {
             var fields=new HashMap<>(data.children());
             if(unknown)fields.put("unknown",new StringTag("untouched"));
             else fields.put("banners",new ListTag(10,List.of(new CompoundTag(Map.of(
-                    "pos",new IntArrayTag(new int[]{8,64,8}),"name",new CompoundTag(Map.of("text",new StringTag("unadmitted"))))))));
+                    "pos",new IntArrayTag(new int[]{8,64,8}),"name",new CompoundTag(Map.of("selector",new StringTag("@a"))))))));
             data=new CompoundTag(fields);
         }
         byte[] image=NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(

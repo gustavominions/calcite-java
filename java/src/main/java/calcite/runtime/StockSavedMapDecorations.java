@@ -49,6 +49,12 @@ final class StockSavedMapDecorations {
     static boolean copyableBannerLabels(Tag rows,boolean cartography){
         return read(rows,null,cartography,false,cartography)!=null;
     }
+    /** A physical frame retains the exact existing banner names while
+     * packing its map. Require a complete passive client projection;
+     * the cartography-only absent-name normalization is not allowed. */
+    static boolean writableFrameBannerLabels(Tag banners){
+        return read(banners,null,true,false,false)!=null;
+    }
     private static Projection read(Tag bannerRows,Tag frameRows,boolean clientText,boolean partial,boolean absentName){
         var banners=list(bannerRows);var frames=list(frameRows);
         int omittedBanners=0,omittedFrames=0,omittedNames=0;

@@ -43,6 +43,18 @@ public final class WorldChunk {
         Arrays.setAll(this.heights,i->new BitStorage(bits,256));
     }
 
+    /** A private uniform-ground prototype has no outstanding work, users or light.
+     * Materialize independently owned palettes and heights, preserving wire order. */
+    WorldChunk copyUniformGround(){
+        var copy=new WorldChunk(minY,sections.length,properties,initialBiome);
+        for(int i=0;i<sections.length;i++){
+            var section=sections[i];
+            copy.restoreSection(minY+(i<<4),section.blocks.copyExact(),section.biomes.copyExact());
+        }
+        for(var kind:Heightmap.values())copy.setHeightWords(kind,heightWords(kind));
+        return copy;
+    }
+
     public int minY() { return minY; }
     public int maxYExclusive() { return maxY; }
     public int sectionCount() { return sections.length; }

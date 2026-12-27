@@ -52,23 +52,36 @@ the Overworld only.
 
 Calx `src/server/play.calx` (`flat_dimension`, `World.generate_flat`) owns one
 adjusted ground for the uniform Overworld; only varying layouts enable the
-per-position generator. Java's stock selector now retains one private terrain
-prototype in the canonical -64/384 skylit Overworld when `!flat.varies`.
-A request materializes nine independently mutable columns before normal FULL
-lighting and persistence. No feature job or mutable lighting state is shared.
-Non-Overworlds, varying settings, block-entity/POI layers, border positions
-and solid single-state full sections keep the previous path. That last guard
-matters: a section built layer by layer starts with air in its palette; the
-generic filled-terrain handoff collapses a uniform non-air section to a single key.
+per-position generator. Java's stock selector now retains one private ground prototype in the
+canonical -64/384 skylit Overworld when `!flat.varies`. A request materializes
+nine independently mutable columns before normal FULL lighting and
+persistence. No feature job or mutable lighting state is shared.
+Non-Overworlds, varying settings, block-entity/POI layers and border positions
+keep the previous path.
 
-`UniformFlatGroundTest` runs both production and previous full dependency
-owners on four signed positions: classic grass, void air, luminous layers
-over an air gap, and layers truncated at the world ceiling. It also replays the
-native layered insertion order in an independent chunk. Across 36 columns,
-all compared live and noise-biome sections, six heightmaps, pending marks,
-ticks and side data agree. Four FULL packets (24,943 bytes) and four FULL NBT
-bodies (36,645 bytes) match the previous owner byte for byte, including a real
-Anvil close/reopen. A post-generation edit changes neither a neighbor nor the
-next request. These cases replace 900 terrain dependency steps plus 376
-decoration passes with 36 column materializations. These counts are not a
-timing measurement, a native light cache, or a complete native-server proof.
+The uniform prototype follows the actual `FlatWorld.layered_lit` insertion
+order: Y, X, Z, setting non-air states into an air-seeded palette. Its six
+heightmaps are captured at the same generated terrain cut. Each result owns
+exact clones of live block/biome palettes including unused slots; using
+the ordinary disk packing as a cloning mechanism would compact them and
+break the live packet. This closes the previous full-solid section guard:
+native `BlockContainer.Sub4.write_wire` retains both air and the solid key
+at four wire bits even after the last air cell is replaced. For a section
+growing from four to five bits, the native-style live insertion also
+preserves resize traversal/order and sends the aligned eight-bit form.
+Disk pack still compacts unused keys normally.
+
+`UniformFlatGroundTest` compares six physical FULL/cold cases (classic,
+void, luminous gap, clipped layers, full-solid and sixteen distinct solid
+layers). The 54 owned columns retain all six heightmaps, original block and
+quart storage palettes, post marks, queues and side data. The four existing
+packets are still identical (24,943 bytes); two formerly different packets
+now match the source-derived air-slot and resize wire bodies (59,648
+bytes), in addition to independent layer-by-layer insertion. All six disk
+NBT bodies (51,134 bytes) remain byte-identical to the former generator and
+cold decode. Sequential and concurrent holder edits cannot affect another
+owner or a fresh request. In these cases, 1,350 former terrain dependency
+steps and 564 feature passes become 54 independent materializations, with
+the per-generator prototype constructed once. This is source-derived wire
+evidence, not a complete independent native server run, timing measurement
+or native lighting cache.

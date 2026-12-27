@@ -2243,6 +2243,20 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         return OptionalInt.of(signals.signal(inputPos,back,true));
     }
+    boolean savedOrdinaryShrieker(int state){return is(state,"sculk_shrieker")&&!flag(state,"can_summon");}
+    boolean savedShriekerInactive(int state){return savedOrdinaryShrieker(state)&&!flag(state,"shrieking");}
+    boolean activateSavedShrieker(BlockPos pos,CompoundTag expected,CompoundTag listener,int state,Runnable particles)throws IOException{
+        if(!savedShriekerInactive(state))return false;
+        int next=with(state,"shrieking","true");
+        return world.editSavedShrieker(pos,expected,listener,state,next,particles,()->{
+            // Native ordinary tryShriek: flags2, block tick +90, event3007.
+            // Retain this continuation with the committed edit across a disk
+            // refusal, rather than publishing a sound/queue before the save.
+            world.scheduleBlock(blockKind(state),pos,90,0);
+            fluids.event(pos,3007,0);
+            analogChanged(pos);
+        });
+    }
     boolean activateSavedSensor(BlockPos pos,CompoundTag expected,CompoundTag listener,int frequency,int power,int state)throws IOException{
         if(!savedSensorInactive(state)||power<1||power>15)return false;
         int active=with(with(state,"sculk_sensor_phase","active"),"power",Integer.toString(power));

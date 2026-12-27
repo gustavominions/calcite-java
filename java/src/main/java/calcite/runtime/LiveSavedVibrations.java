@@ -17,6 +17,13 @@ import java.util.*;
 final class LiveSavedVibrations {
     private static final StringTag SENSOR=new StringTag("minecraft:sculk_sensor");
     private static final StringTag CALIBRATED=new StringTag("minecraft:calibrated_sculk_sensor");
+    private static final StringTag SHRIEKER=new StringTag("minecraft:sculk_shrieker");
+    private static final String TENDRILS="minecraft:sculk_sensor_tendrils_clicking";
+    private LiveItemEntities arrowItems;
+    private Set<UUID> arrowOnline=Set.of();
+    void arrowSources(LiveItemEntities items,Set<UUID> online){
+        arrowItems=items;arrowOnline=Set.copyOf(online);
+    }
     static final int NOTE_POST_RADIUS=16,NOTE_LISTENER_RADIUS=8,CALIBRATED_LISTENER_RADIUS=16;
     private static final Set<String> WOOL=Set.of("minecraft:white_wool","minecraft:orange_wool","minecraft:magenta_wool",
             "minecraft:light_blue_wool","minecraft:yellow_wool","minecraft:lime_wool","minecraft:pink_wool","minecraft:gray_wool",
@@ -47,27 +54,29 @@ final class LiveSavedVibrations {
     private record Event(CompoundTag raw,Vec3 from,float distance,int frequency){}
     private record Carried(Event current,int travel,Event candidate,long chosenAt){}
     private static boolean uuid(Tag raw){return raw==null||raw instanceof IntArrayTag t&&t.value().length==4;}
-    private static Event event(CompoundTag row,int radius){
+    private static Event event(CompoundTag row,int radius,boolean shrieker){
         var m=row.children();
         if(!EVENT_KEYS.containsAll(m.keySet())||!(m.get("game_event") instanceof StringTag id)||!id.value().startsWith("minecraft:")
                 ||!(m.get("distance") instanceof FloatTag distance)||!Float.isFinite(distance.value())
                 ||distance.value()<1||distance.value()>radius||!(m.get("pos") instanceof ListTag list)||list.elementType()!=6
                 ||list.elements().size()!=3||!uuid(m.get("source"))||!uuid(m.get("projectile_owner")))return null;
         int freq=LiveGameEvents.frequency(id.value());
-        if(freq<=0||freq>15||id.value().startsWith("minecraft:resonate_")&&!id.value().equals("minecraft:resonate_"+freq))return null;
+        if(shrieker){if(!TENDRILS.equals(id.value())||freq!=0||m.get("source")==null)return null;}
+        else if(freq<=0||freq>15||id.value().startsWith("minecraft:resonate_")&&!id.value().equals("minecraft:resonate_"+freq))return null;
         var from=new Vec3(((DoubleTag)list.elements().get(0)).value(),((DoubleTag)list.elements().get(1)).value(),((DoubleTag)list.elements().get(2)).value());
         if(!Double.isFinite(from.x())||!Double.isFinite(from.y())||!Double.isFinite(from.z()))return null;
         return new Event(row,from,distance.value(),freq);
     }
-    private static Carried carried(Tag tag,int radius){
+    private static Carried carried(Tag tag,int radius){return carried(tag,radius,false);}
+    private static Carried carried(Tag tag,int radius,boolean shrieker){
         if(!(tag instanceof CompoundTag c))return null;
         var fields=c.children();
         if(!CARRIED_KEYS.containsAll(fields.keySet())||!(fields.get("selector") instanceof CompoundTag selector)
                 ||!(fields.get("event_delay") instanceof IntTag delay)||delay.value()<0)return null;
         var s=selector.children();
         if(!SELECTOR_KEYS.containsAll(s.keySet())||!(s.get("tick") instanceof LongTag tick))return null;
-        Event current=fields.get("event") instanceof CompoundTag raw?event(raw,radius):null;
-        Event candidate=s.get("event") instanceof CompoundTag raw?event(raw,radius):null;
+        Event current=fields.get("event") instanceof CompoundTag raw?event(raw,radius,shrieker):null;
+        Event candidate=s.get("event") instanceof CompoundTag raw?event(raw,radius,shrieker):null;
         if(fields.containsKey("event")&&current==null||s.containsKey("event")&&candidate==null
                 ||current==null&&delay.value()!=0||current!=null&&delay.value()>(int)current.distance
                 ||candidate==null&&tick.value()!=-1)return null;
@@ -376,9 +385,72 @@ final class LiveSavedVibrations {
         return new Candidate(target,receiver,tag(null,0,event,now));
     }
 
+    /** Resolve only the known physical ordinary arrow's owner. The saved
+     * owner UUID alone is not proof of an admitted game-source identity. */
+    private boolean arrowResponsible(Event e){
+        if(arrowItems==null||arrowOnline.isEmpty())return false;
+        var f=e.raw.children();
+        UUID source=calcite.game.EntityUuids.read(f.get("source"));
+        UUID stored=calcite.game.EntityUuids.read(f.get("projectile_owner"));
+        if(source==null)return false;
+        for(var known:arrowItems.responsibleArrowSources(world.gameTime(),arrowOnline))
+            if(source.equals(known.uuid()))return stored==null||stored.equals(known.owner());
+        return false;
+    }
+    private void shriekerParticles(BlockPos pos,Event event,int delay,boolean select){
+        if(select)particle.send(event.from,pos,delay);
+        if(!reloaded.contains(pos)){
+            int initial=(int)event.distance;
+            double alpha=1.0-(double)delay/initial;
+            var from=event.from;
+            var next=new Vec3(from.x()+alpha*(pos.x()+.5-from.x()),from.y()+alpha*(pos.y()+.5-from.y()),from.z()+alpha*(pos.z()+.5-from.z()));
+            if(particle.send(next,pos,delay))reloaded.add(pos);
+        }
+    }
+    private boolean tickShrieker(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
+        // Flush pending state + listener transactions before reading the next
+        // cut, including a previously deferred activation continuation.
+        world.flush();
+        var f=row.children();
+        if(particle==null||!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return true;
+        var pos=new BlockPos(x.value(),y.value(),z.value());
+        if(!pos.chunk().equals(column))return true;
+        var current=world.state(pos);var actual=world.blockEntity(pos);
+        if(current.isEmpty()||actual.isEmpty()||!blocks.savedOrdinaryShrieker(current.getAsInt())||
+                !SHRIEKER.equals(actual.get().children().get("id")))return true;
+        row=actual.get();if(!soleRow(pos,row)||!(row.children().get("warning_level") instanceof IntTag warning)||
+                warning.value()<0||warning.value()>4)return true;
+        var data=carried(row.children().get("listener"),8,true);
+        if(data==null||!plausible(data.current,pos)||!plausible(data.candidate,pos))return true;
+        Event event=data.current,candidate=data.candidate;int delay=data.travel;long chosen=data.chosenAt;
+        boolean select=event==null&&candidate!=null&&chosenBy(chosen,world.gameTime());
+        if(select){event=candidate;delay=(int)candidate.distance;candidate=null;chosen=-1;}
+        if(event==null||!arrowResponsible(event))return true;
+        int remaining=countDown(delay);boolean arrives=remaining==0&&aroundTicking(pos);
+        boolean active=arrives&&blocks.savedShriekerInactive(current.getAsInt());
+        if(active&&!isolated(pos))return true;
+        final Event selected=event;final int initial=delay;
+        Runnable particles=()->shriekerParticles(pos,selected,initial,select);
+        if(select||remaining!=delay||arrives){
+            var next=tag(arrives?null:event,remaining,candidate,chosen);
+            if(active){
+                if(!blocks.activateSavedShrieker(pos,row,next,current.getAsInt(),particles))
+                    throw new IOException("saved ordinary shrieker activation lost its checked owner");
+                return true;
+            }
+            if(!world.blockEntityField(pos,"listener",next))throw new IOException("saved shrieker vibration lost its checked owner");
+        }
+        // Do not emit even a reload particle until the physical listener
+        // update (when one was needed) was accepted.
+        particles.run();
+        if(select||arrives||delay>0&&remaining>0)touched(pos);
+        return true;
+    }
+
     boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
         var f=row.children();
         Tag id=f.get("id");
+        if(SHRIEKER.equals(id))return tickShrieker(column,row);
         boolean calibrated=CALIBRATED.equals(id);
         if(!calibrated&&!SENSOR.equals(id))return false;
         var sensor=calibrated?CALIBRATED:SENSOR;

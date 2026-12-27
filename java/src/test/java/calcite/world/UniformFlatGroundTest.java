@@ -1,6 +1,7 @@
 package calcite.world;
 
 import calcite.wire.NbtCodec;
+import calcite.wire.PacketWriter;
 import calcite.wire.NbtCodec.*;
 import java.nio.file.*;
 import java.util.*;
@@ -23,8 +24,35 @@ public final class UniformFlatGroundTest {
                 "generator",new CompoundTag(Map.of("type",new StringTag("minecraft:flat"),"settings",settings))))))));
     }
 
-    private static int cases,totalOldTerrain,totalOldPasses,totalNbt,totalPackets;
+    private static int cases,totalOldTerrain,totalOldPasses,totalNbt,totalPackets,correctedPackets,correctedBytes;
+    private static byte[] solidSections(int state,int biome){
+        var out=new PacketWriter();
+        for(int sy=0;sy<24;sy++){
+            // Native Sub4Blocks.write_wire always sends four bits and both retained
+            // palette keys; every block points at the non-air key even when air is unused.
+            out.u16(4096).u16(0).u8(4).varInt(2).varInt(0).varInt(state);
+            for(int w=0;w<256;w++)out.i64(0x1111111111111111L);
+            out.u8(0).varInt(biome);
+        }
+        return out.toByteArray();
+    }
+    private static byte[] resizedSections(List<FlatWorldSettings.Layer> layers,int biome){
+        var reg=VanillaWorldRegistries.v26_4_1().blockStates();
+        var out=new PacketWriter();
+        // Native resize re-enumerates the 15 completed rows and the remaining air,
+        // then appends the last key; sending widens the five-bit storage to eight.
+        out.u16(4096).u16(0).u8(8).varInt(17);
+        for(int i=0;i<15;i++)out.varInt(reg.decode(new StringTag(layers.get(i).block())));
+        out.varInt(0).varInt(reg.decode(new StringTag(layers.getLast().block())));
+        for(int row=0;row<16;row++)for(int w=0;w<32;w++)out.i64(0x0101010101010101L*(row==15?16:row));
+        out.u8(0).varInt(biome);
+        for(int i=1;i<24;i++)out.u16(0).u16(0).u8(0).varInt(0).u8(0).varInt(biome);
+        return out.toByteArray();
+    }
     private static void compare(Path root,SurfaceAssets assets,Path facts,ChunkPos pos,String biome,List<FlatWorldSettings.Layer> layers)throws Exception{
+        compare(root,assets,facts,pos,biome,layers,0);
+    }
+    private static void compare(Path root,SurfaceAssets assets,Path facts,ChunkPos pos,String biome,List<FlatWorldSettings.Layer> layers,int corrected)throws Exception{
         var flat=new FlatWorldSettings(layers,biome,null,false,false);
         var old=FreshFlatDecoration.withoutStructures(pos,SEED,LEVEL,flat,assets,facts);
         var source=StockWorldGeneration.open(saved(OVER,layers,biome,false,false),OVER,assets,null,facts,null);
@@ -48,6 +76,9 @@ public final class UniformFlatGroundTest {
                 if(state!=0)for(int x=0;x<16;x++)for(int z=0;z<16;z++)nativeShape.setBlock(x,y0,z,state);
         }
         byte[] nativeSections=nativeShape.writePacketSections();
+        if(corrected==1)same(solidSections(reg.blockStates().decode(new StringTag(layers.getFirst().block())),biomeId),
+                nativeSections,"independent native full solid wire body");
+        if(corrected==2)same(resizedSections(layers,biomeId),nativeSections,"independent native palette width/order body");
         for(var p:a.keySet()){
             var x=a.get(p);var y=b.get(p);
             check(x.ticks().equals(y.ticks())&&x.structures().equals(y.structures())&&x.entities().equals(y.entities())
@@ -67,21 +98,36 @@ public final class UniformFlatGroundTest {
         }
         var aa=FreshStockLighting.finish(pos,a,true,SavedChunkTicks.stockOwner(),734);
         var bb=FreshStockLighting.finish(pos,b,true,SavedChunkTicks.stockOwner(),734);
-        var pkt=aa.full().packet().encode();same(pkt,bb.full().packet().encode(),"full wire");
+        var pkt=bb.full().packet().encode();
+        same(nativeSections,bb.full().packet().sections(),"wire from independent layer insertion");
+        if(corrected==0){same(aa.full().packet().encode(),pkt,"unchanged full wire");totalPackets+=pkt.length;}
+        else {
+            check(!Arrays.equals(aa.full().packet().encode(),pkt),"old packed wire discrepancy was not corrected");
+            correctedPackets++;correctedBytes+=pkt.length;
+        }
         var nbt=aa.document().bytes();same(nbt,bb.document().bytes(),"FULL NBT");
         try(var out=AnvilRegionFile.open(root,pos.regionX(),pos.regionZ(),true)){
             out.write(pos,bb.document().bytes(),AnvilCompression.DEFLATE,123456);
         }
         try(var in=AnvilRegionFile.openReadOnly(root,pos.regionX(),pos.regionZ())){
-            same(nbt,in.read(pos).orElseThrow(),"cold Anvil");
+            var raw=in.read(pos).orElseThrow();same(nbt,raw,"cold Anvil");
+            var dim=new SavedChunkFeed.Dimension(LEVEL.minY(),LEVEL.height()>>4,true);
+            var cold=SavedChunkFeed.decodeStock(ChunkNbtDocument.read(raw),dim);
+            // Disk packing compacts unused slots, independent of the live ground wire.
+            same(SavedChunkFeed.decodeStock(aa.document(),dim).world().writePacketSections(),
+                    cold.world().writePacketSections(),"cold packet palette");
         }
         var at=b.get(pos).terrain().column();var neighbor=b.get(new ChunkPos(pos.x()+1,pos.z())).terrain().column();
         int before=at.block(0,-64,0),other=neighbor.block(0,-64,0);
         at.setBlock(0,-64,0,before==0?1:0);
-        check(neighbor.block(0,-64,0)==other,"neighbor alias");
+        int otherBiome=neighbor.biome(0,-64,0);
+        at.setBiome(0,-64,0,(biomeId+1)%reg.biomes().size());
+        check(neighbor.block(0,-64,0)==other&&neighbor.biome(0,-64,0)==otherBiome,"neighbor alias");
         var again=source.begin(pos);while(again.advance()){}
-        check(again.take().orElseThrow().get(pos).terrain().column().block(0,-64,0)==before,"template alias");
-        cases++;totalOldTerrain+=oldTerrain;totalOldPasses+=oldPasses;totalPackets+=pkt.length;totalNbt+=nbt.length;
+        var next=again.take().orElseThrow().get(pos).terrain().column();
+        check(next.block(0,-64,0)==before&&next.biome(0,-64,0)==biomeId,"template alias");
+        same(nativeSections,next.writePacketSections(),"new request retained live palette");
+        cases++;totalOldTerrain+=oldTerrain;totalOldPasses+=oldPasses;totalNbt+=nbt.length;
     }
 
     public static void main(String[] args)throws Exception{
@@ -101,15 +147,33 @@ public final class UniformFlatGroundTest {
             for(var flags:List.of(new boolean[]{true,false},new boolean[]{false,true}))
                 check(StockWorldGeneration.open(saved(OVER,stone,"minecraft:plains",flags[0],flags[1]),OVER,surface,null,facts,null)
                         .begin(p) instanceof FreshFlatDecoration,"decoration/structure owner");
-            check(StockWorldGeneration.open(saved(OVER,List.of(layer(420,"stone")),"minecraft:plains",false,false),OVER,surface,null,facts,null)
-                    .begin(p) instanceof FreshFlatDecoration,"uniform non-air full sections have distinct native wire palette");
+            compare(root,surface,facts,new ChunkPos(-34,33),"minecraft:plains",List.of(layer(420,"stone")),1);
+            // Both holders materialize the same private snapshot concurrently, then edit one.
+            var solidSource=StockWorldGeneration.open(saved(OVER,List.of(layer(420,"stone")),"minecraft:plains",false,false),OVER,surface,null,facts,null);
+            try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
+                java.util.concurrent.Callable<WorldChunk> get=()->{
+                    var cohort=solidSource.begin(p);while(cohort.advance()){}
+                    return cohort.take().orElseThrow().get(p).terrain().column();
+                };
+                var left=pool.submit(get);var right=pool.submit(get);
+                var first=left.get();var second=right.get();
+                byte[] before=second.writePacketSections();
+                int stoneState=second.block(0,-64,0);
+                first.setBlock(0,-64,0,0);first.setBiome(0,-64,0,0);
+                check(second.block(0,-64,0)==stoneState,"concurrent prototype mutation");
+                same(before,second.writePacketSections(),"concurrent palette isolation");
+            }
+            var sixteen=List.of("bedrock","stone","dirt","grass_block","deepslate","andesite","diorite","granite",
+                    "cobblestone","mossy_cobblestone","bricks","stone_bricks","sandstone","red_sandstone","netherrack","end_stone")
+                    .stream().map(n->layer(1,n)).toList();
+            compare(root,surface,facts,new ChunkPos(65,-66),"minecraft:plains",sixteen,2);
             String other="minecraft:the_end";
             check(StockWorldGeneration.open(saved(other,stone,"minecraft:plains",false,false),other,surface,null,facts,null)
                     .begin(p) instanceof FreshFlatDecoration,"non-overworld");
             var base=StockWorldGeneration.open(saved(OVER,stone,"minecraft:plains",false,false),OVER,surface,null,facts,null);
             try{base.begin(new ChunkPos(30_000_000>>4,0));throw new AssertionError("boundary");}catch(IllegalArgumentException expected){}
-            System.out.printf("uniform ground: %d physical FULL/cold cases, %d legacy terrain + %d decoration passes -> %d owned columns; %d packet and %d NBT bytes exact%n",
-                    cases,totalOldTerrain,totalOldPasses,cases*9,totalPackets,totalNbt);
+            System.out.printf("uniform ground: %d physical FULL/cold cases, %d legacy terrain + %d decoration passes -> %d owned columns; %d unchanged packet bytes and %d NBT bytes exact; %d corrected native palette packets (%d bytes)%n",
+                    cases,totalOldTerrain,totalOldPasses,cases*9,totalPackets,totalNbt,correctedPackets,correctedBytes);
         }finally{try(var all=Files.walk(root)){for(var p:all.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 }

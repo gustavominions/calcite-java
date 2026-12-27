@@ -115,7 +115,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         }
         ground=kind==Kind.FLAT && this.dimension.equals("minecraft:overworld") && type.equals("minecraft:overworld")
                 && sky && level.minY()==-64 && level.height()==384 && !flat.varies(structures)
-                && UniformFlatGround.supports(flat,level) ? new UniformFlatGround(flat,level,seed) : null;
+                && UniformFlatGround.supports(flat) ? new UniformFlatGround(flat,level) : null;
     }
 
     public CompoundTag settings() { return settings; }

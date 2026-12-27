@@ -47,6 +47,16 @@ public final class RuntimePalette {
         add(initialValue);
     }
 
+    /** Preserve the live packet palette, including currently unused local slots.
+     * DiskData.pack() deliberately removes unused slots and is not a live clone. */
+    RuntimePalette copyExact(){
+        var result=new RuntimePalette(kind,registry,palette.isEmpty()?0:palette.getFirst());
+        result.palette=new ArrayList<>(palette);result.reverse=new HashMap<>(reverse);
+        result.values=values==null?null:new BitStorage(values.bits(),entries,values.words());
+        result.global=global;
+        return result;
+    }
+
     public Kind kind() { return kind; }
     public int registrySize() { return registry; }
     public int entries() { return entries; }

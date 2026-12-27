@@ -52,6 +52,13 @@ public final class TerrainHandoff {
         public List<List<Integer>> postProcessing() { return post; }
     }
 
+    /** Materialize the private stock flat ground without repacking its live palette.
+     * The retained quart/mark lists contain only immutable disk data and empty lists. */
+    static Unlit uniformGround(ChunkPos pos,WorldChunk prototype,List<RuntimePalette.DiskData> quarts,
+                                List<List<Integer>> post){
+        return new Unlit(pos,prototype.copyUniformGround(),quarts,post,ChunkProperties.vanilla26_4_1());
+    }
+
     /**
      * Materializes a flat, pre-decoration column using the provided ordered block facts.
      * Non-motion-blocking layers stay deferred, as in the stock flat generator. The result
