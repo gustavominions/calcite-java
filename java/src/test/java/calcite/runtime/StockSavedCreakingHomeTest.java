@@ -39,7 +39,7 @@ public final class StockSavedCreakingHomeTest {
         fields.put("z",new IntTag(p.z()));fields.put("keepPacked",new ByteTag((byte)0));fields.put("creaking",LiveItemEntities.uuidTag(uuid));
         return new CompoundTag(fields);
     }
-    private static final class Store implements TicketedStockChunks.Storage {
+    static final class Store implements TicketedStockChunks.Storage {
         final Path dir;Store(Path root)throws IOException{dir=root;Files.createDirectories(root);}
         Optional<ChunkNbtDocument> read(ChunkPos p)throws IOException{
             try(var f=AnvilRegionFile.openReadOnly(dir,p.regionX(),p.regionZ())){return ChunkNbtDocument.readFrom(f,p);}

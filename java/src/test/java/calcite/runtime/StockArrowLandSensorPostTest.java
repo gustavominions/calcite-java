@@ -128,6 +128,8 @@ public final class StockArrowLandSensorPostTest {
                             try{owner.flush(1,()->{});throw new AssertionError("expected sensor write refusal");}
                             catch(IOException expectedFailure){check(expectedFailure.getMessage().contains("landing selector refusal"),"actual terrain refusal");}
                             check(owner.pendingArrowLand(),"physical source committed; unfinished selector retained");
+                            try{owner.unload(COL);throw new AssertionError("pending receipt released");}
+                            catch(IllegalStateException held){check(owner.loadedColumns().contains(COL),"holder retained on refused unload");}
                             eq(trace,List.of());eq(world.blockEntity(SENSOR).orElseThrow(),sensorRow(EMPTY,5));
                             var physical=store.read(COL).entities().getFirst();
                             eq(physical.children().get("inGround"),new ByteTag((byte)1));eq(physical.children().get("shake"),new ByteTag((byte)7));

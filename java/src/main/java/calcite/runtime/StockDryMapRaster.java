@@ -3,7 +3,7 @@ package calcite.runtime;
 import calcite.world.WorldChunk;
 import java.util.Optional;
 
-/** One staged native MapData.update turn over existing dry FULL terrain.
+/** One staged native MapData.update turn over existing dry or ceiling FULL terrain.
  * No realm/chunk acquisition, banner mutation or partial publication. */
 final class StockDryMapRaster {
     @FunctionalInterface interface Read {
@@ -16,6 +16,7 @@ final class StockDryMapRaster {
     static Cut draw(StockMapScaling.MapData map,byte[] before,StockLockedMapDelivery.Pose p,int step,Read read){
         if(!map.dryRasterSource()||!map.dimension().equals(p.dimension())||read==null||before.length!=16384)return null;
         int scale=map.scale(),size=1<<scale,radius=128/size;
+        if(map.dimension().equals("minecraft:the_nether"))radius/=2; // proved stock ceiling realm
         long px=(int)Math.floor(p.x()-map.centerX())/size+64L,py=(int)Math.floor(p.z()-map.centerZ())/size+64L;
         // Only exact, nonoverflowing native i32 scan coordinates.
         if(px-radius<Integer.MIN_VALUE||px+radius>Integer.MAX_VALUE||

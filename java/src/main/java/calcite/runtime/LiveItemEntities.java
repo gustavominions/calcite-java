@@ -157,6 +157,8 @@ public final class LiveItemEntities {
         /** Loaded exact stock heart block/tag UUID relation; null if unavailable or ambiguous.
          * A receipt must not set Mob.heart_protects or authorize a teardown. */
         default Boolean savedCreakingHeartMatch(BlockPos home,UUID uuid){return null;}
+        /** Exact headless NoAI still-body geometry of the canonical stock creaking, no new queries. */
+        default boolean dryHeadlessCreakingStill(Vec3 feet){return false;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
         /** Neutral flat support across the complete horizontal carry and landing sweep. */
@@ -338,7 +340,12 @@ public final class LiveItemEntities {
     }
     private final Set<ChunkPos> headlessCushionColumns=new LinkedHashSet<>();
     record SavedCreakingHome(int entity,UUID uuid,ChunkPos source,BlockPos home,Optional<Boolean> heldHeartMatch){}
-    private record SavedCreakingRoot(int entity,CompoundTag original,StockSavedCreakingHome.Body body){}
+    private static final class SavedCreakingRoot {
+        final int entity;CompoundTag current;final StockSavedCreakingHome.Body body;
+        SavedCreakingRoot(int entity,CompoundTag current,StockSavedCreakingHome.Body body){
+            this.entity=entity;this.current=current;this.body=body;
+        }
+    }
     private final Set<ChunkPos> savedCreakingColumns=new LinkedHashSet<>();
     private boolean savedCreakingHomes;
     void bindSavedCreakingHomes(){
@@ -574,6 +581,8 @@ public final class LiveItemEntities {
                 column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support));continue;
             }
             var creaking=!savedCreakingHomes||itemBodySeeds==null?null:StockSavedCreakingHome.read(row,pos);
+            if(creaking==null&&savedCreakingHomes&&itemBodySeeds!=null)
+                creaking=StockSavedCreakingHome.terminalRoot(row,pos);
             if(creaking!=null&&opaqueStockIdentityAvailable(creaking.uuid(),pos)&&StockBelowWorldCushion.uniqueRoot(creaking.uuid(),snapshot.entities())){
                 // Mob.made also builds a live creaking Brain using its
                 // private body stream. Only reserve the constructor from
@@ -1603,9 +1612,13 @@ public final class LiveItemEntities {
             // Capture the order witness before another entity could die
             // or leave this owner during its ordinary turn.
             boolean cushionOrder=headlessCushionDue(cut)&&headlessCushionOrderKnown(cut);
+            // Native ordinary monster peaceful disposal precedes this
+            // tick_start lane; leave it and unsupported difficulty out.
+            ChunkPos orphanOwner=difficulty>0?isolatedCreakingOrphanOwner(cut):null;
             tickResidents(cut,gameTime,difficulty,includeNatural);
             tickBelowWorldCushions(cut);
             tickHeadlessCushions(cut,cushionOrder);
+            if(orphanOwner!=null&&orphanOwner.equals(isolatedCreakingOrphanOwner(cut)))tickCreakingOrphans(orphanOwner);
             tickFixedMaps(cut,gameTime);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
             return true;
@@ -1623,12 +1636,59 @@ public final class LiveItemEntities {
             if(col==null||!world.residentSearchAccessible(pos)||!storage.read(pos).digest().equals(col.saved.digest()))continue;
             for(var root:col.creakingRoots){
                 var id=root.body.uuid();
-                if(!col.untouched.contains(root.original)||!opaqueStockIdentityAvailable(id,pos)||!StockBelowWorldCushion.uniqueRoot(id,col.saved.entities()))continue;
+                if(!col.untouched.contains(root.current)||StockSavedCreakingHome.read(root.current,pos)==null
+                        ||!opaqueStockIdentityAvailable(id,pos)||!StockBelowWorldCushion.uniqueRoot(id,col.saved.entities()))continue;
                 out.add(new SavedCreakingHome(root.entity,id,pos,root.body.home(),Optional.ofNullable(world.savedCreakingHeartMatch(root.body.home(),id))));
             }
         }
         out.sort(java.util.Comparator.comparingInt(SavedCreakingHome::entity));
         return List.copyOf(out);
+    }
+    private ChunkPos isolatedCreakingOrphanOwner(PreparedResidents cut){
+        if(savedCreakingColumns.isEmpty()||!items.isEmpty()||!mobs.views().isEmpty()||!orbs.views().isEmpty()
+                ||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()||!arrows.views().isEmpty())return null;
+        ChunkPos selected=null;
+        for(var pos:cut.active){
+            var col=columns.get(pos);if(col==null)continue;
+            if(col.untouched.size()!=col.creakingRoots.size())return null;
+            if(col.creakingRoots.isEmpty())continue;
+            if(selected!=null)return null;
+            selected=pos;
+            for(var root:col.creakingRoots)if(StockSavedCreakingHome.terminalDeath(root.current)<0)return null;
+        }
+        return selected;
+    }
+    /** Native tick_start's unprotected health zero followed by the stock,
+     * non-tearing Living.living_tick_end death clock. This is a headless
+     * cold NoAI residue, not the live creaking protection/Brain owner. */
+    private void tickCreakingOrphans(ChunkPos pos)throws IOException{
+        var col=columns.get(pos);
+        if(col==null||!world.residentSearchAccessible(pos)||!storage.read(pos).digest().equals(col.saved.digest()))return;
+        // All roots must be supported in this isolated cut before any
+        // changes, including an actual loaded known heart mismatch;
+        // an unheld heart is not permission to retire the saved body.
+        for(var root:col.creakingRoots){
+            var id=root.body.uuid();
+            if(StockSavedCreakingHome.terminalDeath(root.current)<0||!col.untouched.contains(root.current)
+                    ||!opaqueStockIdentityAvailable(id,pos)||!StockBelowWorldCushion.uniqueRoot(id,col.saved.entities())
+                    ||world.savedCreakingHeartMatch(root.body.home(),id)!=Boolean.FALSE
+                    ||!world.dryHeadlessCreakingStill(StockSavedCreakingHome.position(root.current)))return;
+        }
+        for(var it=col.creakingRoots.iterator();it.hasNext();){
+            var root=it.next();int death=StockSavedCreakingHome.terminalDeath(root.current)+1;
+            int offset=col.untouched.indexOf(root.current);
+            if(offset<0)throw new IllegalStateException("lost canonical creaking owner");
+            if(death>=20){
+                // Native ordinary death event60 has no audience in this
+                // headless residue. Do not emit a tear-down or loot.
+                col.untouched.remove(offset);it.remove();pendingTransfers=true;
+            }else{
+                root.current=StockSavedCreakingHome.deathTurn(root.current,death);
+                col.untouched.set(offset,root.current);
+            }
+            dirty.add(pos);
+        }
+        if(col.creakingRoots.isEmpty())savedCreakingColumns.remove(pos);
     }
     private boolean opaqueStockIdentityAvailable(UUID uuid,ChunkPos pos){
         if(items.containsKey(uuid)||mobs.entityId(uuid)>=0||fixedFrameUuids.contains(uuid)
@@ -2057,7 +2117,7 @@ public final class LiveItemEntities {
     /** Call after a successful flush before retiring a terrain column. */
     public void unload(ChunkPos pos) {
         check();
-        if (dirty.contains(pos)) throw new IllegalStateException("item column still has unsaved changes");
+        if (dirty.contains(pos)||arrows.pendingLandAt(pos)) throw new IllegalStateException("item column still has unsaved changes or landing receipt");
         var removed=columns.remove(pos);
         if (removed!=null) {
             keptLocalColumns.remove(pos);

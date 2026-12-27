@@ -38,9 +38,10 @@ public final class SharedGeneratorCheckTest {
                     }
                 });
         check(result.equal()&&result.runs().size()==3&&checked[0]==6,"actual checker comparison "+result);
-        check(result.runs().getFirst().sharedPairs()==1&&result.runs().getFirst().peakActive()==1,
+        check(result.runs().getFirst().sharedPairs()==1&&result.runs().getFirst().sharedTerrainPairs()==0
+                &&result.runs().getFirst().sharedGeneratedTerrain()==sharedTerrain&&result.runs().getFirst().peakActive()==1,
                 "shared closure not consumed by actual baseline "+result);
-        for(var done:result.runs().subList(1,3))check(done.sharedPairs()==0&&done.peakActive()==2,"two actual independent workers "+done);
+        for(var done:result.runs().subList(1,3))check(done.sharedPairs()==0&&done.sharedTerrainPairs()==0&&done.sharedGeneratedTerrain()==0&&done.peakActive()==2,"two actual independent workers "+done);
         check(scratch.stream().noneMatch(Files::exists),"private scratch not retired");
         // Positive structure fixture (shipwreck) must not use the shared path.
         var structureAssets=new StockWorldGeneration.Structures(StructureAssets.open(inputs.structures(),inputs.vanillaBundle()),
@@ -59,7 +60,49 @@ public final class SharedGeneratorCheckTest {
         }catch(UnsupportedOperationException denied){
             check(denied.getMessage().contains("shared feature pass"),"wrong write guard "+denied);
             check(write.take().isEmpty(),"failed shared pass could publish");
+            check(write.forkAfterWrite().size()==2,"immutable terrain fork receipt");
+            try{write.forkAfterWrite();throw new AssertionError("twice-consumed terrain fork");}
+            catch(IllegalStateException consumed){}
         }
+        // Actual positive End decoration pair. Serial generation shares only
+        // the immutable bases; both completed feature owners are independent.
+        var c=new ChunkPos(2,0);var d=new ChunkPos(3,0);
+        int formerly=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(c,1)).size()
+                +FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(d,1)).size();
+        int reused=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(List.of(c,d),1)).size();
+        var writableBase=new HashMap<ChunkPos,byte[]>();var writableScratch=new ArrayList<Path>();
+        var entityBase=new ArrayList<Map<ChunkPos,List<calcite.wire.NbtCodec.CompoundTag>>>();
+        int[] writableBytes={0},writableChecked={0};
+        var writableResult=StockGeneratorChecker.check(inputs,42,"minecraft:the_end",
+                new Area(c.x()<<4,0,(d.x()<<4)+15,15),List.of(1,2),System.out::println,
+                (run,folder,entities)->{
+                    writableScratch.add(folder);entityBase.add(entities);
+                    for(var pos:List.of(c,d))try(var file=AnvilRegionFile.openReadOnly(folder,pos.regionX(),pos.regionZ())){
+                        var raw=file.read(pos).orElseThrow();var old=writableBase.putIfAbsent(pos,raw);
+                        if(old!=null)check(Arrays.equals(old,raw),"writable independent feature bytes "+pos+" "+run);
+                        writableBytes[0]+=raw.length;writableChecked[0]++;
+                    }
+                });
+        check(writableResult.equal()&&writableChecked[0]==6,"positive-feature checker comparison "+writableResult);
+        var serial=writableResult.runs().getFirst();
+        check(serial.sharedPairs()==0&&serial.sharedTerrainPairs()==1&&serial.sharedGeneratedTerrain()==reused,
+                "positive-feature checker regenerated bases "+serial);
+        for(var done:writableResult.runs().subList(1,3))check(done.sharedGeneratedTerrain()==0&&done.peakActive()==2,
+                "parallel independent feature owners "+done);
+        var named=entityBase.getFirst();
+        int generatedRows=named.values().stream().mapToInt(List::size).sum();
+        check(generatedRows>0,"missing positive generated entity control");
+        for(var list:named.values())for(var row:list)
+            check(new calcite.wire.NbtCodec.StringTag("minecraft:end_crystal").equals(row.children().get("id")),
+                    "unexpected positive generated entity");
+        for(var run:entityBase){
+            check(run.keySet().equals(named.keySet()),"generated entity owner positions differ");
+            for(var at:named.keySet())check(GeneratorChunkDifference.entities(named.get(at),run.get(at)),
+                    "native unnamed entity sidecars differ");
+        }
+        check(writableScratch.stream().noneMatch(Files::exists),"writable scratch not retired");
+        System.out.printf("positive-feature checker: %d->%d terrain steps, two independent feature cuts, %d FULL bodies (%d bytes), %d native-unnamed exact End crystal rows per run%n",
+                formerly,reused,writableChecked[0],writableBytes[0],generatedRows);
         System.out.printf("shared generator checker: %d terrain / %d passes -> %d terrain / %d passes, %d physical FULL bodies (%d bytes) equal, positive structure/writable feature/nonadjacent refused%n",
                 legacyTerrain,x.size()+y.size(),sharedTerrain,union.size(),checked[0],bytes[0]);
     }

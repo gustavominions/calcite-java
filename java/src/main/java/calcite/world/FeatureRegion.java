@@ -330,8 +330,11 @@ final class FeatureRegion {
     /** A detached rank-union pair may not assume its later passes were part
      * of either independent center's cut. Allow only observational passes. */
     FeatureRegion withSharedReadOnly(){sharedReadOnly=true;return this;}
+    static final class SharedWriteRequired extends UnsupportedOperationException{
+        SharedWriteRequired(){super("shared feature pass needs an independent writable owner");}
+    }
     private void refuseSharedWrite(){
-        if(sharedReadOnly)throw new UnsupportedOperationException("shared feature pass needs an independent writable owner");
+        if(sharedReadOnly)throw new SharedWriteRequired();
     }
 
     private boolean writableY(int y) { return !belowZeroWrites||(y>=-64&&y<0); }

@@ -20,8 +20,9 @@ public final class StockGeneratorChecker {
     private static final long PROGRESS_NANOS=10_000_000_000L;
     private StockGeneratorChecker(){}
     public record Run(int workers,boolean reversed){}
-    public record Done(Run run,int chunks,int peakActive,int sharedPairs){
-        public Done(Run run,int chunks,int peakActive){this(run,chunks,peakActive,0);}
+    public record Done(Run run,int chunks,int peakActive,int sharedPairs,int sharedTerrainPairs,int sharedGeneratedTerrain){
+        public Done(Run run,int chunks,int peakActive){this(run,chunks,peakActive,0,0,0);}
+        public Done(Run run,int chunks,int peakActive,int sharedPairs){this(run,chunks,peakActive,sharedPairs,0,0);}
     }
     public record Mismatch(ChunkPos chunk,Run baseline,Run compared,BlockPos at,
                            String kind,String before,String after,List<String> parts){
@@ -32,7 +33,7 @@ public final class StockGeneratorChecker {
         public boolean equal(){return mismatch==null;}
     }
     private record Center(ChunkPos pos,FreshStockLighting.Storage full){}
-    private record GeneratedGroup(List<Center> centers,boolean shared){}
+    private record GeneratedGroup(List<Center> centers,boolean sharedFeatures,int sharedTerrainSteps){}
     /** Package-private verification seam: the completed physical run, while
      * still private, before its comparison/cleanup. The public CLI uses no probe. */
     @FunctionalInterface interface Witness {
@@ -123,7 +124,7 @@ public final class StockGeneratorChecker {
         var working=new AtomicInteger();var peak=new AtomicInteger();
         var entities=new HashMap<ChunkPos,List<CompoundTag>>();
         var pois=new HashMap<ChunkPos,Map<Integer,PoiChunkData.Section>>();
-        long last=System.nanoTime();int made=0,sharedPairs=0;
+        long last=System.nanoTime();int made=0,sharedPairs=0,sharedTerrainPairs=0,sharedGeneratedTerrain=0;
         // Native requests batches of up to 1024. Only this thread owns the
         // private Anvil directories; workers hand completed immutable documents
         // back, so adjacent writes cannot race at a region header.
@@ -155,7 +156,10 @@ public final class StockGeneratorChecker {
                         });
                     }
                     for(int j=0;j<submitted;j++){
-                        var group=work.take().get();if(group.shared())sharedPairs++;
+                        var group=work.take().get();
+                        if(group.sharedFeatures())sharedPairs++;
+                        else if(group.sharedTerrainSteps()>0)sharedTerrainPairs++;
+                        sharedGeneratedTerrain+=group.sharedTerrainSteps();
                         for(var result:group.centers()){
                             var pos=result.pos();var full=result.full();
                             try(var file=AnvilRegionFile.open(region,pos.regionX(),pos.regionZ(),true)){
@@ -179,20 +183,20 @@ public final class StockGeneratorChecker {
             }
         }
         if(made!=order.size())throw new IOException("generator check did not save every chunk");
-        return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs),Map.copyOf(entities),Map.copyOf(pois));
+        return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain),Map.copyOf(entities),Map.copyOf(pois));
     }
     private static GeneratedGroup generateGroup(StockWorldGeneration owner,List<ChunkPos> positions)throws IOException{
         var results=new ArrayList<Center>();
         if(positions.size()==2){
             var shared=owner.detachedPair(positions);
             if(shared.isPresent()){
-                var bodies=shared.orElseThrow();
+                var pair=shared.orElseThrow();var bodies=pair.bodies();
                 for(var center:positions)results.add(new Center(center,Objects.requireNonNull(bodies.get(center))));
-                return new GeneratedGroup(List.copyOf(results),true);
+                return new GeneratedGroup(List.copyOf(results),pair.sharedFeatures(),pair.terrainSteps());
             }
         }
         for(var position:positions)results.add(generate(owner,position));
-        return new GeneratedGroup(List.copyOf(results),false);
+        return new GeneratedGroup(List.copyOf(results),false,0);
     }
 
     private static Center generate(StockWorldGeneration owner,ChunkPos pos)throws IOException{

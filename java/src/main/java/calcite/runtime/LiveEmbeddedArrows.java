@@ -172,9 +172,12 @@ final class LiveEmbeddedArrows {
     List<CompoundTag> save(ChunkPos column){
         return rows.values().stream().filter(a->a.column().equals(column)).map(Arrow::save).toList();
     }
+    boolean pendingLandAt(ChunkPos column){
+        for(var land:pendingLand)if(ChunkPos.containing(land.at.x(),land.at.z()).equals(column))return true;
+        return false;
+    }
     void unload(ChunkPos column){
-        for(var land:pendingLand)if(ChunkPos.containing(land.at.x(),land.at.z()).equals(column))
-            throw new IllegalStateException("arrow landing receipt still held");
+        if(pendingLandAt(column))throw new IllegalStateException("arrow landing receipt still held");
         rows.values().removeIf(a->a.column().equals(column));
     }
     List<View> views(){return rows.values().stream().map(Arrow::view).toList();}

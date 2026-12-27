@@ -393,10 +393,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return expected==null?equals(next):expected.equals(next);
         }
 
-        /** Initial real raster profile: ordinary Overworld map, no
-         * plugin, frame or banner index to mutate during drawing. */
+        /** Bounded stock dry Overworld / deterministic Nether ceiling
+         * raster profile, no plugin, frame or banner index. */
         public boolean dryRasterSource(){
-            return !locked&&dimension.equals("minecraft:overworld")&&contents.banners()==null&&
+            return !locked&&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether"))&&
+                    contents.banners()==null&&
                     contents.frames()==null&&contents.marks()==null;
         }
         MapData withDryRaster(byte[] pixels){

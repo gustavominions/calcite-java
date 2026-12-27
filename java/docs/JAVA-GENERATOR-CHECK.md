@@ -111,13 +111,22 @@ for the stock normal settings and up to eight workers, whenever the batch
 still supplies enough jobs for every requested worker.
 Its single rank-ordered dependency closure is the union of both centers'
 required passes. Original stock structures must have no starts or reference
-influence anywhere in the closure. Feature passes must be observational:
+influence anywhere in the closure. Feature passes may share that union only while observational:
 a block/marker, tick, entity or block-entity write attempt refuses the
-shared owner before publishing anything. This matters because an added
-later pass might otherwise change another center's halo. Refused jobs use
-the former independent generator. A shared job only returns the two
-independent finished storage documents; its mutable terrain never leaves
-that job and no live ticket has access to this path.
+shared mutable owner before publishing anything. This matters because an
+added later pass might otherwise change another center's halo.
+
+The complete immutable pre-decoration terrain of a refused write is
+retained as a single-use receipt. Instead of regenerating it, two ordinary
+independent feature owners construct their own mutable chunks from those
+same bases, with independent resolvers, placement state, seeds and
+original rank cuts. All shared mutable bodies/marks/feature caches are
+discarded. Each independent owner must consume its entire admitted base
+map with zero new terrain jobs. A positive structure influence or a
+different unsupported operation still uses the former fully independent
+generator. Shared jobs only return the two independently finished storage
+documents; no mutable terrain/receipt leaves the job and no live ticket
+has access to this path.
 
 `SharedGeneratorCheckTest` requests two adjacent ordinary stock End gap
 centers with widths 1/2/reversed-2. The serial worker admits one real shared
@@ -125,7 +134,19 @@ job: 450 independent terrain steps / 188 passes become 270 terrain steps /
 118 observational passes. Each parallel run still uses both workers. All
 six physically saved FULL NBT bodies (23,880 bytes) match byte for byte
 for their positions, sidecars agree, and scratch folders retire. A known
-positive shipwreck structure pair, a nonadjacent pair and an actual End
-feature-write attempt refuse the shared owner. This is a bounded shared
-checker ownership port, not native general scheduler parity, arbitrary
+positive shipwreck structure pair and a nonadjacent pair refuse the lease.
+An actual End feature-write attempt refuses the observational union; its
+immutable-bases fork cannot be consumed twice.
+
+The separate positive End spike pair (2,0)/(3,0) then runs through the
+real checker using the shared-terrain, independent-features path. It
+generates 225 immutable terrain bases instead of 450 independent jobs
+and performs each original writable feature cut, rather than merging
+their potentially interfering writes. Across widths 1/2/reversed-2,
+six FULL NBT bodies (167,019 bytes) match exactly, including the
+existing spike features, and one actual generated End crystal sidecar
+row per run matches under native `render.generator.unnamed` (only its
+generated UUID is ignored). This does not add any new entity-generation
+admission. The two parallel workers still run their independent controls.
+The slice is not native general mutable scheduler parity, arbitrary
 shared feature writes, live pregen admission or an elapsed speed benchmark.

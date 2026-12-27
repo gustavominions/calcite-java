@@ -1078,15 +1078,17 @@ public final class PreparedWorldPlay implements AutoCloseable {
 
     private Optional<calcite.world.WorldChunk.DryMapPixel> stockMapDryPixel(String dimension,int x,int z,int scale){
         // The only terrain capability is this actual player's current
-        // held stock non-ceiling level; never resolve another realm or
-        // load a chunk for a map. No custom world facts are inferred.
-        if(ticketWorld==null||ticketLevel==null||entry==null||!dimension.equals("minecraft:overworld")||
+        // held stock level; never resolve another realm or load a
+        // chunk for a map. Verify the real dimension type/ceiling.
+        if(ticketWorld==null||ticketLevel==null||entry==null||
                 !dimension.equals(currentDimension(entry.join().dimension()))||world.dataPacks().hasWorldChanges())
             return Optional.empty();
+        boolean ceiling=dimension.equals("minecraft:the_nether");
+        if(!ceiling&&!dimension.equals("minecraft:overworld"))return Optional.empty();
         boolean ordinary=world.realms().stream().anyMatch(r->r.name().equals(dimension)&&
-                r.type().equals("minecraft:overworld")&&!r.ceiling());
+                r.type().equals(dimension)&&r.ceiling()==ceiling);
         if(!ordinary)return Optional.empty();
-        return ticketLevel.stockDryMapPixel(x,z,scale);
+        return ceiling?ticketLevel.stockCeilingMapPixel(x,z,scale):ticketLevel.stockDryMapPixel(x,z,scale);
     }
 
     /** Drive at the caller's recorded owner time in milliseconds. */

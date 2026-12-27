@@ -559,6 +559,12 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.stockDryMapPixel(worldX,worldZ,scale);
     }
 
+    /** Owner-local ceiling map sample. The drawing owner must prove
+     * that this is the map's matching actual stock ceiling realm. */
+    Optional<calcite.world.WorldChunk.DryMapPixel> stockCeilingMapPixel(int worldX,int worldZ,int scale){
+        check();return chunks.stockCeilingMapPixel(worldX,worldZ,scale);
+    }
+
     /** Whether the motion-blocking heightmap leaves this position open to the sky. */
     boolean skyExposed(BlockPos pos) {
         check();

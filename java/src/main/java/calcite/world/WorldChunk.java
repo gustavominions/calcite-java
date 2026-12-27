@@ -131,6 +131,20 @@ public final class WorldChunk {
     }
     private static final class DryMapFacts {
         static final int BEDROCK=SurfaceAssets.state("minecraft:bedrock");
+        static final int DIRT_COLOR=SavedMapColors.stateNumber(SurfaceAssets.state("minecraft:dirt"));
+        static final int STONE_COLOR=SavedMapColors.stateNumber(SurfaceAssets.state("minecraft:stone"));
+    }
+    /** Native ceiling branch samples the global aligned block origin
+     * through its wrapping i32 dirt/stone hash, not the terrain's
+     * actual blocks. The existing holder is still required by its caller. */
+    public Optional<DryMapPixel> stockCeilingMapPixel(int worldX,int worldZ,int scale){
+        if(scale<0||scale>4||properties.stateCount()!=ChunkProperties.vanilla26_4_1().stateCount())return Optional.empty();
+        int size=1<<scale;
+        if(((worldX|worldZ)&(size-1))!=0)return Optional.empty();
+        int noise=worldX+worldZ*231871;
+        noise=noise*noise*31287121+noise*11;
+        int color=((noise>>20)&1)==0?DryMapFacts.DIRT_COLOR:DryMapFacts.STONE_COLOR;
+        return Optional.of(new DryMapPixel(color,100.0,size));
     }
     public Optional<DryMapPixel> stockDryMapPixel(int x,int z,int scale){
         if(scale<0||scale>4||properties.stateCount()!=ChunkProperties.vanilla26_4_1().stateCount())return Optional.empty();

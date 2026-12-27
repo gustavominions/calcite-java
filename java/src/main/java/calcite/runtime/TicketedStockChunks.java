@@ -930,6 +930,14 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return lighting.column(pos).flatMap(held->held.world().stockDryMapPixel(x&15,z&15,scale));
     }
 
+    /** The native ceiling noise still requires the current published
+     * FULL body at this global pixel origin. It needs no terrain reads. */
+    Optional<calcite.world.WorldChunk.DryMapPixel> stockCeilingMapPixel(int x,int z,int scale){
+        check();var pos=new ChunkPos(x>>4,z>>4);var current=sendable(pos);
+        if(current==null||current.full.document()==null)return Optional.empty();
+        return lighting.column(pos).flatMap(held->held.world().stockCeilingMapPixel(x,z,scale));
+    }
+
     /** Mutable world data belongs to the tick owner and is retired with its ticket. */
     Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos position)throws IOException {
         check();drainInhabitedAt(position);
