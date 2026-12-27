@@ -117,6 +117,7 @@ final class LiveAnalogOutputs {
     OptionalInt output(BlockPos pos,int state,Direction towardComparator) {
         String block=name.apply(state), path=block.startsWith("minecraft:")?block.substring(10):block;
         if(path.equals("jukebox")&&jukeboxes!=null)return OptionalInt.of(jukeboxes.comparator(pos));
+        if(path.equals("crafter"))return StockEmptyCrafter.signal(world,pos,state);
         if(path.equals("cake"))return OptionalInt.of((7-prop(state,"bites",0))*2);
         if(path.endsWith("_candle_cake"))return OptionalInt.of(14);
         if(path.equals("composter")||path.equals("water_cauldron")||path.equals("powder_snow_cauldron"))

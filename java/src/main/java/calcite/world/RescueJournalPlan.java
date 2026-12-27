@@ -30,6 +30,12 @@ final class RescueJournalPlan {
     private static final Pattern COMPONENT = Pattern.compile("[a-z0-9_.-]+");
     private static final Pattern PLAYER = Pattern.compile("players/data/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.dat");
     private static final Pattern TIMED_COMMAND_STORAGE=Pattern.compile("data/([a-z0-9_.-]+)/command_storage\\.dat");
+    private static final Pattern SCALAR_OBJECTIVE=Pattern.compile("[A-Za-z0-9_.-]{1,128}");
+    private static final Pattern SCALAR_HOLDER=Pattern.compile("[A-Za-z0-9_#.-]{1,128}");
+    private static final Set<String> SCOREBOARD_FIELDS=Set.of("Objectives","PlayerScores","DisplaySlots","Teams");
+    private static final Set<String> OBJECTIVE_FIELDS=Set.of("Name","CriteriaName","DisplayName","RenderType","display_auto_update");
+    private static final Set<String> SCORE_FIELDS=Set.of("Name","Objective","Score","Locked");
+    private static final Set<String> DISPLAY_SLOTS=Set.of("list","sidebar","below_name");
     private static final Pattern COLUMN = Pattern.compile("c\\.(-?[0-9]+)\\.(-?[0-9]+)\\.chunk");
 
     private RescueJournalPlan() {}
@@ -256,10 +262,12 @@ final class RescueJournalPlan {
     }
 
     static boolean timedStopwatchesKey(String key){return key.equals("data/minecraft/stopwatches.dat");}
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES}
+    static boolean timedScoreboardKey(String key){return key.equals("data/minecraft/scoreboard.dat");}
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
+        if(timedScoreboardKey(key))return TimedSavedKind.SCOREBOARD;
         return null;
     }
 
@@ -382,7 +390,7 @@ final class RescueJournalPlan {
                         for(var row:contents.children().entrySet())
                             if(!row.getKey().matches("[a-z0-9/_.-]+")||!(row.getValue() instanceof CompoundTag))
                                 throw new IOException("native timed command storage has an unsupported contents entry");
-                    }else{
+                    }else if(timedSaved==TimedSavedKind.STOPWATCHES){
                         // Native world.stopwatches.pack writes canonical IDs
                         // and elapsed i64 values. A partial or alias-numeric
                         // load is not an exact saved owner cut for recovery.
@@ -397,7 +405,7 @@ final class RescueJournalPlan {
                                 throw new IOException("native timed stopwatches has an unsupported saved ID",malformed);
                             }
                         }
-                    }
+                    }else validateTimedScalarScoreboard(data);
                 }
             }
             case TERRAIN -> {
@@ -415,6 +423,60 @@ final class RescueJournalPlan {
         }
         if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
             throw new IOException("record data version does not match");
+    }
+
+    private static List<Tag> scoreboardRows(Map<String,Tag> fields,String key)throws IOException{
+        var tag=fields.get(key);
+        if(tag==null)return List.of(); // Native pack omits empty lists.
+        if(!(tag instanceof ListTag rows)||(rows.elementType()!=10&&
+                !(rows.elementType()==0&&rows.elements().isEmpty())))
+            throw new IOException("native timed scoreboard has invalid "+key);
+        return rows.elements();
+    }
+    private record ScoreIdentity(String holder,String objective){}
+    /** Bounded scalar scoreboard save, independent of command execution.
+     * The native pack omits default/empty fields while the current stock
+     * Java owner can explicitly retain the dummy criterion and empty lists.
+     * Rich components/formats, teams, custom criteria and partial records
+     * are not guessed into a valid saved owner cut. */
+    private static void validateTimedScalarScoreboard(CompoundTag data)throws IOException{
+        var fields=data.children();
+        if(!SCOREBOARD_FIELDS.containsAll(fields.keySet())
+                ||!scoreboardRows(fields,"Teams").isEmpty())
+            throw new IOException("native timed scoreboard has unsupported fields or teams");
+        var objectives=new HashSet<String>();
+        for(var tag:scoreboardRows(fields,"Objectives")){
+            if(!(tag instanceof CompoundTag row))throw new IOException("native timed scoreboard has invalid objective");
+            var value=row.children();var criteria=value.get("CriteriaName");var render=value.get("RenderType");
+            if(!OBJECTIVE_FIELDS.containsAll(value.keySet())
+                    ||!(value.get("Name") instanceof StringTag name)||!SCALAR_OBJECTIVE.matcher(name.value()).matches()
+                    ||!objectives.add(name.value())
+                    ||!(value.get("DisplayName") instanceof StringTag display)||display.value().length()>32767
+                    ||criteria!=null&&!new StringTag("dummy").equals(criteria)
+                    ||render!=null&&!new StringTag("integer").equals(render)&&!new StringTag("hearts").equals(render)
+                    ||value.containsKey("display_auto_update")&&!new ByteTag((byte)1).equals(value.get("display_auto_update")))
+                throw new IOException("native timed scoreboard has unsupported or duplicate objective");
+        }
+        var scores=new HashSet<ScoreIdentity>();
+        for(var tag:scoreboardRows(fields,"PlayerScores")){
+            if(!(tag instanceof CompoundTag row))throw new IOException("native timed scoreboard has invalid score");
+            var value=row.children();
+            if(!SCORE_FIELDS.containsAll(value.keySet())
+                    ||!(value.get("Name") instanceof StringTag holder)||!SCALAR_HOLDER.matcher(holder.value()).matches()
+                    ||!(value.get("Objective") instanceof StringTag objective)||!objectives.contains(objective.value())
+                    ||!scores.add(new ScoreIdentity(holder.value(),objective.value()))
+                    ||value.containsKey("Score")&&(!(value.get("Score") instanceof IntTag points)||points.value()==0)
+                    ||value.containsKey("Locked")&&!new ByteTag((byte)1).equals(value.get("Locked")))
+                throw new IOException("native timed scoreboard has unsupported or duplicate scalar score");
+        }
+        var displays=fields.get("DisplaySlots");
+        if(displays!=null){
+            if(!(displays instanceof CompoundTag slots))throw new IOException("native timed scoreboard has invalid display slots");
+            for(var row:slots.children().entrySet())
+                if(!DISPLAY_SLOTS.contains(row.getKey())
+                        ||!(row.getValue() instanceof StringTag name)||!objectives.contains(name.value()))
+                    throw new IOException("native timed scoreboard has unsupported display slot");
+        }
     }
 
     /** Native rescue.record_problem's terrain fields, also checked before

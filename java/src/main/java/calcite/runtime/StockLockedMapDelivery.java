@@ -276,10 +276,10 @@ final class StockLockedMapDelivery {
     /** The actual item-use ingress supplies this one already-verified
      * selected map and physical banner. It never joins a holder or
      * sends anything: the ordinary map recipient turn remains owner. */
-    boolean toggleBanner(Stack stack,String dimension,StockDryMapRaster.Banner banner,OptionalLong time)throws IOException{
+    boolean toggleBanner(StockPlayInventoryOwner actor,Stack stack,String dimension,StockDryMapRaster.Banner banner,OptionalLong time)throws IOException{
         check();
         var row=map(stack);
-        if(row==null||row.item()!=FILLED_MAP||stack.patch().size()!=1||row.target()!=null||row.unsupportedNamed()||
+        if(actor==null||!Objects.equals(actor.held(),stack)||row==null||row.item()!=FILLED_MAP||stack.patch().size()!=1||row.target()!=null||row.unsupportedNamed()||
                 refused.contains(row.id())||unreadable.contains(row.id())||savedDecorationLocks.containsKey(row.id())||
                 unknownFrameObservation||observedPhysicalFrameMaps.contains(row.id())||banner==null)return false;
         var before=read(row.id());
@@ -288,6 +288,7 @@ final class StockLockedMapDelivery {
         var at=new calcite.game.BlockPos(banner.x(),banner.y(),banner.z());
         var after=before.toggleLiteralBanner(at,banner.color(),banner.name());if(after==null)return false;
         var held=state.get(row.id());boolean created=false;
+        if(!before.locked()&&!unlockedBannerPartner(row.id(),before,after,held,actor,banner))return false;
         if(held==null){
             var saved=StockSavedMapDecorations.read(before.contents());if(saved==null)return false;
             held=new MapState(row.id(),before,saved,false);created=true;
@@ -304,6 +305,34 @@ final class StockLockedMapDelivery {
                 Optional.ofNullable(banner.name()),true,time);
         if(created)state.put(row.id(),held);
         return true;
+    }
+    /** Unlocked marker mutation shares the already existing map
+     * raster owner; it cannot register a carrier or acquire any draw
+     * authority. The clicking actual inventory must have its current
+     * holding, its matching active guard, and its admitted read path.
+     * Every other potential hand draw remains under the same guard
+     * proof. A non-ceiling marker also requires the existing exact
+     * banner-check capability, not a pixel-only lambda. */
+    private boolean unlockedBannerPartner(int id,StockMapScaling.MapData before,StockMapScaling.MapData after,
+            MapState held,StockPlayInventoryOwner actor,StockDryMapRaster.Banner banner){
+        if(held==null||held.data!=before||held.partialSavedProjection||!managedDrawOwners(id,after))return false;
+        boolean checks=!after.dimension().equals("minecraft:the_nether");
+        for(var c:carriers){
+            if(checks&&possibleHandDraw(id,after,c.inventory,c.inPlay,c::pose)&&
+                    (c.dry==null||!c.dry.bannerChecks()))return false;
+        }
+        for(var c:carriers){
+            if(c.inventory!=actor||held.find(c)==null||!compatibleDrawingCarrier(id,before,c))continue;
+            var pose=c.pose();boolean matched=false;
+            for(var guard:frameDrawGuards)if(guard.inventory==actor&&guard.active.getAsBoolean()&&
+                    pose.equals(validPose(guard.pose.get()))){matched=true;break;}
+            if(!matched)return false;
+            // Reconfirm the same physical clicked coordinate through
+            // this exact admitted act of drawing's existing owner.
+            return !checks||c.dry.bannerChecks()&&
+                    c.dry.banner(before.dimension(),banner)==StockDryMapRaster.BannerMatch.SAME;
+        }
+        return false;
     }
     private static boolean hasMapId(Stack stack,int id){
         var row=map(stack);return row!=null&&row.id()==id;

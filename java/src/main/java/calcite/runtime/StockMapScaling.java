@@ -470,11 +470,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     Objects.equals(next.contents.frames(),packedRasterFrames());
         }
 
-        /** Bounded existing stock locked map: literal banner
+        /** Bounded existing stock map: literal banner
          * index only, no frame/guest rows. ≤7 raw rows retain the native
          * default 16-bin order across both insertion and removal. */
         public boolean literalBannerToggleSource(){
-            if(!locked||contents.frames()!=null||contents.marks()!=null||
+            if(!locked&&(!tracking||!dryRasterSource())||contents.frames()!=null||contents.marks()!=null||
                     !Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
                     !canonicalFrameBanners()||bannerCount()>7)return false;
             if(contents.banners()!=null)for(var raw:((ListTag)contents.banners()).elements()){
@@ -582,8 +582,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
     void tickFixedFrame(String dimension,LiveItemEntities.FixedMapReceipt frame)throws java.io.IOException{
         delivery().tickFixedFrame(dimension,frame);
     }
-    boolean toggleBanner(Stack stack,String dimension,StockDryMapRaster.Banner banner,java.util.OptionalLong time)throws java.io.IOException{
-        return delivery().toggleBanner(stack,dimension,banner,time);
+    boolean toggleBanner(StockPlayInventoryOwner actor,Stack stack,String dimension,StockDryMapRaster.Banner banner,java.util.OptionalLong time)throws java.io.IOException{
+        return delivery().toggleBanner(actor,stack,dimension,banner,time);
     }
     boolean replaceBanner(int id,MapData before,MapData after,calcite.game.BlockPos at,int color,Tag name){
         return store.replaceBanner(id,before,after,at,color,name);

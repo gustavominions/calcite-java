@@ -128,7 +128,7 @@ public final class LiveBlockUseIngress {
                 inventory.tableOpen())return false;
         var banner=world.stockMapBannerAt(click.hit().pos(),click.state());if(banner==null)return false;
         try{
-            if(!bannerMapOwner.toggleBanner(click.held(),bannerMapDimension,banner,bannerMapTime.get()))return false;
+            if(!bannerMapOwner.toggleBanner(inventory,click.held(),bannerMapDimension,banner,bannerMapTime.get()))return false;
         }catch(IOException failure){throw new UncheckedIOException(failure);}
         inventory.countUsed(click.held().item());return true;
     }

@@ -508,6 +508,42 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         double vx=velocity.x()*.75,vy=velocity.y()*.75,vz=velocity.z()*.75;
         return switch(best){case 0,1->new Vec3(vx,vy,out);case 2,3->new Vec3(out,vy,vz);default->new Vec3(vx,out,vz);};
     }
+    private boolean inertEscapeCube(int state){
+        if(state<0||state>=shapes.stateCount()||!ResidentSpawnPosition.fullCollision(state))return false;
+        String key=registry.commandText(state);
+        return key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
+                ||key.equals("minecraft:grass_block[snowy=false]");
+    }
+    @Override public boolean savedItemEscapeCandidate(Vec3 position){
+        if(!shapes.pinnedStock()||residentFluids==null||grazingEdits==null||level.hasRegisteredPlayers())return false;
+        // At physical admission only a genuinely overlapping neutral cube
+        // earns a private stream. Ordinary air items do not pay a shell scan.
+        var box=box(position).deflate(1e-7);
+        for(int z=floor(box.minZ());z<=floor(box.maxZ());z++)for(int y=floor(box.minY());y<=floor(box.maxY());y++)
+            for(int x=floor(box.minX());x<=floor(box.maxX());x++){
+                var state=level.block(new BlockPos(x,y,z));
+                if(state.isPresent()&&inertEscapeCube(state.getAsInt())&&box.intersects(new Aabb(x,y,z,x+1.,y+1.,z+1.)))return true;
+            }
+        return false;
+    }
+    @Override public Vec3 savedItemEscape(Vec3 position,Vec3 velocity,calcite.world.WorldgenRandom.Legacy random){
+        if(level.hasRegisteredPlayers()||grazingEdits==null||!grazingEdits.stablePassiveSupport()
+                ||Math.abs(velocity.x())>.31||Math.abs(velocity.y())>.31||Math.abs(velocity.z())>.31)return null;
+        // A closest-space draw changes one component to at most .3F and
+        // scales the other two by .75. The complete two-block shell about
+        // the start contains the five side queries, all possible endpoints
+        // and the fluid/inside/border collision footprint without loading.
+        var bounds=simpleDryCover(position,.25,.25,new Vec3(0,0,0));
+        if(bounds==null)return null;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=bounds.z0;z<=bounds.z1;z++)for(int y=bounds.y0;y<=bounds.y1;y++)for(int x=bounds.x0;x<=bounds.x1;x++){
+                var state=reads.state(new BlockPos(x,y,z));if(state.isEmpty())return null;
+                int id=state.getAsInt();if(climbExitAir(id))continue;
+                if(!inertEscapeCube(id)||residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return null;
+            }
+        }
+        return itemEscape(position,velocity,random);
+    }
     private boolean fullEscapeBlock(BlockPos at,int state){
         if(ResidentPistonShape.moving(state)){var moved=piston(at);return moved!=null&&moved.whole();}
         if(grazingEdits!=null&&ResidentSpawnPosition.lidded(state)&&grazingEdits.lids.progress(at)>0)return false;

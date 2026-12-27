@@ -12,6 +12,9 @@ final class StockDryMapRaster {
     @FunctionalInterface interface Read {
         Optional<WorldChunk.DryMapPixel> pixel(String dimension,int x,int z,int scale);
         default BannerMatch banner(String dimension,Banner banner){return BannerMatch.UNKNOWN;}
+        /** Existing owner-local banner capability, never inferred from
+         * a pixel-only reader. Required for an unlocked toggle partner. */
+        default boolean bannerChecks(){return false;}
     }
     record Banner(String key,int x,int y,int z,int color,Tag name){}
     enum BannerMatch { SAME, GONE, UNKNOWN }

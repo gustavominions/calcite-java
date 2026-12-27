@@ -1,0 +1,103 @@
+package calcite.runtime;
+
+import calcite.game.BlockPos;
+import calcite.wire.NbtCodec.*;
+import calcite.world.ChunkPos;
+import calcite.world.VanillaWorldRegistries;
+import java.io.IOException;
+import java.util.*;
+
+/** Actual held, canonical empty CrafterBlock. No recipes, slots or loot ingress. */
+final class StockEmptyCrafter {
+    private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
+    private static final int KIND=R.blockTypeId("minecraft:crafter"),FIRST=first(KIND),END=first(KIND+1);
+    private static int first(int kind){
+        int lo=0,hi=R.blockStates().size();
+        while(lo<hi){int mid=lo+(hi-lo)/2;if(R.blockType(mid)<kind)lo=mid+1;else hi=mid;}
+        return lo;
+    }
+    private static final byte[] FLAGS=flags();
+    private static byte[] flags(){
+        var out=new byte[END-FIRST];for(int s=FIRST;s<END;s++){
+            var name=R.commandText(s);out[s-FIRST]=(byte)((name.contains("triggered=true")?1:0)|(name.contains("crafting=true")?2:0));
+        }
+        return out;
+    }
+    private static final StringTag ID=new StringTag("minecraft:crafter");
+    private static final Set<String> FIELDS=Set.of("id","x","y","z","Items","disabled_slots","triggered","crafting_ticks_remaining");
+    private final LivePlayWorld world;
+    private final TicketedStockLevel level;
+    private final LiveBlockUpdates blocks;
+    private final LiveFluidWorld fluids;
+    StockEmptyCrafter(LivePlayWorld world,TicketedStockLevel level,LiveBlockUpdates blocks,LiveFluidWorld fluids){
+        this.world=world;this.level=level;this.blocks=blocks;this.fluids=fluids;
+    }
+    static boolean handles(int state){return state>=FIRST&&state<END;}
+    private static int field(CompoundTag row,String key){
+        var value=row.children().get(key);return value==null?0:value instanceof IntTag i?i.value():-1;
+    }
+    static int remaining(CompoundTag row){return field(row,"crafting_ticks_remaining");}
+    /** Canonical loaded slots are ordered, distinct indices from 0 to 8. */
+    static int disabled(CompoundTag row){
+        var raw=row.children().get("disabled_slots");if(raw==null)return 0;
+        if(!(raw instanceof IntArrayTag array))return -1;
+        int prev=-1;var values=array.value();for(int slot:values){if(slot<=prev||slot>=9)return -1;prev=slot;}
+        return values.length;
+    }
+    static boolean canonical(BlockPos p,int state,CompoundTag row){
+        if(!handles(state)||row==null)return false;
+        var fields=row.children();
+        if(!FIELDS.containsAll(fields.keySet())||!ID.equals(fields.get("id"))||
+                !new IntTag(p.x()).equals(fields.get("x"))||!new IntTag(p.y()).equals(fields.get("y"))||
+                !new IntTag(p.z()).equals(fields.get("z")))return false;
+        var items=fields.get("Items");
+        if(items!=null&&(!(items instanceof ListTag list)||!list.elements().isEmpty()||
+                list.elementType()!=0&&list.elementType()!=10))return false;
+        int triggered=field(row,"triggered"),left=remaining(row);
+        int flags=FLAGS[state-FIRST];
+        return disabled(row)>=0&&triggered>=0&&triggered<=1&&left>=0&&left<=6&&
+                (flags&1)==triggered&&((flags&2)==0||left>0);
+    }
+    static CompoundTag admitted(LivePlayWorld world,BlockPos p,int state){
+        var row=world.blockEntity(p).orElse(null);
+        return canonical(p,state,row)&&world.uniqueBlockEntity(p,row)?row:null;
+    }
+    static OptionalInt signal(LivePlayWorld world,BlockPos p,int state){
+        var row=admitted(world,p,state);return row==null?OptionalInt.empty():OptionalInt.of(disabled(row));
+    }
+    void power(BlockPos at,int state,boolean powered)throws IOException{
+        if(!handles(state)||powered==((FLAGS[state-FIRST]&1)!=0))return;
+        var row=admitted(world,at,state);if(row==null)return;
+        int next=blocks.with(state,"triggered",Boolean.toString(powered));
+        if(!powered)next=blocks.with(next,"crafting","false");
+        long due=Math.addExact(world.gameTime(),4);
+        world.replaceEmptyCrafter(at,state,next,row,"triggered",powered?1:0,2,
+                powered?()->world.scheduleBlockAt(blocks.blockKind(state),at,due,0):null);
+    }
+    void scheduled(BlockPos at,int state){
+        if(admitted(world,at,state)!=null){
+            // Native CRAFTER_FAIL, no random, loot, crafting, comparator or
+            // vibration effect, including an already untriggered empty block.
+            fluids.eventFrom(at,1050,0,-1);
+        }
+    }
+    boolean tickRow(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
+        var f=row.children();if(!ID.equals(f.get("id")))return false;
+        if(remaining(row)<=0)return true; // no current supported operation can start a crafting countdown
+        if(!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return true;
+        var p=new BlockPos(x.value(),y.value(),z.value());if(!p.chunk().equals(column))return true;
+        int state=world.state(p).orElse(-1);var actual=admitted(world,p,state);if(actual==null)return true;
+        int nextLeft=remaining(actual)-1;if(nextLeft<0)return true;
+        int next=nextLeft==0?blocks.with(state,"crafting","false"):state;
+        world.replaceEmptyCrafter(p,state,next,actual,"crafting_ticks_remaining",nextLeft,3,null);
+        return true;
+    }
+    void tick(Set<BlockPos.ChunkPos> columns)throws IOException{
+        for(var column:columns){
+            var full=level.full(new ChunkPos(column.x(),column.z()));
+            if(full.isEmpty()||full.get().document()==null||
+                    !(full.get().document().tag().children().get("block_entities") instanceof ListTag list))continue;
+            for(var row:list.elements())if(row instanceof CompoundTag c)tickRow(column,c);
+        }
+    }
+}

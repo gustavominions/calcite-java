@@ -18,7 +18,7 @@ public final class StockLocalBlockCommandOwnerTest {
     private static final ChunkPos CENTER=new ChunkPos(0,0);
     private static final BlockPos FIRST=new BlockPos(8,64,10),SECOND=new BlockPos(6,64,9),
             EYES=new BlockPos(8,65,11),WORLD_RELATIVE=new BlockPos(8,64,12),
-            RESET=new BlockPos(8,64,7),STAIRS=new BlockPos(9,64,14);
+            RESET=new BlockPos(8,64,7),STAIRS=new BlockPos(9,64,14),SUGGESTED=new BlockPos(9,64,8);
     private static final String STAIR_STATE="minecraft:oak_stairs[facing=north,half=top,shape=straight,waterlogged=false]";
     private static int id(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
     private static final SavedChunkTicks TICKS=new SavedChunkTicks(new SavedChunkTicks.Names(){
@@ -83,6 +83,19 @@ public final class StockLocalBlockCommandOwnerTest {
                             2,true,p,List.of(p),owner,dispatcher).orElseThrow());
                     checkReply(StockExecuteCommand.execute("execute anchored eyes positioned ~ ~ ~ run setblock ^ ^ ^-1 minecraft:stone",
                             2,true,p,List.of(p),owner,dispatcher).orElseThrow());
+                    // Exercise the nested coordinate suggestion using its actual replacement
+                    // span, then dispatch the completed command through the same saved owner.
+                    String partial="/execute anchored eyes run setblock 9 64";
+                    var coordinate=calcite.command.StockCoordinateSuggestions.suggestions(
+                            new PlayCommandSuggestions.Request(29,partial),2).orElseThrow();
+                    if(!coordinate.suggestions().equals(List.of("9 64 ~"))
+                            ||coordinate.start()+coordinate.length()!=partial.length()
+                            ||live.state(SUGGESTED).orElseThrow()!=0)throw new AssertionError("nested coordinate suggestion");
+                    String nested=partial.substring(1,coordinate.start())+coordinate.suggestions().getFirst()+" minecraft:dirt";
+                    if(StockExecuteCommand.execute(nested,1,true,p,List.of(p),owner,dispatcher).isPresent())
+                        throw new AssertionError("permission changed by completion");
+                    checkReply(StockExecuteCommand.execute(nested,2,true,p,List.of(p),owner,dispatcher).orElseThrow());
+                    if(live.state(SUGGESTED).orElseThrow()!=id("dirt"))throw new AssertionError("coordinate completion not written by owner");
                     // Complete the property's value using the exact packet range, then
                     // execute the admitted block-state command through the real owner.
                     String incomplete="/setblock 9 64 14 oak_stairs[facing=north,half=top,shape=straight,waterlogged=f";
@@ -114,11 +127,12 @@ public final class StockLocalBlockCommandOwnerTest {
                         states.get(SECOND.x()&15,SECOND.y()&15,SECOND.z()&15)!=id("dirt")||
                         states.get(EYES.x()&15,EYES.y()&15,EYES.z()&15)!=id("stone")||
                         states.get(WORLD_RELATIVE.x()&15,WORLD_RELATIVE.y()&15,WORLD_RELATIVE.z()&15)!=id("dirt")||
-                        states.get(RESET.x()&15,RESET.y()&15,RESET.z()&15)!=id("stone"))
+                        states.get(RESET.x()&15,RESET.y()&15,RESET.z()&15)!=id("stone")
+                        ||states.get(SUGGESTED.x()&15,SUGGESTED.y()&15,SUGGESTED.z()&15)!=id("dirt"))
                     throw new AssertionError("local/anchor edits not preserved in reopened save");
             }
         }finally {try(var walk=Files.walk(root)){for(var f:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
-        System.out.println("local block commands: six real saved-world edits, nested eyes/feet and anchor reset, rejection, Anvil reopen");
+        System.out.println("local block commands: seven real saved-world edits, nested eyes/feet and anchor reset, rejection, Anvil reopen");
     }
 
     static void checkReply(List<byte[]> packets)throws Exception {

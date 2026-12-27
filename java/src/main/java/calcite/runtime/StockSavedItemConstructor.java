@@ -1,0 +1,41 @@
+package calcite.runtime;
+
+import calcite.wire.NbtCodec.*;
+import calcite.wire.ScalarItemStacks.Stack;
+import calcite.world.StockItemData;
+import java.io.IOException;
+import java.util.Set;
+
+/** Exact physical ordinary loose-item geometry/constructor subset.
+ * No owner, thrower, custom data, hazard flags or rider is inferred. */
+final class StockSavedItemConstructor {
+    private static final Set<String> REQUIRED=Set.of("id","UUID","Pos","Motion","Rotation","Health","Age","PickupDelay","Item",
+            "fall_distance","Fire","Air","OnGround","Invulnerable","PortalCooldown");
+    private static final Set<String> OPTIONAL=Set.of("NoGravity","Silent");
+    private StockSavedItemConstructor(){}
+    static boolean canonical(CompoundTag row,Stack stack)throws IOException{
+        var f=row.children();
+        if(!new StringTag("minecraft:item").equals(f.get("id"))||!f.keySet().containsAll(REQUIRED)||
+                stack.count()!=1||!stack.patch().isEmpty())return false;
+        for(String name:f.keySet())if(!REQUIRED.contains(name)&&!OPTIONAL.contains(name))return false;
+        if(!(f.get("UUID") instanceof IntArrayTag uuid)||uuid.value().length!=4||
+                !new ShortTag((short)5).equals(f.get("Health"))||
+                !(f.get("Age") instanceof ShortTag age)||age.value()<0||age.value()>=6000||
+                !(f.get("PickupDelay") instanceof ShortTag delay)||delay.value()<0||
+                !(f.get("fall_distance") instanceof DoubleTag fall)||!Double.isFinite(fall.value())||fall.value()<0||
+                Double.doubleToRawLongBits(fall.value())==Long.MIN_VALUE||!new ShortTag((short)0).equals(f.get("Fire"))||
+                !new ShortTag((short)300).equals(f.get("Air"))||!new ByteTag((byte)0).equals(f.get("Invulnerable"))||
+                !new IntTag(0).equals(f.get("PortalCooldown"))||!new ByteTag((byte)0).equals(f.get("OnGround")))return false;
+        for(String name:OPTIONAL)if(f.containsKey(name)&&!new ByteTag((byte)1).equals(f.get(name)))return false;
+        var pos=LiveItemEntities.strictSavedVector(f.get("Pos"));var motion=LiveItemEntities.strictSavedVector(f.get("Motion"));
+        if(pos==null||motion==null||Double.doubleToRawLongBits(pos.x())==Long.MIN_VALUE||Double.doubleToRawLongBits(pos.y())==Long.MIN_VALUE||
+                Double.doubleToRawLongBits(pos.z())==Long.MIN_VALUE||Double.doubleToRawLongBits(motion.x())==Long.MIN_VALUE||
+                Double.doubleToRawLongBits(motion.y())==Long.MIN_VALUE||Double.doubleToRawLongBits(motion.z())==Long.MIN_VALUE||
+                Math.abs(motion.x())>.31||Math.abs(motion.y())>.31||Math.abs(motion.z())>.31)return false;
+        if(!(f.get("Rotation") instanceof ListTag angles)||angles.elementType()!=5||angles.elements().size()!=2||
+                !(angles.elements().get(0) instanceof FloatTag yaw)||!(angles.elements().get(1) instanceof FloatTag pitch)||
+                !Float.isFinite(yaw.value())||Math.abs(yaw.value())>=360F||!Float.isFinite(pitch.value())||Math.abs(pitch.value())>90F||
+                Float.floatToRawIntBits(yaw.value())==Integer.MIN_VALUE||Float.floatToRawIntBits(pitch.value())==Integer.MIN_VALUE)return false;
+        return f.get("Item").equals(StockItemData.toSavedPlay(stack));
+    }
+}

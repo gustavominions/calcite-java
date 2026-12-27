@@ -80,6 +80,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LiveHoppers hoppers;
     final LiveNoteBlocks notes;
     final LiveBells bells;
+    final StockEmptyCrafter crafters;
     private java.util.function.BiFunction<BlockPos,Integer,LiveSavedVibrations.Candidate> bellVibrations=(p,s)->null;
     void bellVibrations(java.util.function.BiFunction<BlockPos,Integer,LiveSavedVibrations.Candidate> prepare){
         bellVibrations=Objects.requireNonNull(prepare);
@@ -146,7 +147,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         pistons = new LivePistons(world,this,signals);
         hoppers = new LiveHoppers(world,this);
         notes = new LiveNoteBlocks(this,world);
-        bells = new LiveBells(world,world.bellLevel(),fluids);
+        bells = new LiveBells(world,world.stockLevel(),fluids);
+        crafters = new StockEmptyCrafter(world,world.stockLevel(),this,fluids);
     }
     void cartographySound(BlockPos pos){
         fluids.stockSound(pos,"minecraft:ui.cartography_table.take_result",1F,1F);
@@ -1196,7 +1198,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
                 || stockCopperBulbKind(registry.blockType(s))||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s)
-                ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s)||StockBellShape.handles(s);
+                ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s)||StockBellShape.handles(s)||StockEmptyCrafter.handles(s);
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s)||StockTripwireShape.handles(s)||StockBellShape.handles(s))return true;
@@ -1737,6 +1739,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                     fenceGateVibrations.accept(pos,powered);
                 }
             }
+        } else if(StockEmptyCrafter.handles(s)){
+            try{crafters.power(pos,s,powered);}catch(IOException failure){throw new UncheckedIOException(failure);}
         } else if(StockBellShape.handles(s)){
             if(powered!=flag(s,"powered")&&bells.held(pos)){
                 var row=world.blockEntity(pos).orElseThrow();var face=facing(s);
@@ -1946,6 +1950,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         try{if(snifferEggs!=null&&snifferEggs.scheduled(s,pos))return;
             if(driedGhast!=null&&driedGhast.scheduled(s,pos))return;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
+        if(StockEmptyCrafter.handles(s)){crafters.scheduled(pos,s);return;}
         if(StockEmptyDispenser.kind(registry.blockType(s))){
             // dispense_from finds no nonempty slot: failure level event then activation post,
             // without a random selection or requiring the trigger still high.

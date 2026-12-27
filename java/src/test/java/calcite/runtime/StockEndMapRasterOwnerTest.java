@@ -23,7 +23,8 @@ public final class StockEndMapRasterOwnerTest {
     private static StockLockedMapDelivery.Pose pose(String name,double x,double z){
         return new StockLockedMapDelivery.Pose(name,END,x,z,0,false,OptionalLong.of(0));
     }
-    static void seedEnd(Path root)throws IOException{
+    static void seedEnd(Path root)throws IOException{seedEnd(root,-2,2,-2,2);}
+    static void seedEnd(Path root,int minX,int maxX,int minZ,int maxZ)throws IOException{
         var folder=Files.createDirectories(root.resolve("dimensions/minecraft/the_end/region"));
         var reg=VanillaWorldRegistries.v26_4_1();int endStone=reg.blockStates().decode(new StringTag("minecraft:end_stone"));
         var w=new WorldChunk(0,16,ChunkProperties.vanilla26_4_1());
@@ -39,7 +40,7 @@ public final class StockEndMapRasterOwnerTest {
         for(var kind:List.of(WorldChunk.Heightmap.WORLD_SURFACE,WorldChunk.Heightmap.OCEAN_FLOOR,
                 WorldChunk.Heightmap.MOTION_BLOCKING,WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES))
             heights.put(kind.name(),new LongArrayTag(w.heightWords(kind)));
-        for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++){
+        for(int x=minX;x<=maxX;x++)for(int z=minZ;z<=maxZ;z++){
             var p=new ChunkPos(x,z);var doc=ChunkNbtDocument.createFull(p,0);
             var tags=new LinkedHashMap<>(doc.tag().children());tags.put("sections",new ListTag(10,sections));
             tags.put("Heightmaps",new CompoundTag(heights));tags.put("isLightOn",new ByteTag((byte)1));

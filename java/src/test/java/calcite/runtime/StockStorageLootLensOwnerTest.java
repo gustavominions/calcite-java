@@ -21,7 +21,8 @@ public final class StockStorageLootLensOwnerTest {
     private static final String DIM="minecraft:overworld";
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static final ChunkPos CENTER=new ChunkPos(0,0);
-    private static final int STONE=state("stone"),GRANITE=state("granite"),DIORITE=state("diorite"),ANDESITE=state("andesite"),TUFF=state("tuff");
+    private static final int STONE=state("stone"),GRANITE=state("granite"),DIORITE=state("diorite"),ANDESITE=state("andesite"),TUFF=state("tuff"),
+            COBBLE=state("cobblestone"),DEEP=state("deepslate"),BASALT=state("basalt"),BLACKSTONE=state("blackstone"),BRICKS=state("bricks");
     private static int state(String name){return REG.blockStates().decode(new StringTag("minecraft:"+name));}
     private static final Vec3 POS=new Vec3(8.5,65,8.5);
     private static final UUID PLAYER=new UUID(0,1);
@@ -43,6 +44,30 @@ public final class StockStorageLootLensOwnerTest {
                 (test==null?"":",\"test\":"+test)+"}}";
     }
     private static String leaf(String item){return "{\"type\":\"minecraft:item\",\"name\":\"minecraft:"+item+"\"}";}
+    private static String refLeaf(String item,String predicate,boolean direct){
+        String condition=direct?"\""+predicate+"\"":"{\"condition\":\"minecraft:reference\",\"name\":\""+predicate+"\"}";
+        return "{\"type\":\"minecraft:item\",\"name\":\"minecraft:"+item+"\",\"condition\":"+condition+"}";
+    }
+    private static String storagePredicate(String path,int test){
+        return "{\"condition\":\"minecraft:int_value_check\",\"value\":{\"type\":\"minecraft:storage\",\"storage\":\"lent:box\",\"path\":\""+path+"\"},\"test\":"+test+"}";
+    }
+    private static String scorePredicate(String target,String test){
+        return "{\"condition\":\"minecraft:int_value_check\",\"value\":{\"type\":\"minecraft:score\",\"target\":"+target+",\"score\":\"five\",\"fallback\":-1},\"test\":"+test+"}";
+    }
+    private static String reference(String id){return "{\"condition\":\"minecraft:reference\",\"name\":\""+id+"\"}";}
+    private static final String FIXED="{\"type\":\"minecraft:fixed\",\"name\":\"#n\"}";
+    private static final PreparedCohortService.CommandAccess BOARD_ACCESS=new PreparedCohortService.CommandAccess(){
+        @Override public boolean give(List<UUID> ids,ScalarItemStacks.Stack stack,int count){throw new AssertionError("unexpected give");}
+        @Override public void broadcast(List<byte[]> packets){}
+    };
+    private static void board(StockScoreboardCommands board,String command)throws Exception{
+        var output=board.execute(command,4,true,SOURCE,List.of(SOURCE),BOARD_ACCESS).orElseThrow();
+        if(output.isEmpty())throw new AssertionError("scoreboard command gave no feedback: "+command);
+        String feedback=key(output.getFirst());
+        if(!feedback.contains("success")&&!feedback.equals("commands.scoreboard.players.reset.specific.single"))
+            throw new AssertionError("scoreboard command failed: "+command+" "+feedback);
+    }
+
     private static String table(String... leaves){
         return "{\"type\":\"minecraft:block\",\"pools\":[{\"rolls\":1,\"entries\":[{\"type\":\"minecraft:alternatives\",\"children\":["+
                 String.join(",",leaves)+"]}]}]}";
@@ -107,6 +132,24 @@ public final class StockStorageLootLensOwnerTest {
             put(pack,"data/minecraft/loot_table/blocks/diorite.json",BAD);
             put(pack,"data/minecraft/loot_table/blocks/andesite.json",OPEN);
             put(pack,"data/minecraft/loot_table/blocks/tuff.json",NATIVE.replace("\"type\":\"minecraft:block\"","\"type\":\"minecraft:block\",\"functions\":[]"));
+            put(pack,"data/minecraft/loot_table/blocks/cobblestone.json",table(
+                    refLeaf("emerald","lent:storage_one_ref",false),refLeaf("diamond","lent:storage_two",true),leaf("stick")));
+            put(pack,"data/lent/predicate/storage_one_ref.json",reference("lent:storage_one"));
+            put(pack,"data/lent/predicate/storage_one.json",storagePredicate("v",1));
+            put(pack,"data/lent/predicate/storage_two.json",storagePredicate("v",2));
+            put(pack,"data/minecraft/loot_table/blocks/deepslate.json",table(
+                    refLeaf("gold_ingot","lent:score_good",false),refLeaf("redstone","lent:score_zero",false),
+                    refLeaf("lapis_lazuli","lent:score_missing",false),leaf("iron_ingot")));
+            put(pack,"data/lent/predicate/score_good.json",scorePredicate(FIXED,"{\"min\":2,\"max\":5}"));
+            put(pack,"data/lent/predicate/score_zero.json",scorePredicate(FIXED,"0"));
+            put(pack,"data/lent/predicate/score_missing.json",scorePredicate(FIXED,"-1"));
+            put(pack,"data/minecraft/loot_table/blocks/basalt.json",table(refLeaf("emerald","lent:cycle_a",false),leaf("stick")));
+            put(pack,"data/lent/predicate/cycle_a.json",reference("lent:cycle_b"));
+            put(pack,"data/lent/predicate/cycle_b.json",reference("lent:cycle_a"));
+            put(pack,"data/minecraft/loot_table/blocks/blackstone.json",table(refLeaf("emerald","lent:unsupported_target",false),leaf("stick")));
+            put(pack,"data/lent/predicate/unsupported_target.json",scorePredicate("{\"type\":\"minecraft:context\",\"target\":\"this\"}","1"));
+            put(pack,"data/minecraft/loot_table/blocks/bricks.json",table(refLeaf("emerald","lent:failed_edit",false),leaf("stick")));
+            put(pack,"data/lent/predicate/failed_edit.json",storagePredicate("rows[0].x[-1]",1));
             // Actual malformed namespace, must not be treated as numeric
             // fallback (except open-line which never reads it at all).
             Path damaged=root.resolve("data/malformed/command_storage.dat");
@@ -159,6 +202,57 @@ public final class StockStorageLootLensOwnerTest {
                     badDrop(mining,world,items,pos,DIORITE);
                     StockStorageLootJournalWitness.verify(logs,root.resolve("data/lent/command_storage.dat"),8);
                     eq(Arrays.equals(Files.readAllBytes(damaged),new byte[]{1,2,3}),true);
+                    // Resolved selected named predicates, including a
+                    // reference chain and a direct named condition.
+                    eq(loot.supports(COBBLE),true);eq(loot.supports(DEEP),true);
+                    eq(loot.supports(BASALT),false);eq(loot.supports(BLACKSTONE),false);
+                    checkDrop(mining,world,items,pos,COBBLE,"stick");expected.add("stick");
+                    save.rescueTick(9);set(storage,"data modify storage lent:box v set value 1");
+                    checkDrop(mining,world,items,pos,COBBLE,"emerald");expected.add("emerald");
+                    save.rescueTick(10);set(storage,"data modify storage lent:box v set value 2");
+                    checkDrop(mining,world,items,pos,COBBLE,"diamond");expected.add("diamond");
+                    // A real failed multibranch path had one eligible append
+                    // before a scalar rejected it. The Java durable fence
+                    // retains the prior value for the next loot roll.
+                    save.rescueTick(11);set(storage,"data modify storage lent:box rows set value [{x:[1]},{x:9}]");
+                    byte[] beforeFail=Files.readAllBytes(root.resolve("data/lent/command_storage.dat"));
+                    eq(key(storage.execute("data modify storage lent:box rows[].x append value 2",4,true).orElseThrow().getFirst()),
+                            "commands.data.modify.expected_list");
+                    eq(Arrays.equals(beforeFail,Files.readAllBytes(root.resolve("data/lent/command_storage.dat"))),true);
+                    checkDrop(mining,world,items,pos,BRICKS,"emerald");expected.add("emerald");
+                    StockStorageLootJournalWitness.verify(logs,root.resolve("data/lent/command_storage.dat"),11);
+                    // Fixed-holder score reads exactly the committed saved
+                    // scoreboard, distinguishing missing and explicit zero.
+                    var scoreboard=StockScoreboardCommands.open(save);var scoreReader=save.scoreReader();
+                    eq(scoreReader.score("#n","five"),OptionalInt.empty());
+                    checkDrop(mining,world,items,pos,DEEP,"lapis_lazuli");expected.add("lapis_lazuli");
+                    save.rescueTick(20);board(scoreboard,"scoreboard objectives add five dummy");
+                    eq(scoreReader.score("#n","five"),OptionalInt.empty());
+                    save.rescueTick(21);board(scoreboard,"scoreboard players set #n five 2");
+                    eq(scoreReader.score("#n","five"),OptionalInt.of(2));
+                    checkDrop(mining,world,items,pos,DEEP,"gold_ingot");expected.add("gold_ingot");
+                    save.rescueTick(22);board(scoreboard,"scoreboard players set #n five -3");
+                    eq(scoreReader.score("#n","five"),OptionalInt.of(-3));
+                    checkDrop(mining,world,items,pos,DEEP,"iron_ingot");expected.add("iron_ingot");
+                    save.rescueTick(23);board(scoreboard,"scoreboard players set #n five 0");
+                    eq(scoreReader.score("#n","five"),OptionalInt.of(0));
+                    checkDrop(mining,world,items,pos,DEEP,"redstone");expected.add("redstone");
+                    save.rescueTick(24);board(scoreboard,"scoreboard players reset #n five");
+                    eq(scoreReader.score("#n","five"),OptionalInt.empty());
+                    checkDrop(mining,world,items,pos,DEEP,"lapis_lazuli");expected.add("lapis_lazuli");
+                    save.rescueTick(25);board(scoreboard,"scoreboard players set #n five 5");
+                    eq(scoreReader.score("#n","five"),OptionalInt.of(5));
+                    checkDrop(mining,world,items,pos,DEEP,"gold_ingot");expected.add("gold_ingot");
+                    save.rescueTick(26);board(scoreboard,"scoreboard objectives remove five");
+                    eq(scoreReader.score("#n","five"),OptionalInt.empty());
+                    checkDrop(mining,world,items,pos,DEEP,"lapis_lazuli");expected.add("lapis_lazuli");
+                    StockStorageLootJournalWitness.verifyKey(logs,root.resolve("data/minecraft/scoreboard.dat"),"data/minecraft/scoreboard.dat",7);
+                    var foreign=new java.util.concurrent.atomic.AtomicBoolean();
+                    Thread readerThread=Thread.ofPlatform().start(()->{try{scoreReader.score("#n","five");}catch(java.io.IOException refused){foreign.set(true);}});
+                    readerThread.join();eq(foreign.get(),true);
+                    badDrop(mining,world,items,pos,BASALT);badDrop(mining,world,items,pos,BLACKSTONE);
+                    badDrop(mining,world,items,pos,DIORITE);
+
                     // Existing named command loot path stays on the official
                     // bundle, not a new storage command callback capability.
                     eq(loot.namedDrops("minecraft:blocks/stone",pick,new Random(1)).getFirst().item(),StockItemData.id("minecraft:cobblestone"));
@@ -179,10 +273,11 @@ public final class StockStorageLootLensOwnerTest {
                             expected.stream().map(n->"minecraft:"+n).sorted().toList());
                     eq(owner.liveHooks(DIM).orElseThrow().world().state(pos).orElseThrow(),DIORITE);
                     var storage=new StockDataCommands(root);storage.bind(save);
-                    eq(key(storage.execute("data get storage lent:box v[-1]",4,true).orElseThrow().getFirst()),"commands.data.storage.query");
+                    eq(key(storage.execute("data get storage lent:box rows[0].x[-1]",4,true).orElseThrow().getFirst()),"commands.data.storage.query");
+                    eq(save.scoreReader().score("#n","five"),OptionalInt.empty());
                 }finally{for(var h:holds)h.close();}
             }
-            System.out.println(expected.size()+" actual selected-storage loot mining results and physical entity/terrain/data cold reopen; 8 exact storage journal writes; malformed namespace/table refused; named/disabled routes unchanged");
+            System.out.println(expected.size()+" actual selected-storage loot mining results and physical entity/terrain/data cold reopen; 11 exact storage +7 scoreboard journal writes; fixed-score/selected reference, failed-path and foreign-reader controls; named/disabled routes unchanged");
         }finally{
             try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}
         }

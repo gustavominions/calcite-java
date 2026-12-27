@@ -190,6 +190,11 @@ public final class LiveItemEntities {
 
         // A native body stream is required: detached worlds report no known escape.
         default Vec3 itemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
+        /** Ordinary saved-only private constructor lane. Certify actual
+         * inert collision before a receipt and the dry local history before
+         * each draw; no detached implementation gains a seeded turn. */
+        default boolean savedItemEscapeCandidate(Vec3 position){return false;}
+        default Vec3 savedItemEscape(Vec3 position,Vec3 velocity,WorldgenRandom.Legacy random){return null;}
         default ItemSurface itemSurface(Vec3 previous,Move moved){return new ItemSurface(1F,moved.onGround()?(float)groundFriction(moved.position()):.6F);}
         default Move moveBody(Vec3 position,Vec3 velocity,double width,double height){return move(position,velocity);}
         /** A witnessed ordinary grounded corpse travel; absent outside the supported stock case. */
@@ -304,7 +309,9 @@ public final class LiveItemEntities {
         final boolean noGravity;
         Vec3 position, velocity;
         final ResidentRotation rotation;
-        final WorldgenRandom.Legacy bodyRandom;
+        WorldgenRandom.Legacy bodyRandom;
+        boolean savedEscapeSeed;
+        void retireSavedEscape(){if(savedEscapeSeed){bodyRandom=null;savedEscapeSeed=false;}}
         ExplorerOriginReceipt explorerOrigin;
         boolean ground;
         int ticks,portalCooldown,unhurt;
@@ -1164,6 +1171,7 @@ public final class LiveItemEntities {
             double rise=Math.min(1.0/16,top-item.position.y());
             if(rise<=0)continue;
             var p=item.position;
+            item.retireSavedEscape();
             item.position=new Vec3(p.x(),p.y()+rise,p.z());
             dirty.add(item.column());pendingTransfers=true;
         }
@@ -2027,7 +2035,17 @@ public final class LiveItemEntities {
             } else if (!i.noGravity) v=new Vec3(v.x(),v.y()-0.04,v.z());
             // Entity.noCollision/closest_space is before the ordinary four-tick rest decision.
             // Only the seed-backed resident has the native body stream needed for this draw.
-            var escape=i.bodyRandom==null?null:world.itemEscape(old,v,i.bodyRandom);
+            Vec3 escape=null;
+            if(i.bodyRandom!=null){
+                if(i.savedEscapeSeed){
+                    // This limited production receipt follows only a
+                    // continuous, ungrounded local dry escape. No later
+                    // return to a collision can revive an unproven stream.
+                    if(!i.ground&&fluid==Fluid.NONE&&simpleCarryResidents(box(old),new Vec3(0,0,0))
+                            &&isolatedSavedItemEscape(i))escape=world.savedItemEscape(old,v,i.bodyRandom);
+                    if(escape==null)i.retireSavedEscape();
+                }else escape=world.itemEscape(old,v,i.bodyRandom);
+            }
             if(escape!=null)v=escape;
             var destination=from;
             if(i.ground&&v.x()*v.x()+v.z()*v.z()<=1.0e-5F&&(i.ticks+i.entity)%4!=0){
@@ -2163,6 +2181,16 @@ public final class LiveItemEntities {
         }
         return count;
     }
+    private boolean isolatedSavedItemEscape(Item item){
+        // No opaque hard-collider roots (checked in simpleCarryResidents),
+        // live projectile/mob/XP effects, or nearby loose-item merging.
+        if(!mobs.views().isEmpty()||!mobs.fireballViews().isEmpty()||!orbs.views().isEmpty()
+                ||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()||arrows.count()!=0)return false;
+        var pos=item.position;
+        for(var other:inRectangle(pos.x()-2,pos.z()-2,pos.x()+2,pos.z()+2,false))
+            if(other!=item&&!other.data.removed()&&near(pos,other.position,2,2))return false;
+        return true;
+    }
     private void merge(Item item) {
         var at=item.position;
         for (var other : inRectangle(at.x()-.75,at.z()-.75,at.x()+.75,at.z()+.75,true)) {
@@ -2176,6 +2204,7 @@ public final class LiveItemEntities {
                 }
             });
             if (result!=DroppedItem.Merge.NONE) {
+                item.retireSavedEscape();other.retireSavedEscape();
                 boolean intoThis=result==DroppedItem.Merge.INTO_THIS;
                 (intoThis ? item : other).syncStack();
                 dirty.add(item.column());dirty.add(other.column());
@@ -2350,11 +2379,18 @@ public final class LiveItemEntities {
                 || uuid==null || !columnOf(pos).equals(expected)) return Optional.empty();
         int id=ids.getAsInt(); if (id<0) throw new IOException("invalid loaded item entity ID");
         // A native load calls made, not new; saved UUID and finite rotation then override the body.
-        var birth=itemBodySeeds==null?null:ItemBodyRandom.made(itemBodySeeds.applyAsLong(id),false);
+        boolean savedEscape=false;
+        ItemBodyRandom birth=itemBodySeeds==null?null:ItemBodyRandom.made(itemBodySeeds.applyAsLong(id),false);
+        if(constructorReservations!=null&&constructorReservations.precise()&&StockSavedItemConstructor.canonical(root,decoded.stack())
+                &&world.savedItemEscapeCandidate(pos)){
+            var seed=takeSelectedConstructor(id);
+            if(seed.isPresent()){birth=ItemBodyRandom.made(seed.getAsLong(),false);savedEscape=true;}
+        }
         var rotation=ResidentRotation.load(f.get("Rotation"),birth==null?ResidentRotation.ZERO:new ResidentRotation(birth.yaw(),0));
         boolean gravity=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         boolean ground=EntityNumbers.byteOr(f.get("OnGround"),0)!=0;
         var loaded=new Item(id,uuid,root,DroppedItem.read(root,stack),pos,vel,rotation,gravity,ground,birth==null?null:birth.random());
+        loaded.savedEscapeSeed=savedEscape;
         var target=StockLockedMapDelivery.explorerTarget(decoded.stack());
         if(target!=null)loaded.explorerOrigin=new ExplorerOriginReceipt(target);
         return Optional.of(loaded);

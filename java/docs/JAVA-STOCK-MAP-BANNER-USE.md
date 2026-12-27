@@ -42,7 +42,7 @@ does not register or send to any new recipient. A later ordinary holder sees
 the current state, not the previous initial packet. Existing dirty marker
 cadence is unchanged.
 
-Unadmitted: offhand, Adventure, unlocked map mutation,
+Unadmitted in this locked-source slice: offhand, Adventure, unlocked map mutation (see the separate existing-raster-owner witness),
 arbitrary richer/invalid names, frame/guest/named-target coexistence,
 outside map/other realm, higher banner capacity, source/version mismatch,
 and native success-stat behavior without existing map data. These are not

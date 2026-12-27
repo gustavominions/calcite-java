@@ -1092,6 +1092,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return ceiling?ticketLevel.stockCeilingMapPixel(x,z,scale):ticketLevel.stockMapPixel(x,z,scale);
     }
     private final StockDryMapRaster.Read stockMapTerrain=new StockDryMapRaster.Read(){
+        @Override public boolean bannerChecks(){return true;}
         @Override public Optional<calcite.world.WorldChunk.DryMapPixel> pixel(String dimension,int x,int z,int scale){
             return stockMapDryPixel(dimension,x,z,scale);
         }

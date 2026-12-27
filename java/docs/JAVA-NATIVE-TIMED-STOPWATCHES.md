@@ -47,3 +47,5 @@ malformed, generic, unknown original/retained/after-apply, missing
 or changed archive and witness controls refuse. Source-derived
 physical Java test, not a native binary or power-loss experiment.
 Other generic saved data and multiple journal origins remain out.
+
+Follow-up: [bounded scalar scoreboard](JAVA-NATIVE-TIMED-SCALAR-SCOREBOARD.md) shares the guarded one-saver timed file selection and original-byte witnesses. Teams/rich content and unrelated saved data remain out.

@@ -34,19 +34,19 @@ public final class StockMapBannerUseOwnerTest {
                 new StockMapScaling.SavedContents(new ByteArrayTag(BLANK),banners,null,null));
     }
     private static Path file(Path root,int id){return root.resolve("data/minecraft/maps/"+id+".dat");}
-    private static void seedMap(Path root,int id,StockMapScaling.MapData map)throws IOException{
+    static void seedMap(Path root,int id,StockMapScaling.MapData map)throws IOException{
         Files.createDirectories(file(root,id).getParent());
         Files.write(file(root,id),AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
                 "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",map.packedData()))))));
     }
     private static Stack map(int id){return new Stack(MAP,1,List.of(new Change(Component.MAP_ID,new NumberValue(id))));}
-    private static StockPlayInventoryOwner inv(SavedWorldStart saved,StockMapScaling maps,Path root,int serial)throws Exception{
+    static StockPlayInventoryOwner inv(SavedWorldStart saved,StockMapScaling maps,Path root,int serial)throws Exception{
         var inv=new PlayerInventory<Stack>();inv.setSlot(0,0,map(7));
         var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());var uuid=new UUID(9741,serial);
         files.save(uuid,StockPlayerSlots.write(new CompoundTag(Map.of("DataVersion",new IntTag(PlayerSaveFiles.VERSION))),inv,0));
         return new StockPlayInventoryOwner(files.load(uuid).orElseThrow().data(),0,()->true,null,maps,saved.stockPlayerInventory());
     }
-    private static AuthoritativeMovement.Snapshot motion(BlockPos at,Mode mode,boolean loaded){
+    static AuthoritativeMovement.Snapshot motion(BlockPos at,Mode mode,boolean loaded){
         var p=new Vec3(at.x()+.5,at.y(),at.z()-.5);var zero=new Vec3(0,0,0);
         var physics=new AuthoritativeMovement.Physics(p,zero,true,false,false,false,null,false);
         return new AuthoritativeMovement.Snapshot(physics,new AuthoritativeMovement.Angles(0,0),
@@ -54,7 +54,7 @@ public final class StockMapBannerUseOwnerTest {
                         AuthoritativeMovement.Posture.ON_FOOT,AuthoritativeMovement.Body.PLAYER),
                 p,p,zero,0,0,0,false,0,loaded,false);
     }
-    private static void use(LiveBlockUseIngress input,BlockPos p,int sequence,int hand,boolean sent)throws Exception{
+    static void use(LiveBlockUseIngress input,BlockPos p,int sequence,int hand,boolean sent)throws Exception{
         input.receive(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(hand,p.pack(),
                 PlayerBlockUse.Face.UP.ordinal(),.5f,.5f,.5f,false,false,sequence)),ignored->{},ignored->sent);
         var ack=new ArrayList<byte[]>();input.beginTick(ack::add);
@@ -195,7 +195,8 @@ public final class StockMapBannerUseOwnerTest {
         var seven=source;for(int i=0;i<7;i++)seven=seven.toggleLiteralBanner(new BlockPos(17+i,39,16),1,null);
         eq(seven.toggleLiteralBanner(new BlockPos(24,39,16),1,null),null);
         eq(seven.toggleLiteralBanner(at,1,null)!=null,true);
-        eq(data(END,16,false,null).toggleLiteralBanner(at,0,null),null);
+        eq(data(END,16,false,null).toggleLiteralBanner(at,0,null)!=null,true);
+        eq(data(END,16,false,false,null).toggleLiteralBanner(at,0,null),null);
         eq(data(NETHER,16,true,null).toggleLiteralBanner(at,0,null)!=null,true);
     }
     public static void main(String[] args)throws Exception{

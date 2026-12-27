@@ -142,12 +142,18 @@ public final class StockBlockLoot {
     /**
      * Selected already-captured world packs, native #1788 storage loot test.
      * This is NOT a generic custom table loader: only one deterministic
-     * alternatives pool of registered item leaves and StorageValue tests on
-     * a stock block table is admitted. Named/inline/other pack tables remain
-     * on their existing routes. No plugin authority or filesystem access.
+     * alternatives pool of registered item leaves and storage/fixed-score
+     * predicates (possibly selected named references) on a stock block
+     * table is admitted. Named/inline command loot and other pack tables
+     * remain on existing routes. No plugin authority or filesystem access.
      */
     public StockBlockLoot withSelectedStorageBlockLoot(calcite.pack.ServerDataPacks packs,
               calcite.world.SavedWorldStart.CommandStorageReader reader) {
+        return withSelectedStorageBlockLoot(packs,reader,null);
+    }
+    public StockBlockLoot withSelectedStorageBlockLoot(calcite.pack.ServerDataPacks packs,
+              calcite.world.SavedWorldStart.CommandStorageReader reader,
+              calcite.world.SavedWorldStart.ScoreReader scores) {
         java.util.Objects.requireNonNull(packs);java.util.Objects.requireNonNull(reader);
         var additions=new HashMap<String,Table>();var failures=new HashMap<String,String>();
         var visited=new HashSet<String>();
@@ -157,98 +163,183 @@ public final class StockBlockLoot {
             if(bytes.isEmpty())continue;
             byte[] raw=bytes.orElseThrow();
             // Do not broaden other unsupported pack shapes here. An
-            // identified storage-dependent override must fail closed if it
-            // cannot be compiled in full.
+            // identified storage/score-dependent override must fail closed
+            // if it cannot be compiled in full.
             if(raw.length>1<<20){
-                // Inspect only the marker bytes; do not decode a potentially
-                // much larger unrelated selected pack resource as JSON.
-                if(storageMarker(raw))failures.put(key,"oversized storage loot document");
+                if(lensMarker(raw))failures.put(key,"oversized world lens loot document");
                 continue;
             }
-            String text=new String(raw,StandardCharsets.UTF_8);
-            Object parsed;
+            String text=new String(raw,StandardCharsets.UTF_8);Object parsed;
             try{parsed=JsonReader.parseTree(text);}
             catch(IllegalArgumentException malformed){
-                if(text.contains("minecraft:storage"))failures.put(key,"malformed storage loot document");
+                if(lensMarker(raw))failures.put(key,"malformed world lens loot document");
                 continue;
             }
-            if(!usesStorage(parsed))continue;
-            try{additions.put(key,storageTable(parsed,reader));}
+            var compiler=new LensPredicates(packs,reader,scores);
+            if(!usesLens(parsed,compiler))continue;
+            try{additions.put(key,storageTable(parsed,compiler));}
             catch(UnsupportedLoot|IllegalArgumentException invalid){failures.put(key,invalid.getMessage());}
         }
         if(additions.isEmpty()&&failures.isEmpty())return this;
         return new StockBlockLoot(this,sequences,additions,failures);
     }
 
-    private static boolean storageMarker(byte[] raw){
-        byte[] marker="minecraft:storage".getBytes(StandardCharsets.US_ASCII);
+    private static boolean lensMarker(byte[] raw){
+        return marker(raw,"minecraft:storage")||marker(raw,"minecraft:score");
+    }
+    private static boolean marker(byte[] raw,String name){
+        byte[] marker=name.getBytes(StandardCharsets.US_ASCII);
         outer:for(int i=0;i<=raw.length-marker.length;i++){
             for(int j=0;j<marker.length;j++)if(raw[i+j]!=marker[j])continue outer;
             return true;
         }
         return false;
     }
-    private static boolean usesStorage(Object raw){
+    private static boolean usesLens(Object raw,LensPredicates compiler){
         if(raw instanceof Map<?,?> fields){
-            if("minecraft:storage".equals(fields.get("type")))return true;
-            for(Object v:fields.values())if(usesStorage(v))return true;
+            Object type=fields.get("type");
+            if("minecraft:storage".equals(type)||"minecraft:score".equals(type))return true;
+            if(("minecraft:reference".equals(type)||"minecraft:reference".equals(fields.get("condition")))
+                    &&fields.get("name") instanceof String name&&compiler.selected(name))return true;
+            if("minecraft:item".equals(type)&&fields.get("condition") instanceof String name&&compiler.selected(name))return true;
+            for(Object v:fields.values())if(usesLens(v,compiler))return true;
         }else if(raw instanceof List<?> rows){
-            for(Object v:rows)if(usesStorage(v))return true;
+            for(Object v:rows)if(usesLens(v,compiler))return true;
         }
         return false;
     }
-    private record StorageBranch(int item,StockDataCommands.StorageQuery query,int fallback,Integer min,Integer max) {
-        boolean matches(calcite.world.SavedWorldStart.CommandStorageReader reader){
+    @FunctionalInterface private interface LensNumber { int get()throws IOException; }
+    private record LensCheck(LensNumber value,Integer min,Integer max) {
+        boolean matches(){
             if(min==null&&max==null)return true; // native open_line does not work out its value
-            int value;
-            try{value=StockDataCommands.storageNumber(reader,query).orElse(fallback);}
-            catch(IOException|IllegalArgumentException refused){throw bad("stock storage loot read failed");}
-            return (min==null||value>=min)&&(max==null||value<=max);
+            int number;
+            try{number=value.get();}
+            catch(IOException|IllegalArgumentException|IllegalStateException refused){throw bad("stock world lens loot read failed");}
+            return (min==null||number>=min)&&(max==null||number<=max);
         }
     }
-    private static Table storageTable(Object raw,calcite.world.SavedWorldStart.CommandStorageReader reader){
-        var doc=map(raw);checkKeys(doc,Set.of("type","pools"));
-        if(!"minecraft:block".equals(doc.get("type")))throw bad("storage loot block context");
-        var pools=list(doc.get("pools"));
-        if(pools.size()!=1)throw bad("storage loot pool count");
-        var pool=map(pools.getFirst());checkKeys(pool,Set.of("rolls","entries"));
-        if(integer(pool.get("rolls"))!=1)throw bad("storage loot roll count");
-        var entries=list(pool.get("entries"));
-        if(entries.size()!=1)throw bad("storage loot entry count");
-        var alternative=map(entries.getFirst());checkKeys(alternative,Set.of("type","children"));
-        if(!"minecraft:alternatives".equals(alternative.get("type")))throw bad("storage loot alternatives");
-        var children=list(alternative.get("children"));
-        if(children.size()<2||children.size()>64)throw bad("storage loot branch count");
-        var branches=new ArrayList<StorageBranch>();
-        for(int i=0;i<children.size();i++){
-            var child=map(children.get(i));checkKeys(child,Set.of("type","name","condition"));
-            if(!"minecraft:item".equals(child.get("type")))throw bad("storage loot item leaf");
-            int item=itemId(string(child.get("name")));
-            if(i+1==children.size()){
-                if(child.containsKey("condition"))throw bad("storage loot unconditional last leaf");
-                branches.add(new StorageBranch(item,null,0,null,null));continue;
+    private record StorageBranch(int item,LensCheck test) {
+        boolean matches(){return test==null||test.matches();}
+    }
+    /** Only selected, bounded deterministic references. No general predicate
+     * registry, entity context, score targets or command callback is lent. */
+    private static final class LensPredicates {
+        private final calcite.pack.ServerDataPacks packs;
+        private final calcite.world.SavedWorldStart.CommandStorageReader reader;
+        private final calcite.world.SavedWorldStart.ScoreReader scores;
+        private final Map<String,Optional<byte[]>> resources=new HashMap<>();
+        private final Map<String,LensCheck> compiled=new HashMap<>();
+        private final Set<String> reading=new HashSet<>();
+        LensPredicates(calcite.pack.ServerDataPacks packs,calcite.world.SavedWorldStart.CommandStorageReader reader,
+                       calcite.world.SavedWorldStart.ScoreReader scores){
+            this.packs=packs;this.reader=reader;this.scores=scores;
+        }
+        private static String canonical(String id){
+            String value=id.indexOf(':')<0?"minecraft:"+id:id;
+            String[] parts=value.split(":",-1);
+            if(parts.length!=2||!parts[0].matches("[a-z0-9_.-]+")||parts[0].equals(".")||parts[0].equals("..")
+                    ||!parts[1].matches("[a-z0-9/_.-]+"))throw bad("invalid named lens predicate ID");
+            for(String part:parts[1].split("/",-1))if(part.isEmpty()||part.equals(".")||part.equals(".."))throw bad("invalid named lens predicate path");
+            return value;
+        }
+        private Optional<byte[]> resource(String id){
+            if(resources.size()>=64&&!resources.containsKey(id))throw bad("world lens predicate reference limit");
+            return resources.computeIfAbsent(id,key->{
+                int colon=key.indexOf(':');
+                var raw=packs.resource(key.substring(0,colon),"predicate/"+key.substring(colon+1)+".json");
+                if(raw.isPresent()&&raw.orElseThrow().length>1<<20)return Optional.of(new byte[0]); // selected but not admissible
+                return raw;
+            });
+        }
+        boolean selected(String raw){
+            try{return resource(canonical(raw)).isPresent();}
+            catch(UnsupportedLoot invalid){return false;}
+        }
+        private LensCheck reference(String raw){
+            String id=canonical(raw);
+            var prior=compiled.get(id);
+            if(prior!=null)return prior;
+            if(reading.size()>=16||!reading.add(id))throw bad("recursive world lens predicate "+id);
+            try{
+                byte[] bytes=resource(id).orElseThrow(()->bad("selected world lens predicate missing "+id));
+                if(bytes.length==0)throw bad("empty/oversized world lens predicate "+id);
+                Object data=JsonReader.parseTree(new String(bytes,StandardCharsets.UTF_8));
+                var result=predicate(data);compiled.put(id,result);return result;
+            }finally{reading.remove(id);}
+        }
+        LensCheck predicate(Object raw){
+            if(raw instanceof String name)return reference(name);
+            var test=map(raw);
+            // Native accepts a direct condition kind spelling in the
+            // pinned fixture, or the ordinary predicate codec's condition.
+            String type=string(test.containsKey("type")?test.get("type"):test.get("condition"));
+            if(test.containsKey("type")&&test.containsKey("condition"))throw bad("duplicate world lens condition type");
+            if(type.equals("minecraft:reference")){
+                checkKeys(test,Set.of("type","condition","name"));return reference(string(test.get("name")));
             }
-            var test=map(child.get("condition"));checkKeys(test,Set.of("type","value","test"));
-            if(!"minecraft:int_value_check".equals(test.get("type")))throw bad("storage loot condition type");
-            var value=map(test.get("value"));checkKeys(value,Set.of("type","storage","path","fallback"));
-            if(!"minecraft:storage".equals(value.get("type")))throw bad("storage loot provider type");
-            var query=StockDataCommands.storageQuery(string(value.get("storage")),string(value.get("path")));
+            if(!type.equals("minecraft:int_value_check"))throw bad("unsupported world lens condition");
+            checkKeys(test,Set.of("type","condition","value","test"));
+            var value=map(test.get("value"));String provider=string(value.get("type"));
             int fallback=value.containsKey("fallback")?integer(value.get("fallback")):0;
+            LensNumber input=switch(provider){
+                case "minecraft:storage" -> {
+                    checkKeys(value,Set.of("type","storage","path","fallback"));
+                    var query=StockDataCommands.storageQuery(string(value.get("storage")),string(value.get("path")));
+                    yield ()->StockDataCommands.storageNumber(reader,query).orElse(fallback);
+                }
+                case "minecraft:score" -> {
+                    checkKeys(value,Set.of("type","target","score","fallback"));
+                    if(scores==null)throw bad("stock scoreboard lens unavailable");
+                    var target=map(value.get("target"));checkKeys(target,Set.of("type","name"));
+                    if(!"minecraft:fixed".equals(target.get("type")))throw bad("unsupported world lens score target");
+                    String h=string(target.get("name")),o=string(value.get("score"));
+                    if(h.isEmpty()||o.isEmpty()||h.length()>32767||o.length()>32767
+                            ||h.chars().anyMatch(Character::isISOControl)||o.chars().anyMatch(Character::isISOControl))
+                        throw bad("invalid fixed score holder/objective");
+                    yield ()->scores.score(h,o).orElse(fallback);
+                }
+                default -> throw bad("unsupported world lens value provider");
+            };
             Integer min=null,max=null;
             if(test.get("test") instanceof Map<?,?> limit){
                 var bounds=map(limit);checkKeys(bounds,Set.of("min","max"));
                 if(bounds.containsKey("min"))min=integer(bounds.get("min"));
                 if(bounds.containsKey("max"))max=integer(bounds.get("max"));
-                if(min!=null&&max!=null&&max<min)throw bad("storage loot range");
+                if(min!=null&&max!=null&&max<min)throw bad("world lens loot range");
             }else if(test.containsKey("test")){
                 int exact=integer(test.get("test"));min=exact;max=exact;
             }
-            branches.add(new StorageBranch(item,query,fallback,min,max));
+            return new LensCheck(input,min,max);
+        }
+    }
+    private static Table storageTable(Object raw,LensPredicates compiler){
+        var doc=map(raw);checkKeys(doc,Set.of("type","pools"));
+        if(!"minecraft:block".equals(doc.get("type")))throw bad("world lens loot block context");
+        var pools=list(doc.get("pools"));
+        if(pools.size()!=1)throw bad("world lens loot pool count");
+        var pool=map(pools.getFirst());checkKeys(pool,Set.of("rolls","entries"));
+        if(integer(pool.get("rolls"))!=1)throw bad("world lens loot roll count");
+        var entries=list(pool.get("entries"));
+        if(entries.size()!=1)throw bad("world lens loot entry count");
+        var alternative=map(entries.getFirst());checkKeys(alternative,Set.of("type","children"));
+        if(!"minecraft:alternatives".equals(alternative.get("type")))throw bad("world lens loot alternatives");
+        var children=list(alternative.get("children"));
+        if(children.size()<2||children.size()>64)throw bad("world lens loot branch count");
+        var branches=new ArrayList<StorageBranch>();
+        for(int i=0;i<children.size();i++){
+            var child=map(children.get(i));checkKeys(child,Set.of("type","name","condition"));
+            if(!"minecraft:item".equals(child.get("type")))throw bad("world lens loot item leaf");
+            int item=itemId(string(child.get("name")));
+            if(i+1==children.size()){
+                if(child.containsKey("condition"))throw bad("world lens loot unconditional last leaf");
+                branches.add(new StorageBranch(item,null));continue;
+            }
+            branches.add(new StorageBranch(item,compiler.predicate(child.get("condition"))));
         }
         var compiled=List.copyOf(branches);
         return c->{
-            for(var branch:compiled)if(branch.matches(reader))return List.of(stack(branch.item,1));
-            throw new AssertionError("storage loot missing fallback");
+            for(var branch:compiled)if(branch.matches())return List.of(stack(branch.item,1));
+            throw new AssertionError("world lens loot missing fallback");
         };
     }
 

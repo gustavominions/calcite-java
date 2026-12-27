@@ -154,7 +154,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var sequenceSave=save.prepareStockRandomSequences();
         var stopwatchSave=save.prepareStockStopwatches();
         var selectedLoot=save.dataPacks().hasWorldChanges()
-                ?blockLoot.withSelectedStorageBlockLoot(save.dataPacks(),save.commandStorageReader()):blockLoot;
+                ?blockLoot.withSelectedStorageBlockLoot(save.dataPacks(),save.commandStorageReader(),save.scoreReader()):blockLoot;
         var liveLoot=selectedLoot.withSequences(sequenceSave::values);
         var schedule = scheduleSave.events();
         var functionRunner = new java.util.concurrent.atomic.AtomicReference<PreparedCohortService.TicketedWorld.FunctionRunner>();

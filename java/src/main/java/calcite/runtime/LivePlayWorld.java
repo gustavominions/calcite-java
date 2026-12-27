@@ -974,6 +974,40 @@ public final class LivePlayWorld {
         return true;
     }
 
+    /** Only the checked canonical empty crafter's two scalar fields. Its
+     * physical state and row are committed in one image before publication. */
+    boolean replaceEmptyCrafter(BlockPos pos,int before,int next,CompoundTag row,String field,int value,
+            int flags,Runnable schedule)throws IOException{
+        check();flush();
+        if(!(field.equals("triggered")||field.equals("crafting_ticks_remaining"))||
+                state(pos).orElse(-1)!=before||!StockEmptyCrafter.canonical(pos,before,row)||!uniqueBlockEntity(pos,row))return false;
+        var fields=new LinkedHashMap<>(row.children());fields.put(field,new IntTag(value));
+        var updated=new CompoundTag(fields);
+        if(!StockEmptyCrafter.canonical(pos,next,updated))return false;
+        var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(center);
+        if(held.isEmpty()||!LiveChunkEditor.canReplace(held.get(),position(pos),next))return false;
+        if(next==before)return schedule==null&&!updated.equals(row)&&blockEntityField(pos,field,new IntTag(value));
+        var edit=level.lighting().replace(position(pos),next);if(edit.isEmpty())return false;
+        var changes=new ArrayList<LiveChunkEditor.Change>();boolean merged=false;
+        for(var change:edit.get().changes()){
+            if(!change.position().equals(center)){changes.add(change);continue;}
+            var root=new LinkedHashMap<>(change.document().tag().children());
+            if(!(root.get("block_entities") instanceof ListTag raw))throw new IOException("crafter row missing from state replacement");
+            var rows=new ArrayList<Tag>(raw.elements());int index=rows.indexOf(row);
+            if(index<0||rows.lastIndexOf(row)!=index)throw new IOException("crafter row changed before state replacement");
+            rows.set(index,updated);root.put("block_entities",new ListTag(10,rows));
+            var packet=change.packet();var projected=new ArrayList<>(packet.blockEntities());
+            projected.removeIf(e->e.x()==(pos.x()&15)&&e.y()==pos.y()&&e.z()==(pos.z()&15));
+            FreshStockLighting.project(center,updated).ifPresent(projected::add);
+            var nextPacket=new ChunkPacket(center,packet.heightmaps(),packet.sections(),projected,packet.light());
+            changes.add(new LiveChunkEditor.Change(center,nextPacket,change.document().withTag(new CompoundTag(root))));merged=true;
+        }
+        if(!merged)throw new IOException("crafter state replacement missing its column");
+        var replacement=new LiveChunkEditor.Edit(edit.get().block(),changes,edit.get().lights());
+        queueReplacement(replacement,before,flags,schedule==null?null:new PowerFeedback(schedule,null));
+        flush();return true;
+    }
+
     /** Native ordinary empty dispenser/dropper trigger, flags 2. The
      * four-turn dispense must be scheduled before the outward rising state,
      * but never before the corresponding physical replacement. */
@@ -1261,7 +1295,7 @@ public final class LivePlayWorld {
         flush();return true;
     }
 
-    TicketedStockLevel bellLevel(){check();return level;}
+    TicketedStockLevel stockLevel(){check();return level;}
     /** Redstone-only ordinary bell transition, preserving the exact passive row. */
     boolean replaceBellPower(BlockPos pos,int expected,int next,CompoundTag row,Runnable ring,
             java.util.function.Supplier<LiveSavedVibrations.Candidate> prepare)throws IOException{
