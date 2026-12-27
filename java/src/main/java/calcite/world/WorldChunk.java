@@ -109,11 +109,13 @@ public final class WorldChunk {
     public int height(Heightmap kind,int x,int z) { return minY+map(kind).get(column(x,z)); }
 
     /** One bounded native MapData.update sample, before its height
-     * predecessor/radius/dirty-pixel logic. For the ordinary no-ceiling
-     * path and stock dry visible surface only; no terrain is loaded here. */
-    public record DryMapPixel(int color,double height,int size) {
+     * predecessor/radius/dirty-pixel logic. Ordinary stock surfaces
+     * require exact bound facts for visible fluid; ceiling has zero
+     * depth. No terrain is loaded here. */
+    public record DryMapPixel(int color,double height,int size,int waterDepth) {
+        public DryMapPixel(int color,double height,int size){this(color,height,size,0);}
         public DryMapPixel {
-            if(color<0||color>=SavedMapColors.BLOCKS.length||!Double.isFinite(height)||
+            if(color<0||color>=SavedMapColors.BLOCKS.length||!Double.isFinite(height)||waterDepth<0||
                     size<1||size>16||Integer.bitCount(size)!=1)throw new IllegalArgumentException("map sample");
         }
         /** Native brightness for a known previous sampled height; the
@@ -121,8 +123,10 @@ public final class WorldChunk {
         public byte shaded(double previous,int imgX,int imgY){
             if(!Double.isFinite(previous))throw new IllegalArgumentException("map predecessor");
             int odd=(imgX+imgY)&1,brightness=1;
-            if(color==12)brightness=2; // dry profile has zero water depth: 0 + odd*.2 < .5
-            else{
+            if(color==12){
+                double diff=(double)waterDepth*.1+(double)odd*.2;
+                if(diff<.5)brightness=2;else if(diff>.9)brightness=0;
+            }else{
                 double diff=(height-previous)*4.0/(size+4)+(odd-.5)*.4;
                 if(diff>.6)brightness=2;else if(diff<-.6)brightness=0;
             }
@@ -133,6 +137,20 @@ public final class WorldChunk {
         static final int BEDROCK=SurfaceAssets.state("minecraft:bedrock");
         static final int DIRT_COLOR=SavedMapColors.stateNumber(SurfaceAssets.state("minecraft:dirt"));
         static final int STONE_COLOR=SavedMapColors.stateNumber(SurfaceAssets.state("minecraft:stone"));
+        static final int WATER_COLOR=liquidColor("minecraft:water"),LAVA_COLOR=liquidColor("minecraft:lava");
+        private static int liquidColor(String fluid){
+            int color=SavedMapColors.stateNumber(SurfaceAssets.state(fluid));
+            // Native legacy_block clamps liquid level 9..15 to 8 and
+            // otherwise keeps that state (or a held fluid's source).
+            // Its map color is the same for every pinned fluid level;
+            // prove this before representing the conversion by a color.
+            for(int level=0;level<16;level++){
+                int state=SurfaceAssets.state(java.util.Map.of("id",fluid,"properties",
+                        java.util.Map.of("level",Integer.toString(level))));
+                if(SavedMapColors.stateNumber(state)!=color)return -1;
+            }
+            return color;
+        }
     }
     /** Native ceiling branch samples the global aligned block origin
      * through its wrapping i32 dirt/stone hash, not the terrain's
@@ -147,13 +165,23 @@ public final class WorldChunk {
         return Optional.of(new DryMapPixel(color,100.0,size));
     }
     public Optional<DryMapPixel> stockDryMapPixel(int x,int z,int scale){
+        return stockMapPixel(x,z,scale,null);
+    }
+    private int mapFluid(int state,StockFluidFacts facts){
+        if(facts==null)return properties.fluid(state)?-1:0;
+        int fluid=facts.fluid(state);
+        return fluid<0||fluid>2||(fluid!=0)!=properties.fluid(state)?-1:fluid;
+    }
+    /** Ordinary native non-ceiling sample. Visible fluids need the
+     * existing exact pinned world facts; no shape/legacy guess. */
+    public Optional<DryMapPixel> stockMapPixel(int x,int z,int scale,StockFluidFacts facts){
         if(scale<0||scale>4||properties.stateCount()!=ChunkProperties.vanilla26_4_1().stateCount())return Optional.empty();
         int size=1<<scale,area=size*size;
         // Native pixel origins are multiples of their scale, which
         // always divides the chunk side. No hidden neighbor access.
         if(x<0||z<0||x>16-size||z>16-size||(x&(size-1))!=0||(z&(size-1))!=0)return Optional.empty();
         int[] counts=new int[SavedMapColors.BLOCKS.length],order=new int[counts.length];
-        int seen=0;double sampledHeight=0.0;
+        int seen=0,waterDepth=0;double sampledHeight=0.0;
         int bedrock=DryMapFacts.BEDROCK;
         // Preserve native ddx-outer/ddz-inner order and first-encounter
         // tie break, as well as its per-column f64 division and addition.
@@ -163,16 +191,33 @@ public final class WorldChunk {
                 state=block(bx,--y,bz);
                 while(y>minY&&SavedMapColors.stateNumber(state)==0)state=block(bx,--y,bz);
             }
-            // Fluid depth and the sturdy-UP/legacy fluid-block projection
-            // need their own native branch. Do not guess a dry sample.
-            if(properties.fluid(state))return Optional.empty();
-            int color=SavedMapColors.stateNumber(state);
+            int color=SavedMapColors.stateNumber(state),fluid=mapFluid(state,facts);
+            if(fluid<0)return Optional.empty();
+            if(y>minY&&fluid!=0){
+                // Native samples at least one block below the visible
+                // fluid. It counts even the terminal dry below-block,
+                // decrements solid before the minY test, and accepts
+                // any stock fluid in the depth run (not just water).
+                int solid=y-1,belowFluid;
+                do{
+                    belowFluid=mapFluid(block(bx,solid--,bz),facts);
+                    if(belowFluid<0)return Optional.empty();
+                    waterDepth++;
+                }while(solid>minY&&belowFluid!=0);
+                // Sturdy UP FULL retains the block's own map color.
+                // Otherwise native FluidState.createLegacyBlock:
+                // pinned water/lava levels share one proved color.
+                if(!facts.sturdy(state,1)){
+                    color=fluid==1?DryMapFacts.WATER_COLOR:DryMapFacts.LAVA_COLOR;
+                    if(color<0)return Optional.empty();
+                }
+            }
             if(counts[color]++==0)order[seen++]=color;
             sampledHeight+=(double)y/area;
         }
         int most=0,chosen=0;
         for(int i=0;i<seen;i++){int color=order[i];if(counts[color]>most){most=counts[color];chosen=color;}}
-        return Optional.of(new DryMapPixel(chosen,sampledHeight,size));
+        return Optional.of(new DryMapPixel(chosen,sampledHeight,size,waterDepth/area));
     }
     public long[] heightWords(Heightmap kind) { return map(kind).words(); }
 

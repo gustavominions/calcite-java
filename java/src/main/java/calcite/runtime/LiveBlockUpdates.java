@@ -14,6 +14,7 @@ import calcite.wire.NbtCodec.CompoundTag;
 import calcite.wire.NbtCodec.StringTag;
 import calcite.world.LiveChunkEditor;
 import calcite.world.StockTripwireShape;
+import calcite.world.StockBellShape;
 import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -1187,7 +1188,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                 ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s);
     }
     @Override public boolean needsShape(int s) {
-        if(stockDoor(s)||LivePairedPlants.handles(s)||StockTripwireShape.handles(s))return true;
+        if(stockDoor(s)||LivePairedPlants.handles(s)||StockTripwireShape.handles(s)||StockBellShape.handles(s))return true;
         return fluids.liquid(s).id()!=0||is(s,"redstone_wire")||is(s,"observer")||LiveDiodeSupport.handles(s)||LiveStairShape.handles(s)||LiveWallShape.handles(s)||LiveFencePaneSupport.handles(s)||leaves(s)||livingCoral(s)!=null
                 ||snowyGround(s)||hugeMushroom(s)||fenceGate(s)||is(s,"note_block")
                 ||LiveChorusGrowth.plant(s)||LiveChorusGrowth.flower(s)||LiveBambooGrowth.handles(s)||LiveVineGrowth.vine(s)||LiveMushroomSpread.mushroom(s)||LiveColumnPlants.handles(s)||LiveGrowingPlants.handles(s)||LiveCropSupport.handles(s)||LiveMultifaceSupport.handles(s)||LivePaleMossCarpet.handles(s)||LiveGroundCover.handles(s)||LiveSnowLayerSupport.handles(s)||LiveCrystalSupport.handles(s)||LiveDeadCoralSupport.handles(s)||LiveCocoaSupport.handles(s)||LiveFrogspawnSupport.handles(s)||LiveFireShapes.handles(s)||LiveConcreteContact.handles(s)||LiveAquaticSupport.handles(s)||LiveSmallDripleaf.handles(s)||LiveBigDripleaf.handles(s)||LiveCeilingPlants.handles(s)||LiveLanternSupport.handles(s)||LiveTorchLadderSupport.handles(s)||LiveCakeSupport.handles(s)||LiveFaceSwitchSupport.handles(s)||LivePressurePlateSupport.handles(s)||LiveSignSupport.handles(s)||LiveBannerSupport.handles(s)||LiveSpecialVegetationSupport.handles(s)||LiveDoubleVegetation.handles(s)||LiveMangroveSupport.handles(s)||LiveHangingMoss.handles(s)||LiveVegetationSupport.handles(s)
@@ -1239,6 +1240,19 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         catch(IOException failure) { throw new UncheckedIOException(failure); }
     }
     @Override public void shape(int s, BlockPos pos, Direction direction, int neighbor, int flags, int limit) {
+        if(StockBellShape.handles(s)){
+            var connected=Direction.values()[StockBellShape.support(s)];
+            int next=StockBellShape.updated(s,direction.ordinal(),()->{
+                var p=connected.move(pos);int support=world.state(p).orElse(-1);
+                if(connected==Direction.UP)
+                    return LiveLanternSupport.support(support,Direction.DOWN,()->fluids.plantCenterSupport(p,support,Direction.DOWN));
+                return fluids.growingPlantSupport(p,support,connected.opposite());
+            },face->fluids.growingPlantSupport(direction.move(pos),neighbor,Direction.values()[face]));
+            if(next==0){
+                if(naturalPlantRemoval.remove(pos,s,0,fluids.random()))fluids.event(pos,2001,s);
+            }else if(next!=s)try{world.replace(pos,next,flags&2);}catch(IOException failure){throw new UncheckedIOException(failure);}
+            return;
+        }
         if(StockTripwireShape.handles(s)){
             int next=StockTripwireShape.updated(s,direction.ordinal(),neighbor);
             if(next!=s)try{world.replace(pos,next,flags&2);}catch(IOException failure){throw new UncheckedIOException(failure);}

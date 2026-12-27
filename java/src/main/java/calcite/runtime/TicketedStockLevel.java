@@ -559,6 +559,18 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.stockDryMapPixel(worldX,worldZ,scale);
     }
 
+    private calcite.world.StockFluidFacts mapFluidFacts;
+    /** Reuse the existing bound exact live fluid facts, not an
+     * inferred waterlogged shape or a detached alternate data pack. */
+    void bindMapFluidFacts(calcite.world.StockFluidFacts facts){
+        check();if(facts==null)return;
+        if(mapFluidFacts!=null&&mapFluidFacts!=facts)throw new IllegalStateException("map fluid facts already bound");
+        mapFluidFacts=facts;
+    }
+    Optional<calcite.world.WorldChunk.DryMapPixel> stockMapPixel(int worldX,int worldZ,int scale){
+        check();return chunks.stockMapPixel(worldX,worldZ,scale,mapFluidFacts);
+    }
+
     /** Owner-local ceiling map sample. The drawing owner must prove
      * that this is the map's matching actual stock ceiling realm. */
     Optional<calcite.world.WorldChunk.DryMapPixel> stockCeilingMapPixel(int worldX,int worldZ,int scale){

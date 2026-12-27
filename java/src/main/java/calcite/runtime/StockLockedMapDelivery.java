@@ -19,7 +19,7 @@ import java.util.function.Supplier;
 /**
  * A bounded stock subset of MapItemSavedData holding. A locked raster stays
  * fixed; unlocked maps require the actual no-draw proof or the narrow
- * owner-bound dry FULL raster transaction.
+ * owner-bound stock FULL raster transaction.
  * State is shared by the actual world owner, not by world coordinates or
  * unrelated connection IDs; one Carrier represents one live player life.
  */

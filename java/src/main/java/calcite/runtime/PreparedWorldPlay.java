@@ -1088,7 +1088,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         boolean ordinary=world.realms().stream().anyMatch(r->r.name().equals(dimension)&&
                 r.type().equals(dimension)&&r.ceiling()==ceiling);
         if(!ordinary)return Optional.empty();
-        return ceiling?ticketLevel.stockCeilingMapPixel(x,z,scale):ticketLevel.stockDryMapPixel(x,z,scale);
+        return ceiling?ticketLevel.stockCeilingMapPixel(x,z,scale):ticketLevel.stockMapPixel(x,z,scale);
     }
 
     /** Drive at the caller's recorded owner time in milliseconds. */

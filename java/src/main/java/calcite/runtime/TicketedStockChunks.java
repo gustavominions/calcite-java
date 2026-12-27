@@ -170,6 +170,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default boolean groupsOrdinaryRegion(){return false;}
         default boolean groupsOrdinaryLightRegion(){return false;}
         default boolean groupsOrdinaryTerrainRegion(){return false;}
+        default boolean pipelinesOrdinaryLightRegion(){return false;}
         default Optional<RegionWrite> stageOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         /** Implementations can keep their existing serialization monitor
          * across stage and commit, until the native region inbox is ported. */
@@ -924,10 +925,13 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
      * storage read, pins or lighting advancement. Exclude stale or
      * draining FULL bodies even if their editable image still exists. */
     Optional<calcite.world.WorldChunk.DryMapPixel> stockDryMapPixel(int x,int z,int scale){
+        return stockMapPixel(x,z,scale,null);
+    }
+    Optional<calcite.world.WorldChunk.DryMapPixel> stockMapPixel(int x,int z,int scale,calcite.world.StockFluidFacts facts){
         check();var pos=new ChunkPos(x>>4,z>>4);
         var current=sendable(pos);
         if(current==null||current.full.document()==null)return Optional.empty();
-        return lighting.column(pos).flatMap(held->held.world().stockDryMapPixel(x&15,z&15,scale));
+        return lighting.column(pos).flatMap(held->held.world().stockMapPixel(x&15,z&15,scale,facts));
     }
 
     /** The native ceiling noise still requires the current published
@@ -1137,33 +1141,103 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 :SavedWorldWritePlan.ordinaryLightBody(current.full.document(),entry.getValue().document(),dimension);
     }
 
+    private static boolean sameRegion(ChunkPos a,ChunkPos b){
+        return a.regionX()==b.regionX()&&a.regionZ()==b.regionZ();
+    }
+    private static long regionKey(ChunkPos at){return ((long)at.regionX()<<32)|(at.regionZ()&0xffffffffL);}
+
+    private int lightRunEnd(List<Map.Entry<ChunkPos,FreshStockLighting.Full>> writes,int from){
+        var first=writes.get(from);var at=first.getKey();int end=from+1;
+        // Preserve publication order. Recorded/replay and unsupported
+        // bodies remain on the original serial path.
+        if(stockReadyTape==null&&storage.groupsOrdinaryLightRegion()&&groupsLight(first))
+            while(end<writes.size()&&end-from<Storage.REGION_PASS_LIMIT){
+                var next=writes.get(end);
+                if(!sameRegion(at,next.getKey())||!groupsLight(next))break;
+                end++;
+            }
+        return end;
+    }
+
+    private List<OwnedSave> captureLightPass(List<Map.Entry<ChunkPos,FreshStockLighting.Full>> writes,int from,int end)
+            throws IOException{
+        long time=gameTime.getAsLong();
+        var captures=new java.util.ArrayList<OwnedSave>(end-from);
+        for(int j=from;j<end;j++){
+            var row=writes.get(j);captures.add(prepareOwned(row.getKey(),row.getValue(),time));
+        }
+        return List.copyOf(captures);
+    }
+
+    private void acceptLightPass(List<OwnedSave> captures)throws IOException{
+        // Validate the whole holder cut before publishing any member.
+        for(var capture:captures)requireOwned(capture,false);
+        for(var capture:captures)acceptOwned(capture);
+        for(var capture:captures)lightWrites.remove(capture.position);
+    }
+
+    private record LightRegionPass(List<OwnedSave> captures,Storage.RegionSave receipt){}
+    private static final int LIGHT_REGION_QUEUE_LIMIT=8; // the stock region lane's capture bound
+
+    /** Submit consecutive disjoint ordinary region runs before waiting. A
+     * refused stage is still pre-publication: drain earlier work before
+     * its original serial fallback. A clean refusal of an already queued
+     * pass with successors cannot be retried out of source order: retain
+     * its pending light, collect all admitted receipts and report failure.
+     * No outward light notification crosses an unresolved publication. */
+    private int pipelineLight(List<Map.Entry<ChunkPos,FreshStockLighting.Full>> writes,int from,int firstEnd)
+            throws IOException{
+        if(!storage.pipelinesOrdinaryLightRegion()||firstEnd-from<2||firstEnd>=writes.size()||lightRunEnd(writes,firstEnd)-firstEnd<2
+                ||sameRegion(writes.get(from).getKey(),writes.get(firstEnd).getKey()))return from;
+        var accepted=new java.util.ArrayList<LightRegionPass>();
+        var regions=new java.util.HashSet<Long>();
+        int cursor=from;
+        Throwable stageFailure=null;
+        while(cursor<writes.size()&&accepted.size()<LIGHT_REGION_QUEUE_LIMIT)try{
+            int end=cursor==from?firstEnd:lightRunEnd(writes,cursor);
+            if(end-cursor<2||!regions.add(regionKey(writes.get(cursor).getKey())))break;
+            var captures=captureLightPass(writes,cursor,end);
+            var receipt=storage.beginOrdinaryRegion(captures.stream().map(OwnedSave::request).toList()).orElse(null);
+            if(receipt==null)break;
+            accepted.add(new LightRegionPass(captures,receipt));cursor=end;
+        }catch(IOException|RuntimeException|Error refused){
+            stageFailure=refused;break;
+        }
+        Throwable failure=null;
+        for(var pass:accepted)try{
+            if(!pass.receipt.await()){
+                // With one receipt and no later submission, the original
+                // clean-refusal fallback can still be executed in order.
+                if(accepted.size()==1&&stageFailure==null)return from;
+                throw new IOException("stock light region pass superseded in ordered queue");
+            }
+            acceptLightPass(pass.captures);
+        }catch(IOException|RuntimeException|Error refused){
+            if(failure==null)failure=refused;
+            else if(failure!=refused)failure.addSuppressed(refused);
+        }
+        if(failure==null)failure=stageFailure;
+        else if(stageFailure!=null&&failure!=stageFailure)failure.addSuppressed(stageFailure);
+        if(failure instanceof IOException e)throw e;
+        if(failure instanceof RuntimeException e)throw e;
+        if(failure instanceof Error e)throw e;
+        return cursor;
+    }
+
     private void flushLighting() throws IOException {
         if(!lightWrites.isEmpty())finishInhabited();
-        var writes=List.copyOf(lightWrites.entrySet());
+        var writes=lightWrites.entrySet().stream().map(row->Map.entry(row.getKey(),row.getValue())).toList();
         for(int i=0;i<writes.size();){
-            var first=writes.get(i);var at=first.getKey();int end=i+1;
-            // Preserve the publication order. Recorded/replay and
-            // unsupported bodies remain on the original direct path.
-            if(stockReadyTape==null&&storage.groupsOrdinaryLightRegion()&&groupsLight(first))
-                while(end<writes.size()&&end-i<Storage.REGION_PASS_LIMIT){
-                    var next=writes.get(end);var pos=next.getKey();
-                    if(pos.regionX()!=at.regionX()||pos.regionZ()!=at.regionZ()||!groupsLight(next))break;
-                    end++;
-                }
+            int end=lightRunEnd(writes,i);
+            if(end-i>1){
+                int submitted=pipelineLight(writes,i,end);
+                if(submitted>i){i=submitted;continue;}
+            }
             boolean grouped=false;
             if(end-i>1){
-                long time=gameTime.getAsLong();
-                var captures=new java.util.ArrayList<OwnedSave>(end-i);
-                for(int j=i;j<end;j++){
-                    var row=writes.get(j);captures.add(prepareOwned(row.getKey(),row.getValue(),time));
-                }
+                var captures=captureLightPass(writes,i,end);
                 grouped=storage.saveOrdinaryRegion(captures.stream().map(OwnedSave::request).toList());
-                if(grouped){
-                    // Validate the entire holder cut before accepting any.
-                    for(var capture:captures)requireOwned(capture,false);
-                    for(var capture:captures)acceptOwned(capture);
-                    for(var capture:captures)lightWrites.remove(capture.position);
-                }
+                if(grouped)acceptLightPass(captures);
             }
             if(!grouped)for(int j=i;j<end;j++){
                 var entry=writes.get(j);

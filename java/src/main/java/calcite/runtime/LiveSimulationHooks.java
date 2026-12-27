@@ -67,6 +67,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         dimension.level().onLightPublished(published);
         world = new LivePlayWorld(dimension, sky, edit -> publish(published, edit));
         fluids = new LiveFluidWorld(world, shapes, fluidFacts, effects, random, water, lava, fastLava, waterSources, lavaSources);
+        level.bindMapFluidFacts(fluidFacts);
         currents = new LiveFluidCurrents(world, fluids);
         blocks = new LiveBlockUpdates(world, ids, fluids, 65536);
         catalysts=new LiveCatalystCursors(level,world,blocks,fluids);

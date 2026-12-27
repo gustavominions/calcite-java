@@ -76,6 +76,7 @@ final class StockSavedCreakingHome {
     }
     private static boolean negativeZero(double v){return Double.doubleToRawLongBits(v)==Long.MIN_VALUE;}
     static Vec3 position(CompoundTag row){return triple(row.children().get("Pos"));}
+    static boolean silent(CompoundTag row){return new ByteTag((byte)1).equals(row.children().get("Silent"));}
     static CompoundTag deathTurn(CompoundTag row,int death){
         var f=new LinkedHashMap<>(row.children());f.put("Health",new FloatTag(0));f.put("DeathTime",new ShortTag((short)death));
         return new CompoundTag(f);

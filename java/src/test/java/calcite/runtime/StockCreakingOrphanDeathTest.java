@@ -16,7 +16,7 @@ public final class StockCreakingOrphanDeathTest {
     private static final Vec3 BODY=new Vec3(8.5,75,8.5);
     private static void eq(Object a,Object b,String why){if(!Objects.equals(a,b))throw new AssertionError(why+": "+a+" != "+b);}
     private static ListTag vec(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
-    private static CompoundTag row(BlockPos home){
+    static CompoundTag row(BlockPos home){
         var f=new LinkedHashMap<String,Tag>();
         f.put("id",new StringTag("minecraft:creaking"));f.put("Pos",vec(BODY));f.put("Motion",vec(new Vec3(0,0,0)));
         f.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));

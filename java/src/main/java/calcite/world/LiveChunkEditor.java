@@ -126,6 +126,20 @@ public final class LiveChunkEditor {
         return matches==1;
     }
 
+    /** Canonical passive bell's dedicated natural shape-removal owner. */
+    public static boolean canRemoveBell(LoadedChunk middle,BlockPos pos){
+        if(middle==null||!middle.position().equals(pos.chunk())||pos.y()<middle.world().minY()||
+                pos.y()>=middle.world().maxYExclusive()||!middle.entityPositions().contains(pos)||
+                !StockBellShape.handles(middle.world().block(pos.x()&15,pos.y(),pos.z()&15))||
+                !(middle.originalDocument().tag().children().get("block_entities") instanceof ListTag rows))return false;
+        int count=0;
+        for(var raw:rows.elements())if(raw instanceof CompoundTag e&&at(e,pos)){
+            if(++count!=1||!new StringTag("minecraft:bell").equals(e.children().get("id"))||
+                    !e.children().keySet().equals(java.util.Set.of("id","x","y","z")))return false;
+        }
+        return count==1;
+    }
+
     private static boolean at(CompoundTag e,BlockPos pos) {
         return new IntTag(pos.x()).equals(e.children().get("x"))
                 &&new IntTag(pos.y()).equals(e.children().get("y"))
@@ -160,7 +174,7 @@ public final class LiveChunkEditor {
         String fromContainer=countedId(old),toContainer=countedId(state);
         if(comparator(old)==comparator(state)&&hopper(old)==hopper(state)&&skull(old)==skull(state)
                 &&Objects.equals(fromContainer,toContainer)&&!(state==0&&BlockEntityStates.hasBlockEntity(old)&&banner(old))
-                &&!(passiveSign(old)!=null&&signRemovalState(state)))return change;
+                &&!(passiveSign(old)!=null&&signRemovalState(state))&&!(state==0&&StockBellShape.handles(old)))return change;
         var doc=change.document();
         var entities=new ArrayList<Tag>();
         if(doc.tag().children().get("block_entities") instanceof ListTag list)

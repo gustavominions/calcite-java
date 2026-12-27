@@ -168,7 +168,8 @@ public final class LiveChunkLighting {
             if ((!wasMoving && !nowMoving) || !wasMoving && (BlockEntityStates.hasBlockEntity(old) || c.entityPositions().contains(pos))
                     || !nowMoving && BlockEntityStates.hasBlockEntity(state))
                 throw new IllegalArgumentException("invalid moving piston transition");
-        } else if (banner ? state!=0 || !LiveChunkEditor.canRemoveBanner(c,pos) : !LiveChunkEditor.canReplace(c, pos, state)) {
+        } else if (banner ? state!=0 || !LiveChunkEditor.canRemoveBanner(c,pos)&&!LiveChunkEditor.canRemoveBell(c,pos) :
+                !LiveChunkEditor.canReplace(c, pos, state)) {
             throw new IllegalArgumentException("block entity edits require the gameplay owner");
         }
         batch.addTask(() -> {
@@ -289,7 +290,12 @@ public final class LiveChunkLighting {
     }
 
     public Optional<LiveChunkEditor.Edit> removeBanner(BlockPos pos) {
+        if(!LiveChunkEditor.canRemoveBanner(columns.get(pos.chunk()),pos))return Optional.empty();
         return replace(pos, 0, false, true);
+    }
+    public Optional<LiveChunkEditor.Edit> removeBell(BlockPos pos){
+        if(!LiveChunkEditor.canRemoveBell(columns.get(pos.chunk()),pos))return Optional.empty();
+        return replace(pos,0,false,true);
     }
 
     private Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, boolean moving, boolean banner) {

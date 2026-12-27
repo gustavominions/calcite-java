@@ -480,7 +480,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             live.blocks().bindFrameSignals(level,items);
             save.stockMapScaling().bindPhysicalFrames(items,spec.dimension());
             items.bindFixedFrameLoadSounds(live::fixedFrameLoadSound);
-            items.bindSavedCreakingHomes();
+            items.bindSavedCreakingHomes(live.stockLevelSoundSeeds());
             if(live.stockLevelSoundSeeds()!=null){
                 items.bindHeadlessCushionSupport(()->timeline.rules==null||timeline.rules.flag("entity_drops"),live.stockLevelSoundSeeds());
                 items.bindResidentIdleAmbient(live::residentIdleAmbient);
@@ -574,6 +574,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             // existing single-row removal owner, not a generic BE edit.
             var banner=LiveBannerSupport.handles(before)?world.blockEntity(pos):java.util.Optional.<calcite.wire.NbtCodec.CompoundTag>empty();
             if(LiveBannerSupport.handles(before)&&(replacement!=0||banner.isEmpty()||!world.canMineBanner(pos)))return false;
+            var bell=calcite.world.StockBellShape.handles(before)?world.blockEntity(pos):java.util.Optional.<calcite.wire.NbtCodec.CompoundTag>empty();
+            if(calcite.world.StockBellShape.handles(before)&&(replacement!=0||bell.isEmpty()||!world.canRemoveBellShape(pos)))return false;
             var drops=loot.drops(before,null,random,new StockBlockLoot.BlockContext(false,
                     (dx,dy,dz)->world.state(new calcite.game.BlockPos(pos.x()+dx,pos.y()+dy,pos.z()+dz)),banner));
             // Only an actually empty admitted ordinary stock loot result can
@@ -585,7 +587,8 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             }
             var reserved=drops.isEmpty()?null:items.prepareBlockDrops(pos,drops,random).orElse(null);
             if(!drops.isEmpty()&&reserved==null)return false;
-            if((banner.isPresent()?world.removeBanner(pos,banner.orElseThrow()):world.replace(pos,replacement,3)).isEmpty())return false;
+            if((banner.isPresent()?world.removeBanner(pos,banner.orElseThrow()):bell.isPresent()?
+                    world.removeBellShape(pos,bell.orElseThrow()):world.replace(pos,replacement,3)).isEmpty())return false;
             if(reserved!=null)reserved.commit();
             return true;
         }catch(UnsupportedOperationException unsupported){

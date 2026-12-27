@@ -3,7 +3,7 @@ package calcite.runtime;
 import calcite.world.WorldChunk;
 import java.util.Optional;
 
-/** One staged native MapData.update turn over existing dry or ceiling FULL terrain.
+/** One staged native MapData.update turn over existing bounded stock FULL terrain.
  * No realm/chunk acquisition, banner mutation or partial publication. */
 final class StockDryMapRaster {
     @FunctionalInterface interface Read {

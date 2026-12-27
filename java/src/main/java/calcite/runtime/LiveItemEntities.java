@@ -341,16 +341,21 @@ public final class LiveItemEntities {
     private final Set<ChunkPos> headlessCushionColumns=new LinkedHashSet<>();
     record SavedCreakingHome(int entity,UUID uuid,ChunkPos source,BlockPos home,Optional<Boolean> heldHeartMatch){}
     private static final class SavedCreakingRoot {
-        final int entity;CompoundTag current;final StockSavedCreakingHome.Body body;
-        SavedCreakingRoot(int entity,CompoundTag current,StockSavedCreakingHome.Body body){
+        final int entity;CompoundTag current;final StockSavedCreakingHome.Body body;final StockCreakingIdle idle;
+        SavedCreakingRoot(int entity,CompoundTag current,StockSavedCreakingHome.Body body,long seed){
             this.entity=entity;this.current=current;this.body=body;
+            // Only the canonical, empty-Brain saved projection can retain
+            // the native private constructor/ambient state.
+            idle=StockSavedCreakingHome.terminalDeath(current)<0?null:StockCreakingIdle.loaded(seed);
         }
     }
     private final Set<ChunkPos> savedCreakingColumns=new LinkedHashSet<>();
     private boolean savedCreakingHomes;
-    void bindSavedCreakingHomes(){
+    private java.util.function.LongSupplier creakingSoundSeed;
+    void bindSavedCreakingHomes(){bindSavedCreakingHomes(null);}
+    void bindSavedCreakingHomes(java.util.function.LongSupplier soundSeeds){
         check();if(savedCreakingHomes||!columns.isEmpty())throw new IllegalStateException("creaking saved roster must bind before admission");
-        savedCreakingHomes=true;
+        savedCreakingHomes=true;creakingSoundSeed=soundSeeds;
     }
     private java.util.function.BooleanSupplier cushionDrops;
     private java.util.function.LongSupplier cushionSoundSeed;
@@ -589,8 +594,8 @@ public final class LiveItemEntities {
                 // the shared level ID/seed stream; never fake that Brain
                 // or run ordinary resident AI on this saved root.
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid creaking root ID");
-                itemBodySeeds.applyAsLong(id);
-                column.untouched.add(row);column.creakingRoots.add(new SavedCreakingRoot(id,row,creaking));continue;
+                long seed=itemBodySeeds.applyAsLong(id);
+                column.untouched.add(row);column.creakingRoots.add(new SavedCreakingRoot(id,row,creaking,seed));continue;
             }
             if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
                 KeptRootIds.reserve(row,ids);
@@ -1614,11 +1619,11 @@ public final class LiveItemEntities {
             boolean cushionOrder=headlessCushionDue(cut)&&headlessCushionOrderKnown(cut);
             // Native ordinary monster peaceful disposal precedes this
             // tick_start lane; leave it and unsupported difficulty out.
-            ChunkPos orphanOwner=difficulty>0?isolatedCreakingOrphanOwner(cut):null;
+            ChunkPos orphanOwner=difficulty>0?isolatedCreakingResidueOwner(cut):null;
             tickResidents(cut,gameTime,difficulty,includeNatural);
             tickBelowWorldCushions(cut);
             tickHeadlessCushions(cut,cushionOrder);
-            if(orphanOwner!=null&&orphanOwner.equals(isolatedCreakingOrphanOwner(cut)))tickCreakingOrphans(orphanOwner);
+            if(orphanOwner!=null&&orphanOwner.equals(isolatedCreakingResidueOwner(cut)))tickCreakingResidues(orphanOwner);
             tickFixedMaps(cut,gameTime);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
             return true;
@@ -1644,7 +1649,7 @@ public final class LiveItemEntities {
         out.sort(java.util.Comparator.comparingInt(SavedCreakingHome::entity));
         return List.copyOf(out);
     }
-    private ChunkPos isolatedCreakingOrphanOwner(PreparedResidents cut){
+    private ChunkPos isolatedCreakingResidueOwner(PreparedResidents cut){
         if(savedCreakingColumns.isEmpty()||!items.isEmpty()||!mobs.views().isEmpty()||!orbs.views().isEmpty()
                 ||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()||!arrows.views().isEmpty())return null;
         ChunkPos selected=null;
@@ -1654,28 +1659,60 @@ public final class LiveItemEntities {
             if(col.creakingRoots.isEmpty())continue;
             if(selected!=null)return null;
             selected=pos;
-            for(var root:col.creakingRoots)if(StockSavedCreakingHome.terminalDeath(root.current)<0)return null;
+            // Unlike a dead silent row, a live creaking may push peers.
+            // This bounded physical lane keeps each exact stock body
+            // and entire search shell in its source column and disjoint
+            // from the other admitted roots' boxes.
+            var boxes=new ArrayList<Aabb>();
+            for(var root:col.creakingRoots){
+                if(StockSavedCreakingHome.terminalDeath(root.current)<0)return null;
+                var p=StockSavedCreakingHome.position(root.current);if(p==null)return null;
+                double half=(double)(.9F/2F);
+                var box=new Aabb(p.x()-half,p.y(),p.z()-half,p.x()+half,p.y()+(double)2.7F,p.z()+half);
+                var shell=dryCarryShell(box);
+                if(!ChunkPos.containing(shell.minX(),shell.minZ()).equals(pos)
+                        ||!ChunkPos.containing(shell.maxX(),shell.maxZ()).equals(pos))return null;
+                for(var other:boxes)if(shell.intersects(other)||dryCarryShell(other).intersects(box))return null;
+                boxes.add(box);
+            }
         }
         return selected;
     }
-    /** Native tick_start's unprotected health zero followed by the stock,
-     * non-tearing Living.living_tick_end death clock. This is a headless
-     * cold NoAI residue, not the live creaking protection/Brain owner. */
-    private void tickCreakingOrphans(ChunkPos pos)throws IOException{
+    /** Native canonical NoAI empty-Brain residual tick: exact loaded
+     * matching heart and living ambient, or unprotected Health zero and
+     * non-tearing death clock. Not a generic live creaking/Brain owner. */
+    private void tickCreakingResidues(ChunkPos pos)throws IOException{
         var col=columns.get(pos);
         if(col==null||!world.residentSearchAccessible(pos)||!storage.read(pos).digest().equals(col.saved.digest()))return;
         // All roots must be supported in this isolated cut before any
-        // changes, including an actual loaded known heart mismatch;
-        // an unheld heart is not permission to retire the saved body.
+        // draw/change, including an actual loaded known heart relation;
+        // an unheld home is not a protected or orphan death receipt.
+        var protectedRoots=new HashSet<Integer>();
         for(var root:col.creakingRoots){
-            var id=root.body.uuid();
-            if(StockSavedCreakingHome.terminalDeath(root.current)<0||!col.untouched.contains(root.current)
+            var id=root.body.uuid();int death=StockSavedCreakingHome.terminalDeath(root.current);
+            if(death<0||!col.untouched.contains(root.current)||root.idle==null
                     ||!opaqueStockIdentityAvailable(id,pos)||!StockBelowWorldCushion.uniqueRoot(id,col.saved.entities())
-                    ||world.savedCreakingHeartMatch(root.body.home(),id)!=Boolean.FALSE
                     ||!world.dryHeadlessCreakingStill(StockSavedCreakingHome.position(root.current)))return;
+            var matching=world.savedCreakingHeartMatch(root.body.home(),id);
+            if(matching==null)return;
+            if(matching){
+                // The restored-heart dying state is a separate lifecycle.
+                // A canonical living NoAI bound body still rolls ambient
+                // in Mob.base_tick_end even though travel is disabled.
+                if(death!=0||creakingSoundSeed==null)return;
+                protectedRoots.add(root.entity);
+            }
         }
         for(var it=col.creakingRoots.iterator();it.hasNext();){
-            var root=it.next();int death=StockSavedCreakingHome.terminalDeath(root.current)+1;
+            var root=it.next();
+            if(protectedRoots.contains(root.entity)){
+                var sound=root.idle.tick(StockSavedCreakingHome.position(root.current),StockSavedCreakingHome.silent(root.current));
+                // No level player in this proven headless cut. Preserve
+                // the actual native sound stream, not a recipient.
+                if(sound!=null)creakingSoundSeed.getAsLong();
+                continue;
+            }
+            int death=StockSavedCreakingHome.terminalDeath(root.current)+1;
             int offset=col.untouched.indexOf(root.current);
             if(offset<0)throw new IllegalStateException("lost canonical creaking owner");
             if(death>=20){
@@ -1689,6 +1726,16 @@ public final class LiveItemEntities {
             dirty.add(pos);
         }
         if(col.creakingRoots.isEmpty())savedCreakingColumns.remove(pos);
+    }
+    /** Read-only audit of the selected canonical saved root's private body stream. */
+    Optional<calcite.world.WorldgenRandom.Legacy.State> savedCreakingRandomState(UUID id){
+        check();for(var pos:savedCreakingColumns){
+            var col=columns.get(pos);if(col==null||!world.residentSearchAccessible(pos))continue;
+            for(var root:col.creakingRoots)if(root.idle!=null&&root.body.uuid().equals(id)
+                    &&col.untouched.contains(root.current)&&opaqueStockIdentityAvailable(id,pos))
+                return Optional.of(root.idle.snapshot());
+        }
+        return Optional.empty();
     }
     private boolean opaqueStockIdentityAvailable(UUID uuid,ChunkPos pos){
         if(items.containsKey(uuid)||mobs.entityId(uuid)>=0||fixedFrameUuids.contains(uuid)
