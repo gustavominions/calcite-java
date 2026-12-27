@@ -1842,6 +1842,34 @@ public final class SavedWorldStart implements AutoCloseable {
                             promotion=lit;
                         }
                     }
+                    if(promotion.isEmpty()&&zeroStructureOwner()
+                            &&LegacyProtoCompletion.structuredDecoratedRetrogenSource(normalized,realm.bounds().minY(),realm.bounds().sections())){
+                        if(!(generator instanceof StockWorldGeneration stock)
+                                ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings()))
+                            throw new IOException("structured decorated retrogen requires its stock generation owner");
+                        if(!Arrays.equals(original.bytes(),normalized.bytes()))
+                            throw new IOException("structured decorated retrogen requires a canonical physical source");
+                        var physical=neighbors(at,true);
+                        var resume=stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds());
+                        return new SavedRead.Resume(resume.cohort(),columns->{
+                            if(!permitted.get())return Optional.empty();
+                            var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
+                            var completed=LegacyProtoCompletion.completeStructuredDecoration(normalized,generated,realm.bounds(),resume.proof());
+                            synchronized(SavedWorldStart.this){
+                                if(!permitted.get())return Optional.empty();
+                                var now=neighbors(at,true);
+                                if(now.size()!=physical.size())throw new IOException("structured decorated retrogen physical source changed");
+                                for(int i=0;i<now.size();i++)if(!Arrays.equals(now.get(i).bytes(),physical.get(i).bytes()))
+                                    throw new IOException("structured decorated retrogen physical source changed");
+                                if(!canonicalStarts(completed).tag().equals(completed.tag()))
+                                    throw new IOException("structured decorated retrogen would change its old starts");
+                                readForPoi.put(original,normalized.sections());
+                                normalizedForPoi.put(original,normalized);
+                                save(at,original,completed,permitted);
+                                return permitted.get()?loaded(at):Optional.empty();
+                            }
+                        });
+                    }
                     boolean positiveLit=promotion.isEmpty()&&zeroStructureOwner()
                             &&LegacyProtoCompletion.structuredLitRetrogenSource(normalized,realm.bounds());
                     if(positiveLit){

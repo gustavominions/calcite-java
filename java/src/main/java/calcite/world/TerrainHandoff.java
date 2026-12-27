@@ -44,6 +44,7 @@ public final class TerrainHandoff {
             var biomes=VanillaWorldRegistries.v26_4_1().biomes();
             var section=column.copySectionPalettes(ChunkSectionNbt.create(sectionY),registry.names(),biomes);
             if(!keepNoiseBiomes) return section;
+            if(quarts.size()!=column.sectionCount())throw new IllegalArgumentException("light-only view has no retained quart grid");
             var quart=RuntimePalette.unpack(RuntimePalette.Kind.NOISE_BIOMES,biomes.size(),
                     quarts.get(sectionY-(column.minY()>>4)));
             return section.withPalette(RuntimePalette.Kind.NOISE_BIOMES,biomes,quart);
@@ -65,6 +66,42 @@ public final class TerrainHandoff {
     static Unlit uniformGround(ChunkPos pos,UniformFlatGround uniformOwner,WorldChunk prototype,List<RuntimePalette.DiskData> quarts,
                                 List<List<Integer>> post){
         return new Unlit(pos,prototype.copyUniformGround(),quarts,post,ChunkProperties.vanilla26_4_1(),uniformOwner);
+    }
+
+    /** A physical already-decorated center or ordinary FULL light-only
+     * neighbor. Decode existing block/biome containers, never regenerate or
+     * invent missing input. Neighbor quart grids are not consumed by lighting. */
+    static Unlit retainedForLighting(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,
+                                      boolean center)throws java.io.IOException{
+        if(!center&&(!SavedTerrainColumns.full(doc)||!new calcite.wire.NbtCodec.ByteTag((byte)1)
+                .equals(doc.tag().children().get("isLightOn"))))throw new java.io.IOException("retained light needs a lit FULL neighbor");
+        for(var key:List.of("block_entities","entities")){
+            var tag=doc.tag().children().get(key);
+            if(tag!=null&&!(tag instanceof calcite.wire.NbtCodec.ListTag rows&&rows.elements().isEmpty()))
+                throw new java.io.IOException("retained light requires entity-free columns");
+        }
+        var reg=VanillaWorldRegistries.v26_4_1();
+        var seen=new java.util.HashSet<Integer>();
+        var quarts=new ArrayList<RuntimePalette.DiskData>();
+        for(var section:doc.sections()){
+            int y=section.y();
+            if(!seen.add(y)||y<dim.minSection()-1||y>dim.minSection()+dim.sections())
+                throw new java.io.IOException("invalid retained light section");
+        }
+        for(int y=dim.minSection();y<dim.minSection()+dim.sections();y++){
+            var section=doc.section(y).orElseThrow(()->new java.io.IOException("missing retained light terrain"));
+            if(section.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
+                    ||section.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).isEmpty())
+                throw new java.io.IOException("missing retained light palette");
+            if(center)quarts.add(section.palette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes())
+                    .orElseThrow(()->new java.io.IOException("missing retained center quart")).pack());
+        }
+        var fields=new LinkedHashMap<>(doc.tag().children());
+        if(center)fields.put("status",new calcite.wire.NbtCodec.StringTag("minecraft:full"));
+        var retained=SavedChunkFeed.decodeStockForLighting(doc.withTag(new calcite.wire.NbtCodec.CompoundTag(fields)),dim);
+        if(!retained.entityPositions().isEmpty())throw new java.io.IOException("retained light requires entity-free columns");
+        var post=center?SavedPostProcessing.offsets(doc,dim.minY(),dim.sections()):List.<List<Integer>>of();
+        return new Unlit(doc.position(),retained.world(),quarts,post,ChunkProperties.vanilla26_4_1());
     }
 
     /**

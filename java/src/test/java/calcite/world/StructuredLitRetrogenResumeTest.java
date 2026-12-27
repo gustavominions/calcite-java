@@ -49,6 +49,28 @@ public final class StructuredLitRetrogenResumeTest {
         maps.put("WORLD_SURFACE_WG",maps.get("WORLD_SURFACE"));maps.put("OCEAN_FLOOR_WG",maps.get("OCEAN_FLOOR"));
         return with(with(with(full,"status",new StringTag("minecraft:"+stage)),"retrogen",flags),"Heightmaps",new CompoundTag(maps));
     }
+    private static ChunkNbtDocument decoratedStage(ChunkNbtDocument full,FreshStockDecoration.Column body,String status,String target){
+        var doc=with(litStage(full,status,target),"isLightOn",new ByteTag((byte)0));
+        var sections=new ArrayList<Tag>();
+        for(int y=-4;y<20;y++){
+            var old=doc.section(y).orElseThrow().withLight(true,null).withLight(false,null);
+            var fields=new LinkedHashMap<>(old.tag().children());
+            fields.put("noise_biomes",body.terrain().storageSection(y,GeneratedBlockRegistry.stock(),true)
+                    .tag().children().get("noise_biomes"));
+            sections.add(new CompoundTag(fields));
+        }
+        return with(doc,"sections",new ListTag(10,sections));
+    }
+    private static ChunkNbtDocument retainedTerrain(ChunkNbtDocument doc,FreshStockDecoration.Column body){
+        var sections=new ArrayList<Tag>();
+        for(int y=-4;y<20;y++)sections.add(body.terrain().storageSection(y,GeneratedBlockRegistry.stock(),false).tag());
+        return with(doc,"sections",new ListTag(10,sections));
+    }
+    private static Map<ChunkPos,FreshStockDecoration.Column> drain(TicketedStockChunks.SavedRead.Resume resume){
+        while(resume.cohort().advance())check(resume.cohort().nextDecoration()==null,"positive retained light started a feature step");
+        check(resume.cohort().lateDecorations().isEmpty(),"positive retained light started a late write");
+        return resume.cohort().take().orElseThrow();
+    }
     private static TicketedStockChunks.Storage disk(SavedWorldStart owner,StockWorldGeneration gen)throws IOException{
         return owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
     }
@@ -159,6 +181,59 @@ public final class StructuredLitRetrogenResumeTest {
             }
             System.out.println("structured lit retrogen: 3 physical/cold FULL and packet pairs, "+full.bytes().length+" / "+
                     expectedPacket.length+" bytes exact, actual village starts/ref and adapted density retained; 288 unchanged FULL slots; 8 refusal controls");
+            // Already-decorated positive center: use the actual nine saved
+            // terrain bodies from the original independent lighting fixture.
+            // FULL neighbors intentionally have no generation-only quart grid.
+            for(var entry:cols.entrySet())if(!entry.getKey().equals(CENTER)){
+                var at=entry.getKey();var doc=retainedTerrain(ChunkNbtDocument.read(halo.get(at)),entry.getValue());
+                write(folder,doc);halo.put(at,doc.bytes());
+            }
+            var decorated=decoratedStage(full,cols.get(CENTER),"initialize_light","full");
+            check(LegacyProtoCompletion.structuredDecoratedRetrogenSource(decorated,-64,24),"positive decorated shape");
+            check(!LegacyProtoCompletion.structuredDecoratedRetrogenSource(with(decorated,"status",new StringTag("minecraft:terrain")),-64,24)
+                    &&!LegacyProtoCompletion.structuredDecoratedRetrogenSource(with(decorated,"entities",new ListTag(10,List.of(new CompoundTag(Map.of())))),-64,24),
+                    "unperformed decoration/positive mobs cannot enter light-only path");
+            write(folder,decorated);
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                var permitted=new AtomicBoolean(true);
+                var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,permitted,gen,null);
+                var retained=drain(resume);
+                permitted.set(false);check(resume.finish().save(retained).isEmpty(),"withdrawn positive decorated source");
+                check(Arrays.equals(read(folder,CENTER),decorated.bytes()),"withdrawal did not publish light");
+                resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),gen,null);
+                retained=drain(resume);
+                write(folder,with(savedAnchor,"fixture:newer",new IntTag(1821)));
+                try{resume.finish().save(retained);throw new AssertionError("stale physical start proof published");}
+                catch(IOException refused){check(refused.getMessage().contains("physical source changed"),refused.toString());}
+                check(Arrays.equals(read(folder,CENTER),decorated.bytes()),"stale proof did not publish light");
+                write(folder,savedAnchor);
+                var bad=new ChunkPos(CENTER.x()+1,CENTER.z());var badDoc=ChunkNbtDocument.read(halo.get(bad));
+                write(folder,with(badDoc,"status",new StringTag("minecraft:terrain")));
+                expectRefusal(disk,gen,"complete physical 17x17 slot");write(folder,badDoc);
+            }
+            for(var stage:List.of(decoratedStage(full,cols.get(CENTER),"features","spawn"),decorated)){
+                write(folder,stage);
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),gen,null);
+                    var retained=drain(resume);
+                    check(retained.size()==9&&retained.get(CENTER).structures().equals(proof.structures()),"only nine saved lighting columns");
+                    var result=resume.finish().save(retained).orElseThrow();
+                    check(Arrays.equals(result.document().bytes(),full.bytes())&&Arrays.equals(result.packet().encode(),expectedPacket),
+                            "positive decorated retrogen changed retained terrain/metadata or output light");
+                    check(Arrays.equals(read(folder,CENTER),full.bytes()),"positive decorated physical FULL exact");
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var result=disk.load(CENTER).orElseThrow();
+                    check(Arrays.equals(result.document().bytes(),full.bytes())&&Arrays.equals(result.packet().encode(),expectedPacket),
+                            "positive decorated cold exact");
+                }
+                for(var at:halo.keySet())check(Arrays.equals(read(folder,at),halo.get(at)),"positive decorated neighbor modified: "+at);
+            }
+            System.out.println("structured decorated retrogen: 2 retained 9-column light-only physical/cold FULL and packet pairs, "+
+                    full.bytes().length+" / "+expectedPacket.length+" bytes exact; 288 unchanged FULL slots; 5 refusal controls");
             System.out.println("ok");
         }finally{try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
     }

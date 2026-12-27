@@ -629,6 +629,7 @@ public final class LiveItemEntities {
         constructorReservations=Objects.requireNonNull(reservations);
         arrows.bindStationarySeeds(this::takeSelectedConstructor);
         orbs.bindSavedBodySeeds(this::takeSelectedConstructor,this::isolatedSavedOrbEscape);
+        mobs.bindSavedAmbientSeeds(this::takeSelectedConstructor);
     }
     private java.util.OptionalLong takeSelectedConstructor(int id){
         var seed=constructorReservations.selected(lastConstructor,id);
@@ -1221,6 +1222,8 @@ public final class LiveItemEntities {
     void sheepColors(StockSheepColors colors,java.util.function.BooleanSupplier random){check();mobs.sheepColors(colors,random);}
     void sunWearRandom(java.util.function.DoubleSupplier random){check();mobs.sunWearRandom(random);}
     int residentIdleTicks(UUID uuid){check();return mobs.idleTicks(uuid);}
+    Optional<WorldgenRandom.Legacy.State> savedResidentAmbientRandomState(UUID uuid){check();return mobs.savedAmbientRandomState(uuid);}
+    void retireSavedResidentAmbient(LiveResidentMobs.Target target){check();mobs.retireSavedAmbient(target);}
     UUID residentKinTarget(UUID uuid,boolean partner){check();return mobs.kinTarget(uuid,partner);}
     LiveResidentMobs.ParentGoalView residentParentGoal(UUID uuid){check();return mobs.parentGoal(uuid);}
     UUID residentTemptTarget(UUID uuid){check();return mobs.temptingPlayer(uuid);}

@@ -110,3 +110,40 @@ center reference. This does not admit noncanonical historical
 start geometry, positive unlit/preterrain structure placement,
 pending block entities, custom providers or a new border-only
 holder. No native executable or live performance claim.
+
+### Positive already-decorated light-only continuation
+
+The exact same structure/start receipt now admits a still
+upgrading, physically complete FEATURES or INITIALIZE_LIGHT
+center with a SPAWN/FULL target, all six saved heightmaps and
+both stored biome grids. The native saved-decorated stage has
+no remaining feature/structure-generation work. The private
+continuation restores the nine already-saved block and biome
+columns, using the complete center quart grid and existing
+upscaled biomes. Ordinary physical FULL neighbors need not
+invent a generation-only quart grid; all nine columns must
+have complete stock block/biome containers and no admitted
+entity work. The cohort has no feature or late-structure
+callback and does not reach the terrain generator. It calls
+the actual stock neighborhood lighting owner, then merges only
+light/status and removes the two generation-only heightmaps,
+retrogen marker and center quart containers. The exact physical
+block/biome palettes, final heightmaps, ticks, post-processing,
+starts/references and unrelated saved fields are retained.
+Before publication the same FULL owner rechecks all physical
+source bytes, respects a withdrawn request, and refuses any
+canonical starts rewrite. No new tickets or neighbor writes.
+
+The extended `StructuredLitRetrogenResumeTest` uses the nine
+real stock terrain bodies from the independently lit village
+fixture above, with no generation-only quarts in the 8 FULL
+neighbors. FEATURES→SPAWN and INITIALIZE_LIGHT→FULL each restore
+only nine retained lighting columns. Both yield the same
+70,311-byte FULL body and 25,732-byte packet as independent
+fresh-neighborhood lighting, with exact cold reopens and all
+288 surrounding FULL slots unchanged. The unperformed terrain
+stage, positive mob row, withdrawn continuation, changed
+outer source and non-FULL neighbor are rejected. Positive
+unlit terrain that still requires actual feature/structure
+placement, earlier-target initial mobs and new border-only
+holder behavior remain outside.

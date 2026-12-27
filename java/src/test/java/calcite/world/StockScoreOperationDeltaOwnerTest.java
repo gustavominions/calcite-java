@@ -165,8 +165,10 @@ public final class StockScoreOperationDeltaOwnerTest {
                 r.op(h(0),"to","+=","#absent","from",candidate,List.of(),8);
                 if(!candidate)r.olderPacketShape();
                 eq(owner.scoreReader().score("#absent","from"),candidate?OptionalInt.of(0):OptionalInt.empty());
-                // Display-auto-update still uses the pre-existing fallback.
-                r.op(h(0),"auto","+=",h(1),"from",true,null,null);r.olderPacketShape();
+                // A literal fake holder provides no name update even
+                // when its objective follows names; only its changed score.
+                r.op(h(0),"auto","+=",h(1),"from",true,List.of(score(h(0),"auto",3)),3);
+                if(!candidate)r.olderPacketShape();
                 r.op("#fresh","to","=",h(1),"from",true,List.of(score("#fresh","to",2)),2);
                 if(!candidate)r.olderPacketShape();
                 eq(owner.scoreReader().score("#fresh","to"),OptionalInt.of(2));

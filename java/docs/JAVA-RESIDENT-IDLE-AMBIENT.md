@@ -89,3 +89,46 @@ assertions enabled. No existing golden is rewritten. The
 explicit source-backed scope is not a claim of default live
 ambient playback, native global sound ordering, body seed
 admission completeness, or server performance parity.
+
+## Ordinary production saved-root receipt
+
+The actual exclusive vanilla nonrecording factory now selects the existing
+shared constructor reservation only for a strict saved cow, pig, sheep
+or mooshroom root with the native UUID/yaw constructor sequence. The saved
+root must be an ordinary persistent adult with explicit NoAI/NoGravity,
+zero motion, full health, no unresolved saved inputs and pinned variants.
+The selected RNG lives **only** in the private idle ambient receipt; the
+mob's general legacy `bodyRandomState`, growth, breeding, AI, combat, wool,
+death/drop, natural spawn and other sound streams stay unchanged. This is
+not the fixture's broad `bindBodySeeds` switch and does not activate
+chicken egg or hostile sun/burn RNG in production. The existing level
+sound output and already-verified local held dry-isolation gate remain.
+
+A private receipt retires irrevocably for its current body at the first
+unproved body turn, physical contact/motion, accepted injury or mutation,
+or existing tracked/in-range player interaction/attack eligibility. No
+new reach, target, recipient, ticket, or other authority is introduced.
+A physically saved re-admitted canonical root earns a fresh constructor
+receipt, not an invented continuation or serialized ambient timer.
+Unknown saved constructor order and recording/replay retain their prior
+legacy paths.
+
+`OnlineSavedIdleAmbientTest` runs the real stock play factory and physical
+Anvil owners, with independent Java Random reconstruction of the pinned
+UUID/yaw and ambient draw order. Its prior factory probe produced zero
+ambient packets in 400 actual idle ticks. The candidate has 2,480 exact
+private idle turns and 12 exact positional sound packet bodies, four
+physical unload/re-admission constructors, actual dye level-sound seed,
+retirement, physical contact/fluid and noncanonical motion/signed-zero/AI/
+unsupported variant/opaque refusals. In a
+second exclusive world lease, four renewed physical constructors and 600
+more exact private turns yield three exact native positional publications.
+The first owner reserves each actual ID/seed once; no extra constructor
+draw is consumed during ambient updates, and all other body RNG remains
+legacy. The actual recording factory still refuses the private idle lane.
+Ten previous suites pass, including 4,800 explicit native idle rows,
+1,440 egg/ambient rows, 3,584 constructor vectors, 74 interaction sounds,
+32 wool loot cases, 88 mooshroom interactions, corpse/air/production
+constructor and orb private-stream controls. This is the narrow actual
+production saved idle sound subset, not full natural/fresh/death or mob
+AI parity, native global sound order or performance parity.

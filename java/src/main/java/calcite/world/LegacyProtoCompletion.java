@@ -202,13 +202,43 @@ final class LegacyProtoCompletion {
      * structure/entity-free stock Overworld prefix; the cohort supplies FULL dependencies.
      */
     static boolean parkedRetrogen(ChunkNbtDocument doc,int minY,int sections) {
+        return parkedRetrogen(doc,minY,sections,false);
+    }
+
+    /** Already decorated, upgrading, positive source. The owning generator
+     * must still prove the physical starts/ref influence; no feature step is due. */
+    static boolean structuredDecoratedRetrogenSource(ChunkNbtDocument doc,int minY,int sections){
+        var f=doc.tag().children();
+        if(!Set.of("features","initialize_light").contains(path(f.get("status")))
+                ||!(f.get("retrogen") instanceof CompoundTag retro)||!pastSpawnRetrogen(retro)
+                ||!new ByteTag((byte)1).equals(retro.children().get("has_below_zero_retrogen"))
+                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(retro.children().keySet())
+                ||!parkedRetrogen(doc,minY,sections,true)
+                ||!new ByteTag((byte)0).equals(f.get("isLightOn"))
+                ||!(f.get("Heightmaps") instanceof CompoundTag maps)
+                ||maps.children().size()!=WorldChunk.Heightmap.values().length)return false;
+        var reg=VanillaWorldRegistries.v26_4_1();
+        var world=new WorldChunk(minY,sections,ChunkProperties.vanilla26_4_1());
+        try{
+            for(var kind:WorldChunk.Heightmap.values()){
+                if(!(maps.children().get(kind.name()) instanceof LongArrayTag words))return false;
+                world.setHeightWords(kind,words.value());
+            }
+            for(var section:doc.sections())if(section.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
+                    ||section.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).isEmpty())return false;
+        }catch(IllegalArgumentException invalid){return false;}
+        return true;
+    }
+
+    private static boolean parkedRetrogen(ChunkNbtDocument doc,int minY,int sections,boolean structured) {
         if(minY!=-64||sections!=24)return false;
         var f=doc.tag().children();
         if(!(f.get("DataVersion") instanceof IntTag v)||v.value()!=ChunkNbtDocument.DATA_VERSION_26_4_1
                 ||!Set.of("terrain","features","initialize_light").contains(path(f.get("status")))
                 ||!(f.get("retrogen") instanceof CompoundTag r)
                 ||RETRO_STAGE.indexOf(retrogenTarget(r))<=RETRO_STAGE.indexOf(path(f.get("status")))
-                ||!emptyStructures(f.get("structures")))return false;
+                ||(structured?emptyStructures(f.get("structures"))||!structuredFields(f.get("structures"))
+                    :!emptyStructures(f.get("structures"))))return false;
         var raw=r.children();
         // A parked modern record has typed, already serialized metadata. Do not repair
         // ambiguous records at admission (the historical datafixer owns normalization).
@@ -550,6 +580,44 @@ final class LegacyProtoCompletion {
         for(var value:starts.children().values())if(!(value instanceof CompoundTag))return false;
         for(var value:refs.children().values())if(!(value instanceof LongArrayTag words)||words.value().length==0)return false;
         return true;
+    }
+
+    /** Complete only the light stage from the verified old terrain. Keep
+     * original physical block/biome palettes, ticks, post marks, structures,
+     * final heightmaps and unknown retained fields; only light, status and
+     * native generation-only metadata may change. */
+    static ChunkNbtDocument completeStructuredDecoration(ChunkNbtDocument source,FreshStockLighting.Generated generated,
+                        SavedChunkFeed.Dimension dim,FreshWorldTerrain.StructureProof proof)throws IOException{
+        var lit=generated.document();
+        if(!structuredDecoratedRetrogenSource(source,dim.minY(),dim.sections())||proof==null
+                ||!proof.adapted()||!source.position().equals(proof.position())||!source.position().equals(lit.position())
+                ||!proof.structures().equals(source.tag().children().get("structures"))
+                ||!proof.structures().equals(lit.tag().children().get("structures"))
+                ||!generated.entities().isEmpty()||!generated.pois().isEmpty())
+            throw new IOException("structured decorated retrogen lost its immutable source");
+        var fields=new LinkedHashMap<>(litToFull(source).tag().children());
+        var sections=new ArrayList<Tag>();
+        var reg=VanillaWorldRegistries.v26_4_1();
+        for(int y=dim.minSection()-1;y<=dim.minSection()+dim.sections();y++){
+            var previous=source.section(y);var next=lit.section(y);
+            if(previous.isEmpty()){
+                if(next.isPresent())sections.add(next.orElseThrow().tag());
+                continue;
+            }
+            var old=previous.orElseThrow();var fresh=next.orElseThrow();
+            for(var kind:List.of(RuntimePalette.Kind.BLOCK_STATES,RuntimePalette.Kind.BIOMES)){
+                var names=kind==RuntimePalette.Kind.BLOCK_STATES?reg.blockStates():reg.biomes();
+                var a=old.palette(kind,names).orElseThrow();var b=fresh.palette(kind,names).orElseThrow();
+                for(int dy=0;dy<16;dy++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                    if(a.get(x,dy,z)!=b.get(x,dy,z))throw new IOException("structured decorated retrogen changed saved palette");
+            }
+            var tags=new LinkedHashMap<>(old.tag().children());
+            tags.remove("noise_biomes");
+            sections.add(new ChunkSectionNbt(new CompoundTag(tags)).withLight(true,fresh.light(true).orElse(null))
+                    .withLight(false,fresh.light(false).orElse(null)).tag());
+        }
+        fields.put("sections",new ListTag(10,sections));fields.put("isLightOn",new ByteTag((byte)1));
+        return source.withTag(new CompoundTag(fields));
     }
 
     static Optional<ChunkNbtDocument> promoteStructuredLitRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,

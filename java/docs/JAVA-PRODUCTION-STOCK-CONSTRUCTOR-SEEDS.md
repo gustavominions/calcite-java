@@ -67,3 +67,13 @@ ID-only factory path (same real fixture with the old binding call) fails at
 the first expected stationary arrow post-constructor RNG receipt because
 it is absent. These are scoped source-formula and physical runtime tests,
 not a full native binary/whole-server seeded replay result.
+
+The exact selected constructor reservation also now supports the private
+idle-ambient-only continuation of strict saved NoAI cow, pig, sheep and
+mooshroom roots. It does not change their general legacy body random,
+growth, AI, wool, combat or drop streams. Only the continuously witnessed
+dry isolated idle path uses that private state, irreversibly retiring it
+on interaction/contact/damage/unsupported turns for that body. Actual
+factory physical and new-lease cold receipts are verified in
+`JAVA-RESIDENT-IDLE-AMBIENT.md` (3,080 exact idle turns, 15 exact sound
+bodies); broader active/fresh/recorded body seed admission remains absent.

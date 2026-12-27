@@ -2305,8 +2305,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         var range=stockInventory==null?new calcite.game.PlayerAttack.Range(0,3,0):
                 StockEquipmentSlots.attackRange(stockInventory.equipment(),stockInventory.held(),
                         p.profile().mode()==AuthoritativeMovement.Mode.CREATIVE);
-        return calcite.game.PlayerAttack.inRange(eyes,target.box(),range)
-                ?Optional.of(target.uuid()):Optional.empty();
+        if(!calcite.game.PlayerAttack.inRange(eyes,target.box(),range))return Optional.empty();
+        // The existing, authorized paired interaction/attack may use the
+        // entity's body RNG. Retire only its narrow saved-idle receipt;
+        // do not relax reach, tracking, target or interaction authority.
+        items.retireSavedResidentAmbient(target);
+        return Optional.of(target.uuid());
     }
     void attackResident(int entity)throws IOException {
         bindOwner();
