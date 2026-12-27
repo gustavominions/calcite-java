@@ -94,6 +94,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 boolean generated,AtomicBoolean permitted)throws IOException{return Optional.empty();}
         /** Park a fresh starts-only body if its physical slot is still absent. */
         default boolean parkStartsStage(ChunkPos at,ChunkNbtDocument document,AtomicBoolean permitted)throws IOException{return false;}
+        /** Park only an accepted, private retrogen decoration while withdrawing its border.
+         * The storage owner must compare the source and its whole detached neighborhood. */
+        default boolean parkResumedBorder(ChunkPos at,ResumedTerrain held,Generate generator,AtomicBoolean permitted)throws IOException{return false;}
         /** Resolve a loaded document in the same template context as unheld starts. */
         default calcite.world.SavedStructureIndex structureIndex(ChunkNbtDocument document){return document.stockStructures();}
         /** Cannot assume unkeyed structure placement for custom or protected worlds. */
@@ -691,8 +694,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("decoration interrupted",e);}
     }
     private void retireBorder(ChunkPos at,Border border){
-        border.permit.set(false);
-        if(borders.remove(at,border)&&!observedDone(border.job))withdrawing.put(at,border.job);
+        try {
+            // Never park an unaudited completion or race a FULL publication of the same body.
+            if(border.permit.get()&&borders.get(at)==border&&!work.containsKey(at)
+                    &&observedDone(border.job)&&!border.job.isCompletedExceptionally()
+                    &&border.job.getNow(null) instanceof ResumedTerrain held
+                    &&storage.parkResumedBorder(at,held,generate,border.permit))recordWrite(at);
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
+        finally {
+            border.permit.set(false);
+            if(borders.remove(at,border)&&!observedDone(border.job))withdrawing.put(at,border.job);
+        }
     }
 
     private static boolean lit(ChunkNbtDocument document) {

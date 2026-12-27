@@ -122,6 +122,46 @@ final class LegacyProtoCompletion {
         return true;
     }
 
+    /** Native parked_data: decorated but not lit yet. Restrict to targets past spawn,
+     * so that carrying this marker across the INITIALIZE_LIGHT stage cannot change the
+     * initial-mob step. Earlier retrogen targets still take the existing FULL path. */
+    static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
+                    FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim){
+        var fields=new LinkedHashMap<>(source.tag().children());
+        if(!parkedRetrogen(source,dim.minY(),dim.sections())
+                ||!Set.of("features","terrain").contains(path(fields.get("status")))
+                ||!pastSpawnRetrogen((CompoundTag)fields.get("retrogen"))
+                ||!body.entities().isEmpty()||!body.blockEntities().isEmpty()||!body.pois().isEmpty()
+                ||!emptyStructures(body.structures())||!source.position().equals(body.terrain().position()))
+            return Optional.empty();
+        var terrain=body.terrain();var world=terrain.column();
+        if(world.minY()!=dim.minY()||world.sectionCount()!=dim.sections())return Optional.empty();
+        fields.put("status",new StringTag("minecraft:initialize_light"));
+        var sections=new ArrayList<Tag>(dim.sections());
+        for(int y=dim.minY()>>4;y<(dim.minY()>>4)+dim.sections();y++){
+            var generated=terrain.storageSection(y,GeneratedBlockRegistry.stock(),true);
+            var prior=source.section(y).orElseThrow();
+            // Copy unknown section data but replace the three generated palettes.
+            var section=new LinkedHashMap<>(prior.tag().children());
+            section.putAll(generated.tag().children()); sections.add(new CompoundTag(section));
+        }
+        fields.put("sections",new ListTag(10,sections));
+        var post=new ArrayList<Tag>();
+        for(var offsets:terrain.postProcessing()){
+            var values=new ArrayList<Tag>();
+            for(int offset:offsets)values.add(new ShortTag((short)offset));
+            post.add(new ListTag(values.isEmpty()?0:2,values));
+        }
+        fields.put("PostProcessing",new ListTag(9,post));
+        fields.putAll(SavedChunkTicks.WORLDGEN.pack(0L,body.ticks()).children());
+        var heights=new LinkedHashMap<String,Tag>();
+        for(var kind:WorldChunk.Heightmap.values())
+            heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
+        fields.put("Heightmaps",new CompoundTag(heights));
+        var result=source.withTag(new CompoundTag(fields));
+        return parkedRetrogen(result,dim.minY(),dim.sections())?Optional.of(result):Optional.empty();
+    }
+
     static boolean savedPrefix(ChunkNbtDocument doc,int minY,int sections){
         return terrain(doc,minY,sections)||parkedRetrogen(doc,minY,sections);
     }

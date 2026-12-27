@@ -354,6 +354,9 @@ public final class TicketedStockSimulation implements AutoCloseable {
         var f=fluids.save(at,gameTime).orElseThrow();
         hooks.save(at,new SavedChunkTicks.Queues(b,f),gameTime);
         blocks.unload(at,gameTime);fluids.unload(at,gameTime);registered.remove(at);
+        if(registered.isEmpty()){
+            blocks.shrinkIdle();fluids.shrinkIdle();
+        }
         level.unpin(new calcite.world.ChunkPos(at.x(),at.z()));
         hooks.released(at);
     }

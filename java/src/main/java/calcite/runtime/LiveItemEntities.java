@@ -118,6 +118,8 @@ public final class LiveItemEntities {
         Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
     }
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
+    /** An admitted unblocked dry travel and its ordered sticky contact result. */
+    public record DryInside(Move move,LivingFall contact){}
 
     public interface World extends SheepGrazing.Terrain {
         boolean available(ChunkPos column);
@@ -132,6 +134,8 @@ public final class LiveItemEntities {
         /** Exact unblocked zero-input carry out of a dry stock climbable into air. */
         default Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 clamped){return null;}
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
+        default DryInside simpleDryInside(Aabb body,Vec3 feet,float width,float height,Vec3 wanted,double prior,
+                                          boolean consumed){return null;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
         /** Neutral flat support across the complete horizontal carry and landing sweep. */

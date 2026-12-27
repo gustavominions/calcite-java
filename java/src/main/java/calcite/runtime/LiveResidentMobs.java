@@ -1110,6 +1110,7 @@ final class LiveResidentMobs {
             // witnesses exclude sticking, peers and unknown colliders.
             LiveItemEntities.Move nativeMove=null;
             LiveItemEntities.DryFloor nativeFloor=null;
+            LiveItemEntities.DryInside nativeInside=null;
             boolean nativeClimbExit=false;
             boolean entryGround=m.ground;
             var plainAsk=new Vec3(snapSmall(v.x())+0.0,snapSmall(v.y())+0.0,snapSmall(v.z())+0.0);
@@ -1152,6 +1153,14 @@ final class LiveResidentMobs {
                             ||(onHoney.onGround()&&(m.fallDistance!=0.0||onHoney.position().y()<m.pos.y())))nativeFloor=null;
                 }
                 if(nativeFloor!=null)nativeMove=nativeFloor.move();
+                if(nativeMove==null&&!entryGround&&knownCarryPeer(m)){
+                    boolean consuming=m.stuck!=LiveItemEntities.ResidentStuck.NONE;
+                    var wanted=consuming?m.stuck.scale(plainAsk):plainAsk;
+                    if(isolatedDryCarry(m,wanted)&&owner.simpleCarryResidents(m.box(),wanted)){
+                        nativeInside=world.simpleDryInside(m.box(),m.pos,(float)m.width(),(float)m.height(),wanted,m.fallDistance,consuming);
+                        if(nativeInside!=null)nativeMove=nativeInside.move();
+                    }
+                }
                 if(nativeMove!=null)ask=plainAsk;
             }
             boolean nativeDryCarry=nativeMove!=null;
@@ -1171,8 +1180,9 @@ final class LiveResidentMobs {
             if(m.look!=null)m.look.body(m.pos,moved.position(),m.yaw);
             var next=moved.position();
             var delta=new Vec3(next.x()-m.pos.x(),next.y()-m.pos.y(),next.z()-m.pos.z());
-            var inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
-                    nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null);
+            var inside=nativeInside!=null?nativeInside.contact():
+                    world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
+                            nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null);
             var fall=inside.fall();m.fallDistance=fall.pendingDistance();
             if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();

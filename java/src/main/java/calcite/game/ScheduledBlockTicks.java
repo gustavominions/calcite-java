@@ -2,6 +2,7 @@ package calcite.game;
 
 import calcite.game.BlockPos.ChunkPos;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -87,7 +88,83 @@ public final class ScheduledBlockTicks {
         }
     }
 
-    private final Map<Long, Container> containers = new HashMap<>();
+    /** Native LevelTicks ct_list/ct_keys/ct_map/ct_grid. The dense window is
+     * authoritative for slots around the origin, not an independently mutable cache.
+     * Swapping the tail repairs both indices; alarm/next table order stays independent. */
+    private static final class ContainerIndex {
+        private static final int HALF=64,WIDTH=128,NONE=-1;
+        private ArrayList<Container> values=new ArrayList<>();
+        private ArrayList<Long> keys=new ArrayList<>();
+        private HashMap<Long,Integer> slots=new HashMap<>();
+        private int[] grid;
+
+        private static int gridSlot(long key) {
+            int x=(int)key,z=(int)(key>>32);
+            return x>=-HALF&&x<HALF&&z>=-HALF&&z<HALF?(z+HALF)*WIDTH+x+HALF:NONE;
+        }
+
+        private int slot(long key) {
+            if(grid!=null) {
+                int at=gridSlot(key);
+                if(at!=NONE)return grid[at];
+            }
+            return slots.getOrDefault(key,NONE);
+        }
+
+        boolean containsKey(long key) { return slot(key)!=NONE; }
+
+        Container get(long key) {
+            int index=slot(key);
+            return index==NONE?null:values.get(index);
+        }
+
+        void put(long key,Container ticks) {
+            int index=slot(key);
+            if(index!=NONE) {
+                values.set(index,ticks);
+                return;
+            }
+            int tail=values.size();
+            values.add(ticks);keys.add(key);slots.put(key,tail);
+            int at=gridSlot(key);
+            if(at!=NONE) {
+                if(grid==null) {
+                    grid=new int[WIDTH*WIDTH];
+                    Arrays.fill(grid,NONE);
+                }
+                grid[at]=tail;
+            }
+        }
+
+        Container remove(long key) {
+            int index=slot(key);
+            if(index==NONE)return null;
+            slots.remove(key);
+            if(grid!=null) {
+                int at=gridSlot(key);
+                if(at!=NONE)grid[at]=NONE;
+            }
+            int last=values.size()-1;
+            Container removed=values.get(index);
+            Container tail=values.removeLast();
+            long tailKey=keys.removeLast();
+            if(index!=last) {
+                values.set(index,tail);keys.set(index,tailKey);slots.put(tailKey,index);
+                if(grid!=null) {
+                    int at=gridSlot(tailKey);
+                    if(at!=NONE)grid[at]=index;
+                }
+            }
+            return removed;
+        }
+
+        void shrinkIdle() {
+            if(!values.isEmpty()||!keys.isEmpty()||!slots.isEmpty())return;
+            values=new ArrayList<>();keys=new ArrayList<>();slots=new HashMap<>();grid=null;
+        }
+    }
+
+    private final ContainerIndex containers = new ContainerIndex();
     private final ChunkTickTable next = new ChunkTickTable();
     private final PriorityQueue<Alarm> alarms = new PriorityQueue<>();
     private final Set<Long> stalled = new HashSet<>();
@@ -107,6 +184,10 @@ public final class ScheduledBlockTicks {
         Container gone = containers.remove(key);
         return gone == null ? Optional.empty() : Optional.of(gone.save(time));
     }
+
+    /** Idle release is only of container storage; next-tick order, stalled and
+     * stale/relocated alarms can still be observable after the last container goes. */
+    public void shrinkIdle() { containers.shrinkIdle(); }
 
     public boolean loaded(ChunkPos chunk) { return containers.containsKey(chunk.pack()); }
 
@@ -149,7 +230,7 @@ public final class ScheduledBlockTicks {
 
     public long count() {
         long count = 0;
-        for (Container c : containers.values()) count += (long) c.pending.size() + c.queue.size();
+        for (Container c : containers.values) count += (long) c.pending.size() + c.queue.size();
         return count;
     }
 
@@ -309,7 +390,7 @@ public final class ScheduledBlockTicks {
         if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z()) return;
         ChunkPos first = min.chunk(), last = max.chunk();
         List<ChunkPos> selected = new ArrayList<>();
-        for (long key : containers.keySet()) {
+        for (long key : containers.keys) {
             ChunkPos c = ChunkPos.unpack(key);
             if (c.x() >= first.x() && c.x() <= last.x() && c.z() >= first.z() && c.z() <= last.z()) selected.add(c);
         }

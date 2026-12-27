@@ -1,6 +1,9 @@
 package calcite.world;
 
 import calcite.runtime.TicketedStockChunks;
+import calcite.game.ChunkDistanceManager;
+import calcite.game.ChunkTickets.*;
+import java.util.concurrent.*;
 import calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -127,6 +130,44 @@ public final class InterruptedBelowZeroRetrogenTest {
         assert digest.equals("007519a983484a1d4d58c8f522dc36cbbb0d19eb047a5ec0cba1beb2fca81466")&&refused==36;
         System.out.println("CAL-3243 native spawn cut: 320 exact first-draw rows, 36 refused");
     }
+    private static final class Jobs extends AbstractExecutorService{
+        final ArrayDeque<Runnable> pending=new ArrayDeque<>();
+        void drain(){while(!pending.isEmpty())pending.removeFirst().run();}
+        public void execute(Runnable task){pending.addLast(task);}
+        public void shutdown(){}
+        public List<Runnable> shutdownNow(){return List.of();}
+        public boolean isShutdown(){return false;}
+        public boolean isTerminated(){return false;}
+        public boolean awaitTermination(long time,TimeUnit unit){return false;}
+    }
+    private static byte[] parkThroughBorder(Path root,Path folder,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+                    ChunkNbtDocument original,ChunkPos neighbor,int control)throws Exception{
+        write(folder,original);
+        var before=read(folder,CENTER);
+        var prior=ChunkNbtDocument.read(read(folder,neighbor));
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var graph=new ChunkDistanceManager();var jobs=new Jobs();
+            try(var chunks=new TicketedStockChunks(graph,disk,generator,jobs,true,TICKS,()->0L)){
+                graph.addTicket(CENTER.pack(),new Ticket(Type.PREGEN,34));while(graph.update()){}
+                chunks.advance(CENTER);assert !jobs.pending.isEmpty();
+                if(control!=3)jobs.drain(); // 3: withdraw before the worker completes
+                assert Arrays.equals(before,read(folder,CENTER)): "worker published an unaccepted border";
+                if(control==1)write(folder,with(original,"fixture:cut",new IntTag(14)));
+                if(control==2)write(folder,with(prior,"fixture:cut",new IntTag(14)));
+                var expected=read(folder,CENTER);
+                graph.removeTicket(CENTER.pack(),Type.PREGEN,34);while(graph.update()){}
+                chunks.reap();
+                jobs.drain();
+                var after=read(folder,CENTER);
+                if(control!=0)assert Arrays.equals(expected,after):"stale or withdrawn border saved";
+            }
+        }
+        if(control==2)write(folder,prior);
+        return read(folder,CENTER);
+    }
+
     public static void main(String[] args)throws Exception{
         nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
@@ -245,6 +286,24 @@ public final class InterruptedBelowZeroRetrogenTest {
             // Native SAVED_DECORATED is a saved-terrain dependency with no
             // decoration to replay. In an already-decorated resume cohort, two
             // real neighboring parked slices are read only and not promoted.
+            var automaticallyParked=parkThroughBorder(root,folder,surfaces,carvers,facts,original,retainedA,0);
+            var parked=ChunkNbtDocument.read(automaticallyParked);
+            assert parked.status().orElseThrow().equals("minecraft:initialize_light");
+            assert parked.tag().equals(initialized.tag()):"automatic parking differs from expected decorated prefix";
+            assert LegacyProtoCompletion.parkedRetrogen(parked,-64,24);
+            assert parked.tag().children().get("retrogen").equals(RETRO);
+            for(var p:required)if(!p.equals(CENTER))assert previous.get(p).equals(ByteBuffer.wrap(read(folder,p))):p;
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                int passes=0;
+                for(;;){if(resume.cohort().nextDecoration()!=null)passes++;if(!resume.cohort().advance())break;}
+                assert passes==0&&Arrays.equals(full.bytes(),resume.finish().save(resume.cohort().take().orElseThrow()).orElseThrow().document().bytes());
+            }
+            for(int control=1;control<=3;control++)parkThroughBorder(root,folder,surfaces,carvers,facts,original,retainedA,control);
+            System.out.println("level-34 retrogen owner: actual ticket withdrawal parks "+automaticallyParked.length+" bytes; exact cold FULL; stale center, halo and withdrawn worker refused");
+
             write(folder,decorated);
             var retainedBytes=new HashMap<ChunkPos,ByteBuffer>();
             for(var entry:retainedNeighbors.entrySet()){
@@ -420,6 +479,10 @@ public final class InterruptedBelowZeroRetrogenTest {
                 safeDecorated=parkedFeatures(original,columns.get(CENTER));
                 safeFull=resumed.finish().save(columns).orElseThrow().document();
             }
+            var parkTarget=new LinkedHashMap<>(RETRO.children());parkTarget.put("target_status",new StringTag("minecraft:light"));
+            var unsupportedPark=with(original,"retrogen",new CompoundTag(parkTarget));
+            assert Arrays.equals(unsupportedPark.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,unsupportedPark,retainedA,0))
+                    :"early target marker changed while parking";
             var safeInitialized=with(safeDecorated,"status",new StringTag("minecraft:initialize_light"));
             var matrix=List.of(original,safeDecorated,safeInitialized);
             var targets=List.of("features","initialize_light","light");

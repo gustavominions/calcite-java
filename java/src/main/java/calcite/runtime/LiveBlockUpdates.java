@@ -103,6 +103,9 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void fenceGateVibrations(java.util.function.BiConsumer<BlockPos,Boolean> output){fenceGateVibrations=Objects.requireNonNull(output);}
     @FunctionalInterface public interface PlateCount { int count(Aabb box, boolean livingOnly); }
     private PlateCount plateCount = (box,living) -> 0;
+    private boolean plateCountBound;
+    private java.util.function.BiConsumer<BlockPos,Boolean> tripwireVibrations=(p,on)->{};
+    void tripwireVibrations(java.util.function.BiConsumer<BlockPos,Boolean> output){tripwireVibrations=Objects.requireNonNull(output);}
 
     public LiveBlockUpdates(LivePlayWorld world, BlockIds ids, LiveFluidWorld fluids, int maxUpdates) {
         this.world = Objects.requireNonNull(world); this.ids = Objects.requireNonNull(ids);
@@ -233,7 +236,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         return OptionalInt.of(with(s,"powered","false"));
     }
     /** Bind the live entity query for pressure plate checks on this level. */
-    public void plateEntities(PlateCount count) { plateCount=Objects.requireNonNull(count); }
+    public void plateEntities(PlateCount count) { plateCount=Objects.requireNonNull(count);plateCountBound=true; }
 
     /** Invoke after each committed edit, including player and fluid edits. */
     public void changed(LiveChunkEditor.Edit edit) {
@@ -1783,11 +1786,107 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         int delay=LiveBigDripleafTilt.delay(after);
         if(delay>0)world.scheduleBlock(blockKind(state),at,delay,0);
     }
+    // Ordinary attached, supported stock line. Unknown or wider dynamics are
+    // refused before issuing a write or a deadline, not approximated as air.
+    // This owns the source tick only, not placement, destruction or shearing.
+    private record TripwireLine(BlockPos from,int first,Direction way,BlockPos to,int other,
+                                java.util.List<BlockPos> wires,boolean powered){}
+    private boolean tripwireSide(int s,Direction d){
+        return d!=Direction.DOWN&&d!=Direction.UP&&flag(s,side(d));
+    }
+    private TripwireLine tripwireLine(BlockPos from,int first,BlockPos changedWire,boolean wirePower){
+        if(!is(first,"tripwire_hook")||!flag(first,"attached"))return null;
+        Direction way=facing(first);
+        if(way==null||way.ordinal()<2)return null;
+        if(!is(world.state(way.opposite().move(from)).orElse(0),"stone"))return null;
+        var path=new java.util.ArrayList<BlockPos>(40);boolean powered=false,found=changedWire==null;
+        var to=from;
+        for(int distance=1;distance<42;distance++){
+            to=way.move(to);int s=world.state(to).orElse(-1);
+            if(s<0)return null;
+            if(is(s,"tripwire_hook")){
+                if(!found||distance<2||facing(s)!=way.opposite()||!flag(s,"attached")||
+                        flag(s,"powered")!=flag(first,"powered")||
+                        !is(world.state(way.move(to)).orElse(0),"stone"))return null;
+                var all=new java.util.HashSet<>(path);all.add(from);all.add(to);
+                var halo=new java.util.HashSet<>(all);
+                halo.add(way.opposite().move(from));halo.add(way.move(to));
+                // Only passive cells and ordinary lamp receivers can observe
+                // the nested notifications in this admitted line. No piston,
+                // fluid, hook removal, provider or plugin feedback assumption.
+                for(var at:halo)for(var d:Direction.values()){
+                    var beside=d.move(at);if(all.contains(beside))continue;
+                    int b=world.state(beside).orElse(-1);if(b<0)return null;
+                    if(!is(b,"air")&&!is(b,"stone")&&!is(b,"redstone_lamp"))return null;
+                }
+                return new TripwireLine(from,first,way,to,s,java.util.List.copyOf(path),powered);
+            }
+            if(!StockTripwireShape.handles(s)||!flag(s,"attached")||flag(s,"disarmed"))return null;
+            for(var side:HORIZONTAL)if(tripwireSide(s,side)!=(side==way||side==way.opposite()))return null;
+            path.add(to);
+            if(to.equals(changedWire)){powered|=wirePower;found=true;}else powered|=flag(s,"powered");
+        }
+        return null;
+    }
+    private void tripwireNotice(BlockPos at,int s,Direction d){
+        neighbors.around(at,blockKind(s),at,null,null);
+        neighbors.around(d.opposite().move(at),blockKind(s),at,null,null);
+    }
+    private void tripwireEmit(BlockPos at,boolean was,boolean powered){
+        if(was==powered)return;
+        fluids.stockSound(at,"minecraft:block.tripwire.click_"+(powered?"on":"off"),.4f,powered?.6f:.5f);
+        tripwireVibrations.accept(at,powered);
+    }
+    private void tripwireApply(TripwireLine line)throws IOException{
+        boolean old=flag(line.first(),"powered"),next=line.powered();
+        int same=with(line.first(),"powered",Boolean.toString(next));
+        int far=with(line.other(),"powered",Boolean.toString(next));
+        if(far!=line.other()&&world.replace(line.to(),far,3).isEmpty())return;
+        tripwireNotice(line.to(),far,line.way().opposite());
+        if(world.state(line.from()).orElse(-1)!=line.first())return;
+        tripwireEmit(line.to(),old,next);
+        tripwireEmit(line.from(),old,next);
+        if(same!=line.first()&&world.replace(line.from(),same,3).isEmpty())return;
+        tripwireNotice(line.from(),same,line.way());
+    }
+    private void tripwireHookTick(BlockPos pos,int s)throws IOException{
+        var line=tripwireLine(pos,s,null,false);if(line!=null)tripwireApply(line);
+    }
+    private void tripwireWireTick(BlockPos pos,int s)throws IOException{
+        if(!flag(s,"powered")||!flag(s,"attached")||!plateCountBound)return;
+        // The native tick samples the actual attached contact box. The
+        // existing held, non-spectator pressure-body count supplies this cut.
+        var box=new Aabb(pos.x(),pos.y()+.0625,pos.z(),pos.x()+1.,pos.y()+.15625,pos.z()+1.);
+        boolean pressed=plateCount.count(box,false)>0;
+        for(var way:new Direction[]{Direction.SOUTH,Direction.WEST}){
+            var at=pos;
+            for(int distance=1;distance<42;distance++){
+                at=way.move(at);int neighbor=world.state(at).orElse(-1);if(neighbor<0)return;
+                if(StockTripwireShape.handles(neighbor))continue;
+                if(!is(neighbor,"tripwire_hook")||facing(neighbor)!=way.opposite())break;
+                var line=tripwireLine(at,neighbor,pos,pressed);
+                if(line==null)return;
+                // Native checkPressed publishes the source first and then
+                // recalculates the line with the source's new state.
+                if(!pressed){
+                    if(world.replace(pos,with(s,"powered","false"),3).isEmpty())return;
+                    world.scheduleBlock(blockKind(neighbor),at,10,0);
+                    tripwireApply(line);
+                }
+                world.scheduleBlock(blockKind(s),pos,pressed?10:1,0);
+                return;
+            }
+        }
+    }
     public void tick(int kind, BlockPos pos) {
         var current = state(pos);
         if (current.isEmpty()) return;
         int s = current.getAsInt();
         if (blockKind(s) != kind) return;
+        try{
+            if(is(s,"tripwire_hook")){tripwireHookTick(pos,s);return;}
+            if(StockTripwireShape.handles(s)){tripwireWireTick(pos,s);return;}
+        }catch(IOException failure){throw new UncheckedIOException(failure);}
         try{if(snifferEggs!=null&&snifferEggs.scheduled(s,pos))return;
             if(driedGhast!=null&&driedGhast.scheduled(s,pos))return;}
         catch(IOException failure){throw new UncheckedIOException(failure);}
@@ -2303,7 +2402,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     public boolean source(int s) {
         return plate(s) || button(s) || is(s,"redstone_block") || is(s,"redstone_wire") || is(s,"lever") || is(s,"repeater") || is(s,"comparator")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch") || is(s,"observer")
-                || is(s,"target") || is(s,"daylight_detector") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s) || is(s,"lectern") || jukeboxes!=null&&is(s,"jukebox");
+                || is(s,"tripwire_hook") || is(s,"target") || is(s,"daylight_detector") || sculkSensor(s) || is(s,"trapped_chest") || lightningRod(s) || is(s,"lectern") || jukeboxes!=null&&is(s,"jukebox");
     }
     public int weak(int s, BlockPos pos, Direction d, boolean wires) {
         if (plate(s)) return platePower(s);
@@ -2311,7 +2410,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (is(s,"redstone_block")) return 15;
         if (is(s,"trapped_chest"))return Math.clamp(world.containers.count(pos),0,15);
         if(jukeboxes!=null&&is(s,"jukebox"))return jukeboxes.signal(pos);
-        if (is(s,"lever") || lightningRod(s) || is(s,"lectern")) return flag(s,"powered") ? 15 : 0;
+        if (is(s,"lever") || is(s,"tripwire_hook") || lightningRod(s) || is(s,"lectern")) return flag(s,"powered") ? 15 : 0;
         if (is(s,"target")||is(s,"sculk_sensor")||is(s,"daylight_detector")) return targetPower(s);
         if (is(s,"calibrated_sculk_sensor")) return facing(s)==d?0:targetPower(s);
         if (is(s,"redstone_wire")) {
@@ -2332,7 +2431,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if (is(s,"trapped_chest"))return d==Direction.UP?weak(s,pos,d,wires):0;
         if (button(s)) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if (is(s,"repeater") || is(s,"comparator") || is(s,"observer")) return weak(s,pos,d,wires);
-        if (lightningRod(s)) return flag(s,"powered") && facing(s)==d ? 15 : 0;
+        if (lightningRod(s)||is(s,"tripwire_hook")) return flag(s,"powered") && facing(s)==d ? 15 : 0;
         if (is(s,"lever")) return flag(s,"powered") && support(s) == d.opposite() ? 15 : 0;
         if ((is(s,"redstone_torch") || is(s,"redstone_wall_torch")) && d == Direction.DOWN && flag(s,"lit")) return 15;
         return is(s,"redstone_wire") && wires ? weak(s,pos,d,true) : 0;

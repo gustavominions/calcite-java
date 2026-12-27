@@ -273,6 +273,13 @@ final class LiveSavedVibrations {
                 !"false".equals(blocks.prop(source.getAsInt(),"powered")))return;
         postSourceLess(from,"minecraft:block_deactivate");
     }
+    /** Native hook power edge. Local click occurs before its own state write. */
+    void tripwireHookPower(BlockPos from,boolean powered){
+        if(particle==null)return;
+        int old=world.state(from).orElse(-1);
+        if(old<0||!blocks.name(old).equals("minecraft:tripwire_hook"))return;
+        postSourceLess(from,powered?"minecraft:block_activate":"minecraft:block_deactivate");
+    }
     record Candidate(BlockPos target,CompoundTag expected,CompoundTag listener){}
     Candidate poweredTrapdoorCandidate(BlockPos from,int expected,boolean opened){
         if(particle==null)return null;

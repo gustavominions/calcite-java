@@ -502,6 +502,43 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 &&moved.position().y()==feet.y()+wanted.y()&&moved.position().z()==feet.z()+wanted.z()
                 &&moved.velocity().equals(wanted)?moved:null;
     }
+    @Override public LiveItemEntities.DryInside simpleDryInside(Aabb body,Vec3 feet,float width,float height,Vec3 wanted,double prior,
+                                                                 boolean consumed){
+        if(!Double.isFinite(prior)||prior<0)return null;
+        var b=simpleDryCover(feet,width,height,wanted);
+        if(b==null)return null;
+        var end=new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z());
+        var delta=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
+        boolean noBerryHurt=ResidentFallContact.noBerryHurt(delta);
+        // Air, web and supported berry ages are the only cells admitted.
+        // Their empty colliders and unit speed factor guarantee there is
+        // no blocking, step, bounce or special restitution. Unloaded or
+        // unknown neighbors and positive berry damage are not guessed.
+        if(!heldAirRows(b)){
+            try(var reads=new HeldCollisionReads(level)){
+                for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
+                    var value=reads.state(new BlockPos(x,y,z));
+                    if(value.isEmpty())return null;
+                    int state=value.getAsInt();
+                    if(state<0||state>=shapes.stateCount())return null;
+                    if(climbExitAir(state))continue;
+                    if(!ResidentFallContact.dryStickyState(state,noBerryHurt)||!shapes.byState(state).boxes().isEmpty()
+                            ||residentFluids.fluid(state).id()!=residentFluids.emptyFluid()
+                            ||shapes.factors(registry.blockType(state)).speedFactor()!=1F)return null;
+                }
+            }
+        }else if(!consumed)return null;
+        // step_on's native airborne ordinary lane cannot emit a step
+        // on air, web or berry (none is climbable). Still use the real
+        // held collision owner and its exact movement agreement.
+        var moved=moveBody(feet,wanted,width,height);
+        if(moved.onGround()||!moved.position().equals(end)||!moved.velocity().equals(wanted))return null;
+        var result=ResidentFallContact.afterDryInsideEffects(residentFluids,body,feet,width,height,wanted,delta,prior);
+        // Do not turn a remote sticky cell somewhere in the shell into
+        // a general travel receipt. The visit must have yielded a stick,
+        // or a real earlier contact's transient multiplier was consumed.
+        return consumed||result.stuck()!=LiveItemEntities.ResidentStuck.NONE?new LiveItemEntities.DryInside(moved,result):null;
+    }
     @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){
         return simpleDryFloor(feet,width,height,new Vec3(0,dy,0),entryGround);
     }

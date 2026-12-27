@@ -1026,7 +1026,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     catch(InterruptedException stop){interrupted=true;}
                 }
             }
-        } finally{try{items.detachFrameMaps();}finally{closed=true;if(interrupted)Thread.currentThread().interrupt();}}
+        } finally{try{if(items!=null)items.detachFrameMaps();}finally{closed=true;if(interrupted)Thread.currentThread().interrupt();}}
         if(portalSave!=null)portalSave.checkpoint(portalTimers);
     }
 

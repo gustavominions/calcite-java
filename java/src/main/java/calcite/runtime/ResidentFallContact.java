@@ -54,6 +54,21 @@ final class ResidentFallContact {
         var still=new Vec3(0,0,0);
         return afterLivingEffects(cells,body,feet,width,height,still,still,prior,false,true);
     }
+    static boolean dryStickyState(int state,boolean noBerryHurt){
+        if(state<=0||state>=REG.blockStates().size())return false;
+        int type=REG.blockType(state);
+        return type==WEB||type==BERRY&&(noBerryHurt||REG.commandText(state).equals("minecraft:sweet_berry_bush[age=0]"));
+    }
+    /** Native Body.moved_across uses actual position displacement and the
+     * promoted f32 threshold, NOT ai_start_as's f64 snap threshold. */
+    static boolean noBerryHurt(Vec3 moved){
+        double x=moved.x(),z=moved.z();
+        return !(x*x+z*z>0.0)||Math.abs(x)<(double).003F&&Math.abs(z)<(double).003F;
+    }
+    static LiveItemEntities.LivingFall afterDryInsideEffects(FluidCurrents.Blocks cells,Aabb body,Vec3 feet,float width,float height,
+                                                             Vec3 wanted,Vec3 moved,double prior){
+        return afterLivingEffects(cells,body,feet,width,height,wanted,moved,prior,false,noBerryHurt(moved));
+    }
     static boolean stockClimbableState(int state){
         return state>0&&state<REG.blockStates().size()&&CLIMBABLE[REG.blockType(state)];
     }

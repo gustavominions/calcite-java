@@ -1387,6 +1387,36 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)
                         ||guardedRetrogenOwner()&&emptySpawn.test(doc.position())));
             }
+            @Override public boolean parkResumedBorder(ChunkPos at,TicketedStockChunks.ResumedTerrain held,
+                    TicketedStockChunks.Generate generator,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
+                synchronized(SavedWorldStart.this){
+                    check();
+                    if(!permitted.get()||!unkeyed||rescue!=null||stagedRegion!=null||!guardedRetrogenOwner()
+                            ||!(generator instanceof StockWorldGeneration stock)||!dimension.equals(stock.dimension())
+                            ||!expectedSettings.equals(stock.settings())||pendingPois.containsKey(at))return false;
+                    var original=held.document();var body=held.columns().get(at);
+                    if(body==null||!original.position().equals(at))return false;
+                    var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds());
+                    if(parked.isEmpty())return false;
+                    // No authority to update a neighboring proto, POI file or later source image.
+                    if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at)))return false;
+                    byte[] before=original.bytes(),encoded=AnvilCompression.DEFLATE.compress(parked.orElseThrow().bytes());
+                    boolean writing=false;
+                    try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
+                        if(!file.diagnostics().isEmpty())throw new IOException("unsafe retrogen parked region");
+                        if(!Arrays.equals(before,file.read(at).orElse(null))||!permitted.get())return false;
+                        file.checkEncodedReplacePreflight(at,encoded.length,AnvilCompression.DEFLATE);
+                        if(!permitted.get())return false;
+                        writing=true;file.writePreflightCompressed(at,encoded,AnvilCompression.DEFLATE,(int)Clock.systemUTC().instant().getEpochSecond());
+                    }catch(IOException|RuntimeException failure){
+                        logChunkSaveFailure(at,failure);
+                        if(writing){var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.TERRAIN,failure);uncertainSave=uncertain;throw uncertain;}
+                        throw failure;
+                    }
+                    regionWriteEpoch++;
+                    return true;
+                }
+            }
             public Optional<TicketedStockChunks.BorderProbe> borderProbe(){
                 return Optional.of(new TicketedStockChunks.BorderProbe(){
                     public boolean missing(ChunkPos at)throws IOException {return inspect(at)==TicketedStockChunks.BorderSlot.MISSING;}
