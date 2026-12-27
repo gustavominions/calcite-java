@@ -224,7 +224,7 @@ public final class BlockLightLayerStore {
                 }else if(departed.contains(section)&&here.contains(new ChunkPos(section.x(),section.z()))
                         &&retain!=null&&!retain.isEmpty()){
                     saveOnly.computeIfAbsent(new ChunkPos(section.x(),section.z()),ignored->new HashMap<>())
-                            .put(section.y(),retain);
+                            .put(section.y(),retain.compactedCopy());
                 }
             }
             if (rules != null) {

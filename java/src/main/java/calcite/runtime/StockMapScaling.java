@@ -238,11 +238,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return ++bins[(h^(h>>>16))&(bins.length-1)]<=8;
         }
 
-        /** Canonical ordinary locked Overworld map, including the
+        /** Canonical ordinary locked stock-dimension map, including the
          * absent frame index. Old duplicate entity keys are allowed
          * only as decoration keys, never physical lookup authority. */
         public boolean replaceableFrameSource(){
-            if(!locked||!tracking||!dimension.equals("minecraft:overworld")||
+            if(!locked||!tracking||!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
                     contents.banners()!=null||contents.marks()!=null)return false;
             if(contents.frames()==null)return true;
             if(!(contents.frames() instanceof ListTag rows)||rows.elements().isEmpty()||rows.elements().size()>MAX_FRAME_ROWS)return false;

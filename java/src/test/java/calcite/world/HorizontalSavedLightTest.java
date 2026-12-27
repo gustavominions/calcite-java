@@ -12,7 +12,7 @@ public final class HorizontalSavedLightTest {
     private static final SavedChunkFeed.Dimension DIM=new SavedChunkFeed.Dimension(-16,4,true);
     private static final int[] SECTIONS={0,1,-1,2};
     private static final int[] START={3,9,0,12};
-    private static final Field SLICES=field("slices"), DENSE=field("bytes");
+    private static final Field SLICES=field("slices"), DENSE=field("bytes"), SPARSE=field("sparse");
     private static Field field(String name) {
         try {var f=NibbleLayer.class.getDeclaredField(name);f.setAccessible(true);return f;}
         catch(ReflectiveOperationException missing){throw new AssertionError("missing compact storage "+name,missing);}
@@ -46,7 +46,7 @@ public final class HorizontalSavedLightTest {
             Path file=dir.resolve("r.0.0.mca");
             byte[] before=Files.readAllBytes(file);
             var feed=SavedChunkFeed.vanilla(dir,DIM,(pos,tag)->Optional.empty());
-            int compact=0,dense=0;
+            int compact=0,sparse=0,dense=0;
             for(int i=0;i<cases;i++){
                 var at=new ChunkPos(i,0);
                 var loaded=feed.readLoaded(at).orElseThrow();
@@ -60,14 +60,20 @@ public final class HorizontalSavedLightTest {
                         require(row!=null&&row.length==16&&body==null,"uniform payload did not compact");
                         compact++;
                     }else{
-                        require(row==null&&body!=null&&body.length==BYTES,"odd nibble falsely admitted");
-                        dense++;
+                        require(row==null,"odd nibble falsely admitted as uniform");
+                        if (SPARSE.get(stored)!=null) {
+                            require(body==null,"sparse image kept a dense duplicate");
+                            sparse++;
+                        } else {
+                            require(body!=null&&body.length==BYTES,"odd layer payload missing");
+                            dense++;
+                        }
                     }
                     require(Arrays.equals(payloads[j],data[j]),"packet payload mismatch");
                 }
                 require(Arrays.equals(raw.get(i),loaded.originalDocument().bytes()),"decoded saved document changed");
             }
-            require(compact==88&&dense==24,"native case coverage differs");
+            require(compact==88&&sparse==20&&dense==4,"native case coverage differs");
             require(Arrays.equals(before,Files.readAllBytes(file)),"read-only feed changed disk");
             // Exercise mutation, copy isolation, sky-repeat, dirty zero,
             // and write/reopen through the actual loaded column's light image.
@@ -99,7 +105,7 @@ public final class HorizontalSavedLightTest {
             try(var region=AnvilRegionFile.openReadOnly(dir,0,0)){
                 require(Arrays.equals(region.read(new ChunkPos(1,0)).orElseThrow(),raw.get(1)),"neighbor changed");
             }
-            System.out.println("HorizontalSavedLightTest: 28 native cases, 88 compact + 24 dense physical layers, 458752 voxel reads; exact packets and cold mutation");
+            System.out.println("HorizontalSavedLightTest: 28 native cases, 88 horizontal + 20 sparse + 4 dense physical layers, 458752 voxel reads; exact packets and cold mutation");
         }finally{try(var paths=Files.walk(dir)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 

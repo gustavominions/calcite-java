@@ -542,13 +542,59 @@ public final class InterruptedBelowZeroRetrogenTest {
                 for(;;){assert resumed.cohort().nextDecoration()==null;if(!resumed.cohort().advance())break;}
                 assert Arrays.equals(safeFull.bytes(),resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow().document().bytes());
             }
+            // At these targets native updateRetroGenStatus removes the old marker.
+            // Exact cold-admissible ordinary decoration still carries the legacy metadata.
+            var expectedFields=new LinkedHashMap<>(wantLightPark.tag().children());expectedFields.remove("retrogen");
+            var wantReached=wantLightPark.withTag(new CompoundTag(expectedFields));
+            assert LegacyProtoCompletion.reachedLegacyDecoration(wantReached,-64,24);
             for(String reached:List.of("features","initialize_light")){
                 parkTarget.put("target_status",new StringTag("minecraft:"+reached));
-                var unsupportedPark=with(original,"retrogen",new CompoundTag(parkTarget));
-                assert Arrays.equals(unsupportedPark.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,unsupportedPark,retainedA,0))
-                        :"reached target marker changed while parking";
+                var reachedInput=with(original,"retrogen",new CompoundTag(parkTarget));
+                var reachedPark=ChunkNbtDocument.read(parkThroughBorder(root,folder,surfaces,carvers,facts,reachedInput,retainedA,0));
+                assert reachedPark.tag().equals(wantReached.tag())&&!reachedPark.tag().children().containsKey("retrogen");
+                assert LegacyProtoCompletion.reachedLegacyDecoration(reachedPark,-64,24);
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    assert disk.borderProbe().orElseThrow().inspect(CENTER) instanceof TicketedStockChunks.TerrainInput;
+                    try{disk.readForTicket(CENTER,new AtomicBoolean(true),p->{throw new AssertionError("foreign generator");},null);
+                        throw new AssertionError("foreign marker-free generator admitted");}
+                    catch(IOException refused){assert refused.getMessage().contains("requires its stock generation owner");}
+                    var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                    for(;;){assert resumed.cohort().nextDecoration()==null;if(!resumed.cohort().advance())break;}
+                    assert Arrays.equals(safeFull.bytes(),resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow().document().bytes());
+                }
             }
-            System.out.println("level-34 LIGHT target: "+lightPark.bytes().length+" parked bytes and "+safeFull.bytes().length+" cold FULL bytes, two reached-target refusals");
+            // Scheduler parking can also leave the ordinary FEATURES stage.
+            var markerFreeFeatures=with(wantReached,"status",new StringTag("minecraft:features"));
+            write(folder,markerFreeFeatures);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                do{assert resumed.cohort().nextDecoration()==null;}while(resumed.cohort().advance());
+                assert Arrays.equals(safeFull.bytes(),resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow().document().bytes());
+            }
+            var malformed=List.of(
+                    with(wantReached,"blending_data",new CompoundTag(Map.of("min_section",new IntTag(-4),"max_section",new IntTag(16)))),
+                    with(wantReached,"UpgradeData",new CompoundTag(Map.of("Sides",new ByteTag((byte)3),"Indices",new CompoundTag(Map.of("0",new IntArrayTag(new int[]{1})))))),
+                    with(wantReached,"Heightmaps",new CompoundTag(Map.of())),
+                    with(wantReached,"isLightOn",new ByteTag((byte)1)),
+                    with(wantReached,"structures",new CompoundTag(Map.of("starts",new CompoundTag(Map.of("minecraft:village",new CompoundTag(Map.of())))))),
+                    with(wantReached,"entities",new ListTag(10,List.of(new CompoundTag(Map.of())))));
+            for(var refused:malformed){
+                assert !LegacyProtoCompletion.reachedLegacyDecoration(refused,-64,24);
+                write(folder,refused);
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    assert disk.borderProbe().orElseThrow().inspect(CENTER)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                    try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("malformed legacy stage admitted");}
+                    catch(IOException denied){}
+                    assert Arrays.equals(refused.bytes(),read(folder,CENTER));
+                }
+            }
+            System.out.println("level-34 reached targets: "+wantReached.bytes().length+" marker-free bytes, three cold stage resumes exact "+safeFull.bytes().length+" FULL bytes; six malformed and foreign generators refused");
             var safeInitialized=with(safeDecorated,"status",new StringTag("minecraft:initialize_light"));
             var matrix=List.of(original,safeDecorated,safeInitialized);
             var targets=List.of("features","initialize_light","light");
@@ -580,6 +626,18 @@ public final class InterruptedBelowZeroRetrogenTest {
                     int[] old=SavedTerrainColumns.blocks(original,LEVEL),now=SavedTerrainColumns.blocks(completed,LEVEL);
                     for(int at=64*256;at<old.length;at++)assert old[at]==now[at];
                 }
+            }
+            // The marker-free body is not authority to skip a positive initial mob seed.
+            settings(root,false);write(folder,wantReached);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                assert disk.borderProbe().orElseThrow().inspect(CENTER)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                try{generator.resume(CENTER,disk.neighbors(CENTER));throw new AssertionError("marker-free positive spawn admitted");}
+                catch(UnsupportedOperationException refused){assert refused.getMessage().contains("initial-mob");}
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("marker-free positive spawn published");}
+                catch(IOException denied){}
+                assert Arrays.equals(wantReached.bytes(),read(folder,CENTER));
             }
             assert admitted==6&&rejected==3;
             System.out.println("CAL-3243 past-features/pre-SPAWN: six physical earlier-target resumes exact "+safeFull.bytes().length+" FULL bytes, three reached-target refusals, unproved seed refused by disk and direct generation");

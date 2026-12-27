@@ -104,6 +104,11 @@ final class LegacyProtoCompletion {
             return false;
         if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
                 ||words.value().length>4))return false;
+        return unlitDecoratedBody(doc,minY,sections);
+    }
+
+    private static boolean unlitDecoratedBody(ChunkNbtDocument doc,int minY,int sections){
+        var f=doc.tag().children();
         for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
         for(String key:List.of("block_entities","entities"))if(!emptyList(f.get(key)))return false;
         if(!tickRows(doc)||!SavedPostProcessing.supported(doc,minY,sections))return false;
@@ -122,23 +127,57 @@ final class LegacyProtoCompletion {
         return true;
     }
 
+    /** Native updateRetroGenStatus drops the marker at its target. Accept the resulting
+     * fully decorated ordinary Overworld body, not arbitrary legacy upgrade work:
+     * the exact old 0..255 blending range, sides-only upgrade data (or none), complete
+     * unlit terrain, both biome grids and all six heightmaps. Its own stock mob step
+     * still needs the same empty-seed proof as the early-target marked case. */
+    static boolean reachedLegacyDecoration(ChunkNbtDocument doc,int minY,int sections){
+        if(minY!=-64||sections!=24)return false;
+        var f=doc.tag().children();
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(minY>>4).equals(f.get("yPos"))
+                ||f.containsKey("retrogen")||!Set.of("features","initialize_light").contains(path(f.get("status")))
+                ||!new ByteTag((byte)0).equals(f.get("isLightOn"))||!emptyStructures(f.get("structures")))return false;
+        if(!new CompoundTag(Map.of("min_section",new IntTag(0),"max_section",new IntTag(16))).equals(f.get("blending_data")))
+            return false;
+        if(f.containsKey("UpgradeData")&&(!(f.get("UpgradeData") instanceof CompoundTag upgrade)
+                ||!Set.of("Sides").equals(upgrade.children().keySet())
+                ||!(upgrade.children().get("Sides") instanceof ByteTag)))return false;
+        if(!unlitDecoratedBody(doc,minY,sections)||!(f.get("Heightmaps") instanceof CompoundTag maps)
+                ||maps.children().size()!=WorldChunk.Heightmap.values().length)return false;
+        var registry=VanillaWorldRegistries.v26_4_1();
+        var shape=new WorldChunk(minY,sections,ChunkProperties.vanilla26_4_1());
+        try {
+            for(var kind:WorldChunk.Heightmap.values()){
+                if(!(maps.children().get(kind.name()) instanceof LongArrayTag words))return false;
+                shape.setHeightWords(kind,words.value());
+            }
+            for(var sec:doc.sections())if(sec.palette(RuntimePalette.Kind.BLOCK_STATES,registry.blockStates()).isEmpty()
+                    ||sec.palette(RuntimePalette.Kind.BIOMES,registry.biomes()).isEmpty())return false;
+        }catch(IllegalArgumentException invalid){return false;}
+        return true;
+    }
+
     /** Native parked_data: decorated but not lit yet. A LIGHT target is still
      * ahead of INITIALIZE_LIGHT, but needs the stock empty original-mob proof.
-     * Targets at or before INITIALIZE_LIGHT would retire the retrogen record and
-     * still need a distinct owner for the now marker-free legacy document. */
+     * At a reached FEATURES or INITIALIZE_LIGHT target, retire the marker only
+     * if the resulting ordinary legacy decoration is itself cold-admissible. */
     static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
                     FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,boolean emptySpawnProof){
         var fields=new LinkedHashMap<>(source.tag().children());
         if(!parkedRetrogen(source,dim.minY(),dim.sections())
                 ||!Set.of("features","terrain").contains(path(fields.get("status")))
-                ||!Set.of("light","spawn","full").contains(retrogenTarget((CompoundTag)fields.get("retrogen")))
                 ||parkedNeedsSpawnProof(source)&&!emptySpawnProof
                 ||!body.entities().isEmpty()||!body.blockEntities().isEmpty()||!body.pois().isEmpty()
                 ||!emptyStructures(body.structures())||!source.position().equals(body.terrain().position()))
             return Optional.empty();
         var terrain=body.terrain();var world=terrain.column();
         if(world.minY()!=dim.minY()||world.sectionCount()!=dim.sections())return Optional.empty();
+        boolean reached=RETRO_STAGE.indexOf(retrogenTarget((CompoundTag)fields.get("retrogen")))
+                <=RETRO_STAGE.indexOf("initialize_light");
         fields.put("status",new StringTag("minecraft:initialize_light"));
+        if(reached)fields.remove("retrogen");
         var sections=new ArrayList<Tag>(dim.sections());
         for(int y=dim.minY()>>4;y<(dim.minY()>>4)+dim.sections();y++){
             var generated=terrain.storageSection(y,GeneratedBlockRegistry.stock(),true);
@@ -161,11 +200,12 @@ final class LegacyProtoCompletion {
             heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
         fields.put("Heightmaps",new CompoundTag(heights));
         var result=source.withTag(new CompoundTag(fields));
-        return parkedRetrogen(result,dim.minY(),dim.sections())?Optional.of(result):Optional.empty();
+        boolean accepted=reached?reachedLegacyDecoration(result,dim.minY(),dim.sections()):parkedRetrogen(result,dim.minY(),dim.sections());
+        return accepted?Optional.of(result):Optional.empty();
     }
 
     static boolean savedPrefix(ChunkNbtDocument doc,int minY,int sections){
-        return terrain(doc,minY,sections)||parkedRetrogen(doc,minY,sections);
+        return terrain(doc,minY,sections)||parkedRetrogen(doc,minY,sections)||reachedLegacyDecoration(doc,minY,sections);
     }
 
     static boolean terrain(ChunkNbtDocument doc,int minY,int sections){

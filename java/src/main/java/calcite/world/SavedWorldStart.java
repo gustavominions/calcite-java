@@ -1385,7 +1385,9 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&emptySpawn.test(doc.position())||OVERWORLD.equals(realm.type())
                         &&LegacyProtoCompletion.parkedRetrogen(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)
-                        ||guardedRetrogenOwner()&&emptySpawn.test(doc.position())));
+                        ||guardedRetrogenOwner()&&emptySpawn.test(doc.position()))
+                        ||unkeyed&&!savedStructures&&guardedRetrogenOwner()&&emptySpawn.test(doc.position())
+                        &&LegacyProtoCompletion.reachedLegacyDecoration(doc,realm.bounds().minY(),realm.bounds().sections()));
             }
             @Override public boolean parkResumedBorder(ChunkPos at,TicketedStockChunks.ResumedTerrain held,
                     TicketedStockChunks.Generate generator,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
@@ -1397,7 +1399,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     var original=held.document();var body=held.columns().get(at);
                     if(body==null||!original.position().equals(at))return false;
                     var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at));
-                    if(parked.isEmpty())return false;
+                    if(parked.isEmpty()||savedStructures&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
                     // No authority to update a neighboring proto, POI file or later source image.
                     if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at)))return false;
                     byte[] before=original.bytes(),encoded=AnvilCompression.DEFLATE.compress(parked.orElseThrow().bytes());
@@ -1615,7 +1617,8 @@ public final class SavedWorldStart implements AutoCloseable {
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
                     fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableTerrain(normalized);
-                    if(fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections()))
+                    if(fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections())
+                            ||LegacyProtoCompletion.reachedLegacyDecoration(normalized,realm.bounds().minY(),realm.bounds().sections()))
                             &&(!(generator instanceof StockWorldGeneration stock)
                             ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings())))
                         throw new IOException("saved terrain requires its stock generation owner");

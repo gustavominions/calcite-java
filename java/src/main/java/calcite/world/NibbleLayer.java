@@ -12,6 +12,33 @@ public final class NibbleLayer {
     // CAL-1820: horizontally uniform sections need only one nibble per Y.
     // A nonuniform voxel edit expands this owner-local image, not its copies.
     private byte[] slices;
+    // Native SlicedLight for sections with mixed planes. The packed image is
+    // immutable, so copy-on-write owners may share it until a voxel edit.
+    private SparseRows sparse;
+
+    private record SparseRows(int zeroMask, int fullMask, byte[] data) {
+        int get(int index) {
+            int bit = 1 << (index >>> 8);
+            if ((zeroMask & bit) != 0) return 0;
+            if ((fullMask & bit) != 0) return 15;
+            int row = Integer.bitCount((bit - 1) & ~(zeroMask | fullMask));
+            int at = (row << 7) | ((index >>> 1) & 127);
+            return (data[at] >>> ((index & 1) << 2)) & 15;
+        }
+        byte[] expand() {
+            byte[] out = new byte[BYTE_SIZE];
+            int from = 0;
+            for (int y = 0; y < 16; y++) {
+                int bit = 1 << y, start = y << 7;
+                if ((fullMask & bit) != 0) Arrays.fill(out, start, start + 128, (byte) 0xff);
+                else if ((zeroMask & bit) == 0) {
+                    System.arraycopy(data, from, out, start, 128);
+                    from += 128;
+                }
+            }
+            return out;
+        }
+    }
     // An explicitly supplied all-zero array was present on disk/the wire, not absent.
     private boolean explicitZero;
 
@@ -31,7 +58,8 @@ public final class NibbleLayer {
     public int get(int index) {
         Objects.checkIndex(index, SIZE);
         if (bytes != null) return (bytes[index >>> 1] >>> ((index & 1) << 2)) & 15;
-        return slices == null ? fill : slices[index >>> 8];
+        if (slices != null) return slices[index >>> 8];
+        return sparse == null ? fill : sparse.get(index);
     }
     public void set(int x, int y, int z, int value) { set(index(x, y, z), value); }
     public void set(int index, int value) {
@@ -49,16 +77,18 @@ public final class NibbleLayer {
     }
     public void fillWith(int value) {
         if ((value & ~15) != 0) throw new IllegalArgumentException("light fill must be a nibble");
-        fill = value; bytes = null; slices = null; explicitZero = false;
+        fill = value; bytes = null; slices = null; sparse = null; explicitZero = false;
     }
-    public boolean isEmpty() { return bytes == null && slices == null && fill == 0 && !explicitZero; }
+    public boolean isEmpty() { return bytes == null && slices == null && sparse == null && fill == 0 && !explicitZero; }
     public boolean hasLight() {
+        if (sparse != null) return sparse.fullMask != 0 || sparse.data.length != 0;
         if (bytes == null && slices == null) return fill != 0;
         for (byte value : bytes == null ? slices : bytes) if (value != 0) return true;
         return false;
     }
     public byte[] toBytes() {
         if (bytes != null) return bytes.clone();
+        if (sparse != null) return sparse.expand();
         byte[] out = new byte[BYTE_SIZE];
         if (slices != null) {
             for (int y = 0; y < 16; y++)
@@ -71,13 +101,35 @@ public final class NibbleLayer {
         result.explicitZero = explicitZero;
         result.bytes = bytes == null ? null : bytes.clone();
         result.slices = slices == null ? null : slices.clone();
+        result.sparse = sparse;
         return result;
     }
+
+    // CAL-3084: detach and compact the last light for a saved-only section
+    // before retaining it. Existing visible/queued snapshots stay untouched.
+    NibbleLayer compactedCopy() {
+        NibbleLayer result = copy();
+        if (result.bytes != null) result.compact();
+        return result;
+    }
+
     public NibbleLayer repeatFirst() {
         if (slices != null) {
             var repeated = new NibbleLayer(slices[0]);
             repeated.explicitZero = slices[0] == 0;
             return repeated;
+        }
+        if (sparse != null) {
+            if (((sparse.zeroMask | sparse.fullMask) & 1) != 0) {
+                var repeated = new NibbleLayer((sparse.fullMask & 1) != 0 ? 15 : 0);
+                repeated.explicitZero = repeated.fill == 0;
+                return repeated;
+            }
+            byte[] repeated = new byte[BYTE_SIZE];
+            // Plane zero is mixed, hence its content is the first packed row.
+            for (int i = 0; i < BYTE_SIZE; i += 128)
+                System.arraycopy(sparse.data, 0, repeated, i, 128);
+            return fromBytes(repeated);
         }
         if (bytes == null) return copy();
         byte[] repeated = new byte[BYTE_SIZE];
@@ -88,26 +140,45 @@ public final class NibbleLayer {
         if (bytes != null) return;
         bytes = toBytes();
         slices = null;
+        sparse = null;
     }
     private void compact() {
-        // Native even_layer: every 128-byte row must have equal low/high
-        // nibbles and match its own first byte. Nothing requires Y rows
-        // to match each other.
-        int first = bytes[0] & 255;
-        boolean constant = true;
-        for (int start = 0; start < BYTE_SIZE; start += 128) {
-            int row = bytes[start] & 255;
-            if (row != (row & 15) * 17) return;
-            constant &= row == first;
-            for (int i = start + 1; i < start + 128; i++)
-                if ((bytes[i] & 255) != row) return;
+        // Native even_layer / try_slice_light: scan the 16 planes once.
+        // Prefer the existing Java 16-nibble form for fully even planes;
+        // otherwise keep native zero/full masks and only the mixed rows.
+        int first = bytes[0] & 255, zero = 0, full = 0;
+        boolean constant = true, horizontal = true;
+        for (int y = 0; y < 16; y++) {
+            int start = y << 7, row = bytes[start] & 255;
+            boolean same = true;
+            for (int i = start + 1; i < start + 128; i++) {
+                if ((bytes[i] & 255) != row) { same = false; break; }
+            }
+            horizontal &= same && row == (row & 15) * 17;
+            constant &= same && row == first;
+            if (same && row == 0) zero |= 1 << y;
+            else if (same && row == 255) full |= 1 << y;
         }
-        if (constant) {
-            fill = first & 15;
-            explicitZero = fill == 0;
+        if (horizontal) {
+            if (constant) {
+                fill = first & 15;
+                explicitZero = fill == 0;
+            } else {
+                slices = new byte[16];
+                for (int y = 0; y < 16; y++) slices[y] = (byte) (bytes[y << 7] & 15);
+            }
         } else {
-            slices = new byte[16];
-            for (int y = 0; y < 16; y++) slices[y] = (byte) (bytes[y * 128] & 15);
+            int skipped = Integer.bitCount(zero | full);
+            if (skipped < 2) return; // native mixed > 14: do not compact
+            byte[] data = new byte[(16 - skipped) << 7];
+            int to = 0;
+            for (int y = 0; y < 16; y++) {
+                if (((zero | full) & (1 << y)) == 0) {
+                    System.arraycopy(bytes, y << 7, data, to, 128);
+                    to += 128;
+                }
+            }
+            sparse = new SparseRows(zero, full, data);
         }
         bytes = null;
     }

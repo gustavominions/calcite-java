@@ -128,7 +128,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         saved=Map.copyOf(byPosition);
         var centerInput=saved.get(center);
         savedTerrain=centerInput!=null&&LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16);
-        if(savedTerrain&&LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)
+        boolean reached=savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
+        if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy decoration needs unstructured stock generation");
+        if(savedTerrain&&(LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)||reached)
                 &&(!name.equals("minecraft:overworld")||!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
             throw new UnsupportedOperationException("parked retrogen still requires an initial-mob generation step");
         savedRetroDecorated=savedTerrain&&decoratedStatus(centerInput);

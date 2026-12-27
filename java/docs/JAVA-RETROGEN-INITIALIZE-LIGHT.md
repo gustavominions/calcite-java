@@ -40,7 +40,8 @@ for a SPAWN or FULL target, or a LIGHT target with the pinned stock empty
 original-mob proof. The storage owner is the only writer, requires
 the same generator settings and exact source/neighborhood before-image,
 and declines a job withdrawn before completion, pending FULL work, POI
-changes, rescue/provider inputs, and markers whose targets would already be reached. The body,
+changes, rescue/provider inputs, and marker-free bodies outside the independently cold-admissible
+old Overworld layout. The body,
 retrogen marker, ticks, six heightmaps and unknown metadata are retained;
 it is not a FULL packet and no initial-mob or lighting work runs while
 parking.
@@ -53,6 +54,26 @@ replays no feature job and returns the same 50,146-byte FULL document, with
 withdrawal and an unproved early target do not publish an intermediate document.
 The guarded LIGHT case parks 16,942 bytes and cold-resumes to its exact
 50,041-byte FULL baseline; a nonempty/unproved mob step refuses the same
-admission, as do targets FEATURES and INITIALIZE_LIGHT whose marker would
-have to disappear. This still does not port native save retry, a marker-free
-legacy body, initialization lighting ownership or general scheduler renewal.
+admission.
+
+## Targets reached before light
+
+Native `src/worldgen/generator.calx:parked_with` only writes the below-zero
+marker while the saved status is below its target. The INITIALIZE_LIGHT
+holder must therefore remove it for FEATURES/INITIALIZE_LIGHT targets.
+The resulting marker-free ordinary decorated stock body has its original
+mob step still due; it is cold-admissible only for the matching unkeyed,
+structure-disabled ordinary Overworld with the empty stock mob-seed proof.
+The current slice requires the typed old 0..255 blending range, sides-only
+UpgradeData or none, complete block/biome/noise-biome sections and all six
+heightmaps, unlit, no entities or structures, and no unsupported old
+pending work. It doesn't infer a new retrogen target or regenerate terrain.
+
+Two actual level-34 withdrawals remove the reached marker, yielding the
+same 16,788-byte ordinary INITIALIZE_LIGHT document, with all retained legacy
+data. Those two cold opens and a FEATURES-stage ordinary cold open produce
+exact 50,041-byte FULL results with no feature replay. Six malformed
+metadata/structures/entity cases, foreign generators, positive seed and
+unproved old work refuse. This does not port native save retry, generalized
+marker-free legacy upgrade work, initialization lighting ownership or
+general scheduler renewal.

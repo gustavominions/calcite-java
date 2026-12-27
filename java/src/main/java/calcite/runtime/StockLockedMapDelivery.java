@@ -263,16 +263,15 @@ final class StockLockedMapDelivery {
                 !held.partialSavedProjection&&held.data==data&&held.decorations.values().stream().toList().equals(held.initialDecorations);
     }
 
-    /** The tracking profile is an existing canonical saved frame
-     * at the actual held physical fixed anchor. No new frame index
-     * position, guest label or mutable raster is admitted. */
+    /** Replace an existing canonical saved frame only in the map's
+     * actual stock dimension. New anchors need the managed receipt
+     * path and its reservation; guest labels and drawing stay out. */
     boolean fixedFrameMapEligible(int id,String dimension,calcite.game.BlockPos anchor){
         if(fixedFrameMapEligible(id))return true;
         check();
-        if(id<0||!dimension.equals("minecraft:overworld")||refused.contains(id)||unreadable.contains(id)||
-                savedDecorationLocks.containsKey(id))return false;
+        if(id<0||refused.contains(id)||unreadable.contains(id)||savedDecorationLocks.containsKey(id))return false;
         var data=read(id);
-        if(data==null||!data.replaceableFrameAt(anchor)||!maps.frameWritable(id,data))return false;
+        if(data==null||!data.dimension().equals(dimension)||!data.replaceableFrameAt(anchor)||!maps.frameWritable(id,data))return false;
         var held=state.get(id);
         return held==null||held.data==data&&!held.partialSavedProjection;
     }
@@ -283,10 +282,9 @@ final class StockLockedMapDelivery {
     private final Map<Integer,Set<calcite.game.BlockPos>> pendingAnchors=new HashMap<>();
     private boolean growable(int id,String dimension,calcite.game.BlockPos anchor){
         check();
-        if(id<0||!dimension.equals("minecraft:overworld")||refused.contains(id)||unreadable.contains(id)||
-                savedDecorationLocks.containsKey(id))return false;
+        if(id<0||refused.contains(id)||unreadable.contains(id)||savedDecorationLocks.containsKey(id))return false;
         var data=read(id);
-        if(data==null||!data.replaceableFrameSource()||data.frameEntity(anchor)>=0)return false;
+        if(data==null||!data.dimension().equals(dimension)||!data.replaceableFrameSource()||data.frameEntity(anchor)>=0)return false;
         var held=state.get(id);
         if(held!=null&&(held.data!=data||held.partialSavedProjection))return false;
         var pending=pendingAnchors.getOrDefault(id,Set.of());
@@ -334,8 +332,8 @@ final class StockLockedMapDelivery {
         if(growth){
             // Recheck the actual cache and save before mutating holder state.
             var data=read(row.id());var prior=state.get(row.id());
-            if(!dimension.equals("minecraft:overworld")||refused.contains(row.id())||unreadable.contains(row.id())||
-                    savedDecorationLocks.containsKey(row.id())||data==null||!maps.frameWritable(row.id(),data)||
+            if(refused.contains(row.id())||unreadable.contains(row.id())||savedDecorationLocks.containsKey(row.id())||
+                    data==null||!data.dimension().equals(dimension)||!maps.frameWritable(row.id(),data)||
                     prior!=null&&(prior.data!=data||prior.partialSavedProjection))return;
         }else if(!(frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor())))return;
         var current=new ArrayList<FrameCarrier>();
@@ -494,8 +492,8 @@ final class StockLockedMapDelivery {
                     if(h.player!=carrier)remove(h.name);
                 }
             }
-            // No player icons are added by a frame tick, and this admitted
-            // map doesn't track FRAME icons or have named component entries.
+            // A frame tick doesn't add player icons. The managed
+            // physical frame supplies its marker after this holder pass.
             return still;
         }
 
