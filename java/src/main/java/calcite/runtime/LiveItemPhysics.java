@@ -272,11 +272,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 LiveItemEntities.ResidentStuck.NONE);
         return ResidentFallContact.afterLivingEffects(residentFluids,box,feet,width,height,ask,moved,prior,land);
     }
-    @Override public boolean dryHeadlessCreakingStill(Vec3 feet){
+    @Override public boolean dryHeadlessCreakingStill(Vec3 feet,boolean grounded){
         if(feet==null||level.hasRegisteredPlayers()||grazingEdits==null||!grazingEdits.stablePassiveSupport())return false;
-        // Native stock creaking is .9F wide and 2.7F high. Require the
-        // existing entire held dry-air collider/region/border proof.
-        return simpleDryAir(feet,(double).9F,(double)2.7F,new Vec3(0,0,0))!=null;
+        // Native stock creaking is .9F wide and 2.7F high. NoAI
+        // skips travel even with a retained nonzero delta; stepOn and
+        // finish_moves still run. Require a whole neutral dry support
+        // layer with exact feet height when the saved OnGround is true,
+        // otherwise the original complete held-air proof. No hazards or
+        // positive fall are admitted, and no support is synthesized.
+        var still=new Vec3(0,0,0);
+        return grounded?simpleDryFloor(feet,(double).9F,(double)2.7F,still,true)!=null:
+                simpleDryAir(feet,(double).9F,(double)2.7F,still)!=null;
     }
     @Override public Boolean savedCreakingHeartMatch(BlockPos home,java.util.UUID uuid){
         // Native heart_protects compares the actual block type then its

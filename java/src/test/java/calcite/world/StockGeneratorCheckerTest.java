@@ -201,12 +201,15 @@ public final class StockGeneratorCheckerTest {
         for(String key:env)if(System.getenv(key)==null){System.out.println("actual checker skipped; explicit stock exports not supplied");return;}
         var inputs=new StockGeneratorRenderer.Inputs(Path.of(System.getenv(env[0])),Path.of(System.getenv(env[1])),
                 Path.of(System.getenv(env[2])),Path.of(System.getenv(env[3])),Path.of(System.getenv(env[4])));
-        int[] inspected={0};var scratch=new ArrayList<Path>();
+        int[] inspected={0};long[] rawBytes={0};var scratch=new ArrayList<Path>();var exact=new HashMap<ChunkPos,byte[]>();
         var result=StockGeneratorChecker.check(inputs,42,WORLD,new Area(-736,448,-721,479),List.of(1,2),System.out::println,
                 (run,folder,entities)->{
                     scratch.add(folder);
                     for(var p:SHIP)try(var region=AnvilRegionFile.openReadOnly(folder,p.regionX(),p.regionZ())){
-                        var doc=ChunkNbtDocument.readFrom(region,p).orElseThrow();
+                        byte[] raw=region.read(p).orElseThrow();var doc=ChunkNbtDocument.read(raw);
+                        byte[] prior=exact.putIfAbsent(p,raw);
+                        if(prior!=null)check(Arrays.equals(prior,raw),"structure-positive shared terrain changed raw FULL bytes");
+                        rawBytes[0]+=raw.length;
                         check(doc.status().orElse("").equals("minecraft:full"),"actual saved FULL center");
                         check(new ByteTag((byte)1).equals(doc.tag().children().get("isLightOn")),"actual settled light");
                         if(nativeSource!=null)nativeCenter(nativeSource,doc,entities.getOrDefault(p,List.of()));
@@ -218,6 +221,15 @@ public final class StockGeneratorCheckerTest {
         check(result.runs().getFirst().peakActive()==1&&result.runs().get(1).peakActive()==2&&result.runs().get(2).peakActive()==2,
                 "both actual workers active concurrently");
         check(inspected[0]==6&&scratch.stream().noneMatch(Files::exists),"all six physical saves inspected, checker folders removed");
+        var serial=result.runs().getFirst();
+        int union=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(SHIP,1)).size();
+        int rechecked=SHIP.stream().mapToInt(p->FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(p,1)).size()).sum();
+        check(serial.sharedPairs()==0&&serial.sharedTerrainPairs()==1&&serial.sharedGeneratedTerrain()==union
+                &&serial.sharedStructureProofs()==union&&serial.verifiedStructureBases()==rechecked,
+                "actual structure-positive terrain proofs absent "+serial);
+        for(var run:result.runs().subList(1,3))check(run.sharedStructureProofs()==0,"independent structure controls shared proof");
+        System.out.printf("structure-positive checker: %d immutable bases / %d independent exact proofs, %d adapted bases, %d raw FULL bytes equal%n",
+                union,rechecked,serial.sharedAdaptedBases(),rawBytes[0]);
         System.out.println("actual 2-center normal stock shipwreck, widths 1/2/reversed2, six FULL saves, all Java terrain/light/ordered entities/metadata/POIs exact");
         if(nativeSource!=null)System.out.println("6/6 independently native-exact saved terrain, biomes, heights, ordered post/ticks, starts and full ordered block entity/entity metadata");
     }

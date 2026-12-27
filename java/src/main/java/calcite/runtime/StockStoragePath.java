@@ -18,9 +18,24 @@ final class StockStoragePath {
     private record Step(String key,Integer index,boolean all,CompoundTag pattern,boolean root,int end) {}
     private record Path(String text,List<Step> steps) {}
     private static final class Search {
-        final List<Tag> values=new ArrayList<>();
-        int reached;
+        // NbtPath.count_matching uses the same traversal without retaining
+        // or copying any result tag. Only get/find gives callers the values.
+        final List<Tag> values;
+        int reached,count;
+        Search(boolean keeps){values=keeps?new ArrayList<>():null;}
+        boolean keeps(){return values!=null;}
+        void hit(Tag value){count++;if(keeps())values.add(value);}
     }
+    static final class CountQuery {
+        private final Path path;
+        private CountQuery(Path path){this.path=path;}
+        int count(Tag data){
+            var search=new Search(false);
+            find(data,path.steps(),0,search,new Match());
+            return search.count;
+        }
+    }
+    static CountQuery countQuery(String text){return new CountQuery(path(text));}
     private static final class Run {
         final boolean[] found;
         final Match match=new Match();
@@ -134,7 +149,7 @@ final class StockStoragePath {
     static List<Tag> find(Tag value,String text){return find(value,text,false);}
     static List<Tag> findRequired(Tag value,String text){return find(value,text,true);}
     private static List<Tag> find(Tag value,String text,boolean required){
-        var path=path(text);var search=new Search();
+        var path=path(text);var search=new Search(true);
         find(value,path.steps(),0,search,new Match());
         if(required&&search.values.isEmpty())throw nothing(path,search.reached);
         return List.copyOf(search.values);
@@ -142,7 +157,7 @@ final class StockStoragePath {
     private static void find(Tag value,List<Step> path,int at,Search search,Match match){
         if(value==null)return;
         search.reached=Math.max(search.reached,at);
-        if(at==path.size()){search.values.add(value);return;}
+        if(at==path.size()){search.hit(value);return;}
         var step=path.get(at);
         if(step.root()){
             if(value instanceof CompoundTag&&match.test(step.pattern(),value))find(value,path,at+1,search,match);
@@ -156,6 +171,37 @@ final class StockStoragePath {
             return;
         }
         if(step.pattern()!=null&&!(value instanceof ListTag))return;
+        if(!search.keeps()){
+            // Count arrays directly; numeric leaves cannot own any later
+            // NbtPath step. No per-element wrapper/collection allocation.
+            int size=primitiveSize(value);
+            if(size>=0){
+                if(at+1==path.size())search.count+=step.all()?size:(index(step.index(),size)>=0?1:0);
+                return;
+            }
+            if(value instanceof ListTag list){
+                var items=list.elements();
+                if(at+1==path.size()&&step.pattern()==null){
+                    search.count+=step.all()?items.size():(index(step.index(),items.size())>=0?1:0);
+                    return;
+                }
+                // Native logical compound lists unwrap as each item is read;
+                // the counting path need not allocate a second list first.
+                if(step.all()||step.pattern()!=null){
+                    for(Tag item:items){
+                        Tag v=wrapper(item)?((CompoundTag)item).children().get(""):item;
+                        if(step.pattern()==null||match.test(step.pattern(),v))find(v,path,at+1,search,match);
+                    }
+                }else{
+                    int i=index(step.index(),items.size());
+                    if(i>=0){
+                        Tag item=items.get(i);
+                        find(wrapper(item)?((CompoundTag)item).children().get(""):item,path,at+1,search,match);
+                    }
+                }
+                return;
+            }
+        }
         var values=elements(value);
         if(values==null)return;
         if(step.all()||step.pattern()!=null){
@@ -320,6 +366,12 @@ final class StockStoragePath {
     private static int index(int raw,int size) {
         long at=raw<0?(long)size+raw:raw;
         return at<0||at>=size?-1:(int)at;
+    }
+    private static int primitiveSize(Tag value){
+        if(value instanceof ByteArrayTag bytes)return bytes.length();
+        if(value instanceof IntArrayTag ints)return ints.length();
+        if(value instanceof LongArrayTag longs)return longs.length();
+        return -1;
     }
     static List<Tag> elements(Tag value) {
         if(value instanceof ListTag list){

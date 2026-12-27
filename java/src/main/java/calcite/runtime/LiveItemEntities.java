@@ -158,7 +158,7 @@ public final class LiveItemEntities {
          * A receipt must not set Mob.heart_protects or authorize a teardown. */
         default Boolean savedCreakingHeartMatch(BlockPos home,UUID uuid){return null;}
         /** Exact headless NoAI still-body geometry of the canonical stock creaking, no new queries. */
-        default boolean dryHeadlessCreakingStill(Vec3 feet){return false;}
+        default boolean dryHeadlessCreakingStill(Vec3 feet,boolean grounded){return false;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
         /** Neutral flat support across the complete horizontal carry and landing sweep. */
@@ -1692,7 +1692,7 @@ public final class LiveItemEntities {
             var id=root.body.uuid();int death=StockSavedCreakingHome.terminalDeath(root.current);
             if(death<0||!col.untouched.contains(root.current)||root.idle==null
                     ||!opaqueStockIdentityAvailable(id,pos)||!StockBelowWorldCushion.uniqueRoot(id,col.saved.entities())
-                    ||!world.dryHeadlessCreakingStill(StockSavedCreakingHome.position(root.current)))return;
+                    ||!world.dryHeadlessCreakingStill(StockSavedCreakingHome.position(root.current),StockSavedCreakingHome.grounded(root.current)))return;
             var matching=world.savedCreakingHeartMatch(root.body.home(),id);
             if(matching==null)return;
             if(matching){
@@ -1710,6 +1710,14 @@ public final class LiveItemEntities {
                 // No level player in this proven headless cut. Preserve
                 // the actual native sound stream, not a recipient.
                 if(sound!=null)creakingSoundSeed.getAsLong();
+                // ai_start_as still snaps the retained delta on a NoAI
+                // body. No actual travel, acceleration or drag follows.
+                var snapped=StockSavedCreakingHome.snappedMotion(root.current);
+                if(snapped!=root.current){
+                    int offset=col.untouched.indexOf(root.current);
+                    if(offset<0)throw new IllegalStateException("lost canonical creaking owner");
+                    root.current=snapped;col.untouched.set(offset,snapped);dirty.add(pos);
+                }
                 continue;
             }
             int death=StockSavedCreakingHome.terminalDeath(root.current)+1;

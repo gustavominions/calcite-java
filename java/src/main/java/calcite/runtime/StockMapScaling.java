@@ -393,10 +393,10 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return expected==null?equals(next):expected.equals(next);
         }
 
-        /** Bounded stock Overworld (exact facts for liquid) /
-         * deterministic Nether ceiling profile; no plugin/frame/banner. */
+        /** Bounded stock non-ceiling Overworld/End (exact facts for
+         * liquid) or Nether ceiling; no plugin/frame/banner. */
         public boolean dryRasterSource(){
-            return !locked&&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether"))&&
+            return !locked&&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end"))&&
                     contents.banners()==null&&
                     contents.frames()==null&&contents.marks()==null;
         }

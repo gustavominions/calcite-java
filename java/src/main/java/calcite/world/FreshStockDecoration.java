@@ -66,12 +66,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final List<ChunkPos> terrainPlan, decorationPlan, outputPositions;
     private final boolean sharedFresh;
     private record PairBasis(List<ChunkPos> centers,ClimateBiomeSource source,CarverAssets carvers,
-                             StockWorldGeneration.Structures assets,boolean structures){}
+                             StockWorldGeneration.Structures assets,boolean structures,boolean positiveStructures){}
     private final PairBasis pairBasis;
     // These values are detached immutable NoiseTerrain.Chunk snapshots. FeatureRegion.Chunk
     // always constructs its own dense mutable states and post lists from them.
-    private final Map<ChunkPos,NoiseTerrain.Chunk> suppliedBases;
-    private final Map<ChunkPos,NoiseTerrain.Chunk> sharedBases;
+    private record BaseSnapshot(NoiseTerrain.Chunk terrain,FreshWorldTerrain.StructureProof structureProof){}
+    private final Map<ChunkPos,BaseSnapshot> suppliedBases;
+    private final Map<ChunkPos,BaseSnapshot> sharedBases;
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
@@ -79,7 +80,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final java.util.Set<ChunkPos> lateInputs, retainedDecoratedInputs;
     private List<StockWorldGeneration.LateDecoration> late=List.of();
     private final LegacyTerrainBlender.Region blendRegion;
-    private int terrainNext, decorationNext,generatedTerrain;
+    private int terrainNext, decorationNext,generatedTerrain,provedStructureBases,adaptedBases,verifiedStructureBases;
     private boolean failed, taken,sharedWriteRefused;
 
     /** Open a fresh cohort using verified local feature facts and surface and carver assets. */
@@ -127,8 +128,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     /** The detached checker may request a single shared closure for an adjacent
-     * pair, after proving there are no structure influences in the entire closure.
-     * Do not expose these shared column receipts to the live ticket path. */
+     * pair. A positive stock structure requires exact per-position terrain
+     * proofs and independent mutable feature ownership. This path is detached. */
     static Optional<FreshStockDecoration> sharedPair(List<ChunkPos> centers,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
             StockWorldGeneration.Structures assets,boolean structures)throws IOException{
@@ -140,11 +141,13 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         int limit=30_000_000>>4;
         for(var pos:required)if(pos.x() < -limit+8 || pos.x() >= limit-8 || pos.z() < -limit+8 || pos.z() >= limit-8)
             return Optional.empty();
+        boolean positive=false;
         if(check!=null)for(var pos:required.stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList())
-            if(check.hasStructureInfluence(pos))return Optional.empty();
+            if(check.hasStructureInfluence(pos)){positive=true;break;}
+        if(positive&&(assets==null||assets.templates()==null))return Optional.empty();
         return Optional.of(new FreshStockDecoration(a,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
                 check,assets==null?null:assets.templates(),List.of(),centers,
-                new PairBasis(List.copyOf(centers),source,carvers,assets,structures),Map.of()));
+                new PairBasis(List.copyOf(centers),source,carvers,assets,structures,positive),Map.of()));
     }
 
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
@@ -156,7 +159,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
-            List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,NoiseTerrain.Chunk> suppliedBases) {
+            List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,BaseSnapshot> suppliedBases) {
         this.center=Objects.requireNonNull(center);
         sharedFresh=centers.size()==2;
         sharedBases=sharedFresh?new HashMap<>():Map.of();
@@ -280,12 +283,22 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var document=saved.get(pos);
                 requireSupportedSaved(document);
                 NoiseTerrain.Chunk base;
+                FreshWorldTerrain.StructureProof structureProof=null;
                 if(!suppliedBases.isEmpty()){
-                    base=Objects.requireNonNull(suppliedBases.get(pos));
+                    var admitted=Objects.requireNonNull(suppliedBases.get(pos));
+                    if(admitted.structureProof()!=null){
+                        if(structureCheck==null||!structureCheck.acceptsStructureProof(pos,admitted.structureProof()))
+                            throw new UnsupportedOperationException("shared structure terrain proof changed at "+pos);
+                        verifiedStructureBases++;
+                    }
+                    base=admitted.terrain();
                 }else if(savedTerrain||document!=null&&(SavedTerrainColumns.full(document)||lateInputs.contains(pos))) {
                     base=SavedTerrainColumns.terrain(document,level);
                 } else if(saved.isEmpty()) {
-                    if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
+                    if(sharedFresh&&pairBasis.positiveStructures()){
+                        var proven=structureCheck.provenTerrain(pos);base=proven.terrain();structureProof=proven.proof();
+                        provedStructureBases++;if(structureProof.adapted())adaptedBases++;
+                    }else if(placesStructures()) base=structureCheck.filteredTerrain(pos,null);
                     else base=terrain.chunk(pos.x(),pos.z(),level);
                 } else {
                     var old=neighbors(pos);
@@ -297,7 +310,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     else base=terrain.blendedChunk(pos.x(),pos.z(),level,null,filter,blender,this::biome);
                 }
                 if(suppliedBases.isEmpty())generatedTerrain++;
-                if(sharedFresh)sharedBases.put(pos,base);
+                if(sharedFresh)sharedBases.put(pos,new BaseSnapshot(base,structureProof));
                 var body=new FeatureRegion.Chunk(base);
                 if(savedTerrain)body.restoreSaved(document,!pos.equals(center));
                 else if(lateInputs.contains(pos))body.restoreSaved(document,false);
@@ -306,6 +319,9 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 return true;
             }
             if(decorationNext<decorationPlan.size()) {
+                // A known positive structure never enters the observational
+                // union. Its mutable placement/feature cuts are independent.
+                if(sharedFresh&&pairBasis.positiveStructures())throw new FeatureRegion.SharedWriteRequired();
                 var pos=decorationPlan.get(decorationNext);
                 var prior=saved.get(pos);
                 if(alreadyDecorated(pos,prior)) {
@@ -336,13 +352,18 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     }
 
     int generatedTerrainSteps(){return generatedTerrain;}
+    int provedStructureBases(){return provedStructureBases;}
+    int adaptedBases(){return adaptedBases;}
+    int verifiedStructureBases(){return verifiedStructureBases;}
+    int requiredTerrainSteps(){return terrainPlan.size();}
 
-    /** A read-only union may discover an actual feature write. Keep only its
-     * immutable pre-decoration terrain and return independent normal owners.
+    /** A read-only union refuses known structures or an actual feature write.
+     * Keep only immutable pre-decoration terrain and return independent normal owners.
      * No mutable union chunk, feature caches, marks or queues survive the fork. */
     List<FreshStockDecoration> forkAfterWrite(){
         if(!sharedFresh||!sharedWriteRefused||taken||pairBasis==null
-                ||terrainNext!=terrainPlan.size()||sharedBases.size()!=terrainPlan.size())
+                ||terrainNext!=terrainPlan.size()||sharedBases.size()!=terrainPlan.size()
+                ||pairBasis.positiveStructures()&&sharedBases.values().stream().anyMatch(base->base.structureProof()==null))
             throw new IllegalStateException("no complete refused shared terrain receipt");
         var bases=Map.copyOf(sharedBases);
         chunks.clear();quarts.clear();sharedBases.clear();taken=true;

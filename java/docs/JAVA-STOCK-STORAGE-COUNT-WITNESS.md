@@ -1,0 +1,15 @@
+# Native storage path counts in execute
+
+Scope: `nbt/path.calx` (`NbtPath.count_matching`, `look`), `world/command_storage.calx` (`count_matching`), and `server/network.calx` (`Condition.Data`, `execute_test`, `execute_run`), in the existing stock command-storage accessor (#1788).
+
+The running stock command dispatcher now passes its bound command-storage owner to the already permission-gated execute plan, both for player commands and positionless scheduled-function commands. The supported new conditional shape is exactly `execute if/unless data storage <id> <path>`. The query is parsed and the storage ID validated before touching the owner. The same lazy namespace reader as ordinary data commands is used; there is no new write method, target class, permission, plugin or transport. Unknown owner, entity/block target, malformed ID/path and lower permissions fail the existing refusal path. The branch dispatcher retains its original permission and receives no new identity.
+
+Native conditional behavior: terminal `if` succeeds with the count of matching tags or fails with no count; terminal `unless` succeeds when no tags match and fails with the actual count otherwise. Only passing redirected branches continue. Failed terminal fork branches suppress their failure feedback while successful branches retain it. No execute-store/callback result propagation, block/entity data conditions or authority expansion is claimed.
+
+The count path shares matching and traversal semantics with NBT get but retains no result tags. A terminal list's length or valid index is counted directly. A primitive array's length is obtained without cloning or wrapping elements; numeric array elements cannot own a further path. Mixed compound-list elements unwrap one logical level where read, without a copy of the list. Byte/int arrays have immutable length accessors just like the existing long-array accessor. The NBT depth, size and match-work budgets remain unchanged.
+
+Evidence:
+
+- 25 source-derived paths (nested lists/matches, root patterns, quoted key, negative/out-of-range indices, primitive arrays, mixed lists and absent paths), 150 exact conditional feedback checks on player, positionless and cold owner calls. Three arrays of 32,768 elements each, 98,304 logical elements, require no per-element materialization to count; all original source data and readonly file bytes unchanged.
+- Two actual conditional writes through the same stock command-storage owner, one player and one positionless nested branch, produce 2 exact rescue batches and stored payload equality; cold reopen observes the latest write. Failed redirected branch, failed fork, no namespace file on missing read, lower permission, missing owner, malformed and nonstorage target refusals covered.
+- Existing native storage-path/edit, mixed-list, physical command-storage, filter, string and rich-query tests remain passing. Existing execute plan and selector owner checks retained. New fixture rows are pinned-source transcription, not a new native executable capture; this is no whole-server timing or guest integration claim.

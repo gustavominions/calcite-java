@@ -38,7 +38,7 @@ public final class StockCreakingProtectedIdleTest {
                 if(!Float.isFinite(pitch)||pitch<.8F||pitch>1.2F)throw new AssertionError("native pitch");due++;}
         }
     }
-    private static LiveItemEntities owner(TicketedStockLevel level,ItemEntityAnvil disk,AtomicInteger ids,AtomicInteger sounds)throws Exception{
+    static LiveItemEntities owner(TicketedStockLevel level,ItemEntityAnvil disk,AtomicInteger ids,AtomicInteger sounds)throws Exception{
         var play=new LivePlayWorld(level,true,e->{throw new AssertionError("unexpected terrain publication");});
         var shapes=MovementShapeCatalog.builtin();var physics=new LiveItemPhysics(level,shapes,-64,320,play,false,true);
         var fluids=new LiveFluidWorld(play,shapes,new LiveFluidWorld.Effects(){

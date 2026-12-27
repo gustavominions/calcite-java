@@ -239,13 +239,15 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return begin(pos,neighbors);
     }
 
-    record DetachedPair(Map<ChunkPos,FreshStockLighting.Storage> bodies,boolean sharedFeatures,int terrainSteps) {
+    record DetachedPair(Map<ChunkPos,FreshStockLighting.Storage> bodies,boolean sharedFeatures,int terrainSteps,
+                        int provedStructureBases,int adaptedBases,int verifiedStructureBases) {
         DetachedPair{bodies=Map.copyOf(bodies);}
     }
 
     /** Detached stock checker only: share a fresh immutable terrain closure.
-     * Observational feature passes share a read-only union as well; actual
-     * feature writes require independent normal owners over those same bases. */
+     * Observational feature passes share a read-only union as well; known
+     * structures and actual feature writes require independent normal owners
+     * over those same bases (with exact structure proof checks where needed). */
     Optional<DetachedPair> detachedPair(List<ChunkPos> positions)throws IOException{
         if(kind!=Kind.NOISE||!settings.equals(StockWorldInitializer.settings(seed,false,false)))return Optional.empty();
         String stock=switch(dimension){
@@ -265,17 +267,20 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             }catch(FeatureRegion.SharedWriteRequired writable){
                 // The shared job did not perform the write. Reproduce both
                 // independent feature cuts over exactly its immutable base terrain.
-                var forks=cohort.forkAfterWrite();
+                var forks=cohort.forkAfterWrite();int verified=0;
                 for(int i=0;i<forks.size();i++){
                     var independent=forks.get(i);var pos=positions.get(i);
                     drainDetached(independent);
                     if(independent.generatedTerrainSteps()!=0)throw new IllegalStateException("independent feature fork regenerated terrain");
+                    if(cohort.provedStructureBases()>0&&independent.verifiedStructureBases()!=independent.requiredTerrainSteps())
+                        throw new IllegalStateException("independent feature fork missed a structure proof");
+                    verified+=independent.verifiedStructureBases();
                     var columns=independent.take();
                     if(columns.isEmpty())return Optional.empty();
                     finished.put(pos,FreshStockLighting.finishStorage(pos,columns.orElseThrow(),sky,
                             SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock()));
                 }
-                return Optional.of(new DetachedPair(finished,false,cohort.generatedTerrainSteps()));
+                return Optional.of(new DetachedPair(finished,false,cohort.generatedTerrainSteps(),cohort.provedStructureBases(),cohort.adaptedBases(),verified));
             }
             var shared=cohort.take();
             if(shared.isEmpty())return Optional.empty();
@@ -285,7 +290,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 for(var at:FeatureDependencyPlan.window(center,1))halo.put(at,Objects.requireNonNull(columns.get(at)));
                 finished.put(center,FreshStockLighting.finishStorage(center,halo,sky,SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock()));
             }
-            return Optional.of(new DetachedPair(finished,true,cohort.generatedTerrainSteps()));
+            return Optional.of(new DetachedPair(finished,true,cohort.generatedTerrainSteps(),cohort.provedStructureBases(),cohort.adaptedBases(),0));
         }catch(UnsupportedOperationException unadmitted){return Optional.empty();}
     }
 

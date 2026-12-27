@@ -44,6 +44,7 @@ public final class NbtCodec {
     public record ByteArrayTag(byte[] value) implements Tag {
         public ByteArrayTag { value = value.clone(); }
         @Override public byte[] value() { return value.clone(); }
+        public int length() { return value.length; }
         public int type() { return 7; }
         @Override public boolean equals(Object o) { return o instanceof ByteArrayTag a && java.util.Arrays.equals(value, a.value); }
         @Override public int hashCode() { return java.util.Arrays.hashCode(value); }
@@ -81,6 +82,7 @@ public final class NbtCodec {
     public record IntArrayTag(int[] value) implements Tag {
         public IntArrayTag { value = value.clone(); }
         @Override public int[] value() { return value.clone(); }
+        public int length() { return value.length; }
         public int type() { return 11; }
         @Override public boolean equals(Object o) { return o instanceof IntArrayTag a && java.util.Arrays.equals(value, a.value); }
         @Override public int hashCode() { return java.util.Arrays.hashCode(value); }

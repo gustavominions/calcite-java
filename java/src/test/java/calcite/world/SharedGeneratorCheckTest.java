@@ -43,13 +43,12 @@ public final class SharedGeneratorCheckTest {
                 "shared closure not consumed by actual baseline "+result);
         for(var done:result.runs().subList(1,3))check(done.sharedPairs()==0&&done.sharedTerrainPairs()==0&&done.sharedGeneratedTerrain()==0&&done.peakActive()==2,"two actual independent workers "+done);
         check(scratch.stream().noneMatch(Files::exists),"private scratch not retired");
-        // Positive structure fixture (shipwreck) must not use the shared path.
+        // Nonadjacent positions still cannot request a shared terrain receipt.
         var structureAssets=new StockWorldGeneration.Structures(StructureAssets.open(inputs.structures(),inputs.vanillaBundle()),
                 JigsawPools.openStock(inputs.vanillaBundle()),StockStructureTemplates.open(inputs.vanillaBundle()));
         var surfaces=SurfaceAssets.open(inputs.surfaces());var carvers=CarverAssets.open(inputs.carvers());
         var stock=StockWorldGeneration.open(StockWorldInitializer.settings(42,false,false),"minecraft:overworld",
                 surfaces,carvers,inputs.features(),structureAssets);
-        check(stock.detachedPair(List.of(new ChunkPos(-46,28),new ChunkPos(-46,29))).isEmpty(),"positive structure pair admitted");
         check(stock.detachedPair(List.of(a,new ChunkPos(a.x()+2,a.z()))).isEmpty(),"nonadjacent pair admitted");
         var endSource=ClimateBiomeSource.read(Map.of("type","minecraft:the_end"));
         var write=FreshStockDecoration.sharedPair(List.of(new ChunkPos(0,0),new ChunkPos(1,0)),"minecraft:end",42,
@@ -103,7 +102,7 @@ public final class SharedGeneratorCheckTest {
         check(writableScratch.stream().noneMatch(Files::exists),"writable scratch not retired");
         System.out.printf("positive-feature checker: %d->%d terrain steps, two independent feature cuts, %d FULL bodies (%d bytes), %d native-unnamed exact End crystal rows per run%n",
                 formerly,reused,writableChecked[0],writableBytes[0],generatedRows);
-        System.out.printf("shared generator checker: %d terrain / %d passes -> %d terrain / %d passes, %d physical FULL bodies (%d bytes) equal, positive structure/writable feature/nonadjacent refused%n",
+        System.out.printf("shared generator checker: %d terrain / %d passes -> %d terrain / %d passes, %d physical FULL bodies (%d bytes) equal, writable feature union/nonadjacent refused%n",
                 legacyTerrain,x.size()+y.size(),sharedTerrain,union.size(),checked[0],bytes[0]);
     }
 }

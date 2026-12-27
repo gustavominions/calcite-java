@@ -77,7 +77,7 @@ public final class StockCreakingOrphanDeathTest {
         if(kind.equals("ai"))f.remove("NoAI");
         if(kind.equals("brain"))f.put("Brain",new CompoundTag(Map.of("memories",new CompoundTag(Map.of("custom",new IntTag(1))))));
         if(kind.equals("attributes"))f.put("attributes",new ListTag(10,List.of(new CompoundTag(Map.of("id",new StringTag("minecraft:gravity"),"base",new DoubleTag(.1))))));
-        if(kind.equals("motion"))f.put("Motion",vec(new Vec3(.01,0,0)));
+        if(kind.equals("motion"))f.put("Motion",vec(new Vec3(11,0,0)));
         if(kind.equals("fire"))f.put("Fire",new ShortTag((short)20));
         var r=new CompoundTag(f);var rows=new ArrayList<CompoundTag>();rows.add(r);
         if(kind.equals("opaque"))rows.add(new CompoundTag(Map.of("id",new StringTag("minecraft:oak_boat"),

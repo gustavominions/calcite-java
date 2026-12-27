@@ -20,9 +20,10 @@ public final class StockGeneratorChecker {
     private static final long PROGRESS_NANOS=10_000_000_000L;
     private StockGeneratorChecker(){}
     public record Run(int workers,boolean reversed){}
-    public record Done(Run run,int chunks,int peakActive,int sharedPairs,int sharedTerrainPairs,int sharedGeneratedTerrain){
-        public Done(Run run,int chunks,int peakActive){this(run,chunks,peakActive,0,0,0);}
-        public Done(Run run,int chunks,int peakActive,int sharedPairs){this(run,chunks,peakActive,sharedPairs,0,0);}
+    public record Done(Run run,int chunks,int peakActive,int sharedPairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
+                       int sharedStructureProofs,int sharedAdaptedBases,int verifiedStructureBases){
+        public Done(Run run,int chunks,int peakActive){this(run,chunks,peakActive,0,0,0,0,0,0);}
+        public Done(Run run,int chunks,int peakActive,int sharedPairs){this(run,chunks,peakActive,sharedPairs,0,0,0,0,0);}
     }
     public record Mismatch(ChunkPos chunk,Run baseline,Run compared,BlockPos at,
                            String kind,String before,String after,List<String> parts){
@@ -33,7 +34,7 @@ public final class StockGeneratorChecker {
         public boolean equal(){return mismatch==null;}
     }
     private record Center(ChunkPos pos,FreshStockLighting.Storage full){}
-    private record GeneratedGroup(List<Center> centers,boolean sharedFeatures,int sharedTerrainSteps){}
+    private record GeneratedGroup(List<Center> centers,boolean sharedFeatures,int sharedTerrainSteps,int structureProofs,int adaptedBases,int verifiedStructureBases){}
     /** Package-private verification seam: the completed physical run, while
      * still private, before its comparison/cleanup. The public CLI uses no probe. */
     @FunctionalInterface interface Witness {
@@ -124,7 +125,7 @@ public final class StockGeneratorChecker {
         var working=new AtomicInteger();var peak=new AtomicInteger();
         var entities=new HashMap<ChunkPos,List<CompoundTag>>();
         var pois=new HashMap<ChunkPos,Map<Integer,PoiChunkData.Section>>();
-        long last=System.nanoTime();int made=0,sharedPairs=0,sharedTerrainPairs=0,sharedGeneratedTerrain=0;
+        long last=System.nanoTime();int made=0,sharedPairs=0,sharedTerrainPairs=0,sharedGeneratedTerrain=0,sharedStructureProofs=0,sharedAdaptedBases=0,verifiedStructureBases=0;
         // Native requests batches of up to 1024. Only this thread owns the
         // private Anvil directories; workers hand completed immutable documents
         // back, so adjacent writes cannot race at a region header.
@@ -134,7 +135,8 @@ public final class StockGeneratorChecker {
                     int end=Math.min(order.size(),at+BATCH);
                     // Use adjacent pairs only when the batch still supplies every
                     // requested worker. Non-adjacent row jumps and positive stock
-                    // structure/feature owners retain the independent generation path.
+                    // structure/feature owners retain independent mutable cuts
+                    // and may reuse only their proven immutable bases.
                     int submitted=0;boolean pairJobs=active<=8&&end-at>=2*active;
                     for(int j=at;j<end;){
                         var first=order.get(j++);
@@ -160,6 +162,8 @@ public final class StockGeneratorChecker {
                         if(group.sharedFeatures())sharedPairs++;
                         else if(group.sharedTerrainSteps()>0)sharedTerrainPairs++;
                         sharedGeneratedTerrain+=group.sharedTerrainSteps();
+                        sharedStructureProofs+=group.structureProofs();sharedAdaptedBases+=group.adaptedBases();
+                        verifiedStructureBases+=group.verifiedStructureBases();
                         for(var result:group.centers()){
                             var pos=result.pos();var full=result.full();
                             try(var file=AnvilRegionFile.open(region,pos.regionX(),pos.regionZ(),true)){
@@ -183,7 +187,7 @@ public final class StockGeneratorChecker {
             }
         }
         if(made!=order.size())throw new IOException("generator check did not save every chunk");
-        return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain),Map.copyOf(entities),Map.copyOf(pois));
+        return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,sharedAdaptedBases,verifiedStructureBases),Map.copyOf(entities),Map.copyOf(pois));
     }
     private static GeneratedGroup generateGroup(StockWorldGeneration owner,List<ChunkPos> positions)throws IOException{
         var results=new ArrayList<Center>();
@@ -192,11 +196,11 @@ public final class StockGeneratorChecker {
             if(shared.isPresent()){
                 var pair=shared.orElseThrow();var bodies=pair.bodies();
                 for(var center:positions)results.add(new Center(center,Objects.requireNonNull(bodies.get(center))));
-                return new GeneratedGroup(List.copyOf(results),pair.sharedFeatures(),pair.terrainSteps());
+                return new GeneratedGroup(List.copyOf(results),pair.sharedFeatures(),pair.terrainSteps(),pair.provedStructureBases(),pair.adaptedBases(),pair.verifiedStructureBases());
             }
         }
         for(var position:positions)results.add(generate(owner,position));
-        return new GeneratedGroup(List.copyOf(results),false,0);
+        return new GeneratedGroup(List.copyOf(results),false,0,0,0,0);
     }
 
     private static Center generate(StockWorldGeneration owner,ChunkPos pos)throws IOException{

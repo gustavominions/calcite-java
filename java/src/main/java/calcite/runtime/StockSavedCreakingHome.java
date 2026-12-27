@@ -51,7 +51,8 @@ final class StockSavedCreakingHome {
         if(!(f.get("Health") instanceof FloatTag h)||!(f.get("DeathTime") instanceof ShortTag d))return -1;
         int death=d.value();
         if(!(h.value()==1.0F&&death==0||h.value()==0.0F&&death>=1&&death<20))return -1;
-        if(!new ByteTag((byte)1).equals(f.get("NoAI"))||!new ByteTag((byte)0).equals(f.get("OnGround"))
+        if(!new ByteTag((byte)1).equals(f.get("NoAI"))
+                ||!(f.get("OnGround") instanceof ByteTag ground&&(ground.value()==0||ground.value()==1))
                 ||!new ByteTag((byte)0).equals(f.get("FallFlying"))||!new DoubleTag(0).equals(f.get("fall_distance"))
                 ||!new FloatTag(0).equals(f.get("AbsorptionAmount"))||!new ShortTag((short)0).equals(f.get("HurtTime"))
                 ||!new ShortTag((short)0).equals(f.get("Fire"))||!new ShortTag((short)300).equals(f.get("Air"))
@@ -66,8 +67,7 @@ final class StockSavedCreakingHome {
         var motion=triple(f.get("Motion"));var position=triple(f.get("Pos"));
         // Saved numeric loads canonicalize signed zero; require canonical
         // body/angle input rather than claiming an unchanged raw negative zero.
-        if(motion==null||Double.doubleToRawLongBits(motion.x())!=0||Double.doubleToRawLongBits(motion.y())!=0
-                ||Double.doubleToRawLongBits(motion.z())!=0||position==null
+        if(motion==null||!canonicalDelta(motion.x())||!canonicalDelta(motion.y())||!canonicalDelta(motion.z())||position==null
                 ||negativeZero(position.x())||negativeZero(position.y())||negativeZero(position.z()))return -1;
         if(!(f.get("Rotation") instanceof ListTag a0)||a0.elements().size()!=2
                 ||!(a0.elements().get(0) instanceof FloatTag yaw)||Float.floatToRawIntBits(yaw.value())==Integer.MIN_VALUE
@@ -75,10 +75,26 @@ final class StockSavedCreakingHome {
         return death;
     }
     private static boolean negativeZero(double v){return Double.doubleToRawLongBits(v)==Long.MIN_VALUE;}
+    // Under the source's load cap (abs>10 => zero); only bounded
+    // retained motion is admitted here, not that separate load rewrite.
+    private static boolean canonicalDelta(double value){return Math.abs(value)<=1.0&&!negativeZero(value);}
+    static boolean grounded(CompoundTag row){return new ByteTag((byte)1).equals(row.children().get("OnGround"));}
     static Vec3 position(CompoundTag row){return triple(row.children().get("Pos"));}
     static boolean silent(CompoundTag row){return new ByteTag((byte)1).equals(row.children().get("Silent"));}
+    /** Living.ai_start_as(..., true) clamps each absolute delta below
+     * the f64 .003 threshold even though Mob.tick_rest skips travel.
+     * This is not the client-controlled (0.98 decay) path. */
+    static CompoundTag snappedMotion(CompoundTag row){
+        var prior=triple(row.children().get("Motion"));
+        var next=new Vec3(snap(prior.x()),snap(prior.y()),snap(prior.z()));
+        if(prior.equals(next))return row;
+        var f=new LinkedHashMap<>(row.children());
+        f.put("Motion",new ListTag(6,List.of(new DoubleTag(next.x()),new DoubleTag(next.y()),new DoubleTag(next.z()))));
+        return new CompoundTag(f);
+    }
+    private static double snap(double v){return Math.abs(v)<.003?0.0:v;}
     static CompoundTag deathTurn(CompoundTag row,int death){
-        var f=new LinkedHashMap<>(row.children());f.put("Health",new FloatTag(0));f.put("DeathTime",new ShortTag((short)death));
+        var f=new LinkedHashMap<>(snappedMotion(row).children());f.put("Health",new FloatTag(0));f.put("DeathTime",new ShortTag((short)death));
         return new CompoundTag(f);
     }
     private static Vec3 triple(Tag raw){

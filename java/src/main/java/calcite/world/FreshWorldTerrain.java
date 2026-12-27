@@ -21,6 +21,8 @@ public final class FreshWorldTerrain {
 
     private static final int WORLD_CHUNKS=30_000_000>>4;
     private final long seed;
+    private final String noiseName;
+    private final ClimateBiomeSource sourceDefinition;
     private final NoiseTerrain.Level level;
     private final ClimateBiomeSource.Resolver biomes;
     private final CarverTerrain terrain;
@@ -46,8 +48,9 @@ public final class FreshWorldTerrain {
     private FreshWorldTerrain(String settings,long seed,NoiseTerrain.Level level,ClimateBiomeSource source,
                               SurfaceAssets surfaces,CarverAssets carvers,StructureAssets assets,JigsawPools pools) {
         this.seed=seed;
+        this.noiseName=ClimateRouter.qualified(settings);
         this.level=Objects.requireNonNull(level,"level");
-        Objects.requireNonNull(source,"biome source");
+        this.sourceDefinition=Objects.requireNonNull(source,"biome source");
         Objects.requireNonNull(surfaces,"surface assets");
         terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers,"carver assets"),settings,seed,source,null,null);
         biomes=source.resolver(new ClimateRouter(settings,seed));
@@ -78,6 +81,37 @@ public final class FreshWorldTerrain {
         NoiseTerrain.DensityAdjustment density=adjustment==null||adjustment.affected()==null?null:adjustment::value;
         if(quartLookup==null)return terrain.chunk(position.x(),position.z(),level,density);
         return terrain.decorationChunk(position.x(),position.z(),level,density,quartLookup);
+    }
+
+    /** Detached checker terrain receipt: the exact starts/references and ordered
+     * density inputs used to generate this position's immutable base. */
+    record StructureProof(long seed,String noise,NoiseTerrain.Level level,ClimateBiomeSource source,ChunkPos position,
+                          CompoundTag structures,StructureBeardifier.Input density) {
+        boolean adapted(){return density.adapted();}
+    }
+    record ProvenBase(NoiseTerrain.Chunk terrain,StructureProof proof){}
+    private record TerrainInputs(StructureBeardifier adjustment,StructureProof proof){}
+
+    private TerrainInputs structureInputs(ChunkPos position){
+        requireBounds(position);
+        if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
+        var refs=new StructureReferences(assets,starts,position.x(),position.z());
+        var fields=new LinkedHashMap<String,Tag>();
+        fields.put("starts",StructureStarts.keyedTags(starts.startsAt(position.x(),position.z())));
+        fields.put("References",refs.saved());
+        var adjustment=refs.adjustment();
+        return new TerrainInputs(adjustment,new StructureProof(seed,noiseName,level,sourceDefinition,position,new CompoundTag(fields),adjustment.input()));
+    }
+
+    StructureProof structureProof(ChunkPos position){return structureInputs(position).proof();}
+    boolean acceptsStructureProof(ChunkPos position,StructureProof proof){
+        return proof!=null&&proof.seed()==seed&&noiseName.equals(proof.noise())&&level.equals(proof.level())
+                &&proof.source()==sourceDefinition&&position.equals(proof.position())&&proof.equals(structureProof(position));
+    }
+    ProvenBase provenTerrain(ChunkPos position){
+        var inputs=structureInputs(position);var adjustment=inputs.adjustment();
+        NoiseTerrain.DensityAdjustment density=adjustment.affected()==null?null:adjustment::value;
+        return new ProvenBase(terrain.filteredChunk(position.x(),position.z(),level,density,null),inputs.proof());
     }
 
     NoiseTerrain.Chunk filteredTerrain(ChunkPos position,LegacyCarvingFilter filter) {

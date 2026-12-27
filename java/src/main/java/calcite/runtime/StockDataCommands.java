@@ -44,6 +44,16 @@ public final class StockDataCommands {
     private void write(Id id,CompoundTag result)throws IOException{
         owner().write(id.namespace,id.path,result);
     }
+    // Native Condition.Data counts directly in command storage without
+    // publishing or copying the selected tags. Compile the path before
+    // opening a namespace, including when the surrounding execute forks.
+    record StorageQuery(Id id,StockStoragePath.CountQuery path) {}
+    static StorageQuery storageQuery(String id,String path){
+        return new StorageQuery(Id.read(id),StockStoragePath.countQuery(path));
+    }
+    int countMatching(StorageQuery query)throws IOException {
+        return query.path.count(read(query.id));
+    }
     private static Tag snbt(String value) {
         var parsed=CommandSnbtPrefix.read(value,0);
         if(parsed.isEmpty()||parsed.orElseThrow().translation()!=null||parsed.orElseThrow().end()!=value.length())

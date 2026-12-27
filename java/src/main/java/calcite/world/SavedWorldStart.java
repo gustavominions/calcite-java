@@ -1817,6 +1817,7 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public boolean groupsOrdinaryLightRegion(){return true;}
             @Override public boolean groupsOrdinaryTerrainRegion(){return true;}
             @Override public boolean pipelinesOrdinaryLightRegion(){return true;}
+            @Override public boolean pipelinesOrdinaryInhabitedRegion(){return true;}
 
             private record OrdinaryRow(TicketedStockChunks.Storage.SaveRequest request,byte[] before,
                                        AnvilRegionFile.EncodedChunk encoded) {}

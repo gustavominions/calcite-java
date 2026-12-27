@@ -1084,7 +1084,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 !dimension.equals(currentDimension(entry.join().dimension()))||world.dataPacks().hasWorldChanges())
             return Optional.empty();
         boolean ceiling=dimension.equals("minecraft:the_nether");
-        if(!ceiling&&!dimension.equals("minecraft:overworld"))return Optional.empty();
+        if(!ceiling&&!dimension.equals("minecraft:overworld")&&!dimension.equals("minecraft:the_end"))return Optional.empty();
         boolean ordinary=world.realms().stream().anyMatch(r->r.name().equals(dimension)&&
                 r.type().equals(dimension)&&r.ceiling()==ceiling);
         if(!ordinary)return Optional.empty();

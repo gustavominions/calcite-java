@@ -110,20 +110,26 @@ The stock Java checker now shares a bounded adjacent pair on a worker
 for the stock normal settings and up to eight workers, whenever the batch
 still supplies enough jobs for every requested worker.
 Its single rank-ordered dependency closure is the union of both centers'
-required passes. Original stock structures must have no starts or reference
-influence anywhere in the closure. Feature passes may share that union only while observational:
+required passes. Feature passes may share that union only with no stock
+structure influence and while observational:
 a block/marker, tick, entity or block-entity write attempt refuses the
 shared mutable owner before publishing anything. This matters because an
 added later pass might otherwise change another center's halo.
 
-The complete immutable pre-decoration terrain of a refused write is
-retained as a single-use receipt. Instead of regenerating it, two ordinary
+The complete immutable pre-decoration terrain of a refused write or known
+positive structure owner is retained as a single-use receipt. Instead of regenerating it, two ordinary
 independent feature owners construct their own mutable chunks from those
 same bases, with independent resolvers, placement state, seeds and
 original rank cuts. All shared mutable bodies/marks/feature caches are
 discarded. Each independent owner must consume its entire admitted base
-map with zero new terrain jobs. A positive structure influence or a
-different unsupported operation still uses the former fully independent
+map with zero new terrain jobs. For known positive stock structures, the
+terrain stage records the exact seed, noise, level and source owner, every
+position's starts/reference metadata and its ordered density adjustment
+inputs (rigid boxes and junctions) from the same structure references that
+generate its base. This owner never begins the shared feature union;
+each independent fork must reproduce that exact proof before consuming
+the base. Unknown operations, an incomplete or changed proof, and
+unsupported structure placement still use the former fully independent
 generator. Shared jobs only return the two independently finished storage
 documents; no mutable terrain/receipt leaves the job and no live ticket
 has access to this path.
@@ -134,9 +140,9 @@ job: 450 independent terrain steps / 188 passes become 270 terrain steps /
 118 observational passes. Each parallel run still uses both workers. All
 six physically saved FULL NBT bodies (23,880 bytes) match byte for byte
 for their positions, sidecars agree, and scratch folders retire. A known
-positive shipwreck structure pair and a nonadjacent pair refuse the lease.
-An actual End feature-write attempt refuses the observational union; its
-immutable-bases fork cannot be consumed twice.
+nonadjacent pair refuses the lease. An actual End feature-write attempt
+refuses the observational union; its immutable-bases fork cannot be
+consumed twice.
 
 The separate positive End spike pair (2,0)/(3,0) then runs through the
 real checker using the shared-terrain, independent-features path. It
@@ -150,3 +156,22 @@ generated UUID is ignored). This does not add any new entity-generation
 admission. The two parallel workers still run their independent controls.
 The slice is not native general mutable scheduler parity, arbitrary
 shared feature writes, live pregen admission or an elapsed speed benchmark.
+
+The known stock shipwreck scene now exercises the structure-positive path
+in `StockGeneratorCheckerTest`: 270 once-generated immutable terrain bases
+and 450 exact independently regenerated structure receipts, with 368,832
+physical FULL NBT bytes matching across 1/2/reversed-2.
+
+`SharedStructuredTerrainTest` uses the actual seed 42 normal-stock Nether
+fossil at chunk (-12,0) and its east peer. This is a real beard-thin rigid
+box at [-192,55,-1 .. -191,58,1], not a dummy structure flag: the center's
+4,056 nonzero density samples change 781 terrain blocks versus the no-
+structures control. The shared base matches the ordinary structure-aware
+base at all 65,536 cells. The checker serial run generates 270 bases, four
+with adaptation, and both independent feature owners revalidate all 450
+actual terrain receipts. All six FULL physical NBT bodies (303,621 bytes),
+three real fossil start records and native-unnamed sidecars match the
+parallel/reversed independent controls. Wrong seed, source, position,
+reference or changed ordered density inputs fail the same proof check.
+This does not port a new structure type, arbitrary custom/provider terrain
+or native shared mutable structure placement.

@@ -171,6 +171,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default boolean groupsOrdinaryLightRegion(){return false;}
         default boolean groupsOrdinaryTerrainRegion(){return false;}
         default boolean pipelinesOrdinaryLightRegion(){return false;}
+        default boolean pipelinesOrdinaryInhabitedRegion(){return false;}
         default Optional<RegionWrite> stageOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         /** Implementations can keep their existing serialization monitor
          * across stage and commit, until the native region inbox is ported. */
@@ -1176,8 +1177,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         for(var capture:captures)lightWrites.remove(capture.position);
     }
 
-    private record LightRegionPass(List<OwnedSave> captures,Storage.RegionSave receipt){}
-    private static final int LIGHT_REGION_QUEUE_LIMIT=8; // the stock region lane's capture bound
+    private record QueuedRegionPass(List<OwnedSave> captures,Storage.RegionSave receipt){}
+    private static Throwable receiptFailure(Throwable first,Throwable next){
+        if(next==null||first==next)return first;
+        if(first==null)return next;
+        // Collect every admitted receipt, but a later fatal error cannot
+        // be disguised as a recoverable earlier I/O refusal.
+        if(next instanceof Error&&!(first instanceof Error)){next.addSuppressed(first);return next;}
+        first.addSuppressed(next);return first;
+    }
+    private static final int ORDINARY_REGION_QUEUE_LIMIT=8; // the stock region lane's capture bound
 
     /** Submit consecutive disjoint ordinary region runs before waiting. A
      * refused stage is still pre-publication: drain earlier work before
@@ -1189,17 +1198,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             throws IOException{
         if(!storage.pipelinesOrdinaryLightRegion()||firstEnd-from<2||firstEnd>=writes.size()||lightRunEnd(writes,firstEnd)-firstEnd<2
                 ||sameRegion(writes.get(from).getKey(),writes.get(firstEnd).getKey()))return from;
-        var accepted=new java.util.ArrayList<LightRegionPass>();
+        var accepted=new java.util.ArrayList<QueuedRegionPass>();
         var regions=new java.util.HashSet<Long>();
         int cursor=from;
         Throwable stageFailure=null;
-        while(cursor<writes.size()&&accepted.size()<LIGHT_REGION_QUEUE_LIMIT)try{
+        while(cursor<writes.size()&&accepted.size()<ORDINARY_REGION_QUEUE_LIMIT)try{
             int end=cursor==from?firstEnd:lightRunEnd(writes,cursor);
             if(end-cursor<2||!regions.add(regionKey(writes.get(cursor).getKey())))break;
             var captures=captureLightPass(writes,cursor,end);
             var receipt=storage.beginOrdinaryRegion(captures.stream().map(OwnedSave::request).toList()).orElse(null);
             if(receipt==null)break;
-            accepted.add(new LightRegionPass(captures,receipt));cursor=end;
+            accepted.add(new QueuedRegionPass(captures,receipt));cursor=end;
         }catch(IOException|RuntimeException|Error refused){
             stageFailure=refused;break;
         }
@@ -1213,11 +1222,9 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             acceptLightPass(pass.captures);
         }catch(IOException|RuntimeException|Error refused){
-            if(failure==null)failure=refused;
-            else if(failure!=refused)failure.addSuppressed(refused);
+            failure=receiptFailure(failure,refused);
         }
-        if(failure==null)failure=stageFailure;
-        else if(stageFailure!=null&&failure!=stageFailure)failure.addSuppressed(stageFailure);
+        failure=receiptFailure(failure,stageFailure);
         if(failure instanceof IOException e)throw e;
         if(failure instanceof RuntimeException e)throw e;
         if(failure instanceof Error e)throw e;
@@ -1502,27 +1509,85 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(body==null||body.full==null)throw new IOException("inhabited holder lost before save");
         saveOwned(at,body.full,time);
     }
+    private int inhabitedRunEnd(List<ChunkPos> ordered,int from){
+        var at=ordered.get(from);int end=from+1;
+        if(storage.groupsOrdinaryRegion())while(end<ordered.size()&&end-from<Storage.REGION_PASS_LIMIT){
+            if(!sameRegion(at,ordered.get(end)))break;
+            end++;
+        }
+        return end;
+    }
+
+    private List<OwnedSave> captureInhabitedPass(List<ChunkPos> ordered,int from,int end,long time)throws IOException{
+        var captures=new java.util.ArrayList<OwnedSave>(end-from);
+        for(int j=from;j<end;j++){
+            var position=ordered.get(j);var body=work.get(position);
+            if(body==null||body.full==null||!inhabitedDirty.contains(position))
+                throw new IOException("inhabited holder lost before region save");
+            captures.add(prepareOwned(position,body.full,time));
+        }
+        return List.copyOf(captures);
+    }
+
+    private record InhabitedQueue(int next,Throwable failure){}
+
+    /** The periodic checkpoint owns the ticket thread throughout capture
+     * and collection, unlike the explicitly asynchronous single-pass API.
+     * Admit bounded disjoint FIFO runs before waiting. A clean refusal
+     * with queued successors retains that delta for the next checkpoint
+     * instead of retrying it after a younger accepted durable write. A
+     * failed stage still leaves healthy later runs eligible, as in the
+     * original per-pass checkpoint. */
+    private InhabitedQueue pipelineInhabited(List<ChunkPos> ordered,int from,int firstEnd,long time){
+        if(stockReadyTape!=null||!storage.pipelinesOrdinaryInhabitedRegion()||firstEnd-from<2
+                ||firstEnd>=ordered.size()||inhabitedRunEnd(ordered,firstEnd)-firstEnd<2
+                ||sameRegion(ordered.get(from),ordered.get(firstEnd)))return new InhabitedQueue(from,null);
+        var accepted=new java.util.ArrayList<QueuedRegionPass>();
+        var regions=new java.util.HashSet<Long>();
+        int cursor=from,failedThrough=from;
+        Throwable stageFailure=null;
+        while(cursor<ordered.size()&&accepted.size()<ORDINARY_REGION_QUEUE_LIMIT){
+            int end=cursor+1;
+            try{
+                end=cursor==from?firstEnd:inhabitedRunEnd(ordered,cursor);
+                if(end-cursor<2||!regions.add(regionKey(ordered.get(cursor))))break;
+                var captures=captureInhabitedPass(ordered,cursor,end,time);
+                var receipt=storage.beginOrdinaryRegion(captures.stream().map(OwnedSave::request).toList()).orElse(null);
+                if(receipt==null)break;
+                accepted.add(new QueuedRegionPass(captures,receipt));cursor=end;
+            }catch(IOException|RuntimeException|Error refused){
+                stageFailure=refused;failedThrough=end;break;
+            }
+        }
+        Throwable failure=null;
+        for(var pass:accepted)try{
+            if(!pass.receipt.await()){
+                if(accepted.size()==1&&stageFailure==null)return new InhabitedQueue(from,null);
+                throw new IOException("stock inhabited region pass superseded in ordered queue");
+            }
+            for(var capture:pass.captures)requireOwned(capture,false);
+            for(var capture:pass.captures)acceptOwned(capture);
+        }catch(IOException|RuntimeException|Error refused){
+            failure=receiptFailure(failure,refused);
+        }
+        failure=receiptFailure(failure,stageFailure);
+        return new InhabitedQueue(Math.max(cursor,failedThrough),failure);
+    }
+
     void checkpointInhabited(long time)throws IOException{
         check();finishInhabited();flushLighting();Exception first=null;
         var ordered=List.copyOf(inhabitedDirty);
         for(int i=0;i<ordered.size();){
-            var at=ordered.get(i);int end=i+1;
-            // Consecutive same-region positions are one oldest-first pass.
-            // Do not reorder disjoint runs in a replay or an ordinary save.
-            if(storage.groupsOrdinaryRegion())while(end<ordered.size()&&end-i<Storage.REGION_PASS_LIMIT){
-                var next=ordered.get(end);
-                if(next.regionX()!=at.regionX()||next.regionZ()!=at.regionZ())break;
-                end++;
+            int end=inhabitedRunEnd(ordered,i);
+            var pipeline=pipelineInhabited(ordered,i,end,time);
+            if(pipeline.failure instanceof Error fatal)throw fatal; // all submitted receipts were collected
+            if(pipeline.failure instanceof Exception problem){
+                if(first==null)first=problem;else if(first!=problem)first.addSuppressed(problem);
             }
+            if(pipeline.next>i){i=pipeline.next;continue;}
             boolean grouped=false,failed=false;
             if(end-i>1)try{
-                var captures=new java.util.ArrayList<OwnedSave>(end-i);
-                for(int j=i;j<end;j++){
-                    var position=ordered.get(j);var body=work.get(position);
-                    if(body==null||body.full==null||!inhabitedDirty.contains(position))
-                        throw new IOException("inhabited holder lost before region save");
-                    captures.add(prepareOwned(position,body.full,time));
-                }
+                var captures=captureInhabitedPass(ordered,i,end,time);
                 if(startInhabited(captures))grouped=finishInhabited();
                 else {
                     grouped=storage.saveOrdinaryRegion(captures.stream().map(OwnedSave::request).toList());
@@ -1538,7 +1603,6 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(first instanceof IOException e)throw e;
         if(first instanceof RuntimeException e)throw e;
     }
-
     void pin(ChunkPos position){
         check();var current=work.get(position);
         if(current==null||current.full==null||current.readyOrder==0||current.pinned)throw new IllegalStateException("stock chunk cannot be pinned");

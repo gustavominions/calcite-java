@@ -9,6 +9,12 @@ final class StructureBeardifier {
     private static final float[] KERNEL=kernel();
     record Rigid(StructureStarts.Box box,int adjustment,int groundDelta) {}
     record Point(int x,int groundY,int z) {}
+    /** Exact ordered density inputs, not a spatial approximation or a hash. */
+    record Input(List<Rigid> rigids,List<Point> junctions){
+        Input{rigids=List.copyOf(rigids);junctions=List.copyOf(junctions);}
+        boolean adapted(){return !rigids.isEmpty()||!junctions.isEmpty();}
+    }
+    Input input(){return new Input(rigids,junctions);}
     private final List<Rigid> rigids;
     private final List<Point> junctions;
     private final StructureStarts.Box affected;
