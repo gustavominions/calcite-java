@@ -30,12 +30,16 @@ public final class RescuePhysicalRefusalTest {
         Path log(){return rescue.resolve(LOG);}
     }
 
-    public static void main(String[] args)throws Exception {
+    public static void main(String[] args)throws Exception{
+        String missing=run();
+        if(missing!=null)calcite.test.StandaloneSkip.missing(missing);
+    }
+
+    private static String run()throws Exception{
         Path root=Files.createTempDirectory("rescue-real-refusal-");
         try {
             if(!Files.getFileStore(root).supportsFileAttributeView("posix")||!denialPossible(root)){
-                System.out.println("RescuePhysicalRefusalTest skipped: real POSIX permission denial unavailable");
-                return;
+                return "RescuePhysicalRefusalTest skipped: real POSIX permission denial unavailable";
             }
             for(String target:List.of("level","journal","region"))readDenied(root.resolve(target),target);
             lateWrite(root.resolve("late-write"));
@@ -46,6 +50,7 @@ public final class RescuePhysicalRefusalTest {
             }
         }
         System.out.println("RescuePhysicalRefusalTest: actual denied level/journal/region reads, late region write and final move; exact journal and resume");
+        return null;
     }
 
     private static boolean denialPossible(Path root)throws IOException{

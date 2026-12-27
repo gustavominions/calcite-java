@@ -93,7 +93,7 @@ public final class StockNamedDensityPictureTest {
     }
     public static void main(String[] args)throws Exception{
         String source=System.getenv("CALCITE_TEST_VANILLA_BUNDLE");
-        if(source==null){System.out.println("named density tests skipped; verified stock bundle not supplied");return;}
+        if(source==null){calcite.test.StandaloneSkip.missing("verified stock bundle");return;}
         Path bundle=Path.of(source);
         raw(EnvironmentAssets.load(bundle,false,true).stockDensity());pictures(bundle);cli(bundle);
     }

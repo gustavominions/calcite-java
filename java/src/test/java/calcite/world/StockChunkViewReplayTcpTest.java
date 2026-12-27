@@ -129,7 +129,9 @@ public final class StockChunkViewReplayTcpTest {
         var policy=new PreparedCohortService.Policy("locate-fixture",SERVER,32,true,rate,()->17L,2,1200,Duration.ofSeconds(8));
         var stop=new AtomicBoolean();var turns=new AtomicLong();var stopAfter=new AtomicLong(Long.MAX_VALUE);var playing=new AtomicReference<List<PreparedCohortService.Player>>(List.of());var requests=new AtomicInteger();
         var observer=new PreparedCohortService.AfterTick(){
+            private PreparedCohortService.TicketedWorld recordedOwner;
             public void worldOpened(PreparedCohortService.TicketedWorld owner)throws java.io.IOException{
+                recordedOwner=owner;
                 owner.setGameRule("spawn_mobs",mobs?1:0);
                 if(owner.gameRule("spawn_mobs")!=(mobs?1:0))throw new AssertionError("fixture spawn rule failed");
                 var commands=new StockFunctionCommands();
@@ -137,6 +139,10 @@ public final class StockChunkViewReplayTcpTest {
                         (cmd,permission)->{throw new AssertionError("fixture invoked "+cmd);}));
             }
             public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players){
+                if(recordedOwner!=null&&!players.isEmpty()&&(recordedOwner.selectorItemCount().isPresent()||
+                        recordedOwner.selectorPigCount(List.of()).isPresent()||
+                        recordedOwner.selectorLivingCount("minecraft:zombie",List.of()).isPresent()))
+                    throw new AssertionError("recording activated ordinary selector proof");
                 turns.set(tick);playing.set(players);return !stop.get()&&tick<stopAfter.get();
             }
             public int operatorLevel(UUID id){return id.equals(OP.id())?2:0;}

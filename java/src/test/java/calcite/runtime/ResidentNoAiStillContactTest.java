@@ -155,7 +155,7 @@ public final class ResidentNoAiStillContactTest {
         try(var level=ResidentWaterFallTest.level(0);var hold=level.holdSpawn(COL)){
             level.settleBetweenTicks();level.startWork(COL,true);level.startWork(COL,false);
             var p=physics(level);
-            if(old&&args[0].equals("ground-probe")){
+            if(args.length>0&&args[0].equals("ground-probe")){
                 // Runs against the baseline classes too; no new diagnostic API.
                 var pos=new Vec3(8.5,64,8.5);var blocks=level.editable(COL).orElseThrow().world();
                 blocks.setBlock(8,63,8,state("stone"));blocks.setBlock(8,64,8,state("cobweb"));
@@ -163,7 +163,7 @@ public final class ResidentNoAiStillContactTest {
                 var o=open(p,disk);o.tick(List.of(COL),1,2);o.flush(1,()->{});
                 verify(o,disk,pos,0,true,"grounded stock web reset");return;
             }
-            if(old){
+            if(args.length>0){
                 // Baseline physical probe uses existing owner, not a new diagnostic method.
                 var pos=feet(0,0);level.editable(COL).orElseThrow().world().setBlock(8,64,8,state("ladder"));
                 var disk=new ItemEntityAnvil(root.resolve("old"));disk.initializeIfAbsent(COL,List.of(row(0,pos,true,false)),0,()->{});

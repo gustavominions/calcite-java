@@ -150,7 +150,7 @@ public final class ResidentAirborneCorpseTest {
         }finally{clean(root);}
     }
     public static void main(String[] args)throws Exception{
-        if(Arrays.equals(args,new String[]{"--noai"})){
+        if(args.length==1&&Arrays.equals(args,new String[]{"--noai"})){
             stationary("cow",75,new Vec3(.0029,-.003,-.0029),4.25,false,false,false,1,false);
             return;
         }

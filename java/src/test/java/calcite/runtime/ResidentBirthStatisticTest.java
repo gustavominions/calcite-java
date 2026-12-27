@@ -167,7 +167,7 @@ public final class ResidentBirthStatisticTest {
                 for(int i=0;i<(old?1:expected.size());i++)run(level,tmp.resolve("case-"+i),expected.get(i).split("\\|"),false,old);
                 if(!old)run(level,tmp.resolve("cancelled"),expected.getFirst().split("\\|"),true,false);
             }
-            if(old)return;
+            if(args.length>0&&old)return;
             levels(tmp.resolve("cohort-world"));
             // Missing stats owner does not confer a different cause or
             // allow an unverified identity to award this statistic.

@@ -105,7 +105,7 @@ public final class ResidentEnemyProjectionTest {
         Path root=Files.createTempDirectory("resident-enemy-projection");
         try(var level=ResidentWaterFallTest.level(0);var hold=level.holdSpawn(COL)){
             level.settleBetweenTicks();level.startWork(COL,true);level.startWork(COL,false);
-            if(Arrays.asList(args).contains("--old-player-probe")){players(level,root.resolve("player"),true);return;}
+            if(args.length>0&&Arrays.asList(args).contains("--old-player-probe")){players(level,root.resolve("player"),true);return;}
             boolean old=Arrays.asList(args).contains("--old-owner-probe");
             resident(level,root.resolve("zombie-invulnerable"),"zombie",true,0,old);
             if(!old){

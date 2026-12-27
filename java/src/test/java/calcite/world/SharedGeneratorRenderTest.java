@@ -27,7 +27,9 @@ public final class SharedGeneratorRenderTest {
                               StockGeneratorRenderer.GenerationReceipt independent){
         check(a.equals(b)&&Set.copyOf(a).size()==a.size(),"private Anvil publication order");
         check(shared.centers()==a.size()&&independent.centers()==a.size(),"actual generated centers");
-        check(independent.sharedFeaturePairs()==0&&independent.sharedTerrainPairs()==0,"independent control was shared");
+        check(independent.sharedFeaturePairs()==0&&independent.sharedTerrainPairs()==0
+                &&independent.sharedFeatureSquares()==0&&independent.sharedTerrainSquares()==0,
+                "independent control was shared");
     }
     private static void map(StockGeneratorRenderer.Inputs in)throws Exception{
         var a=new ChunkPos(30,31);var b=new ChunkPos(31,31);
@@ -38,15 +40,15 @@ public final class SharedGeneratorRenderTest {
         compare(generated.image(),original.image(),"End shaded block map");
         order(first,old,generated.generation(),original.generation());
         var northA=new ChunkPos(a.x(),a.z()-1);var northB=new ChunkPos(b.x(),b.z()-1);
-        int terrain=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(List.of(northA,northB),1)).size()
-                +FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(List.of(a,b),1)).size();
+        int terrain=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(List.of(northA,northB,a,b),1)).size();
         check(first.equals(List.of(northA,northB,a,b))&&generated.chunks()==original.chunks()&&generated.requested()==4
-                &&generated.generation().sharedFeaturePairs()==2&&generated.generation().sharedGeneratedTerrain()==terrain,
+                &&generated.generation().sharedFeatureSquares()==1&&generated.generation().sharedFeaturePairs()==0
+                &&generated.generation().sharedGeneratedTerrain()==terrain,
                 "actual shared shading/north-row map owner "+generated.generation());
         // The public route is the same admitted private owner, not just a test helper.
         var direct=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.BLOCKS,area,null,null,1);
         compare(direct.image(),original.image(),"public map");
-        check(direct.generation().sharedFeaturePairs()==2,"public map did not use shared owner");
+        check(direct.generation().sharedFeatureSquares()==1,"public map did not use shared owner");
     }
     private static void slice(StockGeneratorRenderer.Inputs in)throws Exception{
         var line=new Line(63,0,32,0);var heights=new HeightRange(35,100);
@@ -61,15 +63,50 @@ public final class SharedGeneratorRenderTest {
                 &&generated.generation().sharedGeneratedTerrain()==225,"actual writable reversed slice owner "+generated.generation());
     }
     private static void nonadjacent(StockGeneratorRenderer.Inputs in)throws Exception{
-        var area=new Area(30<<4,31<<4,34<<4,31<<4);
+        var area=new Area(30<<4,31<<4,34<<4,35<<4);
         var first=new ArrayList<ChunkPos>();var old=new ArrayList<ChunkPos>();
         var generated=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.HEIGHTS,area,null,null,64,null,true,first::add);
         var original=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.HEIGHTS,area,null,null,64,null,false,old::add);
         compare(generated.image(),original.image(),"nonadjacent sampled height map");
         order(first,old,generated.generation(),original.generation());
-        check(first.equals(List.of(new ChunkPos(30,31),new ChunkPos(34,31)))&&generated.requested()==2
-                &&generated.generation().sharedFeaturePairs()==0&&generated.generation().sharedTerrainPairs()==0,
-                "sampling holes were filled by a shared pair");
+        check(first.equals(StockGeneratorRenderer.plan(View.HEIGHTS,area,null,64))
+                &&first.containsAll(List.of(new ChunkPos(30,31),new ChunkPos(34,31),new ChunkPos(30,35),new ChunkPos(34,35)))
+                &&generated.requested()==4&&generated.generation().sharedFeaturePairs()==0
+                &&generated.generation().sharedTerrainPairs()==0&&generated.generation().sharedFeatureSquares()==0
+                &&generated.generation().sharedTerrainSquares()==0,"sampling holes were filled by a shared group");
+    }
+    private static void positiveSquare(StockGeneratorRenderer.Inputs in)throws Exception{
+        var area=new Area(2<<4,0,(3<<4)+15,31);
+        var first=new ArrayList<ChunkPos>();var old=new ArrayList<ChunkPos>();
+        var generated=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.HEIGHTS,area,null,null,1,null,true,first::add);
+        var original=StockGeneratorRenderer.render(in,42,"minecraft:the_end",View.HEIGHTS,area,null,null,1,null,false,old::add);
+        compare(generated.image(),original.image(),"positive End feature square height map");
+        order(first,old,generated.generation(),original.generation());
+        check(first.equals(List.of(new ChunkPos(2,0),new ChunkPos(3,0),new ChunkPos(2,1),new ChunkPos(3,1)))
+                &&generated.requested()==4&&generated.chunks()==original.chunks()
+                &&generated.generation().sharedFeatureSquares()==0&&generated.generation().sharedTerrainSquares()==1
+                &&generated.generation().sharedGeneratedTerrain()==225,
+                "positive four-center End cut did not retain independent forks "+generated.generation());
+        System.out.println("positive End square publication "+first+"; "+generated.generation());
+    }
+    private static void structuredSquare(StockGeneratorRenderer.Inputs in)throws Exception{
+        var area=new Area(-12<<4,0,(-11<<4)+15,31);
+        var first=new ArrayList<ChunkPos>();var old=new ArrayList<ChunkPos>();
+        var generated=StockGeneratorRenderer.renderScene(in,42,"minecraft:the_nether",View.BLOCKS,area,new HeightRange(48,64),
+                CAMERA,80,60,null,true,null,true,first::add);
+        var original=StockGeneratorRenderer.renderScene(in,42,"minecraft:the_nether",View.BLOCKS,area,new HeightRange(48,64),
+                CAMERA,80,60,null,true,null,false,old::add);
+        compare(generated.drawn().image(),original.drawn().image(),"positive four-center fossil scene");
+        order(first,old,generated.generation(),original.generation());
+        var centers=List.of(new ChunkPos(-12,0),new ChunkPos(-11,0),new ChunkPos(-12,1),new ChunkPos(-11,1));
+        check(first.size()>=4&&first.subList(0,4).equals(centers)
+                &&generated.drawn().chunks()==4&&generated.drawn().area().equals(original.drawn().area())
+                &&generated.drawn().visible().equals(original.drawn().visible())
+                &&generated.selection()==null&&original.selection()==null,"scene square geometry, outside owner or selection changed");
+        check(generated.generation().sharedTerrainSquares()==1&&generated.generation().structureProofs()>=270
+                &&generated.generation().adaptedBases()>=4&&generated.generation().verifiedStructureProofs()>=900,
+                "actual scene did not prove positive four-center structure ownership "+generated.generation());
+        System.out.println("positive fossil square publication "+first+"; "+generated.generation());
     }
     private static final Camera CAMERA=new Camera(40,28,null,null);
     private static void scene(StockGeneratorRenderer.Inputs in,boolean selected)throws Exception{
@@ -102,7 +139,7 @@ public final class SharedGeneratorRenderTest {
         for(var key:env)if(System.getenv(key)==null){System.out.println("needs pinned stock assets");System.exit(77);}
         var in=new StockGeneratorRenderer.Inputs(Path.of(System.getenv(env[0])),Path.of(System.getenv(env[1])),
                 Path.of(System.getenv(env[2])),Path.of(System.getenv(env[3])),Path.of(System.getenv(env[4])));
-        map(in);slice(in);nonadjacent(in);scene(in,false);scene(in,true);
-        System.out.printf("shared renderer: 6 PNGs, %d exact pixels / %d encoded bytes, native map/reversed slice/structure outside and selected orders unchanged%n",pixels,exactBytes);
+        map(in);slice(in);nonadjacent(in);positiveSquare(in);scene(in,false);scene(in,true);structuredSquare(in);
+        System.out.printf("shared renderer: 8 PNGs, %d exact pixels / %d encoded bytes, native map/reversed slice/structure outside and selected orders unchanged%n",pixels,exactBytes);
     }
 }

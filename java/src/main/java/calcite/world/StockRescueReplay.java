@@ -243,12 +243,19 @@ final class StockRescueReplay implements AutoCloseable {
             if(ready.plan.markedPast()){
                 for(var target:ready.regions.keySet())before.keep(target.path());
                 for(var row:ready.files)before.keep(row.path());
+                if(ready.plan.timedClockBackupDigest()!=null)verifyCompletedTimedMetadata(ready);
             }
             syncBeforeRetirement(ready,true);
         }
-        if(ready.plan.timedClockBackupDigest()!=null)verifyClockBackup(world,ready.plan,true);
+        if(ready.plan.timedClockBackupDigest()!=null)verifyCompletedTimedMetadata(ready);
         uncertain = false;
         return new Report(new Applied(fileWrites,recordWrites),ready.oversized,ready.plan.older());
+    }
+
+    private void verifyCompletedTimedMetadata(Prepared ready)throws IOException{
+        verifyClockBackup(world,ready.plan,true);
+        for(var row:ready.files)if(!Arrays.equals(row.bytes(),read(row.path())))
+            throw new IOException("native timed metadata bank changed before retirement: "+row.path());
     }
 
     /** Read-back can hit the page cache after a failed sync. At startup re-issue equal writes:
@@ -343,6 +350,8 @@ final class StockRescueReplay implements AutoCloseable {
             if(plan.timedWitness()!=null){
                 String ticketDimension=RescueJournalPlan.timedTicketDimension(row.key());
                 if(ticketDimension!=null)requireAnvilDimension(world,resolveTarget(world,ticketDimension),checkedDimensions);
+                String borderDimension=RescueJournalPlan.timedBorderDimension(row.key());
+                if(borderDimension!=null)requireAnvilDimension(world,resolveTarget(world,borderDimension),checkedDimensions);
                 if(!replayDirectories(world,path.getParent(),false))
                     throw new IOException("native timed written-past current file directory missing: "+path);
                 var attrs=attributesIfPresent(path);
@@ -358,6 +367,8 @@ final class StockRescueReplay implements AutoCloseable {
                 RescueJournalPlan.validateTimedFile(row.key(),prior);
                 if(ticketDimension!=null&&!RescueJournalPlan.timedForcedTicketRows(prior).equals(RescueJournalPlan.timedForcedTicketRows(bytes)))
                     throw new IOException("native timed portal checkpoint changes read-only forced ticket anchors: "+path);
+                if(borderDimension!=null&&!RescueJournalPlan.timedPreservedBorderFields(prior).equals(RescueJournalPlan.timedPreservedBorderFields(bytes)))
+                    throw new IOException("native timed border checkpoint changes read-only damage/safe zone: "+path);
                 if(row.key().equals(RescueJournalPlan.RULES_BANK)&&!RescueJournalPlan.timedPreservedRuleFields(prior).equals(RescueJournalPlan.timedPreservedRuleFields(bytes)))
                     throw new IOException("native timed game rule checkpoint changes unsupported or authority rules: "+path);
                 beforeDigest=SavedWorldWritePlan.digest(prior);
@@ -488,7 +499,34 @@ final class StockRescueReplay implements AutoCloseable {
         if(!RescueJournalPlan.timedClockLevelIdentity(backup.bytes()).equals(RescueJournalPlan.timedClockLevelIdentity(level.payload())))
             throw new IOException("native timed clock-level backup has different immutable world metadata");
         backup.verify();
+        for(var row:plan.files()){
+            String dimension=RescueJournalPlan.timedBorderDimension(row.key());
+            if(dimension!=null){
+                StorageProviderPin.requireAnvil(world);
+                requireAnvilDimension(world,resolveTarget(world,dimension),new java.util.HashSet<>());
+                verifyTimedBorderRealm(world,dimension);
+            }
+        }
         return backup.digest();
+    }
+
+    /** An existing canonical filename alone must not make an
+     * orphan or renamed custom dimension a stock border owner. */
+    private static void verifyTimedBorderRealm(Path world,String dimension)throws IOException{
+        Path path=resolveTarget(world,"data/minecraft/world_gen_settings.dat");
+        requireDirectories(world,path.getParent());
+        requireRegular(path);
+        var image=WorldTimeFiles.Image.capture(path);
+        var doc=WorldTimeFiles.document(image);
+        String name="minecraft:"+dimension.substring("dimensions/minecraft/".length());
+        if(!(doc.tag() instanceof calcite.wire.NbtCodec.CompoundTag root)
+                ||!new calcite.wire.NbtCodec.IntTag(calcite.wire.MinecraftProtocol.DATA_VERSION).equals(root.children().get("DataVersion"))
+                ||!(root.children().get("data") instanceof calcite.wire.NbtCodec.CompoundTag data)
+                ||!(data.children().get("dimensions") instanceof calcite.wire.NbtCodec.CompoundTag dims)
+                ||!(dims.children().get(name) instanceof calcite.wire.NbtCodec.CompoundTag stem)
+                ||!new calcite.wire.NbtCodec.StringTag(name).equals(stem.children().get("type")))
+            throw new IOException("native timed border requires the declared current ordinary dimension: "+name);
+        image.verify();
     }
 
     static void requireAnvilFolder(Path world,String name,Path folder,java.util.Set<Path> checkedDimensions)

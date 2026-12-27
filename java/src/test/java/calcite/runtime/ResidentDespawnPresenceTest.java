@@ -132,7 +132,7 @@ public final class ResidentDespawnPresenceTest {
         try(var level=ResidentWaterFallTest.level(0);var hold=level.holdSpawn(COL)){
             level.settleBetweenTicks();level.startWork(COL,true);level.startWork(COL,false);
             farBoundary(level,root.resolve("listed-small"),1,false);
-            if(Arrays.asList(args).contains("--old-owner-probe"))return;
+            if(args.length>0&&Arrays.asList(args).contains("--old-owner-probe"))return;
             farBoundary(level,root.resolve("listed-index"),13,false);
             farBoundary(level,root.resolve("active-small"),1,true);
             farBoundary(level,root.resolve("active-index"),13,true);

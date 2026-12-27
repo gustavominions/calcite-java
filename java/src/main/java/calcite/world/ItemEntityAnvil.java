@@ -79,6 +79,17 @@ public final class ItemEntityAnvil {
             return new Snapshot(pos, Optional.of(SavedWorldWritePlan.digest(bytes)), root, decoded.entities());
         } catch (IllegalArgumentException invalid) { throw new IOException("unsupported entity sidecar at " + pos, invalid); }
     }
+    /** Read-only evidence that the actual saved entity slot contains no
+     * rows. Absent slot is native empty storage. Keep external streams
+     * (even a decoded empty one) outside this narrow inline/absent proof;
+     * unreadable or malformed storage still throws. */
+    public synchronized boolean provesEmpty(ChunkPos pos)throws IOException {
+        var external=directory.resolve(pos.externalFilename());
+        if(!Files.notExists(external,LinkOption.NOFOLLOW_LINKS))return false;
+        var snapshot=read(pos);
+        return snapshot.entities().isEmpty()&&Files.notExists(external,LinkOption.NOFOLLOW_LINKS);
+    }
+
     /** Install generated entities only into an absent sidecar, preserving every existing section. */
     public synchronized boolean initializeIfAbsent(ChunkPos pos,List<CompoundTag> entities,int timestamp,
                                                    Runnable beginWrite)throws IOException {

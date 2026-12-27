@@ -12,20 +12,26 @@ public final class MetadataRenameRetryTest {
     private enum Case{RELEASE,NEW_TARGET,PERMANENT,CHANGED_SOURCE,CHANGED_TARGET,GENERIC,UNCERTAIN}
 
     public static void main(String[] args)throws Exception{
+        String missing=run();
+        if(missing!=null)calcite.test.StandaloneSkip.missing(missing);
+    }
+
+    private static String run()throws Exception{
         var root=Files.createTempDirectory("calcite-metadata-rename-retry");
         try{
             if(!Files.getFileStore(root).supportsFileAttributeView("posix")){
-                System.out.println("MetadataRenameRetryTest: POSIX denial unavailable");return;
+                return "MetadataRenameRetryTest: POSIX denial unavailable";
             }
             Path probe=Files.createDirectory(root.resolve("probe"));
             var mode=Files.getPosixFilePermissions(probe);
             try{
                 restrict(probe);
-                if(Files.isWritable(probe)){System.out.println("MetadataRenameRetryTest: privileged user cannot deny rename");return;}
+                if(Files.isWritable(probe)){return "MetadataRenameRetryTest: privileged user cannot deny rename";}
             }finally{Files.setPosixFilePermissions(probe,mode);}
             for(var c:Case.values())exercise(Files.createDirectory(root.resolve(c.name())),c);
             System.out.println("MetadataRenameRetryTest: real POSIX move refusal/release, 10 attempts, exact staged/target images and unknown/partial-move fences");
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+        return null;
     }
 
     private static void exercise(Path dir,Case c)throws Exception{

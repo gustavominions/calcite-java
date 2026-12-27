@@ -347,6 +347,17 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 world.bindPlayerPushUp(pushUp);
             }
             public java.util.Optional<calcite.runtime.LiveItemEntities> liveItems(String dimension) { return world.liveItems(dimension); }
+            private final boolean stockSelectorOwner=replaySeeds==null&&save.dataPacks().enabled().equals(List.of("vanilla"))
+                    &&!save.dataPacks().hasWorldChanges();
+            @Override public java.util.OptionalLong selectorItemCount(){
+                return stockSelectorOwner?world.selectorItemCount():java.util.OptionalLong.empty();
+            }
+            @Override public java.util.OptionalLong selectorPigCount(List<String> tags){
+                return stockSelectorOwner?world.selectorPigCount(tags):java.util.OptionalLong.empty();
+            }
+            @Override public java.util.OptionalLong selectorLivingCount(String family,List<String> tags){
+                return stockSelectorOwner?world.selectorLivingCount(family,tags):java.util.OptionalLong.empty();
+            }
             public void flushItemTransfers(String dimension)throws IOException {world.flushItemTransfers(dimension);}
             public java.util.Optional<StockCraftingRecipes> crafting() { return java.util.Optional.of(crafting); }
             public java.util.Optional<calcite.runtime.StockAdvancementCatalog> advancements(){return java.util.Optional.of(advancements);}

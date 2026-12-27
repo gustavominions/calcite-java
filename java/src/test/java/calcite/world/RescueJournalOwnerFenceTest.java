@@ -15,6 +15,11 @@ public final class RescueJournalOwnerFenceTest {
     private static final String DIM="minecraft:overworld",FOLDER="dimensions/minecraft/overworld/region";
     private static final String KEY=FOLDER+"/c.0.0.chunk";
     public static void main(String[] args)throws Exception{
+        String missing=run();
+        if(missing!=null)calcite.test.StandaloneSkip.missing(missing);
+    }
+
+    private static String run()throws Exception{
         var scratch=Files.createTempDirectory("rescue-journal-owner-fence");
         try{
             var root=Files.createDirectory(scratch.resolve("world"));
@@ -22,13 +27,13 @@ public final class RescueJournalOwnerFenceTest {
             SavedWorldStartTest.setUp(root);
             var folder=root.resolve(FOLDER);
             if(!Files.getFileStore(journals).supportsFileAttributeView("posix")){
-                System.out.println("RescueJournalOwnerFenceTest: POSIX list refusal unavailable");return;
+                return "RescueJournalOwnerFenceTest: POSIX list refusal unavailable";
             }
             var mode=Files.getPosixFilePermissions(journals);
             try{
                 noRead(journals);
                 if(Files.isReadable(journals)){
-                    System.out.println("RescueJournalOwnerFenceTest: privileged user cannot deny directory listing");return;
+                    return "RescueJournalOwnerFenceTest: privileged user cannot deny directory listing";
                 }
             }finally{Files.setPosixFilePermissions(journals,mode);}
             byte[] original=read(folder,AT),neighbor=read(folder,NEIGHBOR),wanted,logBytes;
@@ -81,6 +86,7 @@ public final class RescueJournalOwnerFenceTest {
                     "failed journal reused/cleanly closed: terrain read="+fencedRead+", command owner="+fencedNewOwner+", close="+fencedClose);
             System.out.println("RescueJournalOwnerFenceTest: actual post-append list refusal; old terrain preserved, sticky owner fence and exact cold replay");
         }finally{try(var walk=Files.walk(scratch)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+        return null;
     }
     private static void noRead(Path path)throws IOException{
         Files.setPosixFilePermissions(path,Set.of(PosixFilePermission.OWNER_WRITE,PosixFilePermission.OWNER_EXECUTE));

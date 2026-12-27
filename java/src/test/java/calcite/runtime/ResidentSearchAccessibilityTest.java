@@ -126,7 +126,7 @@ public final class ResidentSearchAccessibilityTest {
     public static void main(String[] args)throws Exception{
         Path root=Files.createTempDirectory("resident-search-access");
         try{
-            if(Arrays.asList(args).contains("--old-kin-probe")){kin(root.resolve("kin"));return;}
+            if(args.length>0&&Arrays.asList(args).contains("--old-kin-probe")){kin(root.resolve("kin"));return;}
             boolean old=Arrays.asList(args).contains("--old-owner-probe");
             alert(root.resolve("withdrawn"),false,old);
             if(!old){alert(root.resolve("pinned"),true,false);kin(root.resolve("kin"));}

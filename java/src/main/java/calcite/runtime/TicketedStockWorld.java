@@ -449,6 +449,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             itemTicks=0;
             for(var pos:items.loadedColumns())if(!held.contains(pos))items.unload(pos);
         }
+        // Native full-visibility entity storage advances separately from
+        // body ticking. Only the proven empty physical subset is lent to
+        // selector completeness here; normal admissions stay unchanged.
+        items.inspectEmptySelectorFull(held);
     }
 
     private void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids,StockConstructorReservations constructors)throws IOException {
@@ -474,7 +478,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(live.ordinaryArrowLandBound())physics.ordinaryArrowLand(live::prepareOrdinaryArrowLand,live::commitOrdinaryArrowLand);
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
-        if(constructors!=null&&hooks instanceof LiveSimulationHooks)items.bindNativeSavedConstructorReservations(constructors);
+        if(constructors!=null&&hooks instanceof LiveSimulationHooks){
+            items.bindNativeSavedConstructorReservations(constructors);
+            // Existing ordinary exclusive vanilla nonrecording factory gate.
+            items.bindEmptySelectorFull(level);
+        }
         if(breedingStatistics!=null)items.bindBreedingStatistics(breedingStatistics);
         items.bindResidentTeams(save.stockScoreboard());
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);

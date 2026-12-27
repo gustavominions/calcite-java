@@ -125,7 +125,7 @@ public final class ResidentTeamAlertTest {
                     // Same-team attacker is not taken up. No target may be created by a damage source merely because it is alive.
                     hit(o,FELLOW,HURTER);tick(o,3,3);
                     eq(o.mobGoalTarget(FELLOW),null);
-                    if(baseline)return;
+                    if(args.length>0&&baseline)return;
                     // A committed team change during actual melee settlement
                     // must already be seen by the immediately following alert.
                     teams(board,team("red",HURTER.toString(),FELLOW.toString()),team("blue",NEUTRAL.toString()));

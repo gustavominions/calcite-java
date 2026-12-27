@@ -16,6 +16,11 @@ public final class TerrainFailureColdRestartTest {
     private static final String KEY=FOLDER+"/c.0.0.chunk";
 
     public static void main(String[] args)throws Exception{
+        String missing=run();
+        if(missing!=null)calcite.test.StandaloneSkip.missing(missing);
+    }
+
+    private static String run()throws Exception{
         var scratch=Files.createTempDirectory("terrain-failure-cold-restart");
         try{
             var root=Files.createDirectory(scratch.resolve("world"));
@@ -23,13 +28,13 @@ public final class TerrainFailureColdRestartTest {
             var folder=root.resolve(FOLDER);
             SavedWorldStartTest.setUp(root);
             if(!Files.getFileStore(folder).supportsFileAttributeView("posix")){
-                System.out.println("TerrainFailureColdRestartTest: directory permission fault unsupported");return;
+                return "TerrainFailureColdRestartTest: directory permission fault unsupported";
             }
             var mode=Files.getPosixFilePermissions(folder);
             try{
                 denyDirectoryRead(folder);
                 if(Files.isReadable(folder)){
-                    System.out.println("TerrainFailureColdRestartTest: privileged user cannot deny directory force");return;
+                    return "TerrainFailureColdRestartTest: privileged user cannot deny directory force";
                 }
             }finally{Files.setPosixFilePermissions(folder,mode);}
             var log=journals.resolve("journal-1.bin");
@@ -96,6 +101,7 @@ public final class TerrainFailureColdRestartTest {
             assert RescueJournalFrames.read(Files.readAllBytes(log)).batches().isEmpty();
             System.out.println("TerrainFailureColdRestartTest: real directory-sync refusal, sticky live-world fence, retained journal and cold replay of "+wanted.length+" exact terrain bytes; neighbor unchanged");
         }finally{try(var paths=Files.walk(scratch)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+        return null;
     }
 
     private static void denyDirectoryRead(Path directory)throws IOException{

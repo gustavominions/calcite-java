@@ -604,6 +604,14 @@ public final class TicketedStockLevel implements AutoCloseable {
     java.util.List<ChunkPos> fullDemand(){
         check();return graph.activeChunks().stream().filter(k->graph.fullDemand(k).isPresent()).map(ChunkPos::unpack).toList();
     }
+    /** A physical FULL publication and current uninterrupted demand, not
+     * an entity-ticking listing or permission to acquire another holder. */
+    record FullEntityReceipt(ChunkPos position,ChunkDistanceManager.Demand demand,long publication){}
+    FullEntityReceipt fullEntityReceipt(ChunkPos at){
+        check();long stamp=chunks.readyOrder(at);if(stamp==0)return null;
+        var demand=graph.fullDemand(at.pack()).orElse(null);
+        return demand==null?null:new FullEntityReceipt(at,demand,stamp);
+    }
     java.util.List<ChunkPos> borderDemand(){
         check();return chunks.readsBorder()?graph.activeChunks().stream()
                 .filter(k->graph.loadingLevel(k)==ChunkDistanceManager.LIGHT_BORDER).map(ChunkPos::unpack).toList():List.of();

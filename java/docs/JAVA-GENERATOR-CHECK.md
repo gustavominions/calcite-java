@@ -275,3 +275,46 @@ The four-worker controls actually have peak four and neither
 pair nor square terrain reuse. This is an authenticated-input
 work reduction and bounded memory proof, not an elapsed-time
 or whole-server performance claim.
+
+### Compact requested renderer cuts
+
+The private map/slice/3D renderer uses the same bounded stock
+owner as the checker. Native `render/generator.calx`'s
+`Grown.open` submits the explicit `wanted` positions to
+`Making.make` before opening their saved region. The Java
+private renderer now also accepts a compact four-center
+union of the native rank dependency graph, but its output
+positions remain exactly the requested stream. It looks ahead
+at most four distinct unmade positions; if they do not form a
+2×2 square, the former adjacent-pair or single-center path
+applies. Publication into disposable Anvil files remains in the
+existing Java request order, including a reversed cut, separately
+requested structure boxes and outside reference owners. Sparse
+sampling never fills holes, and references remain nonrecursive.
+
+Structure-positive and feature-positive squares use the same
+independent mutable forks and exact immutable terrain/structure
+receipts as the checker, not a shared mutable feature region.
+The no-sharing comparison path still runs one independent
+stock generator cohort per requested position. Each picture
+authenticates its local pinned bundle once for structure assets,
+pools and templates rather than three separate opens. The
+template decoder remains owned by the single private renderer;
+nothing is cached between pictures or shared with an active
+server. The new receipt fields count feature-shared and
+terrain-only squares separately from pairs.
+
+The actual `SharedGeneratorRenderTest` passed eight byte-equal
+encoded PNGs against independent private generation (18,564
+pixels, 3,990 encoded bytes). The shaded End map requests
+its two north-row and two drawing centers (one 270-terrain
+read-only square); the positive End height map uses one
+225-terrain independent-fork square. The seed-42 Nether fossil
+scene produces exactly the four requested centers in the same
+publication order, with 270 actual structure receipts, four
+density-adapted bases and 900 rechecked independent receipts,
+one terrain-only square. Prior positive reference/selected-box
+scenes, reverse slice, public map and four widely spaced sampled
+positions also preserve their exact output and request order.
+These are actual private-render comparisons, not a live
+server or native executable elapsed-time proof.

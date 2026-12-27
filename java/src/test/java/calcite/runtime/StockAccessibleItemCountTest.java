@@ -375,10 +375,10 @@ public final class StockAccessibleItemCountTest {
         }finally{clean(root);}
     }
     public static void main(String[] args)throws Exception{
-        if(Arrays.equals(args,new String[]{"--old-living-probe"})){allLivingCounts(true);return;}
-        if(Arrays.equals(args,new String[]{"--all-living"})){allLivingCounts(false);uncertainLivingCounts();return;}
-        if(Arrays.equals(args,new String[]{"--benchmark-index"})){largeIndex(true);return;}
-        if(Arrays.equals(args,new String[]{"--large-index"})){largeIndex(false);indexedMovement();return;}
+        if(args.length==1&&args[0].equals("--old-living-probe")){allLivingCounts(true);return;}
+        if(args.length==1&&args[0].equals("--all-living")){allLivingCounts(false);uncertainLivingCounts();return;}
+        if(args.length==1&&args[0].equals("--benchmark-index")){largeIndex(true);return;}
+        if(args.length==1&&args[0].equals("--large-index")){largeIndex(false);indexedMovement();return;}
         boolean baseline=Arrays.equals(args,new String[]{"--old-owner-probe"});
         boolean pigBaseline=Arrays.equals(args,new String[]{"--old-pig-probe"});
         Path scratch=Files.createTempDirectory("selector-accessible-items");
@@ -411,13 +411,13 @@ public final class StockAccessibleItemCountTest {
                 if(pigBaseline){
                     check(execute(world,player,"execute if entity @e[type=pig,tag=is_pig] run say yes",2,trace).isPresent(),
                             "legacy owner refused exact stock pig condition");
-                    eq(trace,List.of("say yes"));return;
+                    eq(trace,List.of("say yes"));System.out.println("ok");return;
                 }
                 if(baseline){
                     check(execute(world,player,"execute if entity @e[type=item] run say yes",2,trace).isPresent(),
                             "legacy owner refused plain item condition");
                     eq(trace,List.of("say yes"));
-                    return;
+                    System.out.println("ok");return;
                 }
                 eq(a.selectorItemCount(Set.of(WEST)),OptionalLong.of(1));
                 eq(a.selectorItemCount(aVisible),OptionalLong.of(2));

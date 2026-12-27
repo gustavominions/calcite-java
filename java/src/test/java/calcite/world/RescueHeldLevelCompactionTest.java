@@ -14,19 +14,22 @@ public final class RescueHeldLevelCompactionTest {
     private record World(Path world,Path logs,Path level) {}
 
     public static void main(String[] args)throws Exception{
+        String missing=run();
+        if(missing!=null)calcite.test.StandaloneSkip.missing(missing);
+    }
+
+    private static String run()throws Exception{
         Path root=Files.createTempDirectory("calcite-held-level-compaction");
         try{
             if(!Files.getFileStore(root).supportsFileAttributeView("posix")){
-                System.out.println("RescueHeldLevelCompactionTest: physical POSIX hold unavailable");
-                return;
+                return "RescueHeldLevelCompactionTest: physical POSIX hold unavailable";
             }
             Path probe=Files.write(root.resolve("probe"),new byte[]{1});
             Set<PosixFilePermission> permissions=Files.getPosixFilePermissions(probe);
             try {
                 hold(probe);
                 if(Files.isReadable(probe)){
-                    System.out.println("RescueHeldLevelCompactionTest: privileged user cannot deny input read");
-                    return;
+                    return "RescueHeldLevelCompactionTest: privileged user cannot deny input read";
                 }
             }finally{Files.setPosixFilePermissions(probe,permissions);}
             heldAndResume(fixture(root.resolve("resume")),true);
@@ -35,6 +38,7 @@ public final class RescueHeldLevelCompactionTest {
             refuseUnknown(fixture(root.resolve("ambiguous")),true);
             System.out.println("RescueHeldLevelCompactionTest: named journal retained across six actual saves, two cold recoveries and two sticky fences");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+        return null;
     }
 
     private static World fixture(Path root)throws Exception{

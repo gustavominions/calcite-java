@@ -12,23 +12,29 @@ public final class RescueCompactionRefusalTest {
     private static CompoundTag value(int n){return new CompoundTag(Map.of("value",new IntTag(n)));}
 
     public static void main(String[] args)throws Exception{
+        String missing=run();
+        if(missing!=null)calcite.test.StandaloneSkip.missing(missing);
+    }
+
+    private static String run()throws Exception{
         var root=Files.createTempDirectory("calcite-compaction-refusal");
         try{
             if(!Files.getFileStore(root).supportsFileAttributeView("posix")){
-                System.out.println("RescueCompactionRefusalTest: directory permission fault unsupported");return;
+                return "RescueCompactionRefusalTest: directory permission fault unsupported";
             }
             var probe=Files.createDirectory(root.resolve("probe"));
             var mode=Files.getPosixFilePermissions(probe);
             try{
                 denyCreate(probe);
                 if(Files.isWritable(probe)){
-                    System.out.println("RescueCompactionRefusalTest: privileged user cannot deny journal creation");return;
+                    return "RescueCompactionRefusalTest: privileged user cannot deny journal creation";
                 }
             }finally{Files.setPosixFilePermissions(probe,mode);}
             actualOwner(root.resolve("actual"));
             ambiguousNewer(root.resolve("ambiguous"));
             System.out.println("RescueCompactionRefusalTest: two writes with refused optional rotation, resumed compaction, exact cold recovery and ambiguous newer journal fence");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+        return null;
     }
 
     private static void denyCreate(Path directory)throws IOException{

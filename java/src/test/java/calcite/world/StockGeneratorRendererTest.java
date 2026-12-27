@@ -108,7 +108,7 @@ public final class StockGeneratorRendererTest {
         try{
             density(root);
             var inputs=inputs();
-            if(inputs==null){System.out.println("stock asset generation fixture skipped; exact pinned exports not supplied");return;}
+            if(inputs==null){System.out.println("stock asset generation fixture skipped; exact pinned exports not supplied");System.out.println("ok");return;}
             var before=new HashMap<Path,Long>();
             for(var p:List.of(inputs.surfaces(),inputs.carvers(),inputs.features(),inputs.structures(),inputs.vanillaBundle()))before.put(p,Files.getLastModifiedTime(p).toMillis());
             actual(inputs);

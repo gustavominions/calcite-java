@@ -32,9 +32,9 @@ zombie conditional on the same complete physical cut. Eight existing
 selector/execute/resident regressions pass, including the full previous
 item/pig index test and native held seam, death and kin sections.
 
-## Current production visibility boundary
+## Original production visibility boundary and subsequent empty-cut fix
 
-The actual encrypted two-player stock factory was separately audited
+The actual encrypted two-player stock factory was initially audited
 with a physical saved zombie: Nether had **81 published FULL columns,
 25 admitted/listed/ticking entity columns, and 56 FULL columns without
 an entity owner/listing**, with the one zombie decoded. The other two
@@ -50,3 +50,12 @@ only on the level-31 transition. A native FULL visibility/storage
 admission lifecycle, with deterministic ID/RNG order, remains required.
 The new exact complete-cut route is tested physically, not advertised as
 full server/native generic selector parity. #1789 remains partial.
+
+The subsequent guarded actual empty FULL sidecar receipt and ordinary stock
+factory delegation now pass the same physical two-peer path when all 56
+outer FULL columns are proven empty, and still refuse a cold nonempty
+outer sidecar without admitting it. See
+`JAVA-STOCK-EMPTY-FULL-SELECTOR-RECEIPT.md` for the positive TCP and
+explicit unchanged nonempty/refusal evidence. The earlier diagnosis
+remains true for nonempty/unknown lateral cuts, not for the proven empty
+subset.

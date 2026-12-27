@@ -367,6 +367,49 @@ public final class LiveItemEntities {
     private final IntSupplier ids,rawIds;
     private final Supplier<UUID> uuids;
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
+    // The native visible FULL entity storage lifecycle is separate from
+    // entity ticking. For its physically empty subset, a private owner
+    // receipt can answer an exact count without admitting any body or
+    // promoting the column into tracking, simulation, or plugin access.
+    private TicketedStockLevel emptySelectorLevel;
+    private record EmptySelectorRead(TicketedStockLevel.FullEntityReceipt owner,boolean empty){}
+    private final Map<ChunkPos,EmptySelectorRead> emptySelectorReads=new HashMap<>();
+    void bindEmptySelectorFull(TicketedStockLevel level){
+        check();if(emptySelectorLevel!=null)throw new IllegalStateException("empty FULL selector owner already bound");
+        emptySelectorLevel=Objects.requireNonNull(level);
+    }
+    /** Called only by the ordinary owner after its existing level turn.
+     * Bounded physical reads of held FULL slots, once per owner lifetime.
+     * A missing FULL receipt, nonempty or unreadable slot stays uncertain. */
+    void inspectEmptySelectorFull(Set<ChunkPos> held){
+        check();if(emptySelectorLevel==null)return;
+        emptySelectorReads.keySet().removeIf(at->!held.contains(at)||columns.containsKey(at));
+        ArrayList<TicketedStockLevel.FullEntityReceipt> pending=null;
+        for(var at:held){
+            if(columns.containsKey(at))continue;
+            var current=emptySelectorLevel.fullEntityReceipt(at);
+            if(current==null){emptySelectorReads.remove(at);continue;}
+            var read=emptySelectorReads.get(at);
+            if(read!=null&&read.owner().equals(current))continue;
+            emptySelectorReads.remove(at);
+            if(pending==null)pending=new ArrayList<>();pending.add(current);
+        }
+        if(pending==null)return;
+        // No sorting or pending-list allocation during a stable FULL cut.
+        pending.sort(java.util.Comparator.comparingLong(TicketedStockLevel.FullEntityReceipt::publication));
+        for(int i=0;i<Math.min(16,pending.size());i++){
+            var receipt=pending.get(i);var at=receipt.position();boolean empty;
+            try{empty=storage.provesEmpty(at);}
+            catch(IOException unreadable){empty=false;} // native unreadable remains uncertain
+            if(receipt.equals(emptySelectorLevel.fullEntityReceipt(at)))
+                emptySelectorReads.put(at,new EmptySelectorRead(receipt,empty));
+        }
+    }
+    private boolean selectorKnownEmpty(ChunkPos pos){
+        var read=emptySelectorReads.get(pos);
+        return read!=null&&read.empty()&&read.owner().equals(emptySelectorLevel.fullEntityReceipt(pos));
+    }
+
     private final Set<ChunkPos> keptLocalColumns=new LinkedHashSet<>();
     private final Set<ChunkPos> belowWorldCushionColumns=new LinkedHashSet<>();
     private static final class HeadlessCushion {
@@ -628,6 +671,9 @@ public final class LiveItemEntities {
     public void activate(ChunkPos pos) throws IOException {
         check();
         if (columns.containsKey(pos)) return;
+        // Any actual entity admission supersedes the read-only empty receipt,
+        // including failed/partial admission and later materialization.
+        emptySelectorReads.remove(pos);
         if (!world.available(pos)) throw new IOException("item column has no loaded terrain");
         var snapshot=storage.read(pos);
         var column=new Column(snapshot);
@@ -1089,7 +1135,7 @@ public final class LiveItemEntities {
         if(selectorRiderUncertainty&&!accessible.isEmpty())return false;
         for(var pos:accessible){
             var column=columns.get(pos);
-            if(column==null)return false;
+            if(column==null){if(!selectorKnownEmpty(pos))return false;continue;}
             // An opaque matching type or nested/unknown entity root could
             // conceal a native accessible entity of the exact queried type.
             for(var row:column.untouched){

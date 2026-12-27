@@ -28,8 +28,9 @@ final class RescueJournalPlan {
     static final String CLOCK_LEVEL="level.dat", CLOCK_BACKUP="level.dat_old", CLOCK_BANK="data/minecraft/world_clocks.dat";
     static final String WEATHER_BANK="data/minecraft/weather.dat", RULES_BANK="data/minecraft/game_rules.dat";
     private static final Set<String> CLOCK_PAIR=Set.of(CLOCK_LEVEL,CLOCK_BANK),WEATHER_PAIR=Set.of(CLOCK_LEVEL,WEATHER_BANK),RULES_PAIR=Set.of(CLOCK_LEVEL,RULES_BANK);
-    private static boolean pairedMetadata(Set<String> keys){return keys.equals(CLOCK_PAIR)||keys.equals(WEATHER_PAIR)||keys.equals(RULES_PAIR);}
-    private static boolean pairedMetadataKey(String key){return CLOCK_PAIR.contains(key)||key.equals(WEATHER_BANK)||key.equals(RULES_BANK);}
+    private static boolean pairedMetadata(Set<String> keys){return keys.equals(CLOCK_PAIR)||keys.equals(WEATHER_PAIR)||keys.equals(RULES_PAIR)
+            ||keys.size()==2&&keys.contains(CLOCK_LEVEL)&&keys.stream().anyMatch(key->timedBorderDimension(key)!=null);}
+    private static boolean pairedMetadataKey(String key){return CLOCK_PAIR.contains(key)||key.equals(WEATHER_BANK)||key.equals(RULES_BANK)||timedBorderDimension(key)!=null;}
     private static final Set<String> TIMED_VEGETATION_RULES=Set.of("minecraft:random_tick_speed","minecraft:spread_vines","minecraft:max_snow_accumulation_height");
     private static final Set<String> STOCK_CLOCK_NAMES=Set.of("minecraft:overworld","minecraft:the_end");
     private static final int FILE_RECORD = 1;
@@ -39,6 +40,7 @@ final class RescueJournalPlan {
     private static final Pattern PLAYER = Pattern.compile("players/data/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.dat");
     private static final Pattern TIMED_COMMAND_STORAGE=Pattern.compile("data/([a-z0-9_.-]+)/command_storage\\.dat");
     private static final Pattern TIMED_TICKETS=Pattern.compile("(dimensions/minecraft/(?:overworld|the_nether|the_end))/data/minecraft/chunk_tickets\\.dat");
+    private static final Pattern TIMED_BORDER=Pattern.compile("(dimensions/minecraft/(?:overworld|the_nether|the_end))/data/minecraft/world_border\\.dat");
     private static final Pattern TIMED_MAP=Pattern.compile("data/minecraft/maps/(0|[1-9][0-9]{0,9})\\.dat");
     private static final Set<String> MAP_BANNER_COLORS=Set.of("orange","magenta","light_blue","yellow","lime","pink","gray",
             "light_gray","cyan","purple","blue","brown","green","red","black"); // white is omitted by native pack
@@ -258,6 +260,9 @@ final class RescueJournalPlan {
                         if(old!=null&&timedPastMark!=null&&key.equals(RULES_BANK)
                                 &&!timedPreservedRuleFields(old.payload()).equals(timedPreservedRuleFields(payload)))
                             throw new IOException("native timed game rule checkpoints change unsupported or authority rules");
+                        if(old!=null&&timedPastMark!=null&&timedBorderDimension(key)!=null
+                                &&!timedPreservedBorderFields(old.payload()).equals(timedPreservedBorderFields(payload)))
+                            throw new IOException("native timed border checkpoints change read-only damage/safe zone");
                         if(old!=null&&timedPastMark!=null&&timedTicketDimension(key)!=null
                                 &&!timedForcedTicketRows(old.payload()).equals(timedForcedTicketRows(payload)))
                             throw new IOException("native timed portal checkpoints change read-only forced ticket anchors");
@@ -325,7 +330,11 @@ final class RescueJournalPlan {
         var match=TIMED_TICKETS.matcher(key);
         return match.matches()?match.group(1):null;
     }
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS,CLOCK_LEVEL,CLOCK_BANK,WEATHER_BANK,RULES_BANK}
+    static String timedBorderDimension(String key){
+        var match=TIMED_BORDER.matcher(key);
+        return match.matches()?match.group(1):null;
+    }
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS,CLOCK_LEVEL,CLOCK_BANK,WEATHER_BANK,RULES_BANK,BORDER}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
@@ -338,6 +347,7 @@ final class RescueJournalPlan {
         if(key.equals(CLOCK_BANK))return TimedSavedKind.CLOCK_BANK;
         if(key.equals(WEATHER_BANK))return TimedSavedKind.WEATHER_BANK;
         if(key.equals(RULES_BANK))return TimedSavedKind.RULES_BANK;
+        if(timedBorderDimension(key)!=null)return TimedSavedKind.BORDER;
         return null;
     }
 
@@ -483,7 +493,8 @@ final class RescueJournalPlan {
                     else if(timedSaved==TimedSavedKind.TICKETS)validateTimedStockTickets(data);
                     else if(timedSaved==TimedSavedKind.CLOCK_BANK)validateTimedStockClockBank(data);
                     else if(timedSaved==TimedSavedKind.WEATHER_BANK)validateTimedStockWeatherBank(data);
-                    else validateTimedStockRulesBank(data);
+                    else if(timedSaved==TimedSavedKind.RULES_BANK)validateTimedStockRulesBank(data);
+                    else validateTimedStockBorder(data);
                 }
             }
             case TERRAIN -> {
@@ -553,6 +564,34 @@ final class RescueJournalPlan {
         var fields=new LinkedHashMap<>(((CompoundTag)root.children().get("data")).children());
         for(String name:TIMED_VEGETATION_RULES) fields.remove(name);
         return new CompoundTag(fields);
+    }
+
+    /** Native Border.pack: exactly nine ordinary settings and no
+     * embedded calcite world settings (clock/weather/authority).
+     * Bounded finite values match the current live stock owner; no
+     * migration, alias or numeric coercion is done during recovery. */
+    private static void validateTimedStockBorder(CompoundTag data)throws IOException{
+        var fields=data.children();
+        if(!fields.keySet().equals(Set.of("center_x","center_z","damage_per_block","safe_zone",
+                "warning_blocks","warning_time","size","lerp_time","lerp_target"))
+                ||!(fields.get("center_x") instanceof DoubleTag x)||!Double.isFinite(x.value())||Math.abs(x.value())>PreparedWorldBorder.MAX_CENTER
+                ||!(fields.get("center_z") instanceof DoubleTag z)||!Double.isFinite(z.value())||Math.abs(z.value())>PreparedWorldBorder.MAX_CENTER
+                ||!(fields.get("damage_per_block") instanceof DoubleTag damage)||!Double.isFinite(damage.value())||damage.value()<0
+                ||!(fields.get("safe_zone") instanceof DoubleTag safe)||!Double.isFinite(safe.value())||safe.value()<0
+                ||!(fields.get("warning_blocks") instanceof IntTag blocks)||blocks.value()<0
+                ||!(fields.get("warning_time") instanceof IntTag warning)||warning.value()<0
+                ||!(fields.get("size") instanceof DoubleTag size)||!Double.isFinite(size.value())||size.value()<1||size.value()>PreparedWorldBorder.MAX_SIZE
+                ||!(fields.get("lerp_time") instanceof LongTag time)||time.value()<0
+                ||!(fields.get("lerp_target") instanceof DoubleTag target)||!Double.isFinite(target.value())||target.value()<1||target.value()>PreparedWorldBorder.MAX_SIZE
+                ||(time.value()==0)!=(size.value()==target.value())
+                ||!PreparedWorldBorder.pack(new PreparedWorldBorder.Settings(x.value(),z.value(),damage.value(),safe.value(),
+                        blocks.value(),warning.value(),size.value(),time.value(),target.value())).equals(data))
+            throw new IOException("native timed border is not a canonical ordinary stock pack");
+    }
+    static CompoundTag timedPreservedBorderFields(byte[] bytes)throws IOException{
+        var root=(CompoundTag)NbtCodec.readNamed(AnvilCompression.GZIP.decompress(bytes),DEFAULT_LIMITS).tag();
+        var fields=((CompoundTag)root.children().get("data")).children();
+        return new CompoundTag(Map.of("damage_per_block",fields.get("damage_per_block"),"safe_zone",fields.get("safe_zone")));
     }
 
     /** Native WeatherData.pack of the existing global weather bank.

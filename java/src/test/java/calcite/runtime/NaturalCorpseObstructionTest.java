@@ -94,7 +94,7 @@ public final class NaturalCorpseObstructionTest {
                 eq(bodies,3*pack);eq(tape.doubles,0);eq(tape.floats,3+bodies); // pack floats + yaw only
                 System.out.println("Blocked constructors/yaw="+bodies+", pack floats=3, finalization doubles=0");
                 eq(mobs.views().size(),1);eq(mobs.views().getFirst().health(),0F);
-                if(old)return;
+                if(args.length>0&&old)return;
                 check(mobs.overlapsSpawn(CENTER,.25,.25),"corpse not spawn blocking");
                 var edge=new Vec3(CENTER.x()+(double).9F/2+.125,CENTER.y(),CENTER.z());
                 check(!mobs.overlapsSpawn(edge,.25,.25),"strict face contact should not block");

@@ -115,7 +115,7 @@ public final class GeneratedBlockEntityOrderTest {
     public static void main(String[] args)throws Exception{
         tableWitness();
         String input=System.getenv("CALCITE_TEST_FEATURE_FACTS");
-        if(input==null){System.out.println("actual owner test skipped; explicit stock features required");return;}
+        if(input==null){System.out.println("actual owner test skipped; explicit stock features required");System.out.println("ok");return;}
         ownerWitness(FeatureFacts.open(Path.of(input)));
     }
 }

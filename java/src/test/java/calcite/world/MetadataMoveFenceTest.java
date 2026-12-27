@@ -28,17 +28,22 @@ public final class MetadataMoveFenceTest {
     }
 
     public static void main(String[] args)throws Exception{
+        String missing=run();
+        if(missing!=null)calcite.test.StandaloneSkip.missing(missing);
+    }
+
+    private static String run()throws Exception{
         Path root=Files.createTempDirectory("calcite-metadata-move-fence");
         try{
             if(!Files.getFileStore(root).supportsFileAttributeView("posix")){
-                System.out.println("MetadataMoveFenceTest: directory permission fault not supported");return;
+                return "MetadataMoveFenceTest: directory permission fault not supported";
             }
             Path probe=Files.createDirectory(root.resolve("probe"));
             var permissions=Files.getPosixFilePermissions(probe);
             try{
                 deny(probe);
                 if(Files.isReadable(probe)){
-                    System.out.println("MetadataMoveFenceTest: privileged user cannot inject denied directory reads");return;
+                    return "MetadataMoveFenceTest: privileged user cannot inject denied directory reads";
                 }
             }finally{Files.setPosixFilePermissions(probe,permissions);}
             existingLevel(root.resolve("level"));
@@ -48,6 +53,7 @@ public final class MetadataMoveFenceTest {
             retryOnlyDirectory(root.resolve("retry"));
             System.out.println("MetadataMoveFenceTest: real denied level/player/clock/checkpoint fences, 10 retries, same published identity and exact backup");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+        return null;
     }
 
     private static void deny(Path folder)throws IOException{

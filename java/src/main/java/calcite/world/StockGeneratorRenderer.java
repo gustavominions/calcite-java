@@ -25,7 +25,14 @@ public final class StockGeneratorRenderer {
     }
     /** Actual private owner work, including any separately requested outside starts. */
     public record GenerationReceipt(int centers,int sharedFeaturePairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
-                                    int structureProofs,int adaptedBases,int verifiedStructureProofs) {}
+                                    int structureProofs,int adaptedBases,int verifiedStructureProofs,
+                                    int sharedFeatureSquares,int sharedTerrainSquares) {
+        public GenerationReceipt(int centers,int sharedFeaturePairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
+                                 int structureProofs,int adaptedBases,int verifiedStructureProofs){
+            this(centers,sharedFeaturePairs,sharedTerrainPairs,sharedGeneratedTerrain,structureProofs,adaptedBases,
+                    verifiedStructureProofs,0,0);
+        }
+    }
     public record Drawn(BufferedImage image,Area area,Cut cut,int chunks,int requested,GenerationReceipt generation){
         public Drawn(BufferedImage image,Area area,Cut cut,int chunks,int requested){
             this(image,area,cut,chunks,requested,new GenerationReceipt(requested,0,0,0,0,0,0));
@@ -94,8 +101,9 @@ public final class StockGeneratorRenderer {
     private static StockWorldGeneration generator(Inputs in,String dimension,long seed)throws IOException{
         var surfaces=SurfaceAssets.open(in.surfaces);
         var carvers=CarverAssets.open(in.carvers);
-        var structures=new StockWorldGeneration.Structures(StructureAssets.open(in.structures,in.vanillaBundle),
-                JigsawPools.openStock(in.vanillaBundle),StockStructureTemplates.open(in.vanillaBundle));
+        var verified=VerifiedVanillaBundle.open(in.vanillaBundle);
+        var structures=new StockWorldGeneration.Structures(StructureAssets.open(in.structures,verified),
+                JigsawPools.openStock(verified),StockStructureTemplates.open(verified));
         return StockWorldGeneration.open(StockWorldInitializer.settings(seed,false,false),dimension,surfaces,carvers,in.features,structures);
     }
     /** Generate each requested fresh center with its independent ordinary dependency cohort,
@@ -214,48 +222,53 @@ public final class StockGeneratorRenderer {
         private final Map<ChunkPos,List<SceneStructureIndex.Reference>> refs;
         private final boolean shared;
         private final java.util.function.Consumer<ChunkPos> witness;
-        private int sharedFeatures,sharedTerrain,terrainSteps,proofs,adapted,verified;
+        private int sharedFeatures,sharedTerrain,terrainSteps,proofs,adapted,verified,featureSquares,terrainSquares;
         PrivateGround(Path region,StockWorldGeneration generator,boolean retainReferences,boolean shared,
                       java.util.function.Consumer<ChunkPos> witness){
             this.region=region;this.generator=generator;this.shared=shared;this.witness=witness;
             refs=retainReferences?new HashMap<>():null;
         }
-        GenerationReceipt receipt(){return new GenerationReceipt(made.size(),sharedFeatures,sharedTerrain,terrainSteps,proofs,adapted,verified);}
+        GenerationReceipt receipt(){return new GenerationReceipt(made.size(),sharedFeatures,sharedTerrain,terrainSteps,
+                proofs,adapted,verified,featureSquares,terrainSquares);}
         void make(Collection<ChunkPos> positions)throws IOException{
             // The caller owns native position order: a sliced line, the region
             // scan, selected box, or the already-collected outside references.
-            // Pair only consecutive missing adjacent positions; never acquire an
-            // extra output position or recurse into the outside owners' refs.
+            // Only the first four distinct, missing, explicitly requested
+            // positions may form a square. A non-square still gets the
+            // previous adjacent-pair or single-center path. The lookahead
+            // never acquires a hole, an extra output position or recursive refs.
             var ordered=positions.iterator();
-            var queued=nextMissing(ordered,null);
-            while(queued!=null){
-                var pos=queued;
-                var next=shared?nextMissing(ordered,pos):null;
-                if(next!=null&&Math.abs((long)pos.x()-next.x())+Math.abs((long)pos.z()-next.z())==1){
-                    var admitted=generator.detachedPair(List.of(pos,next));
-                    if(admitted.isPresent()){
-                        var pair=admitted.orElseThrow();
-                        store(pos,Objects.requireNonNull(pair.bodies().get(pos)));
-                        store(next,Objects.requireNonNull(pair.bodies().get(next)));
-                        if(pair.sharedFeatures())sharedFeatures++;else sharedTerrain++;
-                        terrainSteps+=pair.terrainSteps();proofs+=pair.provedStructureBases();
-                        adapted+=pair.adaptedBases();verified+=pair.verifiedStructureBases();
-                    }else{
-                        store(pos,generate(pos));store(next,generate(next));
-                    }
-                    queued=nextMissing(ordered,null);
-                }else{
-                    store(pos,generate(pos));
-                    queued=next!=null?next:nextMissing(ordered,null);
+            var queued=new ArrayList<ChunkPos>(4);
+            final int limit=shared?4:1;
+            for(;;){
+                while(queued.size()<limit&&ordered.hasNext()){
+                    var next=ordered.next();
+                    if(!made.contains(next)&&!queued.contains(next))queued.add(next);
                 }
+                if(queued.isEmpty())return;
+                int size=1;
+                if(shared&&FeatureDependencyPlan.compactSquare(queued))size=4;
+                else if(shared&&queued.size()>=2){
+                    var a=queued.get(0);var b=queued.get(1);
+                    if(Math.abs((long)a.x()-b.x())+Math.abs((long)a.z()-b.z())==1)size=2;
+                }
+                var group=List.copyOf(queued.subList(0,size));
+                if(size==1)store(group.getFirst(),generate(group.getFirst()));
+                else {
+                    var admitted=size==4?generator.detachedSquare(group):generator.detachedPair(group);
+                    if(admitted.isPresent()){
+                        var cut=admitted.orElseThrow();
+                        // The union's internal rank order never changes the
+                        // requested order of physical Anvil publication.
+                        for(var pos:group)store(pos,Objects.requireNonNull(cut.bodies().get(pos)));
+                        if(size==4){if(cut.sharedFeatures())featureSquares++;else terrainSquares++;}
+                        else if(cut.sharedFeatures())sharedFeatures++;else sharedTerrain++;
+                        terrainSteps+=cut.terrainSteps();proofs+=cut.provedStructureBases();
+                        adapted+=cut.adaptedBases();verified+=cut.verifiedStructureBases();
+                    }else for(var pos:group)store(pos,generate(pos));
+                }
+                queued.subList(0,size).clear();
             }
-        }
-        private ChunkPos nextMissing(Iterator<ChunkPos> ordered,ChunkPos current){
-            while(ordered.hasNext()){
-                var pos=ordered.next();
-                if(!made.contains(pos)&&!pos.equals(current))return pos;
-            }
-            return null;
         }
         private FreshStockLighting.Storage generate(ChunkPos pos)throws IOException{
             var cohort=generator.begin(pos);
