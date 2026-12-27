@@ -86,6 +86,10 @@ public final class LoginConfigurationSession {
     @FunctionalInterface public interface ModListReceiver {
         void append(byte[] bytes)throws ProtocolException;
         default void reset(){}
+        /** Only the authenticated live receiver opts into typed metadata beyond the raw channel cap. */
+        default ConfigurationPackets.CustomPayload readPayload(MinecraftProtocol.State phase,byte[] packet)throws ProtocolException{
+            return ConfigurationPackets.readCustomPayload(phase,SERVERBOUND,packet);
+        }
         static ModListReceiver fresh(){
             var state=new ClientDebugInfo();
             return new ModListReceiver(){
@@ -680,6 +684,11 @@ public final class LoginConfigurationSession {
         }
         @Override public ModListReceiver modList(){
             return new ModListReceiver(){
+                // Stateless wire validation may run on the sole reader or
+                // owner. Actual mod state still belongs to append/reset.
+                public ConfigurationPackets.CustomPayload readPayload(MinecraftProtocol.State phase,byte[] packet)throws ProtocolException{
+                    return ConfigurationPackets.readVerifiedCustomPayload(phase,packet);
+                }
                 public void append(byte[] bytes)throws ProtocolException{
                     if(ended)throw new IllegalStateException("Play conversation has ended");
                     channel.debugInfo.append(bytes);
@@ -1018,7 +1027,8 @@ public final class LoginConfigurationSession {
             switch (name) {
                 case "client_information" -> information = ConfigurationPackets.readClientInformation(packet);
                 case "custom_payload" -> {
-                    var message = ConfigurationPackets.readCustomPayload(SERVERBOUND, packet);
+                    var message = debugTurns==null?ConfigurationPackets.readCustomPayload(SERVERBOUND,packet)
+                            :ConfigurationPackets.readVerifiedCustomPayload(CONFIGURATION,packet);
                     boolean debug=message.channel().equals("minecraft:brand")||message.channel().equals("minecraft:mod_list");
                     // Standalone compatibility retains its direct validation.
                     if(debug&&debugTurns==null)about.submit(message);

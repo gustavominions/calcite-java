@@ -61,3 +61,40 @@ positive terrain and retained-old-jigsaw gap tests keep the same
 decoded content, byte sizes, packets and full raw equality after
 applying the observed native section field order to their expected
 reference.
+
+## Already-saved positive stage renewals
+
+The same physical owner also accepts already-lit LIGHT/SPAWN and
+already-decorated FEATURES/INITIALIZE_LIGHT old positive sources at
+level 34. These are distinct receipt types: the existing lit body
+needs no generation/decoration cohort, while the decorated body
+retains the nine known terrain columns for its pending lighting step.
+An already-reached marker-free source is admitted only with the
+pinned actual empty original-mob seed proof; marked upgrading bodies
+keep the native no-original-mob path. The same full physical window,
+current stock settings, exact source bytes and retained start
+receipt are required at FULL, without acquiring new tickets. Rehold
+and withdrawal never rewrite either kind of already-saved body.
+The stale lit receipt may not suppress the existing fresh source
+proof. Other border routes and ordinary no-structure fallback
+are unchanged.
+
+`PositiveRetrogenStageBorderTest` independently exercises eight
+physical source stages with the actual seed-42 village's stock
+starts, immutable terrain, 288 present physical neighbor slots and
+lighting: LIGHT targeting SPAWN/FULL, SPAWN targeting FULL, reached
+LIGHT, FEATURES targeting SPAWN, INITIALIZE_LIGHT targeting FULL,
+and reached FEATURES/INITIALIZE_LIGHT. Every valid stage is held at
+34 and withdrawn, closed, opened and re-held at 34 before its
+level-33 FULL request. All eight results match the same 70,311-byte
+physical FULL document and 25,732-byte packet from the actual
+independent lit terrain; cold reloads and all neighboring Anvil
+slot bytes are identical. No feature/parking run occurs. The four
+already-lit routes create zero generation columns, while the four
+decorated routes retain nine columns, then use the held promotion
+without another cohort. A missing outer slot after each lit or
+decorated proof refuses, as do two real reached original-mob-positive
+sources. This closes the supported marked and reached positive
+saved-stage level-34 lifecycle, not native arbitrary historical
+structure placement, positive original mobs, writable partial
+neighbors, or the general native scheduler/park-all-neighbor owner.

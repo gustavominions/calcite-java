@@ -172,6 +172,137 @@ public final class StockBlockItemCommandTest {
         reply(f.execute("item fill block 1026 -60 2 inventory.* with dirt"),WITH,18,1026,-60,2);
         for(int n=9;n<27;n++)assert f.store(BARREL).slot(n).equals(item("dirt",1));
     }
+    private static final String META="{\"pack\":{\"description\":\"named stock modifiers\",\"min_format\":[129,0],\"max_format\":[129,0]}}";
+    private static final String SEVEN="{\"function\":\"set_count\",\"count\":7}";
+    private static void put(Path root,String path,String value)throws Exception{
+        var file=root.resolve(path);Files.createDirectories(file.getParent());Files.writeString(file,value);
+    }
+    private static Path namedPack(Path world)throws Exception{
+        var lower=world.resolve("datapacks/lower");put(lower,"pack.mcmeta",META);
+        put(lower,"data/lent/item_modifier/seven.json",SEVEN.replace("7","3"));
+        var pack=world.resolve("datapacks/lent");put(pack,"pack.mcmeta",META);
+        put(pack,"data/lent/item_modifier/seven.json",SEVEN);
+        put(pack,"data/lent/item_modifier/group.json","[{\"type\":\"set_count\",\"count\":2,\"add\":true},{\"function\":\"minecraft:limit_count\",\"limit\":{\"max\":5}}]");
+        put(pack,"data/lent/item_modifier/smelt.json","{\"function\":\"minecraft:furnace_smelt\"}");
+        put(pack,"data/lent/item_modifier/damage.json","{\"type\":\"minecraft:set_damage\",\"damage\":0.5}");
+        put(pack,"data/lent/item_modifier/random_count.json","{\"type\":\"set_count\",\"count\":{\"type\":\"uniform\",\"min\":1,\"max\":3}}");
+        put(pack,"data/minecraft/item_modifier/enchanted.json","{\"type\":\"minecraft:enchant_randomly\",\"options\":\"minecraft:sharpness\"}");
+        put(pack,"data/custom/item_modifier/foo/bar_baz.json",SEVEN);
+        put(pack,"data/lent/item_modifier/malformed.json","{oops");
+        put(pack,"data/lent/item_modifier/context.json","{\"function\":\"minecraft:copy_components\",\"source\":\"block_entity\"}");
+        put(pack,"data/lent/item_modifier/reference.json","\"lent:seven\"");
+        put(pack,"data/lent/item_modifier/oversized.json",SEVEN+" ".repeat(32768));
+        put(pack,"data/lent/item_modifier/deep.json","[".repeat(33)+SEVEN+"]".repeat(33));
+        var off=world.resolve("datapacks/off");put(off,"pack.mcmeta",META);
+        put(off,"data/off/item_modifier/seven.json",SEVEN);
+        var old=LevelDatFile.readCurrent(world);
+        LevelDatFile.saveCurrent(world,new LevelData(old.name(),old.gameType(),old.difficulty(),old.allowCommands(),old.time(),
+                old.spawn(),old.initialized(),old.brands(),old.modded(),old.removedFeatures(),old.versionHistory(),old.player(),
+                Optional.of(new LevelData.DataPacks(List.of("vanilla","file/lower","file/lent"),List.of("file/off"))),old.features()),
+                System.currentTimeMillis());
+        return pack;
+    }
+    private static void modifierSuggestion(String input,StockBlockLoot loot,List<String> want)throws Exception{
+        var request=new PlayCommandSuggestions.Request(55,input);
+        for(int level:new int[]{2,3,4}){
+            var got=calcite.command.StockItemModifierSuggestions.suggestions(request,level,loot::selectedItemModifierNames).orElseThrow();
+            assert got.id()==55&&got.suggestions().equals(want):input+" -> "+got;
+            int start=want.isEmpty()?0:input.lastIndexOf(' ')+1,length=want.isEmpty()?0:input.length()-start;
+            assert got.start()==start&&got.length()==length;
+            var wire=new PacketReader(got.encode());
+            assert wire.varInt()==PlayCommandSuggestions.RESPONSE&&wire.varInt()==55;
+            assert wire.varInt()==start&&wire.varInt()==length&&wire.varInt()==want.size();
+            for(String name:want)assert wire.string(32767).equals(name)&&!wire.bool();
+            wire.finish();
+        }
+    }
+    private static void namedModifiers(Fixture f,Path pack)throws Exception{
+        var loot=f.owner.blockLoot().orElseThrow();
+        var names=List.of("custom:foo/bar_baz","lent:damage","lent:group","lent:random_count","lent:seven","lent:smelt","minecraft:enchanted");
+        assert loot.selectedItemModifierNames().equals(names):loot.selectedItemModifierNames();
+        assert loot.selectedItemModifierNames()==loot.selectedItemModifierNames();
+        class Draws extends java.util.Random {
+            final ArrayList<Integer> bounds=new ArrayList<>();
+            @Override public int nextInt(int n){bounds.add(n);return n-1;}
+        }
+        var sword=item("diamond_sword",1);var beef=item("beef",3);
+        var pairs=List.of(
+            new Object[]{"lent:random_count","{type:set_count,count:{type:uniform,min:1,max:3}}",beef,List.of(3)},
+            new Object[]{"lent:group","[{type:set_count,count:2,add:1b},{type:limit_count,limit:{max:5}}]",beef,List.of()},
+            new Object[]{"lent:damage","{type:set_damage,damage:0.5}",sword,List.of()},
+            new Object[]{"lent:smelt","{type:furnace_smelt}",beef,List.of()},
+            new Object[]{"enchanted","{type:enchant_randomly,options:\"minecraft:sharpness\"}",sword,List.of(1,5)});
+        for(var pair:pairs){
+            var a=new Draws();var b=new Draws();
+            var named=loot.selectedCommandModifier((String)pair[0]).apply((Stack)pair[2],a);
+            var direct=loot.commandModifier((String)pair[1]).apply((Stack)pair[2],b);
+            assert java.util.Objects.equals(named,direct)&&a.bounds.equals(b.bounds)&&a.bounds.equals(pair[3]):java.util.Arrays.toString(pair);
+        }
+        // Real captured selected names may include data for a context the
+        // pinned stock modifier facts do not own. Refuse those operations.
+        var changed=pack.getParent().getParent().getParent().resolve("test-modifier-facts");
+        put(changed,"datapacks/p/pack.mcmeta",META);
+        put(changed,"datapacks/p/data/p/item_modifier/count.json",SEVEN);
+        put(changed,"datapacks/p/data/p/item_modifier/smelt.json","{\"type\":\"furnace_smelt\"}");
+        put(changed,"datapacks/p/data/p/recipe/changed.json","{}");
+        var changedPacks=calcite.pack.ServerDataPacks.open(changed,Optional.empty(),LevelData.VANILLA_FEATURES);
+        var guarded=loot.withSelectedStorageBlockLoot(changedPacks,(ns,path)->{throw new AssertionError("storage read");});
+        assert guarded.selectedItemModifierNames().equals(List.of("p:count"));
+        // Source-native 1000 suggestions cap from a real selected resource
+        // catalogue, with no filesystem reopen or slot access during hints.
+        var bulk=changed.resolve("bulk");
+        put(bulk,"datapacks/p/pack.mcmeta",META);
+        for(int i=0;i<1003;i++)put(bulk,"datapacks/p/data/bulk/item_modifier/m%04d.json".formatted(i),SEVEN);
+        var bulkPacks=calcite.pack.ServerDataPacks.open(bulk,Optional.empty(),LevelData.VANILLA_FEATURES);
+        var bulkLoot=loot.withSelectedStorageBlockLoot(bulkPacks,(ns,path)->{throw new AssertionError("storage read");});
+        assert bulkLoot.selectedItemModifierNames().size()==1003;
+        var cap=calcite.command.StockItemModifierSuggestions.suggestions(
+                new PlayCommandSuggestions.Request(1,"/item modify entity Steve hotbar.0 bulk:m"),2,bulkLoot::selectedItemModifierNames).orElseThrow();
+        assert cap.suggestions().size()==1000&&cap.suggestions().getFirst().equals("bulk:m0000")&&cap.suggestions().getLast().equals("bulk:m0999");
+        modifierSuggestion("/item modify block 1026 -60 2 container.1 ",loot,names);
+        modifierSuggestion("/item modify entity Steve hotbar.1 lent:s",loot,List.of("lent:seven","lent:smelt"));
+        modifierSuggestion("item modify entity @s weapon.mainhand Seven",loot,List.of("lent:seven"));
+        modifierSuggestion("/execute as @s run item modify block 1026 -60 2 container.1 baz",loot,List.of("custom:foo/bar_baz"));
+        modifierSuggestion("/item modify entity Steve hotbar.1 lent:seven",loot,List.of());
+        modifierSuggestion("/item modify block 1026 -60 2 container.1 off:",loot,List.of());
+        for(String invalid:List.of("/item modify entity Steve armor.head ","/item modify block 1 2 3 container.0 #lent:",
+                "/item modify block 1 2 3 container.0 {type:set_count","/item replace entity Steve hotbar.1 with "))
+            assert calcite.command.StockItemModifierSuggestions.suggestions(new PlayCommandSuggestions.Request(1,invalid),2,
+                    ()->{throw new AssertionError("unsupported accessed modifier catalogue");}).isEmpty():invalid;
+        for(int level:new int[]{0,1,5})assert calcite.command.StockItemModifierSuggestions.suggestions(
+                new PlayCommandSuggestions.Request(1,"/item modify entity Steve hotbar.1 "),level,
+                ()->{throw new AssertionError("unprivileged modifier catalogue");}).isEmpty();
+        // Existing physical block and player accessors. Apply an actual
+        // suggested name, then compare identical direct native modifier.
+        var start=f.store(BARREL).slot(1);assert start.equals(item("cooked_beef",7));
+        String input="/item modify block 1026 -60 2 container.1 lent:g";
+        var suggestion=calcite.command.StockItemModifierSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),2,
+                loot::selectedItemModifierNames).orElseThrow();
+        String command=input.substring(1,suggestion.start())+suggestion.suggestions().getFirst();
+        reply(f.execute(command),MODIFY,1,1026,-60,2);
+        assert f.store(BARREL).slot(1).equals(item("cooked_beef",5));
+        reply(f.execute("item modify block 1026 -60 2 container.1 lent:seven"),MODIFY,1,1026,-60,2);
+        assert f.store(BARREL).slot(1).equals(start);
+        reply(f.execute("item modify block 1026 -60 2 container.1 [{type:set_count,count:2,add:1b},{type:limit_count,limit:{max:5}}]"),MODIFY,1,1026,-60,2);
+        assert f.store(BARREL).slot(1).equals(item("cooked_beef",5));
+        var before=f.live.blockEntity(BARREL).orElseThrow();
+        for(String bad:List.of("lent:context","lent:malformed","lent:reference","lent:deep","lent:oversized","off:seven","lent:absent"))
+            reply(f.execute("item modify block 1026 -60 2 container.1 "+bad),"commands.generic.failed");
+        assert f.execute("item modify block 1026 -60 2 container.1 lent:seven",1,true).isEmpty();
+        reply(f.execute("item replace block 1026 -60 2 container.1 from block 1026 -60 2 container.1 lent:seven"),"commands.generic.failed");
+        assert f.live.blockEntity(BARREL).orElseThrow().equals(before);
+        // The selected pack is captured, not read from mutable disk later.
+        put(pack,"data/lent/item_modifier/seven.json",SEVEN.replace("7","9"));
+        reply(f.execute("item modify block 1026 -60 2 container.1 lent:seven"),MODIFY,1,1026,-60,2);
+        assert f.store(BARREL).slot(1).equals(start);
+        f.players.sent.clear();
+        reply(f.execute("item modify entity Steve hotbar.1 lent:smelt"),"commands.item.entity.modify.success.single",1);
+        assert f.players.stock.inventory().slot(1,0).equals(item("cooked_beef",2));
+        reply(f.execute("item modify entity Steve hotbar.1 lent:group"),"commands.item.entity.modify.success.single",1);
+        assert f.players.stock.inventory().slot(1,0).equals(item("cooked_beef",4));
+        assert f.players.sent.size()==2;
+    }
+
     private static void guards(Fixture f)throws Exception{
         var before=f.live.blockEntity(CHEST).orElseThrow();
         reply(f.execute("item replace block 2 -60 2 container.27 with diamond"),"commands.item.target.no_such_slot");
@@ -225,7 +356,9 @@ public final class StockBlockItemCommandTest {
         try{
             Path world=temp.resolve("world");StockWorldInitializer.createFlat(world,assets,42);
             seed(world,A,CHEST,"chest","chest marker");seed(world,B,BARREL,"barrel","barrel marker");
+            Path pack=namedPack(world);
             try(var save=SavedWorldStart.open(world)){
+                save.registry(registry);
                 var events=new LiveBlockPublications();
                 var ctor=Class.forName("calcite.OnlineWorldFactory").getDeclaredConstructor(Path.class,
                         PinnedVanillaRegistrySnapshot.class,LiveBlockPublications.class,java.util.function.BiConsumer.class,
@@ -238,7 +371,7 @@ public final class StockBlockItemCommandTest {
                     owner.bindEntityIds(new AtomicInteger()::incrementAndGet);var level=owner.level(WORLD);
                     try(var holdA=level.holdSpawn(A);var holdB=level.holdSpawn(B)){
                         load(level,A);load(level,B);var fixture=new Fixture(owner);
-                        commandTargets(fixture);provider(fixture);guards(fixture);
+                        commandTargets(fixture);provider(fixture);guards(fixture);namedModifiers(fixture,pack);
                         String patchCommand=completeItem(completeItem("/item replace block 2 -60 2 container.14 with diamond[max_st","minecraft:max_stack_size=")+"5","]").substring(1)+" 3";
                         reply(fixture.execute(patchCommand),WITH,1,2,-60,2);
                         var patched=fixture.store(CHEST).slot(14);
@@ -257,8 +390,26 @@ public final class StockBlockItemCommandTest {
             var patched=StockItemData.fromSavedPlay((CompoundTag)stored.elements().getLast()).stack();
             assert patched.item()==item("diamond",3).item()&&patched.count()==3&&ITEMS.effective(patched,Component.MAX_STACK_SIZE).equals(new NumberValue(5));
             assert ((ListTag)barrel.children().get("Items")).elements().size()==20;
+            // Actual committed cold pack epoch and byte-owned barrel data.
+            try(var save=SavedWorldStart.open(world)){
+                save.registry(registry);
+                try(var owner=calcite.LocatorStockWorldFixture.factory(assets,registry,new LiveBlockPublications(),new TickRate()).open(save)){
+                owner.bindEntityIds(new AtomicInteger()::incrementAndGet);
+                var level=owner.level(WORLD);
+                try(var hold=level.holdSpawn(B)){
+                    load(level,B);var fixture=new Fixture(owner);
+                    assert fixture.store(BARREL).slot(1).equals(item("cooked_beef",7));
+                    reply(fixture.execute("item modify block 1026 -60 2 container.1 lent:seven"),MODIFY,1,1026,-60,2);
+                    assert fixture.store(BARREL).slot(1).equals(item("cooked_beef",9));
+                    modifierSuggestion("/item modify block 1026 -60 2 container.1 lent:s",owner.blockLoot().orElseThrow(),List.of("lent:seven","lent:smelt"));
+                }
+                }
+            }
+            var coldItems=(ListTag)reopened(world,B,BARREL).children().get("Items");
+            assert coldItems.elements().stream().filter(v->v instanceof CompoundTag c&&c.children().get("Slot").equals(new ByteTag((byte)1)))
+                    .map(v->StockItemData.fromSavedPlay((CompoundTag)v).stack()).findFirst().orElseThrow().equals(item("cooked_beef",9));
             tree();
         }finally{try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("native chest/barrel item commands: two real regions, duplicate-free viewer deltas, slot provider and live modifiers, source cuts, refusal/loot guards and persisted reopen");
+        System.out.println("native chest/barrel item commands: two real regions, duplicate-free viewer deltas, slot provider and live inline and named modifiers, exact selected suggestion bodies, cold pack replacement, source cuts, refusal/loot guards and persisted reopen");
     }
 }

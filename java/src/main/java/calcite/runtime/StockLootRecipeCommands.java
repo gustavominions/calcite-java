@@ -207,7 +207,7 @@ public final class StockLootRecipeCommands {
             if(modify){
                 if(in.remaining()!=1)return reply(true,true,"command.unknown.argument");
                 var loot=world.blockLoot().orElseThrow(()->new IllegalArgumentException("loot unavailable"));
-                var compiled=loot.commandModifier(in.take());
+                var compiled=loot.selectedCommandModifier(in.take());
                 var random=world.commandLootRandom(source.dimension()).orElseThrow(()->new IllegalArgumentException("level random unavailable"));
                 modifier=old->compiled.apply(old,random);
             }else{

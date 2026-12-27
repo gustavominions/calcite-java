@@ -381,30 +381,53 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return new StructuredRetrogenResume(cohort,proof);
     }
 
+    private enum PositiveBorderStage { GAP, DECORATED, LIT }
+
     /** Opaque storage-issued proof for a positive old level-34 cut. It
      * cannot be reused under another generator or physical center source. */
     public static final class PositiveBorderReceipt {
         private final StockWorldGeneration owner;
         private final ChunkNbtDocument source;
         private final FreshWorldTerrain.StructureProof proof;
-        private final boolean gap;
+        private final PositiveBorderStage stage;
         private PositiveBorderReceipt(StockWorldGeneration owner,ChunkNbtDocument source,
-                                      FreshWorldTerrain.StructureProof proof,boolean gap){
-            this.owner=owner;this.source=source;this.proof=proof;this.gap=gap;
+                                      FreshWorldTerrain.StructureProof proof,PositiveBorderStage stage){
+            this.owner=owner;this.source=source;this.proof=proof;this.stage=stage;
         }
         FreshWorldTerrain.StructureProof proof(){return proof;}
-        boolean gap(){return gap;}
+        boolean gap(){return stage==PositiveBorderStage.GAP;}
+        boolean lit(){return stage==PositiveBorderStage.LIT;}
     }
 
-    public record PositiveBorderResume(Cohort cohort,PositiveBorderReceipt receipt){}
+    public sealed interface PositiveBorderResume permits PositiveBorderDecoration,PositiveBorderLit {
+        PositiveBorderReceipt receipt();
+    }
+    public record PositiveBorderDecoration(Cohort cohort,PositiveBorderReceipt receipt) implements PositiveBorderResume {
+        public PositiveBorderDecoration{
+            java.util.Objects.requireNonNull(cohort);
+            if(receipt.lit())throw new IllegalArgumentException("lit positive border has no decoration cohort");
+        }
+    }
+    public record PositiveBorderLit(PositiveBorderReceipt receipt) implements PositiveBorderResume {
+        public PositiveBorderLit{
+            if(!receipt.lit())throw new IllegalArgumentException("positive lit border requires an already lit source");
+        }
+    }
     PositiveBorderResume resumePositiveStructureBorder(ChunkNbtDocument doc,List<ChunkNbtDocument> physical,
                    SavedChunkFeed.Dimension bounds,SavedTemplateGeometry geometry)throws IOException{
         boolean gap=LegacyProtoCompletion.structuredGapSource(doc,bounds.minY(),bounds.sections());
-        if(!gap&&!LegacyProtoCompletion.structuredDecoratedRetrogenSource(doc,bounds.minY(),bounds.sections()))
-            throw new UnsupportedOperationException("positive border requires its marked old source");
+        if(LegacyProtoCompletion.structuredLitRetrogenSource(doc,bounds)
+                ||LegacyProtoCompletion.structuredReachedLightSource(doc,bounds)){
+            var proof=proveStructuredLitRetrogen(doc,physical,bounds,geometry);
+            return new PositiveBorderLit(new PositiveBorderReceipt(this,doc,proof,PositiveBorderStage.LIT));
+        }
+        if(!gap&&!LegacyProtoCompletion.structuredDecoratedRetrogenSource(doc,bounds.minY(),bounds.sections())
+                &&!LegacyProtoCompletion.structuredReachedDecorationSource(doc,bounds.minY(),bounds.sections()))
+            throw new UnsupportedOperationException("positive border requires its proved old source");
         var resumed=gap?resumeStructuredGapRetrogen(doc,physical,bounds,geometry):
                 resumeStructuredDecoratedRetrogen(doc,physical,bounds,geometry);
-        return new PositiveBorderResume(resumed.cohort(),new PositiveBorderReceipt(this,doc,resumed.proof(),gap));
+        return new PositiveBorderDecoration(resumed.cohort(),new PositiveBorderReceipt(this,doc,resumed.proof(),
+                gap?PositiveBorderStage.GAP:PositiveBorderStage.DECORATED));
     }
 
     boolean acceptsPositiveBorder(PositiveBorderReceipt receipt,ChunkNbtDocument doc)throws IOException{

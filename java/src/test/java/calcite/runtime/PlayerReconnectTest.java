@@ -910,10 +910,17 @@ public final class PlayerReconnectTest {
                 eq(why.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));
                 until(()->first.closed.get()==1);
                 eq(first.modCallbacks.size(),1); // duplicate reached existing valid callback before state rejection
-                b.send(modProperty(PLAY,"build"));
+                b.send(NativeModListBoundsTest.packet(PLAY,
+                        NativeModListBoundsTest.metadata(430,"test:client","test:build","v1")));
                 b.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(15,-2,1)));
                 until(()->other.latest.get().facing().yaw()==15);
-                eq(other.modCallbacks.size(),1);b.leave(B);
+                eq(other.modCallbacks.size(),0); // typed metadata, unchanged old callback cap
+                other.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
+                b.send(modProperty(PLAY,"build"));
+                why=(NbtCodec.CompoundTag)ConnectionPackets.readDisconnect(PLAY,b.read());
+                eq(why.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));
+                until(()->other.closed.get()==1);
+                eq(other.modCallbacks.size(),1); // small registered callback before native duplicate refusal
             }
             var fresh=new Peer(f,A);
             try(var again=new Client(listener,pipe,fresh)){

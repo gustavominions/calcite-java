@@ -44,7 +44,7 @@ public final class LoginConfigurationTest {
             ConfigurationPackets.MainHand.RIGHT, false, true, ConfigurationPackets.ParticleStatus.DECREASED);
 
     public static void main(String[] args) throws Exception {
-        if(args.length==1&&args[0].equals("--about")){deferredInitialAbout();return;}
+        if(args.length==1&&args[0].equals("--about")){deferredInitialAbout();typedAbout();return;}
         if(args.length==1&&args[0].equals("--keepalive")){
             configurationHeartbeat();return;
         }
@@ -62,6 +62,7 @@ public final class LoginConfigurationTest {
         registryModList();
         duplicateInitialBrand();
         deferredInitialAbout();
+        typedAbout();
         nativeConductCodecs();
         conductsAndBenignConfig();
         nativeResourcePackCodecs();
@@ -120,6 +121,43 @@ public final class LoginConfigurationTest {
                 .string("example:revision",64).string("42",128).toByteArray();
         return ConfigurationPackets.writeCustomPayload(SERVERBOUND,"minecraft:mod_list",fields);
     }
+    private static void typedAbout()throws Exception{
+        byte[] large=NativeModListBoundsTest.packet(MinecraftProtocol.State.CONFIGURATION,
+                NativeModListBoundsTest.metadata(800,"example:client","example:revision","42"));
+        // Actual encrypted verified initial configuration with the owner queue.
+        // The typed state is accepted; no larger raw registered callback.
+        for(boolean duplicate:new boolean[]{false,true}){
+            var flow=new LoginConfigurationSession((name,digest,peer)->Optional.of(AUTHENTICATED),
+                    configuration(),SERVER_SESSION_ID,20,true);
+            var queue=debugTurns(flow);var callbacks=new AtomicInteger();
+            flow.observeConfigurationChannels(new LoginConfigurationSession.ConfigurationChannelObserver(){
+                public List<String> channelNames(){return List.of("minecraft:mod_list");}
+                public void received(String name,byte[] data){callbacks.incrementAndGet();check(data.length<=32767,"raw callback budget");}
+            });
+            try(var f=new Fixture(flow)){
+                var c=f.client;c.begin(false);c.awaitEncryption();c.awaitConfiguration(20,PACKS,null,"minecraft:mod_list");
+                c.send(large);var big=nextDebug(queue);
+                check(callbacks.get()==0,"large typed About is not a raw callback");big.run();
+                if(duplicate){
+                    c.send(debugMod());var repeated=nextDebug(queue);
+                    check(callbacks.get()==1,"small registered About callback unchanged");repeated.run();
+                    var why=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(c.receive());
+                    check(why.children().get("translate").equals(new NbtCodec.StringTag("disconnect.packetError")),"typed About duplicate translation");
+                    try{f.result.get(4,TimeUnit.SECONDS);throw new AssertionError("duplicate metadata accepted");}
+                    catch(ExecutionException invalid){
+                        check(invalid.getCause() instanceof ProtocolException&&invalid.getCause().getMessage().contains("Duplicate mod property: example:client/example:revision"),"large metadata retained in actual quota owner");
+                    }
+                }else{
+                    c.send(ConfigurationPackets.writeKnownPacks(SERVERBOUND,PACKS));
+                    ConfigurationPackets.readRegistry(c.receive());ConfigurationPackets.readTags(c.receive());
+                    check(Arrays.equals(c.receive(),ConfigurationPackets.finish()),"large About owner finish");
+                    c.send(ConfigurationPackets.acceptedFinish());
+                    check(f.result.get(4,TimeUnit.SECONDS).profile().equals(AUTHENTICATED),"existing verified result");
+                }
+            }
+        }
+    }
+
     private static void deferredInitialAbout()throws Exception{
         // The decoder may finish registry transmission while debug work is
         // still in the owner queue. Only the verifier-bound finish barrier
@@ -659,7 +697,11 @@ public final class LoginConfigurationTest {
             c.send(ConfigurationPackets.acceptedFinish());
             for(int i=0;i<22;i++)check(c.receive()!=null,"stock Play prefix");
             RegistryReconfiguration.readStart(c.receive());c.send(RegistryReconfiguration.ackPacket());
-            ConfigurationPackets.readKnownPacks(CLIENTBOUND,c.receive());c.send(mod);c.send(mod);
+            ConfigurationPackets.readKnownPacks(CLIENTBOUND,c.receive());
+            if(run==0)c.send(mod);
+            else c.send(NativeModListBoundsTest.packet(MinecraftProtocol.State.CONFIGURATION,
+                    NativeModListBoundsTest.metadata(800,"example:client","example:revision","42")));
+            c.send(mod);
             var reason=(NbtCodec.CompoundTag)ConfigurationPackets.readDisconnect(c.receive());
             check(reason.children().get("translate").equals(new NbtCodec.StringTag("disconnect.packetError")),"native CONFIG refusal");
             f.result.get(4,TimeUnit.SECONDS);

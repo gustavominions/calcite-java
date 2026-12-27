@@ -86,6 +86,8 @@ final class OnlineServer {
         Grant authenticated player operator levels 1 through 4 with --operator UUID=LEVEL.
         Rescue journaling is opt-in. Use a dedicated directory outside the world; the rotation
         threshold defaults to 256 MiB and accepts 16 through 256 MiB.
+        With rescue journaling on, sync-chunk-writes=false coalesces existing ordinary inline
+        region batch forces; other writes remain synchronous.
         calcite.properties sets pending-connections-per-address (default 32; 0 disables the per-address limit).
         gpu-worldgen accepts off, pregen or always; this Java port currently generates chunks on the CPU.
         The online watchdog reads max-tick-time from server.properties (default 60000 ms; nonpositive disables it).
@@ -499,6 +501,9 @@ final class OnlineServer {
                         var lootTable=calcite.command.StockLootTableSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->world==null?List.of():world.blockLoot().map(calcite.runtime.StockBlockLoot::commandLootTableNames).orElse(List.of()));
                         if(lootTable.isPresent())return lootTable.orElseThrow();
+                        var itemModifier=calcite.command.StockItemModifierSuggestions.suggestions(request,operatorLevel(player.id()),
+                                ()->world==null?List.of():world.blockLoot().map(calcite.runtime.StockBlockLoot::selectedItemModifierNames).orElse(List.of()));
+                        if(itemModifier.isPresent())return itemModifier.orElseThrow();
                         if(world!=null){
                             var watch=calcite.runtime.StockStopwatchCommand.suggestions(request,operatorLevel(player.id()),world.stopwatches());
                             if(watch.isPresent())return watch.orElseThrow();
@@ -683,6 +688,11 @@ final class OnlineServer {
                                 &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&holder==null;
                     }
                     @Override public PreparedCohortService.TicketedWorld open(calcite.world.SavedWorldStart save)throws IOException{
+                        if("false".equalsIgnoreCase(properties.get("sync-chunk-writes"))
+                                &&opts.rescueJournal!=null&&opts.recordReplay==null&&holder==null
+                                &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()
+                                &&save.coalesceJournaledOrdinaryRegionSync())
+                            System.out.println("sync-chunk-writes=false: journaled inline ordinary region passes use one final sync; other writes remain synchronous");
                         scoreboard.set(StockScoreboardCommands.open(save));
                         dataCommands.bind(save);
                         commandFeedback.set(save.commandFeedback());

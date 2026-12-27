@@ -22,6 +22,9 @@ public final class ClientDebugDiagnostics {
      * existing scheduled rejection and limits, never a new guest route. */
     public static boolean callbackReady(ConfigurationPackets.CustomPayload payload){
         if(!payload.channel().equals("minecraft:mod_list"))return true;
+        // The native typed debug owner may accept more than the old raw
+        // channel limit. Existing registered callbacks retain that limit.
+        if(payload.size()>32767)return false;
         try{ClientDebugInfo.validate(payload.bytes());return true;}
         catch(ProtocolException malformed){return false;}
     }

@@ -162,9 +162,29 @@ public final class ServerDataPacks {
      * already captured winning selected resources are considered; no
      * bytes are cloned or files opened to enumerate names. */
     public Optional<List<String>> selectedPredicateNames(int maxNames,long maxBytes) {
-        if(maxNames<0||maxBytes<0)throw new IllegalArgumentException("predicate catalogue bounds");
+        return selectedNames("predicate/",maxNames,maxBytes);
+    }
+
+    /** Exact captured selected item_modifier resources; independent of
+     * predicate lookup and not a generic registry enumerator. */
+    public Optional<List<String>> selectedItemModifierNames(int maxNames,long maxBytes) {
+        return selectedNames("item_modifier/",maxNames,maxBytes);
+    }
+
+    /** The admitted detached enchant/smelt modifier facts are pinned stock
+     * facts, never a fabricated interpretation of selected custom data. */
+    public boolean stockItemModifierFactsUnchanged(){
+        return filters.stream().allMatch(List::isEmpty)&&overrides.keySet().stream().noneMatch(id->{
+            String p=id.path();
+            return p.startsWith("recipe/")||p.startsWith("enchantment/")||p.startsWith("tags/item/")
+                    ||p.startsWith("tags/enchantment/");
+        });
+    }
+
+    private Optional<List<String>> selectedNames(String prefix,int maxNames,long maxBytes) {
+        if(maxNames<0||maxBytes<0)throw new IllegalArgumentException("selected catalogue bounds");
         var names=new ArrayList<String>();long bytes=0;
-        String prefix="predicate/",suffix=".json";
+        String suffix=".json";
         for(var entry:overrides.entrySet()){
             var id=entry.getKey();String path=id.path();
             if(!path.startsWith(prefix)||!path.endsWith(suffix))continue;

@@ -46,7 +46,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         public TerrainInput(ChunkNbtDocument document,boolean strictLegacyBorder){this(document,strictLegacyBorder,false,false);}
         public TerrainInput(ChunkNbtDocument document,boolean strictLegacyBorder,boolean zeroStructureBorder){this(document,strictLegacyBorder,zeroStructureBorder,false);}
     }
-    public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration,SavedDecoration,ResumedTerrain {
+    public sealed interface SavedBorder extends BorderInput,BorderBody permits SavedSpawn,SavedFlatDecoration,SavedDecoration,ResumedTerrain,SavedPositiveLit {
         ChunkNbtDocument document();
     }
     public record SavedDecoration(ChunkNbtDocument document) implements SavedBorder {
@@ -57,6 +57,19 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     public record SavedSpawn(ChunkNbtDocument document) implements SavedBorder {
         public SavedSpawn { Objects.requireNonNull(document); }
+    }
+    /** Already-lit positive old saved body; no generation cohort or parked write. */
+    public static final class SavedPositiveLit implements SavedBorder {
+        private final ChunkNbtDocument document;
+        private final List<ChunkNbtDocument> inputs;
+        private final StockWorldGeneration.PositiveBorderReceipt receipt;
+        private SavedPositiveLit(ChunkNbtDocument document,List<ChunkNbtDocument> inputs,
+                                 StockWorldGeneration.PositiveBorderReceipt receipt){
+            this.document=document;this.inputs=List.copyOf(inputs);this.receipt=receipt;
+        }
+        public ChunkNbtDocument document(){return document;}
+        public StockWorldGeneration.PositiveBorderReceipt receipt(){return receipt;}
+        public boolean matches(List<ChunkNbtDocument> now)throws IOException{return sameInputs(inputs,now);}
     }
     /** Decoration at level 34 is detached. Only the storage owner can accept its inputs for FULL. */
     public static final class ResumedTerrain implements SavedBorder {
@@ -735,7 +748,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     if(terrain.positiveStructureBorder()){
                         var positive=storage.resumePositiveStructureBorder(center.get(),neighbors,generate,permit);
                         if(positive.isEmpty())return CompletableFuture.completedFuture(null);
-                        cohort=positive.orElseThrow().cohort();positiveReceipt=positive.orElseThrow().receipt();
+                        if(positive.orElseThrow() instanceof StockWorldGeneration.PositiveBorderLit lit)
+                            return CompletableFuture.completedFuture(new SavedPositiveLit(center.get(),neighbors,lit.receipt()));
+                        var decoration=(StockWorldGeneration.PositiveBorderDecoration)positive.orElseThrow();
+                        cohort=decoration.cohort();positiveReceipt=decoration.receipt();
                     }else{
                         cohort=terrain.zeroStructureBorder()?generate.resumeZeroStructureRetrogen(at,neighbors)
                                 :terrain.strictLegacyBorder()?generate.resumeStrictLegacyBorder(at,neighbors):generate.resume(at,neighbors);

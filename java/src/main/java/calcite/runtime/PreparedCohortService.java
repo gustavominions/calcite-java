@@ -524,6 +524,9 @@ public final class PreparedCohortService {
         /** Current admitted stock sleep rule; detached and recorded owners
          * retain their original saved rule. */
         default java.util.OptionalInt stockSleepingPercentage(String dimension){return java.util.OptionalInt.empty();}
+        /** Existing ordinary player-vitals turn samples the admitted global
+         * rule on its owner, while detached/replay paths retain saved rules. */
+        default boolean stockNaturalRegeneration(boolean saved){return saved;}
         default boolean skipNight(String dimension)throws IOException {return false;}
         /** After the existing sleep-owner wake loop; stock weather is reset at
          * this cut, separately from whether its clock advanced. */
@@ -1587,6 +1590,10 @@ public final class PreparedCohortService {
                                     try{slot.connection.close();}catch(IOException failure){slot.failure=failure;}
                                     continue;
                                 }
+                                if(passiveScores!=null&&!slot.owner.stockDeathScoresBound()){
+                                    var deathOwner=slot.owner;
+                                    deathOwner.bindStockDeathScores(passiveScores,scored->broadcastStockDeathScores(gates,afterTick,deathOwner,scored));
+                                }
                                 slot.owner.arrowTrackingOwners(arrowOwners);
                                 slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));
                                 if(passiveScores!=null){
@@ -1898,6 +1905,19 @@ public final class PreparedCohortService {
     private static void sendGroup(java.util.Collection<PreparedWorldPlay> recipients,List<byte[]> packets) {
         var group=SharedPlayPackets.forRecipients(packets,recipients.size());
         for(var owner:recipients)owner.sendPeer(group);
+    }
+
+    /** Native score_criteria sends each changed body to its subject first,
+     * then the same already-admitted ordinary active recipients. */
+    private static void broadcastStockDeathScores(Gates gates,AfterTick actions,PreparedWorldPlay subject,List<byte[]> packets){
+        var slots=gates.snapshot();
+        for(byte[] packet:packets){
+            var group=SharedPlayPackets.forRecipients(List.of(packet),slots.size());
+            for(int pass=0;pass<2;pass++)for(var slot:slots)
+                if(slot.owner!=null&&(slot.owner==subject)==(pass==0)&&!slot.closed&&!slot.finished
+                        &&actions.allowPlayer(slot.owner.peerId())&&slot.owner.peerState().isPresent())
+                    slot.owner.sendPeer(group);
+        }
     }
 
     private static void broadcastActive(Gates gates,AfterTick actions,List<byte[]> packets) {

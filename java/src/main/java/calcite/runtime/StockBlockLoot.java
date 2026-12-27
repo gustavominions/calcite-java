@@ -52,6 +52,7 @@ public final class StockBlockLoot {
     private final Map<String,Table> storageBlockTables;
     private final Map<String,String> rejectedStorageBlocks;
     private final LensSource selectedLenses;
+    private final ModifierSource selectedModifiers;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
     private final boolean sheepShearing;
@@ -97,7 +98,7 @@ public final class StockBlockLoot {
             catch(UnsupportedLoot|IllegalArgumentException bad){invalid.put(key,bad.getMessage());}
         }
         tables=Map.copyOf(compiled);rejected=Map.copyOf(invalid);
-        storageBlockTables=Map.of();rejectedStorageBlocks=Map.of();selectedLenses=null;
+        storageBlockTables=Map.of();rejectedStorageBlocks=Map.of();selectedLenses=null;selectedModifiers=null;
         blockKeys=stockKeys(this.blocks);
         blockTables=new Table[blockKeys.length];
         for(int type=0;type<blockKeys.length;type++)if(blockKeys[type]!=null)blockTables[type]=tables.get(blockKeys[type]);
@@ -126,10 +127,10 @@ public final class StockBlockLoot {
     }
 
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences) {
-        this(base,sequences,base.storageBlockTables,base.rejectedStorageBlocks,base.selectedLenses);
+        this(base,sequences,base.storageBlockTables,base.rejectedStorageBlocks,base.selectedLenses,base.selectedModifiers);
     }
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences,
-                           Map<String,Table> storageTables,Map<String,String> rejectedStorage,LensSource lenses) {
+                           Map<String,Table> storageTables,Map<String,String> rejectedStorage,LensSource lenses,ModifierSource modifiers) {
         documents=base.documents;predicates=base.predicates;
         commandLootTableNames=base.commandLootTableNames;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
@@ -138,7 +139,7 @@ public final class StockBlockLoot {
         blockKeys=base.blockKeys;blockTables=base.blockTables;
         this.sequences=sequences;
         storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
-        selectedLenses=lenses;
+        selectedLenses=lenses;selectedModifiers=modifiers;
     }
     public StockBlockLoot withSequences(Supplier<SavedRandomSequences> sequences) {
         return new StockBlockLoot(this,java.util.Objects.requireNonNull(sequences));
@@ -188,7 +189,8 @@ public final class StockBlockLoot {
         var source=packs.hasWorldChanges()?new LensSource(packs,reader,scores):null;
         if(additions.isEmpty()&&failures.isEmpty()&&source==null&&selectedLenses==null
                 &&storageBlockTables.isEmpty()&&rejectedStorageBlocks.isEmpty())return this;
-        return new StockBlockLoot(this,sequences,additions,failures,source);
+        return new StockBlockLoot(this,sequences,additions,failures,source,
+                source==null?null:new ModifierSource(packs,this));
     }
 
     // A command may itself name a selected deterministic predicate, without
@@ -565,16 +567,32 @@ public final class StockBlockLoot {
 
     @FunctionalInterface interface CommandModifier { Stack apply(Stack original,RandomGenerator random); }
 
-    /** Compile the direct (or a list of direct) stock modifiers before a slot is borrowed.
-     * The named modifier/slot-source pack registry is outside this owner.
-     */
+    /** Compile the existing detached stock modifiers before a slot is borrowed.
+     * Bare named definitions may come only from the captured selected world
+     * pack and through exactly the same bounded compiler. */
     CommandModifier commandModifier(String argument){
+        return commandModifier(argument,false);
+    }
+    /** Direct item modify route only; the separate copy/provider routes
+     * retain their existing inline-only operand until separately proven. */
+    CommandModifier selectedCommandModifier(String argument){
+        return commandModifier(argument,true);
+    }
+    private CommandModifier commandModifier(String argument,boolean named){
         if(argument.isEmpty()||argument.length()>32767)throw bad("loot modifier length");
+        char first=argument.charAt(0);
+        if(first!='{'&&first!='['&&first!='"'&&first!='\''){
+            if(!named||selectedModifiers==null)throw bad("unsupported named item modifier");
+            return selectedModifiers.get(argument).orElseThrow(()->bad("unsupported named item modifier "+argument));
+        }
         var read=CommandSnbtPrefix.read(argument,0).orElseThrow(()->bad("invalid item modifier"));
         if(read.value()==null||read.end()!=argument.length()||
                 (!(read.value() instanceof CompoundTag)&&!(read.value() instanceof ListTag)))
             throw bad("unsupported named item modifier");
-        var raw=commandValue(read.value(),null,0);
+        return compileCommandModifier(commandValue(read.value(),null,0));
+    }
+
+    private CommandModifier compileCommandModifier(Object raw){
         var holder=Map.of("modifier",raw);
         commandModifiers(holder);
         var compiled=functions(raw);
@@ -590,6 +608,99 @@ public final class StockBlockLoot {
                     instanceof ScalarItemStacks.NumberValue n?n.value():1;
             return new Stack(made.item(),Math.min(maximum,made.count()),made.patch());
         };
+    }
+
+    /** Selected direct modifier definitions live only for the captured world
+     * pack epoch. No dynamic directory reads, generic registry, or external
+     * modifier references/context. Only actual names consume cache entries. */
+    private static final class ModifierSource {
+        private final calcite.pack.ServerDataPacks packs;
+        private final StockBlockLoot compiler;
+        private final boolean stockFacts;
+        private List<String> captured;
+        private List<String> admitted;
+        private final Map<String,Optional<CommandModifier>> compiled=new HashMap<>();
+        ModifierSource(calcite.pack.ServerDataPacks packs,StockBlockLoot compiler){
+            this.packs=packs;this.compiler=compiler;stockFacts=packs.stockItemModifierFactsUnchanged();
+        }
+        private List<String> names(){
+            if(captured==null)captured=packs.selectedItemModifierNames(4096,8L<<20).orElse(List.of());
+            return captured;
+        }
+        synchronized Optional<CommandModifier> get(String raw){
+            // Same validated resource spelling as the selected predicate
+            // reader. Leading omitted namespace is native; no path traversal.
+            final String name;
+            try{name=LensPredicates.canonical(raw.startsWith(":")?"minecraft"+raw:raw);}
+            catch(UnsupportedLoot|IllegalArgumentException refused){return Optional.empty();}
+            if(java.util.Collections.binarySearch(names(),name)<0)return Optional.empty();
+            return compiled.computeIfAbsent(name,this::compile);
+        }
+        private Optional<CommandModifier> compile(String name){
+            int colon=name.indexOf(':');
+            var raw=packs.resource(name.substring(0,colon),"item_modifier/"+name.substring(colon+1)+".json");
+            if(raw.isEmpty()||raw.orElseThrow().length>32767)return Optional.empty();
+            try{
+                // Bound stack depth before the ordinary lexical JSON reader,
+                // retaining its exact number tokens and duplicate-key ordering.
+                String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw.orElseThrow())).toString();
+                int depth=0;boolean quoted=false,escaped=false;
+                for(int i=0;i<text.length();i++){
+                    char c=text.charAt(i);
+                    if(quoted){
+                        if(escaped)escaped=false;
+                        else if(c=='\\')escaped=true;
+                        else if(c=='"')quoted=false;
+                    }else if(c=='"')quoted=true;
+                    else if(c=='{'||c=='['){if(++depth>32)return Optional.empty();}
+                    else if(c=='}'||c==']'){if(--depth<0)return Optional.empty();}
+                }
+                if(depth!=0||quoted)return Optional.empty();
+                Object value=modifierJsonValue(JsonReader.parseTree(text),null,0);
+                if(!(value instanceof Map<?,?>)&&!(value instanceof List<?>))return Optional.empty();
+                if(!stockFacts) {
+                    for(Object row:value instanceof List<?> entries?entries:List.of(value)){
+                        var f=map(row);
+                        String type=string(f.containsKey("function")?f.get("function"):f.get("type"));
+                        if(type.equals("minecraft:enchant_randomly")||type.equals("minecraft:furnace_smelt"))
+                            return Optional.empty();
+                    }
+                }
+                return Optional.of(compiler.compileCommandModifier(value));
+            }catch(java.nio.charset.CharacterCodingException|UnsupportedLoot|IllegalArgumentException refused){
+                return Optional.empty();
+            }
+        }
+        synchronized List<String> admittedNames(){
+            if(admitted==null){
+                var found=new ArrayList<String>();
+                for(String name:names())if(get(name).isPresent())found.add(name);
+                admitted=List.copyOf(found);
+            }
+            return admitted;
+        }
+    }
+
+    private static Object modifierJsonValue(Object value,String key,int depth){
+        if(depth>32)throw bad("item modifier nesting limit");
+        if(value instanceof Map<?,?> raw){
+            var out=new HashMap<String,Object>();
+            map(raw).forEach((name,held)->out.put(name,modifierJsonValue(held,name,depth+1)));
+            return out;
+        }
+        if(value instanceof List<?> raw){
+            var out=new ArrayList<Object>(raw.size());
+            for(Object held:raw)out.add(modifierJsonValue(held,null,depth+1));
+            return out;
+        }
+        if(value instanceof String text&&key!=null&&RESOURCE_TYPE_FIELDS.contains(key)&&text.indexOf(':')<0)
+            return "minecraft:"+text;
+        if(value==null)throw bad("null item modifier value");
+        return value;
+    }
+
+    public List<String> selectedItemModifierNames(){
+        return selectedModifiers==null?List.of():selectedModifiers.admittedNames();
     }
 
     private List<Stack> roll(String key,Table table,int state,Stack tool,RandomGenerator fallback,BlockContext context) {

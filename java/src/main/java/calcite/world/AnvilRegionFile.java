@@ -69,6 +69,18 @@ public final class AnvilRegionFile implements AutoCloseable {
         return new AnvilRegionFile(directory, rx, rz, true, missing ? Mode.CREATE_NEW : Mode.EXISTING, null);
     }
 
+    /** Existing inline journal-owned batch only: one actual held descriptor
+     * defers body/header forces until the owner's explicit final fence.
+     * Never create a name, open an external batch or defer an unjournaled save. */
+    static AnvilRegionFile openExistingInlineDeferred(Path directory,int rx,int rz)throws IOException {
+        return new AnvilRegionFile(directory,rx,rz,false,Mode.EXISTING,null);
+    }
+
+    /** Native RegionFile.is_late: only a successful explicit sync clears it. */
+    synchronized boolean late()throws IOException {
+        ensureOpen();return needsCloseForce;
+    }
+
     // Only RegionOracle uses the original repair/diagnostic semantics, inside its disposable
     // fixture directory. Public open/read/save still reject unsafe on-disk allocation.
     static AnvilRegionFile openFixture(Path directory, Consumer<FixtureDiagnostic> diagnostics) throws IOException {

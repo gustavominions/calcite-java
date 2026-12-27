@@ -90,6 +90,15 @@ public final class SavedWorldStart implements AutoCloseable {
     private final boolean reducedDebug, immediateRespawn, limitedCrafting, keepInventory;
     private volatile boolean closed;
     private volatile SaveWriteUncertain uncertainSave;
+    private boolean coalesceOrdinaryRegionSync;
+    enum OrdinaryRegionFencePhase { JOURNALED, WRITTEN, SYNCED }
+    @FunctionalInterface interface OrdinaryRegionFenceWitness {
+        void observe(OrdinaryRegionFencePhase phase,AnvilRegionFile held)throws IOException;
+    }
+    // Package-private witness for deterministic physical interrupted-save tests;
+    // the normal running server neither installs nor exposes a callback.
+    private OrdinaryRegionFenceWitness ordinaryRegionFenceWitness;
+
     private boolean initializingStockSpawn;
     private VoidChunkFrontier voidFrontier;
     private final Set<String> stockStorageOpened=new HashSet<>();
@@ -321,6 +330,30 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Recover and journal this world under the same exclusive session lease. */
     public static SavedWorldStart openWithRescueJournal(Path path,Path journalDirectory,String level,long maxBytes)throws IOException {
         return open(path,true,false,false,new RescueSetup(journalDirectory,level,maxBytes));
+    }
+
+    /** Bounded native sync-chunk-writes=false prerequisite: only exact
+     * existing inline journaled ordinary passes use one late held-file
+     * fence before the definitive owner receipt. Direct paths remain synced. */
+    public synchronized boolean coalesceJournaledOrdinaryRegionSync()throws IOException {
+        active();
+        if(lock.isShared()||rescue==null&&(firstLevel==null||firstLevel.recovered==null)
+                ||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())return false;
+        if(uncertainSave!=null||rescueFailure()!=null)throw new IOException("ordinary region sync policy requires a healthy save owner");
+        if(!stockStorageOpened.isEmpty()||!stagedStockRegions.isEmpty())
+            throw new IOException("ordinary region sync policy must be chosen before stock owners open");
+        coalesceOrdinaryRegionSync=true;return true;
+    }
+
+    synchronized void observeOrdinaryRegionFence(OrdinaryRegionFenceWitness witness)throws IOException {
+        active();
+        if(!coalesceOrdinaryRegionSync||!stockStorageOpened.isEmpty()||ordinaryRegionFenceWitness!=null)
+            throw new IOException("ordinary region fence witness must precede a single coalesced stock owner");
+        ordinaryRegionFenceWitness=Objects.requireNonNull(witness);
+    }
+
+    private void witnessOrdinaryRegionFence(OrdinaryRegionFencePhase phase,AnvilRegionFile held)throws IOException {
+        if(ordinaryRegionFenceWitness!=null)ordinaryRegionFenceWitness.observe(phase,held);
     }
 
     /** Supply the current world game time at the tick boundary for journal ordering. */
@@ -1715,7 +1748,10 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             private boolean resumablePositiveStructureBorder(ChunkNbtDocument doc){
                 return zeroStructureOwner()&&(LegacyProtoCompletion.structuredGapSource(doc,realm.bounds().minY(),realm.bounds().sections())
-                        ||LegacyProtoCompletion.structuredDecoratedRetrogenSource(doc,realm.bounds().minY(),realm.bounds().sections()));
+                        ||LegacyProtoCompletion.structuredDecoratedRetrogenSource(doc,realm.bounds().minY(),realm.bounds().sections())
+                        ||LegacyProtoCompletion.structuredLitRetrogenSource(doc,realm.bounds())
+                        ||emptySpawn.test(doc.position())&&(LegacyProtoCompletion.structuredReachedLightSource(doc,realm.bounds())
+                            ||LegacyProtoCompletion.structuredReachedDecorationSource(doc,realm.bounds().minY(),realm.bounds().sections())));
             }
             private boolean resumableZeroStructureRetrogen(ChunkNbtDocument doc){
                 return zeroStructureOwner()
@@ -2068,7 +2104,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             throw new IOException(kind+" requires a canonical physical source");
                         var physical=neighbors(at,true);
                         var prior=held instanceof TicketedStockChunks.ResumedTerrain h&&h.positiveReceipt()!=null
-                                &&h.positiveReceipt().gap()==positiveGap&&stock.acceptsPositiveBorder(h.positiveReceipt(),normalized)
+                                &&!h.positiveReceipt().lit()&&h.positiveReceipt().gap()==positiveGap&&stock.acceptsPositiveBorder(h.positiveReceipt(),normalized)
                                 &&h.matches(physical)?h:null;
                         var resume=prior==null?(positiveGap?stock.resumeStructuredGapRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry)
                                 :stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry)):null;
@@ -2108,7 +2144,10 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!Arrays.equals(original.bytes(),normalized.bytes()))
                             throw new IOException("structured lit retrogen requires a canonical physical source");
                         var physical=neighbors(at,true);
-                        var proof=stock.proveStructuredLitRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry);
+                        var prior=held instanceof TicketedStockChunks.SavedPositiveLit h&&h.receipt().lit()
+                                &&stock.acceptsPositiveBorder(h.receipt(),normalized)&&h.matches(physical)?h:null;
+                        var proof=prior==null?stock.proveStructuredLitRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry)
+                                :prior.receipt().proof();
                         promotion=LegacyProtoCompletion.promoteStructuredLitRetrogen(normalized,realm.bounds(),proof);
                         if(promotion.isEmpty())throw new IOException("structured lit retrogen proof did not match its source");
                     }
@@ -2495,7 +2534,9 @@ public final class SavedWorldStart implements AutoCloseable {
                                 throw new SupersededStockRegion("stock region pass superseded by a newer storage acceptance");
                             permits();
                             // Never recreate a disappeared region during preflight.
-                            try(var file=AnvilRegionFile.openForReplay(region,rx,rz,false)){
+                            boolean singleFence=coalesceOrdinaryRegionSync&&journal!=null;
+                            try(var file=singleFence?AnvilRegionFile.openExistingInlineDeferred(region,rx,rz)
+                                    :AnvilRegionFile.openForReplay(region,rx,rz,false)){
                                 if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock region pass");
                                 for(var row:rows){
                                     var at=row.request.position();
@@ -2511,7 +2552,16 @@ public final class SavedWorldStart implements AutoCloseable {
                                         new StockWorldRescue.TerrainImage(row.request.position(),row.request.updated().tag(),row.encoded.packed())).toList(),
                                         savedTick,generation);
                                 writing=true;
+                                if(singleFence)witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.JOURNALED,file);
                                 file.writePreflightBatch(rows.stream().map(OrdinaryRow::encoded).toList(),AnvilCompression.DEFLATE,timestamp);
+                                if(singleFence){
+                                    // The exact durable source is already in the journal.
+                                    // Fence the original still-open descriptor once, never
+                                    // reopen a name and mistake page cache readback for sync.
+                                    witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.WRITTEN,file);
+                                    file.force();
+                                    witnessOrdinaryRegionFence(OrdinaryRegionFencePhase.SYNCED,file);
+                                }
                                 permits();
                             }
                             // The exclusive region key and byte CAS cover

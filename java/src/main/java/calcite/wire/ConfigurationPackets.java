@@ -193,6 +193,18 @@ public final class ConfigurationPackets {
         return readCustomPayload(CONFIGURATION,direction,packet);
     }
     public static CustomPayload readCustomPayload(State state,PacketRegistry.Direction direction,byte[] packet)throws ProtocolException{
+        return readCustomPayload(state,direction,packet,0);
+    }
+
+    // CAL-3047/CAL-1424: native ServerboundCustomPayload reads mod_list
+    // with ModListPayload's field bounds rather than the unknown-channel
+    // 32767-byte limit. These are the existing authenticated transport
+    // ceilings, not new packet budgets. Only the verified About owner opts in.
+    static CustomPayload readVerifiedCustomPayload(State state,byte[] packet)throws ProtocolException{
+        return readCustomPayload(state,SERVERBOUND,packet,state==CONFIGURATION?128*1024:65545);
+    }
+    private static CustomPayload readCustomPayload(State state,PacketRegistry.Direction direction,byte[] packet,
+                                                    int verifiedDebugLimit)throws ProtocolException{
         if(state!=CONFIGURATION&&state!=State.PLAY)throw new IllegalArgumentException("not a custom payload state");
         var r=expect(state,packet,direction,"custom_payload");
         String channel = id(r.string(MAX_STR));
@@ -200,6 +212,14 @@ public final class ConfigurationPackets {
             String value = r.string(MAX_STR);
             r.finish();
             return new CustomPayload(channel, new PacketWriter().string(value, MAX_STR).toByteArray());
+        }
+        if(verifiedDebugLimit!=0&&channel.equals("minecraft:mod_list")&&r.remaining()>32767){
+            // Keep the original bounded wire bytes after validating the
+            // entire typed payload; no generic or callback cap expansion.
+            if(packet.length>verifiedDebugLimit)throw new ProtocolException("custom payload exceeds verified transport budget");
+            byte[] raw=r.rest(verifiedDebugLimit);
+            ClientDebugInfo.validate(raw);
+            return new CustomPayload(channel,raw);
         }
         return new CustomPayload(channel, r.rest(direction == SERVERBOUND ? 32767 : 1048576));
     }

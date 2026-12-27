@@ -183,7 +183,7 @@ public final class RegistryReconfiguration {
             case "pong" -> ConfigurationPackets.readPong(body);
             case "custom_click_action" -> ConfigurationPackets.readCustomClickAction(body);
             case "custom_payload" -> {
-                var message=ConfigurationPackets.readCustomPayload(SERVERBOUND,body);
+                var message=mods.readPayload(CONFIGURATION,body);
                 if(message.channel().equals("minecraft:brand")) {
                     try{brand.accept(message.bytes());}
                     catch(ProtocolException invalid){ClientDebugDiagnostics.report(message,invalid);

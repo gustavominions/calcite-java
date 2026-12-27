@@ -429,6 +429,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private Vec3 deathPosition;
     private StockPlayVitals vitals;
     private StockPassiveScoreCriteria passiveScoreCriteria;
+    private StockScoreboardCommands deathScoreBoard;
+    private java.util.function.Consumer<List<byte[]>> deathScorePublication;
     private int playDifficulty;
     private boolean naturalRegeneration;
     private LivePlayerCombat combat;
@@ -1149,7 +1151,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 applyAdvancementRewards(advancementLedger.tick(advancementTime));
                 applyAdvancementRewards(advancementLedger.inventory(stockInventory.inventory(),advancementTime));
             }
-            vitals.tick(difficulty,naturalRegeneration).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
+            boolean regenerates=ticketWorld==null?naturalRegeneration:ticketWorld.stockNaturalRegeneration(naturalRegeneration);
+            vitals.tick(difficulty,regenerates).ifPresent(packet->play.emitPreparedPeer(List.of(packet)));
             var pluginExperience=vitals.takePluginExperience(entry.join().entityId());
             if(!pluginExperience.isEmpty())play.emitPreparedPeer(pluginExperience);
             if(ticketLevel!=null&&entry!=null&&stockInventory!=null){
@@ -1703,6 +1706,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
             if(prepareSpawn)publishDeathEvent((byte)3);
             plan.completeProgress();
             deathCheckpointReady=true;
+            // This is a newly settled ordinary stock death, not the
+            // saved-dead admission branch above. Persist all matching
+            // scores before the existing cohort can publish them.
+            if(deathScoreBoard!=null){
+                var profile=admitted.profile();
+                var scores=deathScoreBoard.recordStockDeath(profile.id(),profile.name());
+                if(!scores.isEmpty())deathScorePublication.accept(scores);
+            }
         }finally{if(hold!=null)hold.close();}
     }
     private void releaseDeathHold(){if(deathHold!=null){deathHold.close();deathHold=null;}}
@@ -2744,6 +2755,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return new StockLocator.Beacon(entry.join().entityId(),entry.join().player(),currentDimension(entry.join().dimension()),
                 motion.position(),layout.center(),layout.radius(),spectator,motion.tick()>0,
                 hide?0:locatorTransmit,locatorReceive,locatorIcon(),locatorIconRevision);
+    }
+
+    boolean stockDeathScoresBound(){bindOwner();return deathScoreBoard!=null;}
+    void bindStockDeathScores(StockScoreboardCommands board,java.util.function.Consumer<List<byte[]>> publication){
+        bindOwner();
+        if(deathScoreBoard!=null)throw new IllegalStateException("stock death score owner already bound");
+        deathScoreBoard=Objects.requireNonNull(board);
+        deathScorePublication=Objects.requireNonNull(publication);
     }
 
     /** The real already admitted player's own vitals after its owner

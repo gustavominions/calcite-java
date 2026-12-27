@@ -1042,7 +1042,7 @@ public final class BoundedPlayTranscript {
                         if(e.reload!=null||p.length>65545||new PacketReader(p).varInt()!=CUSTOM_PAYLOAD)
                             throw new ProtocolException("Play transcript ingress limit exceeded");
                         // Only a valid common payload can exceed the ordinary packet budget.
-                        calcite.wire.ConfigurationPackets.readCustomPayload(PLAY,PacketRegistry.Direction.SERVERBOUND,p);
+                        e.mods.readPayload(PLAY,p);
                     }
                     if(e.reload==null){
                         // Only a stable Play reader can interpret these IDs without the owner.
@@ -1275,7 +1275,7 @@ public final class BoundedPlayTranscript {
                         if(s.optionsMember!=null)s.optionsMember.hat(body);
                     }
                 }else if(id==CUSTOM_PAYLOAD){
-                    var message=calcite.wire.ConfigurationPackets.readCustomPayload(PLAY,PacketRegistry.Direction.SERVERBOUND,packet);
+                    var message=e.mods.readPayload(PLAY,packet);
                     boolean brand=message.channel().equals("minecraft:brand"),mods=message.channel().equals("minecraft:mod_list");
                     // The existing registered callback receives validated
                     // About payloads before native debug state is changed.

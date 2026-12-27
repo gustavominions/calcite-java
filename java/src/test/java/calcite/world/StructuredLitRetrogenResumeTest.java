@@ -754,7 +754,7 @@ public final class StructuredLitRetrogenResumeTest {
     /** Real ticket owner still schedules all work; this wrapper observes
      * the issued opaque proof, actual feature turns, parks and FULL receipt. */
     private static final class BorderWitness{
-        int proofs,features,parks,promotes,resumes;
+        int proofs,litProofs,columns,features,parks,promotes,resumes,loads;
         TicketedStockChunks.Storage observe(TicketedStockChunks.Storage storage){
             return (TicketedStockChunks.Storage)java.lang.reflect.Proxy.newProxyInstance(TicketedStockChunks.Storage.class.getClassLoader(),
                     new Class<?>[]{TicketedStockChunks.Storage.class},(proxy,method,args)->{
@@ -762,19 +762,21 @@ public final class StructuredLitRetrogenResumeTest {
                     var value=method.invoke(storage,args);
                     if(method.getName().equals("resumePositiveStructureBorder")&&value instanceof Optional<?> found&&found.isPresent()){
                         var positive=(StockWorldGeneration.PositiveBorderResume)found.orElseThrow();proofs++;
-                        var original=positive.cohort();
+                        if(positive instanceof StockWorldGeneration.PositiveBorderLit){litProofs++;return value;}
+                        var original=((StockWorldGeneration.PositiveBorderDecoration)positive).cohort();
                         var observed=new StockWorldGeneration.Cohort(){
                             public ChunkPos nextDecoration(){return original.nextDecoration();}
-                            public boolean advance(){if(original.nextDecoration()!=null)features++;return original.advance();}
+                            public boolean advance(){if(original.nextDecoration()!=null)features++;boolean more=original.advance();if(more)columns++;return more;}
                             public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){return original.take();}
                             public List<StockWorldGeneration.LateDecoration> lateDecorations(){return original.lateDecorations();}
                         };
-                        return Optional.of(new StockWorldGeneration.PositiveBorderResume(observed,positive.receipt()));
+                        return Optional.of(new StockWorldGeneration.PositiveBorderDecoration(observed,positive.receipt()));
                     }
                     if(method.getName().equals("parkResumedBorder")&&Boolean.TRUE.equals(value))parks++;
                     if(method.getName().equals("readForTicket")){
                         if(value instanceof TicketedStockChunks.SavedRead.Promote)promotes++;
                         if(value instanceof TicketedStockChunks.SavedRead.Resume)resumes++;
+                        if(value instanceof TicketedStockChunks.SavedRead.Loaded loaded&&loaded.body().isPresent())loads++;
                     }
                     return value;
                 }catch(java.lang.reflect.InvocationTargetException error){throw error.getCause();}
@@ -917,6 +919,110 @@ public final class StructuredLitRetrogenResumeTest {
         }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 
+    private static void positiveStageBorders(Path root,Path folder,ChunkNbtDocument full,byte[] packet,
+            Map<ChunkPos,byte[]> halo,Map<ChunkPos,FreshStockDecoration.Column> cols,
+            SurfaceAssets surfaces,CarverAssets carvers,Path facts,StockWorldGeneration.Structures assets,
+            FreshWorldTerrain world)throws Exception{
+        // Use actual independently lit terrain for the nine columns that
+        // the decorated holder retains; the other 280 slots are starts-only proof.
+        for(var entry:cols.entrySet())if(!entry.getKey().equals(CENTER)){
+            var at=entry.getKey();var doc=retainedTerrain(ChunkNbtDocument.read(halo.get(at)),entry.getValue());
+            write(folder,doc);halo.put(at,doc.bytes());
+        }
+        var lit=litStage(full,"light","full");
+        var dec=decoratedStage(full,cols.get(CENTER),"initialize_light","full");
+        var feature=decoratedStage(full,cols.get(CENTER),"features","spawn");
+        var litStages=List.of(litStage(full,"light","spawn"),lit,litStage(full,"spawn","full"),without(lit,"retrogen"));
+        var decStages=List.of(feature,dec,without(feature,"retrogen"),without(dec,"retrogen"));
+        check(LegacyProtoCompletion.initialStockSpawnEmpty(SEED,CENTER),"actual reached positive stock empty seed");
+        var expected=new FreshStockLighting.Full(SavedChunkFeed.decodeStock(full,BOUNDS).packet(),TICKS.read(CENTER,full.tag()),full);
+        check(Arrays.equals(expected.packet().encode(),packet),"independent positive full packet");
+        for(var group:List.of(litStages,decStages))for(var stage:group){
+            boolean alreadyLit=group==litStages;
+            write(folder,stage);
+            var first=new BorderWitness();
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var storage=first.observe(disk(owner,gen));
+                var graph=new ChunkDistanceManager();var jobs=new BorderJobs();
+                try(var chunks=new TicketedStockChunks(graph,storage,gen,jobs,true,TICKS,()->0L)){
+                    heldBorder(graph,CENTER,chunks,jobs);
+                    check(Arrays.equals(read(folder,CENTER),stage.bytes()),"positive saved stage not held byte-exact");
+                    dropBorder(graph,CENTER,chunks);jobs.drain();
+                }
+            }
+            check(first.proofs==1&&first.litProofs==(alreadyLit?1:0)&&first.columns==(alreadyLit?0:9)
+                    &&first.features==0&&first.parks==0&&first.resumes==0&&first.loads==0,
+                    "positive saved stage acquired wrong native work");
+            check(Arrays.equals(read(folder,CENTER),stage.bytes()),"positive stage withdrawal changed physical source");
+            var second=new BorderWitness();
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var storage=second.observe(disk(owner,gen));
+                var graph=new ChunkDistanceManager();var jobs=new BorderJobs();
+                try(var chunks=new TicketedStockChunks(graph,storage,gen,jobs,true,TICKS,()->0L)){
+                    heldBorder(graph,CENTER,chunks,jobs);
+                    compareFull(triggerFull(graph,CENTER,chunks,jobs),expected);
+                }
+            }
+            check(second.proofs==1&&second.litProofs==(alreadyLit?1:0)&&second.columns==(alreadyLit?0:9)
+                    &&second.features==0&&second.parks==0&&second.resumes==0
+                    &&second.promotes==(alreadyLit?0:1)&&second.loads==(alreadyLit?1:0),
+                    "positive saved stage cold rehold repeated generator work");
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);compareFull(disk(owner,gen).load(CENTER).orElseThrow(),expected);
+            }
+            for(var at:halo.keySet())check(Arrays.equals(read(folder,at),halo.get(at)),"positive saved border altered neighbor");
+            System.out.println("positive "+stage.status().orElseThrow()+" "+(stage.tag().children().containsKey("retrogen")?"marked":"reached")
+                    +" level34/cold/rehold FULL "+full.bytes().length+"/"+packet.length+" exact, no feature/park, "+(alreadyLit?0:9)+" retained columns");
+        }
+        var anchor=new ChunkPos(CENTER.x()-8,CENTER.z()-8);
+        var old=ChunkNbtDocument.read(halo.get(anchor));
+        // Lit holder is only an exact before-image hint, not authority
+        // to reuse positive starts once any physical proof slot vanished.
+        for(var stage:List.of(lit,without(dec,"retrogen"))){
+            write(folder,stage);
+            var witness=new BorderWitness();
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var storage=witness.observe(disk(owner,gen));
+                var graph=new ChunkDistanceManager();var jobs=new BorderJobs();
+                try(var chunks=new TicketedStockChunks(graph,storage,gen,jobs,true,TICKS,()->0L)){
+                    heldBorder(graph,CENTER,chunks,jobs);clear(folder,anchor);
+                    try{triggerFull(graph,CENTER,chunks,jobs);throw new AssertionError("stale positive border published missing start window");}
+                    catch(IOException refused){
+                        Throwable reason=refused;boolean found=false;
+                        while(reason!=null){if(reason.getMessage()!=null&&reason.getMessage().contains("complete physical 17x17 slot"))found=true;reason=reason.getCause();}
+                        check(found,refused.toString());
+                    }
+                    check(Arrays.equals(read(folder,CENTER),stage.bytes()),"stale positive stage wrote center");
+                }
+            }finally{write(folder,old);}
+        }
+        var unsafeAt=new ChunkPos(4,7);var unsafeProof=world.structureProof(unsafeAt);
+        check(unsafeProof.adapted()&&!LegacyProtoCompletion.initialStockSpawnEmpty(SEED,unsafeAt),"actual unsafe positive-mob seed");
+        var unsafeFull=with(with(with(full,"xPos",new IntTag(unsafeAt.x())),"zPos",new IntTag(unsafeAt.z())),
+                "structures",unsafeProof.structures());
+        for(var unsafe:List.of(without(litStage(unsafeFull,"light","full"),"retrogen"),
+                without(decoratedStage(unsafeFull,cols.get(CENTER),"features","full"),"retrogen"))){
+            write(folder,unsafe);
+            var witness=new BorderWitness();
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var storage=witness.observe(disk(owner,gen));
+                var graph=new ChunkDistanceManager();var jobs=new BorderJobs();
+                try(var chunks=new TicketedStockChunks(graph,storage,gen,jobs,true,TICKS,()->0L)){
+                    heldBorder(graph,unsafeAt,chunks,jobs);
+                    check(witness.proofs==0&&witness.features==0&&witness.columns==0,"reached positive-mob border started work");
+                    try{triggerFull(graph,unsafeAt,chunks,jobs);throw new AssertionError("positive original mob border published");}
+                    catch(IOException refused){
+                        Throwable reason=refused;boolean found=false;
+                        while(reason!=null){if(reason.getMessage()!=null&&reason.getMessage().contains("empty initial-mob proof"))found=true;reason=reason.getCause();}
+                        check(found,refused.toString());
+                    }
+                    check(Arrays.equals(read(folder,unsafeAt),unsafe.bytes()),"positive original mob border wrote source");
+                }
+            }finally{write(folder,ChunkNbtDocument.read(halo.get(unsafeAt)));}
+        }
+        System.out.println("positive stage borders: eight physical withdrawal/cold/rehold FULL pairs, two stale halo and two positive original-mob controls");
+    }
+
     public static void main(String... args)throws Exception{
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS",
                 "CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
@@ -979,6 +1085,10 @@ public final class StructuredLitRetrogenResumeTest {
             try(var owner=SavedWorldStart.open(root)){
                 var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
                 expectedPacket=disk.load(CENTER).orElseThrow().packet().encode();
+            }
+            if(args.length==1&&args[0].equals("positive_stage_border")){
+                positiveStageBorders(root,folder,full,expectedPacket,halo,cols,surfaces,carvers,facts,assets,world);
+                System.out.println("ok");return;
             }
             var lit=litStage(full,"light","full");var anchor=new ChunkPos(CENTER.x()-8,CENTER.z()-8);
             var savedAnchor=ChunkNbtDocument.read(halo.get(anchor));

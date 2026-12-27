@@ -1,0 +1,52 @@
+module native_mod_list_bounds_fixture
+import protocol.common.{ModEntry, ModProperty, ModListPayload, ServerboundCustomPayload}
+import protocol.state.{State}
+import protocol.wire.{Reader, Writer, write_packet}
+import resources.identifier.{Identifier}
+import server.client_debug_info.{ClientDebugInfo}
+import std.bytes.{hex}
+import std.hash.{sha256}
+
+fn mod_property(id: String, key: String, value: String) -> ModEntry {
+    return ModEntry { id: Identifier.parse(id)!, properties: [ModProperty{ key: Identifier.parse(key)!, value:value.copy() }] }
+}
+fn metadata(n: i32, id: String, key: String, value: String) -> List<ModEntry>{
+    var entries: List<ModEntry> = [mod_property(id,key,value)]
+    for i in 0..n {
+        entries.push(mod_property("fixture:module_{i}","fixture:release","stable-release-{i}.{"0123456789abcdef".repeat(5)}"))
+    }
+    return entries
+}
+fn verify(state: State, entries: List<ModEntry>, label: String, duplicate: ModEntry?) {
+    var raw=Writer.new()
+    ModListPayload{ entries: entries.copy() }.write(mut raw)
+    assert(raw.problem()==none, "native typed writer refused")
+    let body=raw.into_bytes()
+    var packet=Writer.new()
+    write_packet(ServerboundCustomPayload{ channel: Identifier.parse("minecraft:mod_list")!, payload: body.copy() },state,mut packet)
+    assert(packet.problem()==none,"native common writer refused")
+    let bytes=packet.into_bytes()
+    var reader=Reader.new(bytes.copy())
+    assert(reader.varint()! == ServerboundCustomPayload.id(state),"native packet ID")
+    let decoded=ServerboundCustomPayload.read(mut reader)!
+    assert(reader.left()==0 and decoded.payload==body,"native typed reader bytes")
+    var mod_reader=Reader.new(decoded.payload.copy())
+    let mods=ModListPayload.read(mut mod_reader)!
+    assert(mod_reader.left()==0,"native typed shape")
+    var info=ClientDebugInfo()
+    info.append(mods)!
+    if let first=duplicate {
+        match info.append(ModListPayload{ entries: [first.copy()] }) {
+            ok => panic("duplicate should be refused"),
+            err(message) => println("{label} {message}"),
+        }
+    }
+    println("{label} {body.len()} {hex(sha256(body))} {bytes.len()} {hex(sha256(bytes))}")
+}
+pub fn main(){
+    verify(State.Play,metadata(430,"test:client","test:build","v1"),"PLAY",some(mod_property("test:client","test:build","v1")))
+    verify(State.Configuration,metadata(800,"example:client","example:revision","42"),"CONFIG",some(mod_property("example:client","example:revision","42")))
+    var maximum: List<ModEntry>=[]
+    for i in 0..8192 { maximum.push(ModEntry{ id: Identifier.parse("fixture:m{i}")!, properties: [] }) }
+    verify(State.Configuration,maximum,"MAX",none)
+}
