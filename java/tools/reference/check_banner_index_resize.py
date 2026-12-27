@@ -39,7 +39,7 @@ static void put(cx_jtable* m,const char* key){
         assert(strcmp(nodes[i].key,key)!=0);tail=i;
     }
     // Native early 16/32-bin resize is admitted; a real tree is not.
-    assert((depth<8||m->cap<64)&&m->len<256);
+    assert((depth<8||m->cap<64)&&m->len<257);
     cx_i32 i=cx_jt_new_node(m,sizeof(Node));
     Node* nodes=m->nodes;nodes[i]=(Node){(cx_i32)h,-1,""};strcpy(nodes[i].key,key);
     if(tail<0)m->heads[b]=i+1;else nodes[tail].next=i;
@@ -59,7 +59,7 @@ static void remove_key(cx_jtable* m,const char* key){
     m->len--;nodes[found].next=(cx_i32)m->spare-1;m->spare=(cx_u32)found+1;
 }
 static void reload(cx_jtable* m){
-    char keys[256][64];int n=0;Node* nodes=m->nodes;
+    char keys[257][64];int n=0;Node* nodes=m->nodes;
     for(cx_u32 b=0;b<m->cap;b++){
         assert(m->heads[b]>=0);
         for(cx_i32 i=cx_jt_first(m->heads[b]);i>=0;i=nodes[i].next)strcpy(keys[n++],nodes[i].key);

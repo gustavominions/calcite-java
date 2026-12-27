@@ -13,6 +13,10 @@ import java.util.*;
 final class StockSavedMapDecorations {
     private StockSavedMapDecorations(){}
     static final int MAX_ROWS=256;
+    // Native tracked_over(256) permits the 257th tracked banner.
+    // Only the separately proved literal banner-only live owner
+    // may opt into this one-row boundary; all general readers stay 256.
+    static final int MAX_LITERAL_BANNERS=257;
     private static final int FRAME=1,BANNERS=10,MAX_LABEL_UNITS=256*1024;
     private static final int MAX_LABEL_WIRE=3*MAX_LABEL_UNITS+8*MAX_ROWS,MAX_ONE_LABEL=16384,MAX_NODES=512,MAX_POSITION_VALUES=64;
     record Mark(String key,int kind,int x,int z,double yaw,Optional<Tag> name){}
@@ -55,7 +59,14 @@ final class StockSavedMapDecorations {
     static boolean writableFrameBannerLabels(Tag banners){
         return read(banners,null,true,false,false)!=null;
     }
+    static Projection readLiteralBoundaryRows(Tag rows){
+        if(!(rows instanceof ListTag list)||list.elements().size()!=MAX_LITERAL_BANNERS)return null;
+        return read(rows,null,true,false,false,MAX_LITERAL_BANNERS);
+    }
     private static Projection read(Tag bannerRows,Tag frameRows,boolean clientText,boolean partial,boolean absentName){
+        return read(bannerRows,frameRows,clientText,partial,absentName,MAX_ROWS);
+    }
+    private static Projection read(Tag bannerRows,Tag frameRows,boolean clientText,boolean partial,boolean absentName,int limit){
         var banners=list(bannerRows);var frames=list(frameRows);
         int omittedBanners=0,omittedFrames=0,omittedNames=0;
         // Native optional list fields with the wrong physical kind retain
@@ -63,7 +74,7 @@ final class StockSavedMapDecorations {
         // their arbitrary tags as marker entries.
         if(banners==null){if(!partial)return null;banners=List.of();omittedBanners++;}
         if(frames==null){if(!partial)return null;frames=List.of();omittedFrames++;}
-        if(banners.size()>MAX_ROWS||frames.size()>MAX_ROWS-banners.size())return null;
+        if(banners.size()>limit||frames.size()>limit-banners.size())return null;
         if(banners.isEmpty()&&frames.isEmpty())return omittedBanners==0&&omittedFrames==0?EMPTY:
                 new Projection(List.of(),omittedBanners,omittedFrames,0);
         var marks=new ArrayList<Mark>(banners.size()+frames.size());

@@ -785,16 +785,42 @@ public final class StockScoreboardCommands {
             var obj=name==null?null:objectives.get(name);
             if(name!=null&&obj==null)return reply(true,true,"arguments.objective.notFound",text(name));
             if(verb.equals("reset")) {
-                int count=0;
+                // Native reset_all/reset_one: a holder losing its last
+                // score sends ResetScore(holder, none) iff any objective
+                // is tracked. Otherwise only a removed tracked score is
+                // sent. A retained empty holder is a real membership
+                // cut after ordinary objective removal; native also
+                // removes that holder and sends all when one is shown.
+                var packets=new ArrayList<byte[]>();
+                if(!previous.isEmpty()){
+                    var seen=new java.util.HashSet<String>();
+                    for(String h:who){
+                        var keys=scoresByHolder.get(h);
+                        if(!seen.add(h))continue;
+                        if(keys==null){
+                            if(holderNames.contains(h))packets.add(new ResetScore(h,Optional.empty()).encode());
+                        }else if(name==null)packets.add(new ResetScore(h,Optional.empty()).encode());
+                        else if(scores.containsKey(new ScoreKey(h,name))){
+                            if(keys.size()==1)packets.add(new ResetScore(h,Optional.empty()).encode());
+                            else if(previous.contains(name))packets.add(new ResetScore(h,Optional.of(name)).encode());
+                        }
+                    }
+                }
+                int count=0;boolean membershipChanged=false;
                 for(String h:who) {
                     if(name==null){
                         var keys=scoresByHolder.get(h);
                         if(keys!=null)for(var key:List.copyOf(keys)){if(removeScore(key))count++;}
                     }else if(removeScore(new ScoreKey(h,name)))count++;
-                    if(holderNames.contains(h)&&(name==null||!scoresByHolder.containsKey(h)))
-                        holderNames=holderNames.removed(h);
+                    if(holderNames.contains(h)&&(name==null||!scoresByHolder.containsKey(h))){
+                        holderNames=holderNames.removed(h);membershipChanged=true;
+                    }
                 }
-                publish(previous,access);
+                // save() also commits a membership-only removal without
+                // rewriting the identical physical saved-data image.
+                if(count!=0||membershipChanged)save();
+                if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
+
                 if(name==null)return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.all.single",text(who.getFirst())):
                         reply(feedback,false,"commands.scoreboard.players.reset.all.multiple",number(who.size()));
                 return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.specific.single",new TranslatableText.Text(title(obj,name)),text(who.getFirst())):
@@ -805,16 +831,27 @@ public final class StockScoreboardCommands {
             if(verb.equals("get"))return Optional.of(getScore(who.getFirst(),name,feedback).packets());
             if(verb.equals("enable")) {
                 if(!str(obj,"CriteriaName","dummy").equals("trigger"))return reply(true,true,"commands.scoreboard.players.enable.invalid");
-                int changed=0;
+                // Native unlock sends a ScoreSent only for a just-created
+                // tracked score. Unlocking an existing score just changes
+                // persisted Locked, even if its objective is shown.
+                var edits=new LinkedHashMap<ScoreKey,CompoundTag>();
+                var packets=new ArrayList<byte[]>();
+                boolean tracked=previous.contains(name);
                 for(String h:who) {
-                    var key=new ScoreKey(h,name);var score=scores.get(key);
+                    var key=new ScoreKey(h,name);var score=edits.getOrDefault(key,scores.get(key));
                     if(score!=null&&!locked(score))continue;
-                    if(score==null)score=newScore(h,name);
-                    putScore(key,with(score,"Locked",null));changed++;
+                    boolean fresh=score==null;
+                    if(fresh)score=newScore(h,name);
+                    var next=with(score,"Locked",null);
+                    edits.put(key,next);
+                    if(fresh&&tracked)packets.add(new SetScore(h,name,value(next),
+                            Optional.ofNullable(next.children().get("display")),formatOnWire(next.children().get("format"))).encode());
                 }
+                int changed=edits.size();
                 if(changed==0)return reply(true,true,"commands.scoreboard.players.enable.failed");
-                publish(previous,access);
-                return changed==1?reply(feedback,false,"commands.scoreboard.players.enable.success.single",new TranslatableText.Text(shown),text(who.getFirst())):
+                edits.forEach(this::putScore);save();
+                if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
+                return changed==1?reply(feedback,false,"commands.scoreboard.players.enable.success.single",new TranslatableText.Text(shown),text(edits.keySet().iterator().next().holder)):
                         reply(feedback,false,"commands.scoreboard.players.enable.success.multiple",new TranslatableText.Text(shown),number(changed));
             }
             if(verb.equals("operation")) {

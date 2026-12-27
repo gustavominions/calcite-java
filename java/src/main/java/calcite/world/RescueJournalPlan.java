@@ -31,6 +31,7 @@ final class RescueJournalPlan {
     private static final Pattern COMPONENT = Pattern.compile("[a-z0-9_.-]+");
     private static final Pattern PLAYER = Pattern.compile("players/data/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.dat");
     private static final Pattern TIMED_COMMAND_STORAGE=Pattern.compile("data/([a-z0-9_.-]+)/command_storage\\.dat");
+    private static final Pattern TIMED_TICKETS=Pattern.compile("(dimensions/minecraft/(?:overworld|the_nether|the_end))/data/minecraft/chunk_tickets\\.dat");
     private static final Pattern TIMED_MAP=Pattern.compile("data/minecraft/maps/(0|[1-9][0-9]{0,9})\\.dat");
     private static final Set<String> MAP_BANNER_COLORS=Set.of("orange","magenta","light_blue","yellow","lime","pink","gray",
             "light_gray","cyan","purple","blue","brown","green","red","black"); // white is omitted by native pack
@@ -224,6 +225,9 @@ final class RescueJournalPlan {
                         if (target.position == null && !log.saver())
                             throw new IOException("an entity thread's log holds a file");
                         Seen old = latest.get(key);
+                        if(old!=null&&timedPastMark!=null&&timedTicketDimension(key)!=null
+                                &&!timedForcedTicketRows(old.payload()).equals(timedForcedTicketRows(payload)))
+                            throw new IOException("native timed portal checkpoints change read-only forced ticket anchors");
                         if (old != null && target.position != null &&
                                 Long.compareUnsigned(old.tick,record.tick()) > 0) continue;
                         Long large=oversized.get(key);
@@ -281,7 +285,11 @@ final class RescueJournalPlan {
     }
     static boolean timedScheduleKey(String key){return key.equals("data/minecraft/scheduled_events.dat");}
     static boolean timedRandomSequencesKey(String key){return key.equals("data/minecraft/random_sequences.dat");}
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES}
+    static String timedTicketDimension(String key){
+        var match=TIMED_TICKETS.matcher(key);
+        return match.matches()?match.group(1):null;
+    }
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
@@ -289,6 +297,7 @@ final class RescueJournalPlan {
         if(timedMapKey(key))return TimedSavedKind.MAP;
         if(timedScheduleKey(key))return TimedSavedKind.SCHEDULE;
         if(timedRandomSequencesKey(key))return TimedSavedKind.RANDOM_SEQUENCES;
+        if(timedTicketDimension(key)!=null)return TimedSavedKind.TICKETS;
         return null;
     }
 
@@ -429,7 +438,8 @@ final class RescueJournalPlan {
                     }else if(timedSaved==TimedSavedKind.SCOREBOARD)validateTimedPlainScoreboard(data);
                     else if(timedSaved==TimedSavedKind.MAP)validateTimedStockMap(data);
                     else if(timedSaved==TimedSavedKind.SCHEDULE)validateTimedStockSchedule(data);
-                    else validateTimedStockRandomSequences(data);
+                    else if(timedSaved==TimedSavedKind.RANDOM_SEQUENCES)validateTimedStockRandomSequences(data);
+                    else validateTimedStockTickets(data);
                 }
             }
             case TERRAIN -> {
@@ -447,6 +457,57 @@ final class RescueJournalPlan {
         }
         if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
             throw new IOException("record data version does not match");
+    }
+
+    /** Native TicketStorage.pack, restricted to the stock bounded
+     * portal-timer owner and ordinary forced rows that it can
+     * retain but never add/remove. A separate comparison at the
+     * physical current-file cut fences all forced anchor changes. */
+    private static void validateTimedStockTickets(CompoundTag data)throws IOException{
+        var fields=data.children();
+        if(fields.isEmpty())return; // native omits default empty tickets
+        if(!fields.keySet().equals(Set.of("tickets"))||!(fields.get("tickets") instanceof ListTag rows)
+                ||rows.elementType()!=10||rows.elements().isEmpty()||rows.elements().size()>512)
+            throw new IOException("native timed tickets have unsupported saved envelope");
+        var portals=new HashSet<ChunkPos>();var forced=new HashSet<ChunkPos>();var anchors=new HashSet<ChunkPos>();
+        final int edge=29_999_984>>4;
+        for(var raw:rows.elements()){
+            if(!(raw instanceof CompoundTag row))throw new IOException("native timed tickets have invalid row");
+            var ticket=row.children();
+            if(!Set.of("type","level","chunk_pos","ticks_left").containsAll(ticket.keySet())
+                    ||!(ticket.get("type") instanceof StringTag type)
+                    ||!(ticket.get("level") instanceof IntTag level)
+                    ||!(ticket.get("chunk_pos") instanceof IntArrayTag coordinates))
+                throw new IOException("native timed tickets have unsupported row");
+            int[] pos=coordinates.value();
+            if(pos.length!=2||Math.abs((long)pos[0])>=edge||Math.abs((long)pos[1])>=edge)
+                throw new IOException("native timed tickets have unsupported position");
+            var at=new ChunkPos(pos[0],pos[1]);
+            if(anchors.add(at)&&anchors.size()>256)throw new IOException("native timed tickets exceed stock anchor bound");
+            var ticks=ticket.get("ticks_left");
+            switch(type.value()){
+                case "minecraft:forced" -> {
+                    if(level.value()!=31||ticks!=null||!forced.add(at))
+                        throw new IOException("native timed tickets have unsupported forced row");
+                }
+                case "minecraft:portal" -> {
+                    if(level.value()!=30||!portals.add(at)||ticks!=null&&
+                            (!(ticks instanceof LongTag time)||time.value()<=0||time.value()>300))
+                        throw new IOException("native timed tickets have unsupported portal row");
+                }
+                default -> throw new IOException("native timed tickets have unsupported type");
+            }
+        }
+    }
+    /** Called only for already validated exact timed stock ticket
+     * bodies. The portal writer must not introduce, remove or
+     * modify forced anchors; also preserve their original order. */
+    static List<Tag> timedForcedTicketRows(byte[] bytes)throws IOException{
+        var root=(CompoundTag)NbtCodec.readNamed(AnvilCompression.GZIP.decompress(bytes),DEFAULT_LIMITS).tag();
+        var data=(CompoundTag)root.children().get("data");
+        if(!(data.children().get("tickets") instanceof ListTag rows))return List.of();
+        return rows.elements().stream().filter(raw->new StringTag("minecraft:forced").equals(
+                ((CompoundTag)raw).children().get("type"))).toList();
     }
 
     /** Native RandomSequences.pack writes its exact current state,

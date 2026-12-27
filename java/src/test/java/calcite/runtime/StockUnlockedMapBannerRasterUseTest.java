@@ -23,13 +23,42 @@ public final class StockUnlockedMapBannerRasterUseTest {
     }
     private static final PlayMapPackets.Decoration ICON=new PlayMapPackets.Decoration(21,(byte)124,(byte)124,(byte)8,
             Optional.of(new StringTag("keep")));
-    private static void physical(Path root,boolean tracking)throws Exception{
+    private static ListTag boundaryRows(){
+        var index=StockBannerIndex.read(null);var raw=new ArrayList<Tag>();
+        outer:for(int y=0;y<256;y++)for(int x=-1000;x<-984;x++)for(int z=-1000;z<-984;z++){
+            var row=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{x,y,z}),"name",new StringTag("remote "+raw.size())));
+            var next=index.put(row);if(next==null)continue;index=next;raw.add(row);
+            if(raw.size()==256)break outer;
+        }
+        eq(raw.size(),256);return new ListTag(10,raw);
+    }
+    private static List<PlayMapPackets.Decoration> icons(Tag rows){
+        var out=new ArrayList<PlayMapPackets.Decoration>();
+        if(rows==null)return out;
+        for(var raw:((ListTag)rows).elements()){
+            var m=((CompoundTag)raw).children();int[] at=((IntArrayTag)m.get("pos")).value();
+            if(m.get("color")!=null){out.add(ICON);continue;}
+            float x=(float)(at[0]-CENTER)/16F,z=(float)(at[2]-CENTER)/16F;
+            out.add(new PlayMapPackets.Decoration(10,(byte)(int)((double)(x*2F)+.5D),
+                    (byte)(int)((double)(z*2F)+.5D),(byte)8,Optional.of(m.get("name"))));
+        }
+        return out;
+    }
+    private static ListTag addPacked(Tag prior){
+        var map=new HashMap<String,Tag>(prior==null?16:512);
+        if(prior instanceof ListTag list)for(var raw:list.elements())map.put(StockBannerIndex.key((CompoundTag)raw),raw);
+        map.put(StockBannerIndex.key(BANNER),BANNER);return new ListTag(10,List.copyOf(map.values()));
+    }
+    private static void physical(Path root,boolean tracking,boolean boundary)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         // Only the two native scan columns at the deciding step, each
         // 12 source FULL chunks (including out-of-radius predecessors).
         StockEndMapRasterOwnerTest.seedEnd(root,1,2,-9,2);
         StockRasterBannerCheckOwnerTest.seedBannerChunk(root,false);
-        var source=new StockMapScaling.MapData(END,CENTER,CENTER,4,tracking,false,false);
+        var initialRows=boundary?boundaryRows():null;
+        var source=new StockMapScaling.MapData(END,CENTER,CENTER,4,tracking,false,false,
+                new StockMapScaling.SavedContents(new ByteArrayTag(BLANK),initialRows,null,null));
+        var packed=addPacked(initialRows);var liveIcons=new ArrayList<>(icons(initialRows));liveIcons.add(ICON);
         StockMapBannerUseOwnerTest.seedMap(root,7,source);var file=root.resolve("data/minecraft/maps/7.dat");
         byte[] before=Files.readAllBytes(file),after;var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-unlocked-banner-raster-rescue"));
         byte[] expected=BLANK.clone();
@@ -115,7 +144,7 @@ public final class StockUnlockedMapBannerRasterUseTest {
                     eq(stats.value("minecraft:used","minecraft:filled_map"),0);eq(reads.size(),0);eq(banners.size(),0);
                     StockMapBannerUseOwnerTest.use(input,CLICK,seq++,0,true);
                     eq(stats.value("minecraft:used","minecraft:filled_map"),1);
-                    eq(maps.snapshot(7).contents().banners(),new ListTag(10,List.of(BANNER)));
+                    eq(maps.snapshot(7).contents().banners(),packed);
                     eq(Arrays.equals(maps.snapshot(7).contents().colors().value(),BLANK),true);
                     var aa=new ArrayList<byte[]>();var bb=new ArrayList<byte[]>();
                     a.tick(g->{aa.addAll(g);return true;});b.tick(g->{bb.addAll(g);return true;});
@@ -123,7 +152,7 @@ public final class StockUnlockedMapBannerRasterUseTest {
                     for(var out:List.of(aa.getFirst(),bb.getFirst())){
                         var p=PlayMapPackets.decode(out);eq(p.locked(),false);eq(p.mapId(),7);
                         if(!p.patch().equals(Optional.of(new PlayMapPackets.ColorPatch(126,118,2,10,patch))))throw new AssertionError(Arrays.toString(p.patch().orElseThrow().colors())+" expected "+Arrays.toString(patch));
-                        if(tracking)eq(p.decorations().orElseThrow().stream().filter(m->m.type()>=10).toList(),List.of(ICON));
+                        if(tracking)eq(p.decorations().orElseThrow().stream().filter(m->m.type()>=10).toList(),liveIcons);
                         else eq(p.decorations(),Optional.empty());
                     }
                     if(!tracking){
@@ -140,11 +169,11 @@ public final class StockUnlockedMapBannerRasterUseTest {
                         eq(aa.size(),1);eq(bb.size(),1);
                         for(var out:List.of(aa.getFirst(),bb.getFirst())){
                             var p=PlayMapPackets.decode(out);eq(p.patch(),Optional.empty());
-                            eq(p.decorations().orElseThrow(),List.of(ICON));
+                            eq(p.decorations().orElseThrow(),liveIcons);
                         }
                     }
                     eq(Arrays.equals(maps.snapshot(7).contents().colors().value(),expected),true);
-                    eq(maps.snapshot(7).contents().banners(),new ListTag(10,List.of(BANNER)));
+                    eq(maps.snapshot(7).contents().banners(),packed);
                     var coords=new ArrayList<String>();
                     for(int x=16;x<=32;x+=16)for(int z=-144;z<=32;z+=16)coords.add(x+","+z);
                     eq(reads,coords);eq(banners,List.of("banner-17,39,16:SAME","banner-17,39,16:SAME"));
@@ -158,7 +187,7 @@ public final class StockUnlockedMapBannerRasterUseTest {
         Files.write(file,before);
         try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
             eq(Arrays.equals(after,Files.readAllBytes(file)),true);var maps=saved.stockMapScaling();
-            eq(maps.snapshot(7).contents().banners(),new ListTag(10,List.of(BANNER)));
+            eq(maps.snapshot(7).contents().banners(),packed);
             eq(Arrays.equals(maps.snapshot(7).contents().colors().value(),expected),true);
             var inv=StockMapBannerUseOwnerTest.inv(saved,maps,root,4);
             var cold=pose("cold",StockMapBannerUseOwnerTest.motion(OFF,Mode.SURVIVAL,true));
@@ -166,7 +195,7 @@ public final class StockUnlockedMapBannerRasterUseTest {
                 var out=new ArrayList<byte[]>();c.tick(g->{out.addAll(g);return true;});
                 eq(out.size(),1);var p=PlayMapPackets.decode(out.getFirst());
                 eq(p.patch(),Optional.of(new PlayMapPackets.ColorPatch(0,0,128,128,expected)));
-                eq(p.decorations().orElseThrow().stream().filter(m->m.type()>=10).toList(),List.of(ICON));
+                eq(p.decorations().orElseThrow().stream().filter(m->m.type()>=10).toList(),icons(packed));
             }
         }
     }
@@ -183,8 +212,9 @@ public final class StockUnlockedMapBannerRasterUseTest {
     public static void main(String[] args)throws Exception{
         bounded();var root=Files.createTempDirectory("stock-unlocked-banner-raster-use");
         try{
-            physical(root.resolve("tracked"),true);physical(root.resolve("untracked"),false);
-            System.out.println("unlocked tracked/untracked actual item banner/raster: matched registered holder+guard, 10 competing/absent receipt refusals, 48 existing FULL samples, 36 changed pixels, exact tracking combined/nontracking separate marker cadence for four holders, exact cold rescue");
+            physical(root.resolve("tracked"),true,false);physical(root.resolve("untracked"),false,false);
+            physical(root.resolve("boundary"),false,true);
+            System.out.println("unlocked tracked/untracked actual item banner/raster: matched registered holder+guard, 15 competing/absent receipt refusals, 72 existing FULL samples, 54 changed pixels, including native 257th boundary, exact tracking combined/nontracking separate marker cadence for six holders, exact cold rescue");
         }
         finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

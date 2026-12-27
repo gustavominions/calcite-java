@@ -210,6 +210,11 @@ final class StockLockedMapDelivery {
         int id=row.id();
         if(refused.contains(id))return null;
         var current=read(id);if(!supported(current)){state.remove(id);return null;}
+        boolean boundary=current.literalBoundarySource();
+        if(boundary&&(unknownFrameObservation||observedPhysicalFrameMaps.contains(id)||
+                row.item()!=FILLED_MAP||row.target()!=null||row.unsupportedNamed()||!literalBoundaryCarrier(carrier,id))){
+            refused.add(id);state.remove(id);return null;
+        }
         if(!current.locked()&&row.hand()){
             // Native calls MapData.update only for an unlocked map in a hand.
             // Its first guard returns before reading any level data on a
@@ -224,10 +229,14 @@ final class StockLockedMapDelivery {
             }
         }
         var old=state.get(id);
-        if(old!=null){if(old.data==current)return old;state.remove(id);return null;}
+        if(old!=null){
+            if(old.data==current&&(!boundary||!old.decorations.containsKey("+")))return old;
+            state.remove(id);return null;
+        }
         var copied=savedDecorationLocks.get(id);
         if(copied!=null&&copied.data()!=current){refused.add(id);return null;}
-        var projection=copied==null?StockSavedMapDecorations.readDirect(current.contents()):
+        var projection=copied==null?(boundary?StockSavedMapDecorations.readLiteralBoundaryRows(current.contents().banners()):
+                StockSavedMapDecorations.readDirect(current.contents())):
                 new StockSavedMapDecorations.Projection(copied.initial(),0,0,0);
         if(projection==null){refused.add(id);return null;}
         try{
@@ -288,6 +297,8 @@ final class StockLockedMapDelivery {
         var at=new calcite.game.BlockPos(banner.x(),banner.y(),banner.z());
         var after=before.toggleLiteralBanner(at,banner.color(),banner.name());if(after==null)return false;
         var held=state.get(row.id());boolean created=false;
+        boolean boundary=before.literalBoundarySource()||after.literalBoundarySource();
+        if(boundary&&!literalBoundaryActor(held,actor,row.id()))return false;
         if(!before.locked()&&!unlockedBannerPartner(row.id(),before,after,held,actor,banner))return false;
         if(held==null){
             var saved=StockSavedMapDecorations.read(before.contents());if(saved==null)return false;
@@ -296,8 +307,21 @@ final class StockLockedMapDelivery {
         // A bounded source index alone is not a proof of the native
         // tracked decoration count. All shown decorations bound it
         // from above. Guest/explorer accumulated marks stay out.
-        if(held.decorations.containsKey("+")||
-                after.bannerAt(at)!=null&&held.decorations.size()>256)return false;
+        if(held.decorations.containsKey("+"))return false;
+        if(boundary){
+            // Native tracks(kind) counts the ordinary player map
+            // icons (0,6,7) and banner kinds (10..25). This boundary
+            // admits no other kinds or recipient lifetime. Both
+            // addition and changed-name replacement use tracked_over;
+            // same-banner removal bypasses it even above the limit.
+            int tracked=0;
+            for(var marker:held.decorations.values()){
+                int kind=marker.type();
+                if(kind!=0&&kind!=6&&kind!=7&&(kind<10||kind>25))return false;
+                tracked++;
+            }
+            if(after.bannerAt(at)!=null&&tracked>256)return false;
+        }else if(after.bannerAt(at)!=null&&held.decorations.size()>256)return false;
         if(!maps.replaceBanner(row.id(),before,after,at,banner.color(),banner.name()))return false;
         held.data=after;
         if(after.bannerAt(at)==null)held.remove(banner.key());
@@ -305,6 +329,29 @@ final class StockLockedMapDelivery {
                 Optional.ofNullable(banner.name()),true,time);
         if(created)state.put(row.id(),held);
         return true;
+    }
+    private boolean literalBoundaryCarrier(Carrier carrier,int id){
+        if(carrier.inventory==null||!carrier.inPlay.getAsBoolean())return false;
+        boolean found=false;
+        for(var row:ordinary(carrier.inventory.inventory(),TICK,carrier.inventory.selected())){
+            if(row.id()!=id)continue;
+            if(row.item()!=FILLED_MAP||row.target()!=null||row.unsupportedNamed())return false;
+            found=true;
+        }
+        return found;
+    }
+    private boolean literalBoundaryActor(MapState held,StockPlayInventoryOwner actor,int id){
+        // Do not create a new holding or activate a source just for
+        // this boundary mutation. Every existing recipient, including
+        // the actual clicking actor, must still be an ordinary
+        // active same-ID holder with no named/alternate map source.
+        if(held==null||held.partialSavedProjection)return false;
+        boolean matched=false;
+        for(var h:held.holders){
+            if(!literalBoundaryCarrier(h.player,id))return false;
+            if(h.player.inventory==actor)matched=true;
+        }
+        return matched;
     }
     /** Unlocked marker mutation shares the already existing map
      * raster owner; it cannot register a carrier or acquire any draw

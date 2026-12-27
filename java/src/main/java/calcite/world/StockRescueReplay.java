@@ -322,11 +322,14 @@ final class StockRescueReplay implements AutoCloseable {
         var fileDigests=new LinkedHashMap<String,String>();
         if(selection!=null&&!plan.timedWitnessKeys().equals(selection.fileDigests().keySet()))
             throw new IOException("native timed written-past witness set differs");
+        var checkedDimensions = new java.util.HashSet<Path>();
         for (var row : plan.files()) {
             Path path = resolveTarget(world, row.key());
             byte[] bytes = row.payload(),prior;
             String beforeDigest=null;
             if(plan.timedWitness()!=null){
+                String ticketDimension=RescueJournalPlan.timedTicketDimension(row.key());
+                if(ticketDimension!=null)requireAnvilDimension(world,resolveTarget(world,ticketDimension),checkedDimensions);
                 if(!replayDirectories(world,path.getParent(),false))
                     throw new IOException("native timed written-past current file directory missing: "+path);
                 var attrs=attributesIfPresent(path);
@@ -340,6 +343,8 @@ final class StockRescueReplay implements AutoCloseable {
                         attrs.fileKey()!=null&&!attrs.fileKey().equals(after.fileKey()))
                     throw new IOException("native timed written-past current file changed during read: "+path);
                 RescueJournalPlan.validateTimedFile(row.key(),prior);
+                if(ticketDimension!=null&&!RescueJournalPlan.timedForcedTicketRows(prior).equals(RescueJournalPlan.timedForcedTicketRows(bytes)))
+                    throw new IOException("native timed portal checkpoint changes read-only forced ticket anchors: "+path);
                 beforeDigest=SavedWorldWritePlan.digest(prior);
                 // Native older_than_world uses nonempty current file and strictly
                 // later modification milliseconds. Unlike terrain's >= seconds,
@@ -357,7 +362,6 @@ final class StockRescueReplay implements AutoCloseable {
         }
         var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
         var oversized=new LinkedHashMap<String,Boolean>();
-        var checkedDimensions = new java.util.HashSet<Path>();
         for(String key:plan.oversizedTerrain()){
             // Omitted-only slots still name ordinary Anvil stores, never a pinned provider.
             String name=key.substring(0,key.lastIndexOf('/'));
@@ -452,10 +456,14 @@ final class StockRescueReplay implements AutoCloseable {
 
     static void requireAnvilFolder(Path world,String name,Path folder,java.util.Set<Path> checkedDimensions)
             throws IOException {
-        if(name.startsWith("dimensions/")&&checkedDimensions.add(folder.getParent())){
-            var storage=folder.getParent().resolve("storage");
+        if(name.startsWith("dimensions/"))requireAnvilDimension(world,folder.getParent(),checkedDimensions);
+    }
+
+    private static void requireAnvilDimension(Path world,Path dimension,java.util.Set<Path> checkedDimensions)throws IOException{
+        if(checkedDimensions.add(dimension)){
+            var storage=dimension.resolve("storage");
             if(replayDirectories(world,storage,false)&&attributesIfPresent(storage.resolve("pin.txt"))!=null)
-                throw new IOException("the journal has Anvil records for pinned world "+world.relativize(folder.getParent()));
+                throw new IOException("the journal has Anvil records for pinned world "+world.relativize(dimension));
         }
     }
 

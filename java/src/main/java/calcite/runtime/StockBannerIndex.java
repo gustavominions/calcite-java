@@ -12,7 +12,7 @@ import java.util.*;
  * an insertion which would actually enter a tree bin.
  */
 record StockBannerIndex(int capacity,List<CompoundTag> rows) {
-    private static final int MAX=StockSavedMapDecorations.MAX_ROWS;
+    private static final int MAX=StockSavedMapDecorations.MAX_LITERAL_BANNERS;
     private static final StockBannerIndex EMPTY=new StockBannerIndex(0,List.of());
     StockBannerIndex {
         rows=List.copyOf(rows);

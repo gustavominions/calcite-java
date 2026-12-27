@@ -107,7 +107,7 @@ final class NativeRecoveryAttempt {
     private enum TimedFamily {
         PLAYER("players","player"), COMMAND("command-storage","command"),
         STOPWATCH("stopwatches","stopwatch"), SCOREBOARD("scoreboard","scoreboard"),
-        MAP("maps","map"), SCHEDULE("scheduled-events","schedule"), RANDOM_SEQUENCES("random-sequences","sequence"), TERRAIN("terrain","terrain");
+        MAP("maps","map"), SCHEDULE("scheduled-events","schedule"), RANDOM_SEQUENCES("random-sequences","sequence"), TICKETS("chunk-tickets","ticket"), TERRAIN("terrain","terrain");
         final String family,rowKind;
         TimedFamily(String family,String rowKind){this.family=family;this.rowKind=rowKind;}
         static TimedFamily of(String key){
@@ -117,7 +117,8 @@ final class NativeRecoveryAttempt {
             if(RescueJournalPlan.timedScoreboardKey(key))return SCOREBOARD;
             if(RescueJournalPlan.timedMapKey(key))return MAP;
             if(RescueJournalPlan.timedScheduleKey(key))return SCHEDULE;
-            return RescueJournalPlan.timedRandomSequencesKey(key)?RANDOM_SEQUENCES:TERRAIN;
+            if(RescueJournalPlan.timedRandomSequencesKey(key))return RANDOM_SEQUENCES;
+            return RescueJournalPlan.timedTicketDimension(key)!=null?TICKETS:TERRAIN;
         }
     }
     private static Map<String,String> timedFamily(Map<String,String> witnesses,TimedFamily family){
@@ -255,6 +256,7 @@ final class NativeRecoveryAttempt {
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.MAP));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.SCHEDULE));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.RANDOM_SEQUENCES));
+            verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.TICKETS));
             if(plan.mixedTimed())verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN));
         }
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
