@@ -242,6 +242,15 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 &&sky&&!structures&&noise.equals("minecraft:overworld");
     }
 
+    /** Only the actual stock structure-enabled owner may prove a zero
+     * saved/fresh influence receipt; never delegate to a foreign generator. */
+    public Cohort resumeZeroStructureRetrogen(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException{
+        if(kind!=Kind.NOISE||!dimension.equals("minecraft:overworld")||!dimensionType.equals("minecraft:overworld")
+                ||!sky||!structures||structureAssets==null||!noise.equals("minecraft:overworld"))
+            throw new UnsupportedOperationException("zero-structure retrogen requires matching stock structure owner");
+        return FreshStockDecoration.zeroStructureRetrogen(pos,noise,seed,level,source,surfaces,carvers,facts,structureAssets,neighbors);
+    }
+
     @Override public Cohort resumeStrictLegacyBorder(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
         if(!guardedPreTerrainOwner()||neighbors.stream().noneMatch(doc->doc.position().equals(pos)
                 &&LegacyProtoCompletion.strictLegacyBorderInput(doc,level.minY(),level.height()/16)))

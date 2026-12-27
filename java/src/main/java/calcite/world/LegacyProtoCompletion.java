@@ -141,6 +141,14 @@ final class LegacyProtoCompletion {
         return true;
     }
 
+    /** Structure-enabled native retrogen requires a separate immutable
+     * zero-start/ref receipt. This is the physical source family, not proof
+     * that a structure-enabled generator is allowed to finish it. */
+    static boolean zeroStructureRetrogenSource(ChunkNbtDocument doc,int minY,int sections){
+        return guardedPreTerrainInput(doc,minY,sections)||reachedLegacyTerrain(doc,minY,sections)
+                ||reachedLegacyDecoration(doc,minY,sections);
+    }
+
     static boolean earlyRetrogenInput(ChunkNbtDocument doc,int minY,int sections){
         return parkedNeedsSpawnProof(doc)&&guardedPreTerrainInput(doc,minY,sections);
     }

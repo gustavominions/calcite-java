@@ -16,6 +16,7 @@ final class StockMaterialSuggestions {
     private StockMaterialSuggestions() {}
     static final int LIMIT=1000; // original answer_suggestion without plugin contributors
     private enum Want { NAME_OR_END, NAME, EQUALS, VALUE, NEXT }
+    private enum ItemWant { NOTHING, GIVE_OR_TAKE, TAKE, ASSIGN, NEXT }
 
     static Optional<PlayCommandSuggestions.Response> suggestions(PlayCommandSuggestions.Request request,
             CommandParser.CompletionCursor at,List<Integer> tail) {
@@ -43,9 +44,65 @@ final class StockMaterialSuggestions {
         var names=StockGiveArguments.completionItemNames();
         if(java.util.Collections.binarySearch(names,key)<0)return resource(request,start,names);
         if(!r.more())return reply(request,r.at,List.of("["));
-        // Component patches exist in the owner only for selected codecs. Do not
-        // claim the native component completion visitor or suggest unsupported codecs.
-        return Optional.empty();
+        if(r.peek()!='[')return Optional.empty();
+        // Native ItemParser.State's suggestion cursor, after an item ID already
+        // recognized by the projected give/replace/fill/override owner.
+        r.at++;
+        ItemWant want=ItemWant.GIVE_OR_TAKE;
+        var components=StockGiveArguments.completionComponentNames();
+        var seen=new HashSet<String>();
+        while(r.more()&&r.peek()!=']') {
+            space(r);
+            boolean removal=r.peek()=='!';
+            if(removal){r.at++;want=ItemWant.TAKE;}
+            int before=r.at;
+            String component;
+            try {component=r.identifier();}
+            catch(CommandReader.Syntax invalid){break;}
+            if(java.util.Collections.binarySearch(components,component)<0){r.at=before;break;}
+            // Native leaves the cursor after a repeated component's identifier.
+            if(!seen.add(component))break;
+            if(removal) {
+                want=ItemWant.NOTHING;
+                space(r);
+            } else {
+                want=ItemWant.ASSIGN;
+                space(r);
+                if(r.peek()!='=')break;
+                r.at++;
+                want=ItemWant.NOTHING;
+                space(r);
+                before=r.at;
+                try {
+                    var value=r.snbt(false);
+                    StockGiveArguments.completionComponentValue(r,component,value,before);
+                } catch(CommandReader.Syntax|CommandParser.UnsupportedArgument invalid){
+                    r.at=before;break;
+                }
+                space(r);
+            }
+            want=ItemWant.NEXT;
+            if(r.peek()!=',')break;
+            r.at++;space(r);want=ItemWant.GIVE_OR_TAKE;
+        }
+        if(r.peek()==']'&&(want==ItemWant.NEXT||want==ItemWant.GIVE_OR_TAKE))
+            return reply(request,r.at+1,List.of());
+        String typed=r.text.substring(r.at);
+        var choices=new ArrayList<String>();
+        switch(want) {
+            case GIVE_OR_TAKE,TAKE -> {
+                if(want==ItemWant.GIVE_OR_TAKE&&!typed.equals("!"))choices.add("!");
+                String ending=want==ItemWant.GIVE_OR_TAKE?"=":"";
+                for(String component:components)
+                    if(StockSuggestionMatches.resource(typed,component)&&!typed.equals(component+ending))
+                        choices.add(component+ending);
+            }
+            case ASSIGN -> {if(typed.isEmpty())choices.add("=");}
+            case NEXT -> {if(typed.isEmpty()){choices.add(",");choices.add("]");}}
+            case NOTHING -> {}
+        }
+        choices.sort(String.CASE_INSENSITIVE_ORDER);
+        return reply(request,r.at,choices);
     }
 
     private static Optional<PlayCommandSuggestions.Response> block(PlayCommandSuggestions.Request request,int start) {

@@ -126,7 +126,7 @@ public final class StockAccessibleItemCountTest {
     private static void uncertainPigs()throws Exception{
         // A pig missing its UUID is not a known native absence. A different
         // known root with an admitted nested passenger is likewise uncertain.
-        for(int mode=0;mode<3;mode++){
+        for(int mode=0;mode<4;mode++){
             Path root=Files.createTempDirectory("selector-pig-opaque");
             try{
                 var disk=new ItemEntityAnvil(root);
@@ -137,6 +137,7 @@ public final class StockAccessibleItemCountTest {
                     f.put("Passengers",new ListTag(10,List.of(pig(P1,8.5,10,"one"))));
                 }
                 if(mode==2)f.put("Tags",new StringTag("malformed"));
+                if(mode==3)f.put("Tags",new ListTag(8,Collections.nCopies(1025,new StringTag("one"))));
                 disk.initializeIfAbsent(WEST,List.of(new CompoundTag(f)),0,()->{});
                 try(var level=ResidentWaterFallTest.level(0);var held=level.holdSpawn(WEST)){
                     level.settleBetweenTicks();level.startWork(WEST,true);level.startWork(WEST,false);
@@ -147,12 +148,134 @@ public final class StockAccessibleItemCountTest {
                         eq(owner.views().size(),1);
                         check(owner.selectorItemCount(Set.of(WEST)).isEmpty(),"admitted rider root ignored by item count");
                     }
-                    if(mode==2)eq(owner.selectorPigCount(Set.of(WEST),List.of()),OptionalLong.of(1));
+                    if(mode>=2){
+                        eq(owner.selectorPigCount(Set.of(WEST),List.of()),OptionalLong.of(1));
+                        check(owner.selectorPigCount(Set.of(WEST),List.of("!missing")).isEmpty(),"cached malformed tags became certain");
+                        check(owner.selectorPigCount(Set.of(WEST),List.of("one")).isEmpty(),"repeated malformed tags became certain");
+                    }
                 }
             }finally{clean(root);}
         }
     }
+    // A many-entity persisted cut, including a cold second admission. The
+    // expected tag predicates are computed from independent fixture rows,
+    // never from the optimized owner. Benchmark mode times just read queries.
+    private static void largeIndex(boolean bench)throws Exception{
+        Path root=Files.createTempDirectory("selector-resident-index");
+        try{
+            var disk=new ItemEntityAnvil(root);
+            int[] itemCount={64,2500},pigCount={256,384};
+            List<List<CompoundTag>> rows=new ArrayList<>();
+            for(int c=0;c<2;c++){
+                var group=new ArrayList<CompoundTag>();double x=c*16+8.5;
+                for(int i=0;i<itemCount[c];i++)group.add(item(new UUID(4001+c,i+1),x,72,1+i%64));
+                for(int i=0;i<pigCount[c];i++){
+                    var tags=switch(i%4){case 0->new String[]{"every","every","red"};case 1->new String[]{"red","blue"};
+                        case 2->new String[]{"blue"};default->new String[]{};};
+                    group.add(pig(new UUID(5001+c,i+1),x,(i%8==0)?0:10,tags));
+                }
+                // Many nonmatching but otherwise live stock residents.
+                for(int i=0;i<256;i++){
+                    var f=new LinkedHashMap<String,Tag>(pig(new UUID(6001+c,i+1),x,10).children());
+                    f.put("id",new StringTag("minecraft:cow"));group.add(new CompoundTag(f));
+                }
+                rows.add(List.copyOf(group));disk.initializeIfAbsent(c==0?WEST:EAST,group,0,()->{});
+            }
+            var queries=List.of(List.<String>of(),List.of("red"),List.of("!red"),List.of(""),List.of("!"),
+                    List.of("blue","!red"),List.of("red","every"),List.of("missing"),List.of("red","!red"));
+            var cuts=List.of(Set.of(WEST),Set.of(EAST),Set.of(WEST,EAST),Set.<ChunkPos>of());
+            long[][] expected=new long[cuts.size()][queries.size()];
+            long[] items=new long[cuts.size()];
+            for(int ci=0;ci<cuts.size();ci++)for(int c=0;c<2;c++)if(cuts.get(ci).contains(c==0?WEST:EAST)){
+                items[ci]+=itemCount[c];
+                for(int i=0;i<pigCount[c];i++)if(i%8!=0){
+                    Set<String> tags=switch(i%4){case 0->Set.of("every","red");case 1->Set.of("red","blue");
+                        case 2->Set.of("blue");default->Set.of();};
+                    for(int qi=0;qi<queries.size();qi++){
+                        boolean match=true;for(String q:queries.get(qi)){
+                            boolean neg=q.startsWith("!");String t=neg?q.substring(1):q;
+                            if((t.isEmpty()?tags.isEmpty():tags.contains(t))==neg){match=false;break;}
+                        }
+                        if(match)expected[ci][qi]++;
+                    }
+                }
+            }
+            for(int cold=0;cold<2;cold++)try(var level=ResidentWaterFallTest.level(0);var west=level.holdSpawn(WEST);var east=level.holdSpawn(EAST)){
+                level.settleBetweenTicks();for(var c:List.of(WEST,EAST)){level.startWork(c,true);level.startWork(c,false);}
+                var owner=ResidentWaterFallTest.residents(level,new ItemEntityAnvil(root),true);owner.activate(EAST);
+                for(int ci=0;ci<cuts.size();ci++){
+                    eq(owner.selectorItemCount(cuts.get(ci)),OptionalLong.of(items[ci]));
+                    for(int qi=0;qi<queries.size();qi++)eq(owner.selectorPigCount(cuts.get(ci),queries.get(qi)),OptionalLong.of(expected[ci][qi]));
+                }
+                if(bench&&cold==0){
+                    var allocation=(com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
+                    long tid=Thread.currentThread().threadId(),sum=0,benchAllocated=0,expectedBatch=0;long[] ns=new long[100];
+                    for(int n=0;n<30;n++)expectedBatch+=items[n%3]+expected[n%3][n%queries.size()];
+                    for(int i=-150;i<ns.length;i++){
+                        long a=allocation.getThreadAllocatedBytes(tid),begin=System.nanoTime();
+                        for(int n=0;n<30;n++){
+                            // Both narrow and all-visible counts; actual saved rows.
+                            int ci=n%3,qi=n%queries.size();
+                            sum+=owner.selectorItemCount(cuts.get(ci)).orElseThrow();
+                            sum+=owner.selectorPigCount(cuts.get(ci),queries.get(qi)).orElseThrow();
+                        }
+                        long elapsed=System.nanoTime()-begin;
+                        if(i>=0){ns[i]=elapsed;benchAllocated+=allocation.getThreadAllocatedBytes(tid)-a;}
+                    }
+                    eq(sum,expectedBatch*250);Arrays.sort(ns);System.out.printf(Locale.ROOT,"selector bench median %.6f ms/30 pairs, allocated %.0f bytes/pair, checksum %d%n",
+                            (ns[49]+ns[50])/2e6,benchAllocated/3000.0,sum);
+                }
+                var before=owner.loadedColumns();boolean dirty=owner.pendingTransfers();
+                for(int i=0;i<100;i++){
+                    eq(owner.selectorItemCount(cuts.get(i%4)),OptionalLong.of(items[i%4]));
+                    eq(owner.selectorPigCount(cuts.get(i%4),queries.get(i%9)),OptionalLong.of(expected[i%4][i%9]));
+                }
+                eq(owner.loadedColumns(),before);eq(owner.pendingTransfers(),dirty);
+                owner.unload(EAST);
+                check(owner.selectorItemCount(cuts.get(2)).isEmpty(),"withdrawn large item cut");
+                check(owner.selectorPigCount(cuts.get(2),queries.get(1)).isEmpty(),"withdrawn large pig cut");
+                owner.activate(EAST);eq(owner.selectorItemCount(cuts.get(2)),OptionalLong.of(items[2]));
+                eq(owner.selectorPigCount(cuts.get(2),queries.get(1)),OptionalLong.of(expected[2][1]));
+            }
+            for(int c=0;c<2;c++)eq(disk.read(c==0?WEST:EAST).entities(),rows.get(c));
+        }finally{clean(root);}
+        System.out.println("resident selector index: 2,564 items, 640 pigs + 512 cows, exact 4 cuts x 9 native tag predicates, 2 cold admissions, withdrawal/re-admission and unchanged Anvil rows");
+    }
+    private static void indexedMovement()throws Exception{
+        Path root=Files.createTempDirectory("selector-resident-index-seam");
+        try{
+            var disk=new ItemEntityAnvil(root);
+            var itemRow=new LinkedHashMap<>(item(U1,15.75,64,1).children());
+            itemRow.put("Motion",vector(.5,0,0));itemRow.put("Pos",vector(15.75,64,4.5));
+            var pigRow=new LinkedHashMap<>(pig(P1,15.75,10,"one").children());
+            pigRow.remove("NoAI");pigRow.put("Motion",vector(.4,.125,0));pigRow.put("Pos",vector(15.7,75,8.5));
+            disk.initializeIfAbsent(WEST,List.of(new CompoundTag(itemRow),new CompoundTag(pigRow)),0,()->{});
+            for(int cold=0;cold<2;cold++)try(var level=ResidentWaterFallTest.level(0);var west=level.holdSpawn(WEST);var east=level.holdSpawn(EAST)){
+                level.settleBetweenTicks();for(var c:List.of(WEST,EAST)){level.startWork(c,true);level.startWork(c,false);}
+                var owner=ResidentWaterFallTest.residents(level,new ItemEntityAnvil(root),true);owner.activate(EAST);
+                if(cold==0){
+                    eq(owner.selectorItemCount(Set.of(WEST)),OptionalLong.of(1));
+                    eq(owner.selectorPigCount(Set.of(WEST),List.of("one")),OptionalLong.of(1));
+                    owner.tick(List.of(WEST,EAST),1,2);
+                    check(owner.views().getFirst().position().x()>16,"item did not cross actual seam");
+                    check(owner.mobViews().getFirst().position().x()>16,"pig did not cross actual seam");
+                    owner.flush(1,()->{});
+                }
+                eq(owner.selectorItemCount(Set.of(WEST)),OptionalLong.of(0));
+                eq(owner.selectorPigCount(Set.of(WEST),List.of("one")),OptionalLong.of(0));
+                eq(owner.selectorItemCount(Set.of(EAST)),OptionalLong.of(1));
+                eq(owner.selectorPigCount(Set.of(EAST),List.of("one")),OptionalLong.of(1));
+                eq(owner.selectorItemCount(Set.of(WEST,EAST)),OptionalLong.of(1));
+                eq(owner.selectorPigCount(Set.of(WEST,EAST),List.of("one")),OptionalLong.of(1));
+            }
+            eq(disk.read(WEST).entities(),List.of());eq(disk.read(EAST).entities().size(),2);
+        }finally{clean(root);}
+        System.out.println("resident selector index: item and tagged pig cross held FULL seam, one physical row each after cold reentry");
+    }
+
     public static void main(String[] args)throws Exception{
+        if(Arrays.equals(args,new String[]{"--benchmark-index"})){largeIndex(true);return;}
+        if(Arrays.equals(args,new String[]{"--large-index"})){largeIndex(false);indexedMovement();return;}
         boolean baseline=Arrays.equals(args,new String[]{"--old-owner-probe"});
         boolean pigBaseline=Arrays.equals(args,new String[]{"--old-pig-probe"});
         Path scratch=Files.createTempDirectory("selector-accessible-items");
@@ -272,7 +395,7 @@ public final class StockAccessibleItemCountTest {
                 eq(world.selectorPigCount(List.of()),OptionalLong.of(2));
             }
         }finally{clean(scratch);}
-        opaque();uncertainPigs();
+        opaque();uncertainPigs();largeIndex(false);indexedMovement();
         System.out.println("StockAccessibleItemCountTest: actual two-level FULL resident cuts, item and pig type/tag count/limit/Alive and redirected conditions, permission/refusals, pickup and pig death before retirement, withdrawal/re-admission, opaque/nested/malformed rows; no selector generation");
     }
 }

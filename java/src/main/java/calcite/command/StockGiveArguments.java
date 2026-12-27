@@ -41,6 +41,19 @@ public final class StockGiveArguments {
     /** IDs that the live give argument and its stock registry both recognize. */
     static List<String> completionItemNames(){return CompletionNames.VALUE;}
 
+    private static final class CompletionComponents {
+        static final List<String> VALUE=java.util.Arrays.stream(ScalarItemStacks.Component.values())
+                .filter(type->!type.wireOnly()).map(ScalarItemStacks.Component::key)
+                .filter(Data.GRAMMAR.registries.get("minecraft:data_component_type")::contains)
+                .filter(CommandItemArgument::completionCodec).sorted().toList();
+    }
+    /** Saved component IDs known both to the live item representation and the
+     * existing argument value readers, not a new registry or execution capability. */
+    static List<String> completionComponentNames(){return CompletionComponents.VALUE;}
+    static void completionComponentValue(CommandReader reader,String component,Tag value,int start){
+        CommandItemArgument.validate(reader,component,value,start,Data.GRAMMAR,Data::registry);
+    }
+
     public record Parsed(String selector,ScalarItemStacks.Stack item,int count) {}
     public static final class Failure extends RuntimeException {
         private final Tag text;

@@ -115,6 +115,11 @@ public final class StockBlockItemCommandTest {
         assert read.container()==1&&read.slot()==slot&&java.util.Objects.equals(read.stack(),stack):read;
         packets.clear();
     }
+    private static String completeItem(String text,String choice){
+        var suggestion=calcite.command.StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(47,text),2).orElseThrow();
+        if(!suggestion.suggestions().contains(choice))throw new AssertionError("missing projected component choice "+choice);
+        return text.substring(0,suggestion.start())+choice+text.substring(suggestion.start()+suggestion.length());
+    }
     private static void commandTargets(Fixture f)throws Exception{
         // Native CAL-1748: two separate region parts changed in place, no setblock.
         reply(f.execute("item replace block 2 -60 2 container.0 with diamond 3"),WITH,1,2,-60,2);
@@ -130,7 +135,8 @@ public final class StockBlockItemCommandTest {
         assert one.size()==2&&two.size()==2;one.clear();two.clear();
         reply(f.execute("item replace block 2 -60 2 container.13 with minecraft:diamond_sword"),WITH,1,2,-60,2);
         observed(box,one,13,item("diamond_sword",1));observed(another,two,13,item("diamond_sword",1));
-        reply(f.execute("item replace block 2 -60 2 container.13 with minecraft:diamond_sword[damage=3]"),WITH,1,2,-60,2);
+        String damagedCommand=completeItem(completeItem("/item replace block 2 -60 2 container.13 with minecraft:diamond_sword[dam","minecraft:damage=")+"3","]").substring(1);
+        reply(f.execute(damagedCommand),WITH,1,2,-60,2);
         var damaged=f.store(CHEST).slot(13);
         assert ITEMS.effective(damaged,Component.DAMAGE).equals(new NumberValue(3));
         observed(box,one,13,damaged);observed(another,two,13,damaged);
@@ -233,6 +239,11 @@ public final class StockBlockItemCommandTest {
                     try(var holdA=level.holdSpawn(A);var holdB=level.holdSpawn(B)){
                         load(level,A);load(level,B);var fixture=new Fixture(owner);
                         commandTargets(fixture);provider(fixture);guards(fixture);
+                        String patchCommand=completeItem(completeItem("/item replace block 2 -60 2 container.14 with diamond[max_st","minecraft:max_stack_size=")+"5","]").substring(1)+" 3";
+                        reply(fixture.execute(patchCommand),WITH,1,2,-60,2);
+                        var patched=fixture.store(CHEST).slot(14);
+                        assert patched.count()==3&&ITEMS.effective(patched,Component.MAX_STACK_SIZE).equals(new NumberValue(5));
+
                         assert fixture.live.blockEntity(CHEST).orElseThrow().children().get("CustomName").equals(new StringTag("chest marker"));
                         assert fixture.live.blockEntity(BARREL).orElseThrow().children().get("CustomName").equals(new StringTag("barrel marker"));
                     }
@@ -242,7 +253,9 @@ public final class StockBlockItemCommandTest {
             assert chest.children().get("CustomName").equals(new StringTag("chest marker"));
             assert barrel.children().get("CustomName").equals(new StringTag("barrel marker"));
             var stored=(ListTag)chest.children().get("Items");
-            assert stored.elements().size()==1&&StockItemData.fromSavedPlay((CompoundTag)stored.elements().getFirst()).stack().equals(item("stone",4));
+            assert stored.elements().size()==2&&StockItemData.fromSavedPlay((CompoundTag)stored.elements().getFirst()).stack().equals(item("stone",4));
+            var patched=StockItemData.fromSavedPlay((CompoundTag)stored.elements().getLast()).stack();
+            assert patched.item()==item("diamond",3).item()&&patched.count()==3&&ITEMS.effective(patched,Component.MAX_STACK_SIZE).equals(new NumberValue(5));
             assert ((ListTag)barrel.children().get("Items")).elements().size()==20;
             tree();
         }finally{try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}

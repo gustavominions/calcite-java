@@ -143,6 +143,22 @@ final class LiveResidentMobs {
     record SpawnDensity(String type,Vec3 position) {}
     private static final class Mob {
         final int id;final UUID uuid;final String name;final Type type;final CompoundTag original;
+        // Tag tests are read-only today. Lazily validate the immutable
+        // saved membership once for a selected body, not every command.
+        private Set<String> selectorTags;
+        private boolean selectorTagsMalformed;
+        Set<String> selectorTags(){
+            if(selectorTags!=null||selectorTagsMalformed)return selectorTags;
+            var raw=original.children().get("Tags");
+            if(raw==null)return selectorTags=Set.of();
+            if(!(raw instanceof ListTag list)||list.elements().size()>1024){selectorTagsMalformed=true;return null;}
+            var tags=new HashSet<String>();
+            for(var entry:list.elements()){
+                if(!(entry instanceof StringTag text)){selectorTagsMalformed=true;return null;}
+                tags.add(text.value());
+            }
+            return selectorTags=tags;
+        }
         int color;boolean sheared;
         final ResidentCombatAttributes.Absorption absorption;
         int mushroomType;
@@ -2274,34 +2290,45 @@ final class LiveResidentMobs {
      * The stock resident has no tag mutation path, so its saved tags are
      * the authoritative immutable body membership, including the 1024 cap. */
     java.util.OptionalLong selectorPigCount(Set<ChunkPos> accessible,List<String> tests){
+        if(accessible.isEmpty())return java.util.OptionalLong.of(0);
+        var species=kinSections.get("minecraft:pig");
+        if(species==null)return java.util.OptionalLong.of(0);
+        // All admitted pigs are ageable and already indexed by section.
+        // A very sparse table after withdrawals may have more slots than
+        // live residents; keep the work bounded by the smaller scan.
+        var tags=new String[tests.size()];var inverted=new boolean[tags.length];
+        for(int i=0;i<tags.length;i++){
+            String t=tests.get(i);inverted[i]=t.startsWith("!");tags[i]=inverted[i]?t.substring(1):t;
+        }
         long count=0;
-        for(var m:mobs.values()){
-            if(!m.name.equals("minecraft:pig")||m.health<=0||!accessible.contains(m.column()))continue;
-            if(!tests.isEmpty()){
-                var raw=m.original.children().get("Tags");
-                var tags=new HashSet<String>();
-                if(raw!=null){
-                    if(!(raw instanceof ListTag list))return java.util.OptionalLong.empty();
-                    for(var entry:list.elements()){
-                        if(!(entry instanceof StringTag text))return java.util.OptionalLong.empty();
-                        tags.add(text.value());
-                    }
-                    // Conservative refusal of malformed or over-limit
-                    // source tags, rather than guessing partial decoding.
-                    if(list.elements().size()>1024)return java.util.OptionalLong.empty();
+        if(species.rows.length<=mobs.size()){
+            for(var row:species.rows)if(row!=null)
+                for(int i=0;i<row.size();i++){
+                    int result=selectorPig(row.get(i),accessible,tags,inverted);
+                    if(result<0)return java.util.OptionalLong.empty();
+                    count+=result;
                 }
-                boolean pass=true;
-                for(var test:tests){
-                    boolean inverted=test.startsWith("!");
-                    String tag=inverted?test.substring(1):test;
-                    boolean found=tag.isEmpty()?tags.isEmpty():tags.contains(tag);
-                    if(found==inverted){pass=false;break;}
-                }
-                if(!pass)continue;
+        }else{
+            for(var m:mobs.values())if(m.name.equals("minecraft:pig")){
+                int result=selectorPig(m,accessible,tags,inverted);
+                if(result<0)return java.util.OptionalLong.empty();
+                count+=result;
             }
-            count++;
         }
         return java.util.OptionalLong.of(count);
+    }
+    // Native passed_over applies the type/tag prefilter in place. No
+    // entity projection or transient tag set is produced per query.
+    private static int selectorPig(Mob m,Set<ChunkPos> accessible,String[] tests,boolean[] inverted){
+        if(m.health<=0||!accessible.contains(m.column()))return 0;
+        if(tests.length==0)return 1;
+        var tags=m.selectorTags();
+        if(tags==null)return -1; // Preserve uncertainty, not false/zero.
+        for(int i=0;i<tests.length;i++){
+            String test=tests[i];
+            if((test.isEmpty()?tags.isEmpty():tags.contains(test))==inverted[i])return 0;
+        }
+        return 1;
     }
 
     void pluginStates(java.util.function.Predicate<Vec3> inside,java.util.List<LiveItemEntities.EntityState> out){

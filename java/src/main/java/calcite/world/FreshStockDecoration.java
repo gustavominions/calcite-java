@@ -122,6 +122,38 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 world,structures==null?null:structures.templates(),documents);
     }
 
+    /** The actual stock starts/ref engine plus all physical source slots in
+     * the native 8-chunk reference window must prove empty influence. This
+     * adds no structure placement or authority to acquire missing columns. */
+    static FreshStockDecoration zeroStructureRetrogen(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StockWorldGeneration.Structures assets,Collection<ChunkNbtDocument> documents)throws IOException{
+        var byPosition=new HashMap<ChunkPos,ChunkNbtDocument>();
+        for(var doc:documents)if(byPosition.putIfAbsent(doc.position(),doc)!=null)
+            throw new UnsupportedOperationException("duplicate structure proof source");
+        int limit=30_000_000>>4;
+        if(center.x()<-limit+8||center.x()>=limit-8||center.z()<-limit+8||center.z()>=limit-8)
+            throw new UnsupportedOperationException("structure proof crosses world boundary");
+        for(int z=center.z()-8;z<=center.z()+8;z++)for(int x=center.x()-8;x<=center.x()+8;x++){
+            var pos=new ChunkPos(x,z);var doc=byPosition.get(pos);
+            if(doc==null||!new calcite.wire.NbtCodec.IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1)
+                    .equals(doc.tag().children().get("DataVersion"))
+                    ||!(doc.tag().children().get("structures") instanceof CompoundTag tags)||!LegacyProtoCompletion.emptyStructures(tags)
+                    ||(pos.equals(center)?!LegacyProtoCompletion.zeroStructureRetrogenSource(doc,level.minY(),level.height()/16)
+                        :!SavedTerrainColumns.full(doc)))
+                throw new UnsupportedOperationException("structure proof needs an empty physical 17x17 slot at "+pos);
+        }
+        // A fresh native start or reference might supply the missing
+        // beard/placement. Require the actual engine's empty immutable cut,
+        // stronger than the native below-zero-only fresh-start filter.
+        var actual=FreshWorldTerrain.withStructures(name,seed,level,source,surfaces,carvers,assets.assets(),assets.pools());
+        var proof=actual.structureProof(center);
+        if(!LegacyProtoCompletion.emptyStructures(proof.structures())||proof.adapted())
+            throw new UnsupportedOperationException("retrogen has nonzero fresh structure influence");
+        return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                null,null,documents,List.of(center),null,Map.of(),false,proof);
+    }
+
     static FreshStockDecoration strictLegacyBorder(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,Collection<ChunkNbtDocument> documents)throws IOException{
         return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
@@ -174,6 +206,15 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
             List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder) {
+        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,centers,pairBasis,suppliedBases,
+                strictLegacyBorder,null);
+    }
+
+    private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
+            FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
+            List<ChunkPos> centers,PairBasis pairBasis,Map<ChunkPos,BaseSnapshot> suppliedBases,boolean strictLegacyBorder,
+            FreshWorldTerrain.StructureProof zeroStructureProof) {
         this.center=Objects.requireNonNull(center);
         sharedFresh=centers.size()==2;
         sharedBases=sharedFresh?new HashMap<>():Map.of();
@@ -196,7 +237,14 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(strictLegacyBorder&&(centerInput==null||structureCheck!=null||!name.equals("minecraft:overworld")
                 ||!LegacyProtoCompletion.strictLegacyBorderInput(centerInput,level.minY(),level.height()/16)))
             throw new UnsupportedOperationException("strict legacy border requires its complete stock saved source");
-        strictFullHalo=strictLegacyBorder||reachedTerrain||reachedOrdinary||guardedPreTerrain&&LegacyProtoCompletion.preFeaturesTargetRetrogen(centerInput);
+        if(zeroStructureProof!=null&&(centerInput==null||structureCheck!=null||!name.equals("minecraft:overworld")
+                ||!LegacyProtoCompletion.zeroStructureRetrogenSource(centerInput,level.minY(),level.height()/16)
+                ||zeroStructureProof.seed()!=seed||!name.equals(zeroStructureProof.noise())||!level.equals(zeroStructureProof.level())
+                ||zeroStructureProof.source()!=source||!center.equals(zeroStructureProof.position())
+                ||!LegacyProtoCompletion.emptyStructures(zeroStructureProof.structures())||zeroStructureProof.adapted()))
+            throw new UnsupportedOperationException("wrong zero-structure retrogen receipt");
+        strictFullHalo=zeroStructureProof!=null||strictLegacyBorder||reachedTerrain||reachedOrdinary
+                ||guardedPreTerrain&&LegacyProtoCompletion.preFeaturesTargetRetrogen(centerInput);
         boolean reached=reachedTerrain||reachedOrdinary||savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
         if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy terrain/decoration needs unstructured stock generation");
         if(savedTerrain&&(LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)||reached)

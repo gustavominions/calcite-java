@@ -304,3 +304,61 @@ status and target families, not all native scheduler lifecycles.
 Positive actual generator mob/entity/structure work, live
 imposter commits, arbitrary partial sources, custom providers and
 older/corrupt physical layouts remain distinct missing work.
+
+### Structure-enabled stock: exact zero native influence, not placement
+
+Native scheduler `retro_starts` retains saved starts and only adds
+fresh starts whose whole pieces' boxes lie inside -64..-1 and whose
+set was not already saved. Native `refs_of` / `create_references`
+uses saved or fresh starts within eight chunks of the receiving
+column. A saved empty center alone does not establish empty
+influence; a real saved start in the outer ring or a fresh start
+may still affect it.
+
+For the guarded pre-terrain sources and complete marker-free
+reached TERRAIN/DECORATION above, a structure-enabled stock
+Overworld may now complete FULL only when the actual matching
+generator and storage owner acquire both proofs:
+
+* Current physical 17×17 start/ref window (center plus all 288
+  neighbors) from the existing world-owned region read, including
+  the outer ring that the feature terrain closure did not require.
+  Every neighbor is physical FULL; all 289 metadata compounds
+  contain no saved starts or references. A missing, historical,
+  malformed or positive source refuses the receipt.
+* The actual stock `FreshWorldTerrain.structureProof` for that
+  center has no fresh starts/references and no density adaptation.
+  This is stronger than the native below-zero fresh-start filter:
+  any positive fresh influence is refused, not silently ignored.
+
+The immutable proof binds the exact seed, noise settings, biome
+source, bounds and center. The private body uses the existing
+non-placement generator only when that influence is proven empty;
+its FULL neighbors are strict read-only imposters. Original-mob
+admission remains unchanged. Before save the actual storage owner
+rereads and compares the extended physical closure, including
+all outer-ring bytes. This is a FULL demand source only; it adds
+no start generation, structure tickets, missing neighbor authority,
+structure writes or structured border parking. Existing supported
+structured and unstructured paths remain separate.
+
+`InterruptedBelowZeroRetrogenTest zero_structures` needs the
+pinned stock structure and server assets in addition to the
+standard terrain assets. A real structure-enabled stock Overworld
+at (20,20), fixed the_void, same seed as the structure-disabled
+control, has an actual empty fresh proof. The physical early
+LIGHT-target result is byte-exact to the disabled control:
+43,338 FULL and 40,069 packet bytes, including cold reopen.
+Separate marker-free reached TERRAIN (one feature pass due),
+reached FEATURES (zero repeat) and migrated lost-BIOMES cuts
+also match their independent same-seed structure-disabled results.
+All 288 physical FULL neighbors survive. A missing, historical
+or stale outer slot, a real positive saved reference in the outer
+ring, foreign generator and positive original-mob draw refuse.
+A known normal stock seed-42 shipwreck scene at (-46,28) supplies
+an actual positive fresh proof despite physically empty saved
+starts/refs; that entire source is refused before any publication.
+
+No positive below-zero structure placement or saved-structure
+reload/merge is claimed; arbitrary provider or native scheduler
+interactions and mutable live imposters remain distinct work.

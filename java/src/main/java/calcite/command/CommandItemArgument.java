@@ -15,6 +15,17 @@ final class CommandItemArgument {
             "minecraft:glider","minecraft:fire_resistant");
     private CommandItemArgument() {}
 
+    /** The existing value readers that can back a projected component suggestion.
+     * This does not change accepted commands or their live item encoding checks. */
+    static boolean completionCodec(String component) {
+        return UNIT.contains(component)||Set.of("minecraft:custom_name","minecraft:item_name",
+                "minecraft:custom_data","minecraft:enchantment_glint_override","minecraft:rarity",
+                "minecraft:max_stack_size","minecraft:max_damage","minecraft:damage",
+                "minecraft:repair_cost","minecraft:ominous_bottle_amplifier").contains(component)
+                ||CommandItemValueCodecs.handles(component)||CommandItemMetadata.handles(component)
+                ||CommandItemVariants.handles(component)||CommandExtraItemCodecs.handles(component);
+    }
+
     static void stack(CommandReader r,CommandGrammar grammar,Function<String,Set<String>> snapshot) {
         int from=r.at;
         String name=r.identifier();

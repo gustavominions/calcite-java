@@ -1062,7 +1062,18 @@ public final class LiveItemEntities {
         check();
         if(!completeSelectorCut(accessible,"item"))return java.util.OptionalLong.empty();
         long count=0;
-        for(var item:items.values())if(!item.data.removed()&&accessible.contains(item.column()))count++;
+        // Reuse the existing admission/relocation index, not a second
+        // census. Iterate the smaller column cut; removed rows can still
+        // exist during a body turn and must never be counted as live.
+        if(accessible.size()<itemColumns.size()){
+            for(var pos:accessible){
+                var group=itemColumns.get(pos);if(group==null)continue;
+                for(var item:group.values())if(!item.data.removed())count++;
+            }
+        }else{
+            for(var group:itemColumns.entrySet())if(accessible.contains(group.getKey()))
+                for(var item:group.getValue().values())if(!item.data.removed())count++;
+        }
         return java.util.OptionalLong.of(count);
     }
     java.util.OptionalLong selectorPigCount(Set<ChunkPos> accessible,List<String> tags){
