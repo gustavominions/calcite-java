@@ -23,7 +23,14 @@ public final class StockGeneratorRenderer {
         public static Inputs in(Path dir){return new Inputs(dir.resolve("surface.json.gz"),dir.resolve("carvers.json.gz"),
                 dir.resolve("features.gz"),dir.resolve("structures.json.gz"),dir.resolve("server-26.4.1.jar"));}
     }
-    public record Drawn(BufferedImage image,Area area,Cut cut,int chunks,int requested){}
+    /** Actual private owner work, including any separately requested outside starts. */
+    public record GenerationReceipt(int centers,int sharedFeaturePairs,int sharedTerrainPairs,int sharedGeneratedTerrain,
+                                    int structureProofs,int adaptedBases,int verifiedStructureProofs) {}
+    public record Drawn(BufferedImage image,Area area,Cut cut,int chunks,int requested,GenerationReceipt generation){
+        public Drawn(BufferedImage image,Area area,Cut cut,int chunks,int requested){
+            this(image,area,cut,chunks,requested,new GenerationReceipt(requested,0,0,0,0,0,0));
+        }
+    }
     public record DensityDrawn(BufferedImage image,float least,float most,Area area,Cut cut,int y){}
     private static HeightRange stockHeights(String dimension){
         return switch(dimension){
@@ -98,6 +105,12 @@ public final class StockGeneratorRenderer {
         return render(in,seed,dimension,view,area,line,y,scale,null);
     }
     public static Drawn render(Inputs in,long seed,String dimension,View view,Area area,Line line,HeightRange y,int scale,RenderBlockFilter filter)throws IOException{
+        return render(in,seed,dimension,view,area,line,y,scale,filter,true,null);
+    }
+    /** Private comparison seam: identical real generation and scratch saves,
+     * optionally force the former independent owner and observe publication order. */
+    static Drawn render(Inputs in,long seed,String dimension,View view,Area area,Line line,HeightRange y,int scale,RenderBlockFilter filter,
+                        boolean shared,java.util.function.Consumer<ChunkPos> witness)throws IOException{
         Objects.requireNonNull(in);Objects.requireNonNull(view);
         dimension=ClimateRouter.qualified(dimension);
         var heights=stockHeights(dimension);scale(scale);
@@ -108,16 +121,16 @@ public final class StockGeneratorRenderer {
         Area map=area==null?HERE:area;
         var positions=plan(view,map,cut,scale);
         final String selected=dimension;
-        return generated(in,seed,selected,heights,positions,false,ground->{
+        return generated(in,seed,selected,heights,positions,false,shared,witness,ground->{
             Path region=ground.region;
             if(cut!=null){
                 var drawn=SavedMapRenderer.drawSlice(region,selected,view,line,cut.heights(),scale,filter);
                 if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated slice could not be read");
-                return new Drawn(drawn.image(),null,drawn.cut(),drawn.chunks(),positions.size());
+                return new Drawn(drawn.image(),null,drawn.cut(),drawn.chunks(),positions.size(),ground.receipt());
             }
             var drawn=SavedMapRenderer.draw(region,selected,view,map,scale,filter);
             if(drawn.chunks()==0||drawn.unreadable()!=0||drawn.newer()!=0)throw new IOException("generated map could not be read");
-            return new Drawn(drawn.image(),drawn.area(),null,drawn.chunks(),positions.size());
+            return new Drawn(drawn.image(),drawn.area(),null,drawn.chunks(),positions.size(),ground.receipt());
         });
     }
 
@@ -132,10 +145,19 @@ public final class StockGeneratorRenderer {
     }
 
     /** Actual generated scene and (when asked for) selected generated start. */
-    public record SceneDrawn(SavedSceneRenderer.Drawn drawn,SavedSceneRenderer.Selection selection){}
+    public record SceneDrawn(SavedSceneRenderer.Drawn drawn,SavedSceneRenderer.Selection selection,GenerationReceipt generation){
+        public SceneDrawn(SavedSceneRenderer.Drawn drawn,SavedSceneRenderer.Selection selection){
+            this(drawn,selection,new GenerationReceipt(drawn.chunks(),0,0,0,0,0,0));
+        }
+    }
     public static SceneDrawn renderScene(Inputs in,long seed,String dimension,View view,Area area,
                                         HeightRange y,Camera camera,int width,int height,RenderBlockFilter filter,
                                         boolean boxes,String structure)throws IOException{
+        return renderScene(in,seed,dimension,view,area,y,camera,width,height,filter,boxes,structure,true,null);
+    }
+    static SceneDrawn renderScene(Inputs in,long seed,String dimension,View view,Area area,
+                                        HeightRange y,Camera camera,int width,int height,RenderBlockFilter filter,
+                                        boolean boxes,String structure,boolean shared,java.util.function.Consumer<ChunkPos> witness)throws IOException{
         Objects.requireNonNull(in);Objects.requireNonNull(camera);Objects.requireNonNull(view);
         String selected=ClimateRouter.qualified(dimension);
         var heights=stockHeights(selected);
@@ -144,7 +166,7 @@ public final class StockGeneratorRenderer {
         final String id=structure==null?null:SavedSceneRenderer.structureId(structure);
         var positions=id==null?scenePositions(map):structureSearchPositions(map);
         if(y!=null&&!y.meets(heights))throw new IllegalArgumentException(selected+" has no blocks at the requested heights");
-        return generated(in,seed,selected,heights,positions,boxes,ground->{
+        return generated(in,seed,selected,heights,positions,boxes,shared,witness,ground->{
             Area drawArea=map;
             HeightRange drawRange=y;
             List<ChunkPos> drawing=positions;
@@ -163,19 +185,19 @@ public final class StockGeneratorRenderer {
             var drawn=SavedSceneRenderer.draw(ground.region,selected,view,drawArea,drawRange,camera,width,height,filter,boxes);
             if(drawn.chunks()!=drawing.size()||drawn.unreadable()!=0||drawn.newer()!=0)
                 throw new IOException("generated 3D scene could not be read completely");
-            return new SceneDrawn(drawn,selection);
+            return new SceneDrawn(drawn,selection,ground.receipt());
         });
     }
 
     @FunctionalInterface private interface PrivatePicture<T>{T draw(PrivateGround ground)throws IOException;}
     private static <T> T generated(Inputs in,long seed,String dimension,HeightRange heights,List<ChunkPos> positions,
-                                   boolean retainReferences,PrivatePicture<T> picture)throws IOException{
+                                   boolean retainReferences,boolean shared,java.util.function.Consumer<ChunkPos> witness,PrivatePicture<T> picture)throws IOException{
         var generator=generator(in,dimension,seed);
         var level=generator.level();
         if(level.minY()!=heights.low()||level.topExclusive()-1!=heights.high())throw new IOException("stock generator height differs from pinned bounds");
         Path temp=Files.createTempDirectory("calcite-render-generator-");
         try{
-            var ground=new PrivateGround(Files.createDirectories(temp.resolve("region")),generator,retainReferences);
+            var ground=new PrivateGround(Files.createDirectories(temp.resolve("region")),generator,retainReferences,shared,witness);
             ground.make(positions);
             return picture.draw(ground);
         }finally{
@@ -190,24 +212,71 @@ public final class StockGeneratorRenderer {
         private final StockWorldGeneration generator;
         private final Set<ChunkPos> made=new HashSet<>();
         private final Map<ChunkPos,List<SceneStructureIndex.Reference>> refs;
-        PrivateGround(Path region,StockWorldGeneration generator,boolean retainReferences){
-            this.region=region;this.generator=generator;refs=retainReferences?new HashMap<>():null;
+        private final boolean shared;
+        private final java.util.function.Consumer<ChunkPos> witness;
+        private int sharedFeatures,sharedTerrain,terrainSteps,proofs,adapted,verified;
+        PrivateGround(Path region,StockWorldGeneration generator,boolean retainReferences,boolean shared,
+                      java.util.function.Consumer<ChunkPos> witness){
+            this.region=region;this.generator=generator;this.shared=shared;this.witness=witness;
+            refs=retainReferences?new HashMap<>():null;
         }
+        GenerationReceipt receipt(){return new GenerationReceipt(made.size(),sharedFeatures,sharedTerrain,terrainSteps,proofs,adapted,verified);}
         void make(Collection<ChunkPos> positions)throws IOException{
-            for(var pos:positions){
-                if(made.contains(pos))continue;
-                var cohort=generator.begin(pos);
-                while(cohort.advance()){}
-                var decorated=cohort.take().orElseThrow(()->new IOException("chunk generation did not complete at "+pos));
-                if(!cohort.lateDecorations().isEmpty())throw new IOException("fresh generator unexpectedly prepared late saved writes");
-                var full=FreshStockLighting.finishStorage(pos,decorated,generator.sky(),SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock());
-                try(var file=AnvilRegionFile.open(region,pos.regionX(),pos.regionZ(),true)){
-                    if(!file.diagnostics().isEmpty()||file.hasChunk(pos))throw new IOException("unexpected scratch Anvil slot "+pos);
-                    full.document().writeTo(file,AnvilCompression.DEFLATE,0);
+            // The caller owns native position order: a sliced line, the region
+            // scan, selected box, or the already-collected outside references.
+            // Pair only consecutive missing adjacent positions; never acquire an
+            // extra output position or recurse into the outside owners' refs.
+            var ordered=positions.iterator();
+            var queued=nextMissing(ordered,null);
+            while(queued!=null){
+                var pos=queued;
+                var next=shared?nextMissing(ordered,pos):null;
+                if(next!=null&&Math.abs((long)pos.x()-next.x())+Math.abs((long)pos.z()-next.z())==1){
+                    var admitted=generator.detachedPair(List.of(pos,next));
+                    if(admitted.isPresent()){
+                        var pair=admitted.orElseThrow();
+                        store(pos,Objects.requireNonNull(pair.bodies().get(pos)));
+                        store(next,Objects.requireNonNull(pair.bodies().get(next)));
+                        if(pair.sharedFeatures())sharedFeatures++;else sharedTerrain++;
+                        terrainSteps+=pair.terrainSteps();proofs+=pair.provedStructureBases();
+                        adapted+=pair.adaptedBases();verified+=pair.verifiedStructureBases();
+                    }else{
+                        store(pos,generate(pos));store(next,generate(next));
+                    }
+                    queued=nextMissing(ordered,null);
+                }else{
+                    store(pos,generate(pos));
+                    queued=next!=null?next:nextMissing(ordered,null);
                 }
-                made.add(pos);
-                if(refs!=null)refs.put(pos,SceneStructureIndex.read(pos,full.document().tag().children().get("structures")).refs());
             }
+        }
+        private ChunkPos nextMissing(Iterator<ChunkPos> ordered,ChunkPos current){
+            while(ordered.hasNext()){
+                var pos=ordered.next();
+                if(!made.contains(pos)&&!pos.equals(current))return pos;
+            }
+            return null;
+        }
+        private FreshStockLighting.Storage generate(ChunkPos pos)throws IOException{
+            var cohort=generator.begin(pos);
+            for(;;){
+                if(Thread.currentThread().isInterrupted())throw new IOException("render generation canceled at "+pos);
+                if(!cohort.advance())break;
+            }
+            var decorated=cohort.take().orElseThrow(()->new IOException("chunk generation did not complete at "+pos));
+            if(!cohort.lateDecorations().isEmpty())throw new IOException("fresh generator unexpectedly prepared late saved writes");
+            return FreshStockLighting.finishStorage(pos,decorated,generator.sky(),SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock());
+        }
+        private void store(ChunkPos pos,FreshStockLighting.Storage full)throws IOException{
+            if(!pos.equals(full.document().position())||made.contains(pos))
+                throw new IOException("unexpected scratch generation body "+pos);
+            try(var file=AnvilRegionFile.open(region,pos.regionX(),pos.regionZ(),true)){
+                if(!file.diagnostics().isEmpty()||file.hasChunk(pos))throw new IOException("unexpected scratch Anvil slot "+pos);
+                full.document().writeTo(file,AnvilCompression.DEFLATE,0);
+            }
+            made.add(pos);
+            if(refs!=null)refs.put(pos,SceneStructureIndex.read(pos,full.document().tag().children().get("structures")).refs());
+            if(witness!=null)witness.accept(pos);
         }
         void makeReferencedOwners(List<ChunkPos> drawing)throws IOException{
             // Native read(scene) collects refs from finished drawing chunks only,

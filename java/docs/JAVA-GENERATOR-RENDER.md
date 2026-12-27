@@ -68,3 +68,51 @@ This is not the native shared pregeneration worker scheduler, a plugin source
 loader, arbitrary plugin worldgen, `--check-generator` cross-worker comparison,
 3D scene/camera, map tag filters, GPU generation or official client proof. The
 source port keeps those distinct features pending. No performance comparison.
+
+### Shared private picture generation
+
+The initial detached renderer regenerated each requested center's
+dependencies separately. Native `render/generate.calx` instead requests
+the picture's centers together. The real Java `PrivateGround` now uses the
+same admitted adjacent-pair owner as the detached checker (see
+`JAVA-GENERATOR-CHECK.md`), for both map/slice and 3D scene routes.
+It consumes the caller's actual requested order with one lookahead, skips
+already saved positions, and pairs only consecutive *missing adjacent*
+centers. Sampled gaps are not filled. A refused pair still runs the two
+ordinary independent owners in that same order. Each completed immutable
+storage result is written into its own scratch Anvil slot; there is no
+shared mutable terrain handed to the picture renderer.
+
+Structure-positive requests use the independently rechecked
+seed/noise/level/source, starts/reference and ordered density inputs of the
+checker owner, not a different structure path. Saved reference discovery
+still observes only finished drawing positions; outside owners are
+requested once in native first-reference order and their references are
+not followed recursively. Selecting a generated structure still searches
+the original area before generating any missing part of its box.
+All image geometry, palette filtering, shading and rasterization remain
+the original saved-renderer implementations.
+
+The generation receipt records the actual successful shared feature/terrain
+pairs and private Anvil centers, including separately requested outside
+owners. It does not count inferred work as generated terrain and is not an
+elapsed speed measurement. The ordinary public render route uses the
+shared owner; the package-private comparison seam can force the former
+independent path and record actual publication order for tests.
+
+`SharedGeneratorRenderTest` runs the actual renderer both ways: shaded
+End block map (including native north-row requests, four positions, two
+shared pairs and 540 generated terrain bases), the public map route,
+filtered reversed End spike cut (225 shared bases with independent
+feature cuts), a two-position nonadjacent sampled height map (no extra
+positions or pair), and both the outside-reference and explicitly selected
+Nether fossil scenes. All six PNG encodings are byte-identical against
+the independent owner: 12,738 pixels, 2,631 PNG bytes. Actual physical
+publication orders agree exactly. The structure scenes each use 270
+proven bases, four adapted, 450 independently verified structure receipts
+and three total private writes. Outside order is (-12,-1),(-11,-1),
+(-12,0), and selected order is (-12,0),(-11,0),(-12,-1). The extra
+position in each case is precisely the separately requested native owner
+or selected box extent, not a broader generation area. This validates
+the real Java picture routes and source geometry, not a new independent
+native executable image comparison.

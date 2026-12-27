@@ -55,9 +55,15 @@ final class StockStoragePath {
     private record Operation(Edit edit,List<Tag> sources,int index) {}
 
     static CompoundTag merge(CompoundTag base,CompoundTag add) {
-        var fields=new LinkedHashMap<>(base.children());
-        add.children().forEach((k,v)->fields.put(k,v instanceof CompoundTag b&&fields.get(k) instanceof CompoundTag a?merge(a,b):v));
-        return new CompoundTag(fields);
+        LinkedHashMap<String,Tag> fields=null;
+        for(var entry:add.children().entrySet()){
+            String key=entry.getKey();Tag prior=base.children().get(key),value=entry.getValue();
+            Tag next=value instanceof CompoundTag b&&prior instanceof CompoundTag a?merge(a,b):value;
+            if(sameLeaf(prior,next))continue;
+            if(fields==null)fields=new LinkedHashMap<>(base.children());
+            fields.put(key,next);
+        }
+        return fields==null?base:new CompoundTag(fields);
     }
 
     // Keep parser syntax and storage budgets independent of the evaluator.
@@ -132,12 +138,12 @@ final class StockStoragePath {
                 return true;
             }
             if(expected instanceof ListTag want&&actual instanceof ListTag have){
-                var wanted=elements(want);var available=elements(have);
-                if(wanted.isEmpty())return available.isEmpty();
-                if(available.size()<wanted.size())return false;
-                for(Tag w:wanted){
-                    boolean hit=false;
-                    for(Tag h:available)if(test(w,h)){hit=true;break;}
+                int wanted=want.elements().size(),available=have.elements().size();
+                if(wanted==0)return available==0;
+                if(available<wanted)return false;
+                for(int i=0;i<wanted;i++){
+                    var w=logicalItem(want,i);boolean hit=false;
+                    for(int j=0;j<available;j++)if(test(w,logicalItem(have,j))){hit=true;break;}
                     if(!hit)return false;
                 }
                 return true;
@@ -171,39 +177,32 @@ final class StockStoragePath {
             return;
         }
         if(step.pattern()!=null&&!(value instanceof ListTag))return;
-        if(!search.keeps()){
-            // Count arrays directly; numeric leaves cannot own any later
-            // NbtPath step. No per-element wrapper/collection allocation.
-            int size=primitiveSize(value);
-            if(size>=0){
-                if(at+1==path.size())search.count+=step.all()?size:(index(step.index(),size)>=0?1:0);
+        if(value instanceof ListTag list){
+            int n=list.elements().size();
+            if(!search.keeps()&&at+1==path.size()&&step.pattern()==null){
+                search.count+=step.all()?n:(index(step.index(),n)>=0?1:0);
                 return;
             }
-            if(value instanceof ListTag list){
-                var items=list.elements();
-                if(at+1==path.size()&&step.pattern()==null){
-                    search.count+=step.all()?items.size():(index(step.index(),items.size())>=0?1:0);
-                    return;
+            // Native Tag.List is already logical. Java's stored list may
+            // contain physical compound wrappers; unwrap exactly one at
+            // the visited element, never build an unrelated full list.
+            if(step.all()||step.pattern()!=null){
+                for(int i=0;i<n;i++){
+                    Tag v=logicalItem(list,i);
+                    if(step.pattern()==null||match.test(step.pattern(),v))find(v,path,at+1,search,match);
                 }
-                // Native logical compound lists unwrap as each item is read;
-                // the counting path need not allocate a second list first.
-                if(step.all()||step.pattern()!=null){
-                    for(Tag item:items){
-                        Tag v=wrapper(item)?((CompoundTag)item).children().get(""):item;
-                        if(step.pattern()==null||match.test(step.pattern(),v))find(v,path,at+1,search,match);
-                    }
-                }else{
-                    int i=index(step.index(),items.size());
-                    if(i>=0){
-                        Tag item=items.get(i);
-                        find(wrapper(item)?((CompoundTag)item).children().get(""):item,path,at+1,search,match);
-                    }
-                }
-                return;
+            }else{
+                int i=index(step.index(),n);
+                if(i>=0)find(logicalItem(list,i),path,at+1,search,match);
             }
+            return;
         }
         int arraySize=primitiveSize(value);
         if(arraySize>=0){
+            if(!search.keeps()){
+                if(at+1==path.size())search.count+=step.all()?arraySize:(index(step.index(),arraySize)>=0?1:0);
+                return;
+            }
             int i=step.all()?-1:index(step.index(),arraySize);
             if(step.all()?arraySize==0:i<0)return;
             if(at+1!=path.size()){
@@ -212,15 +211,6 @@ final class StockStoragePath {
             }
             if(step.all())for(int n=0;n<arraySize;n++)search.hit(arrayElement(value,n));
             else search.hit(arrayElement(value,i));
-            return;
-        }
-        var values=elements(value);
-        if(values==null)return;
-        if(step.all()||step.pattern()!=null){
-            for(Tag v:values)if(step.pattern()==null||match.test(step.pattern(),v))find(v,path,at+1,search,match);
-        }else{
-            int index=index(step.index(),values.size());
-            if(index>=0)find(values.get(index),path,at+1,search,match);
         }
     }
 
@@ -262,7 +252,7 @@ final class StockStoragePath {
         }
         if(step.key()!=null){
             if(!(current instanceof CompoundTag compound))return new Changed(current,0);
-            Tag child=compound.children().get(step.key());
+            Tag original=compound.children().get(step.key()),child=original;
             if(step.pattern()!=null){
                 if(child==null){
                     if(remove||last&&set)return new Changed(current,0);
@@ -271,6 +261,7 @@ final class StockStoragePath {
             }else if(child==null&&remove)return new Changed(current,0);
             run.found[at]=true;
             var changed=update(child,path,at+1,op,run);
+            if(sameLeaf(original,changed.value()))return new Changed(current,changed.count());
             var fields=new LinkedHashMap<>(compound.children());
             if(changed.value()==null)fields.remove(step.key());
             else fields.put(step.key(),changed.value());
@@ -279,24 +270,18 @@ final class StockStoragePath {
         if(step.pattern()!=null&&!(current instanceof ListTag))return new Changed(current,0);
         int arraySize=primitiveSize(current);
         if(arraySize>=0)return updatePrimitive(current,arraySize,step,at,last,op,run);
-        var values=elements(current);
-        if(values==null)return new Changed(current,0);
-        if(step.pattern()!=null){
-            var result=new ArrayList<Tag>(values.size());int count=0;boolean hit=false;
-            for(Tag before:values){
-                if(!run.match.test(step.pattern(),before)){result.add(before);continue;}
-                hit=true;run.found[at]=true;
-                var changed=update(before,path,at+1,op,run);
-                count+=changed.count();if(changed.value()!=null)result.add(changed.value());
-            }
-            if(!hit&&!remove&&(!last||!set||values.isEmpty())){
-                run.found[at]=true;
-                var changed=update(last&&set?null:step.pattern(),path,at+1,op,run);
-                count+=changed.count();if(changed.value()!=null)result.add(changed.value());
-            }
-            return new Changed(logicalList(result),count);
+        if(!(current instanceof ListTag list))return new Changed(current,0);
+        int n=list.elements().size();
+        if(step.pattern()==null&&!step.all()){
+            int i=index(step.index(),n);
+            if(i<0)return new Changed(current,0);
+            run.found[at]=true;
+            Tag before=logicalItem(list,i);
+            var changed=update(before,path,at+1,op,run);
+            if(sameLeaf(before,changed.value())&&canonicalList(list))return new Changed(current,changed.count());
+            return new Changed(replaceListItem(list,i,changed.value()),changed.count());
         }
-        if(values.isEmpty()&&step.all()&&op.edit()!=Edit.REMOVE) {
+        if(n==0&&step.pattern()==null&&step.all()&&!remove){
             // Native getOrCreateTag makes one suitable element for [] on a
             // previously empty list. For a last set, the element is the value.
             run.found[at]=true;
@@ -304,18 +289,94 @@ final class StockStoragePath {
             return changed.value()==null?new Changed(current,changed.count()):
                     new Changed(logicalList(List.of(changed.value())),changed.count());
         }
-        int only=step.all()?-1:index(step.index(),values.size());
-        if(!step.all()&&only<0)return new Changed(current,0);
-        var result=new ArrayList<Tag>(values.size());int count=0;
-        for(int i=0;i<values.size();i++){
-            Tag before=values.get(i);
-            if(!step.all()&&i!=only){result.add(before);continue;}
+        // Only allocate the staged list after the first actual changed
+        // element. Until then, the immutable parent's physical children are
+        // already the native logical traversal's source.
+        ArrayList<Tag> result=null;int count=0;boolean hit=false;
+        for(int i=0;i<n;i++){
+            Tag before=logicalItem(list,i),after=before;
+            if(step.pattern()==null||run.match.test(step.pattern(),before)){
+                hit=true;run.found[at]=true;
+                var change=update(before,path,at+1,op,run);
+                after=change.value();count+=change.count();
+            }
+            if(result==null&&!sameLeaf(before,after))result=copyLogicalPrefix(list,i,n);
+            if(result!=null&&after!=null)result.add(after);
+        }
+        if(step.pattern()!=null&&!hit&&!remove&&(!last||!set||n==0)){
             run.found[at]=true;
-            var changed=update(before,path,at+1,op,run);
+            var changed=update(last&&set?null:step.pattern(),path,at+1,op,run);
             count+=changed.count();
-            if(changed.value()!=null)result.add(changed.value());
+            if(changed.value()!=null){
+                if(result==null)result=copyLogicalPrefix(list,n,n+1);
+                result.add(changed.value());
+            }
+        }
+        if(result==null){
+            if(canonicalList(list))return new Changed(current,count);
+            result=copyLogicalPrefix(list,n,n);
         }
         return new Changed(logicalList(result),count);
+    }
+
+    private static ArrayList<Tag> copyLogicalPrefix(ListTag list,int end,int capacity){
+        var result=new ArrayList<Tag>(capacity);
+        for(int i=0;i<end;i++)result.add(logicalItem(list,i));
+        return result;
+    }
+    private static boolean canonicalList(ListTag list){
+        int n=list.elements().size();
+        if(n==0)return list.elementType()==0;
+        if(list.elementType()!=10)return true;
+        int type=logicalItem(list,0).type();boolean mixed=false;
+        for(int i=0;i<n;i++){
+            Tag logical=logicalItem(list,i),raw=list.elements().get(i);
+            if(logical.type()!=type)mixed=true;
+            if(!canonicalCompoundElement(raw,logical))return false;
+        }
+        return mixed||type==10;
+    }
+    private static boolean canonicalCompoundElement(Tag raw,Tag logical){
+        return logical instanceof CompoundTag&&!wrapper(logical)?raw==logical:wrapper(raw);
+    }
+    /** Reuse the immutable physical backing element references when an
+     * indexed edit keeps a canonical list's raw element type. Determine
+     * the new type in logical order, including collapse after removal. */
+    private static ListTag replaceListItem(ListTag list,int index,Tag next){
+        int n=list.elements().size(),length=n-(next==null?1:0);
+        if(length==0)return new ListTag(0,List.of());
+        if(list.elementType()!=10&&(next==null||next.type()==list.elementType())){
+            var physical=new ArrayList<>(list.elements());
+            if(next==null)physical.remove(index);else physical.set(index,next);
+            return new ListTag(list.elementType(),physical);
+        }
+        int type=0;boolean mixed=false,canonical=list.elementType()==10;
+        for(int i=0;i<n;i++){
+            if(i==index&&next==null)continue;
+            Tag logical=i==index?next:logicalItem(list,i);
+            if(type==0)type=logical.type();else if(type!=logical.type())mixed=true;
+            if(i!=index&&canonical&&!canonicalCompoundElement(list.elements().get(i),logical))canonical=false;
+        }
+        if((mixed||type==10)&&canonical){
+            var raw=new ArrayList<>(list.elements());
+            if(next==null)raw.remove(index);else raw.set(index,wrapLogical(next));
+            return new ListTag(10,raw);
+        }
+        var values=new ArrayList<Tag>(length);
+        for(int i=0;i<n;i++){
+            if(i==index){if(next!=null)values.add(next);}
+            else values.add(logicalItem(list,i));
+        }
+        return logicalList(values);
+    }
+    /** Identity or exact leaf bytes; do not reuse Compound/List values on
+     * equals(), which can ignore map insertion order or wrapper spelling. */
+    private static boolean sameLeaf(Tag left,Tag right){
+        if(left==right)return true;
+        if(left==null||right==null||left.type()!=right.type()||left instanceof CompoundTag||left instanceof ListTag)return false;
+        if(left instanceof FloatTag a&&right instanceof FloatTag b)return Float.floatToRawIntBits(a.value())==Float.floatToRawIntBits(b.value());
+        if(left instanceof DoubleTag a&&right instanceof DoubleTag b)return Double.doubleToRawLongBits(a.value())==Double.doubleToRawLongBits(b.value());
+        return left.equals(right);
     }
 
     /** Native numeric array set/remove operates on the primitive value
@@ -405,7 +466,7 @@ final class StockStoragePath {
         return switch(op.edit()){
             case SET -> {
                 Tag v=op.sources().getLast();
-                yield new Changed(v,logicalEquals(current,v)?0:1);
+                yield new Changed(sameLeaf(current,v)?current:v,logicalEquals(current,v)?0:1);
             }
             case REMOVE -> new Changed(null,current==null?0:1);
             case MERGE -> {
@@ -474,19 +535,7 @@ final class StockStoragePath {
     }
     static List<Tag> elements(Tag value) {
         if(value instanceof ListTag list){
-            // Native Tag.List reads a binary compound-list element through
-            // addAndUnwrap. Unwrap precisely one level: a logical literal
-            // compound whose sole key is empty has a second wrapper on disk.
-            if(list.elementType()!=10)return list.elements();
-            ArrayList<Tag> logical=null;
-            for(int i=0;i<list.elements().size();i++){
-                Tag item=list.elements().get(i);
-                if(wrapper(item)){
-                    if(logical==null)logical=new ArrayList<>(list.elements());
-                    logical.set(i,((CompoundTag)item).children().get(""));
-                }
-            }
-            return logical==null?list.elements():logical;
+            return list.elementType()==10?new LogicalListView(list):list.elements();
         }
         var out=new ArrayList<Tag>();
         if(value instanceof ByteArrayTag array)for(byte n:array.value())out.add(new ByteTag(n));
@@ -494,6 +543,19 @@ final class StockStoragePath {
         else if(value instanceof LongArrayTag array)for(long n:array.value())out.add(new LongTag(n));
         else return null;
         return out;
+    }
+    private static final class LogicalListView extends java.util.AbstractList<Tag> implements java.util.RandomAccess{
+        private final ListTag list;
+        LogicalListView(ListTag list){this.list=list;}
+        @Override public Tag get(int i){return logicalItem(list,i);}
+        @Override public int size(){return list.elements().size();}
+    }
+    private static Tag logicalItem(ListTag list,int index){
+        Tag item=list.elements().get(index);
+        return list.elementType()==10&&wrapper(item)?((CompoundTag)item).children().get(""):item;
+    }
+    private static Tag wrapLogical(Tag value){
+        return !(value instanceof CompoundTag)||wrapper(value)?new CompoundTag(Map.of("",value)):value;
     }
     private static boolean wrapper(Tag item){
         return item instanceof CompoundTag c&&c.children().size()==1&&c.children().containsKey("");
@@ -528,9 +590,9 @@ final class StockStoragePath {
             return true;
         }
         if(left instanceof ListTag a&&right instanceof ListTag b){
-            var x=elements(a);var y=elements(b);
-            if(x.size()!=y.size())return false;
-            for(int i=0;i<x.size();i++)if(!logicalEquals(x.get(i),y.get(i)))return false;
+            int n=a.elements().size();
+            if(n!=b.elements().size())return false;
+            for(int i=0;i<n;i++)if(!logicalEquals(logicalItem(a,i),logicalItem(b,i)))return false;
             return true;
         }
         return left.equals(right);

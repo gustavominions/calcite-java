@@ -406,6 +406,12 @@ public final class LiveItemEntities {
     }
     private FixedMapReceiptTick fixedMapTick=frame->{};
     private java.util.function.IntConsumer fixedMapObserved=id->{};
+    private java.util.function.BiConsumer<Integer,Boolean> frameMapObservation;
+    void bindFrameMapObservation(java.util.function.BiConsumer<Integer,Boolean> completed){
+        check();if(!trackFixedFrames||!columns.isEmpty()||frameMapObservation!=null)
+            throw new IllegalStateException("frame map observation must bind before activation");
+        frameMapObservation=Objects.requireNonNull(completed);
+    }
     private java.util.function.Consumer<FixedFramePresentation.LoadSound> fixedFrameLoadSound=sound->{};
     void bindFixedFrameLoadSounds(java.util.function.Consumer<FixedFramePresentation.LoadSound> sink){
         check();if(!trackFixedFrames||!columns.isEmpty())throw new IllegalStateException("frame load sounds must bind before activation");
@@ -427,22 +433,36 @@ public final class LiveItemEntities {
     }
     /** Read-only denial evidence from the held entity sidecar, even where
      * unsupported nonfixed/frame-stack/passenger rows stay untouched. */
-    private void observePhysicalFrameMaps(CompoundTag row,int depth){
+    private void observePhysicalFrameMaps(CompoundTag row,int depth,List<Integer> observed){
         var fields=row.children();
         if(fields.get("id") instanceof StringTag name&&
                 (name.value().equals("minecraft:item_frame")||name.value().equals("minecraft:glow_item_frame")||
                  name.value().equals("item_frame")||name.value().equals("glow_item_frame"))&&
-                fields.get("Item") instanceof CompoundTag item&&item.children().get("components") instanceof CompoundTag patch){
+                fields.get("Item") instanceof CompoundTag item){
+            Tag raw=item.children().get("components") instanceof CompoundTag patch?patch.children().get("minecraft:map_id"):null;
             // Codec.INT is Number.intValue: float/double truncate, long narrows.
-            int id=switch(patch.children().get("minecraft:map_id")){
+            int id=switch(raw){
                 case ByteTag n->n.value();case ShortTag n->n.value();case IntTag n->n.value();
                 case LongTag n->(int)n.value();case FloatTag n->(int)n.value();case DoubleTag n->(int)n.value();
                 case null,default->-1;
             };
-            if(id>=0)fixedMapObserved.accept(id);
+            if(id>=0){
+                if(observed!=null)observed.add(id);
+                fixedMapObserved.accept(id);
+            }else if(frameMapObservation!=null){
+                // A legacy/malformed physical filled map whose ID
+                // cannot be linked is not an affirmative managed view.
+                boolean mapLike=item.children().get("id") instanceof StringTag itemName&&ScalarItemStacks.stockFilledMap(
+                        itemName.value().contains(":")?itemName.value():"minecraft:"+itemName.value());
+                if(raw!=null||mapLike)frameMapObservation.accept(-1,false);
+            }
         }
-        if(depth<64&&fields.get("Passengers") instanceof ListTag passengers)
-            for(var child:passengers.elements())if(child instanceof CompoundTag saved)observePhysicalFrameMaps(saved,depth+1);
+        if(fields.get("Passengers") instanceof ListTag passengers){
+            if(depth<64){
+                for(var child:passengers.elements())if(child instanceof CompoundTag saved)observePhysicalFrameMaps(saved,depth+1,observed);
+            }else if(frameMapObservation!=null&&!passengers.elements().isEmpty())
+                frameMapObservation.accept(-1,false); // unobserved nested rows: fail coexistence closed
+        }
     }
     private final Map<UUID,Item> items = new LinkedHashMap<>();
     private final Map<ChunkPos,java.util.TreeMap<Long,Item>> itemColumns=new HashMap<>();
@@ -580,9 +600,15 @@ public final class LiveItemEntities {
                 if(uuid!=null&&!roots.add(uuid))duplicatedRoots.add(uuid);
             }
         }
+        var allObserved=frameMapObservation==null?null:new HashSet<Integer>();
+        var observed=frameMapObservation==null?null:new ArrayList<Integer>();
+        boolean completed=false;
         try {
         for (var row : snapshot.entities()) {
-            if(trackFixedFrames)observePhysicalFrameMaps(row,0);
+            if(observed!=null)observed.clear();
+            int viewsBefore=frameViews.size();
+            try {
+            if(trackFixedFrames)observePhysicalFrameMaps(row,0,observed);
             if(selectorNestedRoot(row.children()))selectorRiderUncertainty=true;
             // Source read_entity constructs a cushion and consumes its
             // native entity ID and seed before Hanging.tick can discard it.
@@ -641,6 +667,25 @@ public final class LiveItemEntities {
             if (items.containsKey(item.uuid) || !seen.add(item.uuid))
                 throw new IOException("duplicate item UUID in entity section");
             loaded.add(item);
+            } finally {
+                if(observed!=null){
+                    int admitted=-1;
+                    if(frameViews.size()==viewsBefore+1){
+                        var stack=frameViews.getLast().mapStack();
+                        if(stack!=null&&stack.patch().size()==1&&stack.patch().getFirst().component()==Component.MAP_ID&&
+                                stack.patch().getFirst().value() instanceof NumberValue id)admitted=id.value();
+                    }
+                    // Only this exact root's one observed map stack
+                    // received a real managed fixed-frame view. A
+                    // skipped/nested/duplicate/unsupported row never
+                    // gains drawing authority from another valid frame.
+                    boolean managed=observed.size()==1&&admitted>=0&&observed.getFirst()==admitted;
+                    for(int id:observed){allObserved.add(id);frameMapObservation.accept(id,managed);}
+                    if(admitted>=0&&!observed.contains(admitted)){
+                        allObserved.add(admitted);frameMapObservation.accept(admitted,false);
+                    }
+                }
+            }
         }
         // Read-only projection; the original rows remain untouched in the sidecar.
         column.frames=FixedFrameSignals.read(pos,column.untouched);
@@ -677,7 +722,9 @@ public final class LiveItemEntities {
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
         if(!column.keptLocal.isEmpty())keptLocalColumns.add(pos);
         for (var item : loaded) admit(item);
+        completed=true;
         } finally {
+            if(!completed&&allObserved!=null)for(int id:allObserved)frameMapObservation.accept(id,false);
             if(!columns.containsKey(pos))for(var view:frameViews)if(view.mapStack()!=null)leaveFrameMap.accept(view);
         }
     }

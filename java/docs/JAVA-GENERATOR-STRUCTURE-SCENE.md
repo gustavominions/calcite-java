@@ -77,3 +77,12 @@ palette decoding matches both independent raw-derived scenes across
 owner remains separate from the renderer (identical entity data by
 position). The optional strict native scene comparator remains an exact
 pixel gate, not an approximate or normalized visual comparison.
+
+The later private picture generation owner also uses the proven adjacent
+terrain receipt for generated structure scenes. In the actual seed 42
+normal-stock Nether fossil case, drawing the two northern chunks requests
+the one outside fossil owner only; selecting the fossil from the south
+requests the one missing northern box column. The subsequent scene
+renderer receives the same finished physical files and structure
+geometry as the independent owner. No recursive reference generation,
+broader structure support or live world mutation is implied.

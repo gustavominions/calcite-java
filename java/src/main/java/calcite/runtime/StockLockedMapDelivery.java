@@ -52,6 +52,12 @@ final class StockLockedMapDelivery {
     private final ArrayList<FrameDrawGuard> frameDrawGuards=new ArrayList<>();
     private final Set<Integer> refused=new HashSet<>(),unreadable=new HashSet<>();
     private final Set<Integer> observedPhysicalFrameMaps=new HashSet<>();
+    // Cartography's observation remains monotonic. Drawing coexistence
+    // additionally needs each observed row resolved by its actual
+    // physical managed view, never by a convenient other frame.
+    private final Set<Integer> managedFrameHistory=new HashSet<>(),unmanagedFrameMaps=new HashSet<>();
+    private final Map<Integer,Integer> pendingFrameObservations=new HashMap<>();
+    private boolean unknownFrameObservation;
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("map recipient owner thread");}
@@ -61,7 +67,24 @@ final class StockLockedMapDelivery {
             throw new IllegalStateException("not a fresh saved-decoration lock");
         savedDecorationLocks.put(id,new SavedDecorationLock(data,List.copyOf(marks),frames));
     }
-    void notePhysicalMapFrame(int id){check();if(id>=0)observedPhysicalFrameMaps.add(id);}
+    void notePhysicalMapFrame(int id){
+        check();if(id>=0){observedPhysicalFrameMaps.add(id);unmanagedFrameMaps.add(id);}
+    }
+    private void noteManagedFrameObservation(int id){
+        check();if(id>=0){
+            observedPhysicalFrameMaps.add(id);pendingFrameObservations.merge(id,1,Integer::sum);
+        }
+    }
+    private void completeFrameObservation(int id,boolean managed){
+        check();if(id<0){unknownFrameObservation=true;return;}
+        observedPhysicalFrameMaps.add(id);
+        Integer pending=pendingFrameObservations.get(id);
+        if(pending!=null){
+            if(pending==1)pendingFrameObservations.remove(id);else pendingFrameObservations.put(id,pending-1);
+        }
+        if(!managed||pending==null)unmanagedFrameMaps.add(id);
+        else managedFrameHistory.add(id);
+    }
     boolean savedOnlyLockSource(int id){
         check();
         var current=state.get(id);
@@ -220,8 +243,10 @@ final class StockLockedMapDelivery {
         }
     }
     private boolean dryEligible(MapStack row,StockMapScaling.MapData map,Carrier carrier){
-        return carrier.dry!=null&&map.dryRasterSource()&&!observedPhysicalFrameMaps.contains(row.id())&&
-                row.target()==null&&!row.unsupportedNamed();
+        return carrier.dry!=null&&map.dryRasterSource()&&row.target()==null&&!row.unsupportedNamed()&&
+                (!observedPhysicalFrameMaps.contains(row.id())||
+                        managedFrameHistory.contains(row.id())&&!pendingFrameObservations.containsKey(row.id())&&
+                                managedDrawOwners(row.id(),map));
     }
     private boolean draw(MapState held,Carrier carrier,MapStack row){
         if(held.data.locked()||!row.hand())return true;
@@ -267,9 +292,42 @@ final class StockLockedMapDelivery {
      * republish a stale raster after an unproved ordinary inventory turn.
      * All existing frame/holder owners share the irreversible refusal. */
     private boolean frameRasterSafe(int id,StockMapScaling.MapData data){
-        if(data.locked()||!possibleFrameRasterDraw(id,data))return true;
+        return frameRasterSafe(id,data,false);
+    }
+    /** A possible drawing hand must be an actual matching ordinary
+     * carrier with its owner-local terrain path, not an unbound or
+     * detached pre-admission inventory/pose observation. */
+    private boolean compatibleDrawingCarrier(int id,StockMapScaling.MapData data,Carrier carrier){
+        if(carrier.dry==null||carrier.inventory==null||!carrier.inPlay.getAsBoolean())return false;
+        var pose=carrier.pose();
+        if(pose==null||!data.dimension().equals(pose.dimension()))return false;
+        var inv=carrier.inventory.inventory();
+        if(hasMapId(inv.worn(Equipment.MAINHAND),id))return false;
+        var selected=map(inv.slot(carrier.inventory.selected(),carrier.inventory.selected()),true);
+        var offhand=map(inv.worn(Equipment.OFFHAND),true);
+        return (selected==null||selected.id()!=id||selected.target()==null&&!selected.unsupportedNamed())&&
+                (offhand==null||offhand.id()!=id||offhand.target()==null&&!offhand.unsupportedNamed());
+    }
+    private boolean managedDrawOwners(int id,StockMapScaling.MapData data){
+        if(!data.tracking()||!data.dryRasterSource()||unknownFrameObservation||unmanagedFrameMaps.contains(id))
+            return false;
+        for(var c:carriers)
+            if(possibleHandDraw(id,data,c.inventory,c.inPlay,c::pose)&&!compatibleDrawingCarrier(id,data,c))return false;
+        for(var guard:frameDrawGuards){
+            if(!possibleHandDraw(id,data,guard.inventory,guard.active,guard.pose))continue;
+            var pose=validPose(guard.pose.get());boolean matched=false;
+            for(var c:carriers)if(c.inventory==guard.inventory&&pose!=null&&pose.equals(c.pose())&&compatibleDrawingCarrier(id,data,c)){
+                matched=true;break;
+            }
+            if(!matched)return false;
+        }
+        return true;
+    }
+    private boolean frameRasterSafe(int id,StockMapScaling.MapData data,boolean managed){
+        if(data.locked()||!possibleFrameRasterDraw(id,data)||managed&&managedDrawOwners(id,data))return true;
         refused.add(id);state.remove(id);return false;
     }
+
     /** A deliberately narrow saved-only frame map. Tracking FRAME icons
      * remain out. An unlocked nontracking map may only be published
      * while no actual current hand can possibly read a drawing cell. */
@@ -295,14 +353,18 @@ final class StockLockedMapDelivery {
 
     /** Replace an existing canonical saved frame only in the map's
      * actual stock dimension. New anchors need the managed receipt
-     * path and its reservation; guest labels and drawing stay out. */
+     * path and its reservation; guest labels stay out. In-range draw
+     * requires the complete actual managed-holder proof. */
     boolean fixedFrameMapEligible(int id,String dimension,calcite.game.BlockPos anchor){
+        return fixedFrameMapEligible(id,dimension,anchor,false);
+    }
+    private boolean fixedFrameMapEligible(int id,String dimension,calcite.game.BlockPos anchor,boolean managed){
         if(fixedFrameMapEligible(id))return true;
         check();
         if(id<0||refused.contains(id)||unreadable.contains(id)||savedDecorationLocks.containsKey(id))return false;
         var data=read(id);
         if(data==null||!data.dimension().equals(dimension)||!data.replaceableFrameAt(anchor)||
-                !frameRasterSafe(id,data)||!maps.frameWritable(id,data))return false;
+                !frameRasterSafe(id,data,managed)||!maps.frameWritable(id,data))return false;
         var held=state.get(id);
         return held==null||held.data==data&&!held.partialSavedProjection;
     }
@@ -316,7 +378,7 @@ final class StockLockedMapDelivery {
         if(id<0||refused.contains(id)||unreadable.contains(id)||savedDecorationLocks.containsKey(id))return false;
         var data=read(id);
         if(data==null||!data.dimension().equals(dimension)||!data.replaceableFrameSource()||data.frameEntity(anchor)>=0||
-                !frameRasterSafe(id,data))return false;
+                !frameRasterSafe(id,data,true))return false;
         var held=state.get(id);
         if(held!=null&&(held.data!=data||held.partialSavedProjection))return false;
         var pending=pendingAnchors.getOrDefault(id,Set.of());
@@ -326,18 +388,23 @@ final class StockLockedMapDelivery {
         check();
         var active=new HashMap<Integer,FixedFramePresentation.View>();
         var reservations=new HashSet<Integer>();
-        owner.bindFixedMapReceipts((id,at)->fixedFrameMapEligible(id,dimension,at)||growable(id,dimension,at),
+        owner.bindFixedMapReceipts((id,at)->fixedFrameMapEligible(id,dimension,at,true)||growable(id,dimension,at),
                 frame->{
                     var v=active.get(frame.entity());
                     if(v!=null&&v.anchor().equals(frame.anchor())&&v.mapRotation()==frame.rotation()&&v.mapStack()==frame.stack())
-                        tickFixedFrame(dimension,frame.stack(),frame,reservations.contains(v.entity()));
-                },this::notePhysicalMapFrame);
+                        tickFixedFrame(dimension,frame.stack(),frame,reservations.contains(v.entity()),true);
+                },this::noteManagedFrameObservation);
+        owner.bindFrameMapObservation(this::completeFrameObservation);
         owner.bindFrameMapLifetime(v->{
             int id=map(v.mapStack()).id();
             if(active.putIfAbsent(v.entity(),v)!=null)throw new IllegalStateException("duplicate live frame id");
             if(growable(id,dimension,v.anchor())){
                 pendingAnchors.computeIfAbsent(id,k->new HashSet<>()).add(v.anchor());
                 reservations.add(v.entity());
+            }else if(!fixedFrameMapEligible(id,dimension,v.anchor(),true)){
+                // A physical row accepted before its ID/position
+                // reservation was lost is not a proved draw partner.
+                unmanagedFrameMaps.add(id);
             }
         },v->{
             if(!active.remove(v.entity(),v)||!reservations.remove(v.entity()))return;
@@ -352,9 +419,9 @@ final class StockLockedMapDelivery {
         tickFixedFrame(dimension,frame.stack(),frame);
     }
     private void tickFixedFrame(String dimension,Stack stack,LiveItemEntities.FixedMapReceipt frame)throws IOException{
-        tickFixedFrame(dimension,stack,frame,false);
+        tickFixedFrame(dimension,stack,frame,false,false);
     }
-    private void tickFixedFrame(String dimension,Stack stack,LiveItemEntities.FixedMapReceipt frame,boolean growth)throws IOException{
+    private void tickFixedFrame(String dimension,Stack stack,LiveItemEntities.FixedMapReceipt frame,boolean growth,boolean managed)throws IOException{
         check();Objects.requireNonNull(dimension);
         // The physical fixed-frame admission has normalized count to one.
         // No user/guest named coordinates ever enter through this route.
@@ -365,10 +432,10 @@ final class StockLockedMapDelivery {
             // Recheck the actual cache and save before mutating holder state.
             var data=read(row.id());var prior=state.get(row.id());
             if(refused.contains(row.id())||unreadable.contains(row.id())||savedDecorationLocks.containsKey(row.id())||
-                    data==null||!data.dimension().equals(dimension)||!frameRasterSafe(row.id(),data)||
+                    data==null||!data.dimension().equals(dimension)||!frameRasterSafe(row.id(),data,managed)||
                     !maps.frameWritable(row.id(),data)||
                     prior!=null&&(prior.data!=data||prior.partialSavedProjection))return;
-        }else if(!(frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor())))return;
+        }else if(!(frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor(),managed)))return;
         var current=new ArrayList<FrameCarrier>();
         var all=new IdentityHashMap<Carrier,FrameCarrier>();
         for(var c:carriers){

@@ -149,7 +149,13 @@ public final class StockMapRasterSavedMarkersOwnerTest {
                 entityStore.initializeIfAbsent(center,List.of(physicalFrame()),1,()->{});
                 var raw=entityStore.read(center);var ids=new AtomicInteger(100);
                 var owner=new LiveItemEntities(new LiveFixedFrameSignalsTest.Space(),entityStore,ids::incrementAndGet,()->{throw new AssertionError();});
-                maps.bindPhysicalFrames(owner,f.dimension);owner.activate(center);eq(ids.get(),100);
+                maps.bindPhysicalFrames(owner,f.dimension);
+                // An actual in-range guard which has not joined the
+                // ordinary drawing carrier is still a definite conflict.
+                var pendingInv=inventory(saved,maps,root,5,0);
+                try(var pending=maps.observeFrameDraw(pendingInv,()->true,()->pose(f,"pending",f.x,f.z))){
+                    owner.activate(center);eq(ids.get(),100);
+                }
                 a.tick(group->{aOut.addAll(group);return true;});b.tick(group->{bOut.addAll(group);return true;});
                 eq(aOut.size(),0);eq(bOut.size(),0);owner.unload(center);eq(entityStore.read(center).digest(),raw.digest());
             }
