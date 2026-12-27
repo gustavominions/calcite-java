@@ -561,7 +561,11 @@ final class WorldTimeFiles {
 
     @FunctionalInterface interface RandomSequenceJournal {void durable(Staged stage,byte[] raw)throws IOException;}
     @FunctionalInterface interface RandomSequenceLease {void verify()throws IOException;}
-    @FunctionalInterface interface RandomSequenceReissueWitness {void beforeMove(int attempt,Path temporary,Path target,byte[] exactRaw)throws IOException;}
+    @FunctionalInterface interface RandomSequenceReissueWitness {
+        void beforeMove(int attempt,Path temporary,Path target,byte[] exactRaw)throws IOException;
+        default void beforeDirectorySync(int attempt,Path formerTemporary,Path target,byte[] exactRaw)throws IOException{}
+    }
+    private static final class RandomSequenceMove { boolean moved, syncing; }
 
     /** D2576 existing canonical RandomSequences only. Reissue one complete
      * saved file after its exact journal is durable and a refused move is
@@ -588,21 +592,26 @@ final class WorldTimeFiles {
             lease.verify();parent.verify();prior.verify(target,source.bytes());source.verifyWritable();
             journal.durable(new Staged(target,first.temporary()),encoded);
             lease.verify();parent.verify();prior.verify(target,source.bytes());staged.verify(first.temporary(),encoded);
+            var firstMove=firstOwner.move();
             try{
-                publishRandomSequence(first,staged,prior,source,encoded,parent,lease,witness,1);
+                publishRandomSequence(first,staged,prior,source,encoded,parent,lease,witness,firstMove,1);
             }catch(IOException refused){
                 if(!RescueJournalFile.transientRefusal(refused))throw refused;
+                // A refused move must retain the exact previous target and
+                // first temporary. A refused directory sync may instead have
+                // a known completed move of the exact staged inode. Never
+                // classify an uncertain move or a later read failure as sync.
+                if(firstMove.moved&&!firstMove.syncing)throw refused;
+                var beforeRetry=firstMove.moved?new Image(target,encoded,SavedWorldWritePlan.digest(encoded)):source;
+                var beforeIdentity=firstMove.moved?staged:prior;
                 try{
-                    // A moved target or lost/changed first temporary is
-                    // an uncertain publication, not a safe file retry.
-                    lease.verify();parent.verify();prior.verify(target,source.bytes());staged.verify(first.temporary(),encoded);
-                    source.verifyWritable();
+                    verifyRandomSequenceRetry(first,staged,beforeIdentity,beforeRetry,encoded,parent,lease,firstMove.moved);
                 }catch(IOException changed){refused.addSuppressed(changed);throw refused;}
                 try(var retryOwner=OwnedRandomSequenceStage.create(target,encoded,parent)){
                     var retry=retryOwner.stage();var replacement=retryOwner.identity();
                     if(replacement==null)throw new IOException("restaged random sequences lack exact file identity");
-                    lease.verify();parent.verify();prior.verify(target,source.bytes());staged.verify(first.temporary(),encoded);
-                    publishRandomSequence(retry,replacement,prior,source,encoded,parent,lease,witness,2);
+                    verifyRandomSequenceRetry(first,staged,beforeIdentity,beforeRetry,encoded,parent,lease,firstMove.moved);
+                    publishRandomSequence(retry,replacement,beforeIdentity,beforeRetry,encoded,parent,lease,witness,retryOwner.move(),2);
                 }catch(IOException again){again.addSuppressed(refused);throw again;}
             }
             return new Image(target,encoded,SavedWorldWritePlan.digest(encoded));
@@ -611,14 +620,16 @@ final class WorldTimeFiles {
 
     /** The exact retry's temporary must never remove an unrelated file
      * substituted at its generated name. Existing ordinary path unchanged. */
-    private record OwnedRandomSequenceStage(Stage stage,ExactRandomSequenceFile identity,RandomSequenceParents parents) implements AutoCloseable {
+    private record OwnedRandomSequenceStage(Stage stage,ExactRandomSequenceFile identity,RandomSequenceParents parents,
+            RandomSequenceMove move) implements AutoCloseable {
         static OwnedRandomSequenceStage create(Path target,byte[] raw,RandomSequenceParents parents)throws IOException{
             var staged=Stage.copy(target,raw);
             var identity=ExactRandomSequenceFile.capture(staged.temporary(),raw);
-            return new OwnedRandomSequenceStage(staged,identity,parents);
+            return new OwnedRandomSequenceStage(staged,identity,parents,new RandomSequenceMove());
         }
         @Override public void close()throws IOException{
             if(Files.notExists(stage.temporary(),NOFOLLOW_LINKS))return;
+            if(move.moved)throw new IOException("random sequences already moved temporary name reappeared");
             if(identity!=null){
                 parents.verify();var attrs=Files.readAttributes(stage.temporary(),BasicFileAttributes.class,NOFOLLOW_LINKS);
                 if(!attrs.isRegularFile()||!identity.key().equals(attrs.fileKey()))
@@ -667,13 +678,34 @@ final class WorldTimeFiles {
         }
     }
 
+    private static void verifyRandomSequenceRetry(Stage first,ExactRandomSequenceFile staged,ExactRandomSequenceFile beforeIdentity,
+            Image before,byte[] encoded,RandomSequenceParents parents,RandomSequenceLease lease,boolean moved)throws IOException{
+        lease.verify();parents.verify();beforeIdentity.verify(first.target(),before.bytes());before.verifyWritable();
+        if(moved){
+            if(!Files.notExists(first.temporary(),NOFOLLOW_LINKS))throw new IOException("random sequences moved temporary name reappeared");
+        }else staged.verify(first.temporary(),encoded);
+    }
+
     private static void publishRandomSequence(Stage stage,ExactRandomSequenceFile intended,ExactRandomSequenceFile prior,
             Image source,byte[] encoded,RandomSequenceParents parents,RandomSequenceLease lease,
-            RandomSequenceReissueWitness witness,int attempt)throws IOException{
+            RandomSequenceReissueWitness witness,RandomSequenceMove move,int attempt)throws IOException{
         lease.verify();parents.verify();prior.verify(stage.target(),source.bytes());source.verifyWritable();intended.verify(stage.temporary(),encoded);
         if(witness!=null)witness.beforeMove(attempt,stage.temporary(),stage.target(),encoded.clone());
         lease.verify();parents.verify();prior.verify(stage.target(),source.bytes());intended.verify(stage.temporary(),encoded);
-        stage.publish(ignored->{});
+        Files.move(stage.temporary(),stage.target(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        move.moved=true;
+        verifyMovedRandomSequence(stage,intended,encoded,parents,lease);
+        // Only a refusal at this known completed-move directory-fence
+        // boundary can select the native full-file post-move reissue.
+        move.syncing=true;
+        if(witness!=null)witness.beforeDirectorySync(attempt,stage.temporary(),stage.target(),encoded.clone());
+        RescueFilesystem.syncDirectory(stage.target().getParent());
+        move.syncing=false;
+        verifyMovedRandomSequence(stage,intended,encoded,parents,lease);
+    }
+
+    private static void verifyMovedRandomSequence(Stage stage,ExactRandomSequenceFile intended,byte[] encoded,
+            RandomSequenceParents parents,RandomSequenceLease lease)throws IOException{
         lease.verify();parents.verify();intended.verify(stage.target(),encoded);
         if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS))throw new IOException("random sequences staged name retained after publication");
     }

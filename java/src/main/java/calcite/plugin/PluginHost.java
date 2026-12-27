@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.ToIntFunction;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
@@ -44,11 +45,17 @@ public final class PluginHost implements AutoCloseable {
     private static final int MAX_RECORDS_PER_CALLBACK = 1024;
     private static final int MAX_CHANGES_PER_CALLBACK = 8 * 1024 * 1024;
     private static final int MAX_LOGS_PER_CALLBACK = 128;
+    // Native retained mail bounds; fresh host submissions have a separate
+    // deliberate local cap, since this is not the guest Post service.
+    private static final int MAIL_MAX_RETAINED=1024, MAIL_MAX_BYTES=8*1024*1024;
+    private static final int MAIL_MAX_FRESH=2*MAIL_MAX_RETAINED, MAIL_MAX_FRESH_BYTES=2*MAIL_MAX_BYTES;
+    private static final String LOCAL_MAIL_EVENT="calcite:local_plugin_message";
 
     private final Path dataRoot;
     private final Set<String> trusted;
     private final Consumer<String> log;
     private final long callbackBudget;
+    private final LongSupplier clock;
     private final long faultWindow;
     private final int faultLimit;
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
@@ -66,6 +73,11 @@ public final class PluginHost implements AutoCloseable {
     private int nextPlugin = 0;
     private boolean closed;
     private boolean callingPlugin;
+    private final ArrayDeque<LocalMail> localMail=new ArrayDeque<>(), lateMail=new ArrayDeque<>();
+    private int localMailBytes,lateMailBytes;
+    private long localMailDropped;
+    private boolean localMailWarned,mailTiming,localMailRunning,mailCrowded;
+    private Thread localMailWriter;
 
     public PluginHost(Path dataRoot, Set<String> trustedIds) throws IOException {
         this(dataRoot, trustedIds, System.err::println, Duration.ofMillis(10), 5, Duration.ofSeconds(60));
@@ -73,6 +85,14 @@ public final class PluginHost implements AutoCloseable {
 
     public PluginHost(Path dataRoot, Set<String> trustedIds, Consumer<String> log,
                       Duration callbackBudget, int faultLimit, Duration faultWindow) throws IOException {
+        this(dataRoot,trustedIds,log,callbackBudget,faultLimit,faultWindow,System::nanoTime);
+    }
+
+    /** Same actual host with a fixture-controlled monotonic clock; never
+     * selected by guest metadata or exposed to a Java plugin context. */
+    PluginHost(Path dataRoot,Set<String> trustedIds,Consumer<String> log,Duration callbackBudget,
+               int faultLimit,Duration faultWindow,LongSupplier clock)throws IOException{
+        this.clock=Objects.requireNonNull(clock);
         this.dataRoot = Objects.requireNonNull(dataRoot).toAbsolutePath().normalize();
         this.trusted = Set.copyOf(trustedIds);
         for (String id : trusted) checkPluginId(id);
@@ -220,11 +240,39 @@ public final class PluginHost implements AutoCloseable {
         }
     }
 
+    /** Trusted host only; the JVM plugin API and classloader expose no
+     * sender or mailbox access. A committed existing single NORMAL events
+     * registration is the recipient, not a broadcast or a guest capability.
+     * Delivery is at the next existing global tick owner, in send order. */
+    public synchronized boolean postTrustedLocalMessage(String recipient,int channel,byte[] payload){
+        requireOpen();
+        if(localMailWriter!=null&&localMailWriter!=Thread.currentThread())return false;
+        var plugin=plugins.get(recipient);
+        if(plugin==null||!plugin.enabled||payload==null||payload.length>PluginEvent.MAX_EVENT_BYTES-4
+                ||localMail.size()>=MAIL_MAX_FRESH||payload.length>MAIL_MAX_FRESH_BYTES-localMailBytes)return false;
+        Subscription chosen=null;
+        for(var sub:listeners.getOrDefault(LOCAL_MAIL_EVENT,List.of()))if(sub.owner==plugin){
+            if(chosen!=null||sub.priority!=PluginContext.Priority.NORMAL)return false;
+            chosen=sub;
+        }
+        if(chosen==null)return false;
+        localMailWriter=Thread.currentThread();
+        localMail.addLast(new LocalMail(chosen,channel,payload.clone()));
+        localMailBytes+=payload.length;
+        return true;
+    }
+
+    record LocalMailState(int queued,int queuedBytes,int retained,int retainedBytes,long dropped){}
+    synchronized LocalMailState localMailState(){
+        requireOpen();return new LocalMailState(localMail.size(),localMailBytes,lateMail.size(),lateMailBytes,localMailDropped);
+    }
+
     public synchronized long tick() { return tick; }
 
     /** Advances once. A skipped tick does not replay a backlog of recurring callbacks. */
     public synchronized void advanceTick(long tickNumber) {
         beginTick(tickNumber);
+        runLocalMail();
         runTasks(tickNumber);
     }
 
@@ -235,6 +283,7 @@ public final class PluginHost implements AutoCloseable {
             byte[] number = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(tickNumber).array();
             dispatch(new PluginEvent("tick_start", PluginEvent.Scope.GLOBAL, false, Map.of("tick", number), Set.of()));
         }
+        runLocalMail();
         runTasks(tickNumber);
     }
 
@@ -242,7 +291,71 @@ public final class PluginHost implements AutoCloseable {
         requireOpen();
         if (tickNumber < 0 || tickNumber <= lastTick)
             throw new IllegalArgumentException("tick must increase monotonically");
+        // A loaded host may be handed from startup to its first tick
+        // owner. Once ticks exist, outstanding mail belongs to its one
+        // writer; no cross-thread receipt or implicit reordering.
+        if(lastTick>=0&&localMailWriter!=null&&localMailWriter!=Thread.currentThread()
+                &&(!localMail.isEmpty()||!lateMail.isEmpty()))
+            throw new IllegalStateException("foreign local mail tick owner");
+        localMailWriter=Thread.currentThread();
         tick = lastTick = tickNumber;
+        if(lateMail.isEmpty())localMailWarned=false;
+        mailTiming=!lateMail.isEmpty()||!localMail.isEmpty();
+        if(mailTiming){
+            mailCrowded=lateMail.size()>=MAIL_MAX_RETAINED/2||lateMailBytes>=MAIL_MAX_BYTES/2;
+            for(var p:plugins.values()){p.mailSpent=0;p.mailed=false;p.mailBehind=false;}
+            for(var mail:lateMail){
+                var p=mail.handler.owner;
+                if(p.enabled&&plugins.get(p.descriptor.id)==p)p.mailBehind=true;
+            }
+        }
+    }
+
+    // Native global service order: the prior tick's deferred mail before
+    // fresh mail, after tick_start and before due global tasks. Only take
+    // the batch at this cut; even a trusted log callback cannot add to it.
+    private void runLocalMail(){
+        if(!mailTiming)return;
+        localMailRunning=true;
+        try{
+            var batch=new ArrayList<LocalMail>(lateMail.size()+localMail.size());
+            batch.addAll(lateMail);
+            batch.addAll(localMail);
+            lateMail.clear();localMail.clear();lateMailBytes=localMailBytes=0;
+            // Native tick_below_percent(90); avoid multiplying a Duration
+            // near Long.MAX_VALUE. This is the existing JVM wall clock's
+            // advisory budget, not a Wasmtime/CPU/held-back time claim.
+            long ninety=callbackBudget-callbackBudget/10;
+            for(var mail:batch){
+                var handler=mail.handler;var p=handler.owner;
+                if(!p.enabled||plugins.get(p.descriptor.id)!=p)continue;
+                long remaining=callbackBudget-p.mailSpent;
+                if(remaining==0||p.mailed&&p.mailSpent>=ninety&&!(mailCrowded&&p.mailBehind)){
+                    holdLocalMail(mail);continue;
+                }
+                byte[] channel=ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(mail.channel).array();
+                var event=new PluginEvent(LOCAL_MAIL_EVENT,PluginEvent.Scope.GLOBAL,false,
+                        Map.of("channel",channel,"payload",mail.payload),Set.of());
+                p.mailed=true;
+                invoke(p,PluginContext.Phase.EVENT,PluginEvent.Scope.GLOBAL,event,handler.priority,handler.action,remaining);
+            }
+        }finally{mailTiming=false;localMailRunning=false;}
+    }
+
+    private void holdLocalMail(LocalMail mail){
+        int bytes=mail.payload.length;
+        if(lateMail.size()<MAIL_MAX_RETAINED&&bytes<=MAIL_MAX_BYTES-lateMailBytes){
+            lateMail.addLast(mail);lateMailBytes+=bytes;return;
+        }
+        localMailDropped++;
+        if(!localMailWarned){
+            localMailWarned=true;
+            emit("plugin "+mail.handler.owner.descriptor.id+": Messages are being dropped: too many wait for a tick with time left to deliver them");
+        }
+    }
+    private void forgetLocalMail(Loaded p){
+        localMail.removeIf(m->{if(m.handler.owner!=p)return false;localMailBytes-=m.payload.length;return true;});
+        lateMail.removeIf(m->{if(m.handler.owner!=p)return false;lateMailBytes-=m.payload.length;return true;});
     }
 
     private void runTasks(long tickNumber) {
@@ -331,6 +444,7 @@ public final class PluginHost implements AutoCloseable {
         if (p.enabled && p.entry != null)
             invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL, null, null, p.entry::onUnload);
         p.enabled = false;
+        forgetLocalMail(p);
         for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);
         for (Task task : List.copyOf(tasks.values())) if (task.owner == p) dropTask(task);
         permissions.removeOwner(p.descriptor.id);
@@ -355,20 +469,27 @@ public final class PluginHost implements AutoCloseable {
         listeners.clear();
         tasks.clear();
         queue.clear();
+        localMail.clear();lateMail.clear();localMailBytes=lateMailBytes=0;
         closed = true;
         if (first != null) throw first;
     }
 
     private Call invoke(Loaded p, PluginContext.Phase phase, PluginEvent.Scope scope,
                         PluginEvent event, PluginContext.Priority priority, PluginContext.Handler callback) {
-        long start = System.nanoTime();
+        return invoke(p,phase,scope,event,priority,callback,callbackBudget);
+    }
+
+    private Call invoke(Loaded p,PluginContext.Phase phase,PluginEvent.Scope scope,
+                        PluginEvent event,PluginContext.Priority priority,PluginContext.Handler callback,long limitOnMail){
+        long start=clock.getAsLong(),charged=-1;
         var ctx = new Context(p, phase, scope, event, priority);
         callingPlugin = true;
         try {
             callback.invoke(ctx);
             long limit = phase == PluginContext.Phase.LOAD ? Math.max(callbackBudget, 5_000_000_000L)
-                    : callbackBudget;
-            if (System.nanoTime() - start > limit)
+                    : Math.min(callbackBudget,limitOnMail);
+            charged=Math.max(0,clock.getAsLong()-start);
+            if (charged > limit)
                 throw new IllegalStateException("advisory callback budget exceeded upon return");
             PluginEvent result = ctx.eventValue();
             ctx.commit();
@@ -378,13 +499,17 @@ public final class PluginHost implements AutoCloseable {
             if (phase == PluginContext.Phase.EVENT || phase == PluginContext.Phase.TASK) recordFault(p);
             return new Call(event, e);
         } finally {
+            if(mailTiming&&(phase==PluginContext.Phase.EVENT||phase==PluginContext.Phase.TASK)){
+                if(charged<0)charged=Math.max(0,clock.getAsLong()-start);
+                p.mailSpent+=Math.min(charged,callbackBudget-p.mailSpent);
+            }
             ctx.active = false;
             callingPlugin = false;
         }
     }
 
     private void recordFault(Loaded p) {
-        long now = System.nanoTime();
+        long now = clock.getAsLong();
         while (!p.faults.isEmpty() && now - p.faults.peekFirst() > faultWindow) p.faults.removeFirst();
         p.faults.addLast(now);
         if (p.faults.size() >= faultLimit) disable(p, p.faults.size() + " recent faults");
@@ -392,6 +517,7 @@ public final class PluginHost implements AutoCloseable {
 
     private void disable(Loaded p, String reason) {
         p.enabled = false;
+        forgetLocalMail(p);
         permissions.removeOwner(p.descriptor.id);
         for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);
         for (Task task : List.copyOf(tasks.values())) if (task.owner == p) dropTask(task);
@@ -420,7 +546,7 @@ public final class PluginHost implements AutoCloseable {
 
     private void requireOpen() {
         if (closed) throw new IllegalStateException("plugin host closed");
-        if (callingPlugin) throw new IllegalStateException("cannot re-enter the plugin host from a callback");
+        if (callingPlugin||localMailRunning) throw new IllegalStateException("cannot re-enter the plugin host from a callback");
     }
 
     private static long positive(Duration duration) {
@@ -439,6 +565,8 @@ public final class PluginHost implements AutoCloseable {
 
     private record Subscription(Loaded owner, String event, PluginContext.Priority priority,
                                 PluginContext.Handler action) {}
+
+    private record LocalMail(Subscription handler,int channel,byte[] payload){}
 
     private static final class Task {
         final Loaded owner;
@@ -459,6 +587,8 @@ public final class PluginHost implements AutoCloseable {
         CalcitePlugin entry;
         boolean enabled = true;
         int taskCount;
+        long mailSpent;
+        boolean mailed,mailBehind;
         Loaded(Descriptor d, URLClassLoader l, PluginDataStore data, int order) {
             descriptor = d; loader = l; this.data = data; this.order = order;
         }

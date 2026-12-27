@@ -139,7 +139,9 @@ final class StockWorldRescue implements AutoCloseable {
      * sole stock owner. Force a fresh record, not a checksum-only dedup. */
     synchronized void randomSequenceFile(WorldTimeFiles.Staged stage,byte[] intended)throws IOException{
         final String key="data/minecraft/random_sequences.dat";
-        if(!stage.target().equals(world.resolve(key)))throw new IOException("random sequences journal target differs");
+        if(!stage.target().equals(world.resolve(key))||stage.temporary().equals(stage.target())
+                ||!stage.target().getParent().equals(stage.temporary().getParent()))
+            throw new IOException("random sequences journal target/staged directory differs");
         byte[] actual;
         try(var input=Files.newInputStream(stage.temporary(),NOFOLLOW_LINKS)){
             actual=AnvilCompression.readBounded(input,AnvilCompression.MAX_COMPRESSED_BYTES);
