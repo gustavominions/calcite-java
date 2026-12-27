@@ -50,7 +50,7 @@ public final class PersistentSkyLight {
     public Set<Section> visibleSections() { return store.visibleSections(); }
 
     public boolean hasLightWork() {
-        return !checks.isEmpty() || !decreases.isEmpty() || !increases.isEmpty() || store.hasInconsistencies();
+        return !checks.isEmpty() || !decreases.isEmpty() || !increases.isEmpty() || store.hasPendingPublication();
     }
 
     /** Turning an enabled column on pre-fills originally empty sections above all source heights. */

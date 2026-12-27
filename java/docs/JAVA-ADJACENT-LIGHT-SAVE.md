@@ -11,3 +11,32 @@ Validation on exact current integrated source, JDK21, CPU3. New AdjacentLightSav
 Final frozen patch results: both new suites pass; 12 existing suites pass, including pinned native packet hashes (LightColumnWithdrawalTest/LightArrivalBatchTest/LightChunkReplacementTest), topology and fixed block-light exact hashes, 9,879 wire/state operations, 150 continuation columns with 164,001 same reopened packet bytes, actual SavedLightingWorld 435,400 native-matching bytes, preexisting ready-light and ticket withdrawal owners. Two older golden-count/hash suites fail identically on the unmodified current tree and this patch: BlockLightLayerStoreTest actual SHA-256 2467bc9731c47bdd740e3a2e5a845a57384a274c6884bd8f2da4df6b5d36a4c2; SkyLightLayerStoreTest actual SHA-256 f7297da71b02c22a344f0da3c442780975995db4dd38e75581a6fe0e9fcd0233. They are not counted as passing. No golden updates.
 
 Scope: production Java single-owner live light/save layer semantics. Native light-router sharding, ghost copies, transfer between independent light engines and server bulk-pregeneration-only reuse (goes_on) remain unported; the Java owner is not changed to revive these save-only layers in ordinary light propagation. No native full lifecycle parity, performance or TPS claims. Logs: baseline.log, candidate.log, lifecycle.log, regression.log.
+
+## Follow-up: original block/sky storage goldens restored
+
+The identical failures described above predate the native sync and all
+save-only changes: the relevant four Java sources at `504e7778`,
+`0309a9df9` and `05356a51` have identical bytes, and recompiling the
+`05356a51` storage over the current fixtures reproduces both earlier
+hashes. The operation/observation counts are unchanged. The goldens
+themselves are not modified.
+
+The untouched Mojang 26.4.1 outer archive (SHA-1
+`20079a472e74225dc17f924ae69eb7710b372f58`) was used with Temurin
+25.0.5.1+2 (Linux x64 JRE archive SHA-256
+`2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf`).
+Both original `--official` comparisons fail first on the native
+inconsistency bit immediately after a write into an already published
+layer. Vanilla's bit indicates structural/queued reconciliation, not
+a changed voxel's pending payload/callbacks. The Java worker now has a
+separate pending-publication predicate, keeping dirty payload, callback
+and save-only changes runnable without conflating them with the native
+storage bit. A separate persistent sky prefill-only regression ensures
+that the broader worker predicate still schedules a real publication.
+
+Both unmodified official tests now report:
+
+```text
+Saved block light layers official Mojang matches: operations=1617, publications=601, layer observations=11112, SHA-256=a4fd28877ceb945339ed956a2ded95b3a00a1699e6507e8a8060e9af0db400c4
+Saved sky light layers official Mojang matches: operations=1191, publications=243, layer observations=4756, top markers=1859, level pairs=3380, SHA-256=1c273a8833502be55fdbdf2851720bcfe97fc874e72f29584b7c8ad2c3e9852b
+```

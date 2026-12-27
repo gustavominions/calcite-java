@@ -82,7 +82,7 @@ public final class PersistentBlockLight {
         propagateLightSources(pos, sources);
     }
 
-    public boolean hasLightWork() { return engine.hasLightWork() || store.hasInconsistencies(); }
+    public boolean hasLightWork() { return engine.hasLightWork() || store.hasPendingPublication(); }
     public int lightValue(BlockPos position) { return store.visibleLevel(position); }
     public Optional<NibbleLayer> dataForPacket(Section section) { return store.dataForPacket(section); }
     public Optional<NibbleLayer> visibleLayer(Section section) { return store.visibleLayer(section); }

@@ -88,6 +88,7 @@ public final class SkyLightLayerStore {
     public Set<Section> visibleSections() { return layers.visibleSections(); }
     public Set<Section> queuedSections() { return layers.queuedSections(); }
     public boolean hasInconsistencies() { return layers.hasInconsistencies(); }
+    boolean hasPendingPublication() { return layers.hasPendingPublication(); }
     public BlockLightLayerStore.Publication publish() { return layers.publish(); }
 
     // Used by the owning propagation service, which performs bulk source initialization

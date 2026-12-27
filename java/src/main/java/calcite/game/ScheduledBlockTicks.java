@@ -375,10 +375,14 @@ public final class ScheduledBlockTicks {
 
     /** Actual Level.take_block_ticks/take_fluid_ticks path: query readiness only
      * for due candidates, leaving an unconsumed sweep staged when none can run.
-     * This owner still rechecks stalled chunks on every pass until it ports
-     * the native ticking-generation/readiness invalidation protocol. */
+     * An owner with precise readiness notifications can skip global
+     * rechecks on unchanged generations; other callers may request one. */
     public List<Owned> collectReady(long time,int limit,Predicate<ChunkPos> ticking) {
-        return collectInternal(time,limit,Objects.requireNonNull(ticking),true,true);
+        return collectReady(time,limit,ticking,true);
+    }
+
+    public List<Owned> collectReady(long time,int limit,Predicate<ChunkPos> ticking,boolean recheckStalled) {
+        return collectInternal(time,limit,Objects.requireNonNull(ticking),recheckStalled,true);
     }
 
     private List<Owned> collectInternal(long time,int limit,Predicate<ChunkPos> ticking,

@@ -154,8 +154,16 @@ public final class BlockLightLayerStore {
     public Set<Section> visibleSections() { return Set.copyOf(visible.keySet()); }
     public Set<Section> updatingSections() { return Set.copyOf(updating.keySet()); }
     public LightSectionTopology.Pending topology() { return topology.pending(); }
+    // Native storage's inconsistency bit is for membership/queued data.
+    // A direct light write marks payload/callback sets, not this bit.
     public boolean hasInconsistencies() {
-        return topology.hasWork() || queuedWork || !payloadChanged.isEmpty() || !touched.isEmpty();
+        return topology.hasWork() || queuedWork;
+    }
+
+    // The Java light worker must also publish dirty payloads and saves even
+    // where the structural storage bit is clear.
+    boolean hasPendingPublication() {
+        return hasInconsistencies() || !payloadChanged.isEmpty() || !touched.isEmpty() || !saveChanges.isEmpty();
     }
 
     boolean stores(BlockPos pos) { return updating.containsKey(section(pos)); }

@@ -301,6 +301,7 @@ public final class LiveItemEntities {
     private static final class Column {
         ItemEntityAnvil.Snapshot saved;
         final List<CompoundTag> untouched = new ArrayList<>();
+        List<CompoundTag> belowWorldCushions=List.of();
         List<KeptStockSpawnCount> keptLocal=List.of();
         FixedFrameSignals frames;
         FrameColumn frameIndex;
@@ -314,6 +315,7 @@ public final class LiveItemEntities {
     private final Supplier<UUID> uuids;
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
     private final Set<ChunkPos> keptLocalColumns=new LinkedHashSet<>();
+    private final Set<ChunkPos> belowWorldCushionColumns=new LinkedHashSet<>();
     private boolean trackFixedFrames;
     // No stock rider owner here. A nested saved root can migrate with its
     // admitted carrier before any checkpoint; keep selector certainty false
@@ -506,6 +508,7 @@ public final class LiveItemEntities {
         var seen=new HashSet<UUID>();
         var seenFrames=new HashSet<UUID>();
         var frameViews=new ArrayList<FixedFramePresentation.View>();
+        var belowWorldCushions=new ArrayList<CompoundTag>();
         var duplicatedRoots=new HashSet<UUID>();
         if(trackFixedFrames){
             var roots=new HashSet<UUID>();
@@ -518,6 +521,14 @@ public final class LiveItemEntities {
         for (var row : snapshot.entities()) {
             if(trackFixedFrames)observePhysicalFrameMaps(row,0);
             if(selectorNestedRoot(row.children()))selectorRiderUncertainty=true;
+            // Source read_entity constructs a cushion and consumes its
+            // native entity ID and seed before Hanging.tick can discard it.
+            var cushion=itemBodySeeds==null?null:StockBelowWorldCushion.read(row,pos,world.minY());
+            if(cushion!=null&&cushionIdentityAvailable(cushion,pos)&&StockBelowWorldCushion.uniqueRoot(cushion,snapshot.entities())){
+                int id=ids.getAsInt();if(id<0)throw new IOException("invalid cushion entity ID");
+                itemBodySeeds.applyAsLong(id);
+                column.untouched.add(row);belowWorldCushions.add(row);continue;
+            }
             if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
                 KeptRootIds.reserve(row,ids);
                 column.untouched.add(row);continue;
@@ -575,6 +586,9 @@ public final class LiveItemEntities {
             column.fixedMaps=frameViews.stream().filter(frame->frame.mapStack()!=null)
                     .map(FixedMapRun::new).toList();
             if(!column.fixedMaps.isEmpty())fixedMapColumns.add(pos);
+        }
+        if(!belowWorldCushions.isEmpty()){
+            column.belowWorldCushions=List.copyOf(belowWorldCushions);belowWorldCushionColumns.add(pos);
         }
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
         if(!column.keptLocal.isEmpty())keptLocalColumns.add(pos);
@@ -1525,10 +1539,43 @@ public final class LiveItemEntities {
         try{
             if(!cut.matches(current,listing))return false;
             tickResidents(cut,gameTime,difficulty,includeNatural);
+            tickBelowWorldCushions(cut);
             tickFixedMaps(cut,gameTime);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
             return true;
         }finally{preparedResidents=null;}
+    }
+
+    private boolean cushionIdentityAvailable(UUID uuid,ChunkPos pos){
+        if(items.containsKey(uuid)||mobs.entityId(uuid)>=0||fixedFrameUuids.contains(uuid))return false;
+        for(var entry:columns.entrySet()){
+            if(entry.getKey().equals(pos))continue;
+            for(var other:entry.getValue().saved.entities()){
+                if(other.children().containsKey("Passengers")||uuid.equals(calcite.game.EntityUuids.read(other.children().get("UUID"))))return false;
+            }
+        }
+        return true;
+    }
+    // Hanging.tick returns immediately when below min_y-64. No survival,
+    // break sound, particles, loot, terrain read or new owner request.
+    private void tickBelowWorldCushions(PreparedResidents cut){
+        if(belowWorldCushionColumns.isEmpty())return;
+        for(var pos:cut.active){
+            if(!belowWorldCushionColumns.contains(pos)||!world.available(pos))continue;
+            var col=columns.get(pos);if(col==null)continue;
+            var remove=new ArrayList<CompoundTag>();
+            for(var row:col.belowWorldCushions){
+                var uuid=StockBelowWorldCushion.read(row,pos,world.minY());
+                if(uuid!=null&&cushionIdentityAvailable(uuid,pos)&&StockBelowWorldCushion.uniqueRoot(uuid,col.saved.entities()))
+                    remove.add(row);
+            }
+            if(!remove.isEmpty()){
+                col.untouched.removeAll(remove);
+                dirty.add(pos);pendingTransfers=true;
+            }
+            // A stale/ambiguous saved identity is retained opaque.
+            col.belowWorldCushions=List.of();belowWorldCushionColumns.remove(pos);
+        }
     }
 
     /** Tick only the owner's entity-ticking columns. */
@@ -1838,6 +1885,7 @@ public final class LiveItemEntities {
         if (removed!=null) {
             keptLocalColumns.remove(pos);
             fixedMapColumns.remove(pos);
+            belowWorldCushionColumns.remove(pos);
             if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views()){
                 fixedFrameUuids.remove(frame.uuid());
                 if(frame.mapStack()!=null)leaveFrameMap.accept(frame);

@@ -26,7 +26,7 @@ import java.util.function.LongSupplier;
 /** Shared owner for player tickets and stock column work in one dimension. */
 public final class TicketedStockLevel implements AutoCloseable {
     private final Thread owner=Thread.currentThread();
-    private final ChunkDistanceManager graph=new ChunkDistanceManager(this::entityDemandChanged);
+    private final ChunkDistanceManager graph=new ChunkDistanceManager(this::entityDemandChanged,this::scheduledReady);
     private final TicketedStockChunks chunks;
     private final Map<ChunkPos,calcite.world.SavedStructureIndex> fetchedStarts=new HashMap<>();
     private final Map<ChunkPos,java.util.Set<String>> locatedStarts=new HashMap<>();
@@ -354,6 +354,21 @@ public final class TicketedStockLevel implements AutoCloseable {
     private final java.util.concurrent.CopyOnWriteArrayList<java.util.function.Consumer<ChunkPos>> fullExit =
             new java.util.concurrent.CopyOnWriteArrayList<>();
     private long bodyClock;
+    private java.util.function.LongConsumer scheduledWake;
+    private void scheduledReady(long chunk) {
+        if(scheduledWake!=null)scheduledWake.accept(chunk);
+    }
+    void bindScheduledWake(java.util.function.LongConsumer wake) {
+        check();
+        if(scheduledWake!=null)throw new IllegalStateException("scheduled level owner already bound");
+        scheduledWake=Objects.requireNonNull(wake);
+    }
+    void unbindScheduledWake(java.util.function.LongConsumer wake) {
+        if(Thread.currentThread()!=owner||scheduledWake!=wake)
+            throw new IllegalStateException("foreign scheduled level owner");
+        scheduledWake=null;
+    }
+    long scheduledGeneration(){check();return graph.simulationGeneration();}
     private boolean closed,closing,dirty,blockBodiesDirty;
     private java.util.function.IntConsumer playerLeft;
     private int nextHold=-1;
@@ -653,6 +668,8 @@ public final class TicketedStockLevel implements AutoCloseable {
                     try{chunks.postProcess(at);}catch(IOException failed){throw new java.io.UncheckedIOException(failed);}
                 }
                 blockBodies.put(key,graph.tickingDemand(key).orElseThrow());
+                // Java's body-receipt publication is independent of simulation entry.
+                scheduledReady(key);
             }
         }
         blockBodiesDirty=false;

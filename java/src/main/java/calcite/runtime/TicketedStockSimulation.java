@@ -51,6 +51,8 @@ public final class TicketedStockSimulation implements AutoCloseable {
     private final java.util.function.LongSupplier sharedTime;
     private final Set<ChunkPos> registered=new LinkedHashSet<>();
     private final Map<ChunkPos,Demand> prepared=new LinkedHashMap<>();
+    private final java.util.function.LongConsumer scheduledWake=this::wakeScheduled;
+    private long blockTicksGeneration,fluidTicksGeneration;
     private IntSupplier randomTickSpeed=()->3;
     private RandomGenerator levelRandom=new java.util.Random();
     private int blockRandom=levelRandom.nextInt();
@@ -65,6 +67,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         chunkWork=new PlayerChunkWorkQueue(level);
         clock=new PreparedOverworldTick(metadata,clocks,blocks,fluids);
         this.sharedTime=sharedTime;
+        level.bindScheduledWake(scheduledWake);
     }
     public long gameTime(){return sharedTime==null?clock.gameTime():sharedTime.getAsLong();}
     /** Bind the level random stream and the current game rule before the first tick. */
@@ -102,7 +105,10 @@ public final class TicketedStockSimulation implements AutoCloseable {
         return remainingBlocks.contains(new RunningBlock(kind,pos));
     }
     private void drainBlocks(long time){
-        runningBlocks=blocks.collectReady(time,65_536,this::dueChunkTicking);
+        long generation=level.scheduledGeneration();
+        boolean recheck=blockTicksGeneration!=generation;
+        blockTicksGeneration=generation;
+        runningBlocks=blocks.collectReady(time,65_536,this::dueChunkTicking,recheck);
         try{
             while(runningBlockAt<runningBlocks.size()){
                 var owned=runningBlocks.get(runningBlockAt++);var t=owned.tick();
@@ -213,7 +219,12 @@ public final class TicketedStockSimulation implements AutoCloseable {
         prepared.keySet().removeIf(at->!bodies.containsKey(new calcite.world.ChunkPos(at.x(),at.z())));
         bodies.forEach((at,demand)->{
             var key=new ChunkPos(at.x(),at.z());
-            if(!demand.equals(prepared.put(key,demand)))checks.note(key);
+            if(!demand.equals(prepared.put(key,demand))){
+                checks.note(key);
+                // Admission to the simulation's own prepared view is another
+                // positive readiness transition, even without a range change.
+                wakeScheduled(key.pack());
+            }
         });
         var work=new PreparedTickChecks.Work(){
             public java.util.Optional<SavedChunkTicks.Queues> fullTicks(ChunkPos at){
@@ -236,7 +247,10 @@ public final class TicketedStockSimulation implements AutoCloseable {
             if(turn.normal){
                 drainBlocks(turn.gameTime);
                 checks.check(turn.gameTime,turn.work);
-                fluids.collectReady(turn.gameTime,65_536,this::dueChunkTicking).forEach(hooks::fluid);
+                long generation=level.scheduledGeneration();
+                boolean recheck=fluidTicksGeneration!=generation;
+                fluidTicksGeneration=generation;
+                fluids.collectReady(turn.gameTime,65_536,this::dueChunkTicking,recheck).forEach(hooks::fluid);
             }
         });
         turn.work=null;
@@ -298,6 +312,12 @@ public final class TicketedStockSimulation implements AutoCloseable {
             throw new IllegalStateException("simulation turn parts still outstanding");
         pendingTurn=null;
     }
+    private void wakeScheduled(long chunk) {
+        // Native range-entry wake is a notification, never a tick execution.
+        var at=ChunkPos.unpack(chunk);
+        blocks.wakeStalled(at);fluids.wakeStalled(at);
+    }
+
     private boolean dueChunkTicking(ChunkPos at) {
         return prepared.containsKey(at)&&level.blocksTicking(new calcite.world.ChunkPos(at.x(),at.z()));
     }
@@ -376,6 +396,7 @@ public final class TicketedStockSimulation implements AutoCloseable {
         for(var at:List.copyOf(registered))try{release(at,time);}catch(IOException|RuntimeException error){
             if(failure==null)failure=error;else if(failure!=error)failure.addSuppressed(error);
         }
+        level.unbindScheduledWake(scheduledWake);
         closed=true;
         if(failure instanceof IOException io)throw io;
         if(failure instanceof RuntimeException runtime)throw runtime;

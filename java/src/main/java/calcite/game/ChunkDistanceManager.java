@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.LongPredicate;
+import java.util.function.LongConsumer;
 
 /**
  * Deterministic owner-thread chunk load, simulation, and player distance graphs.
@@ -130,6 +131,7 @@ public final class ChunkDistanceManager {
         final NearChunkLevels near = new NearChunkLevels();
         final ChunkTickTable changed;
         final int maximum, absent;
+        LongConsumer enteredBlockTicking;
         RadiusLevels(int maximum,int absent,boolean noteChanges) {
             this.maximum = maximum;
             this.absent = absent;
@@ -152,6 +154,9 @@ public final class ChunkDistanceManager {
                 near.set(chunk,value);
             }
             if (changed != null) changed.putIfAbsent(chunk,(long)old);
+            // Native Simulated::set_level records each entry across level 32.
+            if(enteredBlockTicking!=null&&old>BLOCK_LEVEL&&value<=BLOCK_LEVEL)
+                enteredBlockTicking.accept(chunk);
         }
     }
 
@@ -241,13 +246,18 @@ public final class ChunkDistanceManager {
     private boolean holdReleases;
 
     private int viewRange = 0, simulationRange = 10;
+    private long simulationGeneration=1;
     private final ChunkTickets tickets = new ChunkTickets((simulation,chunk,level,decreased) -> {
         if (simulation) simulationGraph.update(chunk,level,decreased,simulated);
         else loadingGraph.update(chunk,level,decreased,holders);
     });
 
     public ChunkDistanceManager(){this((chunk,demanded)->{});}
-    public ChunkDistanceManager(EntityDemandListener listener){entityDemand=Objects.requireNonNull(listener);}
+    public ChunkDistanceManager(EntityDemandListener listener){this(listener,null);}
+    public ChunkDistanceManager(EntityDemandListener listener,LongConsumer enteredBlockTicking){
+        entityDemand=Objects.requireNonNull(listener);
+        simulated.enteredBlockTicking=enteredBlockTicking;
+    }
 
     public boolean addTicket(long chunk,Ticket ticket) { return tickets.add(chunk,ticket); }
     public boolean removeTicket(long chunk,Type type,int level) { return tickets.remove(chunk,type,level); }
@@ -277,7 +287,11 @@ public final class ChunkDistanceManager {
         if (value == simulationRange) return;
         simulationRange = value;
         tickets.replaceLevel(simulationTicketLevel(),Type.PLAYER_SIMULATION);
+        simulationGeneration=Math.incrementExact(simulationGeneration);
     }
+    /** The explicit simulation-distance setting generation, separate from
+     * positive range-entry notifications and holder/body readiness. */
+    public long simulationGeneration(){return simulationGeneration;}
     private int simulationTicketLevel() { return Math.max(ENTITY_LEVEL-simulationRange,0); }
     private int playerSource(long chunk) { return players.containsKey(chunk) ? 0 : Integer.MAX_VALUE; }
 

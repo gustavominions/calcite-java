@@ -232,10 +232,45 @@ public final class StockMapScaling implements IntFunction<Integer> {
         private List<Tag> frameRows(){
             return contents.frames()==null?List.of():((ListTag)contents.frames()).elements();
         }
-        private int proofBins(){int n=frameRows().size();return n<=12?16:n<=24?32:64;}
-        private static boolean incrementBin(int[] bins,int[] at){
-            int h=frameKey(at).hashCode();
+        private static int proofBins(int n){return n<=12?16:n<=24?32:64;}
+        private int proofBins(){return proofBins(frameRows().size());}
+        private static boolean incrementBin(int[] bins,String key){
+            int h=key.hashCode();
             return ++bins[(h^(h>>>16))&(bins.length-1)]<=8;
+        }
+        private static boolean incrementBin(int[] bins,int[] at){
+            return incrementBin(bins,frameKey(at));
+        }
+        private static String bannerKey(int[] at){return "banner-"+at[0]+","+at[1]+","+at[2];}
+        private int bannerCount(){return contents.banners()==null?0:((ListTag)contents.banners()).elements().size();}
+
+        /** Reading native banners inserts by position, but their live
+         * decoration order comes from the raw saved list. Only exact
+         * canonical literal rows with distinct positions and a proved
+         * list-only table may accompany a writable tracking frame. */
+        private boolean canonicalFrameBanners(){
+            if(contents.banners()==null)return true;
+            if(!(contents.banners() instanceof ListTag list)||list.elements().isEmpty()||list.elements().size()>MAX_FRAME_ROWS)return false;
+            var keys=new HashSet<IntArrayTag>();int[] bins=new int[proofBins(list.elements().size())];
+            for(var raw:list.elements()){
+                if(!(raw instanceof CompoundTag row))return false;
+                var m=row.children();
+                if(!Set.of("pos","color","name").containsAll(m.keySet())||
+                        !(m.get("pos") instanceof IntArrayTag pos)||pos.value().length!=3||!keys.add(pos)||
+                        !SavedContents.canonicalBannerColor(m.get("color"))||
+                        m.containsKey("name")&&!(m.get("name") instanceof StringTag)||
+                        !incrementBin(bins,bannerKey(pos.value())))return false;
+            }
+            return StockSavedMapDecorations.copyableBannerLabels(contents.banners());
+        }
+        private Tag packedFrameBanners(){
+            if(contents.banners()==null)return null;
+            var index=new java.util.HashMap<String,Tag>();
+            for(var raw:((ListTag)contents.banners()).elements()){
+                var p=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();
+                index.put(bannerKey(p),raw);
+            }
+            return new ListTag(10,List.copyOf(index.values()));
         }
 
         /** Canonical ordinary stock-dimension map, including the
@@ -243,9 +278,10 @@ public final class StockMapScaling implements IntFunction<Integer> {
          * only as decoration keys, never physical lookup authority. */
         public boolean replaceableFrameSource(){
             if(!tracking||!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
-                    contents.banners()!=null||contents.marks()!=null)return false;
+                    contents.marks()!=null||!canonicalFrameBanners())return false;
             if(contents.frames()==null)return true;
-            if(!(contents.frames() instanceof ListTag rows)||rows.elements().isEmpty()||rows.elements().size()>MAX_FRAME_ROWS)return false;
+            if(!(contents.frames() instanceof ListTag rows)||rows.elements().isEmpty()||
+                    rows.elements().size()>MAX_FRAME_ROWS-bannerCount())return false;
             var positions=new HashSet<IntArrayTag>();
             int[] bins=new int[proofBins()];
             for(var raw:rows.elements()){
@@ -265,7 +301,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             // Count unsaved reservations against the CURRENT proof
             // bins, so every subset/order still satisfies the proof.
             int[] bins=new int[proofBins()];
-            int count=frameRows().size()+1;
+            int count=frameRows().size()+bannerCount()+1;
             for(var raw:frameRows())incrementBin(bins,((IntArrayTag)((CompoundTag)raw).children().get("pos")).value());
             for(var p:pending)if(frameAt(p)==null){
                 if(++count>MAX_FRAME_ROWS||!incrementBin(bins,new int[]{p.x(),p.y(),p.z()}))return false;
@@ -313,7 +349,10 @@ public final class StockMapScaling implements IntFunction<Integer> {
                 index.put(frameKey(p),raw);
             }
             index.put(frameKey(position.value()),frame);
-            var payload=new SavedContents(contents.colors(),null,new ListTag(10,List.copyOf(index.values())),null);
+            // Native saves the independent banner index too; keep its
+            // values exact while publishing its own packed hash order.
+            // The held live marker order is never sorted here.
+            var payload=new SavedContents(contents.colors(),packedFrameBanners(),new ListTag(10,List.copyOf(index.values())),null);
             return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,payload);
         }
         public boolean validFrameReplacement(MapData next){
