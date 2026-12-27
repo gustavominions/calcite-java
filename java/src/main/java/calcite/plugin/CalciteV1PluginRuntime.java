@@ -225,6 +225,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
     private Execution execute(Plugin p, CalciteV1.Invocation invocation, byte[] input,
                               CalciteV1EventRegistration.Stage registration, CalciteV1Core.EventState event,
                               CalciteV1CustomEvents.Stage definitions, Entry entry) {
+        long beganNanos=System.nanoTime();
         calling = true;
         try (var permissionLoan = permissions.begin(invocation, p.id());
              var taskLoan = tasks.begin(invocation, p.id(), Math.max(0, tick), input);
@@ -232,6 +233,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
              var core = CalciteV1Core.serviceLoan(invocation, p.id(), input, p.targets, registration,
                      permissionLoan.records(), dataLoan.records(), taskLoan.records(),
                      null, null, null, false, event)) {
+            core.bindManagedCallStart(beganNanos);
             if (p.registry != null) core.bindRegistry(p.registry);
             core.bindCustomEvents(definitions, null);
             int status = entry.run(invocation.token(), core);

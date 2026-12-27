@@ -100,6 +100,23 @@ public final class CalciteV1Core implements AutoCloseable {
     private int logLines;
     private boolean active = true;
     private boolean readOnlySuggestion;
+    private boolean managedCallStarted;
+    private long managedCallStartNanos;
+
+    // Only the existing owner guard can bind a start; no guest import exposes it.
+    void bindManagedCallStart(long beganNanos){
+        requireActive();
+        if(managedCallStarted)throw new IllegalStateException("managed call already started");
+        managedCallStartNanos=beganNanos;managedCallStarted=true;
+    }
+
+    /** Read-only host backend clock anchor; the anchor is never shared beyond this live invocation. */
+    public long managedCallStartNanos(){
+        requireActive();
+        if(!managedCallStarted)throw new IllegalStateException("managed call start absent");
+        return managedCallStartNanos;
+    }
+
 
     void bindReadOnlySuggestion(){readOnlySuggestion=true;}
 
@@ -1717,6 +1734,7 @@ public final class CalciteV1Core implements AutoCloseable {
     public void close() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("invocation is owned by another thread");
         active = false;
+        managedCallStarted=false;managedCallStartNanos=0;
         storageHandle = 0;
         connectionWrite = null;
         payloadSends = null;

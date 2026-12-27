@@ -250,10 +250,12 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         var worldView=services==null?null:services.worldLifecycle()!=null&&global
                 ?services.worldLifecycle().directory().get():services.worldBlocks()!=null?services.worldBlocks().directory():null;
         var admission=global?null:new CalciteV1AdmissionView(region,null);
+        long beganNanos=System.nanoTime();
         inCall=true;
         try(var permissions=services==null?null:services.permissions().begin(invocation,plugin);
             var core=CalciteV1Core.serviceLoan(invocation,plugin,input,targets,null,
                     permissions==null?null:permissions.records(),null,null,worldView,players,admission,false,null)){
+            core.bindManagedCallStart(beganNanos);
             core.bindReadOnlySuggestion();
             if(services!=null)core.bindLanguage(services.language());
             if(registryView!=null)core.bindRegistry(registryView);
@@ -696,6 +698,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 : services != null && services.worldBlocks() != null ? services.worldBlocks().directory() : null;
         if (services != null && services.worldBlocks() != null)
             services.worldBlocks().settleChunkRecords(services.data());
+        long beganNanos=System.nanoTime();
         inCall = true;
         try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
              var data = services == null ? null : openData(invocation,input);
@@ -716,6 +719,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                      tasks==null?null:tasks.records(), worldView,
                      region==null?null:region.players(), region==null?null:region.admission(),
                      region!=null && region.edits()!=null, region==null?null:region.edits())) {
+            core.bindManagedCallStart(beganNanos);
             if (services != null && phase != Phase.LOAD) core.bindLanguage(services.language());
             if (scope!=CalciteV1.Scope.NET && phase==Phase.CALL && connectionPosts!=null)core.bindConnectionPosts(connectionPosts);
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);

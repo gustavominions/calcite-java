@@ -109,7 +109,8 @@ final class RescueJournalRotation implements AutoCloseable {
         if (records.isEmpty()) return false;
         long nextSize = addSize(size,RescueJournalWriter.frameBytes(records));
         try {
-            file.append(tick, records);
+            if(prefix.equals("journal")&&writingBase==null)file.appendRecoverable(tick,records);
+            else file.append(tick, records);
         } catch (IOException | RuntimeException failure) {
             this.failure = failure;
             throw failure;

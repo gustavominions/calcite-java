@@ -143,7 +143,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Durable successful batch survives optional compaction create refusal, original prefix exact, retry on later save, hard fence if newer ordinal ambiguous. Actual failed batch async queue/provider lifecycle remains unported. Actual ordinary/grouped/generated/coupled journal after-image preflight shares native typed cold terrain validator, three malformed LastUpdate variants clean-refused before files or sidecars, valid retry and exact ordered frames/cold terrain+entities. Nonjournaled raw APIs unchanged."
+      "java_evidence": "Durable successful batch survives optional compaction create refusal, original prefix exact, retry on later save, hard fence if newer ordinal ambiguous. Actual ordinary active journal one exact transient partial/full failed-frame same-descriptor reissue uses full prior committed SHA + physical intended suffix, full same-offset rewrite, one real metadata force, no premature sequence/receipt; two actual command save/cold proofs, seven refused cases including changed prefix/suffix/path, closed descriptor and repeated failure. Broader failed batch async queue/backoff/coalescence/provider lifecycle remains unported. Actual ordinary/grouped/generated/coupled journal after-image preflight shares native typed cold terrain validator, three malformed LastUpdate variants clean-refused before files or sidecars, valid retry and exact ordered frames/cold terrain+entities. Nonjournaled raw APIs unchanged."
     },
     {
       "commit": "aa6bfadf165584efabb4c01f1cea9ef131914d57",
@@ -2871,8 +2871,8 @@
         "src/test/plugin_wasm.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Native shared Wasmtime began_ns CPU/wall guard absent from fixed fuel-based Java interpreter. No budget change or fake timer."
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual existing trusted Chicory endpoint and shared CalciteV1PluginRuntime raw monotonic host-owned start before loans, explicit internal timed candidate only. 100ms pre-store delay default returns, aged candidate refuses before guest/output/log, two fresh echo bodies exact, next call fresh, retired anchor inaccessible; existing 10m fuel and production default unchanged. Actual optional endpoint/core/session fixtures pass with pinned 1.7.5 jars. Native adjusted scheduler/CPU/service/held/Windows and general wall default are not implemented."
     },
     {
       "commit": "a9fa6c83a620dfbc9273a104ab398b7c30af2039",

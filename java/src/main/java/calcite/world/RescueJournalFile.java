@@ -1,23 +1,60 @@
 package calcite.world;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.nio.channels.ClosedChannelException;
 import java.nio.file.LinkOption;
+import java.nio.file.FileSystemException;
+import java.nio.file.Files;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Arrays;
+import java.util.Objects;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.zip.CRC32C;
 
-/** Single-owner format-2 journal file. An uncertain write permanently fences this handle. */
+/** Single-owner format-2 journal file. An uncertain write fences unless the
+ * bounded ordinary same-descriptor exact reissue can prove and force it. */
 final class RescueJournalFile implements AutoCloseable {
     private final FileChannel channel;
+    private final Path path;
+    private final Object fileKey;
+    private MessageDigest committed;
+    private long durableEnd;
     private long sequence = 1;
     private boolean failed;
 
-    private RescueJournalFile(FileChannel channel) {
-        this.channel = channel;
+    enum AppendPhase { PREFIX, BEFORE_FORCE }
+    @FunctionalInterface interface AppendWitness {
+        void observe(AppendPhase phase,int attempt,FileChannel held,long offset,byte[] exactFrame)throws IOException;
+    }
+    private AppendWitness appendWitness;
+
+    private RescueJournalFile(Path path,FileChannel channel,boolean ordinary)throws IOException {
+        this.path=path.toAbsolutePath().normalize();
+        this.channel=channel;
+        var attrs=Files.readAttributes(this.path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!attrs.isRegularFile())throw new IOException("created journal is not an owned regular file");
+        fileKey=attrs.fileKey();
+        // A streamed retained/compaction history has its own source and
+        // publication fences. Do not invent a retry proof for that handle.
+        committed=ordinary&&fileKey!=null?sha256():null;
+    }
+
+    synchronized void observeRecoverableAppend(AppendWitness witness)throws IOException{
+        if(failed||!channel.isOpen()||appendWitness!=null)throw new IOException("journal append witness is not owned");
+        appendWitness=Objects.requireNonNull(witness);
+    }
+
+    private static MessageDigest sha256(){
+        try{return MessageDigest.getInstance("SHA-256");}
+        catch(NoSuchAlgorithmException missing){throw new AssertionError(missing);}
     }
 
     /** Create a new journal without replacing any existing file. */
@@ -39,15 +76,16 @@ final class RescueJournalFile implements AutoCloseable {
         byte[] start = RescueJournalWriter.start(header);
         FileChannel channel;
         try{
-            channel=FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
+            channel=FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,StandardOpenOption.WRITE,
                     LinkOption.NOFOLLOW_LINKS);
         }catch(IOException refused){
             if(classifyOpen)throw new OpenRefused(refused);
             throw refused;
         }
-        var journal = new RescueJournalFile(channel);
         try {
+            var journal = new RescueJournalFile(path,channel,!classifyOpen);
             journal.writeDurably(start);
+            journal.committed(start);
             return journal;
         } catch (IOException | RuntimeException failure) {
             try { channel.close(); } catch (IOException close) { failure.addSuppressed(close); }
@@ -56,11 +94,97 @@ final class RescueJournalFile implements AutoCloseable {
     }
 
     synchronized void append(long tick, List<RescueJournalFrames.Record> records) throws IOException {
+        append(tick,records,false);
+    }
+    /** Ordinary live saver only: on a recognized transient refusal, reissue
+     * the very same complete payload at its original committed offset once. */
+    synchronized void appendRecoverable(long tick,List<RescueJournalFrames.Record> records)throws IOException{
+        append(tick,records,true);
+    }
+    private void append(long tick,List<RescueJournalFrames.Record> records,boolean recoverable)throws IOException{
         if (failed || !channel.isOpen()) throw new IOException("journal is closed or has an uncertain write");
         if(sequence==0)throw new IOException("journal sequence exhausted");
-        byte[] frame = RescueJournalWriter.frame(sequence, tick, records);
-        writeDurably(frame);
-        sequence++;
+        byte[] frame=RescueJournalWriter.frame(sequence,tick,records);
+        boolean eligible=recoverable&&committed!=null;
+        long offset=eligible?channel.position():0;
+        if(eligible&&offset!=durableEnd)throw new IOException("ordinary journal cursor differs from committed extent");
+        try{writeDurably(frame,eligible?appendWitness:null,1,offset);}
+        catch(IOException first){
+            if(!eligible||!transientRefusal(first)||!channel.isOpen())throw first;
+            try{
+                // No truncation, new filename, force-only retry or guessed
+                // position. Verify the complete committed prefix and actual
+                // possibly partial suffix on this same held descriptor.
+                verifyReissue(frame,offset,false);
+            }catch(IOException refused){first.addSuppressed(refused);throw first;}
+            try{
+                channel.position(offset);
+                writeDurably(frame,appendWitness,2,offset);
+                // Verify exact complete reissued framed extent after its
+                // actual metadata force, before publishing sequence state.
+                failed=true;
+                verifyReissue(frame,offset,true);
+                failed=false;
+            }catch(IOException retry){failed=true;retry.addSuppressed(first);throw retry;}
+        }
+        committed(frame);sequence++;
+    }
+
+    private void committed(byte[] raw){
+        if(committed!=null)committed.update(raw);
+        durableEnd+=raw.length;
+    }
+
+    private static boolean transientRefusal(IOException failure){
+        if(failure instanceof ClosedChannelException||failure instanceof InterruptedIOException||Thread.currentThread().isInterrupted())return false;
+        String reason=failure instanceof FileSystemException fs?fs.getReason():failure.getMessage();
+        return reason!=null&&(reason.equalsIgnoreCase("Resource temporarily unavailable")
+                ||reason.equalsIgnoreCase("No space left on device")
+                ||reason.equalsIgnoreCase("Disk quota exceeded")
+                ||reason.equalsIgnoreCase("There is not enough space on the disk")
+                ||reason.equalsIgnoreCase("The device is not ready"));
+    }
+
+    private BasicFileAttributes owned()throws IOException{
+        var attrs=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!attrs.isRegularFile()||fileKey==null||!fileKey.equals(attrs.fileKey()))
+            throw new IOException("ordinary journal reissue path identity changed");
+        return attrs;
+    }
+
+    private void verifyReissue(byte[] intended,long offset,boolean completed)throws IOException{
+        if(!channel.isOpen()||offset!=durableEnd||committed==null)
+            throw new IOException("ordinary journal reissue has no committed descriptor proof");
+        var prior=owned();long size=channel.size(),suffix=size-offset;
+        if(prior.size()!=size||suffix<0||suffix>intended.length||completed&&suffix!=intended.length)
+            throw new IOException("ordinary journal reissue extent differs from intended frame");
+        byte[] known;
+        try{known=((MessageDigest)committed.clone()).digest();}
+        catch(CloneNotSupportedException unsupported){throw new IOException("ordinary journal committed hash unavailable",unsupported);}
+        var observed=sha256();var buffer=ByteBuffer.allocate(64<<10);
+        for(long at=0;at<offset;){
+            int n=(int)Math.min(buffer.capacity(),offset-at);buffer.clear().limit(n);
+            readExact(buffer,at);observed.update(buffer.array(),0,n);at+=n;
+        }
+        if(!Arrays.equals(known,observed.digest()))throw new IOException("ordinary journal reissue committed prefix changed");
+        for(int at=0;at<suffix;){
+            int n=(int)Math.min(buffer.capacity(),suffix-at);buffer.clear().limit(n);
+            readExact(buffer,offset+at);
+            if(!Arrays.equals(buffer.array(),0,n,intended,at,at+n))
+                throw new IOException("ordinary journal reissue suffix isn't exact intended prefix");
+            at+=n;
+        }
+        var after=owned();
+        if(after.size()!=size||channel.size()!=size||!after.lastModifiedTime().equals(prior.lastModifiedTime()))
+            throw new IOException("ordinary journal reissue input changed during proof");
+    }
+
+    private void readExact(ByteBuffer buffer,long position)throws IOException{
+        while(buffer.hasRemaining()){
+            int n=channel.read(buffer,position);
+            if(n<=0)throw new IOException("ordinary journal reissue physical prefix read stalled");
+            position+=n;
+        }
     }
 
     /** CAL-3206: write a checked ordinary piece directly from the retained source offsets. */
@@ -68,6 +192,7 @@ final class RescueJournalFile implements AutoCloseable {
             throws IOException {
         if(failed||!channel.isOpen())throw new IOException("journal is closed or has an uncertain write");
         if(sequence==0)throw new IOException("journal sequence exhausted");
+        committed=null;
         long start=channel.position();
         var head=ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN);
         // Zero length is deliberately not a frame, even if a placeholder CRC happened to match.
@@ -102,14 +227,26 @@ final class RescueJournalFile implements AutoCloseable {
             if(channel.write(buffer)<=0)throw new IOException("journal write made no progress");
     }
 
-    private void writeDurably(byte[] bytes) throws IOException {
+    private void writeDurably(byte[] bytes)throws IOException{writeDurably(bytes,null,1,0);}
+    private void writeDurably(byte[] bytes,AppendWitness witness,int attempt,long offset)throws IOException {
         // A failed write or force may have left a partial frame on disk.
-        failed = true;
-        var buffer = ByteBuffer.wrap(bytes);
-        while (buffer.hasRemaining())
-            if(channel.write(buffer)<=0)throw new IOException("journal write made no progress");
+        failed=true;
+        var buffer=ByteBuffer.wrap(bytes);
+        if(witness!=null){
+            // Package-private fixture hook follows a real physical prefix
+            // write; production does not split or simulate a write.
+            buffer.limit(Math.min(37,bytes.length));
+            writeBuffer(buffer);
+            buffer.limit(bytes.length);
+            witness.observe(AppendPhase.PREFIX,attempt,channel,offset,bytes.clone());
+        }
+        writeBuffer(buffer);
+        if(witness!=null)witness.observe(AppendPhase.BEFORE_FORCE,attempt,channel,offset,bytes.clone());
         channel.force(true);
-        failed = false;
+        failed=false;
+    }
+    private void writeBuffer(ByteBuffer buffer)throws IOException{
+        while(buffer.hasRemaining())if(channel.write(buffer)<=0)throw new IOException("journal write made no progress");
     }
 
     @Override public synchronized void close() throws IOException {

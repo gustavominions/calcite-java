@@ -43,7 +43,11 @@ public final class ChicoryEndpoint implements AutoCloseable {
     // Scratch is reused. Only the validated guest range is transferred across the ABI.
     private final byte[] scratch = new byte[StraightLineProfile.PAGE];
     private final boolean general;
+    private final boolean rawTimed;
     private long fuel;
+    // Only the explicit internal ordinary host profile uses a raw monotonic
+    // backstop. It is invocation-owned, not an ABI value or an instance floor.
+    private long rawStartedNanos,rawLimitNanos;
     private CalciteV1Core active;
     private CalciteV1.ContextToken token;
     private long serial;
@@ -68,7 +72,15 @@ public final class ChicoryEndpoint implements AutoCloseable {
 
     private ChicoryEndpoint(String id, byte[] bytes, long granted, long features,
             CalciteV1EventRegistration.Binding registration, CalciteV1EndpointSession.Services services, boolean general) {
+        this(id,bytes,granted,features,registration,services,general,false);
+    }
+
+    private ChicoryEndpoint(String id,byte[] bytes,long granted,long features,
+            CalciteV1EventRegistration.Binding registration,CalciteV1EndpointSession.Services services,
+            boolean general,boolean rawTimed){
+        if(rawTimed&&(!general||services!=null))throw new IllegalArgumentException("raw timing requires managed backend");
         this.general = general;
+        this.rawTimed=rawTimed;
         this.id = Objects.requireNonNull(id);
         if (id.isEmpty() || id.length() > 64) throw new IllegalArgumentException("plugin identifier limit");
         if (bytes.length > (general ? GeneralWasmProfile.MAX_BYTES : StraightLineProfile.MAX_MODULE_BYTES)) throw new IllegalArgumentException("module byte limit");
@@ -96,10 +108,14 @@ public final class ChicoryEndpoint implements AutoCloseable {
                             throw new IllegalArgumentException("unsupported memory limits");
                         return new ByteArrayMemory(new MemoryLimits(limits.initialPages(),
                                 Math.min(limits.maximumPages(), GeneralWasmProfile.MAX_PAGES)));
-                    })
-                    .withUnsafeExecutionListener((instruction, stack) -> {
-                        if (--fuel < 0) throw new IllegalStateException("plugin instruction budget exceeded");
                     });
+            if(rawTimed)builder.withUnsafeExecutionListener((instruction,stack)->{
+                if(--fuel<0)throw new IllegalStateException("plugin instruction budget exceeded");
+                if((fuel&1023)==0)checkRawDeadline();
+            });
+            else builder.withUnsafeExecutionListener((instruction, stack) -> {
+                if (--fuel < 0) throw new IllegalStateException("plugin instruction budget exceeded");
+            });
         } else {
             builder.withMemoryFactory(ByteArrayMemory::new).withMemoryLimits(new MemoryLimits(1, 1));
         }
@@ -130,10 +146,20 @@ public final class ChicoryEndpoint implements AutoCloseable {
 
     /** Open a metered Wasm backend for the shared plugin runtime after its admission checks. */
     public static CalciteV1PluginRuntime.Factory module(String id, byte[] bytes) {
+        return moduleFactory(id,bytes,false);
+    }
+
+    /** Internal candidate for trusted ordinary calls on the native raw clock fallback.
+     * No service/held clock, scheduler-wait or per-module deadline is implied. */
+    static CalciteV1PluginRuntime.Factory rawTimedModule(String id,byte[] bytes){
+        return moduleFactory(id,bytes,true);
+    }
+
+    private static CalciteV1PluginRuntime.Factory moduleFactory(String id,byte[] bytes,boolean rawTimed){
         Objects.requireNonNull(id);
         byte[] module = Objects.requireNonNull(bytes).clone();
         if (module.length > GeneralWasmProfile.MAX_BYTES) throw new IllegalArgumentException("module byte limit");
-        return () -> new Backend(new ChicoryEndpoint(id, module, 0, 0, null, null, true));
+        return () -> new Backend(new ChicoryEndpoint(id, module, 0, 0, null, null, true,rawTimed));
     }
 
     private static final class Backend implements CalciteV1PluginRuntime.Module {
@@ -397,11 +423,30 @@ public final class ChicoryEndpoint implements AutoCloseable {
         token = call.token();
         fuel = GeneralWasmProfile.CALL_FUEL;
         try {
+            if(rawTimed){
+                if(call.phase()==CalciteV1EndpointSession.Phase.CALL&&
+                        (call.kind()<0||call.kind()>2||call.token().scope()!=CalciteV1.Scope.GLOBAL.code()
+                                &&call.token().scope()!=CalciteV1.Scope.REGION.code()))
+                    throw new IllegalStateException("unsupported raw-timed call scope");
+                // CAL-3233: do not reread the start when the store arms. The
+                // ordinary native 10ms budget has a 50ms minimum backstop;
+                // load/unload 5000ms have 4x room. Existing fuel is untouched.
+                rawStartedNanos=core.managedCallStartNanos();
+                rawLimitNanos=call.phase()==CalciteV1EndpointSession.Phase.CALL?50_000_000L:20_000_000_000L;
+                checkRawDeadline();
+            }
             long[] args = export.equals(StraightLineProfile.CALL)
                     ? new long[] {token.raw(), Integer.toUnsignedLong(call.kind()), call.target(), call.inputLength()}
                     : new long[] {token.raw()};
-            return (int) instance.export(export).apply(args)[0];
-        } finally { active = null; token = null; }
+            int status=(int)instance.export(export).apply(args)[0];
+            checkRawDeadline();
+            return status;
+        } finally { rawLimitNanos=0;rawStartedNanos=0;active = null; token = null; }
+    }
+
+    private void checkRawDeadline(){
+        if(rawLimitNanos!=0&&System.nanoTime()-rawStartedNanos>=rawLimitNanos)
+            throw new IllegalStateException("plugin call wall budget exceeded");
     }
 
     private int imported(Instance caller, int fid, long[] args) {
@@ -413,12 +458,14 @@ public final class ChicoryEndpoint implements AutoCloseable {
         for (int i = 0; i < flat.length; i++) flat[i] = signature.argumentBits(i + 1, args[i + 1]);
 
         if (general) {
+            checkRawDeadline();
             // The ABI uses offsets into the guest's current linear memory. Snapshotting it also
             // preserves overlapping input/output ranges and exact boundary checks in the core.
             int size = Math.multiplyExact(caller.memory().pages(), GeneralWasmProfile.PAGE);
             byte[] memory = caller.memory().readBytes(0, size);
             int status = active.dispatch(fid, token, memory, flat);
             caller.memory().write(0, memory, 0, memory.length);
+            checkRawDeadline();
             return status;
         }
         // Copy each input range before dispatch, including overlapping input/output ranges.

@@ -17,6 +17,29 @@ public final class CalciteV1EndpointSessionTest {
         rejectedLoad();
         absentUnloadAndClose();
         throwingAndReentry();
+        managedCallClock();
+    }
+
+    private static void managedCallClock(){
+        var starts=new java.util.ArrayList<Long>();
+        var cores=new java.util.ArrayList<CalciteV1Core>();
+        CalciteV1EndpointSession.Hook hook=(call,core)->{
+            long start=core.managedCallStartNanos();
+            if(System.nanoTime()-start<0)throw new AssertionError("managed start after callback");
+            reject(()->core.bindManagedCallStart(System.nanoTime()));
+            starts.add(start);cores.add(core);
+            return 0;
+        };
+        try(var fixture=session(hook,hook,Optional.of(hook))){
+            eq("clock load",0,fixture.load().status());
+            eq("clock first call",0,fixture.call(0,0,NONE).status());
+            eq("clock second call",0,fixture.call(0,0,NONE).status());
+            eq("clock unload",0,fixture.unload().status());
+        }
+        eq("clock phases",4,starts.size());
+        for(int i=1;i<starts.size();i++)if(starts.get(i)-starts.get(i-1)<0)
+            throw new AssertionError("nonmonotonic owner starts");
+        for(var core:cores)reject(core::managedCallStartNanos);
     }
 
     private static void scratchContract() {
