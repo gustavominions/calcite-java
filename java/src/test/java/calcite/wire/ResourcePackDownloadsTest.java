@@ -19,6 +19,8 @@ public final class ResourcePackDownloadsTest {
             byte[] file=new byte[1_000_000];new Random(42).nextBytes(file);
             Path zip=dir.resolve("owner.zip");
             try(var out=new ZipOutputStream(Files.newOutputStream(zip))){
+                var meta=new ZipEntry("pack.mcmeta");meta.setTime(0);out.putNextEntry(meta);
+                out.write("{\"pack\":{\"description\":\"fixture\",\"min_format\":[104,0],\"max_format\":[104,0]}}".getBytes(StandardCharsets.UTF_8));out.closeEntry();
                 var entry=new ZipEntry("assets/test/file.bin");entry.setTime(0);out.putNextEntry(entry);out.write(file);out.closeEntry();
             }
             byte[] bytes=Files.readAllBytes(zip);long size=bytes.length;
@@ -28,6 +30,54 @@ public final class ResourcePackDownloadsTest {
                 var downloads=new ResourcePackDownloads("/packs/");
                 String hash=downloads.publish(zip,"stock pack.zip");
                 same(hash,HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(bytes)),"actual published hash");
+                // Actual invalid owner artifacts must never enter the live
+                // hash map or retire the already verified valid pack.
+                for(String name:List.of("nested","directory","missing","uppercase")){
+                    Path refused=dir.resolve(name+".zip");
+                    try(var out=new ZipOutputStream(Files.newOutputStream(refused))){
+                        var entry=new ZipEntry(name.equals("nested")?"assets/test/pack.mcmeta":
+                                name.equals("directory")?"pack.mcmeta/":name.equals("uppercase")?"Pack.mcmeta":"assets/test/file.bin");
+                        out.putNextEntry(entry);out.closeEntry();
+                    }
+                    rejectPack(downloads,refused,"pack.mcmeta");
+                }
+                Path malformed=dir.resolve("malformed.zip");Files.writeString(malformed,"not a ZIP");
+                rejectPack(downloads,malformed,"zip");
+                Path broken=dir.resolve("broken-local.zip");byte[] corrupt=bytes.clone();corrupt[0]=0;
+                Files.write(broken,corrupt);rejectPack(downloads,broken,"zip");
+                Path mismatch=dir.resolve("mismatched-root.zip");corrupt=bytes.clone();corrupt[30]='x';
+                Files.write(mismatch,corrupt);rejectPack(downloads,mismatch,"root");
+                Path duplicate=dir.resolve("duplicate-root.zip");
+                try(var out=new ZipOutputStream(Files.newOutputStream(duplicate))){
+                    for(String name:List.of("pack.mcmeta","fake.mcmeta")){
+                        out.putNextEntry(new ZipEntry(name));out.closeEntry();
+                    }
+                }
+                byte[] dup=Files.readAllBytes(duplicate),fake="fake.mcmeta".getBytes(StandardCharsets.US_ASCII),
+                        real="pack.mcmeta".getBytes(StandardCharsets.US_ASCII);
+                int matches=0;for(int i=0;i<=dup.length-fake.length;i++)
+                    if(Arrays.mismatch(dup,i,i+fake.length,fake,0,fake.length)==-1){
+                        System.arraycopy(real,0,dup,i,real.length);matches++;
+                    }
+                check(matches==2,"duplicate root fixture");
+                Files.write(duplicate,dup);rejectPack(downloads,duplicate,"ambiguous");
+                Path breadth=dir.resolve("excessive-directory.zip");byte[] wide=bytes.clone();
+                var tail=java.nio.ByteBuffer.wrap(wide).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                int end=wide.length-22;
+                check(tail.getInt(end)==0x06054b50,"fixture end of directory");
+                tail.putInt(end+12,33<<20);Files.write(breadth,wide);rejectPack(downloads,breadth,"directory");
+                Path zip64=dir.resolve("zip64-locator.zip");byte[] locator=bytes.clone();
+                java.nio.ByteBuffer.wrap(locator).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(end-20,0x07064b50);
+                Files.write(zip64,locator);rejectPack(downloads,zip64,"zip64");
+                // Native opens but does not parse pack.mcmeta's contents;
+                // an exact empty root is a real entry, not a folder.
+                Path emptyMeta=dir.resolve("empty-meta.zip");
+                try(var out=new ZipOutputStream(Files.newOutputStream(emptyMeta))){
+                    out.putNextEntry(new ZipEntry("pack.mcmeta"));out.closeEntry();
+                    out.setComment("ordinary ZIP comment");
+                }
+                String emptyHash=downloads.publish(emptyMeta,"empty meta.zip");
+                check(downloads.withdraw(emptyHash),"exact root need not be inflated");
                 server.withPackDownloads(downloads);
                 var address=server.boundAddress();String target="/packs/"+hash+".zip",root="/"+hash+".zip";
                 var a=request(server,worker,()->connect(address),"GET "+target+" HTTP/1.1\r\nRange: bytes=500-599\r\n\r\n",true);
@@ -82,7 +132,11 @@ public final class ResourcePackDownloadsTest {
                 refusal(request(server,worker,()->connect(address),"GET "+target+" HTTP/1.1\r\n\r\n",false),"404 Not Found");
             }
         }finally{try(var paths=Files.walk(dir)){for(var f:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
-        System.out.println("resource packs: native range cases, actual file GET/HEAD/206/416, exact bytes, bounded HTTP, same-port Minecraft status");
+        System.out.println("resource packs: exact root ZIP admission and malformed refusals; native range cases, actual file GET/HEAD/206/416, exact bytes, bounded HTTP, same-port Minecraft status");
+    }
+    private static void rejectPack(ResourcePackDownloads downloads,Path file,String reason)throws Exception{
+        try{downloads.publish(file,"refused.zip");throw new AssertionError("invalid pack published: "+file);}
+        catch(IOException refused){check(refused.getMessage().toLowerCase(Locale.ROOT).contains(reason),refused.toString());}
     }
     private static void nativeRanges(){
         String[] inputs={"bytes=0-499","bytes=500-","bytes=-22","Bytes = 1-1"," BYTES= 1 - 1 ","bytes=900-5000","bytes=-5000","bytes=999-","bytes=1000-","bytes=-0",

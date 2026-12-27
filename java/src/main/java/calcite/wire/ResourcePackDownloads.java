@@ -3,6 +3,7 @@ package calcite.wire;
 import java.io.*;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.charset.*;
@@ -13,12 +14,17 @@ import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.locks.LockSupport;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipException;
 
 /** Explicit, content-addressed plugin pack downloads; request targets are never file paths. */
 public final class ResourcePackDownloads implements AutoCloseable {
     public static final int MAX_HEAD=16384;
     /** D2661: maximum ZIP download supported by the stock 26.4.1 client. */
     public static final long MAX_PACK_BYTES=262_144_000L;
+    // Bounded local ZIP32 central directory inspection before opening a
+    // ZipFile. A 250 MiB asset is streamed, never inflated or loaded into heap.
+    private static final int ZIP_DIRECTORY_LIMIT=32<<20,ZIP_END_SEARCH=65535+22;
     static final long HEAD_NS=5_000_000_000L,STALL_NS=60_000_000_000L;
     private static final int PIECE=65536;
     private static final long RATE=80L<<20;
@@ -80,6 +86,13 @@ public final class ResourcePackDownloads implements AutoCloseable {
         try{sha=MessageDigest.getInstance("SHA-1");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
         long count=0;
         try(var file=FileChannel.open(absolute,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
+            // D2661 actual local owner must admit the same kind of archive
+            // native make_pack opens. Do not publish a hash of a malformed
+            // ZIP or a ZIP without its root pack.mcmeta.
+            validateZipDirectory(file,before.size());
+            if(!same(before,attributes(absolute)))throw new IOException("pack changed before ZIP inspection");
+            validatePackRoot(absolute);
+            if(file.size()!=before.size()||!same(before,attributes(absolute)))throw new IOException("pack changed while inspecting ZIP");
             var buffer=ByteBuffer.allocate(PIECE);
             while(file.read(buffer)>0){
                 count+=buffer.position();
@@ -94,6 +107,94 @@ public final class ResourcePackDownloads implements AutoCloseable {
             packs.put(hash,new Pack(absolute,fileName,count,before));
         }
         return hash;
+    }
+    /** Verify the bounded ordinary ZIP32 directory extent on the same
+     * open file later hashed. Multi-disk/ZIP64/oversized-directory prebuilt
+     * variants are outside this local immutable pack admission. */
+    private static void validateZipDirectory(FileChannel file,long size)throws IOException{
+        if(size<22)throw new IOException("it isn't a zip a client can read");
+        int length=(int)Math.min(size,ZIP_END_SEARCH);
+        long offset=size-length;
+        var tail=ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
+        while(tail.hasRemaining()){
+            int n=file.read(tail,offset+tail.position());
+            if(n<=0)throw new IOException("truncated pack ZIP directory");
+        }
+        tail.flip();
+        for(int at=length-22;at>=0;at--){
+            if(tail.getInt(at)!=0x06054b50||at+22+Short.toUnsignedInt(tail.getShort(at+20))!=length)continue;
+            int disk=Short.toUnsignedInt(tail.getShort(at+4)),directoryDisk=Short.toUnsignedInt(tail.getShort(at+6));
+            int diskEntries=Short.toUnsignedInt(tail.getShort(at+8)),entries=Short.toUnsignedInt(tail.getShort(at+10));
+            long bytes=Integer.toUnsignedLong(tail.getInt(at+12)),start=Integer.toUnsignedLong(tail.getInt(at+16));
+            long end=offset+at;
+            if(disk!=0||directoryDisk!=0||diskEntries!=entries||entries==0xffff||bytes>ZIP_DIRECTORY_LIMIT
+                    ||start==0xffffffffL||bytes<46L*entries||start>end||bytes!=end-start)
+                throw new IOException("unsupported or oversized pack ZIP directory");
+            if(end>=20){
+                var locator=zipBytes(4);readAt(file,locator,end-20);
+                if(locator.getInt(0)==0x07064b50)throw new IOException("unsupported ZIP64 pack directory");
+            }
+            validateRootHeader(file,start,bytes,entries);
+            return;
+        }
+        throw new IOException("it isn't a zip a client can read: missing end of directory");
+    }
+    private static final byte[] PACK_ROOT="pack.mcmeta".getBytes(StandardCharsets.US_ASCII);
+    private static ByteBuffer zipBytes(int size){return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);}
+    private static void readAt(FileChannel file,ByteBuffer buffer,long offset)throws IOException{
+        buffer.clear();
+        while(buffer.hasRemaining()){
+            if(file.read(buffer,offset+buffer.position())<=0)throw new IOException("truncated pack zip header");
+        }
+        buffer.flip();
+    }
+    /** ZIP File's entry stream can defer even the local header check until
+     * inflation. Verify the exact required root's local header and extent
+     * directly on the owner descriptor, with only fixed-sized reads. */
+    private static void validateRootHeader(FileChannel file,long start,long bytes,int entries)throws IOException{
+        var header=zipBytes(46);var name=zipBytes(PACK_ROOT.length);var local=zipBytes(30);
+        long at=start,end=start+bytes;boolean root=false;
+        for(int i=0;i<entries;i++){
+            if(end-at<46)throw new IOException("truncated pack zip directory");
+            readAt(file,header,at);
+            if(header.getInt(0)!=0x02014b50)throw new IOException("invalid pack zip directory entry");
+            int length=Short.toUnsignedInt(header.getShort(28)),extra=Short.toUnsignedInt(header.getShort(30)),
+                    comment=Short.toUnsignedInt(header.getShort(32));
+            long next=at+46L+length+extra+comment;
+            if(next>end)throw new IOException("truncated pack zip directory entry");
+            if(length==PACK_ROOT.length){
+                readAt(file,name,at+46);
+                if(Arrays.equals(name.array(),PACK_ROOT)){
+                    if(root)throw new IOException("ambiguous root pack.mcmeta");
+                    root=true;
+                    long where=Integer.toUnsignedLong(header.getInt(42)),packed=Integer.toUnsignedLong(header.getInt(20));
+                    if(where>start-30||packed==0xffffffffL)throw new IOException("invalid pack zip root header");
+                    readAt(file,local,where);
+                    int localName=Short.toUnsignedInt(local.getShort(26)),localExtra=Short.toUnsignedInt(local.getShort(28));
+                    if(local.getInt(0)!=0x04034b50||localName!=PACK_ROOT.length)
+                        throw new IOException("invalid pack zip root header");
+                    long payload=where+30L+localName+localExtra;
+                    if(payload>start||packed>start-payload)throw new IOException("invalid pack zip root extent");
+                    readAt(file,name,where+30);
+                    if(!Arrays.equals(name.array(),PACK_ROOT))throw new IOException("mismatched pack zip root name");
+                }
+            }
+            at=next;
+        }
+        if(at!=end)throw new IOException("inconsistent pack zip directory extent");
+        if(!root)throw new IOException("there's no pack.mcmeta at the root of the pack");
+    }
+    private static void validatePackRoot(Path path)throws IOException{
+        try(var zip=new ZipFile(path.toFile(),StandardCharsets.UTF_8)){
+            var root=zip.getEntry("pack.mcmeta");
+            if(root==null||!root.getName().equals("pack.mcmeta")||root.isDirectory())
+                throw new IOException("there's no pack.mcmeta at the root of the pack");
+            // Opening the local entry verifies its stored header is reachable;
+            // no metadata interpretation, extraction or inflation.
+            try(var ignored=zip.getInputStream(root)){
+                if(ignored==null)throw new IOException("unavailable root pack.mcmeta");
+            }
+        }catch(ZipException|IllegalArgumentException malformed){throw new IOException("it isn't a zip a client can read",malformed);}
     }
     public synchronized boolean withdraw(String hash){return packs.remove(hash)!=null;}
     private static BasicFileAttributes attributes(Path path)throws IOException{

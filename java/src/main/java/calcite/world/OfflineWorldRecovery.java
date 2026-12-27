@@ -76,7 +76,7 @@ public final class OfflineWorldRecovery {
                 out.printf("Would write %d files and update %d chunk records, and create %d regions in a copy.%n",
                         report.files(), report.records(), report.newRegions());
                 for(String key:report.older())out.println("Would retain written-past record as saved: "+key);
-                for(var row:report.oversized())out.println("Would omit oversized newest terrain: "+row.key()+
+                for(var row:report.oversized())out.println("Would omit oversized newest "+(row.key().contains("/entities/")?"entity chunk":"terrain")+": "+row.key()+
                         (row.restoredOlder()?"; use the latest readable journal record":"; leave as saved"));
                 return 0;
             }

@@ -79,9 +79,9 @@ final class RescueJournalPlan {
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
                 String fingerprint,List<String> oversizedTerrain,String allPastMark,String timedPastMark,
-                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer,Set<String> timedOmittedKeys,Set<String> oversizedEntityKeys,Map<String,String> oversizedEntityOriginals,Map<String,String> timedPlayerPriors,String timedPlayerBaseLevel,boolean timedBackupPlayers) {
+                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer,Set<String> timedOmittedKeys,Set<String> oversizedEntityKeys,Map<String,String> oversizedEntityOriginals,Set<String> omittedEntityKeys,Map<String,String> timedPlayerPriors,String timedPlayerBaseLevel,boolean timedBackupPlayers) {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain);
-            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); timedOmittedKeys=Set.copyOf(timedOmittedKeys); oversizedEntityKeys=Set.copyOf(oversizedEntityKeys); oversizedEntityOriginals=Map.copyOf(oversizedEntityOriginals); timedPlayerPriors=Map.copyOf(timedPlayerPriors); }
+            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); timedOmittedKeys=Set.copyOf(timedOmittedKeys); oversizedEntityKeys=Set.copyOf(oversizedEntityKeys); oversizedEntityOriginals=Map.copyOf(oversizedEntityOriginals); omittedEntityKeys=Set.copyOf(omittedEntityKeys); timedPlayerPriors=Map.copyOf(timedPlayerPriors); }
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
         boolean mixedTimed(){return timedWitness!=null&&!files.isEmpty()&&!regions.isEmpty();}
         boolean timedOversized(){return timedWitness!=null&&!oversizedTerrain.isEmpty();}
@@ -94,20 +94,20 @@ final class RescueJournalPlan {
         boolean timedTerrainWitness(){return mixedTimed()||timedOversized();}
         boolean unmarkedOversizedEntity(){return !oversizedEntityKeys.isEmpty();}
         Set<String> oversizedEntityWitnessKeys(){
-            var keys=new HashSet<String>();
+            var keys=new HashSet<String>(omittedEntityKeys);
             if(unmarkedOversizedEntity())for(var region:regions)for(var edit:region.edits())keys.add(terrainKey(region.folder(),edit.position()));
             return Set.copyOf(keys);
         }
         Plan withOversizedEntityOriginals(Map<String,String> originals){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,originals,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,originals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
         }
         boolean timedBackupPlayerEligible(){return timedWitness!=null&&!files.isEmpty()&&regions.isEmpty()&&oversizedTerrain.isEmpty()
                 &&timedPlayerBaseLevel!=null&&files.size()<=64
                 &&files.stream().allMatch(row->PLAYER.matcher(row.key()).matches()&&timedPlayerPriors.containsKey(row.key()));}
         Plan withTimedBackupPlayers(){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,timedPlayerPriors,timedPlayerBaseLevel,true);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,true);
         }
         // Homogeneous historical sidecars retain their exact format. The
         // mixed cut binds every admitted original file AND every targeted
@@ -123,19 +123,19 @@ final class RescueJournalPlan {
         }
         Plan withTimed(RescuePastMarks.Timed witness){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
+                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
         }
         Plan withOlder(List<String> selection){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
         }
         Plan withTimedOversizedNewer(Set<String> newer){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
         }
         Plan withTimedFiles(Map<String,String> witnesses){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals,omittedEntityKeys,timedPlayerPriors,timedPlayerBaseLevel,timedBackupPlayers);
         }
     }
 
@@ -198,6 +198,7 @@ final class RescueJournalPlan {
         var timedOversizedSeen=new HashSet<String>();
         var timedOversizedOnlySeen=new HashSet<String>();
         var entityOversizedSeen=new HashSet<String>();
+        var entityOmittedSeen=new HashSet<String>();
         var timedPlayerPriors=new HashMap<String,String>();
         var timedPlayerAmbiguous=new HashSet<String>();
         String timedPlayerBaseLevel=null;
@@ -282,12 +283,14 @@ final class RescueJournalPlan {
                                 // CAL-3208 entity fallback is a different
                                 // source branch: no LastUpdate preference.
                                 // Admit only a complete ordinary inline
-                                // saver and a strictly earlier readable slot.
+                                // saver with a strictly earlier readable slot
+                                // or no prior at all (native goes_back=false).
                                 var prior=latest.get(key);
                                 if(logs.size()!=1||!log.saver()||read.torn()!=0||!ordinaryOversizedEntityFolder(target.folder)
-                                        ||payload.length>255L*AnvilRegionFile.SECTOR_BYTES||prior==null
-                                        ||Long.compareUnsigned(prior.tick,record.tick())>=0)throw quota;
+                                        ||payload.length>255L*AnvilRegionFile.SECTOR_BYTES
+                                        ||prior!=null&&Long.compareUnsigned(prior.tick,record.tick())>=0)throw quota;
                                 entityOversizedSeen.add(key);
+                                if(prior==null)entityOmittedSeen.add(key);
                             }else if(target.kind!=Kind.TERRAIN)throw quota;
                             Seen prior=latest.get(key);
                             Long large=oversized.get(key);
@@ -339,7 +342,9 @@ final class RescueJournalPlan {
             }
         }
         if(!entityOversizedSeen.isEmpty()){
-            if(latest.size()>64||!entityOversizedSeen.equals(oversized.keySet())||!latest.keySet().containsAll(entityOversizedSeen)
+            var fallback=new HashSet<>(entityOversizedSeen);fallback.removeAll(entityOmittedSeen);
+            if(latest.size()+entityOmittedSeen.size()>64||!entityOversizedSeen.equals(oversized.keySet())
+                    ||!latest.keySet().containsAll(fallback)||!java.util.Collections.disjoint(latest.keySet(),entityOmittedSeen)
                     ||latest.values().stream().anyMatch(row->row.target.kind!=Kind.ENTITIES||!ordinaryOversizedEntityFolder(row.target.folder)
                             ||row.payload.length==0||row.payload.length>255L*AnvilRegionFile.SECTOR_BYTES))
                 throw new IOException("native oversized entity fallback requires one ordinary complete existing inline entity-only saver");
@@ -350,6 +355,10 @@ final class RescueJournalPlan {
                 entityRegions.add(row.target.folder+"/r."+at.regionX()+"."+at.regionZ()+".mca");
                 if(!entityIds.add(oversizedEntityIdentity(at,row.payload()).children().get("UUID")))
                     throw new IOException("native oversized entity fallback contains duplicate stock entity UUID");
+            }
+            for(String key:entityOmittedSeen){
+                var at=target(key);
+                entityRegions.add(at.folder+"/r."+at.position.regionX()+"."+at.position.regionZ()+".mca");
             }
             if(entityRegions.size()>16)throw new IOException("native oversized entity fallback exceeds bounded existing region scope");
         }
@@ -392,7 +401,7 @@ final class RescueJournalPlan {
         return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
                 oversized.keySet().stream().sorted().toList(),allPastMark,timedPastMark,null,
                 allPastMark==null&&timedPastMark==null?List.of():List.copyOf(latest.keySet()),
-                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of(),Set.copyOf(timedOversizedOnlySeen),Set.copyOf(entityOversizedSeen),Map.of(),timedPlayerPriors,
+                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of(),Set.copyOf(timedOversizedOnlySeen),Set.copyOf(entityOversizedSeen),Map.of(),Set.copyOf(entityOmittedSeen),timedPlayerPriors,
                 timedPlayerBaseLevel!=null&&timedPlayerBaseLevel.matches("[0-9a-f]{64}")?timedPlayerBaseLevel:null,false);
     }
 
@@ -434,6 +443,18 @@ final class RescueJournalPlan {
         var instant=modified.toInstant();
         return SavedWorldWritePlan.digest(ByteBuffer.allocate(12+raw.length).putLong(instant.getEpochSecond())
                 .putInt(instant.getNano()).put(raw).array());
+    }
+
+    static ReadOnlyTerrain omittedEntitySlot(String key)throws IOException{
+        var at=target(key);
+        if(at.kind!=Kind.ENTITIES||!ordinaryOversizedEntityFolder(at.folder))
+            throw new IOException("unsupported unmarked omitted entity slot");
+        return new ReadOnlyTerrain(at.folder,at.position);
+    }
+    /** Separate observed entity family: raw signed header time is a
+     * physical witness, not a native LastUpdate/time selection. */
+    static String omittedEntityDigest(int timestamp,byte[] raw){
+        return omittedOnlyTerrainDigest(timestamp,raw);
     }
 
     static boolean ordinaryOversizedEntityFolder(String folder){

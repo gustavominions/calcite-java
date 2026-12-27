@@ -22,7 +22,7 @@ public final class RescueOversizedStockEntityRecoveryTest {
     private static final List<ChunkPos> SLOTS=List.of(A,B,C),OVERSIZED=List.of(A,B);
     private static final String PIN="calcite storage pin\nformat=1\nprovider=fixture\nprovider-format=1\nworld=00000000000000000000000000000001\n";
     private static final List<String> CONTROLS=List.of("current-missing","current-external","current-orphan","current-uuid","current-item","current-position","current-extra",
-            "fallback-invalid","oversized-only","superseded","mixed-terrain","mark","second-saver","dimension-pin","world-pin","missing-level",
+            "fallback-invalid","no-prior-missing-current","superseded","mixed-terrain","mark","second-saver","dimension-pin","world-pin","missing-level",
             "unknown-current","changed-kept","lost-kept","changed-witness","missing-witness","changed-log","dim-pin-resume","raw-during","pin-during","pending-region-during","published-region-during");
     private record Slot(byte[] before,byte[] after,byte[] originalRaw,byte[] fallbackRaw,CompoundTag latest){}
     private record Fixture(Path world,Path logs,Path log,Path folder,byte[] journal,byte[] prefix,byte[] level,Map<ChunkPos,Slot> slots,
@@ -266,7 +266,7 @@ public final class RescueOversizedStockEntityRecoveryTest {
             for(var batch:parsed.batches()){
                 var rows=new ArrayList<>(batch.records());
                 if(batch.tick()==20)switch(kind){
-                    case "oversized-only" -> rows.removeIf(row->row.key().equals(key(A)));
+                    case "no-prior-missing-current" -> rows.removeIf(row->row.key().equals(key(A)));
                     case "fallback-invalid" -> rows.set(0,new RescueJournalFrames.Record(1,20,key(A),changed(A,"fallback-invalid")));
                     case "mixed-terrain" -> {
                         try(var region=AnvilRegionFile.openReadOnly(f.world.resolve("dimensions/minecraft/overworld/region"),0,0)){
@@ -293,7 +293,8 @@ public final class RescueOversizedStockEntityRecoveryTest {
                 }
             }
             case "current-uuid","current-item","current-position","current-extra" -> rewrite(f.folder,A,changed(A,kind),200);
-            case "fallback-invalid","oversized-only","superseded","mixed-terrain","second-saver" -> alter(f,kind);
+            case "fallback-invalid","superseded","mixed-terrain","second-saver" -> alter(f,kind);
+            case "no-prior-missing-current" -> {alter(f,kind);try(var region=AnvilRegionFile.open(f.folder,0,0,true)){region.clear(A,200);}}
             case "mark" -> {var id=RescueJournalFrames.read(f.journal).header().id();Files.createFile(f.world.resolve("rescue-past-"+id+"-100"));}
             case "dimension-pin" -> pin(f,true);
             case "world-pin" -> pin(f,false);

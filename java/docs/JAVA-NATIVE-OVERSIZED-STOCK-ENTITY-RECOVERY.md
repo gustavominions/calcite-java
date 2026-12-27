@@ -10,8 +10,9 @@ entity slot is newer. It is not a terrain-time decision.
 The admitted ordinary unmarked case uses one complete
 saver with only existing current inline entity slots in
 canonical stock dimension entity folders (at most 64
-targets/16 physical regions). Every oversized newest record
-has a strictly older readable same-slot journal record;
+targets/16 physical regions). In this readable-fallback
+slice every oversized newest record has a strictly older
+readable same-slot journal record;
 all selected latest readable records are existing inline
 current data. The framed compressed source passes ordinary
 record limits, but decompression hits the explicit inflated
@@ -67,8 +68,9 @@ first region, all regions, moved journal, and resurfaced
 original with later timestamp. Baseline refuses the positive
 case on the inflated stream size quota. Twenty-seven
 integrity controls include missing/external/orphan/current
-item identity and schema, no readable prior or superseded
-oversized source, mixed/marked/multiple saver, missing
+item identity and schema, no readable prior with missing
+physical current or superseded oversized source,
+mixed/marked/multiple saver, missing
 level/pins, unknown raw, changed/missing kept image,
 witness/log drift, raw/pin drift during callback, and
 pending/published cross-region drift.
@@ -81,3 +83,9 @@ Plugin file deletions remain out: the local PluginDataStore
 has no native individual-file tombstone journal owner.
 The marked timed multiple-journal native #1838 fixture
 remains partially implemented and explicitly separate.
+
+A separate later no-readable-prior observation slice is documented
+in JAVA-NATIVE-OMITTED-STOCK-ENTITY-RECOVERY.md. It admits only
+exact existing read-only current slots, not missing/current
+external or arbitrary bodies. The readable replacement behavior and
+prior witness format above remain unchanged.
