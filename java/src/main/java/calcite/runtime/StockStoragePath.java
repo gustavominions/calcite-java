@@ -241,10 +241,12 @@ final class StockStoragePath {
             if(array){
                 if(last&&op.edit()==Edit.SET){
                     var number=asArrayNumber(current,op.sources().getLast());
-                    if(number!=null)return new Changed(collection(current,List.of(number)),1);
+                    // Native AllElements on an empty primitive array reports
+                    // one even if addTag declines a non-number. No bytes change.
+                    return new Changed(number==null?current:collection(current,List.of(number)),1);
                 }
-                // Native has special in-place count/failure behavior for
-                // non-numeric and missing array entries. Do not mutate here.
+                // An empty primitive array cannot make a compound or list
+                // parent for a subsequent path; no staged mutation.
                 return new Changed(current,0);
             }
             // Native getOrCreateTag makes one suitable element for [] on a

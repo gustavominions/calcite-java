@@ -169,6 +169,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         default Optional<RegionSave> beginOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         default boolean groupsOrdinaryRegion(){return false;}
         default boolean groupsOrdinaryLightRegion(){return false;}
+        default boolean groupsOrdinaryTerrainRegion(){return false;}
         default Optional<RegionWrite> stageOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         /** Implementations can keep their existing serialization monitor
          * across stage and commit, until the native region inbox is ported. */
@@ -1122,8 +1123,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     private boolean groupsLight(Map.Entry<ChunkPos,FreshStockLighting.Full> entry) {
         var current=work.get(entry.getKey());
-        return current!=null&&current.full!=null&&SavedWorldWritePlan.ordinaryLightBody(
-                current.full.document(),entry.getValue().document(),dimension);
+        if(current==null||current.full==null)return false;
+        return storage.groupsOrdinaryTerrainRegion()
+                ?SavedWorldWritePlan.ordinaryTerrainBody(current.full.document(),entry.getValue().document(),dimension)
+                :SavedWorldWritePlan.ordinaryLightBody(current.full.document(),entry.getValue().document(),dimension);
     }
 
     private void flushLighting() throws IOException {
@@ -1131,8 +1134,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         var writes=List.copyOf(lightWrites.entrySet());
         for(int i=0;i<writes.size();){
             var first=writes.get(i);var at=first.getKey();int end=i+1;
-            // Preserve the publication order. No recorded/replay path or
-            // non-light body takes the new grouped write.
+            // Preserve the publication order. Recorded/replay and
+            // unsupported bodies remain on the original direct path.
             if(stockReadyTape==null&&storage.groupsOrdinaryLightRegion()&&groupsLight(first))
                 while(end<writes.size()&&end-i<Storage.REGION_PASS_LIMIT){
                     var next=writes.get(end);var pos=next.getKey();

@@ -1784,7 +1784,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     return Optional.of(full);
                 }
             }
-            // A normal FULL metadata/light-only pass cannot write a provider,
+            // A normal FULL ordinary region pass cannot write a provider,
             // a pending entity transfer or POI data. The prior direct path is
             // the fallback whenever any member is outside this bound.
             private boolean plainOrdinary(TicketedStockChunks.Storage.SaveRequest request)throws IOException{
@@ -1794,11 +1794,12 @@ public final class SavedWorldStart implements AutoCloseable {
                         ||before.status().filter(v->v.equals("full")||v.equals("minecraft:full")).isEmpty()
                         ||integer(before.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION
                         ||integer(after.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)return false;
-                return SavedWorldWritePlan.ordinaryLightBody(before,after,realm.bounds());
+                return SavedWorldWritePlan.ordinaryTerrainBody(before,after,realm.bounds());
             }
 
             @Override public boolean groupsOrdinaryRegion(){return true;}
             @Override public boolean groupsOrdinaryLightRegion(){return true;}
+            @Override public boolean groupsOrdinaryTerrainRegion(){return true;}
 
             private record OrdinaryRow(TicketedStockChunks.Storage.SaveRequest request,byte[] before,
                                        AnvilRegionFile.EncodedChunk encoded) {}

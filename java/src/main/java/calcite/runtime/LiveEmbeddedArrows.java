@@ -23,11 +23,11 @@ final class LiveEmbeddedArrows {
     record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible){}
     private record Gone(ResponsibleSource source,long time,Vec3 position){}
     private static final class Arrow {
-        final int entity; final UUID uuid,owner;final Vec3 pos;final CompoundTag original;final Legacy body;
+        final int entity; final UUID uuid,owner;Vec3 pos,motion;CompoundTag original;final Legacy body;boolean flying;
         int life,shake;long trackerTurns,updates;
         final byte yaw,pitch;
-        Arrow(int entity,UUID uuid,UUID owner,Vec3 pos,CompoundTag root,int life,int shake,Legacy body){
-            this.entity=entity;this.uuid=uuid;this.owner=owner;this.pos=pos;this.original=root;this.life=life;this.shake=shake;this.body=body;
+        Arrow(int entity,UUID uuid,UUID owner,Vec3 pos,CompoundTag root,int life,int shake,Legacy body,Vec3 motion,boolean flying){
+            this.entity=entity;this.uuid=uuid;this.owner=owner;this.pos=pos;this.original=root;this.life=life;this.shake=shake;this.body=body;this.motion=motion;this.flying=flying;
             var turn=ResidentRotation.load(root.children().get("Rotation"));
             yaw=pack(turn.yaw());pitch=pack(turn.pitch());
         }
@@ -61,10 +61,10 @@ final class LiveEmbeddedArrows {
     private static byte pack(float angle){return (byte)Math.floor(angle*256F/360F);}
     private static boolean byteValue(Map<String,Tag> f,String key,int n){return new ByteTag((byte)n).equals(f.get(key));}
     private static boolean optionalByte(Map<String,Tag> f,String key,int n){return !f.containsKey(key)||byteValue(f,key,n);}
-    boolean load(CompoundTag root,ChunkPos column)throws IOException{
+    boolean load(CompoundTag root,ChunkPos column,boolean soleRoot)throws IOException{
         var f=root.children();
         if(!TYPE.equals(f.get("id"))||!FIELDS.containsAll(f.keySet())||
-                !byteValue(f,"inGround",1)||!byteValue(f,"HasBeenShot",1)||
+                (!byteValue(f,"inGround",1)&&!byteValue(f,"inGround",0))||!byteValue(f,"HasBeenShot",1)||
                 !optionalByte(f,"LeftOwner",1)||!byteValue(f,"pickup",0)||
                 !byteValue(f,"crit",0)||!byteValue(f,"PierceLevel",0)||
                 !new StringTag("minecraft:entity.arrow.hit").equals(f.get("SoundEvent"))||
@@ -75,28 +75,62 @@ final class LiveEmbeddedArrows {
                 !new ShortTag((short)0).equals(f.get("Fire"))||!new ShortTag((short)300).equals(f.get("Air"))||
                 !new IntTag(0).equals(f.get("PortalCooldown"))||!new DoubleTag(0.).equals(f.get("fall_distance")))return false;
         var state=f.get("inBlockState");
-        if(!STONE.equals(state)&&!new CompoundTag(Map.of("id",STONE)).equals(state))return false;
+        boolean flying=byteValue(f,"inGround",0);
+        if(flying?state!=null:!STONE.equals(state)&&!new CompoundTag(Map.of("id",STONE)).equals(state))return false;
         if(!(f.get("Pos") instanceof ListTag pv)||pv.elementType()!=6||pv.elements().size()!=3||
-                !new ListTag(6,List.of(new DoubleTag(0.),new DoubleTag(0.),new DoubleTag(0.))).equals(f.get("Motion"))||
+                !(f.get("Motion") instanceof ListTag mv)||mv.elementType()!=6||mv.elements().size()!=3||
                 !(f.get("Rotation") instanceof ListTag rv)||rv.elementType()!=5||rv.elements().size()!=2||
                 !(rv.elements().get(0) instanceof FloatTag yaw)||!(rv.elements().get(1) instanceof FloatTag pitch)||
                 !Float.isFinite(yaw.value())||Math.abs(yaw.value())>=360f||
                 !Float.isFinite(pitch.value())||Math.abs(pitch.value())>90f)return false;
         var pos=LiveItemEntities.savedPosition(f.get("Pos"));
+        var motion=LiveItemEntities.savedPosition(mv);
         var uuid=LiveItemEntities.uuid(f.get("UUID"));var owner=LiveItemEntities.uuid(f.get("Owner"));
-        if(pos==null||uuid==null||
+        if(pos==null||motion==null||uuid==null||
                 f.containsKey("Owner")&&owner==null||
-                pos.y()<world.minY()||!ChunkPos.containing(pos.x(),pos.z()).equals(column)||
-                !world.embeddedArrowContact(pos))return false;
+                pos.y()<world.minY()||!ChunkPos.containing(pos.x(),pos.z()).equals(column))return false;
+        if(flying){
+            if(!soleRoot||seeds==null||life.value()!=0||shake.value()!=0||!byteValue(f,"LeftOwner",1)||
+                    pitch.value()!=0F||yaw.value()!=ResidentRotation.direction(motion.x(),motion.z())||
+                    world.firstArrowStoneHit(pos,motion)==null)return false;
+        }else if(motion.x()!=0.||motion.y()!=0.||motion.z()!=0.||!world.embeddedArrowContact(pos))return false;
         int entity=ids.getAsInt();if(entity<0||rows.containsKey(uuid))throw new IOException("duplicate arrow identity");
         var body=seeds==null?null:new Legacy(seeds.applyAsLong(entity));
         if(body!=null)ResidentBodyRandom.uuid(body); // Native constructor UUID draw, saved UUID then replaces it.
-        rows.put(uuid,new Arrow(entity,uuid,owner,pos,root,life.value(),Byte.toUnsignedInt(shake.value()),body));return true;
+        rows.put(uuid,new Arrow(entity,uuid,owner,pos,root,life.value(),Byte.toUnsignedInt(shake.value()),body,motion,flying));return true;
     }
-    void tick(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long time){
+    void tick(Collection<ChunkPos> ticking,List<ChunkPos> relisted,long time,
+              java.util.function.Predicate<calcite.game.BlockPos> clear,
+              java.util.function.Predicate<LiveItemEntities.ProjectileImpact> impactGate){
         if(rows.isEmpty())return;
         for(var arrow:turns.snapshot(rows,relisted,Arrow::column,a->ResidentTurns.section(a.pos.y()))){
-            if(!ticking.contains(arrow.column())||!world.embeddedArrowContact(arrow.pos))continue;
+            if(!ticking.contains(arrow.column()))continue;
+            if(arrow.flying){
+                var hit=world.firstArrowStoneHit(arrow.pos,arrow.motion);
+                if(hit==null||!clear.test(hit.block()))continue;
+                var p=hit.point();double back=(double).05F;
+                var landed=new Vec3(p.x()-Math.signum(arrow.motion.x())*back,p.y(),
+                        p.z()-Math.signum(arrow.motion.z())*back);
+                if(!world.embeddedArrowContact(landed)||
+                        !impactGate.test(new LiveItemEntities.ProjectileImpact(arrow.entity,arrow.uuid,null,hit.block())))continue;
+                // Existing native-style cancellation authority can change
+                // geometry. Re-prove after the callback before mutation.
+                if(!hit.equals(world.firstArrowStoneHit(arrow.pos,arrow.motion))||!clear.test(hit.block())||
+                        !world.embeddedArrowContact(landed))continue;
+                var f=new LinkedHashMap<>(arrow.original.children());
+                f.put("Pos",new ListTag(6,List.of(new DoubleTag(landed.x()),new DoubleTag(landed.y()),new DoubleTag(landed.z()))));
+                f.put("Motion",new ListTag(6,List.of(new DoubleTag(0.),new DoubleTag(0.),new DoubleTag(0.))));
+                f.put("inGround",new ByteTag((byte)1));f.put("inBlockState",STONE);
+                arrow.pos=landed;arrow.motion=new Vec3(0,0,0);arrow.original=new CompoundTag(f);arrow.flying=false;
+                arrow.shake=7;dirty.add(arrow.column());
+                float pitch=1.2F/(arrow.body.nextFloat()*.2F+.9F);
+                world.ordinaryArrowHitSound(landed,pitch);
+                // Native first hit sets shake7 after its initial shake check;
+                // it does not run the in-ground lifespan branch this turn.
+                arrow.trackerTurns++;arrow.updates++;
+                continue;
+            }
+            if(!world.embeddedArrowContact(arrow.pos))continue;
             // AbstractArrow.tick order: shake first, then life and removal.
             if(arrow.shake>0)arrow.shake--;
             arrow.life++;dirty.add(arrow.column());
@@ -113,6 +147,7 @@ final class LiveEmbeddedArrows {
             }
         }
     }
+    int count(){return rows.size();}
     List<CompoundTag> save(ChunkPos column){
         return rows.values().stream().filter(a->a.column().equals(column)).map(Arrow::save).toList();
     }
@@ -124,15 +159,15 @@ final class LiveEmbeddedArrows {
         for(var a:rows.values()){
             double dx=a.pos.x()-viewer.x(),dz=a.pos.z()-viewer.z();
             var column=a.column();
-            if(dx*dx+dz*dz<=limit&&sent.test(column)&&listed.test(column)&&world.embeddedArrowContact(a.pos))
+            if(!a.flying&&dx*dx+dz*dz<=limit&&sent.test(column)&&listed.test(column)&&world.embeddedArrowContact(a.pos))
                 out.add(a.presentation());
         }
         return List.copyOf(out);
     }
-    int entityId(UUID uuid){var a=rows.get(uuid);return a==null?0:a.entity;}
+    int entityId(UUID uuid){var a=rows.get(uuid);return a==null||a.flying?0:a.entity;}
     boolean sourceContact(UUID uuid,Vec3 center,long time){
         var arrow=rows.get(uuid);
-        if(arrow!=null&&world.embeddedArrowContact(arrow.pos))return overlapsHitBlock(arrow.pos,center);
+        if(arrow!=null&&!arrow.flying&&world.embeddedArrowContact(arrow.pos))return overlapsHitBlock(arrow.pos,center);
         for(var g:gone)if(g.source.uuid().equals(uuid)&&time-g.time()<GONE_TICKS)
             return overlapsHitBlock(g.position,center);
         return false;
@@ -146,7 +181,7 @@ final class LiveEmbeddedArrows {
     List<ResponsibleSource> responsibleSources(long time,Set<UUID> online){
         Objects.requireNonNull(online);
         var out=new ArrayList<ResponsibleSource>();
-        for(var row:rows.values())if(row.owner!=null&&online.contains(row.owner)&&world.embeddedArrowContact(row.pos))out.add(row.source());
+        for(var row:rows.values())if(!row.flying&&row.owner!=null&&online.contains(row.owner)&&world.embeddedArrowContact(row.pos))out.add(row.source());
         for(var g:gone)if(time-g.time()<GONE_TICKS&&online.contains(g.source().owner()))out.add(g.source());
         return List.copyOf(out);
     }

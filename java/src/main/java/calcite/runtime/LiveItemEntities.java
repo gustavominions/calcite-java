@@ -128,6 +128,9 @@ public final class LiveItemEntities {
         default boolean residentSearchAccessible(ChunkPos column){return available(column);}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
         default boolean embeddedArrowContact(Vec3 position){return false;}
+        /** One proven ordinary air/stone next-turn hit, with no unknown event receivers. */
+        default calcite.game.BlockRaycast.Hit firstArrowStoneHit(Vec3 position,Vec3 motion){return null;}
+        default void ordinaryArrowHitSound(Vec3 position,float pitch){}
         Move move(Vec3 position, Vec3 velocity);
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Witness only a dry, collision-free ordinary vertical travel. */
@@ -145,6 +148,9 @@ public final class LiveItemEntities {
         default Move simpleDryCorpseInside(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         /** Native one-cell cushion support, only with no present level audience. */
         default Boolean headlessCushionSupport(Vec3 feet){return null;}
+        /** Loaded exact stock heart block/tag UUID relation; null if unavailable or ambiguous.
+         * A receipt must not set Mob.heart_protects or authorize a teardown. */
+        default Boolean savedCreakingHeartMatch(BlockPos home,UUID uuid){return null;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
         /** Neutral flat support across the complete horizontal carry and landing sweep. */
@@ -305,6 +311,7 @@ public final class LiveItemEntities {
         final List<CompoundTag> untouched = new ArrayList<>();
         List<CompoundTag> belowWorldCushions=List.of();
         final List<HeadlessCushion> headlessCushions=new ArrayList<>();
+        final List<SavedCreakingRoot> creakingRoots=new ArrayList<>();
         List<KeptStockSpawnCount> keptLocal=List.of();
         FixedFrameSignals frames;
         FrameColumn frameIndex;
@@ -324,6 +331,14 @@ public final class LiveItemEntities {
         HeadlessCushion(CompoundTag row,StockBelowWorldCushion.Body body){this.row=row;this.body=body;}
     }
     private final Set<ChunkPos> headlessCushionColumns=new LinkedHashSet<>();
+    record SavedCreakingHome(int entity,UUID uuid,ChunkPos source,BlockPos home,Optional<Boolean> heldHeartMatch){}
+    private record SavedCreakingRoot(int entity,CompoundTag original,StockSavedCreakingHome.Body body){}
+    private final Set<ChunkPos> savedCreakingColumns=new LinkedHashSet<>();
+    private boolean savedCreakingHomes;
+    void bindSavedCreakingHomes(){
+        check();if(savedCreakingHomes||!columns.isEmpty())throw new IllegalStateException("creaking saved roster must bind before admission");
+        savedCreakingHomes=true;
+    }
     private java.util.function.BooleanSupplier cushionDrops;
     private java.util.function.LongSupplier cushionSoundSeed;
     void bindHeadlessCushionSupport(java.util.function.BooleanSupplier drops,java.util.function.LongSupplier seeds){
@@ -448,6 +463,8 @@ public final class LiveItemEntities {
     private final LiveFireworks fireworks;
     private final LiveSnowballs snowballs;
     private final LiveEmbeddedArrows arrows;
+    private boolean arrowFlightEmptyRoster;
+    void arrowFlightPlayers(java.util.Set<UUID> online){check();arrowFlightEmptyRoster=online.isEmpty();}
     final ResidentProjectilePlayers projectilePlayers=new ResidentProjectilePlayers();
     private final LiveResidentMobs mobs;
     private StockSpawnSettings spawnSettings;
@@ -538,17 +555,27 @@ public final class LiveItemEntities {
             // Source read_entity constructs a cushion and consumes its
             // native entity ID and seed before Hanging.tick can discard it.
             var cushion=itemBodySeeds==null?null:StockBelowWorldCushion.read(row,pos,world.minY());
-            if(cushion!=null&&cushionIdentityAvailable(cushion,pos)&&StockBelowWorldCushion.uniqueRoot(cushion,snapshot.entities())){
+            if(cushion!=null&&opaqueStockIdentityAvailable(cushion,pos)&&StockBelowWorldCushion.uniqueRoot(cushion,snapshot.entities())){
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid cushion entity ID");
                 itemBodySeeds.applyAsLong(id);
                 column.untouched.add(row);belowWorldCushions.add(row);continue;
             }
             var support=itemBodySeeds==null||cushionDrops==null?null:StockBelowWorldCushion.headlessSupportBody(row,pos,world.minY());
-            if(support!=null&&cushionIdentityAvailable(support.uuid(),pos)&&StockBelowWorldCushion.uniqueRoot(support.uuid(),snapshot.entities())
+            if(support!=null&&opaqueStockIdentityAvailable(support.uuid(),pos)&&StockBelowWorldCushion.uniqueRoot(support.uuid(),snapshot.entities())
                     &&world.headlessCushionSupport(support.position())!=null){
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid cushion entity ID");
                 itemBodySeeds.applyAsLong(id);
                 column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support));continue;
+            }
+            var creaking=!savedCreakingHomes||itemBodySeeds==null?null:StockSavedCreakingHome.read(row,pos);
+            if(creaking!=null&&opaqueStockIdentityAvailable(creaking.uuid(),pos)&&StockBelowWorldCushion.uniqueRoot(creaking.uuid(),snapshot.entities())){
+                // Mob.made also builds a live creaking Brain using its
+                // private body stream. Only reserve the constructor from
+                // the shared level ID/seed stream; never fake that Brain
+                // or run ordinary resident AI on this saved root.
+                int id=ids.getAsInt();if(id<0)throw new IOException("invalid creaking root ID");
+                itemBodySeeds.applyAsLong(id);
+                column.untouched.add(row);column.creakingRoots.add(new SavedCreakingRoot(id,row,creaking));continue;
             }
             if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
                 KeptRootIds.reserve(row,ids);
@@ -557,7 +584,7 @@ public final class LiveItemEntities {
             if(orbs.load(row,pos))continue;
             if(fireworks.load(row,pos))continue;
             if(snowballs.load(row,pos))continue;
-            if(arrows.load(row,pos))continue;
+            if(arrows.load(row,pos,snapshot.entities().size()==1))continue;
             if(mobs.load(row,pos))continue;
             var parsed=parse(row, pos);
             if (parsed.isEmpty()) {
@@ -612,6 +639,7 @@ public final class LiveItemEntities {
             column.belowWorldCushions=List.copyOf(belowWorldCushions);belowWorldCushionColumns.add(pos);
         }
         if(!column.headlessCushions.isEmpty())headlessCushionColumns.add(pos);
+        if(!column.creakingRoots.isEmpty())savedCreakingColumns.add(pos);
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
         if(!column.keptLocal.isEmpty())keptLocalColumns.add(pos);
         for (var item : loaded) admit(item);
@@ -1333,7 +1361,10 @@ public final class LiveItemEntities {
         };
     }
     /** Bind the dimension's cancellable projectile-hit event on its owner thread. */
-    public void projectileImpact(java.util.function.Predicate<ProjectileImpact> gate){check();snowballs.impactGate(gate);}
+    private java.util.function.Predicate<ProjectileImpact> ordinaryProjectileImpact=ignored->true;
+    public void projectileImpact(java.util.function.Predicate<ProjectileImpact> gate){
+        check();ordinaryProjectileImpact=java.util.Objects.requireNonNull(gate);snowballs.impactGate(gate);
+    }
     public void spawnSettings(StockSpawnSettings settings){
         check();if(spawning!=null)throw new IllegalStateException("spawn settings already bound");
         spawnSettings=Objects.requireNonNull(settings);spawning=new LiveNaturalSpawning(world,mobs,settings);
@@ -1575,7 +1606,25 @@ public final class LiveItemEntities {
         }finally{preparedResidents=null;}
     }
 
-    private boolean cushionIdentityAvailable(UUID uuid,ChunkPos pos){
+    /** Native-shaped saved home roster, not EntityList.creaking_homes of
+     * a live ticking mob. Read actual held root and heart before-images;
+     * no target action, world edit, visibility or new tickets follows. */
+    List<SavedCreakingHome> savedCreakingHomes()throws IOException{
+        check();if(savedCreakingColumns.isEmpty())return List.of();
+        var out=new ArrayList<SavedCreakingHome>();
+        for(var pos:savedCreakingColumns){
+            var col=columns.get(pos);
+            if(col==null||!world.residentSearchAccessible(pos)||!storage.read(pos).digest().equals(col.saved.digest()))continue;
+            for(var root:col.creakingRoots){
+                var id=root.body.uuid();
+                if(!col.untouched.contains(root.original)||!opaqueStockIdentityAvailable(id,pos)||!StockBelowWorldCushion.uniqueRoot(id,col.saved.entities()))continue;
+                out.add(new SavedCreakingHome(root.entity,id,pos,root.body.home(),Optional.ofNullable(world.savedCreakingHeartMatch(root.body.home(),id))));
+            }
+        }
+        out.sort(java.util.Comparator.comparingInt(SavedCreakingHome::entity));
+        return List.copyOf(out);
+    }
+    private boolean opaqueStockIdentityAvailable(UUID uuid,ChunkPos pos){
         if(items.containsKey(uuid)||mobs.entityId(uuid)>=0||fixedFrameUuids.contains(uuid)
                 ||arrows.views().stream().anyMatch(a->uuid.equals(a.uuid()))
                 ||orbs.views().stream().anyMatch(a->uuid.equals(a.uuid()))
@@ -1599,7 +1648,7 @@ public final class LiveItemEntities {
             var remove=new ArrayList<CompoundTag>();
             for(var row:col.belowWorldCushions){
                 var uuid=StockBelowWorldCushion.read(row,pos,world.minY());
-                if(uuid!=null&&cushionIdentityAvailable(uuid,pos)&&StockBelowWorldCushion.uniqueRoot(uuid,col.saved.entities()))
+                if(uuid!=null&&opaqueStockIdentityAvailable(uuid,pos)&&StockBelowWorldCushion.uniqueRoot(uuid,col.saved.entities()))
                     remove.add(row);
             }
             if(!remove.isEmpty()){
@@ -1649,7 +1698,7 @@ public final class LiveItemEntities {
                 run.sinceCheck=0;
                 if(!ordered)continue;
                 if(world.headlessCushionSupport(run.body.position())!=Boolean.FALSE
-                        ||!cushionIdentityAvailable(run.body.uuid(),pos)
+                        ||!opaqueStockIdentityAvailable(run.body.uuid(),pos)
                         ||!StockBelowWorldCushion.uniqueRoot(run.body.uuid(),col.saved.entities()))continue;
                 // A stale physical sidecar cannot consume sound or birth
                 // draws. This check is on the already-held physical owner,
@@ -1768,8 +1817,21 @@ public final class LiveItemEntities {
         if(includeNatural&&spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this,gameTime);
         snowballs.tick(ticking,relisted,this::activate,this,gameTime);
-        arrows.tick(ticking,relisted,gameTime);
+        arrows.tick(ticking,relisted,gameTime,this::isolatedArrowFlight,ordinaryProjectileImpact);
         projectilePlayers.clear();
+    }
+    /** Entire native projectile-land notification footprint has no
+     * other entity owner rows and the current active roster is empty.
+     * Refuse unknown sidecars; never load chunks to make a ray succeed. */
+    private boolean isolatedArrowFlight(calcite.game.BlockPos hit){
+        if(!arrowFlightEmptyRoster||arrows.count()!=1||!items.isEmpty()||!mobs.views().isEmpty()||
+                !mobs.fireballViews().isEmpty()||!orbs.views().isEmpty()||!fireworks.views().isEmpty()||
+                !snowballs.views().isEmpty())return false;
+        for(int x=(hit.x()-16)>>4;x<=(hit.x()+16)>>4;x++)for(int z=(hit.z()-16)>>4;z<=(hit.z()+16)>>4;z++){
+            var column=new ChunkPos(x,z);var current=columns.get(column);
+            if(!world.residentSearchAccessible(column)||current==null||!current.untouched.isEmpty())return false;
+        }
+        return true;
     }
     private void settleItemFall(Item item,Vec3 old,Vec3 requested,Vec3 feet,boolean grounded){
         var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
@@ -1983,6 +2045,7 @@ public final class LiveItemEntities {
             fixedMapColumns.remove(pos);
             belowWorldCushionColumns.remove(pos);
             headlessCushionColumns.remove(pos);
+            savedCreakingColumns.remove(pos);
             if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views()){
                 fixedFrameUuids.remove(frame.uuid());
                 if(frame.mapStack()!=null)leaveFrameMap.accept(frame);

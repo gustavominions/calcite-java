@@ -46,6 +46,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     private Consumer<calcite.game.Vec3> honeySound=at->{};
     void itemHoneySound(calcite.game.Vec3 at){honeySound.accept(at);}
     private Consumer<calcite.game.Vec3> rocketHoneySound=at->{};
+    private java.util.function.BiConsumer<calcite.game.Vec3,Float> ordinaryArrowSound=(at,pitch)->{};
+    boolean ordinaryArrowSoundBound(){return stockLevelSoundSeeds!=null;}
+    void ordinaryArrowSound(calcite.game.Vec3 at,float pitch){ordinaryArrowSound.accept(at,pitch);}
     void rocketHoneySound(calcite.game.Vec3 at){rocketHoneySound.accept(at);}
     private Consumer<ResidentIdleAmbient.Sound> residentIdleAmbient=sound->{};
     void residentIdleAmbient(ResidentIdleAmbient.Sound sound){residentIdleAmbient.accept(sound);}
@@ -89,6 +92,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         blocks.notes.feedback(out,dimension,seeds);
         honeySound=at->out.itemHoneySound(dimension,at,seeds.getAsLong());
         rocketHoneySound=at->out.rocketHoneySound(dimension,at,seeds.getAsLong());
+        ordinaryArrowSound=(at,pitch)->out.ordinaryArrowSound(dimension,at,pitch,seeds.getAsLong());
         residentIdleAmbient=sound->out.residentIdleAmbient(dimension,sound,seeds.getAsLong());
         fixedFrameLoadSound=sound->out.fixedFrameLoadSound(dimension,sound.at(),sound.glow(),seeds.getAsLong());
     }

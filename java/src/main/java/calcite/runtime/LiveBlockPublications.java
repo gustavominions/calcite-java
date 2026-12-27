@@ -181,6 +181,15 @@ public final class LiveBlockPublications {
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    void ordinaryArrowSound(String dimension,Vec3 at,float pitch,long seed){
+        checkOwner();
+        int id=ScalarItemStacks.builtin().stockSoundId("minecraft:entity.arrow.hit");
+        if(id<0)throw new IllegalStateException("unknown stock arrow sound");
+        var sound=new PlaySoundPackets.At(new PlaySoundPackets.Registered(id),PlaySoundPackets.Source.NEUTRAL,
+                PlaySoundPackets.Position.fromBlocks(at.x(),at.y(),at.z()),1F,pitch,seed);
+        try{effects.add(new Packet(dimension,ChunkPos.containing(at.x(),at.z()),false,sound.encode(),at,16));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
     void itemHoneySound(String dimension,Vec3 at,long seed){
         honeySound(dimension,at,seed,PlaySoundPackets.Source.AMBIENT);
     }

@@ -8,6 +8,7 @@ import calcite.wire.TranslatableText;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -149,9 +150,36 @@ public final class StockDataCommands {
                 String path=in.take(),action=in.take();int index=action.equals("insert")?Integer.parseInt(in.take()):0;
                 String provider=in.take();List<Tag> values;
                 if(provider.equals("value"))values=List.of(snbt(in.take()));
-                else if(provider.equals("from")&&in.take().equals("storage")) {
-                    var from=read(Id.read(in.take()));values=in.more()?StockStoragePath.findRequired(from,in.take()):List.<Tag>of(from);
+                else if(provider.equals("from")||provider.equals("string")) {
+                    if(!in.take().equals("storage"))return Optional.empty();
+                    var from=read(Id.read(in.take()));
+                    values=in.more()?StockStoragePath.findRequired(from,in.take()):List.<Tag>of(from);
                     if(values.isEmpty())return reply(true,true,"commands.data.merge.failed");
+                    if(provider.equals("string")){
+                        Integer start=in.more()?Integer.parseInt(in.take()):null;
+                        Integer end=in.more()?Integer.parseInt(in.take()):null;
+                        if(in.more())return Optional.empty();
+                        // Native stringifyTagList: convert every selected source
+                        // before editing the target, so a late bad source leaves
+                        // the existing durable command owner unchanged.
+                        var textValues=new ArrayList<Tag>(values.size());
+                        for(Tag tag:values){
+                            if(tag instanceof CompoundTag||tag instanceof ListTag||tag instanceof ByteArrayTag||
+                                    tag instanceof IntArrayTag||tag instanceof LongArrayTag)
+                                return reply(true,true,"commands.data.modify.expected_value",shown(tag));
+                            String value=tag instanceof StringTag s?s.value():CommandSnbtPrefix.print(tag);
+                            if(start!=null){
+                                int length=value.length(); // native UTF-16 code units
+                                int low=start<0?length+start:start;
+                                int high=end==null?length:end<0?length+end:end;
+                                if(low<0||high>length||low>high)
+                                    return reply(true,true,"commands.data.modify.invalid_substring",number(low),number(high));
+                                value=value.substring(low,high);
+                            }
+                            textValues.add(new StringTag(value));
+                        }
+                        values=List.copyOf(textValues);
+                    }else if(in.more())return Optional.empty();
                 } else return Optional.empty();
                 result=StockStoragePath.edit(data,path,action,values,index);
             } else return Optional.empty();

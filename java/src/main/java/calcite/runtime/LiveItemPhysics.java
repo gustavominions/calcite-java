@@ -122,6 +122,49 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public boolean residentSearchAccessible(ChunkPos column){return level.fullResident(column);}
     private static final int EMBEDDED_STONE=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
+    private java.util.function.BiConsumer<Vec3,Float> ordinaryArrowSound;
+    void ordinaryArrowSound(java.util.function.BiConsumer<Vec3,Float> sound){ordinaryArrowSound=Objects.requireNonNull(sound);}
+    @Override public void ordinaryArrowHitSound(Vec3 at,float pitch){
+        if(ordinaryArrowSound==null)throw new IllegalStateException("arrow sound source unavailable");
+        ordinaryArrowSound.accept(at,pitch);
+    }
+    @Override public calcite.game.BlockRaycast.Hit firstArrowStoneHit(Vec3 p,Vec3 motion){
+        if(ordinaryArrowSound==null||motion.y()!=0.||motion.x()!=0.&&motion.z()!=0.||
+                Math.abs(motion.x())+Math.abs(motion.z())<.25||Math.abs(motion.x())+Math.abs(motion.z())>4.)return null;
+        var to=new Vec3(p.x()+motion.x(),p.y(),p.z()+motion.z());
+        var body=new Aabb(p.x()-.25,p.y(),p.z()-.25,p.x()+.25,p.y()+.5,p.z()+.25);
+        var sweep=body.sweep(motion.x(),0.,motion.z()).inflate(1.,1.,1.);
+        var border=growthBorder.get();
+        if(border==null||!border.contains(sweep)||border.close(p.x(),p.z(),sweep))return null;
+        var column=ChunkPos.containing(p.x(),p.z());
+        if(!column.equals(ChunkPos.containing(sweep.minX(),sweep.minZ()))||
+                !column.equals(ChunkPos.containing(sweep.maxX(),sweep.maxZ())))return null;
+        // Actual swept stock air and stone only, with enough shell for the
+        // ordinary block-effects traversal and no unproved boundary.
+        if(sweep.minY()<minY||sweep.maxY()>=maxY||!level.fullResident(column))return null;
+        for(int x=(int)Math.floor(sweep.minX());x<=Math.floor(sweep.maxX());x++)
+            for(int y=(int)Math.floor(sweep.minY());y<=Math.floor(sweep.maxY());y++)
+                for(int z=(int)Math.floor(sweep.minZ());z<=Math.floor(sweep.maxZ());z++){
+                    int s=level.block(new BlockPos(x,y,z)).orElse(-1);
+                    if(s!=0&&s!=EMBEDDED_STONE)return null;
+                }
+        if(level.block(new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()),(int)Math.floor(p.z()))).orElse(-1)!=0)return null;
+        var hit=traceProjectile(p,to);
+        if(hit==null||hit.missed()||hit.border()||level.block(hit.block()).orElse(-1)!=EMBEDDED_STONE)return null;
+        var expected=motion.x()>0?calcite.game.FlowingFluid.Direction.WEST:motion.x()<0?calcite.game.FlowingFluid.Direction.EAST:
+                motion.z()>0?calcite.game.FlowingFluid.Direction.NORTH:calcite.game.FlowingFluid.Direction.SOUTH;
+        if(hit.face()!=expected)return null;
+        var at=hit.block();
+        // Native PROJECTILE_LAND radius16: every candidate physical block
+        // entity region held. This slice will not invent a downstream receiver.
+        for(int x=(at.x()-16)>>4;x<=(at.x()+16)>>4;x++)for(int z=(at.z()-16)>>4;z<=(at.z()+16)>>4;z++){
+            var col=new ChunkPos(x,z);var full=level.full(col);
+            if(!level.fullResident(col)||full.isEmpty()||full.get().document()==null)return null;
+            var be=full.get().document().tag().children().get("block_entities");
+            if(be!=null&&(!(be instanceof calcite.wire.NbtCodec.ListTag rows)||!rows.elements().isEmpty()))return null;
+        }
+        return hit;
+    }
     @Override public boolean embeddedArrowContact(Vec3 p){
         if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||
                 Math.abs(p.x())>30_000_000||Math.abs(p.z())>30_000_000||p.y()<minY||p.y()>=maxY)return false;
@@ -195,6 +238,22 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(heldAirRows(bounds))return new LiveItemEntities.LivingFall(ResidentFallContact.after(residentFluids,box,ask,moved,prior,land),
                 LiveItemEntities.ResidentStuck.NONE);
         return ResidentFallContact.afterLivingEffects(residentFluids,box,feet,width,height,ask,moved,prior,land);
+    }
+    @Override public Boolean savedCreakingHeartMatch(BlockPos home,java.util.UUID uuid){
+        // Native heart_protects compares the actual block type then its
+        // saved UUID. This is only the known held relation, not setting
+        // a live protector flag or asking for a neighboring chunk.
+        if(!shapes.pinnedStock()||grazingEdits==null||!grazingEdits.stablePassiveSupport()
+                ||home.y()<minY||home.y()>=maxY||!residentSearchAccessible(new ChunkPos(home.x()>>4,home.z()>>4)))return null;
+        var state=level.block(home);
+        if(state.isEmpty()||state.getAsInt()<0||state.getAsInt()>=shapes.stateCount())return null;
+        if(registry.blockType(state.getAsInt())!=registry.blockTypeId("minecraft:creaking_heart"))return false;
+        var tag=grazingEdits.blockEntity(home);
+        if(tag.isEmpty())return false;
+        var data=tag.orElseThrow();
+        if(!grazingEdits.uniqueBlockEntity(home,data)
+                ||!new StringTag("minecraft:creaking_heart").equals(data.children().get("id")))return null;
+        return uuid.equals(calcite.game.EntityUuids.read(data.children().get("creaking")));
     }
     @Override public Boolean headlessCushionSupport(Vec3 feet){
         // No audience expansion: an actual level player, even a

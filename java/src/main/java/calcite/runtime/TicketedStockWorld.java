@@ -463,6 +463,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             physics.residentSoilPushUp(live::residentSoilPushUp);
             physics.honeySound(live::itemHoneySound);
             physics.rocketHoneySound(live::rocketHoneySound);
+            if(live.ordinaryArrowSoundBound())physics.ordinaryArrowSound(live::ordinaryArrowSound);
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
         if(breedingStatistics!=null)items.bindBreedingStatistics(breedingStatistics);
@@ -472,6 +473,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             live.blocks().bindFrameSignals(level,items);
             save.stockMapScaling().bindPhysicalFrames(items,spec.dimension());
             items.bindFixedFrameLoadSounds(live::fixedFrameLoadSound);
+            items.bindSavedCreakingHomes();
             if(live.stockLevelSoundSeeds()!=null){
                 items.bindHeadlessCushionSupport(()->timeline.rules==null||timeline.rules.flag("entity_drops"),live.stockLevelSoundSeeds());
                 items.bindResidentIdleAmbient(live::residentIdleAmbient);
@@ -589,7 +591,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         if(items!=null)items.bindBreedingStatistics(breedingStatistics);
     }
     @Override public void arrowVibrationPlayers(java.util.Set<java.util.UUID> online){
-        check();liveHooks().ifPresent(h->h.arrowVibrationSources(items,online));
+        check();if(items!=null)items.arrowFlightPlayers(online);liveHooks().ifPresent(h->h.arrowVibrationSources(items,online));
     }
     @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
         check();

@@ -30,23 +30,29 @@ public final class StockLightRegionPassTest {
     private static final int STONE=state("stone"),GLOW=state("glowstone");
 
     private record Result(Map<ChunkPos,byte[]> images,int batches,List<String> ordered,int forces){}
+    private enum Mode{DIRECT,LIGHT_ONLY,TERRAIN}
 
     public static void main(String[] args)throws Exception {
         Path root=Files.createTempDirectory("calcite-stock-light-region-pass");
         try{
-            Result control=run(Files.createDirectory(root.resolve("direct")),false);
-            Result grouped=run(Files.createDirectory(root.resolve("group")),true);
-            require(control.images.keySet().equals(grouped.images.keySet()),"saved holders differ");
-            for(var row:control.images.entrySet())
-                require(Arrays.equals(row.getValue(),grouped.images.get(row.getKey())),"different physical NBT at "+row.getKey());
-            require(control.ordered.equals(grouped.ordered),"grouped journal changed record order");
-            require(control.batches==4&&grouped.batches==2,"expected one block edit + three light-only records, actual "+control.batches+"/"+grouped.batches);
-            require(control.forces==12&&grouped.forces==6,"unexpected real MCA force counts: "+control.forces+"/"+grouped.forces);
-            System.out.println("StockLightRegionPassTest: one block edit + three exact light slots, four->two durable journal batches, 12->6 actual MCA forces, all MCA NBT and untouched sibling exact");
+            Result control=run(Files.createDirectory(root.resolve("direct")),Mode.DIRECT);
+            Result light=run(Files.createDirectory(root.resolve("light")),Mode.LIGHT_ONLY);
+            Result grouped=run(Files.createDirectory(root.resolve("group")),Mode.TERRAIN);
+            for(var actual:List.of(light,grouped)){
+                require(control.images.keySet().equals(actual.images.keySet()),"saved holders differ");
+                for(var row:control.images.entrySet())
+                    require(Arrays.equals(row.getValue(),actual.images.get(row.getKey())),"different physical NBT at "+row.getKey());
+                require(control.ordered.equals(actual.ordered),"grouped journal changed record order");
+            }
+            require(control.batches==4&&light.batches==2&&grouped.batches==1,"expected four/two/one durable frames: "
+                    +control.batches+"/"+light.batches+"/"+grouped.batches);
+            require(control.forces==12&&light.forces==6&&grouped.forces==3,"unexpected real MCA force counts: "
+                    +control.forces+"/"+light.forces+"/"+grouped.forces);
+            System.out.println("StockLightRegionPassTest: one ordinary block edit + three exact light slots, 4/2/1 journal batches, 12/6/3 actual MCA forces, exact NBT and untouched sibling");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
     }
 
-    private static Result run(Path root,boolean grouped)throws Exception{
+    private static Result run(Path root,Mode mode)throws Exception{
         Path world=Files.createDirectory(root.resolve("world")),logs=Files.createDirectory(root.resolve("logs"));
         SavedWorldStartTest.setUp(world);
         Path region=Files.createDirectories(world.resolve(FOLDER));
@@ -70,7 +76,7 @@ public final class StockLightRegionPassTest {
         int batches=0,forces=0;
         try(var owner=SavedWorldStart.openWithRescueJournal(world,logs,"world",16L<<20)){
             var disk=owner.openStockChunkStorage(DIM,settings,TICKS,FreshStockLighting::project);
-            if(grouped){
+            if(mode==Mode.TERRAIN){
                 var pending=disk.load(POI).orElseThrow().document();
                 require(StockPoiUpdates.load(world.resolve("dimensions/fixture/deep/poi"),POI,0,16,pending.sections()).isPresent(),
                         "fixture did not create pending physical POI repair");
@@ -80,7 +86,10 @@ public final class StockLightRegionPassTest {
                         "region group bypassed pending POI ownership");
                 guards(prior);
             }
-            Storage storage=grouped?disk:new Storage(){
+            Storage storage=mode==Mode.TERRAIN?disk:new Storage(){
+                public boolean groupsOrdinaryRegion(){return mode==Mode.LIGHT_ONLY;}
+                public boolean groupsOrdinaryLightRegion(){return mode==Mode.LIGHT_ONLY;}
+                public boolean saveOrdinaryRegion(List<Storage.SaveRequest> requests)throws IOException{return disk.saveOrdinaryRegion(requests);}
                 public Optional<FreshStockLighting.Full> load(ChunkPos at)throws IOException{return disk.load(at);}
                 public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated generated,
                         AtomicBoolean permit){throw new AssertionError("existing body regenerated");}
@@ -176,17 +185,37 @@ public final class StockLightRegionPassTest {
                 .withLight(false,new NibbleLayer(6))),BOUNDS),"out-of-span change incorrectly grouped");
         var palette=section.palette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates()).orElseThrow();
         palette.set(8,8,8,GLOW);
-        require(!SavedWorldWritePlan.ordinaryLightBody(before,before.withSection(section.withPalette(
-                RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),palette)),BOUNDS),"terrain change grouped as light");
+        var ordinary=before.withSection(section.withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),palette));
+        require(!SavedWorldWritePlan.ordinaryLightBody(before,ordinary,BOUNDS),"terrain change grouped as light");
+        require(SavedWorldWritePlan.ordinaryTerrainBody(before,ordinary,BOUNDS),"ordinary terrain change refused");
+        var wrongBiomes=new RuntimePalette(RuntimePalette.Kind.BIOMES,REG.biomes().size(),
+                REG.biomes().decode(new StringTag("minecraft:forest")));
+        require(!SavedWorldWritePlan.ordinaryTerrainBody(before,ordinary.withSection(ordinary.section(0).orElseThrow()
+                .withPalette(RuntimePalette.Kind.BIOMES,REG.biomes(),wrongBiomes)),BOUNDS),"biome rewrite grouped");
+        var wrongHeightmaps=new LinkedHashMap<>(ordinary.tag().children());
+        wrongHeightmaps.put("Heightmaps",new CompoundTag(Map.of("unknown",new LongArrayTag(new long[]{2}))));
+        require(!SavedWorldWritePlan.ordinaryTerrainBody(before,ordinary.withTag(new CompoundTag(wrongHeightmaps)),BOUNDS),
+                "unknown heightmap grouped with block edit");
+        for(String block:List.of("cartography_table","chest")){
+            palette.set(8,8,8,state(block));
+            var coupled=before.withSection(section.withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),palette));
+            require(!SavedWorldWritePlan.ordinaryTerrainBody(before,coupled,BOUNDS),"POI/entity ownership crossed grouped save: "+block);
+        }
         var fields=new LinkedHashMap<>(before.tag().children());fields.put("fixture",new IntTag(9));
         require(!SavedWorldWritePlan.ordinaryLightBody(before,before.withTag(new CompoundTag(fields)),BOUNDS),"unknown NBT grouped");
+        require(!SavedWorldWritePlan.ordinaryTerrainBody(before,before.withTag(new CompoundTag(fields)),BOUNDS),"unknown terrain NBT grouped");
+        fields=new LinkedHashMap<>(before.tag().children());
+        fields.put("Heightmaps",new CompoundTag(Map.of("MOTION_BLOCKING",new LongArrayTag(new long[]{1}))));
+        require(!SavedWorldWritePlan.ordinaryTerrainBody(before,before.withTag(new CompoundTag(fields)),BOUNDS),"heightmap-only rewrite grouped");
     }
 
     private static ChunkNbtDocument body(ChunkPos pos){
         var doc=ChunkNbtDocument.createFull(pos,0);
         var floor=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
         for(int x=0;x<16;x++)for(int z=0;z<16;z++)floor.set(x,0,z,STONE);
-        doc=doc.withSection(ChunkSectionNbt.create(0).withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),floor));
+        var biomes=new RuntimePalette(RuntimePalette.Kind.BIOMES,REG.biomes().size(),ChunkProperties.vanilla26_4_1().plainsBiome());
+        doc=doc.withSection(ChunkSectionNbt.create(0).withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),floor)
+                .withPalette(RuntimePalette.Kind.BIOMES,REG.biomes(),biomes));
         var tags=new LinkedHashMap<>(doc.tag().children());tags.put("isLightOn",new ByteTag((byte)1));
         tags.put("fixture",new IntTag(1811));
         return doc.withTag(new CompoundTag(tags));

@@ -122,13 +122,13 @@ public final class SavedWorldWritePlan {
         a.remove("sections");b.remove("sections");
         if(!a.equals(b))return false;
         try{
-            return bodiesWithoutLight(before,dimension).equals(bodiesWithoutLight(after,dimension));
+            return groupBodies(before,dimension,false).equals(groupBodies(after,dimension,false));
         }catch(IllegalArgumentException malformed){
             return false;
         }
     }
 
-    private static List<CompoundTag> bodiesWithoutLight(ChunkNbtDocument doc,SavedChunkFeed.Dimension dimension){
+    private static List<CompoundTag> groupBodies(ChunkNbtDocument doc,SavedChunkFeed.Dimension dimension,boolean terrain){
         var out=new ArrayList<CompoundTag>();
         var seen=new java.util.HashSet<Integer>();
         for(var section:doc.sections()){
@@ -138,11 +138,77 @@ public final class SavedWorldWritePlan {
             if(y>=dimension.minSection()-1&&y<=dimension.minSection()+dimension.sections()){
                 fields.remove("BlockLight");
                 if(dimension.hasSky())fields.remove("SkyLight");
-                if(fields.size()==1)continue; // pure light-only section, no body to alter
+                if(terrain&&y>=dimension.minSection()&&y<dimension.minSection()+dimension.sections())
+                    fields.remove("block_states");
+                if(fields.size()==1)continue; // no immutable body to alter
             }
             out.add(new CompoundTag(fields));
         }
         return List.copyOf(out);
+    }
+
+    /** The native ordinary region writer also groups safe terrain changes.
+     * Every changed stock state must be free of POI and block-entity
+     * ownership on both sides. Other root data, biome palettes, schedules
+     * and non-light/non-block section bodies are unchanged. This is not a
+     * substitute for the storage owner's physical source/sidecar checks. */
+    public static boolean ordinaryTerrainBody(ChunkNbtDocument before,ChunkNbtDocument after,
+                                              SavedChunkFeed.Dimension dimension) {
+        if(ordinaryLightBody(before,after,dimension))return true;
+        if(before==null||after==null||!before.rootName().equals(after.rootName())
+                ||!before.position().equals(after.position()))return false;
+        var a=new LinkedHashMap<>(before.tag().children());
+        var b=new LinkedHashMap<>(after.tag().children());
+        if(!(a.get("isLightOn") instanceof calcite.wire.NbtCodec.ByteTag lit)||lit.value()==0)return false;
+        for(String field:List.of("LastUpdate","InhabitedTime","sections","Heightmaps")){
+            a.remove(field);b.remove(field);
+        }
+        if(!a.equals(b)||!ordinaryHeightmaps(before,after))return false;
+        try{
+            if(!groupBodies(before,dimension,true).equals(groupBodies(after,dimension,true)))return false;
+            var oldRows=new java.util.HashMap<Integer,ChunkSectionNbt>();
+            var newRows=new java.util.HashMap<Integer,ChunkSectionNbt>();
+            for(var section:before.sections())oldRows.put(section.y(),section);
+            for(var section:after.sections())newRows.put(section.y(),section);
+            var blocks=VanillaWorldRegistries.v26_4_1().blockStates();
+            boolean changed=false;
+            for(int y=dimension.minSection();y<dimension.minSection()+dimension.sections();y++){
+                var old=oldRows.get(y);var next=newRows.get(y);
+                if(Objects.equals(old==null?null:old.tag().children().get("block_states"),
+                                  next==null?null:next.tag().children().get("block_states")))continue;
+                var from=old==null?null:old.palette(RuntimePalette.Kind.BLOCK_STATES,blocks).orElse(null);
+                var to=next==null?null:next.palette(RuntimePalette.Kind.BLOCK_STATES,blocks).orElse(null);
+                for(int i=0;i<4096;i++){
+                    int prior=from==null?0:from.get(i),updated=to==null?0:to.get(i);
+                    if(prior==updated)continue;
+                    if(StockPoiStates.type(prior)>=0||StockPoiStates.type(updated)>=0
+                            ||BlockEntityStates.hasBlockEntity(prior)||BlockEntityStates.hasBlockEntity(updated))
+                        return false;
+                    changed=true;
+                }
+            }
+            // Heightmap-only changes or palette recoding are not this
+            // ordinary block-edit subset.
+            return changed;
+        }catch(IllegalArgumentException malformed){
+            return false;
+        }
+    }
+
+    private static boolean ordinaryHeightmaps(ChunkNbtDocument before,ChunkNbtDocument after){
+        var old=before.tag().children().get("Heightmaps");
+        var next=after.tag().children().get("Heightmaps");
+        if(Objects.equals(old,next))return true;
+        if(old!=null&&!(old instanceof CompoundTag)||!(next instanceof CompoundTag updated))return false;
+        var a=new LinkedHashMap<String,Tag>();
+        if(old instanceof CompoundTag previous)a.putAll(previous.children());
+        var b=new LinkedHashMap<>(updated.children());
+        for(var kind:List.of(WorldChunk.Heightmap.OCEAN_FLOOR,WorldChunk.Heightmap.MOTION_BLOCKING,
+                WorldChunk.Heightmap.MOTION_BLOCKING_NO_LEAVES,WorldChunk.Heightmap.WORLD_SURFACE)){
+            var prior=a.remove(kind.name());var value=b.remove(kind.name());
+            if(!Objects.equals(prior,value)&&!(value instanceof LongArrayTag))return false;
+        }
+        return a.equals(b);
     }
 
     /** Project the owner's current body and published light onto the latest document. */
