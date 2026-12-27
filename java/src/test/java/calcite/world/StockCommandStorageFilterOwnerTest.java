@@ -112,10 +112,25 @@ public final class StockCommandStorageFilterOwnerTest {
                 exact(function,(CompoundTag)StockStoragePathTest.tag("{k:3,n:12}"),"function arguments uses same match");
                 if(c.functionArguments("storage fixture:dst","rows[{k:99}]",null,List.of()).isPresent())
                     throw new AssertionError("missing macro args");
-                // Mixed list values remain unsupported, and failures never publish staged memory.
-                if(c.execute("data modify storage fixture:dst copied append value 'x'",4,true).isPresent())
-                    throw new AssertionError("heterogeneous edit accepted");
-                if(!Arrays.equals(before,Files.readAllBytes(path)))throw new AssertionError("unsupported route saved");
+                // The mixed-list port admits this former refusal. Read-only
+                // function argument and query calls above still cannot save.
+                if(!Arrays.equals(before,Files.readAllBytes(path)))throw new AssertionError("function args saved");
+                owner.rescueTick(++tick);
+                expect(c,"data modify storage fixture:dst copied append value 'x'","commands.data.storage.modified");
+                var fields=new LinkedHashMap<>(expected.children());
+                var items=new ArrayList<Tag>();
+                for(Tag item:((ListTag)fields.get("copied")).elements())items.add(new CompoundTag(Map.of("",item)));
+                items.add(new CompoundTag(Map.of("",new StringTag("x"))));
+                fields.put("copied",new ListTag(10,items));expected=new CompoundTag(fields);
+                exact(data(c,"fixture:dst"),expected,"mixed filter result");
+                exact((CompoundTag)contents(path).children().get("dst"),expected,"mixed filter durable");
+                var mixed=journal(logs).batches();
+                if(mixed.size()!=++batches||mixed.getLast().tick()!=tick||
+                        !Arrays.equals(mixed.getLast().records().getFirst().payload(),Files.readAllBytes(path)))
+                    throw new AssertionError("mixed filter journal");
+                before=Files.readAllBytes(path);
+                expect(c,"data modify storage fixture:dst copied[-1] set value 'x'","commands.data.merge.failed");
+                if(!Arrays.equals(before,Files.readAllBytes(path)))throw new AssertionError("mixed no-op saved");
                 if(c.execute("data modify storage fixture:dst picked set value 99",1,true).isPresent())
                     throw new AssertionError("permission changed");
                 if(journal(logs).batches().size()!=batches)throw new AssertionError("query/failure published");
@@ -128,7 +143,7 @@ public final class StockCommandStorageFilterOwnerTest {
                 exact(data(c,"fixture:dst"),expected,"reopened target");
                 exact(data(c,"fixture:src"),source,"reopened source");
             }
-            System.out.println("33 actual filter commands, "+batches+" exact durable namespace batches, reads/guards and cold replay passed");
+            System.out.println("33 actual filter commands plus mixed append, "+batches+" exact durable namespace batches, reads/guards and cold replay passed");
         }finally{
             try(var walk=Files.walk(scratch)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }

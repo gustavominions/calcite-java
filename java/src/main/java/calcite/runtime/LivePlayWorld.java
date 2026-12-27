@@ -1301,6 +1301,9 @@ public final class LivePlayWorld {
         }
         publications.addLast(new Publication(edit, flags, before,feedback,spongeWaterTicks));
     }
+    /** No unresolved stock terrain publication or before-image for a passive support check. */
+    boolean stablePassiveSupport(){check();return pending.isEmpty()&&publications.isEmpty()&&activePublication==null;}
+
     /** Retry outstanding writes before releasing the owner. Failed entries remain pending. */
     public void flush() throws IOException {
         check();

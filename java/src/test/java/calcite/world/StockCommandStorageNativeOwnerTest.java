@@ -86,11 +86,25 @@ public final class StockCommandStorageNativeOwnerTest {
                 var last=((ListTag)numeric.children().get("with")).elements().getLast();
                 if(last instanceof CompoundTag wrapper&&wrapper.children().containsKey(""))last=wrapper.children().get("");
                 if(!new IntTag(-256).equals(last))throw new AssertionError("numeric array scale "+last);
+                // Mixed LIST is now a native logical list, not an unsupported
+                // wrapper structure. Verify the additional actual owner write.
+                owner.rescueTick(++tick);
+                expect(c,"data modify storage fixture:dst list append value 'x'","commands.data.storage.modified");
+                var fields=new LinkedHashMap<>(expected.children());
+                var wrapped=new ArrayList<Tag>();
+                for(Tag item:((ListTag)fields.get("list")).elements())wrapped.add(new CompoundTag(Map.of("",item)));
+                wrapped.add(new CompoundTag(Map.of("",new StringTag("x"))));
+                fields.put("list",new ListTag(10,wrapped));expected=new CompoundTag(fields);
+                exact(data(c,"fixture:dst"),expected,"mixed appended owner");
+                exact((CompoundTag)contents(path).children().get("dst"),expected,"mixed appended saved");
+                var mixedJournal=journal(logs).batches();
+                if(mixedJournal.size()!=++batches||mixedJournal.getLast().tick()!=tick||
+                        !Arrays.equals(mixedJournal.getLast().records().getFirst().payload(),Files.readAllBytes(path)))
+                    throw new AssertionError("mixed list durable record");
+                expect(c,"data get storage fixture:dst list[-1]","commands.data.storage.query");
                 byte[] before=Files.readAllBytes(path);
-                for(String command:List.of("data modify storage fixture:dst list append value 'x'")){
-                    if(c.execute(command,4,true).isPresent())throw new AssertionError("unsupported route accepted: "+command);
-                    if(!Arrays.equals(before,Files.readAllBytes(path)))throw new AssertionError("unsupported route saved");
-                }
+                expect(c,"data modify storage fixture:dst list[-1] set value 'x'","commands.data.merge.failed");
+                if(!Arrays.equals(before,Files.readAllBytes(path)))throw new AssertionError("mixed list no-op saved");
                 if(c.execute("data modify storage fixture:dst picked set value 99",1,true).isPresent())
                     throw new AssertionError("permission changed");
                 if(journal(logs).batches().size()!=batches)throw new AssertionError("query/failure published");
@@ -103,7 +117,7 @@ public final class StockCommandStorageNativeOwnerTest {
                 exact(data(c,"fixture:dst"),expected,"reopened target");
                 exact(data(c,"fixture:src"),source,"reopened source");
             }
-            System.out.println("34 actual storage commands, "+batches+" exact durable namespace batches, reads/guards and cold replay passed");
+            System.out.println("34 native storage commands plus mixed append, "+batches+" exact durable namespace batches, reads/guards and cold replay passed");
         }finally{
             try(var walk=Files.walk(scratch)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }

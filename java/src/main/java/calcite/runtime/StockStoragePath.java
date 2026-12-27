@@ -1,6 +1,6 @@
 package calcite.runtime;
 
-// Port of the homogeneous subset of MIT Calcite nbt/path.calx and
+// Port of the stock subset of MIT Calcite nbt/path.calx and
 // world/command_storage.calx. Copyright (c) 2026 Aaen Studios.
 
 import calcite.command.CommandNbtPath;
@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /** Immutable staged data-path edits: publish through the existing storage owner
  * only on success. No change to file or rescue-journal ownership. */
@@ -236,7 +235,7 @@ final class StockStoragePath {
                 var changed=update(last&&set?null:step.pattern(),path,at+1,op,run);
                 count+=changed.count();if(changed.value()!=null)result.add(changed.value());
             }
-            return new Changed(homogeneous(result),count);
+            return new Changed(logicalList(result),count);
         }
         if(values.isEmpty()&&step.all()&&op.edit()!=Edit.REMOVE) {
             if(array){
@@ -253,7 +252,7 @@ final class StockStoragePath {
             run.found[at]=true;
             var changed=update(null,path,at+1,op,run);
             return changed.value()==null?new Changed(current,changed.count()):
-                    new Changed(homogeneous(List.of(changed.value())),changed.count());
+                    new Changed(logicalList(List.of(changed.value())),changed.count());
         }
         int only=step.all()?-1:index(step.index(),values.size());
         if(!step.all()&&only<0)return new Changed(current,0);
@@ -285,7 +284,7 @@ final class StockStoragePath {
         return switch(op.edit()){
             case SET -> {
                 Tag v=op.sources().getLast();
-                yield new Changed(v,Objects.equals(current,v)?0:1);
+                yield new Changed(v,logicalEquals(current,v)?0:1);
             }
             case REMOVE -> new Changed(null,current==null?0:1);
             case MERGE -> {
@@ -293,7 +292,7 @@ final class StockStoragePath {
                 if(current==null)current=new CompoundTag(Map.of());
                 if(!(current instanceof CompoundTag compound))throw failure("commands.data.modify.expected_object",current);
                 var next=merge(compound,add);
-                yield new Changed(next,next.equals(compound)?0:1);
+                yield new Changed(next,logicalEquals(next,compound)?0:1);
             }
             case INSERT -> insert(current,op);
         };
@@ -322,13 +321,19 @@ final class StockStoragePath {
     }
     private static List<Tag> elements(Tag value) {
         if(value instanceof ListTag list){
-            // The current wire NBT represents heterogeneous lists with
-            // single-empty-key wrappers. That logical codec isn't ported
-            // in this owner; don't accidentally edit the wrapper structure.
-            if(list.elementType()==10&&list.elements().stream().anyMatch(
-                    v->v instanceof CompoundTag c&&c.children().size()==1&&c.children().containsKey("")))
-                throw new IllegalArgumentException("unsupported heterogeneous list");
-            return list.elements();
+            // Native Tag.List reads a binary compound-list element through
+            // addAndUnwrap. Unwrap precisely one level: a logical literal
+            // compound whose sole key is empty has a second wrapper on disk.
+            if(list.elementType()!=10)return list.elements();
+            ArrayList<Tag> logical=null;
+            for(int i=0;i<list.elements().size();i++){
+                Tag item=list.elements().get(i);
+                if(wrapper(item)){
+                    if(logical==null)logical=new ArrayList<>(list.elements());
+                    logical.set(i,((CompoundTag)item).children().get(""));
+                }
+            }
+            return logical==null?list.elements():logical;
         }
         var out=new ArrayList<Tag>();
         if(value instanceof ByteArrayTag array)for(byte n:array.value())out.add(new ByteTag(n));
@@ -337,12 +342,49 @@ final class StockStoragePath {
         else return null;
         return out;
     }
-    private static ListTag homogeneous(List<Tag> values){
-        int type=values.isEmpty()?0:values.getFirst().type();
-        return new ListTag(type,values);
+    private static boolean wrapper(Tag item){
+        return item instanceof CompoundTag c&&c.children().size()==1&&c.children().containsKey("");
     }
+    /** Native identifyRawElementType/wrapIfNeeded. A heterogeneous list uses
+     * compounds on disk; even a homogeneous compound list must escape actual
+     * sole-empty-key compounds so their logical key is not lost on read. */
+    private static ListTag logicalList(List<Tag> values){
+        int type=values.isEmpty()?0:values.getFirst().type();
+        for(Tag value:values)if(value.type()!=type){type=10;break;}
+        if(type!=10)return new ListTag(type,values);
+        ArrayList<Tag> encoded=null;
+        for(int i=0;i<values.size();i++){
+            Tag value=values.get(i);
+            if(!(value instanceof CompoundTag)||wrapper(value)){
+                if(encoded==null)encoded=new ArrayList<>(values);
+                encoded.set(i,new CompoundTag(Map.of("",value)));
+            }
+        }
+        return new ListTag(10,encoded==null?values:encoded);
+    }
+
+    /** java_equals on logical NBT; physical list kind/wrapper spelling is
+     * not observable to NbtPath after a native binary read. */
+    static boolean logicalEquals(Tag left,Tag right){
+        if(left==right)return true;
+        if(left==null||right==null||left.type()!=right.type())return false;
+        if(left instanceof CompoundTag a&&right instanceof CompoundTag b){
+            if(a.children().size()!=b.children().size())return false;
+            for(var entry:a.children().entrySet())
+                if(!logicalEquals(entry.getValue(),b.children().get(entry.getKey())))return false;
+            return true;
+        }
+        if(left instanceof ListTag a&&right instanceof ListTag b){
+            var x=elements(a);var y=elements(b);
+            if(x.size()!=y.size())return false;
+            for(int i=0;i<x.size();i++)if(!logicalEquals(x.get(i),y.get(i)))return false;
+            return true;
+        }
+        return left.equals(right);
+    }
+
     private static Tag collection(Tag old,List<Tag> values){
-        if(old instanceof ListTag)return homogeneous(values);
+        if(old instanceof ListTag)return logicalList(values);
         if(old instanceof ByteArrayTag){
             var out=new byte[values.size()];for(int i=0;i<out.length;i++)out[i]=((ByteTag)values.get(i)).value();
             return new ByteArrayTag(out);

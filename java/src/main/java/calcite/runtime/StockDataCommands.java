@@ -142,7 +142,7 @@ public final class StockDataCommands {
             if(verb.equals("merge")) {
                 if(!(snbt(in.take()) instanceof CompoundTag add))return Optional.empty();
                 var merged=StockStoragePath.merge(data,add);
-                result=new StockStoragePath.Changed(merged,merged.equals(data)?0:1);
+                result=new StockStoragePath.Changed(merged,StockStoragePath.logicalEquals(merged,data)?0:1);
             } else if(verb.equals("remove")) {
                 result=StockStoragePath.edit(data,in.take(),"remove",List.of(),0);
             } else if(verb.equals("modify")) {

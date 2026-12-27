@@ -11,6 +11,7 @@ import java.util.List;
 import calcite.world.SavedChunkTicks;
 import calcite.world.ChunkNbtDocument;
 import calcite.world.SavedChunkFeed;
+import calcite.world.SavedWorldWritePlan;
 import calcite.world.LiveChunkLighting;
 import calcite.world.LiveChunkEditor;
 import java.io.IOException;
@@ -167,6 +168,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
         default Optional<RegionSave> beginOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         default boolean groupsOrdinaryRegion(){return false;}
+        default boolean groupsOrdinaryLightRegion(){return false;}
         default Optional<RegionWrite> stageOrdinaryRegion(List<SaveRequest> requests)throws IOException{return Optional.empty();}
         /** Implementations can keep their existing serialization monitor
          * across stage and commit, until the native region inbox is ported. */
@@ -917,6 +919,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 ?Optional.empty():Optional.of(current.full);
     }
 
+    /** Source-only map sample: no inhabited drain, tickets, generation,
+     * storage read, pins or lighting advancement. Exclude stale or
+     * draining FULL bodies even if their editable image still exists. */
+    Optional<calcite.world.WorldChunk.DryMapPixel> stockDryMapPixel(int x,int z,int scale){
+        check();var pos=new ChunkPos(x>>4,z>>4);
+        var current=sendable(pos);
+        if(current==null||current.full.document()==null)return Optional.empty();
+        return lighting.column(pos).flatMap(held->held.world().stockDryMapPixel(x&15,z&15,scale));
+    }
+
     /** Mutable world data belongs to the tick owner and is retired with its ticket. */
     Optional<SavedChunkFeed.LoadedChunk> editable(ChunkPos position)throws IOException {
         check();drainInhabitedAt(position);
@@ -1108,10 +1120,46 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         }
     }
 
+    private boolean groupsLight(Map.Entry<ChunkPos,FreshStockLighting.Full> entry) {
+        var current=work.get(entry.getKey());
+        return current!=null&&current.full!=null&&SavedWorldWritePlan.ordinaryLightBody(
+                current.full.document(),entry.getValue().document(),dimension);
+    }
+
     private void flushLighting() throws IOException {
-        for(var entry:java.util.List.copyOf(lightWrites.entrySet())){
-            saveOwned(entry.getKey(),entry.getValue());
-            lightWrites.remove(entry.getKey());
+        if(!lightWrites.isEmpty())finishInhabited();
+        var writes=List.copyOf(lightWrites.entrySet());
+        for(int i=0;i<writes.size();){
+            var first=writes.get(i);var at=first.getKey();int end=i+1;
+            // Preserve the publication order. No recorded/replay path or
+            // non-light body takes the new grouped write.
+            if(stockReadyTape==null&&storage.groupsOrdinaryLightRegion()&&groupsLight(first))
+                while(end<writes.size()&&end-i<Storage.REGION_PASS_LIMIT){
+                    var next=writes.get(end);var pos=next.getKey();
+                    if(pos.regionX()!=at.regionX()||pos.regionZ()!=at.regionZ()||!groupsLight(next))break;
+                    end++;
+                }
+            boolean grouped=false;
+            if(end-i>1){
+                long time=gameTime.getAsLong();
+                var captures=new java.util.ArrayList<OwnedSave>(end-i);
+                for(int j=i;j<end;j++){
+                    var row=writes.get(j);captures.add(prepareOwned(row.getKey(),row.getValue(),time));
+                }
+                grouped=storage.saveOrdinaryRegion(captures.stream().map(OwnedSave::request).toList());
+                if(grouped){
+                    // Validate the entire holder cut before accepting any.
+                    for(var capture:captures)requireOwned(capture,false);
+                    for(var capture:captures)acceptOwned(capture);
+                    for(var capture:captures)lightWrites.remove(capture.position);
+                }
+            }
+            if(!grouped)for(int j=i;j<end;j++){
+                var entry=writes.get(j);
+                saveOwned(entry.getKey(),entry.getValue());
+                lightWrites.remove(entry.getKey());
+            }
+            i=end;
         }
         while(!lightPublications.isEmpty())lightPublished.accept(lightPublications.removeFirst());
         // A saved full column can wait for its 3×3 neighborhood to initialize. Publish only
@@ -1265,12 +1313,17 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 new Storage.SaveRequest(position,before,after,current.permitted));
     }
 
-    private void acceptOwned(OwnedSave ready)throws IOException{acceptOwned(ready,false);}
-    private void acceptOwned(OwnedSave ready,boolean accrued)throws IOException{
-        var position=ready.position;var current=ready.current;var updated=ready.updated;var decoded=ready.decoded;
+    private void requireOwned(OwnedSave ready,boolean accrued)throws IOException{
+        var position=ready.position;var current=ready.current;
         if(work.get(position)!=current||current.full!=ready.before||(!accrued&&current.inhabitedDelta!=ready.delta)
                 ||inhabitedDirty.contains(position)!=ready.dirty||!current.permitted.get())
             throw new IOException("stock save owner changed during commit");
+    }
+
+    private void acceptOwned(OwnedSave ready)throws IOException{acceptOwned(ready,false);}
+    private void acceptOwned(OwnedSave ready,boolean accrued)throws IOException{
+        var position=ready.position;var current=ready.current;var updated=ready.updated;var decoded=ready.decoded;
+        requireOwned(ready,accrued);
         recordWrite(position);
         current.full=updated;
         if(ready.dirty){

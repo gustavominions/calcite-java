@@ -419,6 +419,8 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     void bindStockCompletionAudit(){check();chunks.bindStockCompletionAudit();}
 
+    boolean hasRegisteredPlayers(){check();return !players.isEmpty();}
+
     /** Capture the ticket owner's current player and non-player simulation anchors. */
     RegionScheduler.Placement regionPlacement(int dimension) {
         check();
@@ -547,6 +549,14 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(chunk.isEmpty())return OptionalInt.empty();
             return OptionalInt.of(chunk.orElseThrow().world().height(calcite.world.WorldChunk.Heightmap.WORLD_SURFACE,x&15,z&15));
         }catch(IOException invalid){throw new IllegalStateException("could not read height",invalid);}
+    }
+
+    /** Read one dry, non-ceiling map pixel from this level's already
+     * published stock FULL holder. A drawing owner must still prove
+     * the map's matching non-ceiling dimension. No raw chunk handle,
+     * new access path or terrain load is exposed to a connection. */
+    Optional<calcite.world.WorldChunk.DryMapPixel> stockDryMapPixel(int worldX,int worldZ,int scale){
+        check();return chunks.stockDryMapPixel(worldX,worldZ,scale);
     }
 
     /** Whether the motion-blocking heightmap leaves this position open to the sky. */

@@ -1784,21 +1784,21 @@ public final class SavedWorldStart implements AutoCloseable {
                     return Optional.of(full);
                 }
             }
-            // A normal FULL metadata-only pass cannot write a provider, a
-            // pending entity transfer or POI data. The prior direct path is
+            // A normal FULL metadata/light-only pass cannot write a provider,
+            // a pending entity transfer or POI data. The prior direct path is
             // the fallback whenever any member is outside this bound.
-            private boolean plainMetadata(TicketedStockChunks.Storage.SaveRequest request)throws IOException{
+            private boolean plainOrdinary(TicketedStockChunks.Storage.SaveRequest request)throws IOException{
                 var before=request.expected();var after=request.updated();
                 if(sourceForPromotion.containsKey(before)||normalizedForPoi.containsKey(before)||pendingEntities.containsKey(before)
+                        ||pendingPois.containsKey(request.position())
                         ||before.status().filter(v->v.equals("full")||v.equals("minecraft:full")).isEmpty()
                         ||integer(before.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION
                         ||integer(after.tag().children().get("DataVersion"),-1)!=MinecraftProtocol.DATA_VERSION)return false;
-                var a=new LinkedHashMap<>(before.tag().children());var b=new LinkedHashMap<>(after.tag().children());
-                for(String field:List.of("InhabitedTime","LastUpdate")){a.remove(field);b.remove(field);}
-                return a.equals(b)&&before.rootName().equals(after.rootName());
+                return SavedWorldWritePlan.ordinaryLightBody(before,after,realm.bounds());
             }
 
             @Override public boolean groupsOrdinaryRegion(){return true;}
+            @Override public boolean groupsOrdinaryLightRegion(){return true;}
 
             private record OrdinaryRow(TicketedStockChunks.Storage.SaveRequest request,byte[] before,
                                        AnvilRegionFile.EncodedChunk encoded) {}
@@ -1821,7 +1821,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 ||!positions.add(at)||!at.equals(request.expected().position())||!at.equals(request.updated().position()))
                             throw new IOException("stock region pass has duplicate or mismatched positions");
                         if(!request.permit().get())throw new IOException("stock region pass permit withdrawn");
-                        if(!plainMetadata(request))return Optional.empty();
+                        if(!plainOrdinary(request))return Optional.empty();
                         byte[] before=request.expected().bytes(),bytes=request.updated().bytes();
                         var verified=ChunkNbtDocument.read(bytes);
                         feed.fromDocument(verified);ticks.read(at,verified.tag());
@@ -1944,7 +1944,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(!file.diagnostics().isEmpty())throw new IOException("unsafe stock region pass");
                                 for(var row:rows){
                                     var at=row.request.position();
-                                    if(!plainMetadata(row.request)||file.isExternal(at)
+                                    if(!plainOrdinary(row.request)||file.isExternal(at)
                                             ||Files.exists(region.resolve(at.externalFilename()),NOFOLLOW_LINKS)
                                             ||!Arrays.equals(file.read(at).orElse(null),row.before))
                                         throw new SupersededStockRegion("stock region pass changed before acceptance: "+at);

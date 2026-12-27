@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /** Region-owner-confined block and biome sections plus adjacent-tick-stable vanilla heightmaps. */
@@ -106,6 +107,59 @@ public final class WorldChunk {
     }
 
     public int height(Heightmap kind,int x,int z) { return minY+map(kind).get(column(x,z)); }
+
+    /** One bounded native MapData.update sample, before its height
+     * predecessor/radius/dirty-pixel logic. For the ordinary no-ceiling
+     * path and stock dry visible surface only; no terrain is loaded here. */
+    public record DryMapPixel(int color,double height,int size) {
+        public DryMapPixel {
+            if(color<0||color>=SavedMapColors.BLOCKS.length||!Double.isFinite(height)||
+                    size<1||size>16||Integer.bitCount(size)!=1)throw new IllegalArgumentException("map sample");
+        }
+        /** Native brightness for a known previous sampled height; the
+         * caller still owns its scan/radius/dither and update cadence. */
+        public byte shaded(double previous,int imgX,int imgY){
+            if(!Double.isFinite(previous))throw new IllegalArgumentException("map predecessor");
+            int odd=(imgX+imgY)&1,brightness=1;
+            if(color==12)brightness=2; // dry profile has zero water depth: 0 + odd*.2 < .5
+            else{
+                double diff=(height-previous)*4.0/(size+4)+(odd-.5)*.4;
+                if(diff>.6)brightness=2;else if(diff<-.6)brightness=0;
+            }
+            return (byte)(color<<2|brightness);
+        }
+    }
+    private static final class DryMapFacts {
+        static final int BEDROCK=SurfaceAssets.state("minecraft:bedrock");
+    }
+    public Optional<DryMapPixel> stockDryMapPixel(int x,int z,int scale){
+        if(scale<0||scale>4||properties.stateCount()!=ChunkProperties.vanilla26_4_1().stateCount())return Optional.empty();
+        int size=1<<scale,area=size*size;
+        // Native pixel origins are multiples of their scale, which
+        // always divides the chunk side. No hidden neighbor access.
+        if(x<0||z<0||x>16-size||z>16-size||(x&(size-1))!=0||(z&(size-1))!=0)return Optional.empty();
+        int[] counts=new int[SavedMapColors.BLOCKS.length],order=new int[counts.length];
+        int seen=0;double sampledHeight=0.0;
+        int bedrock=DryMapFacts.BEDROCK;
+        // Preserve native ddx-outer/ddz-inner order and first-encounter
+        // tie break, as well as its per-column f64 division and addition.
+        for(int dx=0;dx<size;dx++)for(int dz=0;dz<size;dz++){
+            int bx=x+dx,bz=z+dz,y=height(Heightmap.WORLD_SURFACE,bx,bz),state=bedrock;
+            if(y>minY){
+                state=block(bx,--y,bz);
+                while(y>minY&&SavedMapColors.stateNumber(state)==0)state=block(bx,--y,bz);
+            }
+            // Fluid depth and the sturdy-UP/legacy fluid-block projection
+            // need their own native branch. Do not guess a dry sample.
+            if(properties.fluid(state))return Optional.empty();
+            int color=SavedMapColors.stateNumber(state);
+            if(counts[color]++==0)order[seen++]=color;
+            sampledHeight+=(double)y/area;
+        }
+        int most=0,chosen=0;
+        for(int i=0;i<seen;i++){int color=order[i];if(counts[color]>most){most=counts[color];chosen=color;}}
+        return Optional.of(new DryMapPixel(chosen,sampledHeight,size));
+    }
     public long[] heightWords(Heightmap kind) { return map(kind).words(); }
 
     /** Loads a saved packed heightmap without rebuilding or changing its representation. */

@@ -104,6 +104,47 @@ public final class SavedWorldWritePlan {
         return new Entry(c.position(), c.sourceDigest(), bytes);
     }
 
+    /** A grouped inline region save may differ only in ordinary clock
+     * metadata and the light of a pre-existing FULL body. Compare every
+     * other root/section field, including order of non-light section
+     * bodies, so the grouped path cannot omit palette/POI/entity/tick work.
+     * Outside the dimension's light span (and sky on a skyless realm),
+     * preserve the input exactly. */
+    public static boolean ordinaryLightBody(ChunkNbtDocument before,ChunkNbtDocument after,
+                                            SavedChunkFeed.Dimension dimension) {
+        if(before==null||after==null||!before.rootName().equals(after.rootName())
+                ||!before.position().equals(after.position()))return false;
+        var a=new LinkedHashMap<>(before.tag().children());
+        var b=new LinkedHashMap<>(after.tag().children());
+        for(String field:List.of("LastUpdate","InhabitedTime")){a.remove(field);b.remove(field);}
+        if(a.equals(b))return true;
+        if(!(a.get("isLightOn") instanceof calcite.wire.NbtCodec.ByteTag lit)||lit.value()==0)return false;
+        a.remove("sections");b.remove("sections");
+        if(!a.equals(b))return false;
+        try{
+            return bodiesWithoutLight(before,dimension).equals(bodiesWithoutLight(after,dimension));
+        }catch(IllegalArgumentException malformed){
+            return false;
+        }
+    }
+
+    private static List<CompoundTag> bodiesWithoutLight(ChunkNbtDocument doc,SavedChunkFeed.Dimension dimension){
+        var out=new ArrayList<CompoundTag>();
+        var seen=new java.util.HashSet<Integer>();
+        for(var section:doc.sections()){
+            int y=section.y();
+            if(!seen.add(y))throw new IllegalArgumentException("duplicate light section");
+            var fields=new LinkedHashMap<>(section.tag().children());
+            if(y>=dimension.minSection()-1&&y<=dimension.minSection()+dimension.sections()){
+                fields.remove("BlockLight");
+                if(dimension.hasSky())fields.remove("SkyLight");
+                if(fields.size()==1)continue; // pure light-only section, no body to alter
+            }
+            out.add(new CompoundTag(fields));
+        }
+        return List.copyOf(out);
+    }
+
     /** Project the owner's current body and published light onto the latest document. */
     static ChunkNbtDocument project(LoadedChunk c, ChunkNbtDocument original,
                                     Set<Integer> lightChanges, Set<Integer> blockChanges,

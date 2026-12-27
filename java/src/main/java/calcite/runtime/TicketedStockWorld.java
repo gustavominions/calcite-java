@@ -473,6 +473,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             save.stockMapScaling().bindPhysicalFrames(items,spec.dimension());
             items.bindFixedFrameLoadSounds(live::fixedFrameLoadSound);
             if(live.stockLevelSoundSeeds()!=null){
+                items.bindHeadlessCushionSupport(()->timeline.rules==null||timeline.rules.flag("entity_drops"),live.stockLevelSoundSeeds());
                 items.bindResidentIdleAmbient(live::residentIdleAmbient);
                 items.bindMooshroomSoundSeeds(live.stockLevelSoundSeeds());
             }

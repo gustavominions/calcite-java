@@ -196,6 +196,29 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 LiveItemEntities.ResidentStuck.NONE);
         return ResidentFallContact.afterLivingEffects(residentFluids,box,feet,width,height,ask,moved,prior,land);
     }
+    @Override public Boolean headlessCushionSupport(Vec3 feet){
+        // No audience expansion: an actual level player, even a
+        // spectator, stops this bounded headless owner.
+        if(level.hasRegisteredPlayers()||!shapes.pinnedStock()||grazingEdits==null||!grazingEdits.stablePassiveSupport()
+                ||feet.x()!=floor(feet.x())+.5||feet.z()!=floor(feet.z())+.5||feet.y()!=floor(feet.y())
+                ||feet.y()<minY+1.0||feet.y()>=maxY)return null;
+        int x=floor(feet.x()),y=floor(feet.y()),z=floor(feet.z());
+        var column=new ChunkPos(x>>4,z>>4);if(!available(column))return null;
+        // Native next-down/next-up cell bounds select this sole
+        // center footprint. Its 1/64 anchor reaches the preceding Y
+        // cell; the body must be air so coverage/fire/fluid are false.
+        try(var reads=new HeldCollisionReads(level)){
+            var here=reads.state(new BlockPos(x,y,z));var below=reads.state(new BlockPos(x,y-1,z));
+            if(here.isEmpty()||below.isEmpty()||!climbExitAir(here.getAsInt()))return null;
+            int state=below.getAsInt();if(climbExitAir(state))return false;
+            if(state<0||state>=shapes.stateCount())return null;
+            String key=registry.commandText(state);
+            if(!(key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
+                    ||key.equals("minecraft:grass_block[snowy=false]"))||!ResidentSpawnPosition.fullCollision(state)
+                    ||!shapes.byState(state).boxes().equals(java.util.List.of(new Aabb(0,0,0,1,1,1))))return null;
+            return true;
+        }
+    }
     @Override public int minimumY(){return minY;}
     @Override public java.util.List<calcite.game.BodyKinematics.Contact> blocks(Aabb area){
         return blocks(area,true);

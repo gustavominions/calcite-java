@@ -143,6 +143,8 @@ public final class LiveItemEntities {
         /** Dry airborne retained dead body through inert web/berry cells;
          * native Mob.inside_walk gives a corpse no living contacts. */
         default Move simpleDryCorpseInside(Vec3 feet,double width,double height,Vec3 wanted){return null;}
+        /** Native one-cell cushion support, only with no present level audience. */
+        default Boolean headlessCushionSupport(Vec3 feet){return null;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
         /** Neutral flat support across the complete horizontal carry and landing sweep. */
@@ -302,6 +304,7 @@ public final class LiveItemEntities {
         ItemEntityAnvil.Snapshot saved;
         final List<CompoundTag> untouched = new ArrayList<>();
         List<CompoundTag> belowWorldCushions=List.of();
+        final List<HeadlessCushion> headlessCushions=new ArrayList<>();
         List<KeptStockSpawnCount> keptLocal=List.of();
         FixedFrameSignals frames;
         FrameColumn frameIndex;
@@ -316,6 +319,17 @@ public final class LiveItemEntities {
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
     private final Set<ChunkPos> keptLocalColumns=new LinkedHashSet<>();
     private final Set<ChunkPos> belowWorldCushionColumns=new LinkedHashSet<>();
+    private static final class HeadlessCushion {
+        final CompoundTag row;final StockBelowWorldCushion.Body body;int sinceCheck;
+        HeadlessCushion(CompoundTag row,StockBelowWorldCushion.Body body){this.row=row;this.body=body;}
+    }
+    private final Set<ChunkPos> headlessCushionColumns=new LinkedHashSet<>();
+    private java.util.function.BooleanSupplier cushionDrops;
+    private java.util.function.LongSupplier cushionSoundSeed;
+    void bindHeadlessCushionSupport(java.util.function.BooleanSupplier drops,java.util.function.LongSupplier seeds){
+        check();if(cushionDrops!=null||!columns.isEmpty())throw new IllegalStateException("cushion support must bind before loading");
+        cushionDrops=Objects.requireNonNull(drops);cushionSoundSeed=Objects.requireNonNull(seeds);
+    }
     private boolean trackFixedFrames;
     // No stock rider owner here. A nested saved root can migrate with its
     // admitted carrier before any checkpoint; keep selector certainty false
@@ -529,6 +543,13 @@ public final class LiveItemEntities {
                 itemBodySeeds.applyAsLong(id);
                 column.untouched.add(row);belowWorldCushions.add(row);continue;
             }
+            var support=itemBodySeeds==null||cushionDrops==null?null:StockBelowWorldCushion.headlessSupportBody(row,pos,world.minY());
+            if(support!=null&&cushionIdentityAvailable(support.uuid(),pos)&&StockBelowWorldCushion.uniqueRoot(support.uuid(),snapshot.entities())
+                    &&world.headlessCushionSupport(support.position())!=null){
+                int id=ids.getAsInt();if(id<0)throw new IOException("invalid cushion entity ID");
+                itemBodySeeds.applyAsLong(id);
+                column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support));continue;
+            }
             if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
                 KeptRootIds.reserve(row,ids);
                 column.untouched.add(row);continue;
@@ -590,6 +611,7 @@ public final class LiveItemEntities {
         if(!belowWorldCushions.isEmpty()){
             column.belowWorldCushions=List.copyOf(belowWorldCushions);belowWorldCushionColumns.add(pos);
         }
+        if(!column.headlessCushions.isEmpty())headlessCushionColumns.add(pos);
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
         if(!column.keptLocal.isEmpty())keptLocalColumns.add(pos);
         for (var item : loaded) admit(item);
@@ -1541,8 +1563,12 @@ public final class LiveItemEntities {
         cut.consumed=true;
         try{
             if(!cut.matches(current,listing))return false;
+            // Capture the order witness before another entity could die
+            // or leave this owner during its ordinary turn.
+            boolean cushionOrder=headlessCushionDue(cut)&&headlessCushionOrderKnown(cut);
             tickResidents(cut,gameTime,difficulty,includeNatural);
             tickBelowWorldCushions(cut);
+            tickHeadlessCushions(cut,cushionOrder);
             tickFixedMaps(cut,gameTime);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
             return true;
@@ -1550,7 +1576,11 @@ public final class LiveItemEntities {
     }
 
     private boolean cushionIdentityAvailable(UUID uuid,ChunkPos pos){
-        if(items.containsKey(uuid)||mobs.entityId(uuid)>=0||fixedFrameUuids.contains(uuid))return false;
+        if(items.containsKey(uuid)||mobs.entityId(uuid)>=0||fixedFrameUuids.contains(uuid)
+                ||arrows.views().stream().anyMatch(a->uuid.equals(a.uuid()))
+                ||orbs.views().stream().anyMatch(a->uuid.equals(a.uuid()))
+                ||fireworks.views().stream().anyMatch(a->uuid.equals(a.uuid()))
+                ||snowballs.views().stream().anyMatch(a->uuid.equals(a.uuid())))return false;
         for(var entry:columns.entrySet()){
             if(entry.getKey().equals(pos))continue;
             for(var other:entry.getValue().saved.entities()){
@@ -1578,6 +1608,69 @@ public final class LiveItemEntities {
             }
             // A stale/ambiguous saved identity is retained opaque.
             col.belowWorldCushions=List.of();belowWorldCushionColumns.remove(pos);
+        }
+    }
+
+    private boolean headlessCushionDue(PreparedResidents cut){
+        if(headlessCushionColumns.isEmpty())return false;
+        for(var pos:cut.active){
+            if(!headlessCushionColumns.contains(pos))continue;
+            var col=columns.get(pos);if(col==null)continue;
+            for(var run:col.headlessCushions)if(run.sinceCheck>=100)return true;
+        }
+        return false;
+    }
+    private boolean headlessCushionOrderKnown(PreparedResidents cut){
+        // Do not guess at interleaving of native cross-region Check acts,
+        // or of their sound/body seeds with a different live entity type.
+        if(!items.isEmpty()||!mobs.views().isEmpty()||!orbs.views().isEmpty()
+                ||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()||!arrows.views().isEmpty())return false;
+        int ownerColumns=0;
+        for(var pos:cut.active){
+            var col=columns.get(pos);if(col==null)continue;
+            if(col.untouched.size()!=col.headlessCushions.size())return false;
+            if(!col.headlessCushions.isEmpty()&&++ownerColumns>1)return false;
+        }
+        return ownerColumns==1;
+    }
+    /** Native Hanging.tick checks the old transient counter, then increments.
+     * Under this no-player proof the break's normal particles/sound have
+     * no audience; its sound seed and ordinary drop still belong to the
+     * actual level/body owners. */
+    private void tickHeadlessCushions(PreparedResidents cut,boolean ordered)throws IOException{
+        if(headlessCushionColumns.isEmpty())return;
+        for(var pos:cut.active){
+            if(!headlessCushionColumns.contains(pos)||!world.available(pos))continue;
+            var col=columns.get(pos);if(col==null)continue;
+            Boolean beforeValid=null;
+            for(var it=col.headlessCushions.iterator();it.hasNext();){
+                var run=it.next();
+                if(run.sinceCheck++<100)continue;
+                run.sinceCheck=0;
+                if(!ordered)continue;
+                if(world.headlessCushionSupport(run.body.position())!=Boolean.FALSE
+                        ||!cushionIdentityAvailable(run.body.uuid(),pos)
+                        ||!StockBelowWorldCushion.uniqueRoot(run.body.uuid(),col.saved.entities()))continue;
+                // A stale physical sidecar cannot consume sound or birth
+                // draws. This check is on the already-held physical owner,
+                // only when a break is actually due.
+                if(beforeValid==null)beforeValid=storage.read(pos).digest().equals(col.saved.digest());
+                if(!beforeValid)continue;
+                Item drop=null;
+                if(cushionDrops.getAsBoolean()){
+                    var saved=StockItemData.toSavedPlay(new Stack(StockItemData.id("minecraft:"+run.body.color()+"_cushion"),1,List.of()));
+                    if(saved==null)continue;
+                    // Native make_drop: ItemEntity.new at the cushion
+                    // position with pickup delay 10, constructor motion.
+                    // Reserve before changing the saved occupant.
+                    drop=createItem(null,null,saved,run.body.position(),new Vec3(0,0,0),10,true);
+                }
+                if(!run.body.silent())cushionSoundSeed.getAsLong();
+                if(!col.untouched.remove(run.row))throw new IllegalStateException("lost cushion owner");
+                if(drop!=null)admit(drop);
+                it.remove();dirty.add(pos);pendingTransfers=true;
+            }
+            if(col.headlessCushions.isEmpty())headlessCushionColumns.remove(pos);
         }
     }
 
@@ -1889,6 +1982,7 @@ public final class LiveItemEntities {
             keptLocalColumns.remove(pos);
             fixedMapColumns.remove(pos);
             belowWorldCushionColumns.remove(pos);
+            headlessCushionColumns.remove(pos);
             if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views()){
                 fixedFrameUuids.remove(frame.uuid());
                 if(frame.mapStack()!=null)leaveFrameMap.accept(frame);
