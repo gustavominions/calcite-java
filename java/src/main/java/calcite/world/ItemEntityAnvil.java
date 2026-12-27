@@ -3,9 +3,7 @@ package calcite.world;
 import calcite.plugin.TypedItemEntityRegistry;
 import calcite.runtime.DeclaredEntityStorage;
 import calcite.wire.NbtCodec;
-import calcite.wire.NbtCodec.CompoundTag;
-import calcite.wire.NbtCodec.ListTag;
-import calcite.wire.NbtCodec.Tag;
+import static calcite.wire.NbtCodec.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -41,10 +39,24 @@ public final class ItemEntityAnvil {
     }
     private final Path directory;
     private final Journal journal;
+    private final boolean coalescedOrdinarySync;
+    enum FencePhase { JOURNALED, WRITTEN, SYNCED }
+    @FunctionalInterface interface FenceWitness {void observe(FencePhase phase,ChunkPos region,AnvilRegionFile held)throws IOException;}
+    private FenceWitness fenceWitness;
+    private boolean writeStarted;
     public ItemEntityAnvil(Path directory) { this(directory,null); }
-    ItemEntityAnvil(Path directory,Journal journal) {
+    ItemEntityAnvil(Path directory,Journal journal) {this(directory,journal,false);}
+    ItemEntityAnvil(Path directory,Journal journal,boolean coalesce) {
         this.directory=Objects.requireNonNull(directory).toAbsolutePath().normalize();
         this.journal=journal;
+        coalescedOrdinarySync=coalesce&&journal!=null;
+    }
+    synchronized void observeOrdinaryFence(FenceWitness witness)throws IOException{
+        if(!coalescedOrdinarySync||writeStarted||fenceWitness!=null)throw new IOException("entity fence witness must precede ordinary journaled writes");
+        fenceWitness=Objects.requireNonNull(witness);
+    }
+    private void observe(FencePhase phase,Region region,AnvilRegionFile held)throws IOException{
+        if(fenceWitness!=null)fenceWitness.observe(phase,new ChunkPos(region.x,region.z),held);
     }
 
     /**
@@ -167,6 +179,17 @@ public final class ItemEntityAnvil {
         }
         var regions = new LinkedHashMap<Region,AnvilRegionFile>();
         var byRegion = new LinkedHashMap<Region,List<Map.Entry<ChunkPos,Publication>>>();
+        for(var entry:edits.entrySet()){
+            var pos=entry.getKey();
+            byRegion.computeIfAbsent(new Region(pos.regionX(),pos.regionZ()),ignored->new ArrayList<>()).add(entry);
+        }
+        var deferred=new HashSet<Region>();
+        // The normal bound owner alone may choose a final fence.
+        // Generated/compound caller-supplied journal callbacks keep their
+        // existing write path, even on the same storage object.
+        if(coalescedOrdinarySync&&journal==this.journal)
+            for(var group:byRegion.entrySet())if(coalescible(group.getKey(),group.getValue(),before,result))
+                deferred.add(group.getKey());
         try {
             for (var entry : edits.entrySet()) {
                 var pos=entry.getKey();
@@ -174,20 +197,23 @@ public final class ItemEntityAnvil {
                 var key = new Region(pos.regionX(), pos.regionZ());
                 var region = regions.get(key);
                 if (region == null) {
-                    region = clearRegions.contains(key) ? AnvilRegionFile.openForReplay(directory,key.x(),key.z(),false)
+                    region = deferred.contains(key)?AnvilRegionFile.openExistingInlineDeferred(directory,key.x(),key.z())
+                            :clearRegions.contains(key) ? AnvilRegionFile.openForReplay(directory,key.x(),key.z(),false)
                             : AnvilRegionFile.open(directory, key.x(), key.z(), true);
                     regions.put(key, region);
                     if (!region.diagnostics().isEmpty()) throw new IOException("unsafe writable entity region");
                 }
                 if(edit.clear()!=null)region.checkReplacePreflight(pos);
                 else region.checkEncodedReplacePreflight(pos,edit.payload().length,AnvilCompression.DEFLATE);
-                byRegion.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry);
             }
             // Recheck after obtaining the writable handles, before the first payload.
             for (var entry : edits.entrySet()) {
                 var pos=entry.getKey();
                 var edit=entry.getValue();
-                var region = regions.get(new Region(pos.regionX(), pos.regionZ()));
+                var key=new Region(pos.regionX(),pos.regionZ());
+                var region = regions.get(key);
+                if(deferred.contains(key)&&(region.isExternal(pos)||!Files.notExists(directory.resolve(pos.externalFilename()),LinkOption.NOFOLLOW_LINKS)))
+                    throw new IOException("coalesced inline entity source changed: "+pos);
                 var actual = region.read(pos).map(SavedWorldWritePlan::digest);
                 if (!actual.equals(before.get(pos).digest())) throw new IOException("entity region changed at " + pos);
                 if(edit.clear()!=null&&!edit.clear().matches(clearWitness(region,pos)))
@@ -198,8 +224,17 @@ public final class ItemEntityAnvil {
                 edits.forEach((pos,edit)->records.put(pos,edit.payload()));
                 journal.beforeWrite(records);
             }
-            if (!edits.isEmpty()) beginWrite.run();
-            for (var region : byRegion.entrySet()) publishRegion(regions.get(region.getKey()), region.getValue(), timestamp);
+            if (!edits.isEmpty()){writeStarted=true;beginWrite.run();}
+            for (var region : byRegion.entrySet()){
+                var key=region.getKey();var held=regions.get(key);boolean late=deferred.contains(key);
+                if(late)observe(FencePhase.JOURNALED,key,held);
+                publishRegion(held,region.getValue(),timestamp);
+                if(late){
+                    observe(FencePhase.WRITTEN,key,held);
+                    held.force();
+                    observe(FencePhase.SYNCED,key,held);
+                }
+            }
         } finally {
             IOException failure = null;
             for (var region : regions.values()) try { region.close(); }
@@ -207,6 +242,81 @@ public final class ItemEntityAnvil {
             if (failure != null) throw failure;
         }
         return Map.copyOf(result);
+    }
+
+    private boolean coalescible(Region key,List<Map.Entry<ChunkPos,Publication>> edits,Map<ChunkPos,Snapshot> before,Map<ChunkPos,Snapshot> after)throws IOException{
+        if(edits.isEmpty()||edits.size()>16)return false;
+        long held=0;var identities=new HashSet<IntArrayTag>();
+        for(var edit:edits){
+            var pos=edit.getKey();var packed=edit.getValue().payload;
+            if(packed==null||before.get(pos).digest().isEmpty()
+                    ||(packed.length+5L+AnvilRegionFile.SECTOR_BYTES-1)/AnvilRegionFile.SECTOR_BYTES>=256)return false;
+            held+=packed.length;if(held>(16L<<20))return false;
+            var prior=ordinaryStationaryStone(before.get(pos));var next=ordinaryStationaryStone(after.get(pos));
+            if(prior==null||!prior.equals(next)||!identities.add(prior.uuid()))return false;
+        }
+        // No external/current missing sidecars in the actual region. The
+        // still-held writable descriptor rechecks these exact source bodies.
+        try(var file=AnvilRegionFile.openReadOnly(directory,key.x,key.z)){
+            if(!file.diagnostics().isEmpty())throw new IOException("unsafe ordinary entity source region");
+            for(var edit:edits){
+                var pos=edit.getKey();
+                if(file.isExternal(pos)||!Files.notExists(directory.resolve(pos.externalFilename()),LinkOption.NOFOLLOW_LINKS))return false;
+                if(!file.hasChunk(pos))throw new IOException("coalesced ordinary entity source disappeared: "+pos);
+                // The existing writable-owner recheck below verifies every
+                // exact decoded source digest, avoiding an extra decode here.
+            }
+        }
+        return true;
+    }
+
+    // Actual stock loose-item save includes these optional shared body
+    // fields after a tick. Unknown/custom/rider/owner/transfer or moving
+    // state stays in the original sync path; no data is normalized here.
+    private static final java.util.Set<String> ORDINARY_ROOT=java.util.Set.of("DataVersion","Position","Entities");
+    private static final java.util.Set<String> ORDINARY_ITEM=java.util.Set.of("id","UUID","Pos","NoGravity","Item","Health","Age","PickupDelay","Motion","Rotation",
+            "fall_distance","OnGround","PortalCooldown","invulnerable_time");
+    private static final java.util.Set<String> ORDINARY_STACK=java.util.Set.of("id","count");
+    private static final StringTag ITEM_ID=new StringTag("minecraft:item"),STONE_ID=new StringTag("minecraft:stone");
+    private static final ByteTag NO_GRAVITY=new ByteTag((byte)1);
+    private record StationaryStoneIdentity(IntArrayTag uuid,ListTag position){}
+    private static StationaryStoneIdentity ordinaryStationaryStone(Snapshot snapshot){
+        if(snapshot==null||!snapshot.root.children().keySet().equals(ORDINARY_ROOT)
+                ||snapshot.entities.size()!=1)return null;
+        var f=snapshot.entities.getFirst().children();var at=snapshot.position;
+        if(!ORDINARY_ITEM.containsAll(f.keySet())||!ITEM_ID.equals(f.get("id"))
+                ||!(f.get("UUID") instanceof IntArrayTag uuid)||!nonzeroUuid(uuid)
+                ||!(f.get("Pos") instanceof ListTag pos)||pos.elementType()!=6||pos.elements().size()!=3
+                ||!(pos.elements().get(0) instanceof DoubleTag x)||!Double.isFinite(x.value())||(long)Math.floor(x.value()/16)!=at.x()
+                ||!(pos.elements().get(1) instanceof DoubleTag y)||!Double.isFinite(y.value())||y.value()<-64||y.value()>320
+                ||!(pos.elements().get(2) instanceof DoubleTag z)||!Double.isFinite(z.value())||(long)Math.floor(z.value()/16)!=at.z()
+                ||!NO_GRAVITY.equals(f.get("NoGravity"))
+                ||!(f.get("Item") instanceof CompoundTag stack)||!stack.children().keySet().equals(ORDINARY_STACK)
+                ||!STONE_ID.equals(stack.children().get("id"))
+                ||!(stack.children().get("count") instanceof IntTag count)||count.value()<1||count.value()>64
+                ||!(f.get("Health") instanceof ShortTag health)||health.value()<1||health.value()>5
+                ||!(f.get("Age") instanceof ShortTag age)||age.value()<0||age.value()>=6000
+                ||!(f.get("PickupDelay") instanceof ShortTag delay)||delay.value()<0
+                ||f.containsKey("Motion")&&!zeroMotion(f.get("Motion"))
+                ||f.containsKey("Rotation")&&!finiteRotation(f.get("Rotation"))
+                ||f.containsKey("fall_distance")&&(!(f.get("fall_distance") instanceof DoubleTag fall)||fall.value()!=0)
+                ||f.containsKey("OnGround")&&(!(f.get("OnGround") instanceof ByteTag ground)||(ground.value()!=0&&ground.value()!=1))
+                ||f.containsKey("PortalCooldown")&&(!(f.get("PortalCooldown") instanceof IntTag portal)||portal.value()<0)
+                ||f.containsKey("invulnerable_time")&&(!(f.get("invulnerable_time") instanceof IntTag invulnerable)||invulnerable.value()<=0))return null;
+        return new StationaryStoneIdentity(uuid,pos);
+    }
+    private static boolean nonzeroUuid(IntArrayTag uuid){
+        var words=uuid.value();return words.length==4&&(words[0]|words[1]|words[2]|words[3])!=0;
+    }
+    private static boolean zeroMotion(Tag tag){
+        if(!(tag instanceof ListTag list)||list.elementType()!=6||list.elements().size()!=3)return false;
+        for(var row:list.elements())if(!(row instanceof DoubleTag d)||d.value()!=0)return false;
+        return true;
+    }
+    private static boolean finiteRotation(Tag tag){
+        if(!(tag instanceof ListTag list)||list.elementType()!=5||list.elements().size()!=2)return false;
+        for(var row:list.elements())if(!(row instanceof FloatTag f)||!Float.isFinite(f.value()))return false;
+        return true;
     }
 
     private static void publishRegion(AnvilRegionFile region, List<Map.Entry<ChunkPos,Publication>> edits, int timestamp)

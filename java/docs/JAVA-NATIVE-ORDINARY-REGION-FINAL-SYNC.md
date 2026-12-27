@@ -19,9 +19,12 @@ startup diagnostic explicitly states that only ordinary
 journaled inline region passes coalesce forces and
 other writes remain synchronous. Default true,
 unknown setting, unjournaled, direct single-slot,
-generated/proto, entity, POI, external/new-region,
-recorded, plugin and supervised paths retain their
-existing synchronous behavior.
+generated/proto, POI, external/new-region, recorded,
+plugin and supervised paths retain their existing
+synchronous behavior. A separate subsequent bounded
+existing stationary stock item sidecar group is
+described in JAVA-NATIVE-ORDINARY-ENTITY-FINAL-SYNC.md;
+other entity writes remain synchronous.
 
 The existing ordinary region capture is still limited
 to existing typed FULL inline slots, exact source bytes,

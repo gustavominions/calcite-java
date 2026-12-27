@@ -431,6 +431,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private StockPassiveScoreCriteria passiveScoreCriteria;
     private StockScoreboardCommands deathScoreBoard;
     private java.util.function.Consumer<List<byte[]>> deathScorePublication;
+    private java.util.function.BooleanSupplier deathScoreActive;
+    private record StockDirectLethalHit(PreparedWorldPlay attacker,calcite.game.PlayerStatus victimBody){}
+    private StockDirectLethalHit stockDirectLethalHit;
     private int playDifficulty;
     private boolean naturalRegeneration;
     private LivePlayerCombat combat;
@@ -1678,7 +1681,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             deathDimension=location.dimension();deathPosition=new Vec3(at.x(),at.y(),at.z());
         }
         deathHold=prepareSpawn?reserveDeathSpawn():null;
-        savedDeadPending=false;deathSettled=true;deathCheckpointReady=true;
+        savedDeadPending=false;deathSettled=true;deathCheckpointReady=true;stockDirectLethalHit=null;
         // Already-dead saves neither spawn drops again nor increment death statistics.
         if(prepareSpawn)play.emitPreparedPeer(List.of(vitals.healthPacket()));
     }
@@ -1710,10 +1713,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
             // This is a newly settled ordinary stock death, not the
             // saved-dead admission branch above. Persist all matching
             // scores before the existing cohort can publish them.
+            var direct=stockDirectLethalHit;stockDirectLethalHit=null;
             if(deathScoreBoard!=null){
                 var profile=admitted.profile();
                 var scores=deathScoreBoard.recordStockDeath(profile.id(),profile.name());
                 if(!scores.isEmpty())deathScorePublication.accept(scores);
+                // A primary direct lethal hit was already accepted by the
+                // existing paired combat owner; only this exact body and still
+                // admitted attacker can receive the native player kill criteria.
+                if(direct!=null&&direct.victimBody()==vitals.status()&&vitals.health()<=0)
+                    direct.attacker().recordStockDirectPlayerKill(deathScoreBoard);
             }
         }finally{if(hold!=null)hold.close();}
     }
@@ -1816,7 +1825,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         orbBody=BODY_IDS.incrementAndGet();
         ticketLevel=target;
         if(changeLevel&&blocks!=null)play.replaceTicketedBlocks(blocks,digging);
-        releaseDeathHold();deathBed=null;deathSettled=false;deathCheckpointReady=false;respawnRequested=false;
+        releaseDeathHold();deathBed=null;deathSettled=false;deathCheckpointReady=false;respawnRequested=false;stockDirectLethalHit=null;
         if(itemTracker!=null)itemTracker.reset();
         if(fixedFrameTracker!=null)fixedFrameTracker.reset();
         if(orbTracker!=null)orbTracker.reset();
@@ -2552,7 +2561,9 @@ public final class PreparedWorldPlay implements AutoCloseable {
         boolean wasAlive=target.vitals!=null&&target.vitals.health()>0;
         combatTarget=target;
         try{
-            combat.interact(request);
+            boolean accepted=combat.interact(request);
+            if(accepted&&wasAlive&&target.vitals.health()<=0)
+                target.noteStockDirectLethalHit(this);
             if(wasAlive&&target.vitals.health()<=0&&advancementLedger!=null)
                 applyAdvancementRewards(advancementLedger.killed("minecraft:player",advancementTime));
             return Optional.ofNullable(target.peerHurtAnimation);
@@ -2758,12 +2769,29 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 hide?0:locatorTransmit,locatorReceive,locatorIcon(),locatorIconRevision);
     }
 
+    private void noteStockDirectLethalHit(PreparedWorldPlay attacker){
+        bindOwner();
+        if(deathSettled||savedDeadPending||stockDirectLethalHit!=null||deathScoreBoard==null
+                ||deathScoreBoard!=attacker.deathScoreBoard||vitals==null||vitals.health()>0)return;
+        stockDirectLethalHit=new StockDirectLethalHit(attacker,vitals.status());
+    }
+    private void recordStockDirectPlayerKill(StockScoreboardCommands sameBoard)throws IOException{
+        bindOwner();
+        if(stopped||entry==null||deathScoreBoard!=sameBoard||!play.hasActivePreparedPlay()
+                ||!deathScoreActive.getAsBoolean())return;
+        var profile=admitted.profile();
+        var scores=sameBoard.recordStockDirectPlayerKill(profile.id(),profile.name());
+        if(!scores.isEmpty())deathScorePublication.accept(scores);
+    }
+
     boolean stockDeathScoresBound(){bindOwner();return deathScoreBoard!=null;}
-    void bindStockDeathScores(StockScoreboardCommands board,java.util.function.Consumer<List<byte[]>> publication){
+    void bindStockDeathScores(StockScoreboardCommands board,java.util.function.Consumer<List<byte[]>> publication,
+            java.util.function.BooleanSupplier active){
         bindOwner();
         if(deathScoreBoard!=null)throw new IllegalStateException("stock death score owner already bound");
         deathScoreBoard=Objects.requireNonNull(board);
         deathScorePublication=Objects.requireNonNull(publication);
+        deathScoreActive=Objects.requireNonNull(active);
     }
 
     /** The real already admitted player's own vitals after its owner

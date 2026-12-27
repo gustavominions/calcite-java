@@ -87,7 +87,7 @@ final class OnlineServer {
         Rescue journaling is opt-in. Use a dedicated directory outside the world; the rotation
         threshold defaults to 256 MiB and accepts 16 through 256 MiB.
         With rescue journaling on, sync-chunk-writes=false coalesces existing ordinary inline
-        region batch forces; other writes remain synchronous.
+        terrain and stationary stock item region batch forces; other writes remain synchronous.
         calcite.properties sets pending-connections-per-address (default 32; 0 disables the per-address limit).
         gpu-worldgen accepts off, pregen or always; this Java port currently generates chunks on the CPU.
         The online watchdog reads max-tick-time from server.properties (default 60000 ms; nonpositive disables it).
@@ -692,7 +692,7 @@ final class OnlineServer {
                                 &&opts.rescueJournal!=null&&opts.recordReplay==null&&holder==null
                                 &&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()
                                 &&save.coalesceJournaledOrdinaryRegionSync())
-                            System.out.println("sync-chunk-writes=false: journaled inline ordinary region passes use one final sync; other writes remain synchronous");
+                            System.out.println("sync-chunk-writes=false: journaled inline ordinary terrain and stationary stock item region passes use one final sync; other writes remain synchronous");
                         scoreboard.set(StockScoreboardCommands.open(save));
                         dataCommands.bind(save);
                         commandFeedback.set(save.commandFeedback());

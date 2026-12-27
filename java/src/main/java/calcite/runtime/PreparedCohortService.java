@@ -1595,7 +1595,9 @@ public final class PreparedCohortService {
                                 }
                                 if(passiveScores!=null&&!slot.owner.stockDeathScoresBound()){
                                     var deathOwner=slot.owner;
-                                    deathOwner.bindStockDeathScores(passiveScores,scored->broadcastStockDeathScores(gates,afterTick,deathOwner,scored));
+                                    deathOwner.bindStockDeathScores(passiveScores,scored->broadcastStockDeathScores(gates,afterTick,deathOwner,scored),
+                                            ()->slot.owner==deathOwner&&!slot.closed&&!slot.finished
+                                                    &&afterTick.allowPlayer(deathOwner.peerId())&&deathOwner.peerState().isPresent());
                                 }
                                 slot.owner.arrowTrackingOwners(arrowOwners);
                                 slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));

@@ -38,7 +38,7 @@ public final class StockScoreboardCommands {
     // Native for_all traverses the added objectives in owner order. Keep
     // that exact order for the physically represented passive criteria.
     private final Map<String,LinkedHashSet<String>> passiveObjectives=new HashMap<>();
-    private final LinkedHashSet<String> deathObjectives=new LinkedHashSet<>();
+    private final Map<String,LinkedHashSet<String>> eventObjectives=new HashMap<>();
     // The original supplies trigger names in OpenHashMap scan order. Keep
     // that independent ordering witness without changing stored objective data.
     private ObjectiveSuggestionNames suggestionNames,committedSuggestionNames;
@@ -80,7 +80,7 @@ public final class StockScoreboardCommands {
         locatorColors=locatorColors(other.get("Teams"));
     }
     private void restore(CompoundTag data){
-        objectives.clear();passiveObjectives.clear();deathObjectives.clear();scores.clear();scoresByHolder.clear();slots.clear();other.clear();
+        objectives.clear();passiveObjectives.clear();eventObjectives.clear();scores.clear();scoresByHolder.clear();slots.clear();other.clear();
         other.putAll(data.children());
         for(Tag tag:list(data.children().get("Objectives")))if(tag instanceof CompoundTag obj) {
             String name=str(obj,"Name","");if(!name.isEmpty())objectives.put(name,obj);
@@ -105,15 +105,23 @@ public final class StockScoreboardCommands {
             }
     }
 
+    private static boolean stockEventCriterion(String criterion){
+        return criterion.equals("deathCount")||criterion.equals("totalKillCount")||criterion.equals("playerKillCount");
+    }
+
     private void indexPassiveObjective(String name,CompoundTag objective){
         String criterion=str(objective,"CriteriaName","dummy");
-        if(criterion.equals("deathCount"))deathObjectives.add(name);
+        if(stockEventCriterion(criterion))eventObjectives.computeIfAbsent(criterion,ignored->new LinkedHashSet<>()).add(name);
         else if(StockPassiveScoreCriteria.supported(criterion))
             passiveObjectives.computeIfAbsent(criterion,ignored->new LinkedHashSet<>()).add(name);
     }
     private void removePassiveObjective(String name,CompoundTag objective){
         String criterion=str(objective,"CriteriaName","dummy");
-        if(criterion.equals("deathCount")){deathObjectives.remove(name);return;}
+        if(stockEventCriterion(criterion)){
+            var names=eventObjectives.get(criterion);
+            if(names!=null&&names.remove(name)&&names.isEmpty())eventObjectives.remove(criterion);
+            return;
+        }
         var names=passiveObjectives.get(criterion);
         if(names==null)return;
         names.remove(name);
@@ -578,11 +586,22 @@ public final class StockScoreboardCommands {
      * stock player's one accepted death transition. Ordinary command
      * selection/permission and all other event criteria are unchanged. */
     synchronized List<byte[]> recordStockDeath(java.util.UUID id,String holder)throws IOException{
-        if(deathObjectives.isEmpty())return List.of();
+        var deaths=eventObjectives.get("deathCount");
+        return deaths==null?List.of():recordStockEvent(id,holder,List.of(deaths));
+    }
+
+    /** Existing plain direct lethal player receipt; native total before player. */
+    synchronized List<byte[]> recordStockDirectPlayerKill(java.util.UUID id,String holder)throws IOException{
+        var total=eventObjectives.get("totalKillCount");var player=eventObjectives.get("playerKillCount");
+        if(total==null&&player==null)return List.of();
+        return recordStockEvent(id,holder,total==null?List.of(player):player==null?List.of(total):List.of(total,player));
+    }
+
+    private List<byte[]> recordStockEvent(java.util.UUID id,String holder,List<LinkedHashSet<String>> groups)throws IOException{
         var edits=new LinkedHashMap<ScoreKey,CompoundTag>();
         var packets=new ArrayList<byte[]>();
         Tag shown=null;boolean nameResolved=false;
-        for(String name:deathObjectives){
+        for(var selected:groups)for(String name:selected){
             var objective=objectives.get(name);
             Tag display=null;
             if(autoUpdate(objective)){

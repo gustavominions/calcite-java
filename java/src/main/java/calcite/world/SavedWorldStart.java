@@ -1329,7 +1329,8 @@ public final class SavedWorldStart implements AutoCloseable {
             String folder=dimensionPath(dimension)+"/entities";
             var journal=rescue;
             store=new ItemEntityAnvil(directory(folder,false),
-                    journal==null?null:records->journal.entities(folder,records));
+                    journal==null?null:records->journal.entities(folder,records),
+                    coalesceOrdinaryRegionSync&&(dimension.equals(OVERWORLD)||dimension.equals(NETHER)||dimension.equals(END)));
             stockEntityStores.put(dimension,store);
         }
         return store;
