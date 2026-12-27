@@ -98,6 +98,24 @@ public final class ServerFunctions {
         return tags.resolve(key, functions.keySet()).map(ids -> ids.stream().map(functions::get).toList());
     }
 
+    private List<String> completionNames;
+
+    /** Loaded function IDs and only the tags this selected catalog can resolve.
+     * No pack read, execution or reload at suggestion time. Immutable result
+     * belongs to this catalog, which is replaced rather than mutated on reload. */
+    public synchronized List<String> completionNames() {
+        if (completionNames == null) {
+            var names = new ArrayList<String>();
+            for (Id tag : tags.completionNames(functions.keySet()))
+                names.add("#" + tag.namespace() + ":" + tag.path());
+            for (Id function : functions.keySet())
+                names.add(function.namespace() + ":" + function.path());
+            names.sort(String::compareTo);
+            completionNames = List.copyOf(names);
+        }
+        return completionNames;
+    }
+
     public static String canonical(String name) {
         Id id=id(name.startsWith("#")?name.substring(1):name);
         return (name.startsWith("#")?"#":"")+id.namespace()+":"+id.path();

@@ -1939,9 +1939,14 @@ public final class SavedWorldStart implements AutoCloseable {
                             promotion=lit;
                         }
                     }
-                    boolean positiveGap=promotion.isEmpty()&&zeroStructureOwner()
+                    boolean positiveOwner=promotion.isEmpty()&&zeroStructureOwner();
+                    boolean reachedLight=positiveOwner&&LegacyProtoCompletion.structuredReachedLightSource(normalized,realm.bounds());
+                    boolean reachedDecoration=positiveOwner&&LegacyProtoCompletion.structuredReachedDecorationSource(normalized,realm.bounds().minY(),realm.bounds().sections());
+                    if((reachedLight||reachedDecoration)&&!emptySpawn.test(at))
+                        throw new IOException("structured reached retrogen requires stock empty initial-mob proof");
+                    boolean positiveGap=positiveOwner
                             &&LegacyProtoCompletion.structuredGapSource(normalized,realm.bounds().minY(),realm.bounds().sections());
-                    if(positiveGap||promotion.isEmpty()&&zeroStructureOwner()
+                    if(positiveGap||reachedDecoration||positiveOwner
                             &&LegacyProtoCompletion.structuredDecoratedRetrogenSource(normalized,realm.bounds().minY(),realm.bounds().sections())){
                         String kind=positiveGap?"structured village gap retrogen":"structured decorated retrogen";
                         if(!(generator instanceof StockWorldGeneration stock)
@@ -1972,11 +1977,12 @@ public final class SavedWorldStart implements AutoCloseable {
                             }
                         });
                     }
-                    boolean positiveLit=promotion.isEmpty()&&zeroStructureOwner()
+                    boolean positiveLit=reachedLight||positiveOwner
                             &&LegacyProtoCompletion.structuredLitRetrogenSource(normalized,realm.bounds());
                     if(positiveLit){
                         // Native lit_as_saved retains all terrain/light/starts and
-                        // skips the original mob step for an upgrading chunk.
+                        // skips the original mob step for an upgrading chunk,
+                        // or that step is separately proved empty at its reached target.
                         // The same demanded FULL owner checks the known physical
                         // reference window; it never acquires generation tickets.
                         if(!(generator instanceof StockWorldGeneration stock)

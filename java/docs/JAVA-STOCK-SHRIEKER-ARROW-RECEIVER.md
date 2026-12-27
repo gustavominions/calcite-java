@@ -46,3 +46,50 @@ physical column-write refusal and one successful continuation, state/
 listener/warning atomicity, the 3007 packet, particle/flags2/event
 order, +90 saved deadline, and quiet flags3 shutoff after cold reopens.
 No official client or native server session is asserted.
+
+## Actual ordinary stock cohort roster and headless completion
+
+The ordinary `PreparedCohortService` already snapshots the complete
+current Playing entity UUID roster immediately before advancing the
+world. Previously the anonymous `OnlineWorldFactory` wrapper did not
+delegate this method, so the physical saved arrow source proof could
+be exercised in direct owner fixtures but not by that production
+factory. The exclusive vanilla, nonrecording factory now forwards
+the same roster into every owned level's existing vibration-source
+resolution. This route does not bind the separate arrow flight
+proof, change a source UUID or introduce projectile/recipient
+authority. The direct fixture method and previous first-hit gates
+are unchanged.
+
+In native `block_entity_ticks.calx` the carried vibration countdown
+and completion occurs before `shrieker_heard`; `network.calx:shriek_heard`
+attempts `try_shriek` only where the responsible UUID has a connected
+Playing slot, then always changes vibration data. With the positively
+complete empty production roster, and no registered players in the
+level, a canonical saved tendrils event can therefore complete without
+a shriek or warning reset even when its source is gone. The listener
+countdown/selection, held neighborhood and physical save fences remain.
+An unknown source with a nonempty roster remains refused. No new
+shrieker source identity, particle audience, warden or general
+emitter is enabled. Recorded and replay factories retain their prior
+legacy binding.
+
+`StockProductionShriekerRosterTcpTest` uses the actual pinned stock
+factory, one synthetic encrypted loopback player authenticated by the
+existing fixture verifier, and a cold physical arrow with Life1199.
+The normal world turn is released from freeze only after the actual
+Playing peer and held block-ticking 3×3 cut exist. The arrow expires
+before the sensor receives its saved PROJECTILE_LAND; the sensor's
+frequency 2/power 8, exact tendrils source/owner selector and receiver
+warning zero are observed through the actual stock owner. The client
+receives the exact registered level event 3007, and physical cold
+reread shows the arrow row gone and completed listener persisted.
+
+`OnlineHeadlessShriekerRosterTest` separately checks actual factory
+complete empty-roster selection/countdown at a canonical saved
+non-summoning receiver: listener consumed, warning 3 unchanged,
+no shriek, packet or new body; subsequent independent physical read
+matches. The historical ordinary factory leaves the same carried row
+unchanged. An actual recorded factory remains refused with its exact
+prior listener. This is not an official Mojang client test, a general
+source resolution claim or complete #1753 parity.

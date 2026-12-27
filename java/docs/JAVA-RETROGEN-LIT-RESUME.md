@@ -147,3 +147,39 @@ outer source and non-FULL neighbor are rejected. Positive
 unlit terrain that still requires actual feature/structure
 placement, earlier-target initial mobs and new border-only
 holder behavior remain outside.
+
+### Positive marker-free reached legacy targets
+
+Native `updateRetroGenStatus` removes the below-zero marker
+when its target is reached. The old body may retain a positive
+stock structure receipt, but native `lit_as_saved` no longer
+treats it as upgrading: the ordinary original-mob step is
+still due. The Java positive route now also accepts the
+canonical already-decorated old range (FEATURES or
+INITIALIZE_LIGHT) and already-lit LIGHT reached targets
+without a marker, **only** with the actual stock empty
+initial-mob seed proof. Both the demanded storage owner
+and its generator check that proof. A positive original-mob
+draw refuses before any new generation, not as if the source
+were still past-SPAWN. The same immutable center starts/refs
+and 17×17 native start-window proof, retained physical
+lighting or nine-column light-only continuation, canonical
+starts check and compare-before-write are unchanged.
+Ordinary fresh decoration, terrain/structure placement, and
+additional ticket ownership remain outside.
+
+The updated physical test uses the same actual adapted
+seed-42 village (9,11), whose ordinary spawn step proves
+empty. Three new reached-target routes (LIGHT, FEATURES,
+INITIALIZE_LIGHT) each retain exactly 70,311 FULL NBT and
+25,732 packet bytes against the independent saved/light
+reference, with identical cold reload and every one of
+288 physical FULL neighbors unchanged. At the same actual
+village's adapted position (4,7) the original-mob draw is
+positive: both valid marker-free LIGHT and FEATURES old
+source shapes are physically refused without mutation.
+Removing the exact old blending range also rejects both
+shape families. The three marked lit and two marked
+decorated source controls still pass unchanged; these are
+not claims of original-mob or general positive structure
+generation parity.

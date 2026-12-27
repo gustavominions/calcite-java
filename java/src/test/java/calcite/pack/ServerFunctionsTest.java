@@ -17,6 +17,7 @@ import java.util.Optional;
 
 public final class ServerFunctionsTest {
     public static void main(String[] args) throws Exception {
+        completionBounds();
         directReturns();
         returningFunctions();
         var tag = new Id("test", "group");
@@ -80,6 +81,29 @@ public final class ServerFunctionsTest {
         var recursive = new Recursion();
         recursive.run("function test:loop", 2);
         assert recursive.calls <= 65;
+    }
+    private static void completionBounds() {
+        var fragments=new ArrayList<RegistryTags.Fragment>();
+        var member=new Id("fixture","one");
+        for(int i=0;i<140;i++){
+            var name=new Id("fixture","depth"+i);
+            var entry=i==139?new RegistryTags.Entry(member,false,true):
+                    new RegistryTags.Entry(new Id("fixture","depth"+(i+1)),true,false);
+            fragments.add(new RegistryTags.Fragment(name,new RegistryTags.Declaration(List.of(entry),false)));
+        }
+        var cycle=new Id("fixture","cycle");
+        fragments.add(new RegistryTags.Fragment(cycle,new RegistryTags.Declaration(
+                List.of(new RegistryTags.Entry(cycle,true,false)),false)));
+        var missing=new Id("fixture","missing");
+        fragments.add(new RegistryTags.Fragment(missing,new RegistryTags.Declaration(
+                List.of(new RegistryTags.Entry(new Id("fixture","absent"),false,true)),false)));
+        var catalog=ServerFunctions.read(Map.of("fixture:one",bytes("say one")),
+                RegistryTags.merge(fragments));
+        var got=catalog.completionNames();
+        assert !got.contains("#fixture:depth0");
+        assert got.contains("#fixture:depth139")&&got.contains("#fixture:cycle");
+        assert !got.contains("#fixture:missing")&&got.contains("fixture:one");
+        assert catalog.resolve("#fixture:cycle").orElseThrow().isEmpty();
     }
     private static void directReturns() throws Exception {
         var ids=List.of("minus","fail","fall","opaque");

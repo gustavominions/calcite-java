@@ -35,6 +35,9 @@ public final class StockScoreboardCommands {
     private final Writer writer;
     private CompoundTag durable,committed;
     private final Map<String,CompoundTag> objectives=new LinkedHashMap<>();
+    // Native for_all traverses the added objectives in owner order. Keep
+    // that exact order for the five physically represented vital criteria.
+    private final Map<String,LinkedHashSet<String>> passiveObjectives=new HashMap<>();
     // The original supplies trigger names in OpenHashMap scan order. Keep
     // that independent ordering witness without changing stored objective data.
     private ObjectiveSuggestionNames suggestionNames,committedSuggestionNames;
@@ -76,11 +79,12 @@ public final class StockScoreboardCommands {
         locatorColors=locatorColors(other.get("Teams"));
     }
     private void restore(CompoundTag data){
-        objectives.clear();scores.clear();scoresByHolder.clear();slots.clear();other.clear();
+        objectives.clear();passiveObjectives.clear();scores.clear();scoresByHolder.clear();slots.clear();other.clear();
         other.putAll(data.children());
         for(Tag tag:list(data.children().get("Objectives")))if(tag instanceof CompoundTag obj) {
             String name=str(obj,"Name","");if(!name.isEmpty())objectives.put(name,obj);
         }
+        objectives.forEach(this::indexPassiveObjective);
         int badScores=0;
         for(Tag tag:list(data.children().get("PlayerScores")))if(tag instanceof CompoundTag score) {
             var key=new ScoreKey(str(score,"Name",""),str(score,"Objective",""));
@@ -100,6 +104,18 @@ public final class StockScoreboardCommands {
             }
     }
 
+    private void indexPassiveObjective(String name,CompoundTag objective){
+        String criterion=str(objective,"CriteriaName","dummy");
+        if(StockPassiveScoreCriteria.supported(criterion))
+            passiveObjectives.computeIfAbsent(criterion,ignored->new LinkedHashSet<>()).add(name);
+    }
+    private void removePassiveObjective(String name,CompoundTag objective){
+        String criterion=str(objective,"CriteriaName","dummy");
+        var names=passiveObjectives.get(criterion);
+        if(names==null)return;
+        names.remove(name);
+        if(names.isEmpty())passiveObjectives.remove(criterion);
+    }
     private static Map<String,Integer> locatorColors(Tag teams){
         var result=new LinkedHashMap<String,Integer>();
         for(var tag:list(teams))if(tag instanceof CompoundTag team){
@@ -470,7 +486,9 @@ public final class StockScoreboardCommands {
     // the chat route's different mixed-list representation in saved score
     // display: Component.to_nbt's exact list/type shape matters.
     private static Tag scorePlayerDisplay(PreparedCohortService.Player player,StockTeamBoard.Team team){
-        String name=player.name();
+        return scorePlayerDisplay(player.id(),player.name(),team);
+    }
+    private static Tag scorePlayerDisplay(java.util.UUID uuid,String name,StockTeamBoard.Team team){
         var fields=new HashMap<String,Tag>();
         if(team==null)fields.put("text",new StringTag(name));
         else{
@@ -484,7 +502,7 @@ public final class StockScoreboardCommands {
         fields.put("click_event",new CompoundTag(click));
         var hover=new HashMap<String,Tag>();
         hover.put("action",new StringTag("show_entity"));hover.put("id",new StringTag("minecraft:player"));
-        var uuid=player.id();long high=uuid.getMostSignificantBits(),low=uuid.getLeastSignificantBits();
+        long high=uuid.getMostSignificantBits(),low=uuid.getLeastSignificantBits();
         hover.put("uuid",new IntArrayTag(new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low}));
         hover.put("name",new StringTag(name));
         fields.put("hover_event",new CompoundTag(hover));fields.put("insertion",new StringTag(name));
@@ -513,6 +531,45 @@ public final class StockScoreboardCommands {
             names.put(holder,scorePlayerDisplay(player,team));
         }
         return names;
+    }
+    // Native record_criteria -> set_for/for_all. Only the actual
+    // admitted body's stock observation can call this package-local path;
+    // ordinary commands still reject write access to readonly criteria.
+    synchronized List<byte[]> recordPassive(java.util.UUID id,String holder,StockPassiveScoreCriteria.Sample sample)throws IOException{
+        if(passiveObjectives.isEmpty())return List.of();
+        var edits=new LinkedHashMap<ScoreKey,CompoundTag>();
+        var packets=new ArrayList<byte[]>();
+        Tag shown=null;boolean nameResolved=false;
+        for(int criterion=0;criterion<StockPassiveScoreCriteria.COUNT;criterion++){
+            if(!sample.changed(criterion))continue;
+            var selected=passiveObjectives.get(StockPassiveScoreCriteria.criterion(criterion));
+            if(selected==null)continue;
+            for(String name:selected){
+                var objective=objectives.get(name);
+                Tag display=null;
+                if(autoUpdate(objective)){
+                    if(!nameResolved){
+                        nameResolved=true;
+                        if(teams!=null){
+                            var team=teams.membership(holder);
+                            if(team==null||team.mutable())shown=scorePlayerDisplay(id,holder,team);
+                        }
+                    }
+                    // No approximated dynamic or unsupported follow-name
+                    // projection on this bounded ordinary stock owner.
+                    if(shown==null)continue;
+                    display=shown;
+                }
+                var key=new ScoreKey(holder,name);
+                boolean fresh=touchOperationScore(edits,key);
+                var score=edits.getOrDefault(key,scores.get(key));
+                stageOperationScore(edits,key,score,sample.value(criterion),display,fresh,slots.containsValue(name),packets);
+            }
+        }
+        // Same staged exclusive saved scoreboard owner as commands. No
+        // outward body is available until the full actual cut is durable.
+        if(!edits.isEmpty()){edits.forEach(this::putScore);save();}
+        return List.copyOf(packets);
     }
     private static CompoundTag newScore(String holder,String objective) {
         return new CompoundTag(Map.of("Name",new StringTag(holder),"Objective",new StringTag(objective),
@@ -941,6 +998,7 @@ public final class StockScoreboardCommands {
                     Tag title=in.more()?component(in.take()):new StringTag(name);
                     var made=newObjective(name,criteria,title);
                     objectives.put(name,made);
+                    indexPassiveObjective(name,made);
                     suggestionNames=suggestionNames.added(name);
                     save(); // native creates an untracked objective silently
                     return reply(feedback,false,"commands.scoreboard.objectives.add.success",listingObjective(name,made));
@@ -953,7 +1011,7 @@ public final class StockScoreboardCommands {
                     // Build packets while the old objective is still owned.
                     var staged=new LinkedHashMap<>(slots);var packets=new ArrayList<byte[]>();
                     for(var s:TRACKING_SLOTS)if(name.equals(staged.get(s)))changeDisplay(staged,s,null,packets);
-                    objectives.remove(name);scores.keySet().removeIf(k->{
+                    objectives.remove(name);removePassiveObjective(name,obj);scores.keySet().removeIf(k->{
                         if(!k.objective.equals(name))return false;
                         unindexScore(k);return true;
                     });installDisplay(staged);

@@ -134,6 +134,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     void arrowVibrationSources(LiveItemEntities items,java.util.Set<java.util.UUID> online){
         vibrations.arrowSources(items,online);
     }
+    void productionArrowVibrationSources(LiveItemEntities items,java.util.Set<java.util.UUID> online){
+        vibrations.productionArrowSources(items,online);
+    }
     boolean ordinaryArrowLandBound(){return savedVibrationFeedback;}
     LiveSavedVibrations.Candidate prepareOrdinaryArrowLand(BlockPos at,java.util.UUID source,java.util.UUID owner,long time){
         return vibrations.prepareArrowLand(at,source,owner,time);

@@ -15,6 +15,10 @@ current records, unknown/custom folders, multiple savers,
 mixed readable/file records and -all marks remain refused.
 The world must have its existing current exact journal-known
 level; no damaged/missing-primary fallback or migration.
+A separately proven terrain-only mixed source now allows
+read-only no-fallback keys beside newest oversized readable
+prior keys, never inserts the former into the replacement list,
+and checks them across shared-region publication.
 
 Native `storage/rescue.calx::older_than_world` for
 `untouched` oversized-only keys compares the current readable

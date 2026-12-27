@@ -78,13 +78,14 @@ final class RescueJournalPlan {
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
                 String fingerprint,List<String> oversizedTerrain,String allPastMark,String timedPastMark,
-                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer) {
+                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer,Set<String> timedOmittedKeys) {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain);
-            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); }
+            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); timedOmittedKeys=Set.copyOf(timedOmittedKeys); }
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
         boolean mixedTimed(){return timedWitness!=null&&!files.isEmpty()&&!regions.isEmpty();}
         boolean timedOversized(){return timedWitness!=null&&!oversizedTerrain.isEmpty();}
         boolean timedOversizedOnly(){return timedOversized()&&files.isEmpty()&&regions.isEmpty();}
+        boolean timedHasOmitted(){return timedOversized()&&!timedOmittedKeys.isEmpty();}
         boolean timedTerrainWitness(){return mixedTimed()||timedOversized();}
         // Homogeneous historical sidecars retain their exact format. The
         // mixed cut binds every admitted original file AND every targeted
@@ -93,26 +94,26 @@ final class RescueJournalPlan {
             var keys=new HashSet<String>();
             for(var row:files)keys.add(row.key());
             if(timedClockBackupDigest!=null)keys.add(CLOCK_BACKUP);
-            if(timedOversizedOnly())keys.addAll(oversizedTerrain);
+            if(timedHasOmitted())keys.addAll(timedOmittedKeys);
             if(timedTerrainWitness())for(var region:regions)for(var edit:region.edits())
                 keys.add(terrainKey(region.folder(),edit.position()));
             return Set.copyOf(keys);
         }
         Plan withTimed(RescuePastMarks.Timed witness){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer);
+                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys);
         }
         Plan withOlder(List<String> selection){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys);
         }
         Plan withTimedOversizedNewer(Set<String> newer){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer,timedOmittedKeys);
         }
         Plan withTimedFiles(Map<String,String> witnesses){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys);
         }
     }
 
@@ -298,10 +299,17 @@ final class RescueJournalPlan {
         }
         boolean omittedOnly=timedPastMark!=null&&!timedOversizedOnlySeen.isEmpty()&&latest.isEmpty()
                 &&timedOversizedOnlySeen.equals(oversized.keySet());
-        if(timedPastMark!=null&&!timedOversizedSeen.isEmpty()&&(!timedOversizedSeen.equals(oversized.keySet())
-                ||!omittedOnly&&(!timedOversizedOnlySeen.isEmpty()
-                        ||!latest.keySet().containsAll(oversized.keySet())||!ordinaryTimedOversizedMix(latest))))
-            throw unsupportedMark(previous.name,timedPastMark);
+        if(timedPastMark!=null&&!timedOversizedSeen.isEmpty()){
+            var fallback=new HashSet<>(oversized.keySet());fallback.removeAll(timedOversizedOnlySeen);
+            boolean omittedMixed=!timedOversizedOnlySeen.isEmpty()&&!fallback.isEmpty()
+                    &&java.util.Collections.disjoint(timedOversizedOnlySeen,latest.keySet())
+                    &&latest.keySet().containsAll(fallback)
+                    &&latest.values().stream().allMatch(row->row.target.kind==Kind.TERRAIN&&ordinaryTimedOversizedFolder(row.target.folder));
+            boolean previousMixed=timedOversizedOnlySeen.isEmpty()&&latest.keySet().containsAll(oversized.keySet())
+                    &&ordinaryTimedOversizedMix(latest);
+            if(!timedOversizedSeen.equals(oversized.keySet())||!omittedOnly&&!omittedMixed&&!previousMixed)
+                throw unsupportedMark(previous.name,timedPastMark);
+        }
         if(timedPastMark!=null&&latest.keySet().stream().anyMatch(RescueJournalPlan::pairedMetadataKey)
                 &&(!pairedMetadata(latest.keySet())||timedClockBackupDigest==null))
             throw unsupportedMark(previous.name,timedPastMark);
@@ -328,7 +336,7 @@ final class RescueJournalPlan {
         return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
                 oversized.keySet().stream().sorted().toList(),allPastMark,timedPastMark,null,
                 allPastMark==null&&timedPastMark==null?List.of():List.copyOf(latest.keySet()),
-                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of());
+                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of(),Set.copyOf(timedOversizedOnlySeen));
     }
 
     private static boolean ordinaryTimedOversizedMix(Map<String,Seen> latest){

@@ -428,6 +428,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private String deathDimension;
     private Vec3 deathPosition;
     private StockPlayVitals vitals;
+    private StockPassiveScoreCriteria passiveScoreCriteria;
     private int playDifficulty;
     private boolean naturalRegeneration;
     private LivePlayerCombat combat;
@@ -2743,6 +2744,16 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return new StockLocator.Beacon(entry.join().entityId(),entry.join().player(),currentDimension(entry.join().dimension()),
                 motion.position(),layout.center(),layout.radius(),spectator,motion.tick()>0,
                 hide?0:locatorTransmit,locatorReceive,locatorIcon(),locatorIconRevision);
+    }
+
+    /** The real already admitted player's own vitals after its owner
+     * turn; no fabricated state or lookup of a different player. */
+    List<byte[]> recordPassiveScoreCriteria(StockScoreboardCommands board)throws IOException{
+        bindOwner();
+        if(stopped||entry==null||vitals==null||!play.hasActivePreparedPlay())return List.of();
+        if(passiveScoreCriteria==null)passiveScoreCriteria=new StockPassiveScoreCriteria();
+        var profile=admitted.profile();
+        return passiveScoreCriteria.observe(board,profile.id(),profile.name(),vitals.status());
     }
 
     Optional<PeerState> peerState(){

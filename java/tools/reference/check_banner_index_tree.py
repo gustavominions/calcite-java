@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned Calx JavaHashMap exact banner RB-tree receipt witness.
+"""Pinned Calx JavaHashMap exact banner/frame RB-tree receipt witness.
 
 Compile the native runtime C unmodified. Generated list/tree put/take and
 spare-node behavior are driven here with the same canonical ASCII keys.
@@ -82,20 +82,20 @@ static void reload(cx_jtable* m){
 static const char* ref(Node* nodes,cx_i32 n){return n<0?"~":nodes[n].key+7;}
 int main(void){
     char op,at[64],key[64];cx_jtable m={0},frames={0};
-    int frame_mode=0;
+    int frame_mode=0,frame_tree_mode=0;
     for(int step=1;scanf(" %c %63s",&op,at)==2;step++){
         char checked[257][64];int nchecked=0;
         if(op=='R'){
             reload(&m);if(frame_mode)reload(&frames);
         }
-        else if(op=='F'){
+        else if(op=='F'||op=='T'){
             // The world's MapData owns an independent frame table.
             // Its value replacement or insertion never touches the
             // retained native banner tree.
             int n=snprintf(key,sizeof key,"frame-%s",at);assert(n>0&&n<(int)sizeof(key));
-            frame_mode=1;
+            frame_mode=1;if(op=='T')frame_tree_mode=1;
             if(find(&frames,key)<0)put(&frames,key);
-            assert(!frames.tree);
+            assert(frames.len<=256);
         }
         else if(op=='C'){
             // Native check_banners first gathers every key of this
@@ -134,9 +134,19 @@ int main(void){
             printf(" @");for(int i=0;i<nchecked;i++)printf(" %s",checked[i]+7);
         }
         if(frame_mode){
-            printf(" #F");Node* rows=frames.nodes;
+            printf(" #F");if(frame_tree_mode)printf("@%u",frames.cap);
+            Node* rows=frames.nodes;
             for(cx_u32 b=0;b<frames.cap;b++)
                 for(cx_i32 i=cx_jt_first(frames.heads[b]);i>=0;i=rows[i].next)printf(" %s",rows[i].key+6);
+            for(cx_u32 b=0;b<frames.cap;b++)if(frames.heads[b]<0){
+                printf(" #FT%u",b);cx_jtnode* t=frames.tree;
+                for(cx_i32 i=cx_jt_first(frames.heads[b]);i>=0;i=rows[i].next){
+                    printf(" %s:%s:%s:%s:%d",rows[i].key+6,
+                        t[i].parent<0?"~":rows[t[i].parent].key+6,
+                        t[i].left<0?"~":rows[t[i].left].key+6,
+                        t[i].right<0?"~":rows[t[i].right].key+6,(int)t[i].red);
+                }
+            }
         }
         puts("");
     }

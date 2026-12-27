@@ -82,6 +82,42 @@ public final class RegistryTags {
         return new Id(id.namespace(), path.substring(prefix.length(), path.length() - 5));
     }
 
+    /** Read-only function completion projection of resolve's validity,
+     * without allocating a flattened member list for every declared tag.
+     * Very deep or expensive optional trees stay unadvertised too: a
+     * suggestion must not make an unbounded recursion request out of a
+     * previously inactive local pack. Actual tag execution is unchanged. */
+    public List<Id> completionNames(Set<Id> present) {
+        var names=tags.keySet().stream().map(TagMapKey::id).sorted().toList();
+        var out=new ArrayList<Id>();
+        var path=new HashSet<Id>();
+        int[] budget={1_000_000};
+        for(Id name:names){
+            if(budget[0]==0)break;
+            if(completionValid(name,present,path,budget)==CompletionValidity.VALID)out.add(name);
+        }
+        return List.copyOf(out);
+    }
+    private enum CompletionValidity { VALID, INVALID, UNBOUNDED }
+    private CompletionValidity completionValid(Id name,Set<Id> present,Set<Id> path,int[] budget){
+        if(budget[0]==0||path.size()>=128)return CompletionValidity.UNBOUNDED;
+        budget[0]--;
+        var entries=tags.get(new TagMapKey(name));
+        if(entries==null||!path.add(name))return CompletionValidity.INVALID;
+        try{
+            for(var sourced:entries){
+                if(budget[0]==0)return CompletionValidity.UNBOUNDED;
+                budget[0]--;
+                Entry entry=sourced.entry();
+                var found=entry.tag()?completionValid(entry.id(),present,path,budget):
+                        (present.contains(entry.id())?CompletionValidity.VALID:CompletionValidity.INVALID);
+                if(found==CompletionValidity.UNBOUNDED||entry.required()&&found==CompletionValidity.INVALID)
+                    return found;
+            }
+            return CompletionValidity.VALID;
+        }finally{path.remove(name);}
+    }
+
     /** Flattens declarations without checking that the registry holds their entries. */
     public Optional<List<Id>> entries(Id name) {
         if (!tags.containsKey(new TagMapKey(name))) return Optional.empty();

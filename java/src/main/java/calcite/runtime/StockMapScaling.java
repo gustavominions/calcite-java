@@ -45,9 +45,13 @@ public final class StockMapScaling implements IntFunction<Integer> {
     }
 
     /** One immutable, world-owned saved raster and the saved decoration rows. Runtime map decorations are separate. */
-    public record SavedContents(ByteArrayTag colors, Tag banners, Tag frames, Tag marks,StockBannerIndex bannerIndex) {
+    public record SavedContents(ByteArrayTag colors, Tag banners, Tag frames, Tag marks,StockBannerIndex bannerIndex,
+                                StockFrameIndex frameIndex) {
         public SavedContents(ByteArrayTag colors,Tag banners,Tag frames,Tag marks){
-            this(colors,banners,frames,marks,StockBannerIndex.read(banners));
+            this(colors,banners,frames,marks,StockBannerIndex.read(banners),StockFrameIndex.read(frames));
+        }
+        public SavedContents(ByteArrayTag colors,Tag banners,Tag frames,Tag marks,StockBannerIndex bannerIndex){
+            this(colors,banners,frames,marks,bannerIndex,StockFrameIndex.read(frames));
         }
         private static final int PIXELS=128*128;
         private static final ByteArrayTag BLANK=new ByteArrayTag(new byte[PIXELS]);
@@ -56,6 +60,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             Objects.requireNonNull(colors);
             if(colors.value().length!=PIXELS)throw new IllegalArgumentException("invalid map raster");
             if(bannerIndex!=null&&!bannerIndex.matches(banners))throw new IllegalArgumentException("banner index before image");
+            if(frameIndex!=null&&!frameIndex.matches(frames))throw new IllegalArgumentException("frame index before image");
         }
         static SavedContents read(Map<String,Tag> fields) {
             ByteArrayTag raster=readColors(fields.get("colors"));
@@ -377,10 +382,14 @@ public final class StockMapScaling implements IntFunction<Integer> {
                         !(m.get("entity_id") instanceof IntTag entity)||entity.value()<0)return false;
                 positions.add(p);
             }
+            var index=contents.frameIndex();
+            if(index==null)return false;
+            if(!index.listOnly())return locked&&contents.banners()==null; // existing canonical anchors only
             return listOnly(positions,false);
         }
         boolean canReserveFrames(Set<calcite.game.BlockPos> pending,calcite.game.BlockPos at){
-            if(!replaceableFrameSource()||frameAt(at)!=null||pending.contains(at))return false;
+            if(!replaceableFrameSource()||frameAt(at)!=null||pending.contains(at)||
+                    contents.frameIndex()==null||!contents.frameIndex().listOnly())return false;
             // A later due turn need not run in reservation order.
             // Count unsaved reservations against the CURRENT proof
             // bins, so every subset/order still satisfies the proof.
@@ -429,22 +438,19 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
         private MapData withFrame(IntArrayTag position,int entity,int rotation){
             var frame=new CompoundTag(Map.of("pos",position,"rotation",new IntTag(rotation),"entity_id",new IntTag(entity)));
-            // Native puts the actual frame index key and packs its
-            // JavaHashMap order, not the live decoration list order.
-            // The chain bound proves reconstruction even after
-            // load-driven growth. No unordered resort of live decoration keys.
-            var index=new java.util.HashMap<String,Tag>();
-            for(var raw:frameRows()){
-                var p=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();
-                index.put(frameKey(p),raw);
-            }
-            index.put(frameKey(position.value()),frame);
+            // Native puts the actual frame key in its independent
+            // table. Existing value replacement retains chain and
+            // every tree link; growth still needs the prior explicit
+            // list-only reservation gate.
+            var prior=contents.frameIndex();
+            if(prior==null)return null;
+            var index=prior.put(frame);if(index==null)return null;
             // Native saves the independent banner index too; keep its
             // values exact while publishing its own packed hash order.
             // The held live marker order is never sorted here.
             var banners=packedFrameBanners();
             var receipt=contents.bannerIndex()==null?StockBannerIndex.read(banners):contents.bannerIndex();
-            var payload=new SavedContents(contents.colors(),banners,new ListTag(10,List.copyOf(index.values())),null,receipt);
+            var payload=new SavedContents(contents.colors(),banners,index.pack(),null,receipt,index);
             return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,payload);
         }
         public boolean validFrameReplacement(MapData next){
@@ -517,12 +523,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
         private Tag packedRasterFrames(){
             if(contents.frames()==null)return null;
-            var index=new java.util.HashMap<String,Tag>();
-            for(var raw:frameRows()){
-                var p=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();
-                index.put(frameKey(p),raw);
-            }
-            return new ListTag(10,List.copyOf(index.values()));
+            return contents.frameIndex()==null?null:contents.frameIndex().pack();
         }
         MapData withDryRaster(byte[] pixels){return withDryRaster(pixels,List.of());}
         MapData withDryRaster(byte[] pixels,Set<String> removed){
@@ -535,7 +536,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             // to enumerate both saved indexes; its separate live decorations
             // are not sorted/deduplicated by this durable transformation.
             return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,
-                    new SavedContents(new ByteArrayTag(pixels),index.pack(),packedRasterFrames(),null,index));
+                    new SavedContents(new ByteArrayTag(pixels),index.pack(),packedRasterFrames(),null,index,contents.frameIndex()));
         }
         private boolean validRasterRemovals(List<String> removed){
             if(removed.isEmpty())return true;
@@ -555,7 +556,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     tracking==next.tracking&&unlimited==next.unlimited&&locked==next.locked&&
                     Objects.equals(next.contents.banners(),index.pack())&&
                     Objects.equals(next.contents.bannerIndex(),index)&&
-                    Objects.equals(next.contents.frames(),packedRasterFrames());
+                    Objects.equals(next.contents.frames(),packedRasterFrames())&&
+                    Objects.equals(next.contents.frameIndex(),contents.frameIndex());
         }
 
         /** Bounded existing stock map: literal banner index only, no

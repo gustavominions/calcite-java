@@ -216,7 +216,7 @@ final class RescueLevelIdentity {
         var plan=RescueJournalPlan.plan(level,original.bytes(),journals,fingerprint,RescuePastMarks.names(world));
         if(plan.allPastMark()!=null)RescuePastMarks.requireAll(world,plan.allPastMark());
         if(plan.timedPastMark()!=null)plan=plan.withTimed(RescuePastMarks.requireTimed(world,plan.timedPastMark()));
-        if(plan.timedOversizedOnly()){
+        if(plan.timedHasOmitted()){
             if(original.previous())throw new IOException("native timed omitted-only recovery requires the existing current level identity");
             requireCurrent(original.bytes(),"level.dat");
         }

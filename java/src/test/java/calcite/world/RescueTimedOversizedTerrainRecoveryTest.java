@@ -24,7 +24,7 @@ public final class RescueTimedOversizedTerrainRecoveryTest {
             new StockRescueReplay.LargeTerrain(key(D),true),new StockRescueReplay.LargeTerrain(key(E),true));
     private static final String PIN="calcite storage pin\nformat=1\nprovider=fixture\nprovider-format=1\nworld=00000000000000000000000000000001\n";
     private static final FileTime MARK=FileTime.fromMillis(99_000);
-    private static final List<String> CONTROLS=List.of("missing","external","malformed","oversized-only","oversized-superseded","mixed-file","all-mark",
+    private static final List<String> CONTROLS=List.of("missing","external","malformed","mixed-omitted-file","oversized-superseded","mixed-file","all-mark",
             "pin","dim-pin","unknown-current","unknown-retained","changed-kept","lost-kept","witness","changed-newer","forged-newer","retained-header-drift","changed-log","dim-pin-resume",
             "pin-during-cut","raw-during-cut","pin-final-cut","raw-final-cut");
     private record Fixture(Path world,Path logs,Path log,Path mark,Path folder,byte[] journal,byte[] level,
@@ -279,7 +279,16 @@ public final class RescueTimedOversizedTerrainRecoveryTest {
         try(var out=RescueJournalFile.create(f.log,parsed.header())){
             for(var batch:parsed.batches()){
                 var rows=new ArrayList<>(batch.records());
-                if(kind.equals("oversized-only")&&batch.tick()==20)rows.removeIf(r->r.key().equals(key(A)));
+                if(kind.equals("mixed-omitted-file")&&batch.tick()==20){
+                    // Now the separately proven terrain-only mixed cut
+                    // may observe no-fallback slots. A compound with even
+                    // the otherwise proven stock saved file remains out.
+                    rows.removeIf(r->r.key().equals(key(A)));
+                    byte[] command=AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
+                            "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of("contents",new CompoundTag(Map.of()))))))));
+                    Files.write(f.world.resolve("data/minecraft/command_storage.dat"),command);
+                    rows.add(new RescueJournalFrames.Record(1,20,"data/minecraft/command_storage.dat",command));
+                }
                 if(kind.equals("mixed-file")&&batch.tick()==20)rows.add(new RescueJournalFrames.Record(1,20,"level.dat",f.level));
                 if(!rows.isEmpty())out.append(batch.tick(),rows);
             }
@@ -316,7 +325,7 @@ public final class RescueTimedOversizedTerrainRecoveryTest {
                 var fields=new LinkedHashMap<>(base.children());fields.put("LastUpdate",new IntTag(10));
                 try(var region=AnvilRegionFile.open(f.folder,0,0,true)){region.write(D,NbtCodec.writeNamed(new Named("",new CompoundTag(fields))),AnvilCompression.DEFLATE,99);}
             }
-            case "oversized-only","oversized-superseded","mixed-file" -> rewriteJournal(f,kind);
+            case "mixed-omitted-file","oversized-superseded","mixed-file" -> rewriteJournal(f,kind);
             case "all-mark" -> Files.move(f.mark,f.mark.resolveSibling("rescue-past-"+ID+"-all"));
             case "pin" -> pin(f,false);
             case "dim-pin" -> pin(f,true);

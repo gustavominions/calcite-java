@@ -265,8 +265,11 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                     List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds,int stage)throws IOException{
         String prefix=switch(stage){case 0->"structured lit retrogen";case 1->"structured decorated retrogen";
             case 2->"structured village gap retrogen";default->throw new IllegalArgumentException("structured proof stage");};
-        boolean admitted=switch(stage){case 0->LegacyProtoCompletion.structuredLitRetrogenSource(center,bounds);
-            case 1->LegacyProtoCompletion.structuredDecoratedRetrogenSource(center,bounds.minY(),bounds.sections());
+        boolean admitted=switch(stage){case 0->LegacyProtoCompletion.structuredLitRetrogenSource(center,bounds)
+                    ||LegacyProtoCompletion.structuredReachedLightSource(center,bounds)&&LegacyProtoCompletion.initialStockSpawnEmpty(seed,center.position());
+            case 1->LegacyProtoCompletion.structuredDecoratedRetrogenSource(center,bounds.minY(),bounds.sections())
+                    ||LegacyProtoCompletion.structuredReachedDecorationSource(center,bounds.minY(),bounds.sections())
+                    &&LegacyProtoCompletion.initialStockSpawnEmpty(seed,center.position());
             case 2->LegacyProtoCompletion.structuredGapSource(center,bounds.minY(),bounds.sections());
             default->false;};
         if(kind!=Kind.NOISE||!dimension.equals("minecraft:overworld")||!dimensionType.equals("minecraft:overworld")

@@ -21,8 +21,14 @@ final class LiveSavedVibrations {
     private static final String TENDRILS="minecraft:sculk_sensor_tendrils_clicking";
     private LiveItemEntities arrowItems;
     private Set<UUID> arrowOnline=Set.of();
+    private boolean completeOrdinaryRoster;
     void arrowSources(LiveItemEntities items,Set<UUID> online){
-        arrowItems=items;arrowOnline=Set.copyOf(online);
+        arrowItems=items;arrowOnline=Set.copyOf(online);completeOrdinaryRoster=false;
+    }
+    /** The ordinary production cohort supplies its complete admitted player
+     * cut before the dimension turn. Direct fixtures need not do so. */
+    void productionArrowSources(LiveItemEntities items,Set<UUID> online){
+        arrowSources(items,online);completeOrdinaryRoster=items!=null;
     }
     static final int NOTE_POST_RADIUS=16,NOTE_LISTENER_RADIUS=8,CALIBRATED_LISTENER_RADIUS=16;
     private static final Set<String> WOOL=Set.of("minecraft:white_wool","minecraft:orange_wool","minecraft:magenta_wool",
@@ -549,9 +555,16 @@ final class LiveSavedVibrations {
         Event event=data.current,candidate=data.candidate;int delay=data.travel;long chosen=data.chosenAt;
         boolean select=event==null&&candidate!=null&&chosenBy(chosen,world.gameTime());
         if(select){event=candidate;delay=(int)candidate.distance;candidate=null;chosen=-1;}
-        if(event==null||!arrowResponsible(event))return true;
+        if(event==null)return true;
+        boolean responsible=arrowResponsible(event);
+        // Native shriek_heard always completes the vibration/data change;
+        // with a complete empty playing roster no responsible source can
+        // be found in any dimension. No actual recipient or warning effect
+        // can result. Unknown source with players present remains refused.
+        boolean headless=completeOrdinaryRoster&&arrowOnline.isEmpty()&&!level.hasRegisteredPlayers();
+        if(!responsible&&!headless)return true;
         int remaining=countDown(delay);boolean arrives=remaining==0&&aroundTicking(pos);
-        boolean active=arrives&&blocks.savedShriekerInactive(current.getAsInt());
+        boolean active=arrives&&responsible&&blocks.savedShriekerInactive(current.getAsInt());
         if(active&&!isolated(pos)&&!witnessedTendrilsPair(pos,row,event))return true;
         final Event selected=event;final int initial=delay;
         Runnable particles=()->carriedParticles(pos,selected,initial,select);

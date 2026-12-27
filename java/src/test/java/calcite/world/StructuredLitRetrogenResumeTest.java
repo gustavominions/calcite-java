@@ -20,6 +20,9 @@ public final class StructuredLitRetrogenResumeTest {
     private static ChunkNbtDocument with(ChunkNbtDocument doc,String name,Tag value){
         var fields=new LinkedHashMap<>(doc.tag().children());fields.put(name,value);return doc.withTag(new CompoundTag(fields));
     }
+    private static ChunkNbtDocument without(ChunkNbtDocument doc,String key){
+        var fields=new LinkedHashMap<>(doc.tag().children());fields.remove(key);return doc.withTag(new CompoundTag(fields));
+    }
     private static void write(Path folder,ChunkNbtDocument doc)throws Exception{
         var at=doc.position();
         try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){doc.writeTo(file,AnvilCompression.DEFLATE,71);}
@@ -385,7 +388,12 @@ public final class StructuredLitRetrogenResumeTest {
                 expectRefusal(disk,gen,"center influence differs from stock proof");
                 write(folder,lit);
             }
-            for(var stage:List.of(litStage(full,"light","spawn"),lit,litStage(full,"spawn","full"))){
+            var reachedLit=without(lit,"retrogen");
+            check(LegacyProtoCompletion.structuredReachedLightSource(reachedLit,BOUNDS)
+                    &&LegacyProtoCompletion.initialStockSpawnEmpty(SEED,CENTER)
+                    &&!LegacyProtoCompletion.structuredReachedLightSource(without(reachedLit,"blending_data"),BOUNDS),
+                    "actual marker-free reached positive light source and old-range control");
+            for(var stage:List.of(litStage(full,"light","spawn"),lit,litStage(full,"spawn","full"),reachedLit)){
                 write(folder,stage);
                 try(var owner=SavedWorldStart.open(root)){
                     var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
@@ -401,7 +409,7 @@ public final class StructuredLitRetrogenResumeTest {
                 }
                 for(var at:halo.keySet())check(Arrays.equals(read(folder,at),halo.get(at)),"neighbor modified: "+at);
             }
-            System.out.println("structured lit retrogen: 3 physical/cold FULL and packet pairs, "+full.bytes().length+" / "+
+            System.out.println("structured lit retrogen: 4 physical/cold FULL and packet pairs, "+full.bytes().length+" / "+
                     expectedPacket.length+" bytes exact, actual village starts/ref and adapted density retained; 288 unchanged FULL slots; 8 refusal controls");
             // Already-decorated positive center: use the actual nine saved
             // terrain bodies from the original independent lighting fixture.
@@ -434,7 +442,13 @@ public final class StructuredLitRetrogenResumeTest {
                 write(folder,with(badDoc,"status",new StringTag("minecraft:terrain")));
                 expectRefusal(disk,gen,"complete physical 17x17 slot");write(folder,badDoc);
             }
-            for(var stage:List.of(decoratedStage(full,cols.get(CENTER),"features","spawn"),decorated)){
+            var reachedFeatures=without(decoratedStage(full,cols.get(CENTER),"features","full"),"retrogen");
+            var reachedInitialize=without(decorated,"retrogen");
+            check(LegacyProtoCompletion.structuredReachedDecorationSource(reachedFeatures,-64,24)
+                    &&LegacyProtoCompletion.structuredReachedDecorationSource(reachedInitialize,-64,24)
+                    &&!LegacyProtoCompletion.structuredReachedDecorationSource(without(reachedFeatures,"blending_data"),-64,24),
+                    "actual marker-free positive decorated source and old-range control");
+            for(var stage:List.of(decoratedStage(full,cols.get(CENTER),"features","spawn"),decorated,reachedFeatures,reachedInitialize)){
                 write(folder,stage);
                 try(var owner=SavedWorldStart.open(root)){
                     var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
@@ -454,8 +468,34 @@ public final class StructuredLitRetrogenResumeTest {
                 }
                 for(var at:halo.keySet())check(Arrays.equals(read(folder,at),halo.get(at)),"positive decorated neighbor modified: "+at);
             }
-            System.out.println("structured decorated retrogen: 2 retained 9-column light-only physical/cold FULL and packet pairs, "+
+            System.out.println("structured decorated retrogen: 4 retained 9-column light-only physical/cold FULL and packet pairs, "+
                     full.bytes().length+" / "+expectedPacket.length+" bytes exact; 288 unchanged FULL slots; 5 refusal controls");
+            // Actual same village, but native original-mob draw is positive
+            // here. A reached-target source is no longer upgrading and must
+            // not use the marked past-SPAWN fast path.
+            var unsafeAt=new ChunkPos(4,7);
+            var unsafeProof=world.structureProof(unsafeAt);
+            check(unsafeProof.adapted()&&!LegacyProtoCompletion.initialStockSpawnEmpty(SEED,unsafeAt)
+                    &&((CompoundTag)unsafeProof.structures().children().get("References")).children().containsKey("minecraft:village_plains"),
+                    "actual positive original-mob draw at adapted village");
+            var unsafeFull=with(with(with(full,"xPos",new IntTag(unsafeAt.x())),"zPos",new IntTag(unsafeAt.z())),
+                    "structures",unsafeProof.structures());
+            var unsafeLit=without(litStage(unsafeFull,"light","full"),"retrogen");
+            var unsafeDecorated=without(decoratedStage(unsafeFull,cols.get(CENTER),"features","full"),"retrogen");
+            check(LegacyProtoCompletion.structuredReachedLightSource(unsafeLit,BOUNDS)
+                    &&LegacyProtoCompletion.structuredReachedDecorationSource(unsafeDecorated,-64,24),"unsafe old shapes are valid");
+            for(var unsafe:List.of(unsafeLit,unsafeDecorated)){
+                write(folder,unsafe);
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    try{disk.readForTicket(unsafeAt,new AtomicBoolean(true),gen,null);throw new AssertionError("positive original mob step admitted");}
+                    catch(IOException refused){check(refused.getMessage().contains("empty initial-mob proof"),refused.toString());}
+                    check(Arrays.equals(read(folder,unsafeAt),unsafe.bytes()),"unsafe old source was written");
+                }
+            }
+            write(folder,ChunkNbtDocument.read(halo.get(unsafeAt)));
+            for(var at:halo.keySet())check(Arrays.equals(read(folder,at),halo.get(at)),"marker-free negative altered neighbor");
+            System.out.println("positive marker-free reached: 3 physical/cold exact FULL+packet pairs, actual empty original-mob seed, two positive-draw refusals and two old-range shape controls");
             System.out.println("ok");
         }finally{try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
     }

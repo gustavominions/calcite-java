@@ -616,6 +616,9 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     @Override public void arrowVibrationPlayers(java.util.Set<java.util.UUID> online){
         check();if(items!=null)items.arrowFlightPlayers(online);liveHooks().ifPresent(h->h.arrowVibrationSources(items,online));
     }
+    private void productionArrowVibrationPlayers(java.util.Set<java.util.UUID> online){
+        check();liveHooks().ifPresent(h->h.productionArrowVibrationSources(items,online));
+    }
     @Override public java.util.Optional<LiveItemEntities> liveItems(String dimension){
         check();
         return spec.dimension().equals(dimension)?java.util.Optional.ofNullable(items):java.util.Optional.empty();
@@ -719,6 +722,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
         @Override public void arrowVibrationPlayers(java.util.Set<java.util.UUID> online){
             check();for(var world:dimensions.values())world.arrowVibrationPlayers(online);
+        }
+        /** Existing actual stock cohort roster, only for carried vibration
+         * source resolution; do not enable a new projectile-flight cut. */
+        public void productionArrowVibrationPlayers(java.util.Set<java.util.UUID> online){
+            check();for(var world:dimensions.values())world.productionArrowVibrationPlayers(online);
         }
         public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension){return world(dimension).liveHooks();}
         public void restoreSavedTickets(SavedWorldStart save)throws IOException {

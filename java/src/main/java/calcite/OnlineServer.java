@@ -487,6 +487,12 @@ final class OnlineServer {
                         var storageKey=calcite.command.StockCommandStorageSuggestions.suggestions(request,operatorLevel(player.id()),dataCommands::completionKeys);
                         if(storageKey.isPresent())return storageKey.orElseThrow();
                         var world=liveWorld.get();
+                        if(world!=null){
+                            var functionName=calcite.command.StockFunctionSuggestions.suggestions(request,operatorLevel(player.id()),
+                                    ()->world.functions().map(calcite.pack.ServerFunctions::completionNames).orElse(List.of()),
+                                    ()->world.scheduledFunctions().map(calcite.world.SavedScheduledFunctions::ids).orElse(Set.of()));
+                            if(functionName.isPresent())return functionName.orElseThrow();
+                        }
                         var lootTable=calcite.command.StockLootTableSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->world==null?List.of():world.blockLoot().map(calcite.runtime.StockBlockLoot::commandLootTableNames).orElse(List.of()));
                         if(lootTable.isPresent())return lootTable.orElseThrow();
@@ -659,6 +665,14 @@ final class OnlineServer {
                         List.of());
                 System.out.println("Online server listening on " + listener.boundAddress());
                 var startupFactory=new PreparedCohortService.TicketedWorldFactory(){
+                    @Override public Optional<StockScoreboardCommands> passiveScoreboard(){
+                        // Only the ordinary live stock path. Recording,
+                        // custom/plugin and supervised restart behavior
+                        // remain on their existing bounded routes.
+                        return tape==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()&&holder==null
+                                ?Optional.ofNullable(scoreboard.get()):Optional.empty();
+                    }
+
                     @Override public boolean refreshReopenedLevel(){
                         // CAL-3152 ordinary existing stock cold start. Keep new,
                         // recorded, plugin and supervised restart routes unchanged.

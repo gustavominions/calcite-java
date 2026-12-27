@@ -30,8 +30,10 @@ admits exactly the existing minecraft command-storage file
 alongside this terrain, with additional cross-file fences.
 A separate wholly oversized-only read-only slice observes
 existing inline slots without any fallback/replacement;
-mixing those no-fallback slots with this replacement
-history still refuses.
+a separate terrain-only mixed slice now permits them
+alongside readable replacement slots, with distinct read-only
+header/body witnesses. Mixing no-fallback slots with saved
+files still refuses.
 
 Initial native header-kept slots suppress the newest oversized
 notice. Earlier headers with strictly newer LastUpdate keep
@@ -79,7 +81,7 @@ Five actual stopped child processes cover marked-only, after
 first real region publication before second, post-publication,
 moved journal before archive, and resurfaced original body
 under a later header. Twenty-three refusal controls cover
-missing/external/malformed/oversized-only/superseded/mixed
+missing/external/malformed/no-fallback-plus-saved-file/superseded/mixed
 and -all records, pins, unknown bodies, damaged/missing
 kept images, corrupt/forged witness, retained header drift,
 changed log and provider/body drift during/final callback.

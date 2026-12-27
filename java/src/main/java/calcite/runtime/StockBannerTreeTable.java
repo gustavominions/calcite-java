@@ -2,11 +2,12 @@ package calcite.runtime;
 
 import calcite.wire.NbtCodec.CompoundTag;
 import java.util.*;
+import java.util.function.Function;
 
 /**
  * Mutable transaction-local port of pinned Calx d41d6e11
  * runtime/calx_jtable.c (rotate, fixup, treeify, tree put/remove, split).
- * Keys here are canonical ASCII banner positions, with a total string
+ * Keys here are canonical ASCII banner/frame positions, with a total string
  * ordering; no identity-hash tie can occur. The frozen receipt stores
  * root, parent/children, colors and the actual bin chain by key. Restoring
  * it never re-inserts or re-balances an existing tree.
@@ -25,23 +26,36 @@ final class StockBannerTreeTable {
     private static final class Bin { Node head;boolean tree; }
     private Bin[] bins;
     private final Map<String,Node> byKey=new HashMap<>();
-    StockBannerTreeTable(){bins=new Bin[0];}
+    private final Function<CompoundTag,String> rowKey;
+    private final int limit;
+    StockBannerTreeTable(){this(StockBannerIndex::key,StockSavedMapDecorations.MAX_LITERAL_BANNERS);}
+    private StockBannerTreeTable(Function<CompoundTag,String> rowKey,int limit){
+        bins=new Bin[0];this.rowKey=rowKey;this.limit=limit;
+    }
+    static StockBannerTreeTable frames(){return new StockBannerTreeTable(StockFrameIndex::key,StockSavedMapDecorations.MAX_ROWS);}
     private static Bin[] bins(int n){
         var out=new Bin[n];for(int i=0;i<n;i++)out[i]=new Bin();return out;
     }
 
     /** Restore exact bin order and live tree links, not a fresh map. */
     StockBannerTreeTable(StockBannerIndex source){
-        bins=bins(source.capacity());
+        this();restore(source.capacity(),source.rows(),source.trees());
+    }
+    StockBannerTreeTable(StockFrameIndex source){
+        this(StockFrameIndex::key,StockSavedMapDecorations.MAX_ROWS);
+        restore(source.capacity(),source.rows(),source.trees());
+    }
+    private void restore(int capacity,List<CompoundTag> rows,List<StockBannerIndex.TreeBin> trees){
+        bins=bins(capacity);
         var tails=new Node[bins.length];
-        for(var row:source.rows()){
-            String key=StockBannerIndex.key(row);
+        for(var row:rows){
+            String key=rowKey.apply(row);
             var n=new Node(key,row);int b=n.hash&(bins.length-1);
-            if(byKey.put(key,n)!=null)throw new IllegalArgumentException("duplicate banner receipt");
+            if(byKey.put(key,n)!=null)throw new IllegalArgumentException("duplicate marker receipt");
             if(tails[b]==null)bins[b].head=n;else{tails[b].next=n;n.prev=tails[b];}
             tails[b]=n;
         }
-        for(var tree:source.trees()){
+        for(var tree:trees){
             int b=tree.bucket();
             if(b<0||b>=bins.length||bins[b].tree||bins[b].head==null)throw new IllegalArgumentException("tree bin receipt");
             bins[b].tree=true;
@@ -74,7 +88,14 @@ final class StockBannerTreeTable {
         int l=blackHeight(n.left,n,lo,n,seen),r=blackHeight(n.right,n,n,hi,seen);
         return l<=0||l!=r?-1:l+(n.red?0:1);
     }
+    private record Cut(int capacity,List<CompoundTag> rows,List<StockBannerIndex.TreeBin> trees){}
     StockBannerIndex freeze(){
+        var cut=freezeTable();return new StockBannerIndex(cut.capacity,cut.rows,cut.trees);
+    }
+    StockFrameIndex freezeFrames(){
+        var cut=freezeTable();return new StockFrameIndex(cut.capacity,cut.rows,cut.trees);
+    }
+    private Cut freezeTable(){
         var rows=new ArrayList<CompoundTag>();var trees=new ArrayList<StockBannerIndex.TreeBin>();
         for(int b=0;b<bins.length;b++){
             var bin=bins[b];var links=new ArrayList<StockBannerIndex.TreeNode>();
@@ -84,19 +105,19 @@ final class StockBannerTreeTable {
             }
             if(bin.tree){
                 if(bin.head.parent!=null||!validTree(bin.head,links.size()))
-                    throw new IllegalStateException("invalid native banner tree");
+                    throw new IllegalStateException("invalid native marker tree");
                 trees.add(new StockBannerIndex.TreeBin(b,List.copyOf(links)));
             }
         }
-        if(rows.size()!=byKey.size())throw new IllegalStateException("banner table membership");
-        return new StockBannerIndex(bins.length,rows,trees);
+        if(rows.size()!=byKey.size())throw new IllegalStateException("marker table membership");
+        return new Cut(bins.length,rows,trees);
     }
     private static String key(Node n){return n==null?null:n.key;}
     boolean put(CompoundTag row){
-        String key=StockBannerIndex.key(row);if(key==null)return false;
+        String key=rowKey.apply(row);if(key==null)return false;
         var old=byKey.get(key);
         if(old!=null){old.row=row;return true;}
-        if(byKey.size()>=StockSavedMapDecorations.MAX_LITERAL_BANNERS)return false;
+        if(byKey.size()>=limit)return false;
         if(bins.length==0)resize();
         var n=new Node(key,row);
         var bin=bins[n.hash&(bins.length-1)];

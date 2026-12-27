@@ -547,6 +547,10 @@ public final class PreparedCohortService {
         /** Ordinary cold reopen only; private staging, replay and newly
          * created or special restart worlds retain their separate routes. */
         default boolean refreshReopenedLevel(){return false;}
+        /** Optional host-owned existing scoreboard, only on the admitted
+         * ordinary stock path. This is not a plugin/guest callback. */
+        default Optional<StockScoreboardCommands> passiveScoreboard(){return Optional.empty();}
+
     }
 
     private static final class Slot {
@@ -718,6 +722,7 @@ public final class PreparedCohortService {
         var plates=new LivePressurePlates();
         var tickSamples=new TickDebugSamples<Slot>();
         var ticketed=new CompletableFuture<TicketedWorld>();
+        var passiveBoard=new AtomicReference<StockScoreboardCommands>();
         var stockLocate=new AtomicReference<StockLiveLocate>();
         var privateLocate=new AtomicReference<StockLocateTcpAudit>();
         var configurationEvents=new ConfigurationTurns();
@@ -1319,6 +1324,9 @@ public final class PreparedCohortService {
                                             }
                                         }
                                     }
+                                    // Bind the actual stock owner once, not
+                                    // a per-turn provider or mutable guest lens.
+                                    if(tape==null)passiveBoard.set(worldFactory.passiveScoreboard().orElse(null));
                                 }
                                 catch(IOException|RuntimeException failure){try{opened.close();}catch(IOException close){failure.addSuppressed(close);}throw failure;}
                                 // Passive release record only after the real locked world factory
@@ -1430,6 +1438,7 @@ public final class PreparedCohortService {
                 }
                 public RegionScheduler.Placement barrier(calcite.world.SavedWorldStart unused)throws IOException {
                     var live=new ArrayList<PreparedWorldPlay>();
+                    var passiveScores=passiveBoard.get();
                     var peerCut=gates.snapshot();
                     // Spawn owner IDs are an observation of the same active
                     // cohort, not a recipient admission or interaction check.
@@ -1502,7 +1511,12 @@ public final class PreparedCohortService {
                                     continue;
                                 }
                                 slot.owner.arrowTrackingOwners(arrowOwners);
-                                slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));live.add(slot.owner);
+                                slot.owner.tick(TimeUnit.NANOSECONDS.toMillis(now));
+                                if(passiveScores!=null){
+                                    var scored=slot.owner.recordPassiveScoreCriteria(passiveScores);
+                                    if(!scored.isEmpty())broadcastActive(gates,afterTick,scored);
+                                }
+                                live.add(slot.owner);
                             }
                             catch(RuntimeException failure){
                                 if(failure instanceof calcite.plugin.CalciteV1WorldBlocks.CommitFailure)throw failure;

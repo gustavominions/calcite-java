@@ -377,12 +377,24 @@ final class LegacyProtoCompletion {
     }
 
     private static boolean markerFreeDecoration(ChunkNbtDocument doc,int minY,int sections){
+        return markerFreeDecoration(doc,minY,sections,false);
+    }
+
+    /** The exact old below-zero range whose decoration target has been
+     * reached. The ordinary initial-mob step is still due and must be
+     * proved empty by the positive stock owner. */
+    static boolean structuredReachedDecorationSource(ChunkNbtDocument doc,int minY,int sections){
+        return canonicalReachedMetadata(doc)&&markerFreeDecoration(doc,minY,sections,true);
+    }
+
+    private static boolean markerFreeDecoration(ChunkNbtDocument doc,int minY,int sections,boolean structured){
         if(minY!=-64||sections!=24)return false;
         var f=doc.tag().children();
         if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
                 ||!new IntTag(minY>>4).equals(f.get("yPos"))
                 ||f.containsKey("retrogen")||!Set.of("features","initialize_light").contains(path(f.get("status")))
-                ||!new ByteTag((byte)0).equals(f.get("isLightOn"))||!emptyStructures(f.get("structures")))return false;
+                ||!new ByteTag((byte)0).equals(f.get("isLightOn"))||(structured?emptyStructures(f.get("structures"))||!structuredFields(f.get("structures"))
+                    :!emptyStructures(f.get("structures"))))return false;
         if(!unlitDecoratedBody(doc,minY,sections)||!(f.get("Heightmaps") instanceof CompoundTag maps)
                 ||maps.children().size()!=WorldChunk.Heightmap.values().length)return false;
         var registry=VanillaWorldRegistries.v26_4_1();
@@ -572,13 +584,22 @@ final class LegacyProtoCompletion {
      * terrain/light is already whole; the caller must prove the ordinary
      * original-mob step is empty, not treat this as an upgrading marked chunk. */
     static boolean reachedLegacyLight(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return reachedLegacyLight(doc,dim,false);
+    }
+
+    static boolean structuredReachedLightSource(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return reachedLegacyLight(doc,dim,true);
+    }
+
+    private static boolean reachedLegacyLight(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean structured){
         if(dim.minY()!=-64||dim.sections()!=24||!dim.hasSky())return false;
         var f=doc.tag().children();
         if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
                 ||!new IntTag(dim.minSection()).equals(f.get("yPos"))
                 ||!new ByteTag((byte)1).equals(f.get("isLightOn"))
                 ||f.containsKey("retrogen")||!path(f.get("status")).equals("light")
-                ||!emptyStructures(f.get("structures"))||!canonicalReachedMetadata(doc))return false;
+                ||(structured?emptyStructures(f.get("structures"))||!structuredFields(f.get("structures"))
+                    :!emptyStructures(f.get("structures")))||!canonicalReachedMetadata(doc))return false;
         return litBody(doc,dim,true);
     }
 
@@ -637,7 +658,8 @@ final class LegacyProtoCompletion {
     static ChunkNbtDocument completeStructuredDecoration(ChunkNbtDocument source,FreshStockLighting.Generated generated,
                         SavedChunkFeed.Dimension dim,FreshWorldTerrain.StructureProof proof)throws IOException{
         var lit=generated.document();
-        if(!structuredDecoratedRetrogenSource(source,dim.minY(),dim.sections())||proof==null
+        if(proof==null||!(structuredDecoratedRetrogenSource(source,dim.minY(),dim.sections())
+                ||structuredReachedDecorationSource(source,dim.minY(),dim.sections())&&initialStockSpawnEmpty(proof.seed(),source.position()))
                 ||!proof.adapted()||!source.position().equals(proof.position())||!source.position().equals(lit.position())
                 ||!proof.structures().equals(source.tag().children().get("structures"))
                 ||!proof.structures().equals(lit.tag().children().get("structures"))
@@ -670,7 +692,9 @@ final class LegacyProtoCompletion {
 
     static Optional<ChunkNbtDocument> promoteStructuredLitRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,
                                                                   FreshWorldTerrain.StructureProof proof){
-        return structuredLitRetrogenSource(doc,dim)&&proof!=null&&proof.position().equals(doc.position())
+        return proof!=null&&(structuredLitRetrogenSource(doc,dim)
+                ||structuredReachedLightSource(doc,dim)&&initialStockSpawnEmpty(proof.seed(),doc.position()))
+                &&proof.position().equals(doc.position())
                 &&proof.adapted()&&proof.structures().equals(doc.tag().children().get("structures"))
                 ?Optional.of(litToFull(doc)):Optional.empty();
     }
