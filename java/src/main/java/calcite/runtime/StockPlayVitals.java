@@ -62,6 +62,16 @@ public final class StockPlayVitals {
     private final LiveConsumableEffects effects;
     private final LivePlayerEnvironment environment;
     private final LivePlayerEnvironment.Rules environmentRules;
+    private java.util.function.IntUnaryOperator environmentRuleOwner;
+    void bindEnvironmentRules(java.util.function.IntUnaryOperator current){
+        check();if(environmentRuleOwner!=null)throw new IllegalStateException("environmental damage rule owner already bound");
+        environmentRuleOwner=java.util.Objects.requireNonNull(current);
+    }
+    private LivePlayerEnvironment.Rules currentEnvironmentRules(){
+        if(environmentRuleOwner==null)return environmentRules;
+        int saved=environmentRules.mask(),current=environmentRuleOwner.applyAsInt(saved);
+        return current==saved?environmentRules:LivePlayerEnvironment.Rules.mask(current);
+    }
     private int effectEntity;
     private java.util.function.Consumer<byte[]> effectOutput;
     private java.util.function.Supplier<Map<calcite.game.PlayerInventory.Equipment,calcite.wire.ScalarItemStacks.Stack>> effectEquipment=Map::of;
@@ -156,7 +166,7 @@ public final class StockPlayVitals {
     }
     java.util.List<byte[]> environmentTick(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
             TicketedStockLevel level,StockPlayInventoryOwner inventory,java.util.function.Consumer<byte[]> tracked){
-        check();try{return environment.tick(entity,motion,level,environmentRules,this,inventory,tracked);}
+        check();try{return environment.tick(entity,motion,level,currentEnvironmentRules(),this,inventory,tracked);}
         catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
     void completedFall(java.util.function.BiConsumer<calcite.game.Vec3,calcite.game.Vec3> observer){
@@ -166,7 +176,7 @@ public final class StockPlayVitals {
     java.util.List<byte[]> environmentMove(int entity,calcite.game.AuthoritativeMovement.Snapshot motion,
             calcite.game.Vec3 previous,TicketedStockLevel level,calcite.game.FluidCurrents.Blocks cells,
             StockPlayInventoryOwner inventory){
-        check();try{return environment.acceptedMove(entity,motion,previous,level,cells,environmentRules,this,inventory);}
+        check();try{return environment.acceptedMove(entity,motion,previous,level,cells,currentEnvironmentRules(),this,inventory);}
         catch(java.io.IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
     PlayerHurt.Result environmentHit(float amount,StockPlayInventoryOwner inventory,boolean armor,boolean fire){

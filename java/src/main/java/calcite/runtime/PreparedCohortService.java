@@ -527,6 +527,9 @@ public final class PreparedCohortService {
         /** Existing ordinary player-vitals turn samples the admitted global
          * rule on its owner, while detached/replay paths retain saved rules. */
         default boolean stockNaturalRegeneration(boolean saved){return saved;}
+        /** Drowning=1, fire=2, fall=4; read-only current stock damage rules.
+         * Unsupported/recorded owners retain their prepared mask unchanged. */
+        default int stockEnvironmentalDamageRules(int savedMask){return savedMask;}
         default boolean skipNight(String dimension)throws IOException {return false;}
         /** After the existing sleep-owner wake loop; stock weather is reset at
          * this cut, separately from whether its clock advanced. */

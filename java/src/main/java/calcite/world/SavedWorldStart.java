@@ -1747,7 +1747,8 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&LegacyProtoCompletion.ordinaryDecoratedDependency(doc,realm.bounds().minY(),realm.bounds().sections());
             }
             private boolean resumablePositiveStructureBorder(ChunkNbtDocument doc){
-                return zeroStructureOwner()&&(LegacyProtoCompletion.structuredGapSource(doc,realm.bounds().minY(),realm.bounds().sections())
+                return zeroStructureOwner()&&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)||emptySpawn.test(doc.position()))
+                        &&(LegacyProtoCompletion.structuredGapSource(doc,realm.bounds().minY(),realm.bounds().sections())
                         ||LegacyProtoCompletion.structuredDecoratedRetrogenSource(doc,realm.bounds().minY(),realm.bounds().sections())
                         ||LegacyProtoCompletion.structuredLitRetrogenSource(doc,realm.bounds())
                         ||emptySpawn.test(doc.position())&&(LegacyProtoCompletion.structuredReachedLightSource(doc,realm.bounds())
@@ -2090,12 +2091,14 @@ public final class SavedWorldStart implements AutoCloseable {
                     boolean positiveOwner=promotion.isEmpty()&&zeroStructureOwner();
                     boolean reachedLight=positiveOwner&&LegacyProtoCompletion.structuredReachedLightSource(normalized,realm.bounds());
                     boolean reachedDecoration=positiveOwner&&LegacyProtoCompletion.structuredReachedDecorationSource(normalized,realm.bounds().minY(),realm.bounds().sections());
-                    if((reachedLight||reachedDecoration)&&!emptySpawn.test(at))
-                        throw new IOException("structured reached retrogen requires stock empty initial-mob proof");
                     boolean positiveGap=positiveOwner
                             &&LegacyProtoCompletion.structuredGapSource(normalized,realm.bounds().minY(),realm.bounds().sections());
-                    if(positiveGap||reachedDecoration||positiveOwner
-                            &&LegacyProtoCompletion.structuredDecoratedRetrogenSource(normalized,realm.bounds().minY(),realm.bounds().sections())){
+                    boolean positiveDecorated=positiveOwner
+                            &&LegacyProtoCompletion.structuredDecoratedRetrogenSource(normalized,realm.bounds().minY(),realm.bounds().sections());
+                    if((reachedLight||reachedDecoration||(positiveGap||positiveDecorated)
+                            &&LegacyProtoCompletion.parkedNeedsSpawnProof(normalized))&&!emptySpawn.test(at))
+                        throw new IOException("structured pre-SPAWN retrogen requires stock empty initial-mob proof");
+                    if(positiveGap||reachedDecoration||positiveDecorated){
                         String kind=positiveGap?"structured village gap retrogen":"structured decorated retrogen";
                         if(!(generator instanceof StockWorldGeneration stock)
                                 ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings()))

@@ -289,7 +289,6 @@ public final class StockBlockItemCommandTest {
         for(String bad:List.of("lent:context","lent:malformed","lent:reference","lent:deep","lent:oversized","off:seven","lent:absent"))
             reply(f.execute("item modify block 1026 -60 2 container.1 "+bad),"commands.generic.failed");
         assert f.execute("item modify block 1026 -60 2 container.1 lent:seven",1,true).isEmpty();
-        reply(f.execute("item replace block 1026 -60 2 container.1 from block 1026 -60 2 container.1 lent:seven"),"commands.generic.failed");
         assert f.live.blockEntity(BARREL).orElseThrow().equals(before);
         // The selected pack is captured, not read from mutable disk later.
         put(pack,"data/lent/item_modifier/seven.json",SEVEN.replace("7","9"));
@@ -301,6 +300,137 @@ public final class StockBlockItemCommandTest {
         reply(f.execute("item modify entity Steve hotbar.1 lent:group"),"commands.item.entity.modify.success.single",1);
         assert f.players.stock.inventory().slot(1,0).equals(item("cooked_beef",4));
         assert f.players.sent.size()==2;
+    }
+
+    /** Exact real owner source cut and native provider loop for all twelve
+     * already-admitted source/destination copy branches. */
+    private static void namedCopies(Path root,Path assets,PinnedVanillaRegistrySnapshot registry)throws Exception{
+        StockWorldInitializer.createFlat(root,assets,42);
+        seed(root,A,CHEST,"chest","copy destination");seed(root,B,BARREL,"barrel","copy source");
+        namedPack(root);
+        var original=new Stack[]{item("beef",1),null,item("diamond",2),item("emerald",3),null,item("dirt",4),
+                item("stone",5),null,item("stick",6)};
+        var sentinel=item("bone",6);
+        var expectedBlock=new Stack[27];var expectedPlayer=new Stack[27];
+        var id=player().id();var saves=new PlayerSaveFiles(root.resolve("players/data"),java.time.Clock.systemUTC());
+        try(var save=SavedWorldStart.open(root)){
+            save.registry(registry);
+            try(var owner=calcite.LocatorStockWorldFixture.factory(assets,registry,new LiveBlockPublications(),new TickRate()).open(save)){
+                owner.bindEntityIds(new AtomicInteger()::incrementAndGet);var level=owner.level(WORLD);
+                try(var holdA=level.holdSpawn(A);var holdB=level.holdSpawn(B)){
+                    load(level,A);load(level,B);var f=new Fixture(owner);
+                    var source=f.store(BARREL);
+                    for(int i=0;i<original.length;i++){
+                        source.set(i,original[i]);f.players.stock.inventory().setSlot(i,0,original[i]);
+                    }
+                    source.save();f.players.stock.broadcastCommandInventory(ignored->{});
+                    var loot=owner.blockLoot().orElseThrow();
+                    var rng=(StockLevelRandom)owner.commandLootRandom(WORLD).orElseThrow();
+                    for(String operation:List.of("replace","fill","override"))for(boolean destBlock:new boolean[]{false,true})
+                        for(boolean sourceBlock:new boolean[]{false,true}){
+                            var destination=f.store(CHEST);
+                            for(int i=0;i<27;i++){
+                                destination.set(i,sentinel);f.players.stock.inventory().setSlot(i+9,0,sentinel);
+                            }
+                            destination.save();f.players.stock.broadcastCommandInventory(ignored->{});
+                            f.players.sent.clear();
+                            String target=destBlock?"block 2 -60 2 container.*":"entity Steve inventory.*";
+                            String from=sourceBlock?"block 1026 -60 2 hotbar.*":"entity Steve hotbar.*";
+                            String input="/item "+operation+" "+target+" from "+from+" lent:r";
+                            modifierSuggestion(input,loot,List.of("lent:random_count"));
+                            var hint=calcite.command.StockItemModifierSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),2,
+                                    loot::selectedItemModifierNames).orElseThrow();
+                            var command=input.substring(1,hint.start())+hint.suggestions().getFirst();
+                            var nativeRng=WorldgenRandom.Legacy.fromState(rng.snapshot());
+                            var provider=new Stack[9];
+                            for(int i=0;i<9;i++){
+                                int count=1+nativeRng.nextInt(3); // even the empty source draws
+                                if(original[i]!=null)provider[i]=new Stack(original[i].item(),count,original[i].patch());
+                            }
+                            int count=operation.equals("replace")?9:27;
+                            reply(f.execute(command),destBlock?COPY:"commands.item.entity.replace.success.single",count);
+                            assert rng.snapshot().equals(nativeRng.snapshot()):"copy random source order "+command;
+                            var expected=destBlock?expectedBlock:expectedPlayer;
+                            for(int i=0;i<27;i++){
+                                var value=operation.equals("fill")?provider[i%9]:i<9?provider[i]:operation.equals("replace")?sentinel:null;
+                                expected[i]=value;
+                                var got=destBlock?f.store(CHEST).slot(i):f.players.stock.inventory().slot(i+9,0);
+                                assert java.util.Objects.equals(got,value):command+" at "+i+" -> "+got+" != "+value;
+                            }
+                            for(int i=0;i<9;i++){
+                                assert java.util.Objects.equals(f.store(BARREL).slot(i),original[i]);
+                                assert java.util.Objects.equals(f.players.stock.inventory().slot(i,0),original[i]);
+                            }
+                            if(destBlock)assert f.players.sent.isEmpty();
+                            else assert !f.players.sent.isEmpty();
+                        }
+                    // Source range larger than destination: native resolves and
+                    // modifies *all* gathered source rows, not only the first.
+                    var oracle=WorldgenRandom.Legacy.fromState(rng.snapshot());
+                    int first=1+oracle.nextInt(3);for(int i=1;i<9;i++)oracle.nextInt(3);
+                    reply(f.execute("item replace block 2 -60 2 container.0 from entity Steve hotbar.* lent:random_count"),COPY,1);
+                    assert rng.snapshot().equals(oracle.snapshot());
+                    expectedBlock[0]=item("beef",first);
+                    assert f.store(CHEST).slot(0).equals(expectedBlock[0]);
+
+                    // Native source is a frozen cut even for overlapping
+                    // destination. Here replace writes back the same hotbar
+                    // after all original source rows have been modified.
+                    oracle=WorldgenRandom.Legacy.fromState(rng.snapshot());
+                    var overlap=new Stack[9];for(int i=0;i<9;i++){
+                        int count=1+oracle.nextInt(3);if(original[i]!=null)overlap[i]=new Stack(original[i].item(),count,List.of());
+                    }
+                    reply(f.execute("item replace entity Steve hotbar.* from entity Steve hotbar.* lent:random_count"),
+                            "commands.item.entity.replace.success.single",9);
+                    assert rng.snapshot().equals(oracle.snapshot());
+                    for(int i=0;i<9;i++)assert java.util.Objects.equals(f.players.stock.inventory().slot(i,0),overlap[i]);
+                    var before=f.live.blockEntity(CHEST).orElseThrow();var beforeRng=rng.snapshot();
+                    for(String cmd:List.of("item replace block 2 -60 2 container.1 from block 1026 -60 2 hotbar.* lent:reference",
+                            "item fill block 2 -60 2 container.* from block 1026 -60 2 hotbar.* lent:context",
+                            "item override block 2 -60 2 container.* from entity Steve hotbar.* lent:absent"))
+                        reply(f.execute(cmd),"commands.generic.failed");
+                    assert f.execute("item replace block 2 -60 2 container.1 from entity Steve hotbar.* lent:random_count",1,true).isEmpty();
+                    assert before.equals(f.live.blockEntity(CHEST).orElseThrow())&&beforeRng.equals(rng.snapshot());
+                    // Last real player destination must be the modified
+                    // source, not a sentinel reset for a subsequent block row.
+                    oracle=WorldgenRandom.Legacy.fromState(rng.snapshot());
+                    for(int i=0;i<27;i++){
+                        expectedPlayer[i]=null;
+                        if(i<9){
+                            int count=1+oracle.nextInt(3);
+                            if(original[i]!=null)expectedPlayer[i]=new Stack(original[i].item(),count,List.of());
+                        }
+                    }
+                    reply(f.execute("item override entity Steve inventory.* from block 1026 -60 2 hotbar.* lent:random_count"),
+                            "commands.item.entity.replace.success.single",27);
+                    assert rng.snapshot().equals(oracle.snapshot());
+                    for(int i=0;i<27;i++)assert java.util.Objects.equals(f.players.stock.inventory().slot(i+9,0),expectedPlayer[i]);
+
+                    // Capture final actual stock owner inventory through its
+                    // established save serializer into a separately owned fixture
+                    // UUID (no synthetic cohort checkpoint claim).
+                    var pose=PlayerSaveFiles.withPose(new CompoundTag(Map.of()),WORLD,
+                            new SavedPlayerPosition.Position(2,-60,0),new SavedPlayerPosition.Rotation(0,0));
+                    saves.save(id,saves.stockInventory().write(pose,f.players.stock.inventory(),0));
+                }
+            }
+        }
+        var saved=(ListTag)reopened(root,A,CHEST).children().get("Items");var slots=new Stack[27];
+        for(Tag row:saved.elements()){
+            var held=(CompoundTag)row;int n=((ByteTag)held.children().get("Slot")).value();
+            slots[n]=StockItemData.fromSavedPlay(held).stack();
+        }
+        assert java.util.Arrays.equals(slots,expectedBlock):"cold destination slots";
+        var unchanged=(ListTag)reopened(root,B,BARREL).children().get("Items");
+        var sourceSlots=new Stack[9];
+        for(Tag row:unchanged.elements()){
+            var held=(CompoundTag)row;int n=((ByteTag)held.children().get("Slot")).value();
+            sourceSlots[n]=StockItemData.fromSavedPlay(held).stack();
+        }
+        assert java.util.Arrays.equals(sourceSlots,original):"cold copy source slots";
+        var cold=saves.stockInventory().restore(saves.load(id).orElseThrow().data());
+        for(int i=0;i<27;i++)assert java.util.Objects.equals(cold.slot(i+9,0),expectedPlayer[i]);
+        System.out.println("12 actual copy branches/36 response bodies, 135 source draws including unused, overlapping and final player save, two physical Anvil regions and 27 explicit stock player saved slots exact");
     }
 
     private static void guards(Fixture f)throws Exception{
@@ -408,6 +538,7 @@ public final class StockBlockItemCommandTest {
             var coldItems=(ListTag)reopened(world,B,BARREL).children().get("Items");
             assert coldItems.elements().stream().filter(v->v instanceof CompoundTag c&&c.children().get("Slot").equals(new ByteTag((byte)1)))
                     .map(v->StockItemData.fromSavedPlay((CompoundTag)v).stack()).findFirst().orElseThrow().equals(item("cooked_beef",9));
+            namedCopies(temp.resolve("copies"),assets,registry);
             tree();
         }finally{try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
         System.out.println("native chest/barrel item commands: two real regions, duplicate-free viewer deltas, slot provider and live inline and named modifiers, exact selected suggestion bodies, cold pack replacement, source cuts, refusal/loot guards and persisted reopen");

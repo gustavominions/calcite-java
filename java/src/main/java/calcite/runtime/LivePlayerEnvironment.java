@@ -17,7 +17,15 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Environmental state of an ordinary ticketed player, sampled on the world owner. */
 final class LivePlayerEnvironment {
-    record Rules(boolean drowning, boolean fire, boolean fall) {}
+    record Rules(boolean drowning, boolean fire, boolean fall) {
+        private static final Rules[] MASKS=new Rules[8];
+        static { for(int mask=0;mask<8;mask++)MASKS[mask]=new Rules((mask&1)!=0,(mask&2)!=0,(mask&4)!=0); }
+        int mask(){return (drowning?1:0)|(fire?2:0)|(fall?4:0);}
+        static Rules mask(int mask){
+            if(mask<0||mask>=MASKS.length)throw new IllegalArgumentException("invalid environmental rule mask");
+            return MASKS[mask];
+        }
+    }
     private enum Contact {
         NONE(0,false), CACTUS(1,false), CAMPFIRE(1,true), SOUL_CAMPFIRE(2,true);
         final float damage;

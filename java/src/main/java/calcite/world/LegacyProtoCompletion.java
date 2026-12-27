@@ -114,7 +114,7 @@ final class LegacyProtoCompletion {
      * actual no-placement proof is required from the generator. */
     private static boolean structuredGapReferenceSource(ChunkNbtDocument doc){
         var f=doc.tag().children();
-        if(!(f.get("retrogen") instanceof CompoundTag r)||!pastSpawnRetrogen(r)
+        if(!(f.get("retrogen") instanceof CompoundTag r)||!pastFeaturesRetrogen(r)
                 ||!new ByteTag((byte)1).equals(r.children().get("has_below_zero_retrogen"))
                 ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(r.children().keySet())
                 ||!structuredFields(f.get("structures")))return false;
@@ -219,6 +219,9 @@ final class LegacyProtoCompletion {
         if(target.equals("biomes"))return seen.contains("biomes")?target:"";
         return seen.contains("terrain")&&(target.equals("terrain")||seen.contains("features"))?target:"";
     }
+    private static boolean pastFeaturesRetrogen(CompoundTag retro) {
+        return Set.of("features","initialize_light","light","spawn","full").contains(retrogenTarget(retro));
+    }
     private static boolean pastSpawnRetrogen(CompoundTag retro) {
         return Set.of("spawn","full").contains(retrogenTarget(retro));
     }
@@ -259,10 +262,11 @@ final class LegacyProtoCompletion {
     static boolean structuredDecoratedRetrogenSource(ChunkNbtDocument doc,int minY,int sections){
         var f=doc.tag().children();
         if(!Set.of("features","initialize_light").contains(path(f.get("status")))
-                ||!(f.get("retrogen") instanceof CompoundTag retro)||!pastSpawnRetrogen(retro)
+                ||!(f.get("retrogen") instanceof CompoundTag retro)||!pastFeaturesRetrogen(retro)
                 ||!new ByteTag((byte)1).equals(retro.children().get("has_below_zero_retrogen"))
                 ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(retro.children().keySet())
                 ||!parkedRetrogen(doc,minY,sections,true)
+                ||parkedNeedsSpawnProof(doc)&&!canonicalReachedMetadata(doc)
                 ||!new ByteTag((byte)0).equals(f.get("isLightOn"))
                 ||!(f.get("Heightmaps") instanceof CompoundTag maps)
                 ||maps.children().size()!=WorldChunk.Heightmap.values().length)return false;
@@ -425,7 +429,7 @@ final class LegacyProtoCompletion {
         if(proof==null||!proof.adapted()||!proof.position().equals(source.position())
                 ||!proof.structures().equals(source.tag().children().get("structures"))
                 ||!structuredGapSource(source,dim.minY(),dim.sections()))return Optional.empty();
-        return parkAtInitializeLight(source,body,dim,false,false,proof);
+        return parkAtInitializeLight(source,body,dim,initialStockSpawnEmpty(proof.seed(),source.position()),false,proof);
     }
 
     private static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
@@ -472,7 +476,8 @@ final class LegacyProtoCompletion {
             heights.put(kind.name(),new LongArrayTag(world.heightWords(kind)));
         fields.put("Heightmaps",new CompoundTag(heights));
         var result=source.withTag(new CompoundTag(fields));
-        boolean accepted=gapProof!=null?structuredDecoratedRetrogenSource(result,dim.minY(),dim.sections())
+        boolean accepted=gapProof!=null?(reached?structuredReachedDecorationSource(result,dim.minY(),dim.sections())
+                :structuredDecoratedRetrogenSource(result,dim.minY(),dim.sections()))
                 :reached?(lostTerrain?ordinaryDecoratedDependency(result,dim.minY(),dim.sections())
                 :reachedLegacyDecoration(result,dim.minY(),dim.sections())):parkedRetrogen(result,dim.minY(),dim.sections());
         return accepted?Optional.of(result):Optional.empty();
@@ -675,6 +680,7 @@ final class LegacyProtoCompletion {
                         SavedChunkFeed.Dimension dim,FreshWorldTerrain.StructureProof proof)throws IOException{
         var lit=generated.document();
         if(proof==null||!(structuredDecoratedRetrogenSource(source,dim.minY(),dim.sections())
+                    &&(!parkedNeedsSpawnProof(source)||initialStockSpawnEmpty(proof.seed(),source.position()))
                 ||structuredReachedDecorationSource(source,dim.minY(),dim.sections())&&initialStockSpawnEmpty(proof.seed(),source.position()))
                 ||!proof.adapted()||!source.position().equals(proof.position())||!source.position().equals(lit.position())
                 ||!proof.structures().equals(source.tag().children().get("structures"))
@@ -772,6 +778,7 @@ final class LegacyProtoCompletion {
     static ChunkNbtDocument mergeStructuredGap(ChunkNbtDocument source,FreshStockLighting.Generated result,
                          SavedChunkFeed.Dimension dimension,FreshWorldTerrain.StructureProof proof)throws IOException{
         if(!structuredGapSource(source,dimension.minY(),dimension.sections())||proof==null||!proof.adapted()
+                ||parkedNeedsSpawnProof(source)&&!initialStockSpawnEmpty(proof.seed(),source.position())
                 ||!proof.position().equals(source.position())||!proof.structures().equals(source.tag().children().get("structures"))
                 ||!emptyList(result.document().tag().children().get("block_entities"))||!result.pois().isEmpty())
             throw new IOException("retrogen village gap lost its immutable source");

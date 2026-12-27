@@ -229,7 +229,7 @@ public final class StockLootRecipeCommands {
                     java.util.random.RandomGenerator random=null;
                     if(in.more()){
                         var loot=world.blockLoot().orElseThrow(()->new IllegalArgumentException("loot unavailable"));
-                        change=loot.commandModifier(in.take());
+                        change=loot.selectedCommandModifier(in.take());
                         random=world.commandLootRandom(source.dimension()).orElseThrow(()->new IllegalArgumentException("level random unavailable"));
                     }
                     // Native items_from reads every source before any destination writes.

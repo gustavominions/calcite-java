@@ -741,6 +741,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
             vitals = new StockPlayVitals(joined.savedData(),new LivePlayerEnvironment.Rules(
                     prepared.environmentalDamage("drowning_damage"),prepared.environmentalDamage("fire_damage"),
                     prepared.environmentalDamage("fall_damage")),()->motion.snapshot().profile().mode());
+            vitals.bindEnvironmentRules(ticketWorld::stockEnvironmentalDamageRules);
             if(vitals.health()<=0){
                 var mode=motion.snapshot().profile().mode();
                 if(mode!=AuthoritativeMovement.Mode.SURVIVAL&&mode!=AuthoritativeMovement.Mode.ADVENTURE)

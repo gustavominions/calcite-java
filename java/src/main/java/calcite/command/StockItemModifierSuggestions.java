@@ -14,7 +14,7 @@ public final class StockItemModifierSuggestions {
             int permission,Supplier<List<String>> names){
         if(permission<2||permission>4||request.command().length()>32500)return Optional.empty();
         String command=request.command(),text=command.startsWith("/")?command.substring(1):command;
-        if(!text.startsWith("item modify ")&&!(text.startsWith("execute ")&&text.contains(" item modify ")))return Optional.empty();
+        if(!text.startsWith("item ")&&!(text.startsWith("execute ")&&text.contains(" item ")))return Optional.empty();
         CommandParser.CompletionCursor at;
         try{at=CommandParser.completionCursor(command,permission,name->null);}
         catch(CommandParser.UnsupportedArgument unsupported){return Optional.empty();}
@@ -23,7 +23,8 @@ public final class StockItemModifierSuggestions {
         var tail=path.subList(offset,path.size());
         boolean entity=at.parent()==1745&&tail.equals(List.of(1648,1742,1743,1744,1745));
         boolean block=at.parent()==1749&&tail.equals(List.of(1648,1742,1747,1748,1749));
-        if(!entity&&!block)return Optional.empty();
+        CopyRoute copy=entity||block?null:copyRoute(at.parent(),tail);
+        if(!entity&&!block&&copy==null)return Optional.empty();
         int start=at.start();String typed=command.substring(start);
         if(typed.indexOf(' ')>=0||typed.startsWith("{")||typed.startsWith("[")||typed.startsWith("#")
                 ||typed.startsWith("\"")||typed.startsWith("'"))return Optional.empty();
@@ -32,9 +33,35 @@ public final class StockItemModifierSuggestions {
         // for its physical ranges and recognized stock block/hand/craft slots.
         String before=command.substring(0,start).stripTrailing();
         String slot=before.substring(before.lastIndexOf(' ')+1);
-        if(!admittedSlot(slot,block))return Optional.empty();
+        if(copy==null){
+            if(!admittedSlot(slot,block))return Optional.empty();
+        }else {
+            if(!admittedSource(slot,copy.sourceBlock))return Optional.empty();
+            int from=before.lastIndexOf(" from ");
+            if(from<0)return Optional.empty();
+            String destination=before.substring(0,from).stripTrailing();
+            String targetSlot=destination.substring(destination.lastIndexOf(' ')+1);
+            if(!admittedSlot(targetSlot,copy.targetBlock))return Optional.empty();
+        }
         return StockMaterialSuggestions.reply(request,start,StockMaterialSuggestions.resources(
                 typed,names.get(),StockMaterialSuggestions.LIMIT));
+    }
+    private record CopyRoute(boolean targetBlock,boolean sourceBlock){}
+    private static CopyRoute copyRoute(int parent,List<Integer> tail){
+        // Each native replace/fill/override subtree has 31 nodes and exactly
+        // four projected copy branches. Validate the complete path, not merely
+        // a matching last token or an unowned slot-source argument.
+        for(int op:new int[]{1649,1680,1711})for(boolean dst:new boolean[]{false,true})for(boolean src:new boolean[]{false,true}){
+            int d=op+(dst?16:1), f=d+3, s=f+(src?5:1), slots=s+2;
+            if(parent==slots&&tail.equals(List.of(1648,op,d,d+1,d+2,f,s,s+1,slots)))
+                return new CopyRoute(dst,src);
+        }
+        return null;
+    }
+    private static boolean admittedSource(String slot,boolean block){
+        return admittedSlot(slot,block)||!block&&(slot.equals("contents")||slot.equals("weapon.*")
+                ||slot.equals("player.crafting.*")||slot.equals("saddle")
+                ||slot.matches("armor\\.(head|chest|legs|feet|body)"));
     }
     private static boolean admittedSlot(String slot,boolean block){
         return slot.matches("hotbar\\.([0-8]|\\*)")

@@ -573,8 +573,7 @@ public final class StockBlockLoot {
     CommandModifier commandModifier(String argument){
         return commandModifier(argument,false);
     }
-    /** Direct item modify route only; the separate copy/provider routes
-     * retain their existing inline-only operand until separately proven. */
+    /** The existing item modify and source-copy/provider routes only. */
     CommandModifier selectedCommandModifier(String argument){
         return commandModifier(argument,true);
     }

@@ -802,8 +802,16 @@ public final class StructuredLitRetrogenResumeTest {
         check(Arrays.equals(got.document().bytes(),expected.document().bytes())&&Arrays.equals(got.packet().encode(),expected.packet().encode()),
                 "positive border FULL differs from independent direct source");
     }
+    private static ChunkNbtDocument retarget(ChunkNbtDocument source,String target){
+        var marker=new LinkedHashMap<>(((CompoundTag)source.tag().children().get("retrogen")).children());
+        marker.put("target_status",new StringTag("minecraft:"+target));
+        if(target.equals("terrain"))marker.put("statuses_to_rerun",new ListTag(8,List.of(
+                new StringTag("minecraft:biomes"),new StringTag("minecraft:terrain"))));
+        if(target.equals("biomes"))marker.put("statuses_to_rerun",new ListTag(8,List.of(new StringTag("minecraft:biomes"))));
+        return with(source,"retrogen",new CompoundTag(marker));
+    }
     private static void positiveBorder(SurfaceAssets surfaces,CarverAssets carvers,Path facts,
-                    StockWorldGeneration.Structures assets,ClimateBiomeSource source,FreshWorldTerrain oldWorld)throws Exception{
+                    StockWorldGeneration.Structures assets,ClimateBiomeSource source,FreshWorldTerrain oldWorld,String target)throws Exception{
         var at=new ChunkPos(6,7);var root=Files.createTempDirectory("positive-village-border");
         try{
             SavedWorldStartTest.setUp(root);settings(root);var folder=root.resolve("dimensions/minecraft/overworld/region");
@@ -838,6 +846,17 @@ public final class StructuredLitRetrogenResumeTest {
                     var resumed=(TicketedStockChunks.SavedRead.Resume)storage.readForTicket(at,new AtomicBoolean(true),gen,null);
                     expected=resumed.finish().save(drainGap(at,resumed)).orElseThrow();
                 }
+                if(!target.equals("full")){
+                    original=retarget(original,target);write(folder,original);
+                    check(LegacyProtoCompletion.structuredGapSource(original,-64,24)
+                            &&LegacyProtoCompletion.initialStockSpawnEmpty(43,at)
+                            &&LegacyProtoCompletion.parkedNeedsSpawnProof(original),"actual pre-SPAWN positive gap source");
+                    try(var owner=SavedWorldStart.open(root)){
+                        owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var storage=disk(owner,gen);
+                        var resumed=(TicketedStockChunks.SavedRead.Resume)storage.readForTicket(at,new AtomicBoolean(true),gen,null);
+                        compareFull(resumed.finish().save(drainGap(at,resumed)).orElseThrow(),expected);
+                    }
+                }
                 write(folder,original);
                 // Physical level34 completed then withdrawn: actual owner parks the center.
                 var parkWitness=new BorderWitness();
@@ -851,11 +870,15 @@ public final class StructuredLitRetrogenResumeTest {
                     }
                 }
                 var parked=ChunkNbtDocument.read(read(folder,at));
+                boolean reached=Set.of("features","initialize_light").contains(target);
                 check(parkWitness.proofs==1&&parkWitness.features==1&&parkWitness.parks==1
-                        &&LegacyProtoCompletion.structuredDecoratedRetrogenSource(parked,-64,24)
+                        &&(reached?LegacyProtoCompletion.structuredReachedDecorationSource(parked,-64,24)
+                            :LegacyProtoCompletion.structuredDecoratedRetrogenSource(parked,-64,24))
                         &&parked.status().orElse("").equals("minecraft:initialize_light")
                         &&parked.tag().children().get("structures").equals(proof.structures())
-                        &&parked.tag().children().get("retrogen").equals(original.tag().children().get("retrogen")),"positive physical decorated park");
+                        &&(reached?!parked.tag().children().containsKey("retrogen")
+                            :parked.tag().children().get("retrogen").equals(original.tag().children().get("retrogen"))),
+                        "positive physical decorated park");
                 var renewWitness=new BorderWitness();
                 try(var owner=SavedWorldStart.open(root)){
                     owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
@@ -874,7 +897,7 @@ public final class StructuredLitRetrogenResumeTest {
                     owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);
                     compareFull(disk(owner,gen).load(at).orElseThrow(),expected);
                 }
-                if(!parkedTerrain){
+                if(!parkedTerrain&&target.equals("full")){
                     var outer=new ChunkPos(at.x()-8,at.z()-8);var before=ChunkNbtDocument.read(halo.get(outer));
                     // Direct held positive FULL must reuse the feature pass.
                     for(boolean stale:List.of(false,true)){
@@ -910,12 +933,38 @@ public final class StructuredLitRetrogenResumeTest {
                         if(control==2)write(folder,before);
                     }
                 }
+                if(target.equals("features")&&!parkedTerrain){
+                    for(String unsupported:List.of("biomes","terrain"))
+                        check(!LegacyProtoCompletion.structuredGapSource(retarget(original,unsupported),-64,24),
+                                "positive gap unrestricted feature target admitted");
+                    // Same stock old refs, but active seed has a real positive
+                    // original-mob draw. Refuse instead of removing its obligation.
+                    check(!LegacyProtoCompletion.initialStockSpawnEmpty(14,at),"actual positive original-mob draw");
+                    settings(root,14);write(folder,original);
+                    var denied=new BorderWitness();
+                    try(var owner=SavedWorldStart.open(root)){
+                        owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var storage=denied.observe(disk(owner,gen));
+                        var graph=new ChunkDistanceManager();var jobs=new BorderJobs();
+                        try(var chunks=new TicketedStockChunks(graph,storage,gen,jobs,true,TICKS,()->0L)){
+                            heldBorder(graph,at,chunks,jobs);
+                            check(denied.proofs==0&&denied.features==0,"positive original mob pre-SPAWN border acquired work");
+                            try{triggerFull(graph,at,chunks,jobs);throw new AssertionError("positive original mob early gap published");}
+                            catch(IOException refused){
+                                Throwable reason=refused;boolean found=false;
+                                while(reason!=null){if(reason.getMessage()!=null&&reason.getMessage().contains("empty initial-mob proof"))found=true;reason=reason.getCause();}
+                                check(found,refused.toString());
+                            }
+                            check(Arrays.equals(read(folder,at),original.bytes()),"early positive mob source changed");
+                        }
+                    }finally{settings(root,43);}
+                }
                 for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"positive border wrote neighbor");
-                System.out.println("positive "+(parkedTerrain?"TERRAIN":"preterrain")+" level34 physical park "+parked.bytes().length+
+                System.out.println("positive "+(parkedTerrain?"TERRAIN":"preterrain")+" target "+target+" level34 physical park "+parked.bytes().length+
                         " bytes, cold/reheld FULL "+expected.document().bytes().length+"/"+expected.packet().encode().length+
                         " exact, one feature then zero rehold features, 288 FULL slots unchanged");
             }
-            System.out.println("positive border: 2 parks/cold/rehold FULL, direct held + stale renewal, 3 withdrawn/stale controls");
+            System.out.println("positive border: 2 parks/cold/rehold FULL, target "+target+
+                    (target.equals("full")?", direct held + stale renewal, 3 withdrawn/stale controls":", exact past-features empty original-mob proof"));
         }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 
@@ -933,7 +982,8 @@ public final class StructuredLitRetrogenResumeTest {
         var dec=decoratedStage(full,cols.get(CENTER),"initialize_light","full");
         var feature=decoratedStage(full,cols.get(CENTER),"features","spawn");
         var litStages=List.of(litStage(full,"light","spawn"),lit,litStage(full,"spawn","full"),without(lit,"retrogen"));
-        var decStages=List.of(feature,dec,without(feature,"retrogen"),without(dec,"retrogen"));
+        var decStages=List.of(feature,dec,without(feature,"retrogen"),without(dec,"retrogen"),
+                retarget(feature,"initialize_light"),retarget(feature,"light"),retarget(dec,"light"));
         check(LegacyProtoCompletion.initialStockSpawnEmpty(SEED,CENTER),"actual reached positive stock empty seed");
         var expected=new FreshStockLighting.Full(SavedChunkFeed.decodeStock(full,BOUNDS).packet(),TICKS.read(CENTER,full.tag()),full);
         check(Arrays.equals(expected.packet().encode(),packet),"independent positive full packet");
@@ -1020,7 +1070,7 @@ public final class StructuredLitRetrogenResumeTest {
                 }
             }finally{write(folder,ChunkNbtDocument.read(halo.get(unsafeAt)));}
         }
-        System.out.println("positive stage borders: eight physical withdrawal/cold/rehold FULL pairs, two stale halo and two positive original-mob controls");
+        System.out.println("positive stage borders: eleven physical withdrawal/cold/rehold FULL pairs, two stale halo and two positive original-mob controls");
     }
 
     public static void main(String... args)throws Exception{
@@ -1036,7 +1086,12 @@ public final class StructuredLitRetrogenResumeTest {
         if(args.length==1&&args[0].equals("gap")){gap(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
         if(args.length==1&&args[0].equals("empty_start")){emptyRetainedStarts(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
         if(args.length==1&&args[0].equals("positive_border")){
-            positiveBorder(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;
+            positiveBorder(surfaces,carvers,facts,assets,source,world,"full");System.out.println("ok");return;
+        }
+        if(args.length==1&&args[0].equals("positive_early_border")){
+            for(String target:List.of("features","initialize_light","light"))
+                positiveBorder(surfaces,carvers,facts,assets,source,world,target);
+            System.out.println("ok");return;
         }
         if(args.length==1&&args[0].equals("saved_gap")){
             retainedJigsawGap(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;

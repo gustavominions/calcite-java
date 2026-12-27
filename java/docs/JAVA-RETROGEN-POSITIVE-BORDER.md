@@ -98,3 +98,48 @@ sources. This closes the supported marked and reached positive
 saved-stage level-34 lifecycle, not native arbitrary historical
 structure placement, positive original mobs, writable partial
 neighbors, or the general native scheduler/park-all-neighbor owner.
+
+## Retrogen target before SPAWN but after feature generation
+
+Native `src/server/chunk_jobs.calx` derives `Retro.past_features`
+and `Retro.past_spawn` independently (the actual source-extraction
+witnesses are described in JAVA-RETROGEN-INITIALIZE-LIGHT.md and
+JAVA-RETROGEN-LIT-RESUME.md). The positive no-placement village gap
+may use the same below-zero-only feature fence when its target is
+FEATURES, INITIALIZE_LIGHT or LIGHT. In each case the original mob
+step must be proved empty by the actual current stock generator's
+seed. The positive proof, storage admission, final merge and park
+all retain this restriction; decorated early targets also require
+the canonical old-world range. BIOMES/TERRAIN targets do not use
+this path because their unrestricted feature work is a different
+ownership problem.
+
+On level-34 withdrawal the actual native `parked_with` rule clears
+the marker for FEATURES/INITIALIZE_LIGHT (now reached) and retains
+it for LIGHT. The resulting positive decorated physical body
+returns through the existing marked or reached holder and performs
+only pending light work. No new chunk, structure placement,
+neighbor/sidecar write, or positive-mob generation is admitted.
+
+`PositiveEarlyRetrogenBorderTest` checks all six combinations
+of the preterrain/parked TERRAIN positive old village source and
+the three targets. Each direct completion and the cold/re-held
+level-33 completion independently equal the earlier marked FULL
+reference, with no difference in raw document or packet bytes.
+
+| target | preterrain park | TERRAIN park |
+| --- | ---: | ---: |
+| FEATURES | 16,837 | 17,582 |
+| INITIALIZE_LIGHT | 16,837 | 17,582 |
+| LIGHT | 16,991 | 17,736 |
+
+Each preterrain FULL is 50,090 NBT /46,256 packet bytes; each
+TERRAIN FULL is 50,796 /46,773. Old starts remain immutable, the
+feature turn runs once and never on rehold, all 288 other physical
+FULL inputs remain byte-identical. The seed-14 positive original-mob
+draw on the same saved village gap cannot reach the border owner
+or be promoted. BIOMES/TERRAIN target shape controls remain outside
+the admitted positive gap. The independent positive saved-stage
+border fixture also covers the three already-decorated marked
+early-target rows, expanding its exact withdrawal/cold/rehold
+cases from eight to eleven.

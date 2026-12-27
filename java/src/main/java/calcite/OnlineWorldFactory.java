@@ -325,6 +325,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public boolean stockNaturalRegeneration(boolean saved){
                 return stockSelectorOwner?rules.flag("natural_health_regeneration"):saved;
             }
+            @Override public int stockEnvironmentalDamageRules(int savedMask){
+                if(!stockSelectorOwner)return savedMask;
+                var values=rules.snapshot().values();
+                return (values.get("drowning_damage")!=0?1:0)|
+                        (values.get("fire_damage")!=0?2:0)|(values.get("fall_damage")!=0?4:0);
+            }
             @Override public java.util.OptionalInt stockSleepingPercentage(String dimension){
                 return stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockTimeMarkersAvailable()
                         &&save.stockDefaultClock(dimension).filter("minecraft:overworld"::equals).isPresent()
