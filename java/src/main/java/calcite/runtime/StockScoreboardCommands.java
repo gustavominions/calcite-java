@@ -406,13 +406,42 @@ public final class StockScoreboardCommands {
         return switch(op){case "=","><" -> b;case "+=" -> a+b;case "-=" -> a-b;case "*=" -> a*b;
             case "/=" -> Math.floorDiv(a,b);case "%=" -> Math.floorMod(a,b);case "<" -> Math.min(a,b);default -> Math.max(a,b);};
     }
-    private static void stageOperationScore(Map<ScoreKey,CompoundTag> edits,ScoreKey key,CompoundTag score,
-            int after,boolean tracked,List<byte[]> packets)throws IOException{
-        if(value(score)==after)return;
-        var changed=with(score,"Score",new IntTag(after));
+    private boolean stageOperationScore(Map<ScoreKey,CompoundTag> edits,ScoreKey key,CompoundTag score,
+            int after,boolean fresh,boolean tracked,List<byte[]> packets)throws IOException{
+        if(!fresh&&value(score)==after)return false;
+        var changed=value(score)==after?score:!scores.containsKey(key)?newOperationScore(key,after):with(score,"Score",new IntTag(after));
         edits.put(key,changed);
         if(tracked)packets.add(new SetScore(key.holder,key.objective,after,Optional.ofNullable(changed.children().get("display")),
                 formatOnWire(changed.children().get("format"))).encode());
+        // Native set_value returns changed even when untracked, consuming
+        // the target ScoreAccess's fresh obligation on its first set.
+        return true;
+    }
+    private boolean touchOperationScore(Map<ScoreKey,CompoundTag> edits,ScoreKey key){
+        if(edits.containsKey(key)||scores.containsKey(key))return false;
+        edits.put(key,newOperationScore(key,0));
+        return true;
+    }
+    private static CompoundTag newOperationScore(ScoreKey key,int value){
+        // Native score_tag: default zero omitted, locked true, with the
+        // actual JavaHashMap field order rather than unspecified Map.of.
+        var fields=new HashMap<String,Tag>();
+        fields.put("Name",new StringTag(key.holder));
+        fields.put("Objective",new StringTag(key.objective));
+        if(value!=0)fields.put("Score",new IntTag(value));
+        fields.put("Locked",new ByteTag((byte)1));
+        return new CompoundTag(fields);
+    }
+    private static boolean ordinaryOperationTarget(String token){
+        // Missing score row admission is only for the already supported
+        // literal/wildcard or ordinary player-holder selection. Native UUID
+        // lookup, entity ownership and other dynamic selections are not
+        // approximated as new fake holders.
+        if(token.equals("*")||token.equals("@a")||token.equals("@s"))return true;
+        if(!token.matches("[#A-Za-z0-9_.+-]+"))return false;
+        if(token.startsWith("#"))return true;
+        try{java.util.UUID.fromString(token);return false;}
+        catch(IllegalArgumentException notUuid){return true;}
     }
     private static CompoundTag newScore(String holder,String objective) {
         return new CompoundTag(Map.of("Name",new StringTag(holder),"Objective",new StringTag(objective),
@@ -451,6 +480,67 @@ public final class StockScoreboardCommands {
                 "value",new StringTag(name))));
         return new TranslatableText.Text(new TranslatableText("chat.square_brackets",Optional.empty(),
                 List.of(new TranslatableText.Text(new CompoundTag(fields)))).toNbt());
+    }
+    // Native ComponentUtils.formatList: literal siblings stay strings in
+    // the mixed NbtOps list, while only the separators carry gray style.
+    // Unlike the older flattened text, each objective keeps its own hover.
+    private static Tag scoreboardList(List<Tag> values){
+        if(values.isEmpty())return new StringTag("");
+        if(values.size()==1)return values.getFirst();
+        var parts=new ArrayList<Tag>(2*values.size()-1);
+        var separator=new HashMap<String,Tag>();
+        separator.put("text",new StringTag(", "));separator.put("color",new StringTag("gray"));
+        Tag gray=new CompoundTag(separator);
+        for(Tag value:values){
+            if(!parts.isEmpty())parts.add(gray);
+            parts.add(value);
+        }
+        var fields=new HashMap<String,Tag>();
+        fields.put("text",new StringTag(""));
+        fields.put("extra",calcite.command.BlockSavedText.list(parts));
+        return new CompoundTag(fields);
+    }
+    private static CompoundTag listingHover(Tag component,String name){
+        // Component.to_nbt writes contents/siblings, then style, through
+        // native JavaHashMap. Keep the existing text and replace its hover.
+        var fields=new HashMap<String,Tag>();
+        Map<String,Tag> saved=component instanceof CompoundTag compound?compound.children():Map.of();
+        // Reinsert contents and styles in source order; simply putAll on
+        // an existing hash traversal can reorder colliding style keys.
+        var style=List.of("color","shadow_color","bold","italic","underlined","strikethrough","obfuscated","click_event",
+                "hover_event","insertion","font");
+        if(component instanceof CompoundTag){
+            for(var e:saved.entrySet())if(!style.contains(e.getKey())&&!e.getKey().equals("extra"))
+                fields.put(e.getKey(),e.getValue());
+            if(saved.containsKey("extra"))fields.put("extra",saved.get("extra"));
+            for(String key:style.subList(0,8))if(saved.containsKey(key))fields.put(key,saved.get(key));
+        }else if(component instanceof StringTag literal)fields.put("text",literal);
+        else{
+            fields.put("text",new StringTag(""));
+            fields.put("extra",component);
+        }
+        var hover=new HashMap<String,Tag>();
+        hover.put("action",new StringTag("show_text"));hover.put("value",new StringTag(name));
+        fields.put("hover_event",new CompoundTag(hover));
+        for(String key:style.subList(9,style.size()))if(saved.containsKey(key))fields.put(key,saved.get(key));
+        return new CompoundTag(fields);
+    }
+    private static TranslatableText.Text listingObjective(String name,CompoundTag obj){
+        Tag shown=title(obj,name);
+        try{shown=StockTeamText.canonical(shown);}
+        catch(IllegalArgumentException unsupported){/* retain the existing saved display */}
+        return new TranslatableText.Text(new TranslatableText("chat.square_brackets",Optional.empty(),
+                List.of(new TranslatableText.Text(listingHover(shown,name)))).toNbt());
+    }
+    private TranslatableText.Text listingHolder(String target,String holder,List<PreparedCohortService.Player> players){
+        // A literal fake/offline name has no native getFeedbackDisplayName
+        // decoration. Reuse the already admitted live player's name view.
+        if(!target.startsWith("#"))for(var p:players)if(p.name().equals(holder)){
+            var names=StockChatNames.context(chatData(),players,ignored->Optional.empty());
+            var shown=names.player(p);
+            if(shown.isPresent())return new TranslatableText.Text(listingHover(shown.orElseThrow(),holder));
+        }
+        return text(holder);
     }
     private Optional<List<byte[]>> trigger(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
@@ -739,8 +829,17 @@ public final class StockScoreboardCommands {
         var previous=tracked();
         try {
             if(group.equals("objectives")) {
-                if(verb.equals("list"))return objectives.isEmpty()?reply(feedback,false,"commands.scoreboard.objectives.list.empty"):
-                        reply(feedback,false,"commands.scoreboard.objectives.list.success",number(objectives.size()),text(String.join(", ",objectives.keySet())));
+                if(verb.equals("list")){
+                    if(objectives.isEmpty())return reply(feedback,false,"commands.scoreboard.objectives.list.empty");
+                    if(!feedback)return Optional.of(List.of());
+                    // Native all_objectives traverses the objective hash
+                    // table, not insertion order. Each title is formatted.
+                    var names=suggestionNames.names();
+                    var shown=new ArrayList<Tag>(names.size());
+                    for(String name:names)shown.add(listingObjective(name,objectives.get(name)).value());
+                    return reply(true,false,"commands.scoreboard.objectives.list.success",number(names.size()),
+                            new TranslatableText.Text(scoreboardList(shown)));
+                }
                 if(verb.equals("setdisplay")) {
                     String slotName=in.take();var display=slot(slotName);
                     if(display==null)return Optional.empty();
@@ -819,8 +918,10 @@ public final class StockScoreboardCommands {
             if(!group.equals("players"))return Optional.empty();
             if(verb.equals("list")&&!in.more()) {
                 var names=holderNames.ascending();
-                return names.isEmpty()?reply(feedback,false,"commands.scoreboard.players.list.empty"):
-                        reply(feedback,false,"commands.scoreboard.players.list.success",number(names.size()),text(String.join(", ",names)));
+                if(names.isEmpty())return reply(feedback,false,"commands.scoreboard.players.list.empty");
+                if(!feedback)return Optional.of(List.of());
+                return reply(true,false,"commands.scoreboard.players.list.success",number(names.size()),
+                        new TranslatableText.Text(scoreboardList(names.stream().map(n->(Tag)new StringTag(n)).toList())));
             }
             if(verb.equals("display"))return scoreVisual(in,feedback,source,players,access);
             String target=in.take();
@@ -831,8 +932,19 @@ public final class StockScoreboardCommands {
             if(verb.equals("list")) {
                 String h=who.getFirst();
                 var entries=scoresByHolder.get(h);
-                return entries==null||entries.isEmpty()?reply(feedback,false,"commands.scoreboard.players.list.entity.empty",text(h)):
-                        reply(feedback,false,"commands.scoreboard.players.list.entity.success",text(h),number(entries.size()));
+                if(!feedback)return Optional.of(List.of());
+                var shown=listingHolder(target,h,players);
+                if(entries==null||entries.isEmpty())return reply(true,false,"commands.scoreboard.players.list.entity.empty",shown);
+                // Native listPlayerScores emits one header followed by
+                // each objective/value pair in the holder's LinkedMap
+                // order. The owner-local index is that same live order.
+                var packets=new ArrayList<byte[]>(entries.size()+1);
+                packets.addAll(reply(true,false,"commands.scoreboard.players.list.entity.success",shown,number(entries.size())).orElseThrow());
+                for(var entry:entries){
+                    var objective=listingObjective(entry.objective,objectives.get(entry.objective));
+                    packets.addAll(reply(true,false,"commands.scoreboard.players.list.entity.entry",objective,number(value(scores.get(entry)))).orElseThrow());
+                }
+                return Optional.of(List.copyOf(packets));
             }
             String name=in.more()?in.take():null;
             var obj=name==null?null:objectives.get(name);
@@ -917,12 +1029,18 @@ public final class StockScoreboardCommands {
                     return reply(true,true,"commands.scoreboard.objectives.modify.readonly",text(name));
                 if(!List.of("=","+=","-=","*=","/=","%=","<",">","><").contains(op))return Optional.empty();
                 int total=0;
-                // Both score keys must already exist for the native
-                // changed-only path. The missing-source touch/lifetime
-                // and display-auto-update cases keep their older behavior.
-                boolean delta=!autoUpdate(obj)&&!autoUpdate(fromObj)
-                        &&who.stream().allMatch(h->scores.containsKey(new ScoreKey(h,name)))
+                // Native touch creates a locked zero target before the
+                // loop, then a locked zero source for each missing source
+                // access. Admitted ordinary static writable holders use
+                // that path; display-auto-update and missing read-only or
+                // dynamic holder keys retain their earlier admission.
+                boolean ordinaryMissing=ordinaryOperationTarget(target)&&ordinaryOperationTarget(from)
+                        &&!READ_ONLY.contains(str(fromObj,"CriteriaName","dummy"))
+                        &&(!target.equals("*")||who.stream().allMatch(h->scores.containsKey(new ScoreKey(h,name))||ordinaryOperationTarget(h)))
+                        &&(!from.equals("*")||sources.stream().allMatch(h->scores.containsKey(new ScoreKey(h,fromName))||ordinaryOperationTarget(h)));
+                boolean admittedKeys=ordinaryMissing||who.stream().allMatch(h->scores.containsKey(new ScoreKey(h,name)))
                         &&sources.stream().allMatch(h->scores.containsKey(new ScoreKey(h,fromName)));
+                boolean delta=!autoUpdate(obj)&&!autoUpdate(fromObj)&&admittedKeys;
                 if(delta){
                     var edits=new LinkedHashMap<ScoreKey,CompoundTag>();
                     var packets=new ArrayList<byte[]>();
@@ -930,8 +1048,10 @@ public final class StockScoreboardCommands {
                     boolean swap=op.equals("><");
                     for(String h:who){
                         var targetKey=new ScoreKey(h,name);
+                        boolean fresh=touchOperationScore(edits,targetKey);
                         for(String s:sources){
                             var sourceKey=new ScoreKey(s,fromName);
+                            boolean sourceFresh=touchOperationScore(edits,sourceKey);
                             var targetScore=edits.getOrDefault(targetKey,scores.get(targetKey));
                             var sourceScore=edits.getOrDefault(sourceKey,scores.get(sourceKey));
                             int a=value(targetScore),b=value(sourceScore);
@@ -943,8 +1063,9 @@ public final class StockScoreboardCommands {
                             // Native swaps target first, then source; every
                             // changed, shown result is delivered in that
                             // iteration order, even for repeated holders.
-                            stageOperationScore(edits,targetKey,targetScore,after,targetTracked,packets);
-                            if(swap)stageOperationScore(edits,sourceKey,sourceScore,a,sourceTracked,packets);
+                            boolean sent=stageOperationScore(edits,targetKey,targetScore,after,fresh,targetTracked,packets);
+                            fresh=fresh&&!sent;
+                            if(swap)stageOperationScore(edits,sourceKey,sourceScore,a,sourceFresh,sourceTracked,packets);
                         }
                         // The native tracked total adds each target's final
                         // value, not every intermediate source operation.

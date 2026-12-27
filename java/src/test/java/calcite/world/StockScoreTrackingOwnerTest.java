@@ -64,8 +64,7 @@ public final class StockScoreTrackingOwnerTest {
     private static List<String> holderIterator(StockScoreboardCommands board,Access access)throws Exception{
         var tag=feedback(board.execute("scoreboard players list",2,true,null,List.of(),access).orElseThrow());
         Tag value=((ListTag)tag.children().get("with")).elements().get(1);
-        if(value instanceof CompoundTag wrapper)value=wrapper.children().get("");
-        var result=new ArrayList<>(List.of(((StringTag)value).value().split(", ")));
+        var result=new ArrayList<>(StockScoreListingFixture.holderNames(value));
         // Native Scoreboard.holders reverses OpenHashMap's iterator;
         // scores_of uses the iterator itself.
         Collections.reverse(result);return result;

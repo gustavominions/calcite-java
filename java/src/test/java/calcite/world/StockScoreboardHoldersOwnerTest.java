@@ -55,7 +55,7 @@ public final class StockScoreboardHoldersOwnerTest {
             return;
         }
         if(!key(list).equals("commands.scoreboard.players.list.success")||
-                !new IntTag(want.split(", ").length).equals(arg(list,0))||!new StringTag(want).equals(arg(list,1)))
+                !new IntTag(want.split(", ").length).equals(arg(list,0))||!List.of(want.split(", ")).equals(StockScoreListingFixture.holderNames(arg(list,1))))
             throw new AssertionError(label+" got "+list+" expected "+want);
     }
     private static final class Owner {

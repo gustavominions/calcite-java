@@ -64,8 +64,7 @@ public final class StockTeamBulkOwnerTest {
         if(tag.children().get("extra") instanceof ListTag extra)tag=(CompoundTag)extra.elements().getFirst();
         eq(tag.children().get("translate"),new StringTag("commands.scoreboard.players.list.success"));
         Tag v=((ListTag)tag.children().get("with")).elements().get(1);
-        if(v instanceof CompoundTag wrapper)v=wrapper.children().get("");
-        return List.of(((StringTag)v).value().split(", "));
+        return StockScoreListingFixture.holderNames(v);
     }
     private static void snapshot(StockScoreboardCommands board,MessageDigest trace)throws Exception{
         for(byte[] body:board.joinSnapshot()){eq(Arrays.equals(body,PlayTeamPackets.decode(body).encode()),true);trace.update(body);}

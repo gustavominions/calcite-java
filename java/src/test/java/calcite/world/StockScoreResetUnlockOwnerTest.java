@@ -67,7 +67,7 @@ public final class StockScoreResetUnlockOwnerTest {
     }
     private static List<String> holderOrder(StockScoreboardCommands board,Access access)throws Exception{
         var tag=feedback(board.execute("scoreboard players list",2,true,ALICE,PLAYERS,access).orElseThrow());
-        return List.of(((StringTag)argument(tag,1)).value().split(", "));
+        return StockScoreListingFixture.holderNames(((ListTag)tag.children().get("with")).elements().get(1));
     }
     private static CompoundTag row(Path file,String holder,String objective)throws Exception{
         var root=(CompoundTag)WorldTimeFiles.document(WorldTimeFiles.Image.capture(file)).tag();

@@ -481,6 +481,9 @@ final class OnlineServer {
                             java.util.function.Supplier<List<PreparedCohortService.Player>> roster)throws IOException {
                         var recipe=calcite.command.StockRecipeArguments.suggestions(request,operatorLevel(player.id()),learnableRecipes);
                         if(recipe.isPresent())return recipe.orElseThrow();
+                        var playerTarget=calcite.command.StockPlayerTargetSuggestions.suggestions(request,operatorLevel(player.id()),
+                                ()->calcite.command.StockPlayerTargetSuggestions.rosterNames(roster.get()));
+                        if(playerTarget.isPresent())return playerTarget.orElseThrow();
                         var world=liveWorld.get();
                         var lootTable=calcite.command.StockLootTableSuggestions.suggestions(request,operatorLevel(player.id()),
                                 ()->world==null?List.of():world.blockLoot().map(calcite.runtime.StockBlockLoot::commandLootTableNames).orElse(List.of()));

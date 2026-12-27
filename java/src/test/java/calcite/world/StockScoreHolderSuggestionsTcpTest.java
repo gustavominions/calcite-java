@@ -29,8 +29,14 @@ public final class StockScoreHolderSuggestionsTcpTest {
             for(var p:List.of(ALICE,BOB))saves.save(p.id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of()),"minecraft:overworld",
                     new SavedPlayerPosition.Position(8.5,64,8.5),new SavedPlayerPosition.Rotation(0,0)));
             exercise(root,PinnedVanillaRegistrySnapshot.load(Path.of(export)));
+            var reopened=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
+            var alice=reopened.load(ALICE.id()).orElseThrow();var bob=reopened.load(BOB.id()).orElseThrow();
+            check(alice.from()==PlayerSaveFiles.From.CURRENT&&bob.from()==PlayerSaveFiles.From.CURRENT,"both durable current saves reopened");
+            // This legacy prepared-cohort TCP fixture does not attach the stock
+            // vitals serializer that stores playerGameType. Its live target
+            // change and cold current-file receipts are separate observations.
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("stock score-holder suggestions TCP: actual two encrypted peers, current roster through callback wrappers, live enable state and permission gate");
+        System.out.println("stock score-holder and plain player-target suggestions TCP: actual two encrypted peers, live target-only mode mutation, roster retirement and permission gate");
     }
     private static void exercise(Path root,PinnedVanillaRegistrySnapshot registry)throws Exception{
         var board=StockScoreboardCommands.open(root);
@@ -41,18 +47,24 @@ public final class StockScoreHolderSuggestionsTcpTest {
         var policy=new PreparedCohortService.Policy("calcite-fixture",SERVER,32,true,rate,()->17L,2,1200,Duration.ofSeconds(5));
         var stop=new AtomicBoolean();var playing=new AtomicReference<List<PreparedCohortService.Player>>(List.of());
         var pulls=new AtomicInteger();
+        var targetPulls=new AtomicInteger();
         var observer=new PreparedCohortService.AfterTick(){
             public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players){playing.set(players);return !stop.get();}
             public int operatorLevel(UUID id){return id.equals(ALICE.id())?4:0;}
             @Override public PlayCommandSuggestions.Response suggestions(PreparedCohortService.Player p,PlayCommandSuggestions.Request request,
                     Supplier<List<PreparedCohortService.Player>> roster){
+                var target=calcite.command.StockPlayerTargetSuggestions.suggestions(request,operatorLevel(p.id()),()->{
+                    targetPulls.incrementAndGet();return calcite.command.StockPlayerTargetSuggestions.rosterNames(roster.get());
+                });
+                if(target.isPresent())return target.orElseThrow();
                 return board.suggestions(p,request,operatorLevel(p.id()),()->{
                     pulls.incrementAndGet();return roster.get();
                 });
             }
             @Override public Optional<List<byte[]>> command(PreparedCohortService.Player p,String command,List<PreparedCohortService.Player> players,
                                                            PreparedCohortService.CommandAccess access)throws java.io.IOException{
-                return board.execute(command,operatorLevel(p.id()),true,p,players,access);
+                var mode=StockPlayerCommands.gameMode(command,operatorLevel(p.id()),true,p,players,access::changeModes);
+                return mode.isPresent()?mode:board.execute(command,operatorLevel(p.id()),true,p,players,access);
             }
         };
         var runtime=new CalciteV1CohortRuntime(List.of(),root.resolve("plugins"),observer);
@@ -68,6 +80,29 @@ public final class StockScoreHolderSuggestionsTcpTest {
                 var a=join(aSocket,address,ALICE);var b=join(bSocket,address,BOB);
                 SavedWorldTcpAdmissionTest.until(()->playing.get().size()==2);
                 check(hasScoreboard(a.tree)&&!hasScoreboard(b.tree),"actual scoreboard permission tree");
+                // Native plain Hint.Name through the same authenticated peer
+                // roster gate. Mixed selector/tooltip hints remain absent.
+                String targetInput="/gamemode creative B";
+                var selected=expect(a,101,targetInput,List.of("Bob"));
+                check(selected.start()==19&&selected.length()==1,"exact native target range");
+                expect(a,102,"/give B",List.of("Bob"));
+                expect(a,103,"/clear B",List.of("Bob"));
+                expect(a,104,"/recipe give B",List.of("Bob"));
+                expect(a,105,"/loot give B",List.of("Bob"));
+                expect(a,106,"/item modify entity B",List.of("Bob"));
+                expect(a,107,"/execute as B",List.of("Bob"));
+                expect(b,108,"/gamemode creative A",List.of());
+                expect(a,109,"/gamemode creative @e",List.of());
+                expect(a,110,"/gamemode creative ",List.of());
+                check(targetPulls.get()==7,"only seven existing authorized target roster lookups");
+                String completed=targetInput.substring(1,selected.start())+selected.suggestions().getFirst()
+                        +targetInput.substring(selected.start()+selected.length());
+                modeCommand(a,completed);
+                SavedWorldTcpAdmissionTest.until(()->playing.get().stream().anyMatch(p->p.id().equals(BOB.id())&&
+                        p.motion().profile().mode()==calcite.game.AuthoritativeMovement.Mode.CREATIVE));
+                check(playing.get().stream().anyMatch(p->p.id().equals(ALICE.id())&&
+                        p.motion().profile().mode()==calcite.game.AuthoritativeMovement.Mode.SURVIVAL),"selected target only");
+
                 expect(a,1,"/scoreboard players set B",List.of("Bob"));
                 expect(a,2,"/scoreboard players get Al",List.of("Alice"));
                 expect(b,3,"/scoreboard players set A",List.of());
@@ -85,6 +120,8 @@ public final class StockScoreHolderSuggestionsTcpTest {
                 // Bob retires: fresh roster changes should be visible
                 // without a second connection or synthetic roster cache.
                 bSocket.shutdownOutput();SavedWorldTcpAdmissionTest.until(()->playing.get().size()==1);
+                expect(a,111,"/gamemode creative B",List.of());
+                check(targetPulls.get()==8,"retired target no longer suggested");
                 expect(a,10,"/scoreboard players set B",List.of());
                 expect(a,11,"/scoreboard players enable @a ",List.of());
                 check(pulls.get()==6,"live retirement refresh");
@@ -113,7 +150,7 @@ public final class StockScoreHolderSuggestionsTcpTest {
         }
         throw new AssertionError("no initial chunk");
     }
-    private static void expect(Peer peer,int id,String input,List<String> choices)throws Exception{
+    private static PlayCommandSuggestions.Response expect(Peer peer,int id,String input,List<String> choices)throws Exception{
         peer.client.send(new PlayCommandSuggestions.Request(id,input).encode());
         for(int i=0;i<256;i++){
             var p=peer.client.read();check(!name(p).equals("system_chat"),"suggestion emitted command feedback");
@@ -122,9 +159,18 @@ public final class StockScoreHolderSuggestionsTcpTest {
             var actual=new ArrayList<String>();for(int j=0;j<n;j++){actual.add(r.string(32767));check(!r.bool(),"unexpected tooltip");}r.finish();
             check(actual.equals(choices),"actual TCP suggestion "+input+" "+actual);
             if(!choices.isEmpty())check(start>=0&&start+length==input.length(),"valid UTF16 range");
-            return;
+            return new PlayCommandSuggestions.Response(id,start,length,actual);
         }
         throw new AssertionError("missing TCP suggestion "+input);
+    }
+    private static void modeCommand(Peer peer,String command)throws Exception{
+        peer.client.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command(command)));
+        for(int i=0;i<256;i++){
+            var p=peer.client.read();if(!name(p).equals("system_chat"))continue;
+            var text=PlayChatPresentation.decodeSystem(p).content();
+            if(text instanceof CompoundTag c&&c.children().get("translate") instanceof StringTag k&&k.value().equals("commands.gamemode.success.other"))return;
+        }
+        throw new AssertionError("no selected target mode feedback "+command);
     }
     private static void command(Peer peer,String command)throws Exception{
         peer.client.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command(command)));

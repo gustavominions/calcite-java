@@ -160,14 +160,17 @@ public final class StockScoreOperationDeltaOwnerTest {
                 // Aliasing the exact same score key cannot create either
                 // a changed target or changed source packet.
                 r.op(h(0),"to","><",h(0),"to",false,List.of(),8);
-                // Deliberate existing fallback for missing score keys and
-                // display-auto-update. No new source touch/holder authority.
-                r.op(h(0),"to","+=","#absent","from",false,null,null);r.olderPacketShape();
-                eq(owner.scoreReader().score("#absent","from"),OptionalInt.empty());
+                // Native touch leaves a missing ordinary source as a locked
+                // zero row, but does not publish it when only read.
+                r.op(h(0),"to","+=","#absent","from",candidate,List.of(),8);
+                if(!candidate)r.olderPacketShape();
+                eq(owner.scoreReader().score("#absent","from"),candidate?OptionalInt.of(0):OptionalInt.empty());
+                // Display-auto-update still uses the pre-existing fallback.
                 r.op(h(0),"auto","+=",h(1),"from",true,null,null);r.olderPacketShape();
-                r.op("#fresh","to","=",h(1),"from",true,null,null);r.olderPacketShape();
+                r.op("#fresh","to","=",h(1),"from",true,List.of(score("#fresh","to",2)),2);
+                if(!candidate)r.olderPacketShape();
                 eq(owner.scoreReader().score("#fresh","to"),OptionalInt.of(2));
-                finalBytes=Files.readAllBytes(file);eq(r.writes,18);StockStorageLootJournalWitness.verifyKey(logs,file,KEY,18);
+                finalBytes=Files.readAllBytes(file);eq(r.writes,candidate?19:18);StockStorageLootJournalWitness.verifyKey(logs,file,KEY,candidate?19:18);
                 eq(r.board.execute("scoreboard players operation "+h(0)+" to += "+h(1)+" from",1,true,ALICE,PLAYERS,r.access).isPresent(),false);
                 if(Files.getFileStore(file).supportsFileAttributeView("posix")){
                     var mode=Files.getPosixFilePermissions(file);
@@ -190,7 +193,7 @@ public final class StockScoreOperationDeltaOwnerTest {
                 eq(owner.scoreReader().score("#multi","to"),OptionalInt.of(4));eq(owner.scoreReader().score("#multi","from"),OptionalInt.of(200));
                 eq(owner.scoreReader().score(h(0),"to"),OptionalInt.of(8));eq(owner.scoreReader().score(h(0),"auto"),OptionalInt.of(3));
                 eq(owner.scoreReader().score("#max","to"),OptionalInt.of(Integer.MIN_VALUE));
-                eq(owner.scoreReader().score("#fresh","to"),OptionalInt.of(2));eq(owner.scoreReader().score("#absent","from"),OptionalInt.empty());
+                eq(owner.scoreReader().score("#fresh","to"),OptionalInt.of(2));eq(owner.scoreReader().score("#absent","from"),candidate?OptionalInt.of(0):OptionalInt.empty());
             }
         }finally{try(var walk=Files.walk(temp)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
