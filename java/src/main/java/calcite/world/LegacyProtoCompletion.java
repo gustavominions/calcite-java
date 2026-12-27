@@ -193,7 +193,8 @@ final class LegacyProtoCompletion {
      * zero-start/ref receipt. This is the physical source family, not proof
      * that a structure-enabled generator is allowed to finish it. */
     static boolean zeroStructureRetrogenSource(ChunkNbtDocument doc,int minY,int sections){
-        return guardedPreTerrainInput(doc,minY,sections)||parkedRetrogen(doc,minY,sections)||reachedLegacyTerrain(doc,minY,sections)
+        return guardedPreTerrainInput(doc,minY,sections)||strictLegacyBorderInput(doc,minY,sections)
+                ||parkedRetrogen(doc,minY,sections)||reachedLegacyTerrain(doc,minY,sections)
                 ||reachedLegacyDecoration(doc,minY,sections)||ordinaryDecoratedDependency(doc,minY,sections);
     }
 

@@ -106,6 +106,33 @@ final class StructureStarts {
     StructureStarts placementView() {
         return new StructureStarts(this);
     }
+    /** Native scheduler.retro_starts with an explicitly empty saved
+     * center: a fresh nonempty start is admitted only when its entire
+     * piece extent lies from -64 through -1. No saved set is occupied. */
+    boolean retrogenAddsBelowZeroStart(ChunkPos center){
+        for(var start:startsAt(center.x(),center.z())){
+            if(start.pieces().isEmpty())continue;
+            int low=Integer.MAX_VALUE,high=Integer.MIN_VALUE;
+            for(var piece:start.pieces()){
+                low=Math.min(low,piece.box().minY());high=Math.max(high,piece.box().maxY());
+            }
+            if(low>=-64&&high<=-1)return true;
+        }
+        return false;
+    }
+
+    /** One private native reference-index view after the caller proved
+     * all 289 physical start maps explicitly empty and no fresh start
+     * at the upgrading center qualifies. Neighboring FULL starts are
+     * retained (in_fresh_order with an empty saved list is empty).
+     * Never use this scoped view as a general placement owner. */
+    StructureStarts retainedEmptyRetrogenWindow(ChunkPos center){
+        var view=placementView();
+        for(int z=center.z()-8;z<=center.z()+8;z++)for(int x=center.x()-8;x<=center.x()+8;x++)
+            view.starts.put(new ChunkPos(x,z),List.of());
+        return view;
+    }
+
     private NoiseTerrain.Column column(int x,int z) {
         return flatColumn==null?terrain.column(x,z,level):flatColumn;
     }

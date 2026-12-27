@@ -93,18 +93,34 @@ public final class FreshWorldTerrain {
     record ProvenBase(NoiseTerrain.Chunk terrain,StructureProof proof){}
     private record TerrainInputs(StructureBeardifier adjustment,StructureProof proof){}
 
-    private TerrainInputs structureInputs(ChunkPos position){
+    private TerrainInputs structureInputs(ChunkPos position){return structureInputs(position,starts);}
+
+    private TerrainInputs structureInputs(ChunkPos position,StructureStarts owner){
         requireBounds(position);
-        if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
-        var refs=new StructureReferences(assets,starts,position.x(),position.z());
+        if(owner==null)throw new IllegalStateException("proof requires the actual stock structure owner");
+        var refs=new StructureReferences(assets,owner,position.x(),position.z());
         var fields=new LinkedHashMap<String,Tag>();
-        fields.put("starts",StructureStarts.keyedTags(starts.startsAt(position.x(),position.z())));
+        fields.put("starts",StructureStarts.keyedTags(owner.startsAt(position.x(),position.z())));
         fields.put("References",refs.saved());
         var adjustment=refs.adjustment();
         return new TerrainInputs(adjustment,new StructureProof(seed,noiseName,level,sourceDefinition,position,new CompoundTag(fields),adjustment.input()));
     }
 
     StructureProof structureProof(ChunkPos position){return structureInputs(position).proof();}
+    /** Effective native retrogen start/ref proof for an explicitly empty
+     * saved center and all 288 FULL neighbors. The caller owns the entire
+     * physical receipt; an actually qualifying below-zero fresh start is
+     * a placement/source gap, never silently removed. */
+    java.util.Optional<StructureProof> emptyRetainedRetrogenProof(ChunkPos center){
+        requireBounds(center);
+        if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
+        if(starts.retrogenAddsBelowZeroStart(center))return java.util.Optional.empty();
+        var proof=structureInputs(center,starts.retainedEmptyRetrogenWindow(center)).proof();
+        if(proof.adapted()||!LegacyProtoCompletion.emptyStructures(proof.structures()))
+            throw new IllegalStateException("retained empty start window produced influence");
+        return java.util.Optional.of(proof);
+    }
+
     boolean acceptsStructureProof(ChunkPos position,StructureProof proof){
         return proof!=null&&proof.seed()==seed&&noiseName.equals(proof.noise())&&level.equals(proof.level())
                 &&proof.source()==sourceDefinition&&position.equals(proof.position())&&proof.equals(structureProof(position));

@@ -64,7 +64,7 @@ retained corpse, and the 4,096 native item constructor fixture suite
 pass. Cushion movement/behavior expectations are source-derived;
 no freshly executed Calx cushion binary or whole-server parity claim.
 
-## Actual clock-bound factory no-drop owner
+## Initial clock-bound factory no-drop owner (historical)
 
 The ordinary exclusive, non-recording stock factory can now admit
 the same canonical dry headless support subset through its existing
@@ -97,3 +97,46 @@ factory each refuse a canonical unsupported root with no reservation,
 birth or sound draw. The same real baseline owner leaves an unsupported
 root present at turn 101. No source revision closure, audience support
 or generic constructor claim.
+
+## Actual ordinary clock-bound true-drop birth
+
+The previously refused normal exclusive factory root with
+`entity_drops=true` now uses the same native unique constructor
+reservation already used for its saved cushion, but only on the
+proved isolated due headless support loss. `cushionDrop` reserves
+the next shared owner ID/seed, constructs the native
+`ItemEntity.new` UUID/bob/yaw/velocity and private RNG state and emits
+one ordinary matching colored stock item at the exact body position.
+The existing persisted item owner's age zero and pickup delay ten
+remain unchanged; the birth removes the saved cushion and publishes
+the item in the same sidecar owner cut. The generic `createItem`
+route and all-body seeded fixture remain unchanged. The newborn's
+private stream is limited thereafter to the existing bounded
+ordinary item escape receipt, not general seeded simulation.
+
+The positive owner is restricted to a precise constructor sequence,
+one ordered active/held column, canonical dry support geometry, a
+complete no-recipient level roster and exact saved before-image.
+Any observed production uncertainty permanently retires the receipt;
+a new generated UUID cannot replace a physical saved occupant.
+The existing no-drop-only admission still refuses a later false to
+true rule transition; a true-drop-admitted root may see the rule
+disabled at break and then draws no fresh constructor. The native
+break sound precedes make_drop; Java reserves the exact item before
+retiring its old owner to avoid partial publication on a refused
+birth. The independent sound and body streams remain exact, and no
+outgoing sound/particle packet is introduced in this headless slice.
+
+The extended actual `OnlineNoDropCushionTest` verifies sixteen
+canonical roots in their native row order and all sixteen dyes,
+correct shared IDs 17..32 from the actual owner clock, UUIDs,
+f64 constructor motion, f32 yaw and postbirth private RNG state,
+exact one-item saved body and delay/age. Eight non-Silent breaks
+advance the ordinary level sound stream, eight Silent breaks do not.
+One true→false no-drop break draws no new constructor; a stale
+physical sidecar replacement draws neither birth nor sound, retains
+its replacement row. The separate subsequent recorded factory
+refuses a fresh cushion birth, cold-reopens all sixteen saved item
+rows and retains the five earlier no-drop removals. No general
+fresh-item RNG, live cushion audience, rider, frame, mount, or
+complete #1753 behavior claim.

@@ -102,3 +102,54 @@ and only one center feature step. Missing WG heightmaps fail
 the new source predicate. This does not enable a village
 piece intersecting the center, ordinary non-upgrading feature
 execution, new positive entities or new structure placement.
+
+### Explicit empty retained starts, even where the fresh engine predicts a structure
+
+Native `scheduler.calx::read_saved_starts` stores an explicitly
+empty saved start list. For a physical FULL neighbor,
+`in_fresh_order(fresh, saved=[])` remains empty regardless of
+the fresh prediction. For the upgrading center,
+`retro_starts(fresh, saved=[])` introduces only a nonempty
+fresh start whose **entire** piece extent is within -64..-1.
+An above-zero start or a start crossing y=0 must not be
+introduced merely because the current stock engine predicts it.
+
+The canonical past-SPAWN preterrain EMPTY/NOISE_BIOMES source
+now goes through the actual structured zero-retrogen storage
+owner rather than its generic fallback. The generic resume
+entry cannot bypass that proof for a structure-enabled
+canonical old source. The prior zero-fresh influence receipt
+remains; when fresh influence is positive, an additional
+source cut requires every one of the 289 physical current
+slots to have the two **explicitly present, empty** starts and
+References maps and all surrounding slots to be FULL. The
+actual fresh center starts are inspected with the native
+whole-extent predicate. If any fresh start would be added
+below zero, the owner refuses. Otherwise the real
+`StructureStarts` reference index receives a disposable view
+of these exactly empty saved start slots, and the real
+`StructureReferences`/beardifier construction proves its
+effective influence empty. No generated structure replaces
+the old structure data, and no additional ticket or chunk
+generation is acquired. The demanded below-zero terrain
+completion, strict FULL-imposter fence and the existing
+whole-receipt compare-before-write remain in force.
+
+`EmptyRetrogenStartWindowTest` uses the actual seed-42
+fixed-plains stock engine and physical complete old sources.
+The predicted above-zero village start at (9,11) is omitted
+(54,375 FULL bytes / 50,370 packet bytes). The predicted
+trial-chamber start at (17,7) has 313 pieces extending from
+Y=-45 to +13 and is also omitted (50,099 / 46,256 bytes).
+Both physical results match the independent ordinary
+no-structure old-source owner and exact cold packets, keep
+their explicitly saved empty structure metadata and leave
+288 surrounding FULL slots byte-identical. Each performs
+only the existing center feature step. The actual
+mineshaft start at (0,-17) has 129 pieces entirely within
+Y=-33..-15; that source refuses, without publishing or
+discarding it, because native would add a new start. Direct
+generic resume, an ambiguous missing explicit start map,
+and a changed outer physical receipt also refuse. New
+below-zero start placement, positive sidecar handoffs and any
+custom generation are still outside.

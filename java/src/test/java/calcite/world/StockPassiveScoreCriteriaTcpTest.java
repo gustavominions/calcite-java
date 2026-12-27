@@ -34,8 +34,8 @@ public final class StockPassiveScoreCriteriaTcpTest {
                         "sidebar.team.blue",str("level"),"sidebar.team.gold",str("armor")));
     }
     private static List<SetScore> expected(LoginPackets.Profile p){
-        int[] values=p.equals(A)?new int[]{19,15,300,12,2}:new int[]{20,20,300,0,0};
-        String[] objectives={"hp","food","air","xp","level"};
+        int[] values=p.equals(A)?new int[]{19,15,300,20,12,2}:new int[]{20,20,300,4,0,0};
+        String[] objectives={"hp","food","air","armor","xp","level"};
         var out=new ArrayList<SetScore>();
         for(int i=0;i<values.length;i++)out.add(new SetScore(p.name(),objectives[i],values[i],Optional.empty(),Optional.empty()));
         return out;
@@ -94,9 +94,13 @@ public final class StockPassiveScoreCriteriaTcpTest {
             var spawn=LevelDatFile.readCurrent(world).spawn().pos();
             var saves=new PlayerSaveFiles(world.resolve("players/data"),Clock.systemUTC());
             for(var p:List.of(A,B)){
+                Tag equipment=p.equals(A)?row("head",row("id",str("minecraft:diamond_helmet")),
+                        "chest",row("id",str("minecraft:diamond_chestplate")),"legs",row("id",str("minecraft:diamond_leggings")),
+                        "feet",row("id",str("minecraft:diamond_boots"))):
+                        row("head",row("id",str("minecraft:golden_helmet")),"feet",row("id",str("minecraft:iron_boots")));
                 CompoundTag vitals=p.equals(A)?row("Health",new FloatTag(18.25F),"foodLevel",new IntTag(15),"foodSaturationLevel",new FloatTag(0),
-                        "Air",new ShortTag((short)300),"XpTotal",new IntTag(12),"XpLevel",new IntTag(2)):
-                        row("Health",new FloatTag(20),"foodLevel",new IntTag(20),"Air",new ShortTag((short)300));
+                        "Air",new ShortTag((short)300),"XpTotal",new IntTag(12),"XpLevel",new IntTag(2),"equipment",equipment):
+                        row("Health",new FloatTag(20),"foodLevel",new IntTag(20),"Air",new ShortTag((short)300),"equipment",equipment);
                 saves.save(p.id(),PlayerSaveFiles.withPose(vitals,"minecraft:overworld",
                         new SavedPlayerPosition.Position(spawn.x()+.5+(p.equals(B)?1:0),spawn.y(),spawn.z()+.5),new SavedPlayerPosition.Rotation(0,0)));
             }
@@ -147,7 +151,7 @@ public final class StockPassiveScoreCriteriaTcpTest {
                     var b=join(sb,addr,B);
                     SavedWorldTcpAdmissionTest.until(()->playing.get().size()==2);
                     bodies+=expect(a,B);bodies+=expect(b,B);
-                    eq(bodies,15);
+                    eq(bodies,18);
                     long until=tick.get()+5;
                     SavedWorldTcpAdmissionTest.until(()->tick.get()>=until);
                     StockStorageLootJournalWitness.verifyKey(logs,file,KEY,2);
@@ -162,10 +166,10 @@ public final class StockPassiveScoreCriteriaTcpTest {
                 for(var actor:List.of(A,B)){
                     for(SetScore s:expected(actor))eq(owner.scoreReader().score(actor.name(),s.objective()),OptionalInt.of(s.score()));
                     eq(owner.scoreReader().score(actor.name(),"hpHidden"),OptionalInt.of(actor.equals(A)?19:20));
-                    eq(owner.scoreReader().score(actor.name(),"armor"),OptionalInt.empty());
+                    eq(owner.scoreReader().score(actor.name(),"armor"),OptionalInt.of(actor.equals(A)?20:4));
                 }
             }
-            System.out.println("actual two ticketed peer turns: 15 exact passive score bodies incl shared audience, two exact physical cuts, no repeats, hidden scores and cold reopen");
+            System.out.println("actual two ticketed equipped peer turns: 18 exact passive score bodies incl armor and shared audience, two exact physical cuts, no repeats, hidden scores and cold reopen");
         }finally{try(var files=Files.walk(temp)){for(Path p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

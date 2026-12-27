@@ -363,6 +363,9 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     }
 
     @Override public Cohort resume(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
+        if(structures&&neighbors.stream().anyMatch(doc->doc.position().equals(pos)
+                &&LegacyProtoCompletion.strictLegacyBorderInput(doc,level.minY(),level.height()/16)))
+            throw new IOException("structure-enabled canonical retrogen requires its physical start proof");
         if(kind!=Kind.NOISE||neighbors.stream().noneMatch(d->d.position().equals(pos)
                 &&(LegacyProtoCompletion.supported(d)||LegacyProtoCompletion.savedPrefix(d,level.minY(),level.height()/16)
                 ||guardedPreTerrainOwner()&&LegacyProtoCompletion.guardedPreTerrainInput(d,level.minY(),level.height()/16))))

@@ -18,6 +18,7 @@ public final class StockPlayVitals {
     private final java.util.function.Supplier<calcite.game.AuthoritativeMovement.Mode> mode;
     private PlayerStatus status;
     private final float pluginHealthBase;
+    private final boolean passiveArmorBase;
     /** Stock player saves only support live health up to 20. Never guess a modified maximum. */
     private static float healthBase(CompoundTag saved){
         float value=20;
@@ -102,6 +103,7 @@ public final class StockPlayVitals {
             if(saved.children().get("LastDeathLocation") instanceof CompoundTag location)lastDeath=location;
         }
         pluginHealthBase=healthBase(saved);
+        passiveArmorBase=StockPassiveArmor.defaultBase(saved);
         status=PlayerStatus.read(saved,20);
         if(!Float.isFinite(status.health())||status.health()<0||status.health()>20||
                 !Float.isFinite(status.absorption())||status.absorption()<0)
@@ -144,6 +146,7 @@ public final class StockPlayVitals {
         return status.pollHealth(false).map(PlayRespawnPackets::writeHealth);
     }
     PlayerStatus status(){check();return status;}
+    boolean passiveArmorBase(){check();return passiveArmorBase;}
     LiveConsumableEffects effects(){check();return effects;}
     LiveConsumableEffects.Presentation presentation(calcite.game.AuthoritativeMovement.Snapshot motion){
         check();var base=effects.presentation(status.health(),effectEquipment.get());

@@ -413,9 +413,9 @@ public final class LiveItemEntities {
     private final Set<ChunkPos> keptLocalColumns=new LinkedHashSet<>();
     private final Set<ChunkPos> belowWorldCushionColumns=new LinkedHashSet<>();
     private static final class HeadlessCushion {
-        final CompoundTag row;final StockBelowWorldCushion.Body body;final boolean noDropOnly;int sinceCheck;
-        HeadlessCushion(CompoundTag row,StockBelowWorldCushion.Body body,boolean noDropOnly){
-            this.row=row;this.body=body;this.noDropOnly=noDropOnly;
+        final CompoundTag row;final StockBelowWorldCushion.Body body;final boolean production,noDropOnly;int sinceCheck;
+        HeadlessCushion(CompoundTag row,StockBelowWorldCushion.Body body,boolean production,boolean noDropOnly){
+            this.row=row;this.body=body;this.production=production;this.noDropOnly=noDropOnly;
         }
     }
     private final Set<ChunkPos> headlessCushionColumns=new LinkedHashSet<>();
@@ -624,7 +624,7 @@ public final class LiveItemEntities {
     }
     /** Actual ordinary stock online owner: reserve every existing constructor
      * in allocation order, but only admit independently proven saved roots.
-     * The complete seeded fixture (AI, fresh drops, airborne arrows) stays off. */
+     * The complete seeded fixture (AI, general fresh drops, airborne arrows) stays off. */
     void bindNativeSavedConstructorReservations(StockConstructorReservations reservations){
         check();if(!columns.isEmpty()||itemBodySeeds!=null||constructorReservations!=null)
             throw new IllegalStateException("bind native constructor receipts before loading");
@@ -734,17 +734,18 @@ public final class LiveItemEntities {
                 savedRootSeed(id);
                 column.untouched.add(row);belowWorldCushions.add(row);continue;
             }
-            // Actual stock no-drops break requires no fresh ItemEntity RNG.
-            // The full explicitly seeded fixture retains its prior drop route;
-            // never start the production receipt with entity_drops enabled.
-            boolean noDropSupport=itemBodySeeds==null&&cushionDrops!=null&&nativeSavedRootSource()&&!cushionDrops.getAsBoolean();
-            var support=cushionDrops==null||itemBodySeeds==null&&!noDropSupport?null:
+            // Selected production roots can now reserve this exact support-
+            // break birth independently of the general item RNG path. Keep
+            // an earlier no-drop-only receipt conservative across a rule change.
+            boolean productionSupport=itemBodySeeds==null&&cushionDrops!=null&&nativeSavedRootSource();
+            boolean noDropSupport=productionSupport&&!cushionDrops.getAsBoolean();
+            var support=cushionDrops==null||itemBodySeeds==null&&!productionSupport?null:
                     StockBelowWorldCushion.headlessSupportBody(row,pos,world.minY());
             if(support!=null&&opaqueStockIdentityAvailable(support.uuid(),pos)&&StockBelowWorldCushion.uniqueRoot(support.uuid(),snapshot.entities())
                     &&world.headlessCushionSupport(support.position())!=null){
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid cushion entity ID");
-                savedRootSeed(id); // native constructor reservation; no later private draw in the no-drops check
-                column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support,noDropSupport));continue;
+                savedRootSeed(id); // native cushion constructor reservation, independent of the later drop body
+                column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support,productionSupport,noDropSupport));continue;
             }
             var creaking=!savedCreakingHomes||!nativeSavedRootSource()?null:StockSavedCreakingHome.read(row,pos);
             if(creaking==null&&savedCreakingHomes&&nativeSavedRootSource())
@@ -2014,6 +2015,35 @@ public final class LiveItemEntities {
         }
         return ownerColumns==1;
     }
+    /** Native ItemEntity.new only for a previously admitted, exact
+     * headless support-break root. Do not enable the general seeded item
+     * constructor or any other fresh item birth source. */
+    private Item cushionDrop(Column col,HeadlessCushion source,CompoundTag saved)throws IOException{
+        if(!source.production||source.noDropOnly||!nativeSavedRootSource())return null;
+        int id=ids.getAsInt();
+        if(id<0)throw new IOException("invalid cushion drop constructor");
+        var seed=takeSelectedConstructor(id);
+        if(seed.isEmpty())return null;
+        var birth=ItemBodyRandom.made(seed.getAsLong(),true);
+        UUID uuid=birth.uuid();
+        // A born item cannot replace any saved physical occupant, even
+        // another cushion at this same held column.
+        if(!opaqueStockIdentityAvailable(uuid,columnOf(source.body.position()))
+                ||col.saved.entities().stream().anyMatch(r->uuid.equals(calcite.game.EntityUuids.read(r.children().get("UUID")))))
+            return null;
+        var initial=new LinkedHashMap<String,Tag>();
+        initial.put("Fire",new ShortTag((short)0));initial.put("Air",new ShortTag((short)300));
+        initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));
+        initial.put("fall_distance",new DoubleTag(0));
+        var item=new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,10,null,null),
+                source.body.position(),birth.motion(),new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+        // The existing bounded ordinary item private escape receipt may
+        // retire on its next unsupported move; this is a birth proof, not
+        // authorization to use the all-body fixture's general seeded physics.
+        item.savedEscapeSeed=true;
+        return item;
+    }
+
     /** Native Hanging.tick checks the old transient counter, then increments.
      * Under this no-player proof the break's normal particles/sound have
      * no audience; its sound seed and ordinary drop still belong to the
@@ -2029,21 +2059,21 @@ public final class LiveItemEntities {
                 // A production no-drop receipt cannot transition into an
                 // unproved fresh drop clock or restart after an unproved
                 // due check. Leave the saved root opaque, not discarded.
-                if(run.noDropOnly&&cushionDrops.getAsBoolean()){it.remove();continue;}
+                if((run.noDropOnly&&cushionDrops.getAsBoolean())||(run.production&&!nativeSavedRootSource())){it.remove();continue;}
                 if(run.sinceCheck++<100)continue;
                 run.sinceCheck=0;
-                if(!ordered){if(run.noDropOnly)it.remove();continue;}
+                if(!ordered){if(run.production)it.remove();continue;}
                 Boolean support=world.headlessCushionSupport(run.body.position());
                 if(support==null||!opaqueStockIdentityAvailable(run.body.uuid(),pos)
                         ||!StockBelowWorldCushion.uniqueRoot(run.body.uuid(),col.saved.entities())){
-                    if(run.noDropOnly)it.remove();continue;
+                    if(run.production)it.remove();continue;
                 }
                 if(support)continue;
                 // A stale physical sidecar cannot consume sound or birth
                 // draws. This check is on the already-held physical owner,
                 // only when a break is actually due.
                 if(beforeValid==null)beforeValid=storage.read(pos).digest().equals(col.saved.digest());
-                if(!beforeValid){if(run.noDropOnly)it.remove();continue;}
+                if(!beforeValid){if(run.production)it.remove();continue;}
                 Item drop=null;
                 if(cushionDrops.getAsBoolean()){
                     if(run.noDropOnly){it.remove();continue;}
@@ -2052,7 +2082,9 @@ public final class LiveItemEntities {
                     // Native make_drop: ItemEntity.new at the cushion
                     // position with pickup delay 10, constructor motion.
                     // Reserve before changing the saved occupant.
-                    drop=createItem(null,null,saved,run.body.position(),new Vec3(0,0,0),10,true);
+                    drop=run.production?cushionDrop(col,run,saved):
+                            createItem(null,null,saved,run.body.position(),new Vec3(0,0,0),10,true);
+                    if(drop==null){it.remove();continue;}
                 }
                 if(!run.body.silent())cushionSoundSeed.getAsLong();
                 if(!col.untouched.remove(run.row))throw new IllegalStateException("lost cushion owner");

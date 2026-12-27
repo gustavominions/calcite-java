@@ -55,3 +55,10 @@ Two actual owner witnesses:
 These are scoped real-owner/native-source witnesses, not a fresh
 native executable capture, official client acceptance, complete
 scoreboard revision or whole server parity.
+
+The subsequent ordinary armor increment extends the same TCP fixture
+to equipped players and six source-ordered criteria: its current
+18-body witness is described in
+`JAVA-STOCK-PASSIVE-ARMOR-WITNESS.md`. The five-value physical/cache
+witness above remains independently unchanged, intentionally providing
+no armor projection.

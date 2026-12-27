@@ -1619,6 +1619,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&!LegacyProtoCompletion.ordinaryDecoratedDependency(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&LegacyProtoCompletion.zeroStructureRetrogenSource(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&((LegacyProtoCompletion.guardedPreTerrainInput(doc,realm.bounds().minY(),realm.bounds().sections())
+                        ||LegacyProtoCompletion.strictLegacyBorderInput(doc,realm.bounds().minY(),realm.bounds().sections())
                         ||LegacyProtoCompletion.parkedRetrogen(doc,realm.bounds().minY(),realm.bounds().sections()))
                         &&!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)||emptySpawn.test(doc.position()));
             }

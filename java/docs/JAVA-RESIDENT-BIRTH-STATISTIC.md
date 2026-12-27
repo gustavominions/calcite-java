@@ -44,3 +44,34 @@ successful Java child admission, and updates the existing stat owner
 on that same world turn; it does not claim the rest of the native
 BRED_ANIMALS/advancement, plugin cancellation event ordering or the
 whole native breeding pipeline.
+
+## Production decorator and actual encrypted Play
+
+The previous direct MultiDimension receipt did not reach the ordinary
+`OnlineWorldFactory` decorator, which inherited the interface's empty
+binding method. The private parent-pair type belongs to the runtime;
+the factory now forwards only the existing verified player-recipient
+predicate through a small interface bridge on the ordinary exclusive
+vanilla nonrecording route. The private successful-birth receipt and
+its preferred/fallback choice are unchanged. So is the service's
+actual current active Play and entity-in-level peer predicate. This
+does not expose construction of a birth receipt or grant another
+recipient, mutation, plugin event, advancement or recorded action.
+
+`StockBirthStatisticsTcpTest` starts the actual pinned stock factory
+with physical saved cow parents and their two UUID LoveCauses, with
+normal ticks frozen while the encrypted loopback profiles enter
+Playing. Both scenarios produce a real persisted stock child. In the
+first, the preferred verified cause plays in the Overworld while the
+birth happens in the Nether beside the other player. The actual custom
+statistic ID 34 is awarded only to the preferred cause (7→8; the partner
+remains 13). In the second, the preferred cause is offline; only the
+verified partner's stat changes (13→14; the preferred file remains 7).
+The ordinary client statistics request returns the exact custom
+statistic entry; subsequent requests return no duplicate custom
+entry. All three admitted peers drain healthy saves, and independent
+physical reread of each world finds its single living child and the
+expected two saved statistics. The former production factory makes
+the child but cannot deliver the actual award. These are synthetic
+authenticated loopback clients under the existing fixture verifier,
+not Mojang official client acceptance or all native birth effects.

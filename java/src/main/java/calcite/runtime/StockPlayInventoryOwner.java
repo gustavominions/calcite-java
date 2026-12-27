@@ -597,6 +597,32 @@ public final class StockPlayInventoryOwner {
         }
         return remaining;
     }
+    private static final PlayerInventory.Equipment[] PASSIVE_ARMOR_SLOTS=PlayerInventory.Equipment.values();
+    private Stack[] passiveArmorObserved;
+    private int[] passiveArmorParts;
+    /** Read the real held/worn slots, without building a detached map or
+     * mutating equipment/attributes. Stack and its patch are immutable;
+     * retain each slot's exact proof until that owned stack is replaced. */
+    int passiveArmorValue(){
+        check();
+        if(passiveArmorObserved==null){
+            passiveArmorObserved=new Stack[PASSIVE_ARMOR_SLOTS.length];
+            passiveArmorParts=new int[PASSIVE_ARMOR_SLOTS.length];
+        }
+        int value=0;
+        for(int i=0;i<PASSIVE_ARMOR_SLOTS.length;i++){
+            var slot=PASSIVE_ARMOR_SLOTS[i];
+            Stack stack=slot==PlayerInventory.Equipment.MAINHAND?held():inventory.worn(slot);
+            if(stack!=passiveArmorObserved[i]){
+                passiveArmorParts[i]=StockPassiveArmor.slot(items,stack,slot);
+                passiveArmorObserved[i]=stack;
+            }
+            int part=passiveArmorParts[i];
+            if(part==StockPassiveArmor.UNKNOWN)return StockPassiveArmor.UNKNOWN;
+            value+=part;
+        }
+        return StockPassiveArmor.sanitize(value);
+    }
     Map<PlayerInventory.Equipment,Stack> equipment() {
         check();
         var out = new java.util.EnumMap<PlayerInventory.Equipment,Stack>(PlayerInventory.Equipment.class);

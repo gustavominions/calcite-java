@@ -2753,7 +2753,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if(stopped||entry==null||vitals==null||!play.hasActivePreparedPlay())return List.of();
         if(passiveScoreCriteria==null)passiveScoreCriteria=new StockPassiveScoreCriteria();
         var profile=admitted.profile();
-        return passiveScoreCriteria.observe(board,profile.id(),profile.name(),vitals.status());
+        var status=vitals.status();
+        int armor=vitals.passiveArmorBase()&&stockInventory!=null&&passiveScoreCriteria.inspectArmor(status)
+                ?stockInventory.passiveArmorValue():StockPassiveArmor.UNKNOWN;
+        return passiveScoreCriteria.observe(board,profile.id(),profile.name(),status,armor);
     }
 
     Optional<PeerState> peerState(){

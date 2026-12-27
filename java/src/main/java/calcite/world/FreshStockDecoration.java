@@ -134,6 +134,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         int limit=30_000_000>>4;
         if(center.x()<-limit+8||center.x()>=limit-8||center.z()<-limit+8||center.z()>=limit-8)
             throw new UnsupportedOperationException("structure proof crosses world boundary");
+        boolean explicitEmptyWindow=true;
         for(int z=center.z()-8;z<=center.z()+8;z++)for(int x=center.x()-8;x<=center.x()+8;x++){
             var pos=new ChunkPos(x,z);var doc=byPosition.get(pos);
             if(doc==null||!new calcite.wire.NbtCodec.IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1)
@@ -142,14 +143,24 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                     ||(pos.equals(center)?!LegacyProtoCompletion.zeroStructureRetrogenSource(doc,level.minY(),level.height()/16)
                         :!SavedTerrainColumns.full(doc)))
                 throw new UnsupportedOperationException("structure proof needs an empty physical 17x17 slot at "+pos);
+            explicitEmptyWindow&=LegacyProtoCompletion.structuredFields(tags);
         }
-        // A fresh native start or reference might supply the missing
-        // beard/placement. Require the actual engine's empty immutable cut,
-        // stronger than the native below-zero-only fresh-start filter.
+        // First retain the existing zero-fresh proof. An actual canonical
+        // old preterrain input with explicitly empty saved start maps can
+        // also follow native retro_starts + in_fresh_order. This is not
+        // permission to discard a new wholly-below-zero fresh start.
         var actual=FreshWorldTerrain.withStructures(name,seed,level,source,surfaces,carvers,assets.assets(),assets.pools());
         var proof=actual.structureProof(center);
-        if(!LegacyProtoCompletion.emptyStructures(proof.structures())||proof.adapted())
-            throw new UnsupportedOperationException("retrogen has nonzero fresh structure influence");
+        if(!LegacyProtoCompletion.emptyStructures(proof.structures())||proof.adapted()){
+            var old=byPosition.get(center);
+            boolean pastSpawnPreTerrain=LegacyProtoCompletion.strictLegacyBorderInput(old,level.minY(),level.height()/16)
+                    ||LegacyProtoCompletion.guardedPreTerrainInput(old,level.minY(),level.height()/16)
+                    &&!LegacyProtoCompletion.parkedNeedsSpawnProof(old);
+            if(!explicitEmptyWindow||!pastSpawnPreTerrain)
+                throw new UnsupportedOperationException("retrogen has nonzero fresh structure influence without explicit old start receipt");
+            proof=actual.emptyRetainedRetrogenProof(center).orElseThrow(()->
+                    new UnsupportedOperationException("retrogen has nonzero fresh structure influence: native below-zero start requires placement"));
+        }
         return new FreshStockDecoration(center,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
                 null,null,documents,List.of(center),null,Map.of(),false,proof);
     }

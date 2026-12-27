@@ -307,6 +307,91 @@ public final class StructuredLitRetrogenResumeTest {
         }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 
+    private static void emptyRetainedStarts(SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+                    StockWorldGeneration.Structures assets,ClimateBiomeSource source,FreshWorldTerrain world)throws Exception{
+        var root=Files.createTempDirectory("retained-empty-start-window");
+        try{
+            SavedWorldStartTest.setUp(root);settings(root);var folder=root.resolve("dimensions/minecraft/overworld/region");
+            // Actual stock candidates: wholly above-zero village start, and
+            // trial chamber with a piece extent crossing y=0 (not wholly below).
+            var trial=new ChunkPos(17,7);
+            for(var at:List.of(CENTER,trial)){
+                var nativeFresh=world.structureProof(at);
+                var freshStarts=(CompoundTag)nativeFresh.structures().children().get("starts");
+                check(!freshStarts.children().isEmpty()&&!LegacyProtoCompletion.emptyStructures(nativeFresh.structures()),
+                        "actual fresh start predicted");
+                var filtered=world.emptyRetainedRetrogenProof(at).orElseThrow();
+                check(LegacyProtoCompletion.emptyStructures(filtered.structures())&&!filtered.adapted(),"actual retained-empty index cut");
+                var original=oldGapSource(at,true,"minecraft:plains",EMPTY_STRUCTURE);
+                var halo=new LinkedHashMap<ChunkPos,byte[]>();var controls=new ArrayList<ChunkNbtDocument>();
+                for(var p:FeatureDependencyPlan.window(at,8)){
+                    var doc=p.equals(at)?original:oldGapSource(p,false,"minecraft:plains",EMPTY_STRUCTURE);
+                    write(folder,doc);controls.add(doc);if(!p.equals(at))halo.put(p,doc.bytes());
+                }
+                byte[] fullBytes,packet;
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    if(at.equals(CENTER)){
+                        try{gen.resume(at,disk.neighbors(at));throw new AssertionError("direct generic resume bypassed start proof");}
+                        catch(IOException refused){check(refused.getMessage().contains("requires its physical start proof"),refused.toString());}
+                        var boundary=new ChunkPos(at.x()-8,at.z()-8);var explicit=ChunkNbtDocument.read(halo.get(boundary));
+                        var ambiguous=with(explicit,"structures",new CompoundTag(Map.of()));write(folder,ambiguous);
+                        try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("unknown saved starts admitted");}
+                        catch(UnsupportedOperationException refused){check(refused.getMessage().contains("without explicit old start receipt"),refused.toString());}
+                        write(folder,explicit);
+                        var pending=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+                        var body=drainGap(at,pending);
+                        write(folder,with(explicit,"fixture:newer",new IntTag(1821)));
+                        try{pending.finish().save(body);throw new AssertionError("stale empty start window published");}
+                        catch(IOException refused){check(refused.getMessage().contains("neighborhood changed"),refused.toString());}
+                        check(Arrays.equals(read(folder,at),original.bytes()),"empty-start refusal did not publish");
+                        write(folder,explicit);
+                    }
+                    var pending=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+                    var result=pending.finish().save(drainGap(at,pending)).orElseThrow();
+                    var independent=FreshStockDecoration.strictLegacyBorder(at,DIM,SEED,LEVEL,source,surfaces,carvers,facts,controls);
+                    while(independent.advance()){}
+                    var expected=LegacyProtoCompletion.merge(original,FreshStockLighting.finish(at,independent.take().orElseThrow(),true,TICKS,0),BOUNDS);
+                    fullBytes=expected.bytes();packet=SavedChunkFeed.decodeStock(expected,BOUNDS).packet().encode();
+                    check(Arrays.equals(result.document().bytes(),fullBytes)&&Arrays.equals(result.packet().encode(),packet)
+                            &&Arrays.equals(read(folder,at),fullBytes)&&result.document().tag().children().get("structures").equals(EMPTY_STRUCTURE),
+                            "native retained-empty cut generated or changed structure state");
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var cold=disk.load(at).orElseThrow();
+                    check(Arrays.equals(cold.document().bytes(),fullBytes)&&Arrays.equals(cold.packet().encode(),packet),"cold empty retained starts");
+                }
+                for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"empty retained start window changed FULL slot");
+                System.out.println("retained empty native starts "+at+" omits "+freshStarts.children().keySet()+": "+
+                        fullBytes.length+" FULL / "+packet.length+" packet bytes exact; 288 physical FULL slots unchanged");
+            }
+            var mine=new ChunkPos(0,-17);var start=(CompoundTag)world.savedStarts(mine).children().get("minecraft:mineshaft");
+            check(start!=null&&world.emptyRetainedRetrogenProof(mine).isEmpty(),"actual entirely below-zero mineshaft must be added by native");
+            var pieces=(ListTag)start.children().get("Children");int low=300,high=-100;
+            for(var row:pieces.elements()){
+                var bb=((IntArrayTag)((CompoundTag)row).children().get("BB")).value();
+                low=Math.min(low,bb[1]);high=Math.max(high,bb[4]);
+            }
+            check(low>=-64&&high<=-1&&!pieces.elements().isEmpty(),"exact actual full below-zero start extent");
+            var original=oldGapSource(mine,true,"minecraft:plains",EMPTY_STRUCTURE);
+            var halo=new LinkedHashMap<ChunkPos,byte[]>();
+            for(var p:FeatureDependencyPlan.window(mine,8)){
+                var doc=p.equals(mine)?original:oldGapSource(p,false,"minecraft:plains",EMPTY_STRUCTURE);
+                write(folder,doc);if(!p.equals(mine))halo.put(p,doc.bytes());
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                try{disk.readForTicket(mine,new AtomicBoolean(true),gen,null);throw new AssertionError("native new below-zero start silently erased");}
+                catch(UnsupportedOperationException refused){check(refused.getMessage().contains("native below-zero start requires placement"),refused.toString());}
+                check(Arrays.equals(read(folder,mine),original.bytes()),"below-zero source was written");
+            }
+            for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"below-zero refusal changed FULL slot");
+            System.out.println("native new wholly-below-zero mineshaft refused, "+pieces.elements().size()+" pieces, Y "+low+".."+high+
+                    "; direct bypass/explicit maps/stale proof controls; two actual retained-empty promotions");
+        }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
+    }
+
     public static void main(String... args)throws Exception{
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS",
                 "CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
@@ -318,6 +403,7 @@ public final class StructuredLitRetrogenResumeTest {
         var source=ClimateBiomeSource.read(Map.of("type","minecraft:fixed","biome","minecraft:plains"));
         var world=FreshWorldTerrain.withStructures(DIM,SEED,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
         if(args.length==1&&args[0].equals("gap")){gap(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
+        if(args.length==1&&args[0].equals("empty_start")){emptyRetainedStarts(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
         var proof=world.structureProof(CENTER);
         var starts=(CompoundTag)proof.structures().children().get("starts");
         var refs=(CompoundTag)proof.structures().children().get("References");

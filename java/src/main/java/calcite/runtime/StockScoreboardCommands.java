@@ -36,7 +36,7 @@ public final class StockScoreboardCommands {
     private CompoundTag durable,committed;
     private final Map<String,CompoundTag> objectives=new LinkedHashMap<>();
     // Native for_all traverses the added objectives in owner order. Keep
-    // that exact order for the five physically represented vital criteria.
+    // that exact order for the physically represented passive criteria.
     private final Map<String,LinkedHashSet<String>> passiveObjectives=new HashMap<>();
     // The original supplies trigger names in OpenHashMap scan order. Keep
     // that independent ordering witness without changing stored objective data.

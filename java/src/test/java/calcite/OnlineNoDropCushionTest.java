@@ -35,7 +35,7 @@ public final class OnlineNoDropCushionTest {
                     }
                 }
             }
-            System.out.println("physical cold exclusive reopen preserves five removals; enabled production drops and recorded factory still refuse fresh births");
+            System.out.println("physical cold exclusive reopen preserves five no-drop removals, sixteen seeded item births and true-to-false removal; recorded factory still refuses fresh births");
         }finally{try(var files=Files.walk(temp)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }
     private static final long NOW=23456;

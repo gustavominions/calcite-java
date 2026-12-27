@@ -384,19 +384,26 @@ public final class StockMapScaling implements IntFunction<Integer> {
             }
             var index=contents.frameIndex();
             if(index==null)return false;
-            if(!index.listOnly())return locked&&contents.banners()==null; // existing canonical anchors only
+            if(!index.listOnly())return locked&&contents.banners()==null; // exact canonical locked frame-only tree
             return listOnly(positions,false);
         }
         boolean canReserveFrames(Set<calcite.game.BlockPos> pending,calcite.game.BlockPos at){
-            if(!replaceableFrameSource()||frameAt(at)!=null||pending.contains(at)||
-                    contents.frameIndex()==null||!contents.frameIndex().listOnly())return false;
+            if(!replaceableFrameSource()||frameAt(at)!=null||pending.contains(at)||contents.frameIndex()==null)return false;
+            int count=frameRows().size()+bannerCount()+1;
+            if(!contents.frameIndex().listOnly()){
+                // The exact locked frame-only receipt supports every
+                // insertion order; prove the actual outstanding budget
+                // cannot drop the owner into an unproved list after a
+                // native split, before granting even a tentative anchor.
+                for(var p:pending)if(frameAt(p)==null&&++count>MAX_FRAME_ROWS)return false;
+                return contents.frameIndex().canGrowTree(count);
+            }
             // A later due turn need not run in reservation order.
             // Count unsaved reservations against the CURRENT proof
             // bins, so every subset/order still satisfies the proof.
             var positions=framePositions();int[] bins=new int[proofBins(positions.size())];
             // Keep the raw source row budget until the actual dirty
             // update packs and deduplicates those indexes.
-            int count=frameRows().size()+bannerCount()+1;
             for(var pos:positions)incrementBin(bins,pos.value());
             for(var p:pending)if(frameAt(p)==null){
                 if(++count>MAX_FRAME_ROWS||!incrementBin(bins,new int[]{p.x(),p.y(),p.z()}))return false;
@@ -434,7 +441,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
         public MapData insertFrame(calcite.game.BlockPos at,int entity,int rotation){
             if(entity<0||!frameRotation(rotation)||!canReserveFrames(Set.of(),at))return null;
-            return withFrame(new IntArrayTag(new int[]{at.x(),at.y(),at.z()}),entity,rotation);
+            var next=withFrame(new IntArrayTag(new int[]{at.x(),at.y(),at.z()}),entity,rotation);
+            return !contents.frameIndex().listOnly()&&next!=null&&!next.replaceableFrameSource()?null:next;
         }
         private MapData withFrame(IntArrayTag position,int entity,int rotation){
             var frame=new CompoundTag(Map.of("pos",position,"rotation",new IntTag(rotation),"entity_id",new IntTag(entity)));
