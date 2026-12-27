@@ -84,6 +84,14 @@ public final class FreshWorldTerrain {
         return terrain.decorationChunk(position.x(),position.z(),level,density,quartLookup);
     }
 
+    /** One private worldgen owner over the actual retained old start view.
+     * It retains the current seed/terrain/biome owner; only its start graph
+     * changes. No placement caller receives the original fresh start map. */
+    private FreshWorldTerrain(FreshWorldTerrain base,StructureStarts retained){
+        seed=base.seed;noiseName=base.noiseName;sourceDefinition=base.sourceDefinition;level=base.level;
+        biomes=base.biomes;terrain=base.terrain;assets=base.assets;starts=retained;
+    }
+
     /** Detached checker terrain receipt: the exact starts/references and ordered
      * density inputs used to generate this position's immutable base. */
     record StructureProof(long seed,String noise,NoiseTerrain.Level level,ClimateBiomeSource source,ChunkPos position,
@@ -135,10 +143,22 @@ public final class FreshWorldTerrain {
      * actual reference index and exact density receipt over that saved cut. */
     StructureProof retainedSavedJigsawProof(ChunkPos center,Map<ChunkPos,CompoundTag> physicalStarts,
                                         SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
+        return retainedSavedJigsawView(center,physicalStarts,geometry,templates,facts).proof();
+    }
+
+    record RetainedSavedJigsawView(FreshWorldTerrain world,StructureProof proof){}
+    RetainedSavedJigsawView retainedSavedJigsawView(ChunkPos center,Map<ChunkPos,CompoundTag> physicalStarts,
+                                        SavedTemplateGeometry geometry,StockStructureTemplates templates,FeatureFacts facts){
         requireBounds(center);
         if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
-        var view=starts.retainedSavedJigsawWindow(center,physicalStarts,geometry,templates,facts);
-        return structureInputs(center,view).proof();
+        var retained=new FreshWorldTerrain(this,starts.retainedSavedJigsawWindow(center,physicalStarts,geometry,templates,facts));
+        return new RetainedSavedJigsawView(retained,retained.structureProof(center));
+    }
+
+    boolean freshRetrogenAddsBelowZeroStart(ChunkPos center){
+        requireBounds(center);
+        if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
+        return starts.retrogenAddsBelowZeroStart(center);
     }
 
     boolean acceptsStructureProof(ChunkPos position,StructureProof proof){

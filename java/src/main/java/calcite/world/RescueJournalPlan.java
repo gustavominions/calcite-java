@@ -78,9 +78,9 @@ final class RescueJournalPlan {
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
                 String fingerprint,List<String> oversizedTerrain,String allPastMark,String timedPastMark,
-                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer,Set<String> timedOmittedKeys) {
+                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer,Set<String> timedOmittedKeys,Set<String> oversizedEntityKeys,Map<String,String> oversizedEntityOriginals) {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain);
-            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); timedOmittedKeys=Set.copyOf(timedOmittedKeys); }
+            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); timedOmittedKeys=Set.copyOf(timedOmittedKeys); oversizedEntityKeys=Set.copyOf(oversizedEntityKeys); oversizedEntityOriginals=Map.copyOf(oversizedEntityOriginals); }
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
         boolean mixedTimed(){return timedWitness!=null&&!files.isEmpty()&&!regions.isEmpty();}
         boolean timedOversized(){return timedWitness!=null&&!oversizedTerrain.isEmpty();}
@@ -91,6 +91,16 @@ final class RescueJournalPlan {
                 &&files.stream().allMatch(row->PLAYER.matcher(row.key()).matches());}
         boolean timedRetainedObservation(){return timedRetainedCommand()||timedRetainedPlayers();}
         boolean timedTerrainWitness(){return mixedTimed()||timedOversized();}
+        boolean unmarkedOversizedEntity(){return !oversizedEntityKeys.isEmpty();}
+        Set<String> oversizedEntityWitnessKeys(){
+            var keys=new HashSet<String>();
+            if(unmarkedOversizedEntity())for(var region:regions)for(var edit:region.edits())keys.add(terrainKey(region.folder(),edit.position()));
+            return Set.copyOf(keys);
+        }
+        Plan withOversizedEntityOriginals(Map<String,String> originals){
+            return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,originals);
+        }
         // Homogeneous historical sidecars retain their exact format. The
         // mixed cut binds every admitted original file AND every targeted
         // ordinary terrain slot's original encoded record.
@@ -105,19 +115,19 @@ final class RescueJournalPlan {
         }
         Plan withTimed(RescuePastMarks.Timed witness){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys);
+                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals);
         }
         Plan withOlder(List<String> selection){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals);
         }
         Plan withTimedOversizedNewer(Set<String> newer){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer,timedOmittedKeys);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals);
         }
         Plan withTimedFiles(Map<String,String> witnesses){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer,timedOmittedKeys,oversizedEntityKeys,oversizedEntityOriginals);
         }
     }
 
@@ -179,6 +189,7 @@ final class RescueJournalPlan {
         var oversized=new LinkedHashMap<String,Long>();
         var timedOversizedSeen=new HashSet<String>();
         var timedOversizedOnlySeen=new HashSet<String>();
+        var entityOversizedSeen=new HashSet<String>();
         Log previous = null;
         String allPastMark=null,timedPastMark=null,timedClockBackupDigest=null;
         long tick = 0, batches = 0, torn = 0;
@@ -256,7 +267,17 @@ final class RescueJournalPlan {
                             // CAL-3208: only the explicit gzip/deflate inflated stream limit of terrain.
                             // Framing/CRC, target, journal kind and compressed-size cap passed.
                             // Other validation, including independent NBT limits and pre-limit stream errors, is unchanged.
-                            if(target.kind!=Kind.TERRAIN)throw quota;
+                            if(target.kind==Kind.ENTITIES&&mark==null){
+                                // CAL-3208 entity fallback is a different
+                                // source branch: no LastUpdate preference.
+                                // Admit only a complete ordinary inline
+                                // saver and a strictly earlier readable slot.
+                                var prior=latest.get(key);
+                                if(logs.size()!=1||!log.saver()||read.torn()!=0||!ordinaryOversizedEntityFolder(target.folder)
+                                        ||payload.length>255L*AnvilRegionFile.SECTOR_BYTES||prior==null
+                                        ||Long.compareUnsigned(prior.tick,record.tick())>=0)throw quota;
+                                entityOversizedSeen.add(key);
+                            }else if(target.kind!=Kind.TERRAIN)throw quota;
                             Seen prior=latest.get(key);
                             Long large=oversized.get(key);
                             if((prior==null||Long.compareUnsigned(prior.tick,record.tick())<=0)&&
@@ -301,6 +322,21 @@ final class RescueJournalPlan {
                 }
             }
         }
+        if(!entityOversizedSeen.isEmpty()){
+            if(latest.size()>64||!entityOversizedSeen.equals(oversized.keySet())||!latest.keySet().containsAll(entityOversizedSeen)
+                    ||latest.values().stream().anyMatch(row->row.target.kind!=Kind.ENTITIES||!ordinaryOversizedEntityFolder(row.target.folder)
+                            ||row.payload.length==0||row.payload.length>255L*AnvilRegionFile.SECTOR_BYTES))
+                throw new IOException("native oversized entity fallback requires one ordinary complete existing inline entity-only saver");
+            var entityIds=new HashSet<Tag>();
+            var entityRegions=new HashSet<String>();
+            for(var row:latest.values()){
+                var at=row.target.position;
+                entityRegions.add(row.target.folder+"/r."+at.regionX()+"."+at.regionZ()+".mca");
+                if(!entityIds.add(oversizedEntityIdentity(at,row.payload()).children().get("UUID")))
+                    throw new IOException("native oversized entity fallback contains duplicate stock entity UUID");
+            }
+            if(entityRegions.size()>16)throw new IOException("native oversized entity fallback exceeds bounded existing region scope");
+        }
         boolean omittedOnly=timedPastMark!=null&&!timedOversizedOnlySeen.isEmpty()&&latest.isEmpty()
                 &&timedOversizedOnlySeen.equals(oversized.keySet());
         if(timedPastMark!=null&&!timedOversizedSeen.isEmpty()){
@@ -340,7 +376,7 @@ final class RescueJournalPlan {
         return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
                 oversized.keySet().stream().sorted().toList(),allPastMark,timedPastMark,null,
                 allPastMark==null&&timedPastMark==null?List.of():List.copyOf(latest.keySet()),
-                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of(),Set.copyOf(timedOversizedOnlySeen));
+                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of(),Set.copyOf(timedOversizedOnlySeen),Set.copyOf(entityOversizedSeen),Map.of());
     }
 
     private static boolean ordinaryTimedOversizedMix(Map<String,Seen> latest){
@@ -381,6 +417,51 @@ final class RescueJournalPlan {
         var instant=modified.toInstant();
         return SavedWorldWritePlan.digest(ByteBuffer.allocate(12+raw.length).putLong(instant.getEpochSecond())
                 .putInt(instant.getNano()).put(raw).array());
+    }
+
+    static boolean ordinaryOversizedEntityFolder(String folder){
+        return "dimensions/minecraft/overworld/entities".equals(folder)
+                ||"dimensions/minecraft/the_nether/entities".equals(folder)
+                ||"dimensions/minecraft/the_end/entities".equals(folder);
+    }
+
+    /** Conservative physical stock entity fallback owner: one same
+     * ordinary simple loose stone item, exact typed current sidecar.
+     * No plugin/custom entity stacks, relocation, riders or new UUIDs. */
+    static CompoundTag oversizedEntityIdentity(ChunkPos at,byte[] record)throws IOException{
+        if(record==null||record.length==0||record.length>255L*AnvilRegionFile.SECTOR_BYTES)
+            throw new IOException("native oversized entity requires an existing inline readable slot");
+        validate(new Target(Kind.ENTITIES,null,null,at),record);
+        var doc=NbtCodec.readNamed(AnvilCompression.fromId(Byte.toUnsignedInt(record[4]))
+                .decompress(Arrays.copyOfRange(record,5,record.length)),DEFAULT_LIMITS);
+        if(!(doc.tag() instanceof CompoundTag root)||!root.children().keySet().equals(Set.of("DataVersion","Position","Entities"))
+                ||!(root.children().get("Entities") instanceof ListTag rows)||rows.elementType()!=10||rows.elements().size()!=1
+                ||!(rows.elements().getFirst() instanceof CompoundTag item))
+            throw new IOException("native oversized entity fallback requires a canonical single stock item sidecar");
+        var fields=item.children();
+        if(!fields.keySet().equals(Set.of("id","UUID","Pos","NoGravity","Item","Health","Age","PickupDelay"))
+                ||!new StringTag("minecraft:item").equals(fields.get("id"))
+                ||!(fields.get("UUID") instanceof IntArrayTag uuid)||uuid.value().length!=4
+                ||Arrays.equals(uuid.value(),new int[4])
+                ||!(fields.get("Pos") instanceof ListTag pos)||pos.elementType()!=6||pos.elements().size()!=3
+                ||!(pos.elements().get(0) instanceof DoubleTag x)||!Double.isFinite(x.value())||(long)Math.floor(x.value()/16)!=at.x()
+                ||!(pos.elements().get(1) instanceof DoubleTag y)||!Double.isFinite(y.value())||y.value()<-64||y.value()>320
+                ||!(pos.elements().get(2) instanceof DoubleTag z)||!Double.isFinite(z.value())||(long)Math.floor(z.value()/16)!=at.z()
+                ||!new ByteTag((byte)1).equals(fields.get("NoGravity"))
+                ||!(fields.get("Item") instanceof CompoundTag stack)||!stack.children().keySet().equals(Set.of("id","count"))
+                ||!new StringTag("minecraft:stone").equals(stack.children().get("id"))
+                ||!(stack.children().get("count") instanceof IntTag count)||count.value()<1||count.value()>64
+                ||!(fields.get("Health") instanceof ShortTag health)||health.value()<1||health.value()>5
+                ||!(fields.get("Age") instanceof ShortTag age)||age.value()<0||age.value()>=6000
+                ||!(fields.get("PickupDelay") instanceof ShortTag delay)||delay.value()<0)
+            throw new IOException("native oversized entity fallback requires one ordinary stationary stock item");
+        try{
+            var decoded=EntityChunkData.readCurrent(at,root);
+            if(decoded.placement()!=EntityChunkData.Placement.RIGHT||!decoded.diagnostics().isEmpty()||!decoded.entities().equals(List.of(item)))
+                throw new IOException("native oversized entity fallback cannot read the stock entity body");
+        }catch(IllegalArgumentException invalid){throw new IOException("native oversized entity fallback cannot read the stock entity body",invalid);}
+        return new CompoundTag(Map.of("id",fields.get("id"),"UUID",uuid,"Pos",pos,"NoGravity",fields.get("NoGravity"),
+                "Item",stack.children().get("id")));
     }
 
     private static boolean ordinaryTimedOversizedFolder(String folder){

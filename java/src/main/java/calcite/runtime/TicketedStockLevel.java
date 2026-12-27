@@ -1003,6 +1003,9 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(playerLeft!=null)playerLeft.accept(entity);
         }
     }
+    /** Bind before any generation jobs are issued. Ordinary owner only. */
+    public void bindGenerationCpuRoom(GenerationCpuRoom room){check();chunks.bindGenerationCpuRoom(room);}
+
     /** Call once after all sessions have reported movement for this world tick. */
     public void settleBetweenTicks(){
         check();

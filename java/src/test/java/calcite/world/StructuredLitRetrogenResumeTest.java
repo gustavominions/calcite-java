@@ -568,6 +568,160 @@ public final class StructuredLitRetrogenResumeTest {
         }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }
 
+    private static ChunkNbtDocument markOldGapTerrain(ChunkNbtDocument source)throws IOException{
+        var old=with(source,"status",new StringTag("minecraft:terrain"));
+        var reg=VanillaWorldRegistries.v26_4_1();var rows=new ArrayList<Tag>();
+        for(var sec:old.sections()){
+            if(sec.y()!=-3){rows.add(sec.tag());continue;}
+            var blocks=sec.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).orElseThrow();
+            blocks.set(8,12,8,SurfaceAssets.state("minecraft:gold_block"));
+            int voidBiome=reg.biomes().decode(new StringTag("minecraft:the_void"));
+            var quart=sec.palette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes()).orElseThrow();quart.set(2,1,2,voidBiome);
+            var biomes=sec.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).orElseThrow();biomes.set(8,4,8,voidBiome);
+            rows.add(sec.withPalette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates(),blocks)
+                    .withPalette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes(),quart)
+                    .withPalette(RuntimePalette.Kind.BIOMES,reg.biomes(),biomes).tag());
+        }
+        old=with(old,"sections",new ListTag(10,rows));
+        var post=new ArrayList<Tag>();
+        for(int y=-4;y<20;y++)post.add(y==-3?new ListTag(2,List.of(new ShortTag((short)(2<<8|4<<4|3))))
+                :new ListTag(0,List.of()));
+        old=with(old,"PostProcessing",new ListTag(9,post));
+        var at=old.position();
+        var ticks=new SavedChunkTicks.Queues(List.of(new calcite.game.ScheduledBlockTicks.Saved(SurfaceAssets.state("minecraft:deepslate"),
+                new calcite.game.BlockPos((at.x()<<4)+1,-29,(at.z()<<4)+3),0,1)),
+                List.of(new calcite.game.ScheduledBlockTicks.Saved(1,new calcite.game.BlockPos((at.x()<<4)+2,-27,(at.z()<<4)+4),0,2)));
+        var fields=new LinkedHashMap<>(old.tag().children());fields.putAll(TICKS.pack(0,ticks).children());old=old.withTag(new CompoundTag(fields));
+        var saved=SavedChunkFeed.decodeStockForLighting(with(old,"status",new StringTag("minecraft:full")),BOUNDS).world();
+        saved.primeHeightmaps(EnumSet.allOf(WorldChunk.Heightmap.class));
+        var maps=new LinkedHashMap<String,Tag>();
+        for(var kind:WorldChunk.Heightmap.values())maps.put(kind.name(),new LongArrayTag(saved.heightWords(kind)));
+        return with(old,"Heightmaps",new CompoundTag(maps));
+    }
+    private static void retainedJigsawGap(SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+                    StockWorldGeneration.Structures assets,ClimateBiomeSource source,FreshWorldTerrain oldWorld)throws Exception{
+        var at=new ChunkPos(6,7);String id="minecraft:village_plains";long currentSeed=43;
+        var root=Files.createTempDirectory("retained-old-village-gap");
+        try{
+            SavedWorldStartTest.setUp(root);settings(root);var folder=root.resolve("dimensions/minecraft/overworld/region");
+            var rawStart=oldWorld.savedStarts(CENTER).children().get(id);
+            var ownerStruct=new CompoundTag(Map.of("starts",new CompoundTag(Map.of(id,rawStart)),
+                    "References",new CompoundTag(Map.of(id,new LongArrayTag(new long[]{CENTER.pack()})))));
+            var ownerDoc=oldGapSource(CENTER,false,"minecraft:plains",ownerStruct);
+            SavedTemplateGeometry geom;
+            try(var owner=SavedWorldStart.open(root)){
+                geom=new SavedTemplateGeometry(assets.assets(),owner.dataPacks(),root.resolve("generated"));
+                ownerDoc=SavedTemplateStarts.reload(ownerDoc,geom,OptionalLong.of(SEED));
+            }
+            var ownerSaved=(CompoundTag)ownerDoc.tag().children().get("structures");
+            var actualStarts=(CompoundTag)ownerSaved.children().get("starts");var stockFacts=FeatureFacts.open(facts);
+            check(SavedTemplateStarts.exactStockJigsawStart(id,CENTER,(CompoundTag)actualStarts.children().get(id),geom,assets.templates(),stockFacts).isPresent(),
+                    "actual loaded old village owner");
+            var fresh=FreshWorldTerrain.withStructures(DIM,currentSeed,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
+            var physicalStarts=new LinkedHashMap<ChunkPos,CompoundTag>();
+            for(var p:FeatureDependencyPlan.window(at,8))physicalStarts.put(p,p.equals(CENTER)?actualStarts:
+                    (CompoundTag)EMPTY_STRUCTURE.children().get("starts"));
+            var retained=fresh.retainedSavedJigsawView(at,physicalStarts,geom,assets.templates(),stockFacts);
+            var proof=retained.proof();
+            check(proof.adapted()&&retained.world().noPlacementVillageGap(at)&&!fresh.freshRetrogenAddsBelowZeroStart(at)
+                    &&!fresh.structureProof(at).structures().equals(proof.structures()),"actual old saved village gap differs from current fresh");
+            settings(root,currentSeed);
+            for(int mode=0;mode<3;mode++){
+                boolean parked=mode>0;long activeSeed=mode==2?194:currentSeed;
+                settings(root,activeSeed);
+                var original=oldGapSource(at,true,"minecraft:plains",proof.structures());
+                if(parked)original=markOldGapTerrain(original);
+                check(parked?LegacyProtoCompletion.structuredGapTerrainSource(original,-64,24)
+                        :LegacyProtoCompletion.structuredGapPreTerrainSource(original,-64,24),"old geometry gap source stage");
+                var halo=new LinkedHashMap<ChunkPos,byte[]>();var controls=new ArrayList<ChunkNbtDocument>();
+                for(var p:FeatureDependencyPlan.window(at,8)){
+                    var doc=p.equals(at)?original:p.equals(CENTER)?ownerDoc:oldGapSource(p,false,"minecraft:plains",EMPTY_STRUCTURE);
+                    write(folder,doc);controls.add(with(doc,"structures",EMPTY_STRUCTURE));if(!p.equals(at))halo.put(p,doc.bytes());
+                }
+                if(!parked){
+                    try(var owner=SavedWorldStart.open(root)){
+                        var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                        try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("unbound old gap loader admitted");}
+                        catch(UnsupportedOperationException denied){check(denied.getMessage().contains("center influence differs from stock proof")
+                                ||denied.getMessage().contains("saved starts differ from stock proof"),denied.toString());}
+                        check(Arrays.equals(read(folder,at),original.bytes()),"unbound source changed");
+                    }
+                    var newBelow=FreshWorldTerrain.withStructures(DIM,194,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
+                    check(newBelow.freshRetrogenAddsBelowZeroStart(at)&&newBelow.savedStarts(at).children().containsKey("minecraft:mineshaft"),
+                            "actual fresh wholly-below-zero candidate at old gap");
+                    settings(root,194);
+                    try(var owner=SavedWorldStart.open(root)){
+                        owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                        try{disk.readForTicket(at,new AtomicBoolean(true),gen,null);throw new AssertionError("new below-zero start silently omitted");}
+                        catch(UnsupportedOperationException denied){check(denied.getMessage().contains("native new below-zero start requires placement"),denied.toString());}
+                        check(Arrays.equals(read(folder,at),original.bytes()),"fresh below-zero source changed");
+                    }
+                    settings(root,currentSeed);
+                }
+                byte[] expectedBytes,packet;
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var resume=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(at,new AtomicBoolean(true),gen,null);
+                    var columns=drainGap(at,resume);
+                    if(parked){
+                        var body=columns.get(at);var reg=VanillaWorldRegistries.v26_4_1();
+                        check(body.terrain().column().block(8,-36,8)==SurfaceAssets.state("minecraft:gold_block"),"old geometry parked terrain regenerated");
+                        var quarts=SavedTerrainColumns.quarts(original,LEVEL);
+                        for(int i=0;i<24;i++){
+                            var pal=RuntimePalette.unpack(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes().size(),body.terrain().noiseBiomes().get(i));
+                            for(int j=0;j<64;j++)check(pal.get(j)==quarts.get(i).get(j),"old geometry parked quart changed");
+                            var biomes=original.section(i-4).orElseThrow().palette(RuntimePalette.Kind.BIOMES,reg.biomes()).orElseThrow();
+                            for(int y=0;y<16;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++)
+                                check(body.terrain().column().biome(x,(i-4)*16+y,z)==biomes.get(x,y,z),"old geometry parked upscaled biome changed");
+                        }
+                        var ticks=SavedChunkTicks.WORLDGEN.read(at,original.tag());
+                        check(body.ticks().blocks().containsAll(ticks.blocks())&&body.ticks().fluids().containsAll(ticks.fluids())
+                                &&body.terrain().postProcessing().get(1).contains(2<<8|4<<4|3),"old geometry parked tick/mark lost");
+                    }
+                    var result=resume.finish().save(columns).orElseThrow();
+                    var control=controls.stream().filter(d->d.position().equals(at)).findFirst().orElseThrow();
+                    var independent=parked?FreshStockDecoration.open(at,DIM,activeSeed,LEVEL,source,surfaces,carvers,facts,null,false,controls):
+                            FreshStockDecoration.strictLegacyBorder(at,DIM,activeSeed,LEVEL,source,surfaces,carvers,facts,controls);
+                    while(independent.advance()){}
+                    var expected=with(LegacyProtoCompletion.merge(control,FreshStockLighting.finish(at,independent.take().orElseThrow(),true,TICKS,0),BOUNDS),
+                            "structures",proof.structures());
+                    expectedBytes=expected.bytes();packet=SavedChunkFeed.decodeStock(expected,BOUNDS).packet().encode();
+                    check(Arrays.equals(result.document().bytes(),expectedBytes)&&Arrays.equals(result.packet().encode(),packet)
+                            &&Arrays.equals(read(folder,at),expectedBytes),"old jigsaw gap independent actual terrain/light mismatch");
+                    var oldBlocks=SavedTerrainColumns.blocks(original,LEVEL);var nextBlocks=SavedTerrainColumns.blocks(result.document(),LEVEL);
+                    int changed=0;for(int i=0;i<oldBlocks.length;i++)if(oldBlocks[i]!=nextBlocks[i]){
+                        check(i<64*256,"old above-zero terrain modified");changed++;
+                    }
+                    System.out.println("retained old canonical village gap "+(parked?"TERRAIN":"preterrain")+" seed "+activeSeed+": "+expectedBytes.length+
+                            "/"+packet.length+" NBT/packet bytes, "+changed+" below-zero changed blocks, 288 FULL slots unchanged");
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var cold=disk.load(at).orElseThrow();
+                    check(Arrays.equals(cold.document().bytes(),expectedBytes)&&Arrays.equals(cold.packet().encode(),packet),"old jigsaw gap cold exact");
+                }
+                for(var p:halo.keySet())check(Arrays.equals(read(folder,p),halo.get(p)),"old gap wrote physical neighbor");
+            }
+            settings(root,currentSeed);
+            var crossing=new ChunkPos(4,8);
+            physicalStarts.clear();
+            for(var p:FeatureDependencyPlan.window(crossing,8))physicalStarts.put(p,p.equals(CENTER)?actualStarts:
+                    (CompoundTag)EMPTY_STRUCTURE.children().get("starts"));
+            var cross=fresh.retainedSavedJigsawView(crossing,physicalStarts,geom,assets.templates(),stockFacts);
+            check(cross.proof().adapted()&&!cross.world().noPlacementVillageGap(crossing),"actual canonical old placement intersects center");
+            var crossed=oldGapSource(crossing,true,"minecraft:plains",cross.proof().structures());
+            for(var p:FeatureDependencyPlan.window(crossing,8))write(folder,p.equals(crossing)?crossed:p.equals(CENTER)?ownerDoc:
+                    oldGapSource(p,false,"minecraft:plains",EMPTY_STRUCTURE));
+            try(var owner=SavedWorldStart.open(root)){
+                owner.bindSavedStructureAssets(assets.assets());var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                try{disk.readForTicket(crossing,new AtomicBoolean(true),gen,null);throw new AssertionError("old canonical intersecting village admitted");}
+                catch(UnsupportedOperationException denied){check(denied.getMessage().contains("would require piece placement"),denied.toString());}
+                check(Arrays.equals(read(folder,crossing),crossed.bytes()),"old intersecting source changed");
+            }
+            System.out.println("old canonical village gap current seed differs: three physical/cold FULL+packet pairs, unbound loader/native new below-zero start/old intersecting piece refused");
+        }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
+    }
+
     public static void main(String... args)throws Exception{
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS",
                 "CALCITE_TEST_STRUCTURE_ASSETS","CALCITE_TEST_VANILLA_BUNDLE"};
@@ -580,6 +734,9 @@ public final class StructuredLitRetrogenResumeTest {
         var world=FreshWorldTerrain.withStructures(DIM,SEED,LEVEL,source,surfaces,carvers,assets.assets(),assets.pools());
         if(args.length==1&&args[0].equals("gap")){gap(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
         if(args.length==1&&args[0].equals("empty_start")){emptyRetainedStarts(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;}
+        if(args.length==1&&args[0].equals("saved_gap")){
+            retainedJigsawGap(surfaces,carvers,facts,assets,source,world);System.out.println("ok");return;
+        }
         if(args.length==1&&args[0].equals("saved_jigsaw")){
             retainedJigsaw(surfaces,carvers,facts,assets,source,world,new ChunkPos(17,7),"minecraft:trial_chambers");
             retainedJigsaw(surfaces,carvers,facts,assets,source,world,CENTER,"minecraft:village_plains");

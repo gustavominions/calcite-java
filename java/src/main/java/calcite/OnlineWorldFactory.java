@@ -58,6 +58,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final java.util.function.ToLongFunction<String> levelSeeds;
     private calcite.runtime.ReplayInputTape replaySeeds;
     private boolean runtimeSeedsIssued;
+    private boolean reserveGenerationCpu;
 
     OnlineWorldFactory(Path assets,PinnedVanillaRegistrySnapshot wireRegistry,calcite.runtime.LiveBlockPublications publications,
                        BiConsumer<String,LiveChunkEditor.Edit> publish,
@@ -129,6 +130,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     void withReplaySeeds(calcite.runtime.ReplayInputTape tape){
         if(replaySeeds!=null||runtimeSeedsIssued||tape==null)throw new IllegalStateException("invalid level seed tape binding");
         replaySeeds=tape;
+    }
+    void reserveGenerationCpu(boolean enabled){
+        if(runtimeSeedsIssued)throw new IllegalStateException("generation CPU room after world open");
+        reserveGenerationCpu=enabled;
     }
     private static java.util.function.ToLongFunction<String> entropySeeds(){
         var entropy=new java.security.SecureRandom();
@@ -234,12 +239,23 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         }
         var weather=new StockWeatherCycle(weatherStart,levelRandoms);
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
+        var generationCpuRoom=calcite.runtime.GenerationCpuRoom.linux(reserveGenerationCpu&&replaySeeds==null
+                &&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges());
+        try{
+            if(generationCpuRoom!=null)for(var spec:specs)
+                world.level(spec.dimension()).bindGenerationCpuRoom(generationCpuRoom);
+        }catch(RuntimeException failure){
+            generationCpuRoom.stop();
+            try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
+            throw failure;
+        }
         if(replaySeeds!=null&&(replaySeeds.mode()==calcite.runtime.ReplayInputTape.Mode.RECORD||replaySeeds.stockAuditReplay())&&replaySeeds.stockViewAudit())
             world.bindStockReadyCapture(replaySeeds);
         world.bindRules(rules);
         world.bindRandomTicks(levelRandoms);
         try{world.restoreSavedTickets(save);}
         catch(IOException|RuntimeException failure){
+            if(generationCpuRoom!=null)generationCpuRoom.stop();
             try{world.close();}catch(IOException|RuntimeException close){failure.addSuppressed(close);}
             throw failure;
         }
@@ -380,6 +396,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<calcite.runtime.StockBlockLoot> blockLoot() {return java.util.Optional.of(liveLoot);}
             public java.util.Optional<calcite.runtime.StockMiningTools> miningTools() {return java.util.Optional.of(miningTools);}
             public void settleBeforeGlobalPhase() {world.settleBeforeGlobalPhase();}
+            public boolean generationCpuRoomBound(){return generationCpuRoom!=null;}
+            public void generationCpuRoomTicks(boolean active){
+                if(generationCpuRoom!=null)generationCpuRoom.ticking(active);
+            }
             public void changeWeather(String dimension,calcite.runtime.StockWeatherCommands.Kind kind,java.util.OptionalInt duration) {
                 weather.changeWeather(dimension,kind,duration);
             }
@@ -429,6 +449,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return due;
             }
             public void close() throws IOException {
+                if(generationCpuRoom!=null)generationCpuRoom.stop();
                 long time = world.gameTime();
                 var clocks = world.clocks();
                 var difficulty=world.difficulty().orElseThrow().difficulty();

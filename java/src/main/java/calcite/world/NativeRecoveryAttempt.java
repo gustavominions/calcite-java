@@ -28,7 +28,7 @@ final class NativeRecoveryAttempt {
     private static final DateTimeFormatter STAMP=DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss").withZone(ZoneOffset.UTC);
     private record Journal(long size,String sha) {}
     private record Marker(String id,String plan,Set<String> stores,Map<String,Journal> journals,Set<String> older,String digest) {}
-    private static final String TIMED_PAST="timed-past.bin";
+    private static final String TIMED_PAST="timed-past.bin", OVERSIZED_ENTITY="oversized-entities.bin";
 
     private NativeRecoveryAttempt() {}
 
@@ -84,6 +84,8 @@ final class NativeRecoveryAttempt {
             throw new IOException("native timed written-past mark changed during initial selection");
         byte[] timedBytes=timed==null?null:timedWitness(SavedWorldWritePlan.digest(marker),timed,plan.timedFiles(),plan.timedOversized(),plan.timedOmittedKeys(),plan.timedRetainedCommand(),plan.timedRetainedPlayers(),plan.timedOversizedNewer());
         if(timedBytes!=null&&timedBytes.length>MARKER_LIMIT)throw new IOException("timed written-past witness exceeds bound");
+        byte[] entityBytes=plan.unmarkedOversizedEntity()?entityWitness(SavedWorldWritePlan.digest(marker),plan.oversizedEntityOriginals()):null;
+        if(entityBytes!=null&&entityBytes.length>MARKER_LIMIT)throw new IOException("oversized entity witness exceeds bound");
         Path attempt=rescue.resolve("recovering-"+id),part=rescue.resolve("recovering-"+id+".part");
         Files.createDirectory(part);
         Files.write(part.resolve("attempt.bin"),marker,StandardOpenOption.CREATE_NEW);
@@ -97,6 +99,11 @@ final class NativeRecoveryAttempt {
             Path witness=part.resolve(TIMED_PAST);
             Files.write(witness,timedBytes,StandardOpenOption.CREATE_NEW);
             try(var output=FileChannel.open(witness,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){output.force(true);}
+        }
+        if(entityBytes!=null){
+            Path witness=part.resolve(OVERSIZED_ENTITY);
+            Files.write(witness,entityBytes,StandardOpenOption.CREATE_NEW);
+            try(var out=FileChannel.open(witness,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){out.force(true);}
         }
         RescueFilesystem.syncDirectory(part);
         Files.move(part,attempt,StandardCopyOption.ATOMIC_MOVE);
@@ -250,19 +257,39 @@ final class NativeRecoveryAttempt {
         return new TimedWitnessData(Map.copyOf(witnesses),Set.copyOf(newer));
     }
 
+    /** The native attempt marker itself is unchanged. This narrow
+     * Java sidecar binds initial current entity slot bytes to its exact
+     * journal/plan marker, even for ordinary unmarked history. */
+    private static byte[] entityWitness(String marker,Map<String,String> originals){
+        var text=new StringBuilder("calcite-rescue-oversized-entities\nformat=1\nattempt-sha256=").append(marker).append('\n');
+        appendTimedFamily(text,new java.util.TreeMap<>(originals),"entity-slots","entity");
+        return text.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static Map<String,String> verifyEntityWitness(byte[] raw,String marker,Set<String> keys)throws IOException{
+        String prefix=new String(entityWitness(marker,Map.of()),StandardCharsets.UTF_8);
+        String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
+        if(!text.startsWith(prefix)||!text.endsWith("\n"))throw new IOException("native oversized entity witness does not bind its attempt");
+        var parsed=verifyTimedFamily(text.substring(prefix.length()),keys,"entity-slots","entity");
+        if(!parsed.remaining().isEmpty()||!Arrays.equals(raw,entityWitness(marker,parsed.rows())))
+            throw new IOException("native oversized entity witness set differs");
+        return parsed.rows();
+    }
+
     /** Only the inert marker files can exist before a directory becomes a changing attempt. */
     private static void clearCutMarkers(Path rescue)throws IOException {
         try(var names=Files.newDirectoryStream(rescue)){
             for(var part:names)if(part.getFileName().toString().matches("recovering-[0-9a-fA-F]{32}\\.part")){
                 requireDirectory(part);
                 try(var files=Files.newDirectoryStream(part)){
-                    for(var file:files)if(!Set.of("attempt.bin","attempt.bin.part",TIMED_PAST).contains(file.getFileName().toString())
+                    for(var file:files)if(!Set.of("attempt.bin","attempt.bin.part",TIMED_PAST,OVERSIZED_ENTITY).contains(file.getFileName().toString())
                             ||!Files.isRegularFile(file,NOFOLLOW_LINKS))
                         throw new IOException("cut attempt holds data; refusing cleanup: "+part);
                 }
                 Files.deleteIfExists(part.resolve("attempt.bin"));
                 Files.deleteIfExists(part.resolve("attempt.bin.part"));
                 Files.deleteIfExists(part.resolve(TIMED_PAST));
+                Files.deleteIfExists(part.resolve(OVERSIZED_ENTITY));
                 Files.delete(part);
                 RescueFilesystem.syncDirectory(rescue);
             }
@@ -297,12 +324,19 @@ final class NativeRecoveryAttempt {
             if(attributes(timedFile)!=null||!marker.older.equals(Set.copyOf(plan.older())))
                 throw new IOException("native written-past mark differs from attempt's persisted older selection");
         }
+        Path entityFile=attempt.resolve(OVERSIZED_ENTITY);
+        Map<String,String> entityOriginals=null;
+        if(plan.unmarkedOversizedEntity()){
+            if(attributes(entityFile)==null)throw new IOException("native oversized entity initial witness absent");
+            entityOriginals=verifyEntityWitness(read(entityFile,MARKER_LIMIT),marker.digest,plan.oversizedEntityWitnessKeys());
+        }else if(attributes(entityFile)!=null)throw new IOException("unexpected native oversized entity witness");
         var stores=new HashSet<String>();
         for(var region:plan.regions())stores.add(region.folder());
         if(!stores.equals(marker.stores))throw new IOException("attempt Anvil store set differs from its marker");
 
         // Keep every existing before-image, including the copies made by native before the cut.
         Path replaced=attempt.resolve("replaced");
+        if(entityOriginals!=null)verifyOversizedEntityBeforeImages(world,replaced,plan,entityOriginals,false);
         if(selection!=null){
             if(plan.timedRetainedObservation())verifyRetainedObservationBeforeImages(world,replaced,plan,selection,false);
             if(!plan.timedRetainedPlayers())verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.PLAYER));
@@ -324,7 +358,9 @@ final class NativeRecoveryAttempt {
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
         if(attributes(destination)!=null)throw new IOException("attempt archive already exists: "+destination);
         Path active=attempt;
-        var recovered=selection==null?
+        var recovered=entityOriginals!=null?
+                StockRescueReplay.applyOwnedOversizedEntityReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
+                        target->keep(world,replaced,target),entityOriginals):selection==null?
                 StockRescueReplay.applyOwnedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
                         target->keep(world,replaced,target)):
                 StockRescueReplay.applyOwnedTimedReport(world,lease,level,journals,(int)Instant.now().getEpochSecond(),
@@ -335,6 +371,7 @@ final class NativeRecoveryAttempt {
         if(selection!=null&&plan.timedHasOmitted())
             verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN),selection,true);
         if(selection!=null&&plan.timedRetainedObservation())verifyRetainedObservationBeforeImages(world,replaced,plan,selection,true);
+        if(entityOriginals!=null)verifyOversizedEntityBeforeImages(world,replaced,plan,entityOriginals,true);
         // Move the exact logs into the attempt before archiving it. A cut during these
         // renames is recoverable from the union of the two folders.
         for(var entry:rootLogs.entrySet()){
@@ -350,6 +387,42 @@ final class NativeRecoveryAttempt {
         if(!recovered.older().isEmpty())System.err.println("Retained "+recovered.older().size()+
                 " written-past records as saved; journal kept at "+destination);
         for(var row:recovered.oversized())System.err.println(row.notice()+"; journal kept at "+destination);
+    }
+
+    private static void verifyOversizedEntityBeforeImages(Path world,Path replaced,RescueJournalPlan.Plan plan,
+                                                          Map<String,String> originals,boolean completed)throws IOException{
+        var grouped=new LinkedHashMap<TimedRegion,java.util.List<RescueJournalPlan.RegionEdit>>();
+        for(var batch:plan.regions())for(var edit:batch.edits()){
+            var at=edit.position();
+            grouped.computeIfAbsent(new TimedRegion(batch.folder(),at.regionX(),at.regionZ()),unused->new java.util.ArrayList<>()).add(edit);
+        }
+        var checked=new HashSet<Path>();
+        for(var entry:grouped.entrySet()){
+            var key=entry.getKey();String path=key.folder()+"/r."+key.x()+"."+key.z()+".mca";
+            Path current=timedImage(world,path,false),kept=timedImage(replaced,path,true);
+            StockRescueReplay.requireAnvilFolder(world,key.folder(),current.getParent(),checked);
+            if(completed&&kept==null)throw new IOException("native oversized entity original MCA absent");
+            try(var region=AnvilRegionFile.openReadOnly(current.getParent(),key.x(),key.z());
+                var prior=kept==null?null:AnvilRegionFile.openReadOnly(kept.getParent(),key.x(),key.z())){
+                if(!region.diagnostics().isEmpty()||prior!=null&&!prior.diagnostics().isEmpty())
+                    throw new IOException("native oversized entity before-image header differs");
+                for(var edit:entry.getValue()){
+                    var at=edit.position();String slot=RescueJournalPlan.terrainKey(key.folder(),at),original=originals.get(slot);
+                    byte[] now=oversizedEntityRaw(region,at);
+                    if(original==null||prior!=null&&!original.equals(SavedWorldWritePlan.digest(oversizedEntityRaw(prior,at)))
+                            ||!original.equals(SavedWorldWritePlan.digest(now))&&(prior==null||!Arrays.equals(now,edit.payload()))
+                            ||completed&&!Arrays.equals(now,edit.payload()))
+                        throw new IOException("native oversized entity current/kept body differs: "+slot);
+                }
+            }
+        }
+    }
+
+    private static byte[] oversizedEntityRaw(AnvilRegionFile region,ChunkPos at)throws IOException{
+        if(region.isExternal(at))throw new IOException("native oversized entity existing sidecar is external");
+        var bytes=region.readJournalRecord(at).orElseThrow(()->new IOException("native oversized entity existing slot missing"));
+        RescueJournalPlan.oversizedEntityIdentity(at,bytes);
+        return bytes;
     }
 
     private static void verifyRetainedObservationBeforeImages(Path world,Path replaced,RescueJournalPlan.Plan plan,

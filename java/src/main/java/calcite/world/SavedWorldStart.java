@@ -1975,7 +1975,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         if(!Arrays.equals(original.bytes(),normalized.bytes()))
                             throw new IOException(kind+" requires a canonical physical source");
                         var physical=neighbors(at,true);
-                        var resume=positiveGap?stock.resumeStructuredGapRetrogen(normalized,physical,realm.bounds())
+                        var resume=positiveGap?stock.resumeStructuredGapRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry)
                                 :stock.resumeStructuredDecoratedRetrogen(normalized,physical,realm.bounds(),savedTemplateGeometry);
                         return new SavedRead.Resume(resume.cohort(),columns->{
                             if(!permitted.get())return Optional.empty();

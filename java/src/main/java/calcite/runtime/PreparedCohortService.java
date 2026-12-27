@@ -529,6 +529,9 @@ public final class PreparedCohortService {
             throw new IOException("world clock writes are unavailable");
         }
         default void settleBeforeGlobalPhase(){level().settleBetweenTicks();}
+        /** Timing only: idle, admission and paused turns bypass generation CPU waits. */
+        default boolean generationCpuRoomBound(){return false;}
+        default void generationCpuRoomTicks(boolean active){}
         /** Periodic age-only broadcast, captured before this tick's world simulation. */
         default Optional<byte[]> periodicTime(long serverTick)throws IOException { return Optional.empty(); }
         /** Time packets for dimensions that share the changed global clock bank. */
@@ -1492,8 +1495,13 @@ public final class PreparedCohortService {
                     if(worldFactory!=null){
                         var tickWorld=ticketed.getNow(null);
                         var online=new java.util.HashSet<UUID>();
-                        for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.finished&&!slot.closed&&slot.owner.entityInLevel())
-                            online.add(slot.owner.peerId());
+                        boolean reserveCpu=tape==null&&tickWorld.generationCpuRoomBound(),waiting=false;
+                        for(var slot:gates.snapshot()){
+                            if(slot.owner!=null&&!slot.finished&&!slot.closed&&slot.owner.entityInLevel())
+                                online.add(slot.owner.peerId());
+                            else if(reserveCpu&&!slot.finished&&!slot.closed)waiting=true;
+                        }
+                        if(reserveCpu)tickWorld.generationCpuRoomTicks(!online.isEmpty()&&!waiting&&policy.rate().runs());
                         tickWorld.arrowVibrationPlayers(java.util.Set.copyOf(online));
                         tickWorld.tick();
                         sendWeatherChanges(tickWorld.drainWeatherUpdates(),gates,afterTick);

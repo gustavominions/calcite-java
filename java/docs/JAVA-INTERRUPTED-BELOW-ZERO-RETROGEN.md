@@ -153,3 +153,59 @@ generic resume, an ambiguous missing explicit start map,
 and a changed outer physical receipt also refuse. New
 below-zero start placement, positive sidecar handoffs and any
 custom generation are still outside.
+
+### The canonical old village gap under a different current seed
+
+The positive reference-only village gap can also use the
+exact immutable stock jigsaw **saved loader** proof from
+`JAVA-RETROGEN-LIT-RESUME.md`, even when the current fresh
+engine predicts different starts. It remains a complete
+physical 17×17 source receipt. The current generator's
+terrain/biome owner is not replaced by the old seed; its
+private start graph is the actual retained old graph, so
+preterrain uses the real saved-structure beardifier with
+the current seed and old blending. The actual retained
+village must still have no own center start, all pieces
+above zero and no piece intersecting the center X/Z area.
+The single below-zero feature pass retains the strict
+FULL-imposter/sidecar/POI refusal.
+
+Native `retro_starts` would add a wholly-below-zero fresh
+start to an empty old center before terrain. The positive
+preterrain path now refuses exactly that situation even
+when the old village loader proof is valid. Native saved
+TERRAIN, on the other hand, retains its already-resolved
+start list in fresh order; it must neither insert today’s
+fresh start nor rerun terrain. The same proof therefore
+admits an already-saved TERRAIN source, including one
+whose current fresh prediction would have required adding
+a start had it still been preterrain.
+
+`RetainedSavedJigsawGapTest` uses the actual old seed-42
+canonical saved village owner at (9,11), reference-only
+gap (6,7), current seed 43. The old plains source and
+actual retained density proof differ from the current fresh
+prediction. The three physical/cold comparisons against
+the independent current-seed ordinary old-terrain owner
+give:
+* preterrain seed 43: 50,090 FULL / 46,256 packet bytes,
+  2,224 below-zero changed cells;
+* saved TERRAIN seed 43: 50,796 / 46,773 bytes, 1,505
+  below-zero feature changes;
+* saved TERRAIN seed 194: 50,742 / 46,766 bytes, 1,794
+  below-zero feature changes.
+
+Both saved-TERRAIN routes preserve 1,536 stored quart
+cells, 98,304 existing upscaled biome cells, a gold
+terrain marker, two scheduled ticks and a saved post mark.
+All three preserve 81,920 above-zero cells, exact old
+structure fields and 288 surrounding physical FULL slots.
+Actual current seed 194 predicts a wholly-below-zero
+mineshaft at this same center: the preterrain input
+refuses rather than erasing its native new-start
+obligation, while the already-resolved TERRAIN source
+retains its old starts and performs only the feature step.
+An unbound saved loader and actual loaded village
+intersecting center (4,8) refuse without publication.
+This remains a no-placement gap, not general native
+positive old-world structure or fresh below-zero placement.

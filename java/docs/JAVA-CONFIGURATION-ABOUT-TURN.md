@@ -53,3 +53,58 @@ remain unverified. #1797 therefore stays partial. Mojang/proxy
 verification, permissions, quotas, accepted channel names and ordinary
 recipient gates are unchanged. No external authentication or official
 client claim is made.
+
+## Native debug failure words and ordered physical block controls
+
+The native owner reports the rejected brand's packet label and
+the prior brand, or a generic custom-payload packet label and the
+duplicate mod/property's old/new values. The native mod owner first
+builds Identifier JavaHashMaps (including last declaration for
+same-packet duplicate keys), then charges the existing count and
+UTF-16 storage quotas. Java now preserves that map traversal and
+exact state failure words. The native Unicode escape set guards
+terminal and invisible codepoints, literal backslashes, line
+separators and tags. These are strictly the native existing debug
+fields (no raw invalid-packet body, new connection data or other
+payload logging). The exact escaped two-line packet error is
+published once on the actual rejected About state owner; the verified
+active Play peer receives one ordinary loss line on its real closure.
+Its packet still tells only `disconnect.packetError`. The existing
+connection owner now retains the precise cause through initial
+CONFIG, ordinary PLAY or registry reconfiguration instead of a
+generic exception with that key. No quota, packet cap, authorization
+or disconnect translation changes.
+
+The existing validated PLAY callback now runs before debug state
+acceptance, like the corresponding initial CONFIG callback already
+does. A structurally malformed mod payload is not passed to that
+callback; it still receives the existing scheduled rejection.
+The actual encrypted PlayerReconnect fixture observes a registered
+mod_list channel's valid duplicate callback before terminal, the
+independent peer's first valid property callback, and a malformed
+payload that never reaches this callback. No new channels or ability
+are registered by production code. This is the relative callback/state
+order in the existing Java owner cut, not native general socket-read
+plugin callbacks ahead of every previously scheduled packet.
+
+Actual encrypted `SavedFloorLeverTcpTest --about` extends the
+native CAL-3047 lever proof. Two independently isolated saved
+north-floor levers are both admissible and both power in the
+positive control. Each of the duplicate-brand and duplicate-property
+bursts keeps the first lever mutation, rejects the second and produces
+exactly one terminal disconnect plus the native escaped packet error
+and one loss line. Both reopened physical Anvil block states match the
+source expectations. Native CAL-1424 control characters are used in
+the duplicate reason and logs. `ClientDebugDiagnosticsTest` verifies
+the exact two-line error format, old/new values, escaped invisible and
+terminal controls, Identifier map traversal/collapse and structural
+callback preflight. Full encrypted initial/reload/PLAY and independent
+peer/reconnect regressions pass.
+
+This is stronger stock semantics and logging evidence, but #1797
+remains partial: the existing generic custom-payload size cap is
+unchanged, native global scheduled-packet/read callback interleaving,
+all plugin reload combinations and unadmitted channels stay outside
+the current Java owner. Standalone ownerless configuration remains
+immediate by design; no new plugin event or broader authority is
+introduced.

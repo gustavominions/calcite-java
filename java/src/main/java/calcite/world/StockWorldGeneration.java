@@ -285,10 +285,13 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             throw new UnsupportedOperationException("duplicate "+prefix+" source");
         var actual=FreshWorldTerrain.withStructures(noise,seed,level,source,surfaces,carvers,
                 structureAssets.assets(),structureAssets.pools());
+        if(stage==2&&LegacyProtoCompletion.structuredGapPreTerrainSource(center,bounds.minY(),bounds.sections())
+                &&actual.freshRetrogenAddsBelowZeroStart(at))
+            throw new UnsupportedOperationException(prefix+" native new below-zero start requires placement");
         var fresh=actual.structureProof(at);
         var centerStructures=(CompoundTag)center.tag().children().get("structures");
         boolean freshInfluence=fresh.adapted()&&Objects.equals(fresh.structures().children().get("References"),centerStructures.children().get("References"));
-        boolean savedLoaderAllowed=geometry!=null&&stage!=2;
+        boolean savedLoaderAllowed=geometry!=null;
         if(!freshInfluence&&!savedLoaderAllowed)
             throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
         var physicalStarts=new LinkedHashMap<ChunkPos,CompoundTag>();
@@ -311,23 +314,28 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             return new ProvenStructuredRetrogen(actual,proof);
         }catch(UnsupportedOperationException freshMismatch){
             if(!savedLoaderAllowed)throw freshMismatch;
-            // Native saved start ownership after terrain/decoration is
-            // authoritative. Only the exact stock immutable jigsaw loader
-            // can explain geometry not present in current fresh generation.
-            var proof=actual.retainedSavedJigsawProof(at,physicalStarts,geometry,structureAssets.templates(),FeatureFacts.open(facts));
+            // Native saved start ownership is authoritative. Only the
+            // exact stock immutable jigsaw loader can explain geometry
+            // not present in current fresh generation. The preterrain
+            // empty-own-start filter above already refused any fresh
+            // below-zero addition; a saved TERRAIN uses in_fresh_order.
+            var retained=actual.retainedSavedJigsawView(at,physicalStarts,geometry,structureAssets.templates(),FeatureFacts.open(facts));
+            var proof=retained.proof();
             if(!proof.adapted()||!proof.structures().equals(centerStructures))
                 throw new UnsupportedOperationException(prefix+" center influence differs from retained saved jigsaw proof");
-            return new ProvenStructuredRetrogen(actual,proof);
+            return new ProvenStructuredRetrogen(retained.world(),proof);
         }
     }
 
     record StructuredRetrogenResume(Cohort cohort,FreshWorldTerrain.StructureProof proof){}
     /** Exact positive reference-only old terrain whose native village
-     * pieces cannot be placed in this center. Fresh starts are identical to
-     * saved starts (so retro_starts neither introduces nor replaces one). */
+     * pieces cannot be placed in this center. The retained start graph is
+     * the verified fresh-equivalent or exactly loaded old immutable stock
+     * view; preterrain rejects a new wholly-below-zero start, while already
+     * saved TERRAIN retains its resolved starts. */
     StructuredRetrogenResume resumeStructuredGapRetrogen(ChunkNbtDocument center,List<ChunkNbtDocument> physical,
-                                                          SavedChunkFeed.Dimension bounds)throws IOException{
-        var admitted=proveStructuredRetrogen(center,physical,bounds,2,null);
+                                                          SavedChunkFeed.Dimension bounds,SavedTemplateGeometry geometry)throws IOException{
+        var admitted=proveStructuredRetrogen(center,physical,bounds,2,geometry);
         var proof=admitted.proof();var actual=admitted.world();
         var own=physical.stream().filter(doc->doc.position().equals(center.position())).findFirst().orElseThrow();
         if(!java.util.Arrays.equals(center.bytes(),own.bytes()))

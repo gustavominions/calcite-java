@@ -33,15 +33,15 @@ final class StockRescueReplay implements AutoCloseable {
 
     record Applied(int files, int records) {}
     record LargeTerrain(String key,boolean restoredOlder) {
-        String notice(){return "Rescue terrain exceeds inflated size limit: "+key+
+        String notice(){return (key.contains("/entities/")?"Rescue entity chunk exceeds inflated size limit: ":"Rescue terrain exceeds inflated size limit: ")+key+
                 (restoredOlder?"; restored the latest readable journal record":"; left as saved");}
     }
     record Report(Applied applied,List<LargeTerrain> oversized,List<String> older) {
         Report { oversized=List.copyOf(oversized); older=List.copyOf(older); }
     }
     record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions,
-                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness,Map<String,String> timedFiles,java.util.Set<String> timedOversizedNewer) {
-        Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=java.util.Set.copyOf(timedOversizedNewer); }
+                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness,Map<String,String> timedFiles,java.util.Set<String> timedOversizedNewer,Map<String,String> oversizedEntityOriginals) {
+        Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=java.util.Set.copyOf(timedOversizedNewer); oversizedEntityOriginals=Map.copyOf(oversizedEntityOriginals); }
     }
     record TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests,java.util.Set<String> oversizedNewer) {
         TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older){this(witness,older,Map.of(),java.util.Set.of());}
@@ -119,6 +119,13 @@ final class StockRescueReplay implements AutoCloseable {
         return new StockRescueReplay(world,null,lease).replay(level,journals,timestamp,key->{},true,before,selection);
     }
 
+    static Report applyOwnedOversizedEntityReport(Path world,FileLock lease,String level,Map<String,byte[]> journals,
+                                                  int timestamp,BeforeWrite before,Map<String,String> originals)throws IOException{
+        if(!lease.isValid()||lease.isShared()||before==null||originals==null)
+            throw new IOException("oversized entity recovery requires its held marked attempt");
+        return new StockRescueReplay(world,null,lease).replay(level,journals,timestamp,key->{},true,before,null,originals);
+    }
+
     /** Validate the ordinary replay strictly before creating an attempt marker. */
     static RescueJournalPlan.Plan attemptPlan(Path world,FileLock lease,String level,Map<String,byte[]> journals)throws IOException {
         if(!lease.isValid()||lease.isShared())throw new IOException("attempt requires an exclusive world lease");
@@ -159,6 +166,11 @@ final class StockRescueReplay implements AutoCloseable {
         return replay(level,journals,timestamp,key->{},false,null,selection);
     }
 
+    synchronized Report applyOversizedEntityCopy(String level,Map<String,byte[]> journals,int timestamp,
+                                                   Map<String,String> originals)throws IOException{
+        return replay(level,journals,timestamp,key->{},false,null,null,originals);
+    }
+
     private Report replay(String level,Map<String,byte[]> journals,int timestamp,AfterWrite witness,boolean retiring,BeforeWrite before)
             throws IOException {
         return replay(level,journals,timestamp,witness,retiring,before,null);
@@ -166,9 +178,16 @@ final class StockRescueReplay implements AutoCloseable {
 
     private Report replay(String level,Map<String,byte[]> journals,int timestamp,AfterWrite witness,boolean retiring,
                           BeforeWrite before,TimedSelection selection)throws IOException {
+        return replay(level,journals,timestamp,witness,retiring,before,selection,null);
+    }
+
+    private Report replay(String level,Map<String,byte[]> journals,int timestamp,AfterWrite witness,boolean retiring,
+                          BeforeWrite before,TimedSelection selection,Map<String,String> entityOriginals)throws IOException {
         if (!lease.isValid()) throw new IOException("offline replay requires a held session.lock");
         if (uncertain) throw new IOException("replay interrupted: close and inspect the copy before applying again");
-        var ready = prepare(world, level, journals, true,before!=null,false,selection);
+        var ready = prepare(world, level, journals, true,before!=null,false,selection,entityOriginals);
+        if(ready.plan.unmarkedOversizedEntity()&&entityOriginals==null)
+            throw new IOException("native oversized entity recovery requires persisted initial slot witnesses");
         if(ready.plan.timedWitness()!=null&&selection==null)
             throw new IOException("native timed written-past recovery requires persisted selection");
         if(retiring&&before==null&&ready.plan.markedPast())
@@ -180,6 +199,7 @@ final class StockRescueReplay implements AutoCloseable {
 
         int fileWrites = 0, recordWrites = 0;
         var publishedTimedOversizedFiles=new java.util.HashSet<Path>();
+        var publishedOversizedEntityRegions=new java.util.HashSet<RegionTarget>();
         // The original's ordinary path writes files first, then region folders.
         // A partial exception leaves the private copy uncertain; the journal is untouched.
         uncertain = true;
@@ -235,7 +255,12 @@ final class StockRescueReplay implements AutoCloseable {
                 }
             }
             var omitted=ready.omittedReadOnly.stream().filter(row->row.region().equals(key)).toList();
-            recordWrites += publishRegion(key,planned,timestamp,witness,omitted);
+            if(ready.plan.unmarkedOversizedEntity())verifyPendingOversizedEntities(ready,publishedOversizedEntityRegions);
+            recordWrites += publishRegion(key,planned,timestamp,witness,omitted,ready.plan.unmarkedOversizedEntity());
+            if(ready.plan.unmarkedOversizedEntity()){
+                publishedOversizedEntityRegions.add(key);
+                verifyPendingOversizedEntities(ready,publishedOversizedEntityRegions);
+            }
             if(ready.plan.timedHasOmitted())verifyOmittedReadOnly(ready);
             if(ready.plan.timedRetainedObservation())verifyTimedOversizedFiles(ready);
 
@@ -264,7 +289,7 @@ final class StockRescueReplay implements AutoCloseable {
         if(retiring){
             // Reissuing current inline bytes in a fully-past attempt still writes the disk.
             // Preserve each exact region before-image before the first such force/rewrite.
-            if(ready.plan.markedPast()){
+            if(ready.plan.markedPast()||ready.plan.unmarkedOversizedEntity()){
                 for(var target:ready.regions.keySet())before.keep(target.path());
                 // Read-only omitted slots have no replacement region;
                 // archive the observed whole MCA without reissuing or
@@ -275,13 +300,49 @@ final class StockRescueReplay implements AutoCloseable {
                 for(var row:ready.files)before.keep(row.path());
                 if(ready.plan.timedClockBackupDigest()!=null)verifyCompletedTimedMetadata(ready);
                 if(ready.plan.timedOversized())verifyCompletedTimedOversized(ready);
+                if(ready.plan.unmarkedOversizedEntity())verifyCompletedOversizedEntities(ready);
             }
             syncBeforeRetirement(ready,true);
         }
         if(ready.plan.timedClockBackupDigest()!=null)verifyCompletedTimedMetadata(ready);
         if(ready.plan.timedOversized())verifyCompletedTimedOversized(ready);
+        if(ready.plan.unmarkedOversizedEntity())verifyCompletedOversizedEntities(ready);
         uncertain = false;
         return new Report(new Applied(fileWrites,recordWrites),ready.oversized,ready.plan.older());
+    }
+
+    private void verifyOversizedEntityPins(Prepared ready)throws IOException{
+        StorageProviderPin.requireAnvil(world);
+        if(ready.omittedLevelDigest()==null||!ready.omittedLevelDigest().equals(SavedWorldWritePlan.digest(read(world.resolve("level.dat")))))
+            throw new IOException("native oversized entity level identity changed");
+        var checked=new java.util.HashSet<Path>();
+        for(var key:ready.regions.keySet())
+            requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),checked);
+    }
+
+    /** A before-image callback cannot change another still-pending or
+     * already published entity region and induce a later publication.
+     * Matched regions keep their exact preflight body until retirement. */
+    private void verifyPendingOversizedEntities(Prepared ready,java.util.Set<RegionTarget> written)throws IOException{
+        verifyOversizedEntityPins(ready);
+        for(var row:ready.regions.entrySet()){
+            var key=row.getKey();var plan=row.getValue();
+            requireDirectories(world,key.folder());requireRegular(key.path());requireUnshared(key.path());
+            try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){
+                if(!region.diagnostics().isEmpty())throw new IOException("native oversized entity region header changed");
+                for(var edit:plan.chunks()){
+                    if(region.isExternal(edit.position())||attributesIfPresent(key.folder().resolve(edit.position().externalFilename()))!=null)
+                        throw new IOException("native oversized entity sidecar changed: "+edit.position());
+                    byte[] raw=region.readJournalRecord(edit.position()).orElse(null);
+                    boolean exact=written.contains(key)?Arrays.equals(edit.record(),raw):Arrays.equals(edit.beforeDigest(),slotDigest(raw));
+                    if(!exact)throw new IOException("native oversized entity pending/published body changed: "+edit.position());
+                }
+            }
+        }
+    }
+
+    private void verifyCompletedOversizedEntities(Prepared ready)throws IOException{
+        verifyPendingOversizedEntities(ready,ready.regions.keySet());
     }
 
     private void verifyTimedOversizedPins(Prepared ready)throws IOException{
@@ -435,7 +496,7 @@ final class StockRescueReplay implements AutoCloseable {
             for (var chunk : region.chunks) if (chunk.changed()) records++;
         }
         var plan = ready.plan;
-        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness(),plan.timedFiles(),plan.timedOversizedNewer());
+        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness(),plan.timedFiles(),plan.timedOversizedNewer(),plan.oversizedEntityOriginals());
     }
 
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
@@ -455,16 +516,24 @@ final class StockRescueReplay implements AutoCloseable {
 
     private static Prepared prepare(Path world,String level,Map<String,byte[]> journals,boolean privateCopy,
                                     boolean verifiedAttempt,boolean fingerprint,TimedSelection selection)throws IOException {
+        return prepare(world,level,journals,privateCopy,verifiedAttempt,fingerprint,selection,null);
+    }
+
+    private static Prepared prepare(Path world,String level,Map<String,byte[]> journals,boolean privateCopy,
+                                    boolean verifiedAttempt,boolean fingerprint,TimedSelection selection,Map<String,String> entitySelection)throws IOException {
         requireDirectory(world);
         StorageProviderPin.requireAnvil(world);
         var plan = RescueLevelIdentity.plan(world,level,journals,fingerprint);
         String omittedLevelDigest=null;
-        if(plan.timedHasOmitted()){
+        if(plan.timedHasOmitted()||plan.unmarkedOversizedEntity()){
             var read=RescueJournalFrames.read(journals.values().iterator().next());
             omittedLevelDigest=read.header().levelHash();
             if(!omittedLevelDigest.equals(SavedWorldWritePlan.digest(read(world.resolve("level.dat")))))
-                throw new IOException("native timed omitted-only level identity changed during preflight");
+                throw new IOException("native bounded oversized level identity changed during preflight");
         }
+        if(entitySelection!=null&&(!plan.unmarkedOversizedEntity()||!entitySelection.keySet().equals(plan.oversizedEntityWitnessKeys())))
+            throw new IOException("native oversized entity initial witness set differs");
+        var entityOriginals=new LinkedHashMap<String,String>();
         if(selection!=null&&(!selection.witness().equals(plan.timedWitness())||
                 !plan.markedKeys().containsAll(selection.older())))
             throw new IOException("native timed written-past mark/selection differs from its persisted plan");
@@ -646,7 +715,23 @@ final class StockRescueReplay implements AutoCloseable {
                             }
                             if(keep){record=before.record();retained.add(journalKey);}
                         }
-                        if(edit.newestOversized()&&!plan.timedOversized()){
+                        if(plan.unmarkedOversizedEntity()){
+                            String journalKey=RescueJournalPlan.terrainKey(batch.folder(),edit.position());
+                            if(region==null||before.missingExternal()||before.record()==null||region.isExternal(edit.position())
+                                    ||attributesIfPresent(key.folder().resolve(edit.position().externalFilename()))!=null)
+                                throw new IOException("native oversized entity recovery requires existing inline stock entity: "+journalKey);
+                            if(!RescueJournalPlan.oversizedEntityIdentity(edit.position(),before.record())
+                                    .equals(RescueJournalPlan.oversizedEntityIdentity(edit.position(),record)))
+                                throw new IOException("native oversized entity fallback changes stock item identity: "+journalKey);
+                            String current=SavedWorldWritePlan.digest(before.record());
+                            String original=entitySelection==null?current:entitySelection.get(journalKey);
+                            if(original==null||!original.equals(current)&&!SavedWorldWritePlan.digest(record).equals(current))
+                                throw new IOException("native oversized entity current slot differs from original and intended: "+journalKey);
+                            entityOriginals.put(journalKey,original);
+                            // Native CAL-3208 compares LastUpdate for terrain
+                            // only. A readable entity fallback goes back.
+                            if(edit.newestOversized())oversized.put(journalKey,true);
+                        }else if(edit.newestOversized()&&!plan.timedOversized()){
                             String journalKey=batch.folder()+"/c."+edit.position().x()+"."+edit.position().z()+".chunk";
                             boolean keep=newerSavedTerrain(edit.position(),before.record(),record);
                             oversized.put(journalKey,!keep);
@@ -676,6 +761,7 @@ final class StockRescueReplay implements AutoCloseable {
                 throw new IOException("native timed oversized newer selection changed");
             plan=plan.withOlder(plan.markedKeys().stream().filter(retained::contains).toList()).withTimedFiles(fileDigests).withTimedOversizedNewer(oversizedNewer);
         }
+        if(plan.unmarkedOversizedEntity())plan=plan.withOversizedEntityOriginals(entityOriginals);
         return new Prepared(plan,files,regions,oversized.entrySet().stream()
                 .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList(),List.copyOf(omittedReadOnly),omittedLevelDigest);
     }
@@ -901,7 +987,7 @@ final class StockRescueReplay implements AutoCloseable {
      * Prepare a complete region in a private sibling directory. Publishing the region by rename
      * prevents a torn header from destroying unrelated slots during a crash in recovery.
      */
-    private int publishRegion(RegionTarget key, RegionPlan plan, int timestamp, AfterWrite witness,List<OmittedReadOnly> omitted)
+    private int publishRegion(RegionTarget key, RegionPlan plan, int timestamp, AfterWrite witness,List<OmittedReadOnly> omitted,boolean strictEntity)
             throws IOException {
         Path stage=Files.createTempDirectory(key.folder,".calcite-rescue-");
         int count=0;
@@ -954,6 +1040,17 @@ final class StockRescueReplay implements AutoCloseable {
             // before committing the region with readable replacements.
             for(var row:omitted)if(!row.digest().equals(omittedReadOnlyDigest(world,key,row.position(),true)))
                 throw new IOException("native timed omitted slot changed before region rename: "+row.position());
+            if(strictEntity){
+                StorageProviderPin.requireAnvil(world);
+                requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),new java.util.HashSet<>());
+                try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){
+                    if(!region.diagnostics().isEmpty())throw new IOException("native oversized entity header changed before rename");
+                    for(var edit:plan.chunks())
+                        if(region.isExternal(edit.position())||attributesIfPresent(key.folder().resolve(edit.position().externalFilename()))!=null
+                                ||!Arrays.equals(edit.beforeDigest(),slotDigest(region.readJournalRecord(edit.position()).orElse(null))))
+                            throw new IOException("native oversized entity slot changed before rename: "+edit.position());
+                }
+            }
             if(!omitted.isEmpty()){
                 StorageProviderPin.requireAnvil(world);
                 requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),new java.util.HashSet<>());

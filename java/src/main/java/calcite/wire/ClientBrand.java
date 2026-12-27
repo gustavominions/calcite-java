@@ -19,7 +19,7 @@ public final class ClientBrand {
     public boolean seen(){return seen;}
 
     public void accept(byte[] payload)throws ProtocolException {
-        if(seen)throw new ProtocolException("Brand already set");
+        if(seen)throw ClientDebugDiagnostics.rejected("Brand already set to "+value.orElseThrow());
         var reader=new PacketReader(payload);
         String next=reader.string(32767);reader.finish();
         value=Optional.of(next);seen=true;

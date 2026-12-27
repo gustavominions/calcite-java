@@ -168,7 +168,7 @@ public final class OfflineWorldRecovery {
             var logs = journals(journal);
             var plan=RescueLevelIdentity.plan(source,level,logs,false);
             if (plan.batches() == 0)throw new IOException("no complete stock journal batches to replay");
-            var preview=plan.markedPast()?StockRescueReplay.preview(source,level,logs):null;
+            var preview=plan.markedPast()||plan.unmarkedOversizedEntity()?StockRescueReplay.preview(source,level,logs):null;
             // A private copy is never resumed in place. Its incomplete marker
             // is retained on any failure. Use the source's first exact selection
             // and preserve the timed mark mtime in the new copy.
@@ -204,7 +204,8 @@ public final class OfflineWorldRecovery {
                 }
                 StockRescueReplay.Report applied;
                 try (var replay = StockRescueReplay.lockPrivateCopy(copy)) {
-                    applied = selection==null?replay.applyReport(level,logs,timestamp):replay.applyTimedCopy(level,logs,timestamp,selection);
+                    applied = plan.unmarkedOversizedEntity()?replay.applyOversizedEntityCopy(level,logs,timestamp,preview.oversizedEntityOriginals()):
+                            selection==null?replay.applyReport(level,logs,timestamp):replay.applyTimedCopy(level,logs,timestamp,selection);
                 }
                 Files.delete(incomplete);
                 return applied;

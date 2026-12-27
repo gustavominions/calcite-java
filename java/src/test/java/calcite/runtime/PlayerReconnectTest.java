@@ -260,6 +260,8 @@ public final class PlayerReconnectTest {
         final Fixture f;
         final LoginPackets.Profile profile;
         String initialBrand;
+        boolean observeMod;
+        final java.util.concurrent.ConcurrentLinkedQueue<String> modCallbacks=new java.util.concurrent.ConcurrentLinkedQueue<>();
         final ConfigSpawnBridge spawn=new ConfigSpawnBridge(this,1,Duration.ofSeconds(4));
         final BoundedPlayTranscript play=new BoundedPlayTranscript(this,24,4,Duration.ofSeconds(3));
         final AtomicReference<AuthoritativeMovement.Snapshot> latest=new AtomicReference<>();
@@ -365,10 +367,21 @@ public final class PlayerReconnectTest {
         public BoundedPlayTranscript.Session open(Result auth){
             eq(auth.profile(),profile);require(f.active.add(profile.id()),"duplicate active owner");
             var chunks=new SavedChunkViewSource(f.feed,2);
-            return new BoundedPlayTranscript.Session(new PlayMotionBinding(movement,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
+            var session=new BoundedPlayTranscript.Session(new PlayMotionBinding(movement,()->AuthoritativeMovement.Rules.DEFAULT,()->true),
                     new PlayerChunkView(chunks,PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK),
                     chunks,2,2,movement.snapshot(),(a,reply)->latest.set(reply.snapshot()),inventory==null?null:inventory.route(),
                     held==null?null:held.route(),null,orbReplay==OrbReplay.NONE?null:orbRoute());
+            if(observeMod)session.playChannels=new BoundedPlayTranscript.PlayChannels(){
+                public List<String> names(){return List.of("minecraft:mod_list");}
+                public List<ConfigurationPackets.CustomPayload> received(String name,byte[] bytes){
+                    if(name.equals("minecraft:mod_list")){
+                        require(closed.get()==0,"registered callback ran after the peer closed");
+                        modCallbacks.add(java.util.HexFormat.of().formatHex(bytes));
+                    }
+                    return List.of();
+                }
+            };
+            return session;
         }
         private static ExperienceOrbTracking.Pose orbPose(boolean changed) {
             return new ExperienceOrbTracking.Pose(new PackedVelocity.Vec(changed?.875:.75,-63,.5),
@@ -452,13 +465,13 @@ public final class PlayerReconnectTest {
             expected.f.peers.add(expected);
             completion=pipe.submit(()->{try(var server=listener.accept()){return expected.serve(server);}});
             socket.connect(listener.getLocalSocketAddress(),5000);socket.setSoTimeout(9000);
-            in=socket.getInputStream();out=socket.getOutputStream();join(expected.profile,loaded,expected.initialBrand);
+            in=socket.getInputStream();out=socket.getOutputStream();join(expected.profile,loaded,expected.initialBrand,expected.observeMod);
         }
         byte[] read()throws IOException{
             byte[] p=frames.read(in);if(p==null)throw new EOFException("missing expected packet");return p;
         }
         void send(byte[] body)throws IOException{frames.write(out,body);out.flush();}
-        void join(LoginPackets.Profile profile,boolean loaded,String brand)throws Exception{
+        void join(LoginPackets.Profile profile,boolean loaded,String brand,boolean modChannel)throws Exception{
             send(LoginPackets.writeHello(new LoginPackets.Hello(profile.name(),CLAIMED)));
             var challenge=LoginPackets.readServerKey(read());var key=SessionCrypto.generateKey();
             var crypto=SessionCrypto.derive(779,challenge.salt(),true,false,key,profile.name(),challenge.publicKey(),challenge.serverId());
@@ -481,6 +494,11 @@ public final class PlayerReconnectTest {
                 if(i==0)entity=PlayJoinPackets.readLogin(packet).entityId();
                 if(name.equals("player_position"))pos=PlayJoinBootstrap.readPosition(packet);
                 if(name.equals("container_set_content"))content=PlayLevelInfoPackets.readContent(packet);
+            }
+            if(modChannel){
+                var announce=ConfigurationPackets.readCustomPayload(PLAY,CLIENTBOUND,read());
+                eq(announce.channel(),"minecraft:register");
+                eq(new String(announce.bytes(),java.nio.charset.StandardCharsets.UTF_8),"minecraft:mod_list");
             }
             PlayWorldPackets.readBatchStart(read());eq(ChunkPacket.decode(read()).position(),CHUNK);
             eq(PlayWorldPackets.readBatchFinish(read()),1);send(PlayWorldPackets.writeBatchAcknowledged(30));
@@ -883,17 +901,19 @@ public final class PlayerReconnectTest {
     private static void connectionModList(Path folder)throws Exception{
         withPeers(folder,(f,listener,pipe)->{
             f.holdFirstSave.set(false);
-            var first=new Peer(f,A);var other=new Peer(f,B);
+            var first=new Peer(f,A);first.observeMod=true;
+            var other=new Peer(f,B);other.observeMod=true;
             try(var a=new Client(listener,pipe,first);var b=new Client(listener,pipe,other)){
                 first.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
                 a.send(modProperty(PLAY,"version")); // previously registered on this socket in CONFIG
                 var why=(NbtCodec.CompoundTag)ConnectionPackets.readDisconnect(PLAY,a.read());
                 eq(why.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));
                 until(()->first.closed.get()==1);
+                eq(first.modCallbacks.size(),1); // duplicate reached existing valid callback before state rejection
                 b.send(modProperty(PLAY,"build"));
                 b.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(15,-2,1)));
                 until(()->other.latest.get().facing().yaw()==15);
-                b.leave(B);
+                eq(other.modCallbacks.size(),1);b.leave(B);
             }
             var fresh=new Peer(f,A);
             try(var again=new Client(listener,pipe,fresh)){
@@ -901,6 +921,14 @@ public final class PlayerReconnectTest {
                 again.send(PlayMovementPackets.write(new PlayMovementPackets.Rotation(32,3,1)));
                 until(()->fresh.latest.get().facing().yaw()==32);
                 again.leave(A);
+            }
+            var malformed=new Peer(f,B);malformed.observeMod=true;malformed.expectedClose=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
+            try(var again=new Client(listener,pipe,malformed)){
+                again.send(ConfigurationPackets.writeCustomPayload(PLAY,SERVERBOUND,"minecraft:mod_list",new byte[]{1}));
+                var rejected=(NbtCodec.CompoundTag)ConnectionPackets.readDisconnect(PLAY,again.read());
+                eq(rejected.children().get("translate"),new NbtCodec.StringTag("disconnect.packetError"));
+                until(()->malformed.closed.get()==1);
+                eq(malformed.modCallbacks.size(),0); // malformed shape never reaches callback
             }
         });
     }

@@ -1,0 +1,350 @@
+package calcite.world;
+
+import calcite.game.DroppedItem;
+import calcite.wire.MinecraftProtocol;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.*;
+import java.nio.file.attribute.FileTime;
+import java.util.*;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
+
+/** CAL-3208 native oversized entity branch: readable prior goes
+ * back independently of terrain LastUpdate, with ordinary exact
+ * existing inline entity storage owner and persistent raw witness. */
+public final class RescueOversizedStockEntityRecoveryTest {
+    private static final String ENTITIES="dimensions/minecraft/overworld/entities",LOG="journal-1.bin";
+    private static final ChunkPos A=new ChunkPos(10,0),B=new ChunkPos(42,0),C=new ChunkPos(43,0),OTHER=new ChunkPos(11,0);
+    private static final List<ChunkPos> SLOTS=List.of(A,B,C),OVERSIZED=List.of(A,B);
+    private static final String PIN="calcite storage pin\nformat=1\nprovider=fixture\nprovider-format=1\nworld=00000000000000000000000000000001\n";
+    private static final List<String> CONTROLS=List.of("current-missing","current-external","current-orphan","current-uuid","current-item","current-position","current-extra",
+            "fallback-invalid","oversized-only","superseded","mixed-terrain","mark","second-saver","dimension-pin","world-pin","missing-level",
+            "unknown-current","changed-kept","lost-kept","changed-witness","missing-witness","changed-log","dim-pin-resume","raw-during","pin-during","pending-region-during","published-region-during");
+    private record Slot(byte[] before,byte[] after,byte[] originalRaw,byte[] fallbackRaw,CompoundTag latest){}
+    private record Fixture(Path world,Path logs,Path log,Path folder,byte[] journal,byte[] prefix,byte[] level,Map<ChunkPos,Slot> slots,
+                           Map<Integer,byte[]> originalRegions,byte[] neighbor,byte[] terrain){}
+    private static String key(ChunkPos at){return ENTITIES+"/c."+at.x()+"."+at.z()+".chunk";}
+    public static void main(String[] args)throws Exception{
+        if(args.length==3){child(Path.of(args[0]),Path.of(args[1]),args[2]);return;}
+        Path root=Files.createTempDirectory("stock-oversized-entity");
+        try{
+            var source=fixture(root.resolve("source"));direct(copy(source,root.resolve("direct")));
+            matched(copy(source,root.resolve("matched")));
+            for(String cut:List.of("marked","first-region","all-regions","moved","resurfaced"))resumed(copy(source,root.resolve(cut)),cut);
+            for(String kind:CONTROLS)refused(copy(source,root.resolve(kind)),kind);
+        }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+        System.out.println("RescueOversizedStockEntityRecoveryTest: actual ItemEntityAnvil journal/physical ordinary stock items, 2 newest oversized + 1 readable, exact entity independent fallback, 5 killed JVMs, "+CONTROLS.size()+" integrity controls");
+    }
+
+    private static CompoundTag item(ChunkPos at,int count,int age,int identity){
+        var fields=new LinkedHashMap<String,Tag>();
+        fields.put("id",new StringTag("minecraft:item"));fields.put("UUID",new IntArrayTag(new int[]{0,1814,0,identity}));
+        fields.put("Pos",new ListTag(6,List.of(new DoubleTag(at.x()*16.0+8.5),new DoubleTag(64),new DoubleTag(at.z()*16.0+8.5))));
+        fields.put("NoGravity",new ByteTag((byte)1));
+        new DroppedItem(new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),"count",new IntTag(count))),5,age,0,null,null).saveFields(fields);
+        return new CompoundTag(fields);
+    }
+    private static int id(ChunkPos at){return at.x()+1;}
+    private static byte[] frame(byte[] compressed){
+        return ByteBuffer.allocate(compressed.length+5).putInt(compressed.length+1).put((byte)AnvilCompression.DEFLATE.id()).put(compressed).array();
+    }
+    private static byte[] raw(byte[] body)throws IOException{return frame(AnvilCompression.DEFLATE.compress(body));}
+    private static byte[] large(byte[] body)throws IOException{
+        var bytes=new ByteArrayOutputStream();var deflater=new Deflater(Deflater.BEST_SPEED);
+        try(var out=new DataOutputStream(new DeflaterOutputStream(bytes,deflater))){
+            check(body[body.length-1]==0,"actual stock entity NBT incomplete");
+            out.write(body,0,body.length-1);out.writeByte(7);out.writeUTF("pad");out.writeInt(33_600_000);
+            var block=new byte[8192];for(int left=33_600_000;left>0;left-=Math.min(left,block.length))out.write(block,0,Math.min(left,block.length));out.writeByte(0);
+        }finally{deflater.end();}
+        byte[] result=frame(bytes.toByteArray());check(result.length<=255L*AnvilRegionFile.SECTOR_BYTES,"oversized entity fixture external");return result;
+    }
+    private static byte[] slot(Path folder,ChunkPos at)throws IOException{
+        try(var region=AnvilRegionFile.openReadOnly(folder,at.regionX(),at.regionZ())){return region.readJournalRecord(at).orElseThrow();}
+    }
+    private static Fixture fixture(Path root)throws Exception{
+        Path world=Files.createDirectories(root.resolve("world")),logs=Files.createDirectory(root.resolve("rescue")),folder=world.resolve(ENTITIES);
+        SavedWorldStartTest.setUp(world);Files.createFile(world.resolve("session.lock"));
+        // Actual ordinary ItemEntityAnvil owner creates the original known
+        // stock item rows before the marked source. No entity simulation,
+        // dynamic provider, client admission or unknown item registry.
+        var warm=new ItemEntityAnvil(folder);
+        for(var at:List.of(A,B,C,OTHER))warm.initializeIfAbsent(at,List.of(item(at,8,90,id(at))),200,()->{});
+        byte[] neighbor=slot(folder,OTHER),terrain=Files.readAllBytes(world.resolve("dimensions/minecraft/overworld/region/r.0.0.mca"));
+        var original=new LinkedHashMap<ChunkPos,byte[]>();for(var at:SLOTS)original.put(at,slot(folder,at));
+        var slots=new LinkedHashMap<ChunkPos,Slot>();
+        try(var c=FileChannel.open(world.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock();
+            var rescue=StockWorldRescue.open(world,logs,"world",16L<<20,held)){
+            // Same actual physical owner callback as
+            // SavedWorldStart.stockEntityStorage, under the exact lease.
+            var store=new ItemEntityAnvil(folder,records->rescue.entities(ENTITIES,records));
+            var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();var after=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
+            for(var at:SLOTS){before.put(at,store.read(at));after.put(at,List.of(item(at,3,10,id(at))));}
+            rescue.tick(20);var written=store.write(before,after,20,()->{});
+            for(var at:SLOTS){
+                byte[] prior=original.get(at),next=slot(folder,at);
+                slots.put(at,new Slot(prior,next,AnvilCompression.DEFLATE.decompress(Arrays.copyOfRange(prior,5,prior.length)),
+                        AnvilCompression.DEFLATE.decompress(Arrays.copyOfRange(next,5,next.length)),written.get(at).entities().getFirst()));
+            }
+        }
+        Path log=logs.resolve(LOG);byte[] prefix=Files.readAllBytes(log);var parsed=RescueJournalFrames.read(prefix);
+        check(parsed.problem()==null&&parsed.torn()==0&&parsed.batches().size()==1&&parsed.batches().getFirst().records().size()==3,"actual entity-only saver prefix differs");
+        for(var row:parsed.batches().getFirst().records()){
+            var at=SLOTS.stream().filter(p->row.key().equals(key(p))).findFirst().orElseThrow();
+            check(Arrays.equals(slots.get(at).after,row.payload()),"actual ItemEntityAnvil raw journal receipt differs");
+        }
+        // Native fixture appends two whole current compound records with
+        // oversized inflated arrays. Java production writer is not expanded.
+        var rows=new ArrayList<RescueJournalFrames.Record>();
+        for(var at:OVERSIZED)rows.add(new RescueJournalFrames.Record(1,30,key(at),large(slots.get(at).fallbackRaw)));
+        try(var c=FileChannel.open(world.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock();
+            var out=FileChannel.open(log,StandardOpenOption.WRITE,StandardOpenOption.APPEND)){
+            var payload=ByteBuffer.wrap(RescueJournalWriter.frame(parsed.batches().getLast().sequence()+1,30,rows));
+            while(payload.hasRemaining())check(out.write(payload)>0,"native entity quota fixture append failed");out.force(true);
+        }
+        byte[] journal=Files.readAllBytes(log);check(Arrays.equals(prefix,Arrays.copyOf(journal,prefix.length)),"actual entity prefix changed");
+        var regions=new LinkedHashMap<Integer,byte[]>();
+        for(int x=0;x<2;x++){
+            try(var region=AnvilRegionFile.open(folder,x,0,true)){
+                for(var at:SLOTS)if(at.regionX()==x){
+                    var s=slots.get(at);region.write(at,s.originalRaw,AnvilCompression.DEFLATE,200);
+                    check(Arrays.equals(s.before,region.readJournalRecord(at).orElseThrow()),"original raw entity mismatch");
+                }
+            }
+            regions.put(x,Files.readAllBytes(folder.resolve("r."+x+".0.mca")));
+        }
+        byte[] level=Files.readAllBytes(world.resolve("level.dat"));
+        Files.write(world.resolve("level.dat_old"),level);
+        return new Fixture(world,logs,log,folder,journal,prefix,level,slots,regions,neighbor,terrain);
+    }
+    private static Fixture copy(Fixture f,Path root)throws IOException{
+        Path world=root.resolve("world"),logs=root.resolve("rescue");copyTree(f.world,world);copyTree(f.logs,logs);
+        return new Fixture(world,logs,logs.resolve(LOG),world.resolve(ENTITIES),f.journal,f.prefix,f.level,f.slots,f.originalRegions,f.neighbor,f.terrain);
+    }
+    private static void copyTree(Path from,Path to)throws IOException{
+        try(var walk=Files.walk(from)){for(var p:walk.sorted().toList()){
+            var out=to.resolve(from.relativize(p));if(Files.isDirectory(p))Files.createDirectories(out);else Files.copy(p,out,StandardCopyOption.COPY_ATTRIBUTES);
+        }}
+    }
+    private static List<StockRescueReplay.LargeTerrain> notices(){
+        return OVERSIZED.stream().map(at->new StockRescueReplay.LargeTerrain(key(at),true)).toList();
+    }
+    private static StockRescueReplay.Preview preview(Fixture f)throws IOException{
+        var p=OfflineWorldRecovery.preview(f.world,f.logs,"world");
+        check(p.files()==0&&p.records()==3&&p.older().isEmpty()&&p.timedWitness()==null&&p.timedFiles().isEmpty()
+                &&p.oversized().equals(notices()),"native unmarked oversized entity fallback differs: "+p);
+        var expected=new LinkedHashMap<String,String>();for(var row:f.slots.entrySet())expected.put(key(row.getKey()),SavedWorldWritePlan.digest(row.getValue().before));
+        check(p.oversizedEntityOriginals().equals(expected),"exact entity original SHA witness absent");
+        return p;
+    }
+    private static void verify(Fixture f,Path world)throws IOException{
+        var reader=new ItemEntityAnvil(world.resolve(ENTITIES));
+        for(var row:f.slots.entrySet()){
+            var at=row.getKey();var s=row.getValue();
+            check(Arrays.equals(s.after,slot(world.resolve(ENTITIES),at))&&reader.read(at).entities().equals(List.of(s.latest)),"actual item sidecar fallback/body differs");
+        }
+        check(Arrays.equals(f.neighbor,slot(world.resolve(ENTITIES),OTHER))&&Arrays.equals(f.level,Files.readAllBytes(world.resolve("level.dat")))
+                &&Arrays.equals(f.level,Files.readAllBytes(world.resolve("level.dat_old")))
+                &&Arrays.equals(f.terrain,Files.readAllBytes(world.resolve("dimensions/minecraft/overworld/region/r.0.0.mca"))),"unrelated terrain/neighbor/level changed");
+    }
+    private static void start(Fixture f)throws IOException{
+        var output=new ByteArrayOutputStream();var old=System.err;
+        try(var stream=new PrintStream(output,true)){System.setErr(stream);try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){}}
+        finally{System.setErr(old);}
+        String text=output.toString(java.nio.charset.StandardCharsets.UTF_8);
+        for(var notice:notices())check(text.contains(notice.notice())&&text.indexOf(notice.notice())==text.lastIndexOf(notice.notice()),"oversized entity omission notice differs: "+text);
+        verify(f,f.world);
+    }
+    private static Path archive(Fixture f,Map<ChunkPos,byte[]> original,Map<Integer,byte[]> regions)throws IOException{
+        Path archive;try(var files=Files.list(f.logs)){var found=files.filter(p->p.getFileName().toString().startsWith("applied-")).toList();check(found.size()==1,"archive absent");archive=found.getFirst();}
+        check(Arrays.equals(f.journal,Files.readAllBytes(archive.resolve(LOG))),"complete source oversized entity journal lost");
+        String witness=Files.readString(archive.resolve("oversized-entities.bin"));
+        check(witness.contains("entity-slots-sha256=")&&witness.contains("attempt-sha256="+SavedWorldWritePlan.digest(Files.readAllBytes(archive.resolve("attempt.bin")))),"entity witness not tied to marker");
+        check(Files.notExists(archive.resolve("timed-past.bin")),"unmarked entity source gained timed witness");
+        for(var row:original.entrySet())check(witness.contains("entity="+SavedWorldWritePlan.digest(row.getValue())+" "+key(row.getKey())+"\n"),"original entity slot SHA changed");
+        for(var row:regions.entrySet())check(Arrays.equals(row.getValue(),Files.readAllBytes(archive.resolve("replaced").resolve(ENTITIES).resolve("r."+row.getKey()+".0.mca"))),"raw original entity MCA before-image changed");
+        return archive;
+    }
+    private static Map<ChunkPos,byte[]> originals(Fixture f){
+        var out=new LinkedHashMap<ChunkPos,byte[]>();for(var row:f.slots.entrySet())out.put(row.getKey(),row.getValue().before);return out;
+    }
+    private static void direct(Fixture f)throws Exception{
+        preview(f);var copy=f.world.resolveSibling("private");
+        var report=OfflineWorldRecovery.recover(f.world,f.logs,copy,"world",150);
+        check(report.files()==0&&report.records()==3,"private entity fallback count differs");verify(f,copy);
+        check(Arrays.equals(f.journal,Files.readAllBytes(f.log)),"private source journal changed");
+        for(var row:f.slots.entrySet())check(Arrays.equals(row.getValue().before,slot(f.folder,row.getKey())),"private source entity changed");
+        start(f);archive(f,originals(f),f.originalRegions);
+    }
+    private static void matched(Fixture f)throws Exception{
+        var original=new LinkedHashMap<ChunkPos,byte[]>();var regions=new LinkedHashMap<Integer,byte[]>();
+        for(var row:f.slots.entrySet()){rewrite(f.folder,row.getKey(),row.getValue().after,200);original.put(row.getKey(),row.getValue().after);}
+        for(int i=0;i<2;i++)regions.put(i,Files.readAllBytes(f.folder.resolve("r."+i+".0.mca")));
+        var p=OfflineWorldRecovery.preview(f.world,f.logs,"world");
+        check(p.records()==0&&p.oversized().equals(notices()),"matched entity fallback still needs original omitted journal archive");
+        start(f);archive(f,original,regions);
+    }
+    private static Path begin(Fixture f)throws IOException{
+        try(var c=FileChannel.open(f.world.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock()){
+            var active=NativeRecoveryAttempt.mark(f.world,f.logs,"world",held,Map.of(LOG,f.journal));check(active!=null,"oversized entity attempt absent");return active;
+        }
+    }
+    private static void keep(Path world,Path active,Path target)throws IOException{
+        try{
+            var method=NativeRecoveryAttempt.class.getDeclaredMethod("keep",Path.class,Path.class,Path.class);method.setAccessible(true);method.invoke(null,world,active.resolve("replaced"),target);
+        }catch(java.lang.reflect.InvocationTargetException e){if(e.getCause() instanceof IOException io)throw io;throw new AssertionError(e);}
+        catch(ReflectiveOperationException e){throw new AssertionError(e);}
+    }
+    private static void apply(Fixture f,Path active,StockRescueReplay.Preview p,StockRescueReplay.BeforeWrite hook)throws IOException{
+        try(var c=FileChannel.open(f.world.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock()){
+            var report=StockRescueReplay.applyOwnedOversizedEntityReport(f.world,held,"world",Map.of(LOG,f.journal),150,target->{keep(f.world,active,target);if(hook!=null)hook.keep(target);},p.oversizedEntityOriginals());
+            check(report.oversized().equals(notices())&&report.older().isEmpty(),"actual first entity result differs");
+        }
+    }
+    private static void child(Path world,Path logs,String cut)throws Exception{
+        var p=OfflineWorldRecovery.preview(world,logs,"world");byte[] journal=Files.readAllBytes(logs.resolve(LOG));
+        try(var c=FileChannel.open(world.resolve("session.lock"),StandardOpenOption.WRITE);var held=c.lock()){
+            var active=NativeRecoveryAttempt.mark(world,logs,"world",held,Map.of(LOG,journal));if(cut.equals("marked"))Runtime.getRuntime().halt(90);
+            var report=StockRescueReplay.applyOwnedOversizedEntityReport(world,held,"world",Map.of(LOG,journal),150,target->{
+                if(cut.equals("first-region")&&target.equals(world.resolve(ENTITIES).resolve("r.1.0.mca")))Runtime.getRuntime().halt(90);
+                keep(world,active,target);
+            },p.oversizedEntityOriginals());
+            check(report.applied().records()==3&&report.oversized().equals(notices()),"actual first entity publication differs");
+            if(cut.equals("moved")||cut.equals("resurfaced"))split(logs,active);Runtime.getRuntime().halt(90);
+        }
+    }
+    private static void split(Path logs,Path active)throws IOException{
+        Files.move(logs.resolve(LOG),active.resolve(LOG),StandardCopyOption.ATOMIC_MOVE);RescueFilesystem.syncDirectory(active);RescueFilesystem.syncDirectory(logs);
+    }
+    private static Path active(Fixture f)throws IOException{
+        try(var list=Files.list(f.logs)){return list.filter(p->p.getFileName().toString().startsWith("recovering-")).findFirst().orElseThrow();}
+    }
+    private static void rewrite(Path folder,ChunkPos at,byte[] raw,int time)throws IOException{
+        try(var region=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){
+            region.write(at,AnvilCompression.DEFLATE.decompress(Arrays.copyOfRange(raw,5,raw.length)),AnvilCompression.DEFLATE,time);
+            check(Arrays.equals(raw,region.readJournalRecord(at).orElseThrow()),"fixture raw rewrite differs");
+        }
+    }
+    private static void resumed(Fixture f,String cut)throws Exception{
+        var executable=Path.of(System.getProperty("java.home"),"bin","java").toString();
+        var child=new ProcessBuilder(executable,"-Xmx400m","-XX:ActiveProcessorCount=2","-ea","-cp",System.getProperty("java.class.path"),
+                RescueOversizedStockEntityRecoveryTest.class.getName(),f.world.toString(),f.logs.toString(),cut).inheritIO().start();
+        check(child.waitFor(60,java.util.concurrent.TimeUnit.SECONDS)&&child.exitValue()==90,"actual entity child cut absent "+cut);
+        var active=active(f);byte[] marker=Files.readAllBytes(active.resolve("attempt.bin")),witness=Files.readAllBytes(active.resolve("oversized-entities.bin"));
+        if(cut.equals("first-region")){
+            check(Arrays.equals(f.slots.get(A).after,slot(f.folder,A))&&Arrays.equals(f.originalRegions.get(1),Files.readAllBytes(f.folder.resolve("r.1.0.mca"))),"first physical entity region cut differs");
+        }else if(!cut.equals("marked"))verify(f,f.world);
+        if(cut.equals("resurfaced"))rewrite(f.folder,A,f.slots.get(A).before,300);
+        start(f);Path archived=archive(f,originals(f),f.originalRegions);
+        check(Arrays.equals(marker,Files.readAllBytes(archived.resolve("attempt.bin")))&&Arrays.equals(witness,Files.readAllBytes(archived.resolve("oversized-entities.bin"))),"entity resumed source proof changed");
+    }
+    private static byte[] changed(ChunkPos at,String kind)throws IOException{
+        var row=item(at,7,7,id(at));
+        var fields=new LinkedHashMap<>(row.children());
+        switch(kind){
+            case "current-uuid" -> fields.put("UUID",new IntArrayTag(new int[]{0,1814,0,999}));
+            case "current-item" -> fields.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:diamond"),"count",new IntTag(3))));
+            case "current-position" -> fields.put("Pos",new ListTag(6,List.of(new DoubleTag(0),new DoubleTag(64),new DoubleTag(0))));
+            case "current-extra","fallback-invalid" -> fields.put("Owner",new IntArrayTag(new int[]{0,1,2,3}));
+        }
+        return raw(NbtCodec.writeNamed(new Named("",EntityChunkData.writeCurrent(at,List.of(new CompoundTag(fields))))));
+    }
+    private static void pin(Fixture f,boolean dim)throws IOException{
+        Path folder=dim?f.folder.getParent().resolve("storage"):f.world.resolve("storage");
+        Files.writeString(Files.createDirectories(folder).resolve("pin.txt"),PIN);
+    }
+    private static void alter(Fixture f,String kind)throws IOException{
+        var parsed=RescueJournalFrames.read(f.journal);
+        if(kind.equals("second-saver")){
+            try(var second=RescueJournalFile.create(f.logs.resolve("journal-2.bin"),parsed.header())){second.append(40,parsed.batches().getLast().records());}return;
+        }
+        Files.delete(f.log);
+        try(var out=RescueJournalFile.create(f.log,parsed.header())){
+            for(var batch:parsed.batches()){
+                var rows=new ArrayList<>(batch.records());
+                if(batch.tick()==20)switch(kind){
+                    case "oversized-only" -> rows.removeIf(row->row.key().equals(key(A)));
+                    case "fallback-invalid" -> rows.set(0,new RescueJournalFrames.Record(1,20,key(A),changed(A,"fallback-invalid")));
+                    case "mixed-terrain" -> {
+                        try(var region=AnvilRegionFile.openReadOnly(f.world.resolve("dimensions/minecraft/overworld/region"),0,0)){
+                            rows.add(new RescueJournalFrames.Record(1,20,"dimensions/minecraft/overworld/region/c.0.0.chunk",region.readJournalRecord(new ChunkPos(0,0)).orElseThrow()));
+                        }
+                    }
+                }
+                out.append(batch.tick(),rows);
+            }
+            if(kind.equals("superseded"))out.append(40,List.of(new RescueJournalFrames.Record(1,40,key(A),f.slots.get(A).after)));
+        }
+    }
+    private static void refused(Fixture f,String kind)throws Exception{
+        Path active=null;
+        switch(kind){
+            case "current-missing" -> {try(var region=AnvilRegionFile.open(f.folder,0,0,true)){region.clear(A,200);}}
+            case "current-orphan" -> Files.write(f.folder.resolve(A.externalFilename()),new byte[]{1});
+            case "current-external" -> {
+                var doc=NbtCodec.readNamed(f.slots.get(A).originalRaw,NbtCodec.DEFAULT_LIMITS);
+                var fields=new LinkedHashMap<>(((CompoundTag)doc.tag()).children());fields.put("pad",new ByteArrayTag(new byte[1_100_000]));
+                try(var region=AnvilRegionFile.open(f.folder,0,0,true)){
+                    region.write(A,NbtCodec.writeNamed(new Named("",new CompoundTag(fields))),AnvilCompression.STORED,200);
+                    check(region.isExternal(A),"external entity control not external");
+                }
+            }
+            case "current-uuid","current-item","current-position","current-extra" -> rewrite(f.folder,A,changed(A,kind),200);
+            case "fallback-invalid","oversized-only","superseded","mixed-terrain","second-saver" -> alter(f,kind);
+            case "mark" -> {var id=RescueJournalFrames.read(f.journal).header().id();Files.createFile(f.world.resolve("rescue-past-"+id+"-100"));}
+            case "dimension-pin" -> pin(f,true);
+            case "world-pin" -> pin(f,false);
+            case "missing-level" -> Files.delete(f.world.resolve("level.dat"));
+            case "unknown-current","changed-kept","lost-kept","changed-witness","missing-witness","changed-log","dim-pin-resume" -> {
+                var p=preview(f);active=begin(f);
+                switch(kind){
+                    case "unknown-current" -> rewrite(f.folder,A,changed(A,"unknown-current"),200);
+                    case "changed-kept","lost-kept" -> {
+                        apply(f,active,p,null);Path kept=active.resolve("replaced").resolve(ENTITIES).resolve("r.0.0.mca");
+                        if(kind.equals("lost-kept"))Files.move(kept,f.world.resolveSibling("kept.mca"));
+                        else rewrite(kept.getParent(),A,changed(A,"unknown-current"),200);
+                    }
+                    case "changed-witness" -> {Path path=active.resolve("oversized-entities.bin");Files.writeString(path,Files.readString(path).replace(SavedWorldWritePlan.digest(f.slots.get(A).before),SavedWorldWritePlan.digest(f.slots.get(A).after)));}
+                    case "missing-witness" -> Files.delete(active.resolve("oversized-entities.bin"));
+                    case "changed-log" -> {byte[] bytes=f.journal.clone();bytes[bytes.length-1]^=1;Files.write(f.log,bytes);}
+                    case "dim-pin-resume" -> pin(f,true);
+                }
+                split(f.logs,active);
+            }
+            case "raw-during","pin-during","pending-region-during","published-region-during" -> {
+                var p=preview(f);active=begin(f);var attempt=active;
+                reject(()->apply(f,attempt,p,target->{
+                    if(target.equals(f.folder.resolve("r.0.0.mca"))){
+                        if(kind.equals("raw-during"))rewrite(f.folder,A,changed(A,"unknown-current"),200);
+                        else if(kind.equals("pin-during"))pin(f,true);
+                        else if(kind.equals("pending-region-during"))rewrite(f.folder,B,changed(B,"unknown-current"),200);
+                    }else if(target.equals(f.folder.resolve("r.1.0.mca"))&&kind.equals("published-region-during"))
+                        rewrite(f.folder,A,changed(A,"unknown-current"),200);
+                }));
+                if(kind.equals("pending-region-during"))
+                    check(Arrays.equals(f.slots.get(A).before,slot(f.folder,A)),"first source region changed despite pending region refusal");
+                else check(Arrays.equals(f.slots.get(B).before,slot(f.folder,B)),"second source entity region changed despite refusal");
+                split(f.logs,active);
+            }
+            default -> throw new AssertionError(kind);
+        }
+        var disk=new LinkedHashMap<Path,byte[]>();try(var walk=Files.walk(f.folder)){for(var path:walk.filter(Files::isRegularFile).toList())disk.put(path,Files.readAllBytes(path));}
+        Path journal=active==null?f.log:active.resolve(LOG);byte[] original=Files.readAllBytes(journal);
+        boolean levelPresent=Files.exists(f.world.resolve("level.dat"));
+        if(active==null){
+            reject(()->OfflineWorldRecovery.preview(f.world,f.logs,"world"));
+            reject(()->OfflineWorldRecovery.recover(f.world,f.logs,f.world.resolveSibling("private"),"world",150));
+            check(Files.notExists(f.world.resolveSibling("private")),"refused entity recovery created private copy");
+        }
+        reject(()->{try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){}});
+        check(Files.exists(f.world.resolve("level.dat"))==levelPresent,"refusal wrote fallback level");
+        for(var row:disk.entrySet())check(Arrays.equals(row.getValue(),Files.readAllBytes(row.getKey())),"refusal changed physical entity input");
+        check(Arrays.equals(original,Files.readAllBytes(journal))&&Arrays.equals(f.terrain,Files.readAllBytes(f.world.resolve("dimensions/minecraft/overworld/region/r.0.0.mca"))),"refusal changed journal or terrain");
+    }
+    @FunctionalInterface private interface Action{void run()throws Exception;}
+    private static void reject(Action a)throws Exception{try{a.run();}catch(IOException expected){return;}throw new AssertionError("unsupported oversized entity cut admitted");}
+    private static void check(boolean valid,String reason){if(!valid)throw new AssertionError(reason);}
+}

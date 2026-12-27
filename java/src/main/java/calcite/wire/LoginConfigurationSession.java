@@ -1024,7 +1024,7 @@ public final class LoginConfigurationSession {
                     if(debug&&debugTurns==null)about.submit(message);
                     if(channelObserver!=null && (message.channel().equals("minecraft:register")||message.channel().equals("minecraft:unregister"))){
                         channelObserver.clientChannels(message.channel().equals("minecraft:register"),message.bytes());
-                    }else if(channels.contains(message.channel())){
+                    }else if(channels.contains(message.channel())&&ClientDebugDiagnostics.callbackReady(message)){
                         channelObserver.received(message.channel(),message.bytes());
                         flushConfigurationSends(channel);
                     }
@@ -1134,8 +1134,12 @@ public final class LoginConfigurationSession {
             this.channel=channel;this.brand=brand;this.turns=turns;
         }
         private void accept(ConfigurationPackets.CustomPayload payload)throws ProtocolException{
-            if(payload.channel().equals("minecraft:brand"))brand.accept(payload.bytes());
-            else channel.debugInfo.append(payload.bytes());
+            try{
+                if(payload.channel().equals("minecraft:brand"))brand.accept(payload.bytes());
+                else channel.debugInfo.append(payload.bytes());
+            }catch(ProtocolException invalid){
+                ClientDebugDiagnostics.report(payload,invalid);throw invalid;
+            }
         }
         void submit(ConfigurationPackets.CustomPayload payload)throws IOException{
             if(turns==null){

@@ -285,6 +285,9 @@ final class OnlineServer {
         var bootBundle=calcite.world.VerifiedVanillaBundle.open(opts.assets.resolve("server-26.4.1.jar"));
         var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
                 rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty(),bootBundle);
+        String cpuRoomSetting=calciteProperties.get("leave-cpu-for-ticks");
+        factory.reserveGenerationCpu((cpuRoomSetting==null||Boolean.parseBoolean(cpuRoomSetting))
+                &&opts.recordReplay==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty());
         if (opts.createSeed != null || opts.createFlatSeed != null) {
             if(opts.createSeed!=null)calcite.world.StockWorldInitializer.createNormal(opts.world, opts.assets, opts.createSeed,opts.bonusChest,bootBundle);
             else calcite.world.StockWorldInitializer.createFlat(opts.world, opts.assets, opts.createFlatSeed,opts.bonusChest);

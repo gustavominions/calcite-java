@@ -500,6 +500,13 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         lighting=new LiveChunkLighting(dimension);
     }
 
+    void bindGenerationCpuRoom(GenerationCpuRoom room){
+        check();
+        if(stopping||!work.isEmpty()||!startsWork.isEmpty()||!borders.isEmpty())
+            throw new IllegalStateException("generation CPU room after work");
+        decorations.bindCpuRoom(room);
+    }
+
     /** Call after the ticket graph has published its current FULL demand. */
     public void advance(ChunkPos position)throws IOException { advance(position,true); }
 

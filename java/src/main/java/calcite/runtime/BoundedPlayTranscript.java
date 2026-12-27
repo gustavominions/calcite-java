@@ -1276,21 +1276,25 @@ public final class BoundedPlayTranscript {
                     }
                 }else if(id==CUSTOM_PAYLOAD){
                     var message=calcite.wire.ConfigurationPackets.readCustomPayload(PLAY,PacketRegistry.Direction.SERVERBOUND,packet);
-                    if(message.channel().equals("minecraft:brand")){
-                        try{e.brand.accept(message.bytes());}
-                        catch(ProtocolException invalid){
-                            endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET);
-                            return;
-                        }
-                    }else if(message.channel().equals("minecraft:mod_list")){
-                        try{e.mods.append(message.bytes());}
-                        catch(ProtocolException invalid){
-                            endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET);
-                            return;
-                        }
+                    boolean brand=message.channel().equals("minecraft:brand"),mods=message.channel().equals("minecraft:mod_list");
+                    // The existing registered callback receives validated
+                    // About payloads before native debug state is changed.
+                    // This owner cut does not install or broaden any channel.
+                    if(s.playChannels!=null&&calcite.wire.ClientDebugDiagnostics.callbackReady(message))
+                        for(var send:s.playChannels.received(message.channel(),message.bytes()))
+                            outputs.add(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,send.channel(),send.bytes()));
+                    try{
+                        if(brand)e.brand.accept(message.bytes());
+                        else if(mods)e.mods.append(message.bytes());
+                    }catch(ProtocolException invalid){
+                        calcite.wire.ClientDebugDiagnostics.report(message,invalid);
+                        // Keep the peer-facing translation unchanged but retain
+                        // the precise native cause for the world's close owner.
+                        if(calcite.wire.ClientDebugDiagnostics.stateFailure(invalid))
+                            endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET,invalid);
+                        else endWithTranslation(e,outputs.bodies,"disconnect.packetError",CloseReason.REJECTED_PACKET);
+                        return;
                     }
-                    if(s.playChannels!=null)for(var send:s.playChannels.received(message.channel(),message.bytes()))
-                        outputs.add(calcite.wire.ConfigurationPackets.writeCustomPayload(PLAY,PacketRegistry.Direction.CLIENTBOUND,send.channel(),send.bytes()));
                 }else if(id==RESOURCE_PACK){
                     var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(PLAY,packet);
                     if(s.resourcePackStatus!=null)s.resourcePackStatus.accept(reply);
@@ -1455,8 +1459,10 @@ public final class BoundedPlayTranscript {
     }
 
     private static void endWithTranslation(Exchange e,List<byte[]> preceding,String key,CloseReason why)throws IOException {
+        endWithTranslation(e,preceding,key,why,new ProtocolException(key));
+    }
+    private static void endWithTranslation(Exchange e,List<byte[]> preceding,String key,CloseReason why,ProtocolException failure)throws IOException {
         byte[] body=disconnectTranslation(key);
-        var failure=new ProtocolException(key);
         try{e.emit(preceding);}
         catch(IOException saturated){failure.addSuppressed(saturated);} // Existing queue still drains.
         e.reported.compareAndSet(null,failure);
@@ -1538,7 +1544,7 @@ public final class BoundedPlayTranscript {
                 }
             }
             var step=machine.receive(packet,now);
-            if(!publishReloadStep(e,step))return;
+            if(!publishReloadStep(e,machine,step))return;
             if(step.resume().isEmpty())continue;
             var resumed=step.resume().orElseThrow().connection();
             if(!e.authenticated.profile().equals(resumed.profile()))throw new ProtocolException("registry resume changed identity");
@@ -1560,15 +1566,15 @@ public final class BoundedPlayTranscript {
             return; // Preserve any pipelined new-Play body for the next ordinary owner tick.
         }
         if(e.eof&&e.inbound.isEmpty()){finish(e,CloseReason.PEER_EOF);return;}
-        if(!publishReloadStep(e,machine.tick(now)))return;
+        if(!publishReloadStep(e,machine,machine.tick(now)))return;
         if(e.session.orb!=null)e.session.orb.whileConfiguring(e.latest,e.session.view);
     }
 
-    private static boolean publishReloadStep(Exchange e,RegistryReconfiguration.Step step)throws IOException{
+    private static boolean publishReloadStep(Exchange e,RegistryReconfiguration machine,RegistryReconfiguration.Step step)throws IOException{
         if(step.closeKey().isEmpty()){e.enqueue(step.packets());return true;}
         String key=step.closeKey().orElseThrow();
         var reason=ConnectionKeepAlive.TIMEOUT_TRANSLATION.equals(key)?CloseReason.KEEP_ALIVE_FAILED:CloseReason.REJECTED_PACKET;
-        e.reported.compareAndSet(null,new ProtocolException(key));
+        e.reported.compareAndSet(null,machine.debugFailure().orElseGet(()->new ProtocolException(key)));
         e.terminal=new Terminal(step.packets().getLast(),reason);
         e.stopInput(null);
         return false;
@@ -1601,6 +1607,7 @@ public final class BoundedPlayTranscript {
                 catch(RuntimeException abandoned){e.reported.compareAndSet(null,new IOException("registry resume scope closed",abandoned));}
             if(e.chat!=null)e.chat.close();
             if(e.session!=null){
+                if(reason==CloseReason.REJECTED_PACKET)calcite.wire.ClientDebugDiagnostics.lost(e.authenticated.profile().name(),e.reported.get());
                 try{e.session.close();}
                 catch(RuntimeException failure){e.reported.compareAndSet(null,new IOException("Play resource close failed",failure));}
                 try{host.closed(e.authenticated,new CloseInfo(reason,e.latest,Optional.ofNullable(e.reported.get()),Optional.ofNullable(e.session.realm)));}

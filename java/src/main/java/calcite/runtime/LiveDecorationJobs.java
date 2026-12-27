@@ -16,8 +16,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Owns running 3x3 feature passes for one live ticket frontier. */
 final class LiveDecorationJobs {
     private final Executor workers;
+    private GenerationCpuRoom cpuRoom;
     private final Map<ChunkPos,CompletableFuture<Void>> running=new HashMap<>();
     LiveDecorationJobs(Executor workers){this.workers=workers;}
+    void bindCpuRoom(GenerationCpuRoom room){
+        if(cpuRoom!=null)throw new IllegalStateException("generation CPU room already bound");
+        cpuRoom=java.util.Objects.requireNonNull(room);
+    }
 
     <T> CompletableFuture<T> submit(Callable<CompletableFuture<T>> start){
         return CompletableFuture.supplyAsync(()->{
@@ -53,17 +58,25 @@ final class LiveDecorationJobs {
     CompletableFuture<Map<ChunkPos,FreshStockDecoration.Column>> advance(StockWorldGeneration.Cohort cohort,
             AtomicBoolean permit) {
         while(permit.get()){
+            var room=cpuRoom;
+            if(room!=null)room.waitBeforeStage(permit);
+            if(!permit.get())return CompletableFuture.completedFuture(null);
             var pass=cohort.nextDecoration();
             if(pass!=null){
                 var wait=claim(pass);
                 // Return this worker to the pool; run the same stage after the owners return.
                 if(wait!=null)return wait.thenComposeAsync(unused->advance(cohort,permit),workers);
             }
-            boolean more;
+            boolean more,ran=false;
+            long began=0;
             try {
                 if(!permit.get())return CompletableFuture.completedFuture(null);
+                if(room!=null){began=room.stageStarted();ran=true;}
                 more=cohort.advance();
-            }finally{if(pass!=null)release(pass);}
+            }finally{
+                try{if(ran)room.stageFinished(began);}
+                finally{if(pass!=null)release(pass);}
+            }
             if(!more)break;
         }
         if(!permit.get())return CompletableFuture.completedFuture(null);

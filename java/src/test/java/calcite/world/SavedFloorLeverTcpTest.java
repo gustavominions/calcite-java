@@ -86,6 +86,14 @@ public final class SavedFloorLeverTcpTest {
             files.save(OTHER,player(new CompoundTag(Map.of()),"claimed-only"));
             var privateOther=root.resolve("players/data/"+OTHER+".dat");
             byte[] originalOther=Files.readAllBytes(privateOther);
+            if(args.length==1&&args[0].equals("--about")){
+                for(String kind:List.of("control","brand","mod")){
+                    seedTwo(folder,official);
+                    aboutPhase(root,pinned,files,official,kind);
+                }
+                System.out.println("CAL-3047 actual two isolated physical levers: both positive, before brand/mod duplicate kept, after refused, exact escaped log and cold Anvil");
+                return;
+            }
             phase(root,pinned,files,official,false);
             var afterFirst=SavedLightingWorld.open(SavedWorldTcpAdmissionTest.feed(root),CENTER).orElseThrow();
             equal(afterFirst.blockState(LEVER),state(official,"edit-80"));
@@ -107,6 +115,115 @@ public final class SavedFloorLeverTcpTest {
             }
         }
         System.out.println("Saved floor lever TCP: selected empty hand, shared gate, native lever notice and click, encrypted reopen of saved states.");
+    }
+
+    /** Physical native-style ordered About regression using the actual
+     * saved lever owner and the already verified encrypted connection. */
+    private static void aboutPhase(Path root,PinnedVanillaRegistrySnapshot registry,PlayerSaveFiles players,
+                                   Map<String,String> rows,String kind)throws Exception{
+        Path folder=root.resolve("dimensions/fixture/deep/region");
+        var feed=SavedWorldTcpAdmissionTest.feed(root);byte[] expectedChunk=feed.read(CENTER).orElseThrow().encode();
+        boolean reject=!kind.equals("control");
+        String reason=kind.equals("brand")?"Brand already set to old\\u{D}brand":
+                "Duplicate mod property: test:a/key:v, old: old\\u{D}value, new: new\\u{A}value\\u{1B}";
+        String packetName=kind.equals("brand")?"ServerboundCustomPayloadPacket[payload=BrandPayload[brand=new\\u{A}brand\\u{1B}]]":
+                "serverbound/minecraft:custom_payload";
+        var previous=System.err;var log=new java.io.ByteArrayOutputStream();
+        try(var capture=new java.io.PrintStream(log,true,StandardCharsets.UTF_8);
+            var world=SavedWorldStart.open(root);var listener=new ServerSocket();
+            var peers=Executors.newVirtualThreadPerTaskExecutor();var storage=Executors.newSingleThreadExecutor();
+            var coordinator=Executors.newSingleThreadExecutor()){
+            System.setErr(capture);
+            listener.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(),0));listener.setSoTimeout(9000);
+            var stop=new AtomicBoolean();var ready=new CompletableFuture<Peer>();var ops=new LinkedBlockingQueue<Runnable>();
+            var owner=coordinator.submit(()->{
+                Peer peer=null;
+                try{
+                    var lighting=SavedLightingWorld.open(feed,CENTER).orElseThrow();
+                    peer=new Peer(root,world,registry,players,storage,lighting,930);
+                    if(reject)peer.expected=BoundedPlayTranscript.CloseReason.REJECTED_PACKET;
+                    ready.complete(peer);
+                    while(!stop.get()){
+                        peer.spawn.tick();peer.play.tick(System.nanoTime()/1_000_000);
+                        for(Runnable task;(task=ops.poll())!=null;)task.run();
+                        Thread.sleep(2);
+                    }
+                }catch(Exception failure){ready.completeExceptionally(failure);throw failure;}
+                finally{if(peer!=null){peer.play.shutdownOnCoordinator();peer.spawn.shutdownOnCoordinator();}}
+                return null;
+            });
+            try{
+                var peer=ready.get(8,TimeUnit.SECONDS);
+                try(var client=new StockInventoryTcpTest.Client(listener,peers,peer,OTHER,expectedChunk,null)){
+                    if(reject)client.wire.send(about(kind,false));
+                    client.wire.send(hex(rows,"use-80"));
+                    if(reject)client.wire.send(about(kind,true));
+                    byte[] second=hex(rows,"use-78");second[second.length-1]=81;
+                    client.wire.send(second);
+                    if(reject){
+                        boolean disconnected=false;
+                        for(int i=0;i<32;i++){
+                            byte[] frame=client.wire.read();var id=new calcite.wire.PacketReader(frame).varInt();
+                            if(calcite.wire.PacketRegistry.name(calcite.wire.MinecraftProtocol.State.PLAY,
+                                    calcite.wire.PacketRegistry.Direction.CLIENTBOUND,id).equals("disconnect")){
+                                var why=(CompoundTag)calcite.wire.ConnectionPackets.readDisconnect(calcite.wire.MinecraftProtocol.State.PLAY,frame);
+                                equal(why.children().get("translate"),new StringTag("disconnect.packetError"));disconnected=true;break;
+                            }
+                        }
+                        require(disconnected,"native terminal not seen");
+                        try{client.result.get(8,TimeUnit.SECONDS);throw new AssertionError("duplicate did not reject");}
+                        catch(java.util.concurrent.ExecutionException rejected){
+                            require(rejected.getCause() instanceof calcite.wire.ProtocolException,"expected actual debug exception");
+                            equal(rejected.getCause().getMessage(),reason);
+                        }
+                        require(client.wire.next()==null,"later packet appeared after terminal");
+                        SavedWorldTcpAdmissionTest.until(()->peer.base.closed.get()!=null);
+                        equal(peer.base.closed.get().failure().orElseThrow().getMessage(),reason);
+                        equal(peer.leverCount.get(),1);
+                    }else{
+                        SavedWorldTcpAdmissionTest.until(()->peer.leverCount.get()==2);
+                        client.socket.shutdownOutput();equal(client.result.get(8,TimeUnit.SECONDS).profile(),OWNER);
+                    }
+                    var plan=new CompletableFuture<SavedWorldWritePlan>();
+                    ops.add(()->{try{plan.complete(peer.lighting.prepareSave());}catch(IOException e){plan.completeExceptionally(e);}});
+                    save(folder,plan.get(8,TimeUnit.SECONDS));
+                }
+            }finally{stop.set(true);owner.get(8,TimeUnit.SECONDS);}
+        }finally{System.setErr(previous);}
+        var stored=SavedLightingWorld.open(SavedWorldTcpAdmissionTest.feed(root),CENTER).orElseThrow();
+        int on=state(rows,"edit-80"),off=state(rows,"lever-off");
+        equal(stored.blockState(LEVER),on);equal(stored.blockState(BLOCKED),reject?off:on);
+        if(reject){
+            String exact="Failed to handle packet "+packetName+", suppressing error\njava.lang.IllegalStateException: "+reason;
+            String logs=log.toString(StandardCharsets.UTF_8).replace("\r\n","\n");
+            require(logs.contains(exact+"\n")&&logs.indexOf(exact)==logs.lastIndexOf(exact),logs);
+            require(logs.contains(OWNER.name()+" lost connection: Network Protocol Error\n"),logs);
+        }else require(!log.toString(StandardCharsets.UTF_8).contains("Failed to handle packet"),"positive control emitted state error");
+    }
+    private static byte[] about(String kind,boolean duplicate)throws Exception{
+        var w=new calcite.wire.PacketWriter();
+        String name;
+        if(kind.equals("brand")){name="minecraft:brand";w.string(duplicate?"new\nbrand\u001b":"old\rbrand",32767);}
+        else{name="minecraft:mod_list";w.varInt(1).string("test:a",256).varInt(1).string("key:v",64)
+                .string(duplicate?"new\nvalue\u001b":"old\rvalue",128);}
+        return calcite.wire.ConfigurationPackets.writeCustomPayload(calcite.wire.MinecraftProtocol.State.PLAY,
+                calcite.wire.PacketRegistry.Direction.SERVERBOUND,name,w.toByteArray());
+    }
+    private static void seedTwo(Path folder,Map<String,String> rows)throws Exception{
+        var registry=VanillaWorldRegistries.v26_4_1().blockStates();
+        try(var f=AnvilRegionFile.open(folder,CENTER.regionX(),CENTER.regionZ(),false)){
+            var doc=ChunkNbtDocument.readFrom(f,CENTER).orElseThrow();
+            var stone=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registry.size(),0);
+            var states=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registry.size(),0);
+            stone.set(15,15,15,1); // actual saved player's support, outside both proofs
+            for(var at:List.of(LEVER,BLOCKED)){
+                stone.set(at.x()&15,15,at.z()&15,1);
+                states.set(at.x()&15,0,at.z()&15,state(rows,"lever-off"));
+            }
+            doc.withSection(doc.section(3).orElseThrow().withPalette(RuntimePalette.Kind.BLOCK_STATES,registry,stone))
+                    .withSection(ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,registry,states))
+                    .writeTo(f,AnvilCompression.DEFLATE,84);
+        }
     }
 
     private static void phase(Path root,PinnedVanillaRegistrySnapshot registry,PlayerSaveFiles players,

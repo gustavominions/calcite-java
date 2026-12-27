@@ -52,6 +52,10 @@ public final class RegistryReconfiguration {
     private Resume committed;
     private ConfigurationPackets.ClientInformation information;
     private final ClientBrand brand;
+    private ProtocolException debugFailure;
+    /** Exact native diagnostic for an About state failure in this leg. */
+    public Optional<ProtocolException> debugFailure(){return Optional.ofNullable(debugFailure);}
+
     private boolean accepted;
     private int seen;
     private ConnectionKeepAlive keepAlive;
@@ -182,10 +186,14 @@ public final class RegistryReconfiguration {
                 var message=ConfigurationPackets.readCustomPayload(SERVERBOUND,body);
                 if(message.channel().equals("minecraft:brand")) {
                     try{brand.accept(message.bytes());}
-                    catch(ProtocolException invalid){return close("disconnect.packetError");}
+                    catch(ProtocolException invalid){ClientDebugDiagnostics.report(message,invalid);
+                        if(ClientDebugDiagnostics.stateFailure(invalid))debugFailure=invalid;
+                        return close("disconnect.packetError");}
                 }else if(message.channel().equals("minecraft:mod_list")){
                     try{mods.append(message.bytes());}
-                    catch(ProtocolException invalid){return close("disconnect.packetError");}
+                    catch(ProtocolException invalid){ClientDebugDiagnostics.report(message,invalid);
+                        if(ClientDebugDiagnostics.stateFailure(invalid))debugFailure=invalid;
+                        return close("disconnect.packetError");}
                 }
             }
             case "cookie_response" -> {
