@@ -49,7 +49,7 @@ public final class StockCeilingMapRasterOwnerTest {
                 x==-16&&z==16?Optional.empty():w.stockCeilingMapPixel(x,z,s)),null);
         eq(Arrays.equals(BLANK,new byte[16384]),true);
     }
-    private static void seedNether(Path root)throws Exception{
+    static void seedNether(Path root)throws Exception{
         // The common physical fixture has a custom-named Nether type;
         // make this separate real realm the standard stock Nether.
         var worldGen=root.resolve("data/minecraft/world_gen_settings.dat");
@@ -76,7 +76,7 @@ public final class StockCeilingMapRasterOwnerTest {
             }
         }
     }
-    private static TicketedStockWorld.Spec spec(Path root,String dim)throws IOException{
+    static TicketedStockWorld.Spec spec(Path root,String dim)throws IOException{
         return new TicketedStockWorld.Spec(dim,StockLocalBlockCommandOwnerTest.settings(root),SavedChunkTicks.stockOwner(),
                 at->{throw new AssertionError("ceiling sample requested generation "+at);},
                 owner->new TicketedStockSimulation.Hooks(){

@@ -22,7 +22,7 @@ public final class StockBellShapeOwnerTest {
     private static final String[] ATTACH={"floor","ceiling","single_wall","double_wall"};
     private static final Direction[] FACING={Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST};
     private static final int STONE=state("stone"),AIR=state("air"),SLAB=state("stone_slab","type","bottom"),
-            FENCE=state("oak_fence"),GATE=state("oak_fence_gate");
+            FENCE=state("oak_fence"),GATE=state("oak_fence_gate"),POWER=state("redstone_block");
     private static int state(String name,String... kv){
         var f=new LinkedHashMap<String,Tag>();for(int i=0;i<kv.length;i+=2)f.put(kv[i],new StringTag(kv[i+1]));
         return R.blockStates().decode(new CompoundTag(Map.of("id",new StringTag("minecraft:"+name),"properties",new CompoundTag(f))));
@@ -45,6 +45,9 @@ public final class StockBellShapeOwnerTest {
             var support=attach==0?Direction.DOWN:attach==1?Direction.UP:facing;
             INITIAL.put(support.move(p),STONE);
             if(attach==3)INITIAL.put(support.opposite().move(p),STONE);
+            // Powered states have an actual independent signal, preventing
+            // the later discovered native BellBlock neighbor owner from falling.
+            if(powered)INITIAL.put((attach==1?Direction.DOWN:Direction.UP).move(p),POWER);
         }
     }
     private static void matrix(){

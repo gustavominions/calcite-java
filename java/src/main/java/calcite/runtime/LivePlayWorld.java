@@ -1222,6 +1222,25 @@ public final class LivePlayWorld {
         return edit;
     }
 
+    TicketedStockLevel bellLevel(){check();return level;}
+    /** Redstone-only ordinary bell transition, preserving the exact passive row. */
+    boolean replaceBellPower(BlockPos pos,int expected,int next,CompoundTag row,Runnable ring,
+            java.util.function.Supplier<LiveSavedVibrations.Candidate> prepare)throws IOException{
+        check();flush();
+        if(!calcite.world.StockBellShape.handles(expected)||!calcite.world.StockBellShape.handles(next)||
+                !LiveBells.canonical(row,pos)||!uniqueBlockEntity(pos,row)||state(pos).orElse(-1)!=expected)return false;
+        var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(center);
+        if(held.isEmpty()||!LiveChunkEditor.canReplace(held.get(),position(pos),next))return false;
+        var candidate=prepare==null?null:prepare.get();
+        var edit=level.lighting().replace(position(pos),next);
+        if(edit.isEmpty())return false;
+        var replacement=candidate==null?edit.get():withVibrationCandidate(edit.get(),center,candidate);
+        // The native ring's event/sound precede flags3; they remain attached
+        // to the durable state continuation, including a known save retry.
+        queueReplacement(replacement,expected,3,new PowerFeedback(ring,null));
+        flush();return true;
+    }
+
     /** Natural BellBlock support loss only; ordinary unrestricted edits
      * still cannot delete a bell block entity. */
     boolean canRemoveBellShape(BlockPos pos){

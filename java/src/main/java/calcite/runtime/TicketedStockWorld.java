@@ -427,6 +427,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(h.world().lids.present())h.world().lids.runEvents(simulation.tickingNow());
             if(h.world().containers.present())h.world().containers.runEvents(simulation.tickingNow());
             h.blocks().notes.runEvents(simulation.tickingNow());
+            h.blocks().bells.runEvents(simulation.tickingNow());
         }
         if(items!=null){
             if(items.pendingArrowLand())flushItems();

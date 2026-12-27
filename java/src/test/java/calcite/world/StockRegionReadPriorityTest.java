@@ -1,5 +1,6 @@
 package calcite.world;
 
+import calcite.runtime.TicketedStockChunks;
 import calcite.runtime.TicketedStockChunks.Storage;
 import calcite.runtime.TicketedStockChunks.Storage.RegionWrite;
 import calcite.runtime.TicketedStockChunks.Storage.SaveRequest;
@@ -115,6 +116,69 @@ public final class StockRegionReadPriorityTest {
             }finally{release.countDown();releaseSecond.countDown();}
         }
     }
+    private static Optional<FreshStockLighting.Full> ticket(Storage disk,ChunkPos at,AtomicBoolean permit,
+            TicketedStockChunks.SavedBorder hint)throws IOException{
+        var read=disk.readForTicket(at,permit,p->{throw new AssertionError("unexpected terrain generation");},hint);
+        assert read instanceof TicketedStockChunks.SavedRead.Loaded:"ordinary ticket was promoted";
+        return ((TicketedStockChunks.SavedRead.Loaded)read).body();
+    }
+    /** The production ticket worker requests readForTicket, not load(at).
+     * Two actual saved regions held on the physical queue: a stale border
+     * hint must not bypass their durable source; unrelated FULL, absent and
+     * withdrawn requests use the same read-priority boundary. */
+    private static void ticketReads(Path root,Path logs)throws Exception{
+        try(var owner=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                var clients=Executors.newFixedThreadPool(4)){
+            var over=disk(owner,root,OVER);var deep=disk(owner,root,DEEP);
+            var a=edit(over,A,610);var b=edit(over,B,610);var c=edit(deep,C,620);var d=edit(deep,D,620);
+            var expected=over.load(INDEPENDENT).orElseThrow();
+            var absent=new ChunkPos(320,320);
+            var staleHint=new TicketedStockChunks.SavedSpawn(c.expected());
+            var withdrawn=new AtomicBoolean(true);
+            var first=over.stageOrdinaryRegion(List.of(b,a)).orElseThrow();
+            var second=deep.stageOrdinaryRegion(List.of(d,c)).orElseThrow();
+            var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+            var secondEntered=new CountDownLatch(1);var secondRelease=new CountDownLatch(1);
+            var inbox=owner.stockRegionInbox;
+            var log=logs.resolve("journal-1.bin");
+            int priorBatches=RescueJournalFrames.read(Files.readAllBytes(log)).batches().size();
+            var pending1=inbox.submit(FIRST,10,held(first,entered,release));
+            try{
+                assert entered.await(5,TimeUnit.SECONDS);
+                var pending2=inbox.submit(SECOND,10,held(second,secondEntered,secondRelease));
+                var same=clients.submit(()->ticket(deep,C,new AtomicBoolean(true),staleHint).orElseThrow());
+                waitReads(inbox,1);
+                var independent=clients.submit(()->ticket(over,INDEPENDENT,new AtomicBoolean(true),null).orElseThrow());
+                waitReads(inbox,2);
+                var missing=clients.submit(()->ticket(over,absent,new AtomicBoolean(true),null));
+                waitReads(inbox,3);
+                var canceled=clients.submit(()->ticket(over,INDEPENDENT,withdrawn,null));
+                waitReads(inbox,4);
+                withdrawn.set(false);
+                assert !same.isDone()&&!independent.isDone()&&!missing.isDone()&&!canceled.isDone();
+                release.countDown();pending1.await();
+                assert secondEntered.await(5,TimeUnit.SECONDS);
+                var loaded=independent.get(1,TimeUnit.SECONDS);
+                assert Arrays.equals(loaded.document().bytes(),expected.document().bytes());
+                assert Arrays.equals(loaded.packet().encode(),expected.packet().encode())&&loaded.ticks().equals(expected.ticks());
+                assert missing.get(1,TimeUnit.SECONDS).isEmpty()&&canceled.get(1,TimeUnit.SECONDS).isEmpty();
+                assert !same.isDone()&&Arrays.equals(raw(root,DEEP,C),c.expected().bytes());
+                secondRelease.countDown();pending2.await();
+                var current=same.get(5,TimeUnit.SECONDS);
+                assert Arrays.equals(current.document().bytes(),c.updated().bytes());
+                assert Arrays.equals(current.packet().encode(),deep.load(C).orElseThrow().packet().encode());
+                assert !Files.exists(root.resolve("dimensions/minecraft/overworld/region").resolve(absent.regionFilename()));
+                assert Arrays.equals(raw(root,OVER,INDEPENDENT),expected.document().bytes());
+                var journal=RescueJournalFrames.read(Files.readAllBytes(log));
+                assert journal.problem()==null&&journal.torn()==0&&journal.batches().size()==priorBatches+2;
+                var tail=journal.batches().subList(priorBatches,journal.batches().size())
+                        .stream().flatMap(f->f.records().stream()).toList();
+                assert tail.size()==4;
+                assert tail.get(0).key().endsWith("/c.1.0.chunk")&&tail.get(1).key().endsWith("/c.0.0.chunk")
+                        &&tail.get(2).key().endsWith("/c.-2.-1.chunk")&&tail.get(3).key().endsWith("/c.-1.-1.chunk");
+            }finally{release.countDown();secondRelease.countDown();}
+        }
+    }
     private static void closedAsk(Path root,Path logs)throws Exception{
         try(var owner=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
                 var client=Executors.newSingleThreadExecutor()){
@@ -139,8 +203,8 @@ public final class StockRegionReadPriorityTest {
         var scratch=Files.createTempDirectory("stock-region-read-priority");
         try{
             var root=Files.createDirectory(scratch.resolve("world"));var logs=Files.createDirectory(scratch.resolve("logs"));
-            SavedWorldStartTest.setUp(root);physical(root,logs);due(root,logs);closedAsk(root,logs);
-            System.out.println("stock region read priority: four actual disjoint reads overtake queued second region; same-region read sees only committed image; overdue region wins at exact native one-second boundary; closed lease refuses queued ask");
+            SavedWorldStartTest.setUp(root);physical(root,logs);due(root,logs);ticketReads(root,logs);closedAsk(root,logs);
+            System.out.println("stock region read priority: four actual disjoint reads overtake queued second region; same-region read and actual ticket FULL see only committed image; ticket absent/withdrawn do not publish; overdue region wins at exact native one-second boundary; closed lease refuses queued ask");
         }finally{try(var walk=Files.walk(scratch)){for(var path:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
     }
 }

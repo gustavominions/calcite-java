@@ -393,22 +393,39 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return expected==null?equals(next):expected.equals(next);
         }
 
-        /** Bounded stock non-ceiling Overworld/End (exact facts for
-         * liquid) or Nether ceiling; no plugin/frame/banner. */
+        /** The bounded stock drawing shape. Saved frame decorations
+         * alone never require a terrain mutation in MapData.update.
+         * Saved banner rows may coexist only under a proved stock
+         * ceiling: native skips check_banners in that branch.
+         * Live/physical frames remain a separate delivery-owner gate. */
         public boolean dryRasterSource(){
-            return !locked&&(dimension.equals("minecraft:overworld")||dimension.equals("minecraft:the_nether")||dimension.equals("minecraft:the_end"))&&
-                    contents.banners()==null&&
-                    contents.frames()==null&&contents.marks()==null;
+            if(locked||!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
+                    contents.marks()!=null||contents.banners()!=null&&!dimension.equals("minecraft:the_nether"))return false;
+            return contents.frames()==null&&contents.banners()==null||replaceableFrameSource();
+        }
+        private Tag packedRasterFrames(){
+            if(contents.frames()==null)return null;
+            var index=new java.util.HashMap<String,Tag>();
+            for(var raw:frameRows()){
+                var p=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();
+                index.put(frameKey(p),raw);
+            }
+            return new ListTag(10,List.copyOf(index.values()));
         }
         MapData withDryRaster(byte[] pixels){
             if(!dryRasterSource()||pixels.length!=16384)return null;
+            // The dirty raster causes native MapData.pack to enumerate
+            // both saved indexes; its separate live decorations must
+            // not be sorted/deduplicated by this durable transformation.
             return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,
-                    new SavedContents(new ByteArrayTag(pixels),null,null,null));
+                    new SavedContents(new ByteArrayTag(pixels),packedFrameBanners(),packedRasterFrames(),null));
         }
         public boolean validDryRasterReplacement(MapData next){
             return dryRasterSource()&&next!=null&&next.dryRasterSource()&&
                     dimension.equals(next.dimension)&&centerX==next.centerX&&centerZ==next.centerZ&&scale==next.scale&&
-                    tracking==next.tracking&&unlimited==next.unlimited&&locked==next.locked;
+                    tracking==next.tracking&&unlimited==next.unlimited&&locked==next.locked&&
+                    Objects.equals(next.contents.banners(),packedFrameBanners())&&
+                    Objects.equals(next.contents.frames(),packedRasterFrames());
         }
 
         private static int center(int coordinate, int size) {

@@ -91,6 +91,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         world.lids.feedback(out,dimension,random,seeds);
         world.containers.feedback(out,dimension,random,seeds,blocks);
         blocks.notes.feedback(out,dimension,seeds);
+        blocks.bells.feedback(out,dimension);
         honeySound=at->out.itemHoneySound(dimension,at,seeds.getAsLong());
         rocketHoneySound=at->out.rocketHoneySound(dimension,at,seeds.getAsLong());
         ordinaryArrowSound=(at,pitch)->out.ordinaryArrowSound(dimension,at,pitch,seeds.getAsLong());
@@ -111,6 +112,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         fluids.sourceCampfireVibrations(vibrations::sourceCampfireCandidate);
         fluids.frostedAgeVibrations(vibrations::frostedAgeCandidate);
         blocks.notes.poweredVibrations(vibrations::notePowered);
+        blocks.bellVibrations(vibrations::bellPoweredCandidate);
         blocks.fenceGateVibrations(vibrations::fenceGatePowered);
         blocks.trapdoorVibrations(vibrations::poweredTrapdoorCandidate);
         blocks.doorVibrations(vibrations::poweredDoorCandidate);
@@ -229,8 +231,9 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         if (family != 0) calcite.game.FlowingFluid.tick(fluids, family, tick.position());
     }
     @Override public void blockEntities(java.util.Set<BlockPos.ChunkPos> columns) throws IOException {
-        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes);
+        if(stations!=null)stations.tick(columns,daylight==null?null:daylight.begin(world.gameTime()),catalysts,vibrations,jukeboxes,blocks.bells);
         else {
+            blocks.bells.tick(columns);
             if(daylight!=null)daylight.tick(columns,world.gameTime());
             vibrations.tick(columns);
             catalysts.tick(columns);

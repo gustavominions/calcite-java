@@ -23,7 +23,7 @@ public final class StockEndMapRasterOwnerTest {
     private static StockLockedMapDelivery.Pose pose(String name,double x,double z){
         return new StockLockedMapDelivery.Pose(name,END,x,z,0,false,OptionalLong.of(0));
     }
-    private static void seedEnd(Path root)throws IOException{
+    static void seedEnd(Path root)throws IOException{
         var folder=Files.createDirectories(root.resolve("dimensions/minecraft/the_end/region"));
         var reg=VanillaWorldRegistries.v26_4_1();int endStone=reg.blockStates().decode(new StringTag("minecraft:end_stone"));
         var w=new WorldChunk(0,16,ChunkProperties.vanilla26_4_1());
@@ -48,7 +48,7 @@ public final class StockEndMapRasterOwnerTest {
             }
         }
     }
-    private static TicketedStockWorld.Spec spec(Path root,String dim)throws IOException{
+    static TicketedStockWorld.Spec spec(Path root,String dim)throws IOException{
         return new TicketedStockWorld.Spec(dim,StockLocalBlockCommandOwnerTest.settings(root),SavedChunkTicks.stockOwner(),
                 at->{throw new AssertionError("End map requested new terrain "+at);},
                 owner->new TicketedStockSimulation.Hooks(){

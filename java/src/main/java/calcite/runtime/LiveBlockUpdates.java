@@ -75,6 +75,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private final LivePistons pistons;
     private final LiveHoppers hoppers;
     final LiveNoteBlocks notes;
+    final LiveBells bells;
+    private java.util.function.BiFunction<BlockPos,Integer,LiveSavedVibrations.Candidate> bellVibrations=(p,s)->null;
+    void bellVibrations(java.util.function.BiFunction<BlockPos,Integer,LiveSavedVibrations.Candidate> prepare){
+        bellVibrations=Objects.requireNonNull(prepare);
+    }
     private boolean stockCompost;
     void bindStockCompost(){stockCompost=true;}
     private boolean stockFlowerPots;
@@ -137,6 +142,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         pistons = new LivePistons(world,this,signals);
         hoppers = new LiveHoppers(world,this);
         notes = new LiveNoteBlocks(this,world);
+        bells = new LiveBells(world,world.bellLevel(),fluids);
     }
     void cartographySound(BlockPos pos){
         fluids.stockSound(pos,"minecraft:ui.cartography_table.take_result",1F,1F);
@@ -249,6 +255,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         var pos = new BlockPos(packed.x(), packed.y(), packed.z());
         int next = edit.block().stateId();
         if (!name(world.previousState()).equals(name(next))) {
+            if(StockBellShape.handles(world.previousState()))bells.forget(pos);
             waterBlocks.placed(pos,next);
             fluidPlaced(pos,next);
             if(pistons.base(next))pistons.check(pos,next);
@@ -303,7 +310,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         neighbors.around(pos,blockKind(read(pos)),pos,null,null);
     }
     void resumeBlockEntity(calcite.wire.NbtCodec.CompoundTag entity) { pistons.resume(entity); hoppers.resume(entity); }
-    void unloadBlockEntities(BlockPos.ChunkPos chunk) { hoppers.unload(chunk);notes.unload(chunk); }
+    void unloadBlockEntities(BlockPos.ChunkPos chunk) { hoppers.unload(chunk);notes.unload(chunk);bells.unload(chunk); }
     int noteInstrument(BlockPos pos,int state){
         return calcite.world.StockNoteInstruments.update(state,read(pos.offset(0,1,0)),read(pos.offset(0,-1,0)));
     }
@@ -1185,7 +1192,7 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         return pistons.base(s) || pistons.head(s) || waterBlocks.handlesNeighbor(s) || fluids.liquidBlock(s) || is(s,"redstone_lamp") || is(s,"redstone_wire") || is(s,"repeater") || is(s,"comparator") || is(s,"hopper")
                 || is(s,"redstone_torch") || is(s,"redstone_wall_torch")
                 || stockCopperBulbKind(registry.blockType(s))||is(s,"note_block")||fenceGate(s)||trapdoorMaterial(registry.blockType(s))!=null||stockDoor(s)
-                ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s);
+                ||stockSkullKind(registry.blockType(s))||StockEmptyDispenser.kind(registry.blockType(s))||LiveBigDripleaf.leaf(s)||StockBellShape.handles(s);
     }
     @Override public boolean needsShape(int s) {
         if(stockDoor(s)||LivePairedPlants.handles(s)||StockTripwireShape.handles(s)||StockBellShape.handles(s))return true;
@@ -1725,6 +1732,15 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                     fenceGateSound(pos,s,powered,-1);
                     fenceGateVibrations.accept(pos,powered);
                 }
+            }
+        } else if(StockBellShape.handles(s)){
+            if(powered!=flag(s,"powered")&&bells.held(pos)){
+                var row=world.blockEntity(pos).orElseThrow();var face=facing(s);
+                int next=with(s,"powered",Boolean.toString(powered));
+                try{
+                    world.replaceBellPower(pos,s,next,row,powered?()->bells.ring(pos,face):null,
+                            powered?()->bellVibrations.apply(pos,s):null);
+                }catch(IOException failure){throw new UncheckedIOException(failure);}
             }
         } else if(is(s,"note_block")){
             if(powered!=flag(s,"powered")){

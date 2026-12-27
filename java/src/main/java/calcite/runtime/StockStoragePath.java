@@ -202,6 +202,18 @@ final class StockStoragePath {
                 return;
             }
         }
+        int arraySize=primitiveSize(value);
+        if(arraySize>=0){
+            int i=step.all()?-1:index(step.index(),arraySize);
+            if(step.all()?arraySize==0:i<0)return;
+            if(at+1!=path.size()){
+                search.reached=Math.max(search.reached,at+1);
+                return; // numeric array elements have no NBT path children
+            }
+            if(step.all())for(int n=0;n<arraySize;n++)search.hit(arrayElement(value,n));
+            else search.hit(arrayElement(value,i));
+            return;
+        }
         var values=elements(value);
         if(values==null)return;
         if(step.all()||step.pattern()!=null){
@@ -265,9 +277,10 @@ final class StockStoragePath {
             return new Changed(new CompoundTag(fields),changed.count());
         }
         if(step.pattern()!=null&&!(current instanceof ListTag))return new Changed(current,0);
+        int arraySize=primitiveSize(current);
+        if(arraySize>=0)return updatePrimitive(current,arraySize,step,at,last,op,run);
         var values=elements(current);
         if(values==null)return new Changed(current,0);
-        boolean array=!(current instanceof ListTag);
         if(step.pattern()!=null){
             var result=new ArrayList<Tag>(values.size());int count=0;boolean hit=false;
             for(Tag before:values){
@@ -284,17 +297,6 @@ final class StockStoragePath {
             return new Changed(logicalList(result),count);
         }
         if(values.isEmpty()&&step.all()&&op.edit()!=Edit.REMOVE) {
-            if(array){
-                if(last&&op.edit()==Edit.SET){
-                    var number=asArrayNumber(current,op.sources().getLast());
-                    // Native AllElements on an empty primitive array reports
-                    // one even if addTag declines a non-number. No bytes change.
-                    return new Changed(number==null?current:collection(current,List.of(number)),1);
-                }
-                // An empty primitive array cannot make a compound or list
-                // parent for a subsequent path; no staged mutation.
-                return new Changed(current,0);
-            }
             // Native getOrCreateTag makes one suitable element for [] on a
             // previously empty list. For a last set, the element is the value.
             run.found[at]=true;
@@ -309,23 +311,94 @@ final class StockStoragePath {
             Tag before=values.get(i);
             if(!step.all()&&i!=only){result.add(before);continue;}
             run.found[at]=true;
-            if(array&&last&&op.edit()==Edit.SET){
-                Tag chosen=op.sources().getLast();
-                Tag numeric=asArrayNumber(current,chosen);
-                if(numeric==null){
-                    // Do not expose native's unsaved partial array clear when
-                    // an invalid all-elements assignment fails.
-                    return new Changed(current,0);
-                }
-                if(!before.equals(chosen))count++;
-                result.add(numeric);
-                continue;
-            }
             var changed=update(before,path,at+1,op,run);
             count+=changed.count();
             if(changed.value()!=null)result.add(changed.value());
         }
-        return new Changed(collection(current,result),count);
+        return new Changed(logicalList(result),count);
+    }
+
+    /** Native numeric array set/remove operates on the primitive value
+     * directly. Preserve type-sensitive change counts even when the new
+     * number narrows to an identical stored element; keep immutable staged
+     * rollback for invalid values. No boxing of an unrelated full array. */
+    private static Changed updatePrimitive(Tag current,int size,Step step,int at,boolean last,Operation op,Run run){
+        int i=step.all()?-1:index(step.index(),size);
+        boolean present=step.all()?size>0:i>=0;
+        if(!last){
+            if(present)run.found[at]=true;
+            return new Changed(current,0); // numbers hold no child steps
+        }
+        if(op.edit()==Edit.SET){
+            Tag chosen=op.sources().getLast(),numeric=asArrayNumber(current,chosen);
+            if(!present){
+                // Native empty array [] assignment returns one even when
+                // the attempted value is a non-number. No bytes then change.
+                if(step.all())return new Changed(numeric==null?current:arrayFilled(current,1,numeric),1);
+                return new Changed(current,0);
+            }
+            run.found[at]=true;
+            if(numeric==null)return new Changed(current,0);
+            if(!step.all()){
+                Tag before=arrayElement(current,i);
+                if(before.equals(chosen))return new Changed(current,0);
+                return new Changed(before.equals(numeric)?current:arraySet(current,i,numeric),1);
+            }
+            // Native set_tag(AllElements) compares the source tag before
+            // conversion, but stores converted numeric elements.
+            int physicallyDifferent=arrayDifferences(current,numeric,size);
+            int count=chosen.type()==numeric.type()?physicallyDifferent:size;
+            return new Changed(physicallyDifferent==0?current:arrayFilled(current,size,numeric),count);
+        }
+        if(!present)return new Changed(current,0);
+        run.found[at]=true;
+        if(op.edit()==Edit.REMOVE)return new Changed(step.all()?arrayEmpty(current):arrayRemoved(current,i),step.all()?size:1);
+        // Insert/Merge selecting a primitive element as the target gives
+        // native ExpectedList/ExpectedObject on the first selected number.
+        return leaf(arrayElement(current,step.all()?0:i),op);
+    }
+    private static Tag arrayElement(Tag current,int index){
+        if(current instanceof ByteArrayTag bytes)return new ByteTag(bytes.get(index));
+        if(current instanceof IntArrayTag ints)return new IntTag(ints.get(index));
+        return new LongTag(((LongArrayTag)current).get(index));
+    }
+    private static Tag arraySet(Tag current,int index,Tag number){
+        if(current instanceof ByteArrayTag bytes){var a=bytes.value();a[index]=((ByteTag)number).value();return new ByteArrayTag(a);}
+        if(current instanceof IntArrayTag ints){var a=ints.value();a[index]=((IntTag)number).value();return new IntArrayTag(a);}
+        var a=((LongArrayTag)current).value();a[index]=((LongTag)number).value();return new LongArrayTag(a);
+    }
+    private static int arrayDifferences(Tag current,Tag number,int size){
+        int n=0;
+        if(current instanceof ByteArrayTag bytes){
+            byte wanted=((ByteTag)number).value();for(int i=0;i<size;i++)if(bytes.get(i)!=wanted)n++;
+        }else if(current instanceof IntArrayTag ints){
+            int wanted=((IntTag)number).value();for(int i=0;i<size;i++)if(ints.get(i)!=wanted)n++;
+        }else{
+            var longs=(LongArrayTag)current;long wanted=((LongTag)number).value();for(int i=0;i<size;i++)if(longs.get(i)!=wanted)n++;
+        }
+        return n;
+    }
+    private static Tag arrayEmpty(Tag current){
+        if(current instanceof ByteArrayTag)return new ByteArrayTag(new byte[0]);
+        if(current instanceof IntArrayTag)return new IntArrayTag(new int[0]);
+        return new LongArrayTag(new long[0]);
+    }
+    private static Tag arrayFilled(Tag current,int size,Tag number){
+        if(current instanceof ByteArrayTag){var a=new byte[size];java.util.Arrays.fill(a,((ByteTag)number).value());return new ByteArrayTag(a);}
+        if(current instanceof IntArrayTag){var a=new int[size];java.util.Arrays.fill(a,((IntTag)number).value());return new IntArrayTag(a);}
+        var a=new long[size];java.util.Arrays.fill(a,((LongTag)number).value());return new LongArrayTag(a);
+    }
+    private static Tag arrayRemoved(Tag current,int index){
+        if(current instanceof ByteArrayTag bytes){
+            var out=new byte[bytes.length()-1];var in=bytes.value();
+            System.arraycopy(in,0,out,0,index);System.arraycopy(in,index+1,out,index,out.length-index);return new ByteArrayTag(out);
+        }
+        if(current instanceof IntArrayTag ints){
+            var out=new int[ints.length()-1];var in=ints.value();
+            System.arraycopy(in,0,out,0,index);System.arraycopy(in,index+1,out,index,out.length-index);return new IntArrayTag(out);
+        }
+        var longs=(LongArrayTag)current;var out=new long[longs.length()-1];var in=longs.value();
+        System.arraycopy(in,0,out,0,index);System.arraycopy(in,index+1,out,index,out.length-index);return new LongArrayTag(out);
     }
 
     private static Changed leaf(Tag current,Operation op){
@@ -348,18 +421,44 @@ final class StockStoragePath {
 
     private static Changed insert(Tag current,Operation op) {
         if(current==null)current=new ListTag(0,List.of());
+        int arraySize=primitiveSize(current);
+        if(arraySize>=0)return arrayInsert(current,arraySize,op);
         var values=elements(current);
         if(values==null)throw failure("commands.data.modify.expected_list",current);
         var result=new ArrayList<Tag>(values);
         long at=op.index()<0?(long)values.size()+op.index()+1:op.index();
-        boolean list=current instanceof ListTag;int inserted=0;
+        int inserted=0;
         for(Tag value:op.sources()){
-            Tag next=list?value:asArrayNumber(current,value);
-            if(next==null)continue; // numeric arrays ignore non-numeric sources
             if(at<0||at>result.size())throw new Failure("commands.data.modify.invalid_index",null,(int)at);
-            result.add((int)at++,next);inserted++;
+            result.add((int)at++,value);inserted++;
         }
-        return new Changed(collection(current,result),inserted==0?0:1);
+        return new Changed(logicalList(result),inserted==0?0:1);
+    }
+    private static Changed arrayInsert(Tag current,int size,Operation op){
+        var values=new ArrayList<Tag>();
+        for(Tag value:op.sources()){
+            Tag numeric=asArrayNumber(current,value);
+            if(numeric!=null)values.add(numeric); // native ignores non-numbers before looking at the index
+        }
+        if(values.isEmpty())return new Changed(current,0);
+        long at=op.index()<0?(long)size+op.index()+1:op.index();
+        if(at<0||at>size)throw new Failure("commands.data.modify.invalid_index",null,(int)at);
+        int offset=(int)at,n=values.size(),length=Math.addExact(size,n);
+        Tag changed;
+        if(current instanceof ByteArrayTag bytes){
+            var in=bytes.value();var out=new byte[length];
+            System.arraycopy(in,0,out,0,offset);System.arraycopy(in,offset,out,offset+n,size-offset);
+            for(int i=0;i<n;i++)out[offset+i]=((ByteTag)values.get(i)).value();changed=new ByteArrayTag(out);
+        }else if(current instanceof IntArrayTag ints){
+            var in=ints.value();var out=new int[length];
+            System.arraycopy(in,0,out,0,offset);System.arraycopy(in,offset,out,offset+n,size-offset);
+            for(int i=0;i<n;i++)out[offset+i]=((IntTag)values.get(i)).value();changed=new IntArrayTag(out);
+        }else{
+            var in=((LongArrayTag)current).value();var out=new long[length];
+            System.arraycopy(in,0,out,0,offset);System.arraycopy(in,offset,out,offset+n,size-offset);
+            for(int i=0;i<n;i++)out[offset+i]=((LongTag)values.get(i)).value();changed=new LongArrayTag(out);
+        }
+        return new Changed(changed,1);
     }
 
     private static Failure failure(String key,Tag value){return new Failure(key,value,null);}
@@ -437,19 +536,6 @@ final class StockStoragePath {
         return left.equals(right);
     }
 
-    private static Tag collection(Tag old,List<Tag> values){
-        if(old instanceof ListTag)return logicalList(values);
-        if(old instanceof ByteArrayTag){
-            var out=new byte[values.size()];for(int i=0;i<out.length;i++)out[i]=((ByteTag)values.get(i)).value();
-            return new ByteArrayTag(out);
-        }
-        if(old instanceof IntArrayTag){
-            var out=new int[values.size()];for(int i=0;i<out.length;i++)out[i]=((IntTag)values.get(i)).value();
-            return new IntArrayTag(out);
-        }
-        var out=new long[values.size()];for(int i=0;i<out.length;i++)out[i]=((LongTag)values.get(i)).value();
-        return new LongArrayTag(out);
-    }
     private static Tag asArrayNumber(Tag array,Tag value){
         if(value instanceof FloatTag f)return asArrayFloat(array,f.value());
         if(value instanceof DoubleTag d)return asArrayFloat(array,d.value());

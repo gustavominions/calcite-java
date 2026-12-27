@@ -385,6 +385,13 @@ final class LiveSavedVibrations {
         return new Candidate(target,receiver,tag(null,0,event,now));
     }
 
+    Candidate bellPoweredCandidate(BlockPos pos,int expected){
+        if(particle==null||world.state(pos).orElse(-1)!=expected||
+                !calcite.world.StockBellShape.handles(expected)||!blocks.bells.held(pos)||
+                !"false".equals(blocks.prop(expected,"powered")))return null;
+        return prepareSourceLess(pos,"minecraft:block_change");
+    }
+
     /** Existing checked same-column ordinary sensor, with the actual
      * source-bearing hit receipt added instead of a source-less post. */
     Candidate prepareArrowLand(BlockPos hit,UUID source,UUID owner,long time){

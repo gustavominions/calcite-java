@@ -1491,7 +1491,9 @@ public final class SavedWorldStart implements AutoCloseable {
             private Optional<FreshStockLighting.Full> loaded(ChunkPos at)throws IOException {
                 var raw=VoidChunkFrontier.read(region,at);
                 if(raw.isEmpty())return Optional.empty();
-                var original=ChunkNbtDocument.read(raw.orElseThrow());
+                return loaded(at,ChunkNbtDocument.read(raw.orElseThrow()));
+            }
+            private Optional<FreshStockLighting.Full> loaded(ChunkPos at,ChunkNbtDocument original)throws IOException {
                 if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
                 // Rebuild supported template starts as the saved-start loader does,
                 // without starting a generator or writing the read. Keep the exact
@@ -1579,8 +1581,38 @@ public final class SavedWorldStart implements AutoCloseable {
                 return resume.finish().save(resume.cohort().take().orElseThrow(
                         ()->new IOException("legacy protochunk generation did not complete")));
             }
+            /** The actual ticket worker asks the region lane for an ordinary
+             * current FULL or absent slot, not just the read-only convenience API.
+             * A same-region earlier prospective save is resolved first. This
+             * callback must never promote a proto or directly publish terrain;
+             * older/retrogen/other stage reads still use their existing owner
+             * and reread the physical source under that owner's lock. */
+            private SavedRead.Loaded readOrdinaryTicketSlot(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted)
+                    throws IOException {
+                return ordinaryRegionRead(dimension,at,()->{
+                    synchronized(SavedWorldStart.this){
+                        check();
+                        var bytes=VoidChunkFrontier.read(region,at);
+                        if(bytes.isEmpty()||!permitted.get())return new SavedRead.Loaded(Optional.empty());
+                        var original=ChunkNbtDocument.read(bytes.orElseThrow());
+                        if(!original.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                        var tags=original.tag().children();
+                        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(tags.get("DataVersion"))
+                                ||!original.status().filter(s->s.equals("full")||s.equals("minecraft:full")).isPresent()
+                                ||tags.containsKey("retrogen"))
+                            return null;
+                        // Current FULL is neither a decoration/terrain prefix
+                        // nor a promotable saved stage. Keep the same canonical
+                        // FULL decoder and exact raw source for later writes.
+                        var body=loaded(at,original);
+                        return new SavedRead.Loaded(permitted.get()?body:Optional.empty());
+                    }
+                });
+            }
             public SavedRead readForTicket(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
                     TicketedStockChunks.Generate generator,TicketedStockChunks.SavedBorder held)throws IOException {
+                var ordinary=readOrdinaryTicketSlot(at,permitted);
+                if(ordinary!=null)return ordinary;
                 ChunkNbtDocument original,normalized;
                 java.util.List<ChunkNbtDocument> neighborhood;
                 boolean fromTerrain;

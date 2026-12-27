@@ -154,6 +154,14 @@ public final class LiveBlockPublications {
         catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
+    void bellEvent(String dimension,calcite.game.BlockPos pos,int block,int face){
+        checkOwner();var at=new BlockPos(pos.x(),pos.y(),pos.z());
+        try{effects.add(new Packet(dimension,at.chunk(),false,
+                PlayBlockEventPacket.fromHeard(at,1,face,block).encode(),
+                new Vec3(at.x(),at.y(),at.z()),64));}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
+    }
+
     void note(String dimension,calcite.game.BlockPos pos,int block,String sound,boolean direct,float pitch,long seed){
         checkOwner();
         var at=new BlockPos(pos.x(),pos.y(),pos.z());
