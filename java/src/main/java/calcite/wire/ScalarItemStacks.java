@@ -436,6 +436,11 @@ public final class ScalarItemStacks {
     private final Map<Component, Integer> componentIds;
     private final int air, beeType;
     private final PresentationRegistry presentation;
+    // CAL-1820: lend the actual immutable codec views of this registry, not
+    // just its defaults. Every read/write still owns its own StockTree.
+    private final List<PlayContainerPackets.StackCodec<Stack>> views;
+    private final PlayContainerPackets.StackCodec<Stack> mapResult,cartographyResult,template;
+    private final StackDecoder<Stack> creative;
 
     private ScalarItemStacks(ItemFacts[] items, Component[] componentsById, Map<Component, Integer> componentIds, int air, int beeType,
                              PresentationRegistry presentation) {
@@ -445,6 +450,13 @@ public final class ScalarItemStacks {
         this.air = air;
         this.beeType = beeType;
         this.presentation = presentation;
+        var built=new ArrayList<PlayContainerPackets.StackCodec<Stack>>(View.values().length);
+        for(var view:View.values())built.add(newSlotCodec(view));
+        views=List.copyOf(built);
+        mapResult=newMapResultCodec(false);
+        cartographyResult=newMapResultCodec(true);
+        template=newTemplateCodec();
+        creative=r -> readStack(r, true, View.BASIC, new StockTree(), 0, false);
     }
 
     public static ScalarItemStacks builtin() {
@@ -482,7 +494,7 @@ public final class ScalarItemStacks {
     }
 
     /** Untrusted creative input uses a length for every added value. */
-    public StackDecoder<Stack> creativeDecoder() { return r -> readStack(r, true, View.BASIC, new StockTree(), 0, false); }
+    public StackDecoder<Stack> creativeDecoder() { return creative; }
 
     /** Ordinary slot/cursor contents use the undelimited component patch format. */
     public PlayContainerPackets.StackCodec<Stack> slotCodec() { return slotCodec(View.BASIC); }
@@ -562,12 +574,12 @@ public final class ScalarItemStacks {
 
     /** Outbound result-slot codec only. Its read path remains ordinary stock. */
     public PlayContainerPackets.StackCodec<Stack> stockMapResultCodec(){
-        return stockMapResultCodec(false);
+        return mapResult;
     }
     public PlayContainerPackets.StackCodec<Stack> stockCartographyResultCodec(){
-        return stockMapResultCodec(true);
+        return cartographyResult;
     }
-    private PlayContainerPackets.StackCodec<Stack> stockMapResultCodec(boolean cartography){
+    private PlayContainerPackets.StackCodec<Stack> newMapResultCodec(boolean cartography){
         return new PlayContainerPackets.StackCodec<>(){
             @Override public Stack read(PacketReader r)throws ProtocolException{return stockMapCodec().read(r);}
             @Override public void write(PacketWriter w,Stack value)throws ProtocolException{
@@ -584,7 +596,8 @@ public final class ScalarItemStacks {
     }
 
     /** ItemStackTemplate uses item before count and cannot represent an empty stack. */
-    public PlayContainerPackets.StackCodec<Stack> stockTemplateCodec() {
+    public PlayContainerPackets.StackCodec<Stack> stockTemplateCodec() { return template; }
+    private PlayContainerPackets.StackCodec<Stack> newTemplateCodec() {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
                 try {
@@ -603,7 +616,8 @@ public final class ScalarItemStacks {
 
     public PlayContainerPackets.StackCodec<Stack> stockModelCodec() { return slotCodec(View.STOCK_MODELS); }
 
-    private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) {
+    private PlayContainerPackets.StackCodec<Stack> slotCodec(View view) { return views.get(view.ordinal()); }
+    private PlayContainerPackets.StackCodec<Stack> newSlotCodec(View view) {
         return new PlayContainerPackets.StackCodec<>() {
             @Override public Stack read(PacketReader reader) throws ProtocolException {
                 try {

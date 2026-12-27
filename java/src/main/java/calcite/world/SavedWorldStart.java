@@ -436,6 +436,62 @@ public final class SavedWorldStart implements AutoCloseable {
         }
     }
 
+    /** CAL-3119: finish an interrupted new-world settings-only cut under
+     * exactly the same exclusive session marker/lease as a saved world. */
+    static void completeStockSettingsOnly(Path root,WorldTimeFiles.Image prior,
+            CompoundTag settings,LevelData uninitialized)throws IOException {
+        if(uninitialized.initialized())throw new IllegalArgumentException("initialized first level");
+        Path lockPath=root.resolve("session.lock");
+        FileChannel channel;
+        boolean created=false;
+        try {
+            channel=FileChannel.open(lockPath,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+            created=true;
+        } catch(FileAlreadyExistsException exists) {
+            requireRegularLock(lockPath);knownSingleLink(lockPath);
+            channel=FileChannel.open(lockPath,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS);
+        }
+        try(var leaseChannel=channel) {
+            FileLock held;
+            try { held=leaseChannel.tryLock(); }
+            catch(OverlappingFileLockException other) { throw new IOException("world session.lock is already held",other); }
+            if(held==null)throw new IOException("world session.lock is already held");
+            try(held) {
+                OfflineWorldRecovery.requireFinishedCopy(root);
+                StorageProviderPin.requireAnvil(root);
+                var actual=StockWorldInitializer.interruptedSettings(root);
+                if(!Objects.equals(actual.digest(),prior.digest()))
+                    throw new IOException("initial world settings changed before publication");
+                if(!created&&!holdsLockMarker(leaseChannel))
+                    throw new IOException("unknown interrupted world session.lock");
+                markExclusiveLock(lockPath,leaseChannel,created);
+                final WorldTimeFiles.Image durable;
+                try {
+                    durable=WorldTimeFiles.writeSavedData(actual,settings,ignored->{});
+                    // An unchanged image can skip the generic replacement. It
+                    // still must be forced before a *new* level marker. Fence
+                    // every existing ancestor name from the interrupted cut.
+                    if(Objects.equals(durable.digest(),actual.digest())) {
+                        durable.verifyWritable();
+                        try(var f=FileChannel.open(durable.path(),StandardOpenOption.WRITE,NOFOLLOW_LINKS)){f.force(true);}
+                    }
+                    for(Path p=durable.path().getParent();p!=null;p=p.getParent()) {
+                        RescueFilesystem.syncDirectory(p);
+                        if(p.equals(root.getParent()))break;
+                    }
+                } catch(IOException failure) {
+                    throw new IOException("Could not save data to world_gen_settings.dat",failure);
+                }
+                // Only now may the world exist. Keep the existing exclusive
+                // lease until the real level publication and its fence finish.
+                var after=StockWorldInitializer.interruptedSettings(root);
+                if(!Objects.equals(after.digest(),durable.digest()))
+                    throw new IOException("initial world settings changed after publication");
+                LevelDatFile.saveCurrent(root,uninitialized,System.currentTimeMillis());
+            }
+        }
+    }
+
     private static void requireRegularLock(Path path)throws IOException{
         if(!Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS).isRegularFile())
             throw new IOException("world session.lock is not a regular file");

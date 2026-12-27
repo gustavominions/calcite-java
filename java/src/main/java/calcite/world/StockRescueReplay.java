@@ -40,12 +40,13 @@ final class StockRescueReplay implements AutoCloseable {
         Report { oversized=List.copyOf(oversized); older=List.copyOf(older); }
     }
     record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions,
-                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness,Map<String,String> timedFiles,java.util.Set<String> timedOversizedNewer,Map<String,String> oversizedEntityOriginals) {
+                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness,Map<String,String> timedFiles,java.util.Set<String> timedOversizedNewer,Map<String,String> oversizedEntityOriginals,boolean timedBackupPlayers) {
         Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=java.util.Set.copyOf(timedOversizedNewer); oversizedEntityOriginals=Map.copyOf(oversizedEntityOriginals); }
     }
-    record TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests,java.util.Set<String> oversizedNewer) {
-        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older){this(witness,older,Map.of(),java.util.Set.of());}
-        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests){this(witness,older,fileDigests,java.util.Set.of());}
+    record TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests,java.util.Set<String> oversizedNewer,boolean backupPlayers) {
+        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older){this(witness,older,Map.of(),java.util.Set.of(),false);}
+        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests){this(witness,older,fileDigests,java.util.Set.of(),false);}
+        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> digests,java.util.Set<String> newer){this(witness,older,digests,newer,false);}
         TimedSelection { java.util.Objects.requireNonNull(witness); older=java.util.Set.copyOf(older); fileDigests=Map.copyOf(fileDigests); oversizedNewer=java.util.Set.copyOf(oversizedNewer); }
     }
     private record FileTarget(Path path, byte[] bytes, boolean changed,String beforeDigest,java.nio.file.attribute.FileTime retainedObservationTime) {}
@@ -68,7 +69,7 @@ final class StockRescueReplay implements AutoCloseable {
     }
     private record OmittedReadOnly(RegionTarget region,ChunkPos position,String digest) {}
     private record Prepared(RescueJournalPlan.Plan plan, List<FileTarget> files, Map<RegionTarget,RegionPlan> regions,
-                            List<LargeTerrain> oversized,List<OmittedReadOnly> omittedReadOnly,String omittedLevelDigest) {}
+                            List<LargeTerrain> oversized,List<OmittedReadOnly> omittedReadOnly,String omittedLevelDigest,TimedPlayerBackupRecovery.Cut backupPlayers) {}
     @FunctionalInterface interface AfterWrite { void applied(String key) throws IOException; }
     @FunctionalInterface interface BeforeWrite { void keep(Path target) throws IOException; }
 
@@ -194,6 +195,13 @@ final class StockRescueReplay implements AutoCloseable {
             throw new IOException("native written-past mark requires a marked recovery that archives its journal");
         if(retiring&&before==null&&!ready.oversized.isEmpty())
             throw new IOException("oversized terrain requires a marked recovery that archives its journal");
+        if(ready.backupPlayers()!=null){
+            if(selection==null||!selection.backupPlayers()||retiring&&before==null)
+                throw new IOException("native timed UUID backups require persisted marked owner selection");
+            uncertain=true;
+            int restored=TimedPlayerBackupRecovery.apply(world,ready.backupPlayers(),before,retiring);
+            uncertain=false;return new Report(new Applied(restored,0),List.of(),ready.plan.older());
+        }
         var files = ready.files;
         var regions = ready.regions;
 
@@ -489,14 +497,14 @@ final class StockRescueReplay implements AutoCloseable {
     /** The caller holds the source's shared lock. Neither this check nor prepare writes anything. */
     static Preview preview(Path world, String level, Map<String,byte[]> journals) throws IOException {
         var ready = prepare(world, level, journals, false);
-        int files = 0, records = 0, newRegions = 0;
+        int files = ready.backupPlayers()==null?0:ready.backupPlayers().changed(), records = 0, newRegions = 0;
         for (var file : ready.files) if (file.changed) files++;
         for (var region : ready.regions.values()) {
             if (region.missing) newRegions++;
             for (var chunk : region.chunks) if (chunk.changed()) records++;
         }
         var plan = ready.plan;
-        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness(),plan.timedFiles(),plan.timedOversizedNewer(),plan.oversizedEntityOriginals());
+        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness(),plan.timedFiles(),plan.timedOversizedNewer(),plan.oversizedEntityOriginals(),plan.timedBackupPlayers());
     }
 
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
@@ -550,6 +558,10 @@ final class StockRescueReplay implements AutoCloseable {
         var fileDigests=new LinkedHashMap<String,String>();
         if(selection!=null&&!plan.timedWitnessKeys().equals(selection.fileDigests().keySet()))
             throw new IOException("native timed written-past witness set differs");
+        if(TimedPlayerBackupRecovery.selected(world,plan,selection)){
+            var cut=TimedPlayerBackupRecovery.prepare(world,plan,selection);
+            return new Prepared(cut.plan(),List.of(),Map.of(),List.of(),List.of(),null,cut);
+        }
         if(plan.timedClockBackupDigest()!=null){
             String backup=verifyClockBackup(world,plan,privateCopy);
             if(selection!=null&&!backup.equals(selection.fileDigests().get(RescueJournalPlan.CLOCK_BACKUP)))
@@ -763,7 +775,7 @@ final class StockRescueReplay implements AutoCloseable {
         }
         if(plan.unmarkedOversizedEntity())plan=plan.withOversizedEntityOriginals(entityOriginals);
         return new Prepared(plan,files,regions,oversized.entrySet().stream()
-                .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList(),List.copyOf(omittedReadOnly),omittedLevelDigest);
+                .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList(),List.copyOf(omittedReadOnly),omittedLevelDigest,null);
     }
 
     /** A wholly omitted timed saver observes existing stock inline
@@ -962,7 +974,7 @@ final class StockRescueReplay implements AutoCloseable {
             throw new IOException("stock rescue expects an existing regular file: " + path);
     }
 
-    private static void requireUnshared(Path path) throws IOException {
+    static void requireUnshared(Path path) throws IOException {
         try {
             if (!Integer.valueOf(1).equals(Files.getAttribute(path, "unix:nlink", NOFOLLOW_LINKS)))
                 throw new IOException("stock rescue refuses shared files: " + path);

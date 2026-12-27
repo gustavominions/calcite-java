@@ -58,6 +58,8 @@ final class StockLockedMapDelivery {
     private final Set<Integer> managedFrameHistory=new HashSet<>(),unmanagedFrameMaps=new HashSet<>();
     private final Map<Integer,Integer> pendingFrameObservations=new HashMap<>();
     private boolean unknownFrameObservation;
+    private long frameValidations;
+    long frameValidationCount(){check();return frameValidations;}
 
     StockLockedMapDelivery(StockMapScaling maps){this.maps=Objects.requireNonNull(maps);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("map recipient owner thread");}
@@ -599,17 +601,34 @@ final class StockLockedMapDelivery {
         var held=get(row,current.getFirst().carrier());
         if(held==null)return;
         boolean settled=false;
+        StockMapScaling.MapData validated=null;
+        String frameKey=frame==null?null:"frame-"+frame.entity();
+        OptionalLong frameTime=frame==null?OptionalLong.empty():OptionalLong.of(frame.gameTime());
         for(var recipient:current){
             settled=held.tickFrame(recipient,all,settled);
             if(held.data.tracking()){
-                if(frame==null||!replaceActualFrame(held,frame,growth)){refused.add(row.id());state.remove(row.id());return;}
+                // Same immutable map before-image and same actual
+                // physical frame receipt for this one native due
+                // callback: its structural put/CAS is already proved.
+                // A re-entrant sink changing the held data identity
+                // forces the next recipient to validate again.
+                if(frame==null||held.data!=validated&&!commitActualFrame(held,frame,growth)){
+                    refused.add(row.id());state.remove(row.id());return;
+                }
+                validated=held.data;
+                // Native adds/replaces the frame's decoration after
+                // EACH recipient's holding pass, independently of
+                // the durable index mutation or settled list shortcut.
+                held.decorate(frameKey,1,frame.anchor().x(),frame.anchor().z(),frame.rotation(),
+                        Optional.empty(),true,frameTime);
             }
             var h=held.find(recipient.carrier());
             if(h!=null)held.send(h,recipient.carrier().publisher);
         }
     }
 
-    private boolean replaceActualFrame(MapState held,LiveItemEntities.FixedMapReceipt frame,boolean growth){
+    private boolean commitActualFrame(MapState held,LiveItemEntities.FixedMapReceipt frame,boolean growth){
+        frameValidations++;
         var before=held.data;
         boolean add=growth&&before.frameEntity(frame.anchor())<0;
         var after=add?before.insertFrame(frame.anchor(),frame.entity(),frame.rotation()):
@@ -621,8 +640,6 @@ final class StockLockedMapDelivery {
             if(old>=0&&old!=frame.entity())held.remove("frame-"+old);
             held.data=after;
         }
-        held.decorate("frame-"+frame.entity(),1,frame.anchor().x(),frame.anchor().z(),frame.rotation(),
-                Optional.empty(),true,OptionalLong.of(frame.gameTime()));
         return true;
     }
 

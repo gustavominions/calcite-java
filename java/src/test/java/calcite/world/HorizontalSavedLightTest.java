@@ -19,6 +19,17 @@ public final class HorizontalSavedLightTest {
     }
 
     public static void main(String[] args)throws Exception{
+        // The actual stock dimension light owners and generation registry use
+        // the very same table; no per-dimension table reconstruction.
+        var table=LightStates.vanilla26_4_1();
+        var own=LiveChunkLighting.class.getDeclaredField("lighting");own.setAccessible(true);
+        var states=WorldLighting.class.getDeclaredField("states");states.setAccessible(true);
+        var skyOwner=new LiveChunkLighting(DIM);
+        var darkOwner=new LiveChunkLighting(new SavedChunkFeed.Dimension(0,16,false));
+        if(states.get(own.get(skyOwner))!=table||states.get(own.get(darkOwner))!=table
+                ||GeneratedBlockRegistry.stock().lighting()!=table)
+            throw new AssertionError("stock light state table is not shared");
+        System.out.println("CAL-1820: actual two dimension owners and generated stock registry share one immutable light table");
         Path dir=Files.createTempDirectory("horizontal-saved-light");
         try{
             int cases=0;

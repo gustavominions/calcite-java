@@ -73,6 +73,20 @@ public final class StockWeatherCycle {
         };
     }
 
+    /** Native sleep_through_night -> Weather.reset: only the actual level's
+     * visible rain threshold after weather, not its bank's raining bit.
+     * Leave fades, queued notices, clear timer and RNG alone until the next
+     * ordinary weather turn. The production stock subset owns no overrides. */
+    public boolean resetSharedAfterSleep(String dimension,boolean enabled) {
+        check();
+        if(!enabled||!dimension.equals("minecraft:overworld")||!local.isEmpty()
+                ||!start.weathered().contains(dimension))return false;
+        var visible=levels.get(dimension);
+        if(visible==null||!visible.raining())return false;
+        shared=new Weather(shared.clearTime(),0,0,false,false,true);
+        return true;
+    }
+
     public SavedWorldWeather.Banks snapshot(){check();return new SavedWorldWeather.Banks(shared,local);}
 
     public Optional<Levels> levels(String dimension){check();return Optional.ofNullable(levels.get(dimension));}

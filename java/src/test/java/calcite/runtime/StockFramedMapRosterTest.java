@@ -23,17 +23,18 @@ public final class StockFramedMapRosterTest {
     private static final byte[] COLORS=new byte[16384];
     static{for(int i=0;i<COLORS.length;i++)COLORS[i]=(byte)(i*73+11);}
     private static void eq(Object a,Object b){if(!Objects.equals(a,b))throw new AssertionError(a+" != "+b);}
-    private static final class Slot {
+    static final class Slot {
         long serial=1,time;
         boolean active=true,hidden;
         int realm,kind;
         Slot(int i){kind=i%4;}
     }
-    private static final class Peer implements AutoCloseable {
+    static final class Peer implements AutoCloseable {
         final Slot slot;final int i;
         final StockPlayInventoryOwner inventory=new StockPlayInventoryOwner(null,0,()->true);
         final StockLockedMapDelivery.Carrier carrier;
         final ArrayList<byte[]> packets=new ArrayList<>();
+        java.util.function.Consumer<byte[]> observer;
         Peer(StockMapScaling maps,Slot slot,int i)throws IOException{
             this.slot=slot;this.i=i;
             carrier=maps.carrier(inventory,()->slot.active,
@@ -58,7 +59,9 @@ public final class StockFramedMapRosterTest {
         private static Stack map(String item,int id){
             return new Stack(StockItemData.id(item),1,List.of(new Change(Component.MAP_ID,new NumberValue(id))));
         }
-        void ordinaryTick()throws IOException{carrier.tick(g->{packets.addAll(g);return true;});}
+        void ordinaryTick()throws IOException{carrier.tick(g->{
+            packets.addAll(g);if(observer!=null)g.forEach(observer);return true;
+        });}
         String drain()throws IOException {
             if(packets.isEmpty())return "-";
             eq(packets.size(),1);byte[] packet=packets.removeFirst();

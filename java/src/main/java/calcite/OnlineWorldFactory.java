@@ -325,6 +325,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             @Override public boolean skipNight(String dimension){
                 return stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockSleepWake(dimension);
             }
+            @Override public void sleepWeather(String dimension){
+                if(stockSelectorOwner&&"minecraft:overworld".equals(dimension)&&world.stockTimeMarkersAvailable()
+                        &&save.stockDefaultClock(dimension).filter("minecraft:overworld"::equals).isPresent()
+                        &&!world.clocks().overrides().containsKey(dimension))
+                    weather.resetSharedAfterSleep(dimension,rules.flag("advance_weather"));
+            }
             public boolean pauseClock(String name,boolean paused) {
                 return world.pauseClock(name,paused);
             }

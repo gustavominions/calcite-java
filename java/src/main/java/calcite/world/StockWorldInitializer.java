@@ -9,11 +9,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.util.Map.entry;
 
-/** Creates a new stock save. Existing paths are never overwritten. */
+/** Creates a new stock save. An exact settings-only interrupted first start is not a saved world. */
 public final class StockWorldInitializer {
     private static final String OVERWORLD = "minecraft:overworld";
     private static final String NETHER = "minecraft:the_nether";
@@ -56,7 +57,7 @@ public final class StockWorldInitializer {
         if (parent == null || target.getFileName() == null) throw new IOException("invalid world destination");
         for (Path p = parent; p != null; p = p.getParent())
             if (!Files.isDirectory(p, NOFOLLOW_LINKS)) throw new IOException("expected a real directory: " + p);
-        if (!Files.notExists(target, NOFOLLOW_LINKS)) throw new IOException("world destination already exists: " + target);
+        var interrupted = Files.notExists(target, NOFOLLOW_LINKS) ? null : interruptedSettings(target);
 
         var surfaces = SurfaceAssets.open(assets.resolve("surface.json.gz"));
         var carvers = CarverAssets.open(assets.resolve("carvers.json.gz"));
@@ -71,6 +72,14 @@ public final class StockWorldInitializer {
         var generator = StockWorldGeneration.open(settings, OVERWORLD, surfaces, carvers, facts, structures);
         StockWorldGeneration.open(settings, NETHER, surfaces, carvers, facts, structures);
         StockWorldGeneration.open(settings, END, surfaces, carvers, facts, structures);
+        if (interrupted != null) {
+            // D2685: no primary or backup means this is a new world. The
+            // existing production startup will finish spawn initialization
+            // after the level marker, not before the durable settings write.
+            var level = initialLevel(target, new BlockPos(0, 0, 0), false);
+            SavedWorldStart.completeStockSettingsOnly(target, interrupted, settings, level);
+            return;
+        }
         var ticks = SavedChunkTicks.stockOwner();
         Path stage = Files.createTempDirectory(parent, ".calcite-world-");
         try {
@@ -105,9 +114,7 @@ public final class StockWorldInitializer {
                     full.document().writeTo(file, AnvilCompression.DEFLATE, (int)seconds);
                 }
             }
-            var level = new LevelData(target.getFileName().toString(), 0, new LevelData.Difficulty("normal", false, false),
-                    false, 0, new LevelData.Spawn(OVERWORLD, spawn, 0, 0), !bonusChest, List.of(), false, List.of(), List.of(),
-                    Optional.empty(), Optional.of(new LevelData.DataPacks(List.of("vanilla"), List.of())), LevelData.VANILLA_FEATURES);
+            var level = initialLevel(target, spawn, !bonusChest);
             LevelDatFile.saveCurrent(stage, level, System.currentTimeMillis());
             if (bonusChest) {
                 // Finish the same exclusive startup used when reopening an uninitialized save.
@@ -130,6 +137,82 @@ public final class StockWorldInitializer {
                 }
             }
         }
+    }
+
+    private static LevelData initialLevel(Path target, BlockPos spawn, boolean initialized) {
+        return new LevelData(target.getFileName().toString(), 0, new LevelData.Difficulty("normal", false, false),
+                false, 0, new LevelData.Spawn(OVERWORLD, spawn, 0, 0), initialized, List.of(), false, List.of(), List.of(),
+                Optional.empty(), Optional.of(new LevelData.DataPacks(List.of("vanilla"), List.of())), LevelData.VANILLA_FEATURES);
+    }
+
+    /** Only the stock initial cut, never any level.dat[_old], terrain, player,
+     * provider, recovery or arbitrary other save. Check again under the lease
+     * and immediately before publishing the new level marker. */
+    static WorldTimeFiles.Image interruptedSettings(Path target) throws IOException {
+        onlyChildren(target, Set.of("data"), Set.of("session.lock"));
+        Path lock = target.resolve("session.lock");
+        if (!Files.notExists(lock, NOFOLLOW_LINKS) && !Files.isRegularFile(lock, NOFOLLOW_LINKS))
+            throw existing(target);
+        Path data = target.resolve("data"), minecraft = data.resolve("minecraft");
+        onlyChildren(data, Set.of("minecraft"), Set.of());
+        onlyChildren(minecraft, Set.of("world_gen_settings.dat"), Set.of());
+        Path path = minecraft.resolve("world_gen_settings.dat");
+        if (!Files.isRegularFile(path, NOFOLLOW_LINKS))
+            throw new IOException("Could not save data to world_gen_settings.dat: not a regular file");
+        try {
+            if (!Integer.valueOf(1).equals(Files.getAttribute(path,"unix:nlink",NOFOLLOW_LINKS)))
+                throw existing(target);
+        } catch (UnsupportedOperationException | IllegalArgumentException unsupported) {
+            // Atomic replacement, not writing through an old link, on Windows.
+        }
+        var image = WorldTimeFiles.Image.capture(path);
+        var doc = WorldTimeFiles.document(image);
+        if (!doc.name().isEmpty() || !(doc.tag() instanceof CompoundTag envelope)
+                || !envelope.children().keySet().equals(Set.of("DataVersion","data"))
+                || !new IntTag(calcite.wire.MinecraftProtocol.DATA_VERSION).equals(envelope.children().get("DataVersion"))
+                || !(envelope.children().get("data") instanceof CompoundTag prior) || !stockInitialData(prior))
+            throw existing(target);
+        return image;
+    }
+
+    private static IOException existing(Path target) {
+        return new IOException("world destination already exists: " + target);
+    }
+
+    private static void onlyChildren(Path dir, Set<String> required, Set<String> optional) throws IOException {
+        if (!Files.isDirectory(dir, NOFOLLOW_LINKS)) throw existing(dir);
+        var remaining = new java.util.HashSet<>(required);
+        try (var entries = Files.newDirectoryStream(dir)) {
+            for (var entry : entries) {
+                String name=entry.getFileName().toString();
+                if (!remaining.remove(name) && !optional.contains(name)) throw existing(dir);
+            }
+        }
+        if (!remaining.isEmpty()) throw existing(dir);
+    }
+
+    private static boolean stockInitialData(CompoundTag prior) {
+        var fields=prior.children();
+        if (!fields.keySet().equals(Set.of("seed","generate_structures","bonus_chest","dimensions"))
+                || !(fields.get("seed") instanceof LongTag seed)
+                || !(fields.get("generate_structures") instanceof ByteTag structures) || structures.value()<0 || structures.value()>1
+                || !(fields.get("bonus_chest") instanceof ByteTag bonus) || bonus.value()<0 || bonus.value()>1
+                || !(fields.get("dimensions") instanceof CompoundTag dims)) return false;
+        var expected=(CompoundTag)settings(seed.value(),true,bonus.value()!=0).children().get("dimensions");
+        var actual=dims.children();
+        if (!actual.keySet().equals(expected.children().keySet())
+                || !expected.children().get(NETHER).equals(actual.get(NETHER))
+                || !expected.children().get(END).equals(actual.get(END))) return false;
+        var normal=(CompoundTag)settings(seed.value(),false,bonus.value()!=0).children().get("dimensions");
+        if (normal.children().get(OVERWORLD).equals(actual.get(OVERWORLD))) return true;
+        if (!(actual.get(OVERWORLD) instanceof CompoundTag stem)
+                || !stem.children().keySet().equals(Set.of("type","generator"))
+                || !name(OVERWORLD).equals(stem.children().get("type"))
+                || !(stem.children().get("generator") instanceof CompoundTag gen)
+                || !gen.children().keySet().equals(Set.of("type","settings"))
+                || !name("minecraft:flat").equals(gen.children().get("type"))) return false;
+        try { FlatWorldSettings.readSaved(gen.children().get("settings")); return true; }
+        catch (IllegalArgumentException | NullPointerException invalid) { return false; }
     }
 
     private static Map<ChunkPos, FreshStockDecoration.Column> generate(StockWorldGeneration generator, ChunkPos at) throws IOException {

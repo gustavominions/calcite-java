@@ -1,0 +1,41 @@
+module stock_sleep_weather_fixture
+// Native Weather.reset/raining/advance directly from the pinned source tree.
+// The sleep cut here is the stock no-listener branch of Network.sleep_through_night.
+import random.taped.{TapedRandom}
+import weather_slice.{Weather,WeatherEvent,WeatherLevels,advance}
+
+fn row(label: str, t: i32, w: Weather, l: WeatherLevels, r: TapedRandom, events: List<WeatherEvent>) {
+    var out = List<String>()
+    var all = List<String>()
+    for e in events {
+        out.push("{e.event}:{e.param.to_bits()}")
+        if e.everyone { all.push("{e.event}:{e.param.to_bits()}") }
+    }
+    let sent = if out.is_empty() { String("-") } else { out.join(",") }
+    let elsewhere = if all.is_empty() { String("-") } else { all.join(",") }
+    println("{label}|{t}|{w.clear_weather_time}|{w.rain_time}|{w.thunder_time}|{if w.raining {1} else {0}}|{if w.thundering {1} else {0}}|{if w.dirty {1} else {0}}|{l.rain.to_bits()}|{l.o_rain.to_bits()}|{l.thunder.to_bits()}|{l.o_thunder.to_bits()}|{r.raw_seed_if_untaped()!}|{sent}|{elsewhere}")
+}
+fn run(label: str, initial: Weather, enabled: bool, fading: i32) {
+    var w = initial
+    var l = WeatherLevels.prepared(w)
+    var r = TapedRandom.new(26041)
+    if fading > 0 {
+        w.set_parameters(7,0,false,false)
+        for _ in 0..fading { _ = advance(mut w,mut l,mut r,false) }
+    }
+    row(label,-1,w,l,r,[])
+    if enabled and l.raining() { w.reset() }
+    row(label,0,w,l,r,[])
+    for t in 1..91 {
+        let events = advance(mut w,mut l,mut r,enabled)
+        row(label,t,w,l,r,events)
+    }
+}
+pub fn main() {
+    run("storm",Weather{rain_time:800,thunder_time:900,raining:true,thundering:true},true,0)
+    run("rain",Weather{rain_time:800,thunder_time:900,raining:true},true,0)
+    run("disabled",Weather{rain_time:800,thunder_time:900,raining:true,thundering:true},false,0)
+    run("dry",Weather{rain_time:800,thunder_time:900},true,0)
+    run("fading",Weather{rain_time:800,thunder_time:900,raining:true,thundering:true},true,40)
+    run("below",Weather{rain_time:800,thunder_time:900,raining:true,thundering:true},true,81)
+}

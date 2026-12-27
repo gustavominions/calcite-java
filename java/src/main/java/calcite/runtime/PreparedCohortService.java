@@ -522,6 +522,9 @@ public final class PreparedCohortService {
         }
         /** Move this dimension's effective day clock to its next morning marker. */
         default boolean skipNight(String dimension)throws IOException {return false;}
+        /** After the existing sleep-owner wake loop; stock weather is reset at
+         * this cut, separately from whether its clock advanced. */
+        default void sleepWeather(String dimension)throws IOException {}
         default boolean pauseClock(String name,boolean paused)throws IOException {
             throw new IOException("world clock writes are unavailable");
         }
@@ -1800,6 +1803,7 @@ public final class PreparedCohortService {
             if(rested<required)continue;
             owner.skipNight(entry.getKey());
             for(var player:players)if(player.sleeping())player.wakeFromSleep();
+            owner.sleepWeather(entry.getKey());
         }
     }
 

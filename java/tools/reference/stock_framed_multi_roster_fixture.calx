@@ -1,0 +1,66 @@
+// Appended to the exact extracted map core and common ordinary
+// roster/packet fixture functions. Three actual fixed-frame due
+// callbacks in one locked 64-row saved map, no guest markers.
+fn anchor(i:usize)->(i32,i32,i32){
+    return (i32.wrap(i*7%16),64+i32.wrap(i/16),i32.wrap(i*11%16))
+}
+fn initial()->MapData{
+    var d=MapData.fresh(0.0,0.0,0,true,false,String("minecraft:overworld"));d.locked=true
+    for i in 0usize..16384{d.colors[i]=u8.wrap(i*73+11)}
+    for i in 0usize..64{
+        let (x,y,z)=anchor(i);let entity=500+i32.wrap(i)
+        d.frames.insert(frame_key(x,y,z),Frame{x:x,y:y,z:z,rotation:180,entity:entity})
+        d.add_decoration(FRAME,false,0,"frame-{entity}",f64(x),f64(z),180.0,none)
+    }
+    return d
+}
+pub fn main(){
+    var fields=JavaHashMap<String,Tag>();fields.insert(String("id"),Tag.Str(String("minecraft:filled_map")))
+    var components=JavaHashMap<String,Tag>();components.insert(String("minecraft:map_id"),Tag.Int(7))
+    fields.insert(String("components"),Tag.Compound(components));let stack=Tag.Compound(fields)
+    var short=initial();var long=short.copy();var slots=List<Slot>();var order=List<usize>()
+    for i in 0..COUNT{slots.push(Slot{kind:i32.wrap(i%4)});order.push(i)}
+    let first=roster(slots,order)
+    for i in order{
+        if slots[i].kind!=1{continue}
+        let p=carrier(slots[i],i)
+        _=short.tick_carried_by(p.copy(),stack,7,first,0,none)
+        _=long.tick_carried_by(p.copy(),stack,7,first,0,none)
+        let a=wire(short.update_for(p.entity,p.serial));let b=wire(long.update_for(p.entity,p.serial))
+        assert(a==b,"ordinary {i}");println("ordinary {i} {p.serial} {a}")
+    }
+    var skipped=0usize;var observations=0usize
+    for t in 0..TURN_COUNT{
+        if t>=40{
+            for i in 0..COUNT{
+                if (t*7+i*13)%53==0 {slots[i].active=not slots[i].active}
+                if (t*11+i*3)%41==0 {slots[i].hidden=not slots[i].hidden}
+                if (t*5+i*7)%37==0 {slots[i].kind=(slots[i].kind+1)%4}
+                if (t*3+i*17)%59==0 {slots[i].realm=1-slots[i].realm}
+                if (t*17+i*11)%97==0 {
+                    slots[i].serial+=1
+                    for j in 0..order.len(){if order[j]==i{_=order.remove(j);break}}
+                    order.push(i)
+                }
+            }
+        }
+        let all=roster(slots,order)
+        for f in 0usize..3{
+            let rotations=[90,270,180]
+            let frame=some((101+i32.wrap(f),anchor(f),rotations[f]))
+            var settled=false
+            for i in order{
+                if not slots[i].active or slots[i].realm!=0{continue}
+                let p=carrier(slots[i],i);observations+=1
+                if settled{skipped+=1}
+                settled=short.tick_carried_by(p.copy(),stack,7,all,i64.wrap(t*10),frame,settled)
+                _=long.tick_carried_by(p.copy(),stack,7,all,i64.wrap(t*10),frame)
+                let a=wire(short.update_for(p.entity,p.serial));let b=wire(long.update_for(p.entity,p.serial))
+                assert(a==b,"settled native multi frame {t}/{f}/{i}/{p.serial}")
+                if a!="-"{println("frame {t} {f} {i} {p.serial} {a}")}
+            }
+        }
+    }
+    assert(skipped>3000,"native multi settled path {skipped}")
+    println("observations {observations}")
+}

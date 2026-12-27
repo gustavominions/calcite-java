@@ -45,6 +45,9 @@ def summarize(ledger):
         "audited_gap": counts["audited_gap"],
         "functional_revisions_pending": pending,
         "distinct_native_production_calx_paths_touched_by_pending": len(paths),
+        "pending_native_paths_by_area": dict(sorted(Counter(
+            path.split("/", 2)[1] for path in paths
+        ).items())),
         "native_qa": counts["audited_native_qa"],
         "non_java": counts["synced_non_java"],
         "deferred_performance": counts["deferred_perf"],
@@ -79,6 +82,9 @@ def main():
     print(f"separate: {status['native_qa']} native QA, {status['non_java']} non-Java, {status['deferred_performance']} performance")
     print("evidence coverage is not full port completion, a Java file count, or official-client parity")
     if args.pending:
+        print("pending native production paths by area (touched, not necessarily unported):")
+        for area, count in sorted(status["pending_native_paths_by_area"].items(), key=lambda item: (-item[1], item[0])):
+            print(f"  {area}: {count}")
         for row in status["pending_revisions"]:
             print(f"{row['commit'][:8]} {row['status']}: {row['subject']}")
 

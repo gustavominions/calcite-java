@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: bash reproduce-framed-map-roster.sh <pinned source checkout> <calx executable>
+# usage: bash reproduce-framed-map-roster.sh <pinned source checkout> <calx executable> [multi]
 # Compile only the actual native roster/holding/dirtiness methods.
 set -euo pipefail
 repo=$(realpath "$1"); compiler=$(realpath "$2")
@@ -41,7 +41,12 @@ extract '/^    pub fn fresh(/,/^    }$/p; /^    pub fn tick_carried_by(/,/^    }
 echo '}'
 extract '/^fn blank(/,/^}$/p; /^fn frame_key(/,/^}$/p; /^fn same_decoration(/,/^}$/p; /^fn item_of(/,/^}$/p; /^fn java_cast(/,/^}$/p; /^fn inside_map(/,/^}$/p; /^fn clamp_coordinate(/,/^}$/p'
 echo "const MAP_PACKET:i32=$packet"
-cat "$repo/java/tools/reference/stock_framed_map_roster_fixture.calx"
+if [[ "${3:-single}" == multi ]]; then
+    sed '/^fn initial()/,$d' "$repo/java/tools/reference/stock_framed_map_roster_fixture.calx"
+    cat "$repo/java/tools/reference/stock_framed_multi_roster_fixture.calx"
+else
+    cat "$repo/java/tools/reference/stock_framed_map_roster_fixture.calx"
+fi
 } > "$work/src/map_roster.calx"
 cd "$work"
 export CALX_HOME="$(dirname "$(dirname "$compiler")")" CALX_CACHE="$work/cache" CALX_CACHE_MB=8 TMPDIR="$work/tmp"

@@ -89,3 +89,67 @@ read-now drawing continuation and the full region-lent map
 provider/merge lifecycle remain outside this proof. It is not
 complete server playability, #1793 hanging lifecycle or a
 throughput benchmark.
+
+## native constant-key lookup and one structural validation per due frame
+
+Native `MapData.frames.contains/find/insert` and the independent
+banner keys are hash-table lookups, not scans over packed NBT rows.
+The immutable Java table receipt now derives its key lookup once
+from the exact same unique native chain rows. It keeps the chain
+and tree links as the only packing/order proof: no sorting or
+reconstruction from the derived lookup can occur. A canonical
+actual frame or banner position is looked up by the native string
+key in this immutable map; malformed read-only inputs retain the
+old non-receipt fallback. Last-wins raw positions and the exact
+structural physical CAS remain unchanged.
+
+An actual framed-map due callback already proves the physical
+frame receipt, dimension, cached map identity and mutation
+authority. For each current same-level recipient it still performs
+the native holding pass and the native frame decoration projection
+(with the actual authoritative frame game time). The first such
+recipient validates/replaces/grows the actual saved frame index;
+subsequent recipients of **that same due callback** can reuse the
+validated immutable held-map identity. No other callback or map
+inherits that proof. If a sink re-enters the actual frame owner and
+changes the held map's data identity, the next recipient
+revalidates rather than reuse a stale proof. The map remains
+read-only on its original physical file until the existing actual
+checkpoint. Existing audience/stack/physical guards, frame index
+cap, native dirty cadence, packet acknowledgements, live marker
+order and strict unsupported source rules are unchanged.
+
+The small native compiler witness now also has `multi` mode:
+three native frame due callbacks sharing the same canonical
+64-row locked index across the actual 32 registered live-player
+roster and 80 scheduler due turns. The native full-holder-pass
+and settled paths compare every recipient observation including
+silence (and assert over 3,000 skipped native passes). It emits
+every non-silent raw packet in frame/recipient chronology; the Java
+`StockFramedMultiRosterTest --witness` uses three actual fixed
+physical entity sidecar frames, the same roster transitions and
+the real map packet sinks. The full chronological output is
+byte-identical and its digest is asserted in the ordinary
+regression too: **5,529 frame-recipient observations, 1,120
+actual packets / 1,025,865 bytes, 38 full rasters**, native
+TSV 2,070,229 bytes, SHA-256
+`18fab25488be7584cfd64c2f1f7089e807e032dc72df57b99a315fff4db65796`.
+The 13 replacement lives and inactive/cross-realm/hidden/wrong
+item+ID roster cases retain identical native output. All three
+actual existing frame IDs are correctly replaced, original entity
+sidecar bytes remain unchanged, and the physical map's checkpoint
+is recovered exactly on cold open. A retired sidecar sends
+nothing and triggers no further validation.
+
+There are exactly **240 structural frame validations** (three
+actual due frames ×80 turns) in the ordinary multi-roster scope,
+rather than the previous 5,529 per-recipient validations. This is
+an actual counted source-work reduction, not a measured runtime
+or TPS claim. The separate deliberate re-entrant physical test
+changes held data through a second frame's actual due callback
+inside a recipient's publisher. Two callbacks correctly require
+three structural validations, proving the identity fence; the
+other-realm subscriber remains silent and both exact physical
+frame rows are retained. The previous 1,851-observation one-frame
+native roster witness and independent two-table native structural
+proof remain unchanged byte-for-byte.

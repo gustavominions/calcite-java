@@ -414,6 +414,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return count<=MAX_FRAME_ROWS&&incrementBin(bins,new int[]{at.x(),at.y(),at.z()});
         }
         private CompoundTag frameAt(calcite.game.BlockPos position){
+            var index=contents.frameIndex();
+            if(index!=null)return index.get("frame-"+position.x()+","+position.y()+","+position.z());
             var target=new int[]{position.x(),position.y(),position.z()};
             // MapData.read inserts every physical row in source order:
             // the last value for an anchor is authoritative to the
@@ -588,6 +590,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return true;
         }
         CompoundTag bannerAt(calcite.game.BlockPos at){
+            var index=contents.bannerIndex();
+            if(index!=null)return index.get("banner-"+at.x()+","+at.y()+","+at.z());
             if(contents.banners()==null)return null;
             var target=new IntArrayTag(new int[]{at.x(),at.y(),at.z()});
             var rows=((ListTag)contents.banners()).elements();
@@ -668,6 +672,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             java.util.function.BooleanSupplier active,java.util.function.Supplier<StockLockedMapDelivery.Pose> pose){
         return delivery().observeFrameDraw(inventory,active,pose);
     }
+    long frameValidationCount(){return delivery().frameValidationCount();}
     private StockLockedMapDelivery delivery(){
         if(delivery==null)delivery=new StockLockedMapDelivery(this);
         return delivery;

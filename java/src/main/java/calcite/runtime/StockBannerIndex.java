@@ -10,7 +10,8 @@ import java.util.*;
  * The retained tree receipt stores the actual native links and colors,
  * never reconstructing a live red-black tree from packed order.
  */
-record StockBannerIndex(int capacity,List<CompoundTag> rows,List<TreeBin> trees) {
+record StockBannerIndex(int capacity,List<CompoundTag> rows,List<TreeBin> trees,Map<String,CompoundTag> byKey) {
+    StockBannerIndex(int capacity,List<CompoundTag> rows,List<TreeBin> trees){this(capacity,rows,trees,null);}
     record TreeNode(String key,String parent,String left,String right,boolean red){}
     record TreeBin(int bucket,List<TreeNode> nodes){
         TreeBin {nodes=List.copyOf(nodes);}
@@ -21,13 +22,16 @@ record StockBannerIndex(int capacity,List<CompoundTag> rows,List<TreeBin> trees)
         rows=List.copyOf(rows);trees=List.copyOf(trees);
         if(capacity!=0&&(capacity<16||capacity>512||Integer.bitCount(capacity)!=1)||
                 rows.size()>MAX||rows.size()>capacity*3/4)throw new IllegalArgumentException("banner table capacity");
-        var seen=new HashSet<String>();int previous=-1;
+        var values=new HashMap<String,CompoundTag>();int previous=-1;
         for(var row:rows){
-            var key=key(row);if(key==null||!seen.add(key))throw new IllegalArgumentException("banner table key");
+            var key=key(row);if(key==null||values.put(key,row)!=null)throw new IllegalArgumentException("banner table key");
             int bin=bin(key,capacity);
             if(bin<previous)throw new IllegalArgumentException("banner table order");
             previous=bin;
         }
+        // Derived immutable lookup only. Packing/structural receipt
+        // still use the actual native bin chain and tree links.
+        byKey=Map.copyOf(values);
     }
     static String key(CompoundTag row){
         if(!(row.children().get("pos") instanceof IntArrayTag at))return null;
@@ -57,14 +61,10 @@ record StockBannerIndex(int capacity,List<CompoundTag> rows,List<TreeBin> trees)
             if(!(entry instanceof CompoundTag row))return false;
             String key=key(row);if(key==null)return false;values.put(key,row);
         }
-        if(values.size()!=rows.size())return false;
-        for(var row:rows)if(!row.equals(values.get(key(row))))return false;
-        return true;
+        return byKey.equals(values);
     }
     Tag pack(){return rows.isEmpty()?null:new ListTag(10,List.copyOf(rows));}
-    CompoundTag get(String key){
-        for(var row:rows)if(key.equals(key(row)))return row;return null;
-    }
+    CompoundTag get(String key){return byKey.get(key);}
     StockBannerIndex put(CompoundTag row){
         var table=new StockBannerTreeTable(this);
         return table.put(row)?table.freeze():null;
