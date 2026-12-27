@@ -142,6 +142,7 @@ public final class ChicoryEndpointTest {
         }
         scratchLifecycle();
         ChicoryAbiNegotiationFixture.main(new String[0]);
+        ChicoryErrorWordsFixture.main(new String[0]);
         ChicoryConfigurationChannelFixture.run();
         rejects(hex(Files.readString(Path.of("fixtures/hotbar-guest.hex")).replaceAll("\\s", "")), "unsupported import");
         calcite.plugin.ChicoryHotbarFixture.run();

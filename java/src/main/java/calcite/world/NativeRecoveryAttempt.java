@@ -107,7 +107,7 @@ final class NativeRecoveryAttempt {
     private enum TimedFamily {
         PLAYER("players","player"), COMMAND("command-storage","command"),
         STOPWATCH("stopwatches","stopwatch"), SCOREBOARD("scoreboard","scoreboard"),
-        MAP("maps","map"), SCHEDULE("scheduled-events","schedule"), RANDOM_SEQUENCES("random-sequences","sequence"), TICKETS("chunk-tickets","ticket"), CLOCK_METADATA("clock-metadata","clock"), TERRAIN("terrain","terrain");
+        MAP("maps","map"), SCHEDULE("scheduled-events","schedule"), RANDOM_SEQUENCES("random-sequences","sequence"), TICKETS("chunk-tickets","ticket"), CLOCK_METADATA("clock-metadata","clock"), WEATHER("weather","weather"), TERRAIN("terrain","terrain");
         final String family,rowKind;
         TimedFamily(String family,String rowKind){this.family=family;this.rowKind=rowKind;}
         static TimedFamily of(String key){
@@ -119,8 +119,9 @@ final class NativeRecoveryAttempt {
             if(RescueJournalPlan.timedScheduleKey(key))return SCHEDULE;
             if(RescueJournalPlan.timedRandomSequencesKey(key))return RANDOM_SEQUENCES;
             if(RescueJournalPlan.timedTicketDimension(key)!=null)return TICKETS;
-            return key.equals(RescueJournalPlan.CLOCK_LEVEL)||key.equals(RescueJournalPlan.CLOCK_BACKUP)
-                    ||key.equals(RescueJournalPlan.CLOCK_BANK)?CLOCK_METADATA:TERRAIN;
+            if(key.equals(RescueJournalPlan.CLOCK_LEVEL)||key.equals(RescueJournalPlan.CLOCK_BACKUP)
+                    ||key.equals(RescueJournalPlan.CLOCK_BANK))return CLOCK_METADATA;
+            return key.equals(RescueJournalPlan.WEATHER_BANK)?WEATHER:TERRAIN;
         }
     }
     private static Map<String,String> timedFamily(Map<String,String> witnesses,TimedFamily family){
@@ -260,6 +261,7 @@ final class NativeRecoveryAttempt {
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.RANDOM_SEQUENCES));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.TICKETS));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.CLOCK_METADATA));
+            verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.WEATHER));
             if(plan.timedClockBackupDigest()!=null&&timedImage(replaced,RescueJournalPlan.CLOCK_BACKUP,true)!=null)
                 throw new IOException("retained clock-level backup is not a replacement target");
             if(plan.mixedTimed())verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN));

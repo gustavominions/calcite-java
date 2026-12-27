@@ -34,7 +34,7 @@ public final class ChicoryChunkEventsFixture {
                 try{run(root.resolve("denied"),wasm,true,1);}finally{System.setErr(previous);}
             }
             check(diagnostics.toString(java.nio.charset.StandardCharsets.UTF_8).lines()
-                    .filter(("plugin chunks callback returned "+CalciteV1.MISSING_CAPABILITY)::equals).count()==4);
+                    .filter(("plugin chunks callback returned "+CalciteV1.MISSING_CAPABILITY+": data_write: missing_capability")::equals).count()==4);
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
         System.out.println("Chicory chunk events: both entry points, 4 scoped snapshots each, stale handles and storage denial passed");
     }

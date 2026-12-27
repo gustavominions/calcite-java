@@ -26,7 +26,10 @@ import static calcite.wire.NbtCodec.*;
 final class RescueJournalPlan {
     private static final int VERSION = MinecraftProtocol.DATA_VERSION;
     static final String CLOCK_LEVEL="level.dat", CLOCK_BACKUP="level.dat_old", CLOCK_BANK="data/minecraft/world_clocks.dat";
-    private static final Set<String> CLOCK_PAIR=Set.of(CLOCK_LEVEL,CLOCK_BANK);
+    static final String WEATHER_BANK="data/minecraft/weather.dat";
+    private static final Set<String> CLOCK_PAIR=Set.of(CLOCK_LEVEL,CLOCK_BANK),WEATHER_PAIR=Set.of(CLOCK_LEVEL,WEATHER_BANK);
+    private static boolean pairedMetadata(Set<String> keys){return keys.equals(CLOCK_PAIR)||keys.equals(WEATHER_PAIR);}
+    private static boolean pairedMetadataKey(String key){return CLOCK_PAIR.contains(key)||key.equals(WEATHER_BANK);}
     private static final Set<String> STOCK_CLOCK_NAMES=Set.of("minecraft:overworld","minecraft:the_end");
     private static final int FILE_RECORD = 1;
     private static final int MAX_PROGRESS_BYTES = 8 << 20;
@@ -192,11 +195,12 @@ final class RescueJournalPlan {
                 } else known.add(header.levelHash());
             }
             for (var batch : read.batches()) {
-                if(timedPastMark!=null&&batch.records().stream().anyMatch(row->CLOCK_PAIR.contains(row.key()))){
+                if(timedPastMark!=null&&batch.records().stream().anyMatch(row->pairedMetadataKey(row.key()))){
                     // Only the existing grouped metadata cut, without
                     // an unrelated task or a changed level publication.
-                    if(batch.records().size()!=2||!batch.records().stream().map(RescueJournalFrames.Record::key)
-                            .collect(java.util.stream.Collectors.toSet()).equals(CLOCK_PAIR))
+                    if(batch.records().size()!=2||!batch.records().getFirst().key().equals(CLOCK_LEVEL)
+                            ||!pairedMetadata(batch.records().stream().map(RescueJournalFrames.Record::key)
+                            .collect(java.util.stream.Collectors.toSet())))
                         throw unsupportedMark(log.name,mark);
                 }
                 batches++;
@@ -258,8 +262,8 @@ final class RescueJournalPlan {
                 }
             }
         }
-        if(timedPastMark!=null&&(latest.containsKey(CLOCK_LEVEL)||latest.containsKey(CLOCK_BANK))
-                &&(!latest.keySet().equals(CLOCK_PAIR)||timedClockBackupDigest==null))
+        if(timedPastMark!=null&&latest.keySet().stream().anyMatch(RescueJournalPlan::pairedMetadataKey)
+                &&(!pairedMetadata(latest.keySet())||timedClockBackupDigest==null))
             throw unsupportedMark(previous.name,timedPastMark);
         if((allPastMark!=null||timedPastMark!=null)&&latest.isEmpty())throw unsupportedMark(previous.name,allPastMark!=null?allPastMark:timedPastMark);
         if (batches != 0) {
@@ -311,7 +315,7 @@ final class RescueJournalPlan {
         var match=TIMED_TICKETS.matcher(key);
         return match.matches()?match.group(1):null;
     }
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS,CLOCK_LEVEL,CLOCK_BANK}
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS,CLOCK_LEVEL,CLOCK_BANK,WEATHER_BANK}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
@@ -322,6 +326,7 @@ final class RescueJournalPlan {
         if(timedTicketDimension(key)!=null)return TimedSavedKind.TICKETS;
         if(key.equals(CLOCK_LEVEL))return TimedSavedKind.CLOCK_LEVEL;
         if(key.equals(CLOCK_BANK))return TimedSavedKind.CLOCK_BANK;
+        if(key.equals(WEATHER_BANK))return TimedSavedKind.WEATHER_BANK;
         return null;
     }
 
@@ -465,7 +470,8 @@ final class RescueJournalPlan {
                     else if(timedSaved==TimedSavedKind.SCHEDULE)validateTimedStockSchedule(data);
                     else if(timedSaved==TimedSavedKind.RANDOM_SEQUENCES)validateTimedStockRandomSequences(data);
                     else if(timedSaved==TimedSavedKind.TICKETS)validateTimedStockTickets(data);
-                    else validateTimedStockClockBank(data);
+                    else if(timedSaved==TimedSavedKind.CLOCK_BANK)validateTimedStockClockBank(data);
+                    else validateTimedStockWeatherBank(data);
                 }
             }
             case TERRAIN -> {
@@ -515,6 +521,23 @@ final class RescueJournalPlan {
         var fields=new LinkedHashMap<>(((CompoundTag)root.children().get("Data")).children());
         fields.remove("Time");fields.remove("LastPlayed");
         return new NbtCodec.Named(doc.name(),new CompoundTag(Map.of("Data",new CompoundTag(fields))));
+    }
+
+    /** Native WeatherData.pack of the existing global weather bank.
+     * All counters are signed i32 in the source codec; boolean
+     * values are written as exact byte 0/1. The saved scope is
+     * the five fields only, never per-realm overrides, a command,
+     * an advance tick or a new RNG draw. */
+    private static void validateTimedStockWeatherBank(CompoundTag data)throws IOException{
+        var fields=data.children();
+        if(!fields.keySet().equals(Set.of("clear_weather_time","rain_time","thunder_time","raining","thundering"))
+                ||!(fields.get("clear_weather_time") instanceof IntTag)
+                ||!(fields.get("rain_time") instanceof IntTag)
+                ||!(fields.get("thunder_time") instanceof IntTag)
+                ||!(fields.get("raining") instanceof ByteTag rain)||(rain.value()!=0&&rain.value()!=1)
+                ||!(fields.get("thundering") instanceof ByteTag thunder)||(thunder.value()!=0&&thunder.value()!=1)
+                ||!SavedWorldWeather.pack(SavedWorldWeather.load(data)).equals(data))
+            throw new IOException("native timed weather bank is not a canonical stock pack");
     }
 
     /** Native Clocks.pack for the current two ordinary stock clocks. */
