@@ -781,12 +781,11 @@ public final class SavedWorldStart implements AutoCloseable {
     }
 
     public final class StockScoreboardSave {
-        private record ScoreLookup(String holder,String objective){}
         private final Thread owner=Thread.currentThread();
         private WorldTimeFiles.Image image;
         private CompoundTag data;
         private CompoundTag indexedScores;
-        private Map<ScoreLookup,Integer> scores=Map.of();
+        private StockLentScoreIndex scores;
         private StockScoreboardSave(WorldTimeFiles.Image image,CompoundTag data){
             this.image=image;this.data=data;
         }
@@ -801,31 +800,14 @@ public final class SavedWorldStart implements AutoCloseable {
         private java.util.OptionalInt score(String holder,String objective)throws IOException{
             synchronized(SavedWorldStart.this){
                 check();
-                // Index the immutable committed snapshot once per actual
-                // publication. A failed save never replaces this image.
-                // Mirror StockScoreboardCommands.restore/value (last
-                // duplicate row; only known objective; missing score zero).
+                // Share unaffected immutable holder partitions after a real
+                // committed image change; refused saves never replace the
+                // image or index. Native region lending/stamps remain separate.
                 if(indexedScores!=data){
-                    var known=new java.util.HashSet<String>();
-                    if(data.children().get("Objectives") instanceof ListTag list)
-                        for(Tag entry:list.elements())if(entry instanceof CompoundTag row
-                                &&row.children().get("Name") instanceof StringTag name&&!name.value().isEmpty())known.add(name.value());
-                    var next=new java.util.HashMap<ScoreLookup,Integer>();
-                    if(data.children().get("PlayerScores") instanceof ListTag list)
-                        for(Tag entry:list.elements())if(entry instanceof CompoundTag row
-                                &&row.children().get("Objective") instanceof StringTag name&&known.contains(name.value())){
-                            String h=row.children().get("Name") instanceof StringTag s?s.value():"";
-                            int value=switch(row.children().get("Score")){
-                                case ByteTag n->n.value();case ShortTag n->n.value();case IntTag n->n.value();
-                                case LongTag n->(int)n.value();case FloatTag n->(int)n.value();case DoubleTag n->(int)n.value();
-                                case null,default->0;
-                            };
-                            next.put(new ScoreLookup(h,name.value()),value);
-                        }
-                    scores=Map.copyOf(next);indexedScores=data;
+                    scores=scores==null?StockLentScoreIndex.build(data):scores.refresh(indexedScores,data);
+                    indexedScores=data;
                 }
-                Integer found=scores.get(new ScoreLookup(holder,objective));
-                return found==null?java.util.OptionalInt.empty():java.util.OptionalInt.of(found);
+                return scores.score(holder,objective);
             }
         }
         public void checkpoint(CompoundTag before,CompoundTag next)throws IOException{

@@ -32,8 +32,9 @@ public final class StockPluginSuggestionsTcpTest {
             new Registered(List.of("/quoted"),List.of(arg("quoted","quoted_string",false,Map.of()),WORD),false,""),
             new Registered(List.of("edit"),List.of(),false,""));
 
-    public static void main(String[] args)throws Exception{run(JavaGuest::new);}
-    public static void run(CalciteV1PluginRuntime.Factory guest)throws Exception{
+    public static void main(String[] args)throws Exception{run(JavaGuest::new,true);}
+    public static void run(CalciteV1PluginRuntime.Factory guest)throws Exception{run(guest,false);}
+    private static void run(CalciteV1PluginRuntime.Factory guest,boolean accumulatorCases)throws Exception{
         String export=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
         if(export==null){StandaloneSkip.missing("CALCITE_TEST_REGISTRY_SNAPSHOT");return;}
         Path root=Files.createTempDirectory("calcite-suggestions");
@@ -42,13 +43,13 @@ public final class StockPluginSuggestionsTcpTest {
             var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
             for(var p:List.of(ORDINARY,OP))saves.save(p.id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of()),"minecraft:overworld",
                     new SavedPlayerPosition.Position(8.5,64,8.5),new SavedPlayerPosition.Rotation(0,0)));
-            exercise(root,PinnedVanillaRegistrySnapshot.load(Path.of(export)),guest);
+            exercise(root,PinnedVanillaRegistrySnapshot.load(Path.of(export)),guest,accumulatorCases);
         }finally{
             try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
     }
 
-    private static void exercise(Path root,PinnedVanillaRegistrySnapshot registry,CalciteV1PluginRuntime.Factory guest)throws Exception {
+    private static void exercise(Path root,PinnedVanillaRegistrySnapshot registry,CalciteV1PluginRuntime.Factory guest,boolean accumulatorCases)throws Exception {
         var rate=new TickRate();var tab=new PlayRecipePackets.BookTab(false,false);var empty=PlayRecipePackets.RegistryEntries.empty();
         var recipes=new PreparedJoinPresentation.Recipes(new PlayRecipePackets.Update(List.of(),empty),
                 new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
@@ -89,6 +90,12 @@ public final class StockPluginSuggestionsTcpTest {
                 fallback(a,8,"/edit undo un");
                 fallback(a,9,"//staff st");
                 expect(b,10,"//staff st",8,List.of("staff-next"));
+                if(accumulatorCases){
+                    // The same actual guest callback/owner loan and wire
+                    // request, not a new plugin route or detached encoder.
+                    expect(a,11,"//greedy unicode",9,List.of("b","\uE000","𐐀","😀"));
+                    expect(a,12,"//greedy a😀",11,List.of("word"));
+                }
                 // A suggestion callback cannot issue replies or mutate authorized player mode/data.
                 // The next ordinary command still follows its normal writable command path.
                 a.client().send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("/edit undo done")));
@@ -102,7 +109,7 @@ public final class StockPluginSuggestionsTcpTest {
             }finally{stop.set(true);var result=drive.get(20,TimeUnit.SECONDS);
                 check(result.exits().size()==2&&result.exits().stream().allMatch(e->e.saved()&&e.failure().isEmpty()),"unhealthy peers "+result.exits());}
         }
-        System.out.println("CAL-1635 ask_server: two encrypted players, exact UTF-16 ranges, namespace/path, numeric and quoted predecessors, greedy from, permission filtering, negative rollback, read-only mutation denial");
+        System.out.println("CAL-1635 ask_server: two encrypted players, exact UTF-16 ranges, namespace/path, numeric and quoted predecessors, greedy from, permission filtering, negative rollback, read-only mutation denial"+(accumulatorCases?", two native Unicode collector packets":""));
     }
 
     private record Peer(SavedWorldTcpAdmissionTest.Client client,CommandTreePacket.Tree tree){}
@@ -169,7 +176,9 @@ public final class StockPluginSuggestionsTcpTest {
             Tag value=switch(spec.path().getFirst()){
                 case "/edit"->spec.path().getLast().equals("undo")?options("undo-more",partial,"Undo-other","undo-more"):options("set-next");
                 case "/staff"->options("staff-next");
-                case "/greedy"->new CompoundTag(Map.of("from",new IntTag(4),"options",options("baz","ba","bar")));
+                case "/greedy"->partial.equals("unicode")?options("😀","𐐀","\uE000","b","unicode","𐐀"):
+                        partial.equals("a😀")?new CompoundTag(Map.of("from",new IntTag(2),"options",options("?","word"))):
+                        new CompoundTag(Map.of("from",new IntTag(4),"options",options("baz","ba","bar")));
                 case "/quoted"->options("two");
                 default->throw new AssertionError("wrong suggestion");
             };

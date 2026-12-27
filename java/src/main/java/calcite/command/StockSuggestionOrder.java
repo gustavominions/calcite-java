@@ -5,22 +5,24 @@ package calcite.command;
 
 import calcite.wire.PlayCommandSuggestions;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Comparator;
 
-/** Exact order of the stock, tooltip-free Brigadier suggestion domain.
- * The caller's source order matters for equal-hash-bucket ties. */
+/** Exact native suggestion accumulator. Existing stock/guest producers
+ * retain their authority/range/response limits. The only native tooltip
+ * kind in this collector is a bare translated key, with no style/arguments. */
 public final class StockSuggestionOrder {
     private StockSuggestionOrder() {}
     public static final int STOCK_LIMIT=1000;
 
-    public record Choice(int start,int end,String text,Integer number) {
+    public record Choice(int start,int end,String text,Integer number,String tooltipKey) {
         public Choice {
             if(start<0||end<start)throw new IllegalArgumentException("invalid suggestion range");
             java.util.Objects.requireNonNull(text);
         }
+        public Choice(int start,int end,String text,Integer number){this(start,end,text,number,null);}
         public static Choice text(int start,int end,String text) {return new Choice(start,end,text,null);}
         public static Choice integer(int start,int end,int value) {return new Choice(start,end,Integer.toString(value),value);}
     }
@@ -28,6 +30,8 @@ public final class StockSuggestionOrder {
         public Suggestions {choices=List.copyOf(choices);}
         public List<String> texts(){return choices.stream().map(Choice::text).toList();}
     }
+    private record Keyed(Choice choice,String lower,boolean bmpOnly){}
+    private record TextKey(String text,String lower,int bucket,boolean bmpOnly){}
 
     public static Suggestions create(String input,List<Choice> all) {
         if(all.isEmpty())return new Suggestions(0,0,List.of());
@@ -37,31 +41,42 @@ public final class StockSuggestionOrder {
             end=Math.max(end,choice.end());
         }
         if(end>input.length())throw new IllegalArgumentException("suggestion range exceeds input");
-        var wide=new ArrayList<Choice>(all.size());
-        for(var choice:all) {
-            boolean same=choice.start()==start&&choice.end()==end;
-            if(same)wide.add(choice);
-            else wide.add(Choice.text(start,end,input.substring(start,choice.start())
-                    +choice.text()+input.substring(choice.end(),end)));
+        // Widen before dedup as native expand does. Expanded integer rows
+        // lose number metadata, but the same tooltip is retained.
+        List<Choice> wide=all;
+        for(var choice:all)if(choice.start()!=start||choice.end()!=end){
+            wide=new ArrayList<>(all.size());
+            for(var value:all){
+                if(value.start()==start&&value.end()==end)wide.add(value);
+                else wide.add(new Choice(start,end,unitSlice(input,start,value.start())
+                        +value.text()+unitSlice(input,value.end(),end),null,value.tooltipKey()));
+            }
+            break;
         }
         var ordered=hashSetOrder(wide);
-        boolean integers=ordered.stream().anyMatch(c->c.number()!=null);
-        boolean text=ordered.stream().anyMatch(c->c.number()==null);
-        // IntegerSuggestion's comparison is numeric only when both sides are
-        // numbers. Mixed text/numbers have no transitive comparator, so preserve
-        // native step-by-step insertion order instead of sorting with TimSort.
-        if(integers&&text) {
-            for(int i=1;i<ordered.size();i++) {
-                int p=i;
-                while(p>0&&compare(ordered.get(p),ordered.get(p-1))<0) {
-                    var old=ordered.get(p-1);
-                    ordered.set(p-1,ordered.get(p));
-                    ordered.set(p,old);
-                    p--;
-                }
+        // The native #1790 delta computes lower_root once per distinct
+        // suggestion, then stable-sorts the common homogeneous case. This
+        // removes case-fold allocation/computation from every comparison.
+        var keys=new Keyed[ordered.size()];
+        boolean integers=false,text=false;
+        for(int i=0;i<keys.length;i++){
+            var choice=ordered.get(i);String lower=choice.text().toLowerCase(Locale.ROOT);
+            keys[i]=new Keyed(choice,lower,lower.codePointCount(0,lower.length())==lower.length());
+            if(choice.number()==null)text=true;else integers=true;
+        }
+        // IntegerSuggestion's comparator is numeric only when both sides
+        // are numbers. Mixed numbers/text have a nontransitive comparator;
+        // native insertion order, not TimSort, is the required result.
+        if(integers&&text){
+            for(int i=1;i<keys.length;i++){
+                Keyed value=keys[i];int p=i;
+                while(p>0&&compare(value,keys[p-1])<0){keys[p]=keys[p-1];p--;}
+                keys[p]=value;
             }
-        }else ordered.sort(StockSuggestionOrder::compare);
-        return new Suggestions(start,end,ordered);
+        }else Arrays.sort(keys,StockSuggestionOrder::compare); // stable on equal keys
+        var result=new ArrayList<Choice>(keys.length);
+        for(var key:keys)result.add(key.choice());
+        return new Suggestions(start,end,result);
     }
 
     public static Suggestions merge(String input,List<Suggestions> parts) {
@@ -69,14 +84,39 @@ public final class StockSuggestionOrder {
         if(parts.size()==1)return parts.getFirst();
         var all=new ArrayList<Choice>();
         for(var part:parts)all.addAll(part.choices());
+        // Native merge first takes children through their own intermediate
+        // HashSet order, then create widens and deduplicates again.
         return create(input,hashSetOrder(all));
     }
 
-    private static int compare(Choice a,Choice b) {
-        if(a.number()!=null&&b.number()!=null)return Integer.compare(a.number(),b.number());
-        // Native strings compare Unicode scalar values after lower_root. Java
-        // String.compareTo instead compares UTF-16 code units around surrogates.
-        String x=a.text().toLowerCase(Locale.ROOT),y=b.text().toLowerCase(Locale.ROOT);
+    /** Native from_units keeps UTF-16 indices, but a surrogate left
+     * alone at a slice boundary is the literal '?' rather than an
+     * invalid Unicode scalar. Common valid/ASCII slices allocate no
+     * additional normalization buffer. */
+    public static String unitSlice(String input,int start,int end){
+        String slice=input.substring(start,end);
+        StringBuilder normalized=null;
+        for(int i=0;i<slice.length();i++){
+            char c=slice.charAt(i);
+            if(Character.isHighSurrogate(c)&&i+1<slice.length()&&Character.isLowSurrogate(slice.charAt(i+1))){
+                if(normalized!=null)normalized.append(c).append(slice.charAt(i+1));i++;continue;
+            }
+            if(Character.isSurrogate(c)){
+                if(normalized==null)normalized=new StringBuilder(slice.length()).append(slice,0,i);
+                normalized.append('?');
+            }else if(normalized!=null)normalized.append(c);
+        }
+        return normalized==null?slice:normalized.toString();
+    }
+
+    private static int compare(Keyed a,Keyed b) {
+        if(a.choice().number()!=null&&b.choice().number()!=null)return Integer.compare(a.choice().number(),b.choice().number());
+        return compareLower(a.lower(),b.lower(),a.bmpOnly()&&b.bmpOnly());
+    }
+    private static int compareLower(String x,String y,boolean bmp){
+        // Native strings compare Unicode scalars. For the common BMP/ASCII
+        // pair scalar == UTF-16 order; use the JDK compact-string compare.
+        if(bmp)return x.compareTo(y);
         int i=0,j=0;
         while(i<x.length()&&j<y.length()){
             int aa=x.codePointAt(i),bb=y.codePointAt(j);
@@ -86,32 +126,70 @@ public final class StockSuggestionOrder {
         return Integer.compare(x.length()-i,y.length()-j);
     }
 
-    private static ArrayList<Choice> hashSetOrder(List<Choice> all) {
+    private static List<Choice> hashSetOrder(List<Choice> all) {
         // Native's explicit HashSet model: first occurrence, default capacity,
-        // load factor 0.75, bucket scan order, original order within a bucket.
+        // load factor .75, bucket scan and submission order inside a bucket.
+        // Equality is independent of its modeled Java tooltip/hash values.
         var once=new ArrayList<>(new LinkedHashSet<>(all));
-        int size=16;
-        while((long)once.size()*4>(long)size*3)size=Math.multiplyExact(size,2);
-        int mask=size-1;
-        once.sort(Comparator.comparingInt(c->spreadHash(c)&mask));
-        return once;
+        int size=hashCapacity(once.size());
+        int[] cursor=new int[size+1],buckets=new int[once.size()];
+        // Stable counting scatter is the exact native sort on (bucket,
+        // submission index), without rehashing choices in every comparison.
+        for(int i=0;i<once.size();i++){
+            int bucket=spreadHash(once.get(i))&(size-1);
+            buckets[i]=bucket;cursor[bucket+1]++;
+        }
+        for(int i=1;i<cursor.length;i++)cursor[i]+=cursor[i-1];
+        var ordered=new Choice[once.size()];
+        for(int i=0;i<ordered.length;i++)ordered[cursor[buckets[i]]++]=once.get(i);
+        return Arrays.asList(ordered);
     }
 
+    private static int hashCapacity(int count){
+        int size=16;while((long)count*4>(long)size*3)size=Math.multiplyExact(size,2);return size;
+    }
     private static int spreadHash(Choice c) {
-        // Objects.hash(StringRange, text, tooltip), tooltip absent (0).
+        // Native Objects.hash(StringRange,text,tooltip); IntegerSuggestion
+        // adds its number to that hash. Bare translatable tooltip equality
+        // and hash are exactly dispatcher.calx::tooltip_hash.
         int range=(31+c.start())*31+c.end();
-        int h=((31+range)*31+c.text().hashCode())*31;
+        int h=((31+range)*31+c.text().hashCode())*31+tooltipHash(c.tooltipKey());
         if(c.number()!=null)h=(31+h)*31+c.number();
         return h^(h>>>16);
     }
+    private static final int EMPTY_STYLE_HASH=31*31*31*31*31*31*31*31*31*31;
+    private static int tooltipHash(String key){
+        if(key==null)return 0;
+        int contents=key.hashCode()*31*31+1;
+        return ((31+contents)*31+EMPTY_STYLE_HASH)*31+1;
+    }
 
-    /** A single existing stock provider, after filtering in provider order.
-     * Cap after create, never before hash ordering or case-insensitive ties. */
+    /** A single existing stock or bounded guest text provider after its
+     * own filtering. Cap after create, never before dedup/hash/tie order. */
     public static PlayCommandSuggestions.Response response(PlayCommandSuggestions.Request request,int start,List<String> texts) {
-        var choices=new ArrayList<Choice>(texts.size());
-        for(String value:texts)choices.add(Choice.text(start,request.command().length(),value));
-        var result=create(request.command(),choices);
-        return new PlayCommandSuggestions.Response(request.id(),result.start(),result.end()-result.start(),
-                result.texts().stream().limit(STOCK_LIMIT).toList());
+        if(texts.isEmpty())return new PlayCommandSuggestions.Response(request.id(),0,0,List.of());
+        int end=request.command().length();
+        if(start<0||start>end)throw new IllegalArgumentException("invalid suggestion range");
+        // The real plain provider always has one range, no numeric or
+        // tooltip metadata. No widening is required. Stable sort directly
+        // by (folded text, native bucket) with submission order for tied
+        // bucket matches, equivalent to hashSetOrder then homogeneous sort.
+        // Avoid allocating a Choice, generic keyed row and intermediate
+        // immutable suggestion list for every ordinary wire option.
+        var once=new LinkedHashSet<>(texts);
+        int mask=hashCapacity(once.size())-1,range=(31+start)*31+end;
+        var keys=new TextKey[once.size()];int i=0;
+        for(String value:once){
+            int hash=((31+range)*31+value.hashCode())*31;
+            String lower=value.toLowerCase(Locale.ROOT);
+            keys[i++]=new TextKey(value,lower,(hash^(hash>>>16))&mask,lower.codePointCount(0,lower.length())==lower.length());
+        }
+        Arrays.sort(keys,(a,b)->{
+            int folded=compareLower(a.lower(),b.lower(),a.bmpOnly()&&b.bmpOnly());
+            return folded!=0?folded:Integer.compare(a.bucket(),b.bucket());
+        });
+        int count=Math.min(STOCK_LIMIT,keys.length);var result=new ArrayList<String>(count);
+        for(i=0;i<count;i++)result.add(keys[i].text());
+        return new PlayCommandSuggestions.Response(request.id(),start,end-start,result);
     }
 }

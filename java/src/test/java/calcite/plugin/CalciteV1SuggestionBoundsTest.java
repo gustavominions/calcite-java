@@ -23,6 +23,16 @@ public final class CalciteV1SuggestionBoundsTest {
         var clipped=CalciteV1Commands.suggestionResponse(request,12,NbtCodec.writeNetwork(new CompoundTag(Map.of(
                 "from",new IntTag(Integer.MAX_VALUE),"options",new ListTag(8,List.of(str("append")))))));
         eq(clipped,new PlayCommandSuggestions.Response(7,14,0,List.of("append")));
+        // Native lower_root sorts Unicode scalars, not raw UTF-16.
+        // This is on the actual bounded guest output parser/collector.
+        var unicode=new PlayCommandSuggestions.Request(9,"//greedy a");
+        eq(CalciteV1Commands.suggestionResponse(unicode,9,NbtCodec.writeNetwork(new ListTag(8,List.of(
+                str("😀"),str("𐐀"),str("\uE000"),str("b"),str("a"),str("𐐀"))))),
+                new PlayCommandSuggestions.Response(9,9,1,List.of("b","\uE000","𐐀","😀")));
+        var split=new PlayCommandSuggestions.Request(10,"//greedy a😀");
+        eq(CalciteV1Commands.suggestionResponse(split,9,NbtCodec.writeNetwork(new CompoundTag(Map.of(
+                "from",new IntTag(2),"options",new ListTag(8,List.of(str("?"),str("word"))))))),
+                new PlayCommandSuggestions.Response(10,11,1,List.of("word")));
         System.out.println("CalciteV1SuggestionBoundsTest: exact 256 input cap, UTF-16 replacement range, dedup, typed suppression, bounded malformed output");
     }
     private static StringTag str(String s){return new StringTag(s);}

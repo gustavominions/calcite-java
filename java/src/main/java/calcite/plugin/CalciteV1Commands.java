@@ -516,23 +516,18 @@ public final class CalciteV1Commands {
             }
             if(!(answer instanceof ListTag list))return emptySuggestions(request);
             start+=(int)Math.min((long)skip,end-start);
-            String remaining=request.command().substring(start);
-            var texts=new LinkedHashSet<String>();
+            String remaining=calcite.command.StockSuggestionOrder.unitSlice(request.command(),start,end);
+            var texts=new ArrayList<String>();
             int taken=0;
             for(var value:list.elements())if(value instanceof StringTag text){
                 if(taken++==256)break;
                 String option=text.value();
                 if(option.length()<=32767&&!option.equals(remaining))texts.add(option);
             }
-            if(texts.isEmpty())return emptySuggestions(request);
-            int cap=16;while(texts.size()*4>cap*3)cap*=2;
-            final int mask=cap-1,range=(31+start)*31+end;
-            var sorted=new ArrayList<>(texts);
-            sorted.sort(Comparator.comparing((String text)->text.toLowerCase(Locale.ROOT)).thenComparingInt(text->{
-                int h=((31+range)*31+text.hashCode())*31;
-                return (h^(h>>>16))&mask;
-            }));
-            return new calcite.wire.PlayCommandSuggestions.Response(request.id(),start,end-start,sorted);
+            // The already-bounded guest builder now uses the native shared
+            // create accumulator. Its 256 raw-option and byte limits, route,
+            // source authorization and UTF-16 skip are unchanged.
+            return calcite.command.StockSuggestionOrder.response(request,start,texts);
         }catch(IOException|IllegalArgumentException malformed){return emptySuggestions(request);}
     }
 

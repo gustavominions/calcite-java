@@ -5,7 +5,6 @@ package calcite.command;
 
 import calcite.wire.PlayCommandSuggestions;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -141,9 +140,7 @@ public final class StockScalarSuggestions {
         // Literal siblings are prefix-only, unlike a named color's part matching.
         if(match==Match.COLOR)for(String literal:List.of("hex","reset"))
             if(!literal.equals(given)&&literal.startsWith(typed))found.add(literal);
-        found.sort(Comparator.comparing(v->v.toLowerCase(Locale.ROOT)));
-        return Optional.of(found.isEmpty()?empty(request):
-                new PlayCommandSuggestions.Response(request.id(),start,command.length()-start,found));
+        return Optional.of(StockSuggestionOrder.response(request,start,found));
     }
 
     private static PlayCommandSuggestions.Response empty(PlayCommandSuggestions.Request request) {

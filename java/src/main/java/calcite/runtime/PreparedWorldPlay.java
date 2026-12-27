@@ -2795,7 +2795,14 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return StockBreedingStatistics.awardIfPresent(expected,peerId(),play.hasActivePreparedPlay(),
                 play.preparedEntityInLevel(),stockInventory);
     }
-    boolean entityInLevel(){bindOwner();return play.preparedEntityInLevel();}
+    boolean entityInLevel(){
+        bindOwner();
+        // A PreparedWorldPlay may be published by configuration before
+        // the first owner tick initializes its Play transcript. Such a
+        // pre-entry peer has no entity; do not probe the owner-only
+        // transcript until the actual committed entry exists.
+        return entry!=null&&play.preparedEntityInLevel();
+    }
     boolean requestsTickTime(){bindOwner();return entry!=null&&play.requestsTickTime();}
     void sendChunksAtBarrier(){bindOwner();if(entry!=null)play.sendPreparedChunksAtBarrier();}
     void sendPluginPayload(calcite.wire.ConfigurationPackets.CustomPayload payload){
