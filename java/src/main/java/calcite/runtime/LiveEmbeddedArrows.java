@@ -21,7 +21,7 @@ final class LiveEmbeddedArrows {
     record View(int entity,UUID uuid,Vec3 position,int life,int shake){}
     record Presentation(int entity,UUID uuid,UUID owner,Vec3 position,byte yaw,byte pitch,long updates){}
     record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible){}
-    private record Gone(ResponsibleSource source,long time){}
+    private record Gone(ResponsibleSource source,long time,Vec3 position){}
     private static final class Arrow {
         final int entity; final UUID uuid,owner;final Vec3 pos;final CompoundTag original;final Legacy body;
         int life,shake;long trackerTurns,updates;
@@ -104,7 +104,7 @@ final class LiveEmbeddedArrows {
                 rows.remove(arrow.uuid);
                 if(arrow.owner!=null){
                     if(!gone.isEmpty()&&gone.getLast().time()!=time)gone.removeIf(g->time-g.time()>=GONE_TICKS);
-                    gone.add(new Gone(arrow.source(),time));
+                    gone.add(new Gone(arrow.source(),time,arrow.pos));
                 }
             }else if(arrow.trackerTurns++%20==0){
                 // Tracker.of_arrow always emits PosRot at an interval even
@@ -130,6 +130,19 @@ final class LiveEmbeddedArrows {
         return List.copyOf(out);
     }
     int entityId(UUID uuid){var a=rows.get(uuid);return a==null?0:a.entity;}
+    boolean sourceContact(UUID uuid,Vec3 center,long time){
+        var arrow=rows.get(uuid);
+        if(arrow!=null&&world.embeddedArrowContact(arrow.pos))return overlapsHitBlock(arrow.pos,center);
+        for(var g:gone)if(g.source.uuid().equals(uuid)&&time-g.time()<GONE_TICKS)
+            return overlapsHitBlock(g.position,center);
+        return false;
+    }
+    private static boolean overlapsHitBlock(Vec3 p,Vec3 center){
+        double x=Math.floor(center.x()),y=Math.floor(center.y()),z=Math.floor(center.z());
+        return center.x()==x+.5&&center.y()==y+.5&&center.z()==z+.5&&
+                p.x()+.06>x&&p.x()-.06<x+1.&&p.y()+.06>y&&p.y()-.06<y+1.&&
+                p.z()+.06>z&&p.z()-.06<z+1.;
+    }
     List<ResponsibleSource> responsibleSources(long time,Set<UUID> online){
         Objects.requireNonNull(online);
         var out=new ArrayList<ResponsibleSource>();

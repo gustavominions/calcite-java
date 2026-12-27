@@ -22,9 +22,16 @@ public final class TerrainHandoff {
         private final List<RuntimePalette.DiskData> quarts;
         private final List<List<Integer>> post;
         private final ChunkProperties properties;
+        private final UniformFlatGround uniformOwner;
 
         private Unlit(ChunkPos pos, WorldChunk column, List<RuntimePalette.DiskData> quarts, List<List<Integer>> post,ChunkProperties properties) {
+            this(pos,column,quarts,post,properties,null);
+        }
+
+        private Unlit(ChunkPos pos,WorldChunk column,List<RuntimePalette.DiskData> quarts,List<List<Integer>> post,
+                      ChunkProperties properties,UniformFlatGround uniformOwner){
             this.pos = pos;
+            this.uniformOwner=uniformOwner;
             this.properties=properties;
             this.column = column;
             this.quarts = List.copyOf(quarts);
@@ -46,6 +53,7 @@ public final class TerrainHandoff {
             if(registry.properties()!=properties) throw new IllegalArgumentException("generated section registry differs");
         }
 
+        UniformFlatGround uniformOwner(){return uniformOwner;}
         public ChunkPos position() { return pos; }
         public WorldChunk column() { return column; }
         public List<RuntimePalette.DiskData> noiseBiomes() { return quarts; }
@@ -54,9 +62,9 @@ public final class TerrainHandoff {
 
     /** Materialize the private stock flat ground without repacking its live palette.
      * The retained quart/mark lists contain only immutable disk data and empty lists. */
-    static Unlit uniformGround(ChunkPos pos,WorldChunk prototype,List<RuntimePalette.DiskData> quarts,
+    static Unlit uniformGround(ChunkPos pos,UniformFlatGround uniformOwner,WorldChunk prototype,List<RuntimePalette.DiskData> quarts,
                                 List<List<Integer>> post){
-        return new Unlit(pos,prototype.copyUniformGround(),quarts,post,ChunkProperties.vanilla26_4_1());
+        return new Unlit(pos,prototype.copyUniformGround(),quarts,post,ChunkProperties.vanilla26_4_1(),uniformOwner);
     }
 
     /**

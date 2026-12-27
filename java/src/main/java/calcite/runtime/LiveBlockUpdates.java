@@ -2257,6 +2257,29 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
             analogChanged(pos);
         });
     }
+    boolean savedOrdinarySensorActive(int state){
+        return is(state,"sculk_sensor")&&"active".equals(prop(state,"sculk_sensor_phase"));
+    }
+    boolean savedOrdinarySensorInactive(int state){
+        return is(state,"sculk_sensor")&&savedSensorInactive(state);
+    }
+    boolean activateSavedSensorTendrils(BlockPos pos,CompoundTag expected,CompoundTag listener,int power,int state,
+            LiveSavedVibrations.Candidate receiver,Runnable particles)throws IOException{
+        if(!savedOrdinarySensorInactive(state)||power<1||power>15)return false;
+        int active=with(with(state,"sculk_sensor_phase","active"),"power",Integer.toString(power));
+        return world.editSavedSensorTendrils(pos,expected,listener,state,active,receiver,particles,()->{
+            world.scheduleBlock(blockKind(state),pos,30,0);
+            neighbors.around(pos,blockKind(state),pos,null,null);
+            neighbors.around(Direction.DOWN.move(pos),blockKind(state),pos,null,null);
+            // The durable receiver candidate already belongs to this exact
+            // sensor's source-bearing tendrils event (no generic emitter).
+            if(!flag(state,"waterlogged")){
+                float pitch=fluids.random().nextFloat()*.2f+.8f;
+                fluids.stockSound(pos,"minecraft:block.sculk_sensor.clicking",1f,pitch);
+            }
+            analogChanged(pos);
+        });
+    }
     boolean activateSavedSensor(BlockPos pos,CompoundTag expected,CompoundTag listener,int frequency,int power,int state)throws IOException{
         if(!savedSensorInactive(state)||power<1||power>15)return false;
         int active=with(with(state,"sculk_sensor_phase","active"),"power",Integer.toString(power));

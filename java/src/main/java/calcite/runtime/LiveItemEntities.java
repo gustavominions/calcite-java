@@ -1373,6 +1373,9 @@ public final class LiveItemEntities {
     List<LiveEmbeddedArrows.ResponsibleSource> responsibleArrowSources(long gameTime,Set<UUID> online){
         check();return arrows.responsibleSources(gameTime,online);
     }
+    boolean embeddedArrowSourceContact(UUID uuid,Vec3 blockCenter,long gameTime){
+        check();return arrows.sourceContact(uuid,blockCenter,gameTime);
+    }
     /** Vibration-source ownership only; these facts confer no interaction authority. */
     List<LiveSnowballs.ResponsibleSource> responsibleSnowballSources(long gameTime,Set<UUID> online){
         check();return snowballs.responsibleSources(gameTime,online);

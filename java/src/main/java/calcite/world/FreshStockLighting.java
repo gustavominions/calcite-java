@@ -82,7 +82,7 @@ public final class FreshStockLighting {
                 throw new IllegalArgumentException("fresh block entity has invalid coordinates");
             project(center,entity).ifPresent(projected::add);
         }
-        var packet=ChunkPacket.fromWorld(center,column.terrain().column(),light.lightData(center),projected);
+        var packet=light.packetFor(center,column.terrain().column(),projected);
         var document=save(column,light,SavedChunkTicks.WORLDGEN,gameTime,registry,false);
         // The wire/storage identity is the registry name. The server uses its own kind numbers.
         var owned=Objects.requireNonNull(tickCodec).read(center,document.tag());
@@ -103,7 +103,53 @@ public final class FreshStockLighting {
         return new Storage(document,column.entities(),column.pois());
     }
 
-    private static WorldLighting settle(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,
+    private interface SettledLight {
+        ChunkPacket.Light packet();
+        NibbleLayer savedLayer(boolean sky,int y);
+        default ChunkPacket packetFor(ChunkPos at,WorldChunk world,List<ChunkPacket.BlockEntity> projected){
+            return ChunkPacket.fromWorld(at,world,packet(),projected);
+        }
+    }
+
+    private record EngineLight(WorldLighting engine,ChunkPos center) implements SettledLight {
+        public ChunkPacket.Light packet(){return engine.lightData(center);}
+        public NibbleLayer savedLayer(boolean sky,int y){
+            return engine.dataForPacket(sky,new LightSectionTopology.Section(center.x(),y,center.z()))
+                    .filter(layer->!layer.isEmpty()).orElse(null);
+        }
+    }
+
+    /** Immutable private copy of the exact center masks, wire arrays and saved
+     * layers. The cache never exposes its mutable NibbleLayer instances. */
+    static final class FlatLight implements SettledLight {
+        private final ChunkPacket.Light packet;
+        private final int bottom;
+        private final NibbleLayer[] sky,block;
+        private final List<ChunkPacket.Heightmap> heightmaps;
+        private final byte[] packetSections;
+        private FlatLight(EngineLight settled,WorldChunk world){
+            this.packet=settled.packet();this.bottom=(world.minY()>>4)-1;
+            var body=ChunkPacket.fromWorld(settled.center(),world,packet,List.of());
+            heightmaps=body.heightmaps();packetSections=body.sections();
+            sky=new NibbleLayer[world.sectionCount()+2];block=new NibbleLayer[world.sectionCount()+2];
+            for(int i=0;i<sky.length;i++){
+                var s=settled.savedLayer(true,this.bottom+i);if(s!=null)sky[i]=s.copy();
+                var b=settled.savedLayer(false,this.bottom+i);if(b!=null)block[i]=b.copy();
+            }
+        }
+        public ChunkPacket.Light packet(){return packet;}
+        @Override public ChunkPacket packetFor(ChunkPos at,WorldChunk world,List<ChunkPacket.BlockEntity> projected){
+            if(!projected.isEmpty())throw new IllegalArgumentException("flat light cache cannot project block entities");
+            // Native FlatWorld.chunk_packet writes only the coordinates afresh.
+            return new ChunkPacket(at,heightmaps,packetSections,projected,packet);
+        }
+        public NibbleLayer savedLayer(boolean forSky,int y){
+            var layer=(forSky?sky:block)[y-bottom];
+            return layer==null?null:layer.copy();
+        }
+    }
+
+    private static SettledLight settle(ChunkPos center,Map<ChunkPos,FreshStockDecoration.Column> decorated,
                                         boolean sky,GeneratedBlockRegistry registry) {
         Objects.requireNonNull(center);Objects.requireNonNull(decorated);
         if(decorated.size()!=9)throw new IllegalArgumentException("expected nine decorated columns");
@@ -115,12 +161,24 @@ public final class FreshStockLighting {
             column.terrain().requireRegistry(registry);
             columns.put(at,column.terrain().column());
         }
+        var terrain=decorated.get(center).terrain();
+        var ground=terrain.uniformOwner();
+        if(sky&&registry==GeneratedBlockRegistry.stock()&&ground!=null&&decorated.values().stream().allMatch(ground::matches)){
+            // Native FlatChunk.light is position independent only while every
+            // neighbor exactly matches this ground. A modified/mixed cohort
+            // follows the ordinary engine even if its center came from the ground.
+            return ground.cachedLight(()->new FlatLight(runEngine(center,columns,sky,registry,terrain),terrain.column()));
+        }
+        return runEngine(center,columns,sky,registry,terrain);
+    }
+
+    private static EngineLight runEngine(ChunkPos center,Map<ChunkPos,WorldChunk> columns,boolean sky,
+                                         GeneratedBlockRegistry registry,TerrainHandoff.Unlit terrain){
         var light=WorldLighting.initializeFreshNeighborhood(center,columns,sky,registry.lighting());
         light.propagateChunk(center);
         light.runLightUpdates();
-        var column=decorated.get(center);
-        if(!light.settledFreshCenter(column.terrain()))throw new IllegalStateException("fresh chunk lighting did not settle");
-        return light;
+        if(!light.settledFreshCenter(terrain))throw new IllegalStateException("fresh chunk lighting did not settle");
+        return new EngineLight(light,center);
     }
 
     /** Project saved block entity data into the chunk packet's public update tag. */
@@ -166,15 +224,14 @@ public final class FreshStockLighting {
                 update.isEmpty()?null:new CompoundTag(update)));
     }
 
-    private static ChunkNbtDocument save(FreshStockDecoration.Column column,WorldLighting light,
+    private static ChunkNbtDocument save(FreshStockDecoration.Column column,SettledLight light,
                                          SavedChunkTicks ticks,long gameTime,GeneratedBlockRegistry registry,boolean keepNoiseBiomes) {
         var terrain=column.terrain();var world=terrain.column();var pos=terrain.position();
         var sections=new ArrayList<Tag>();
         int bottom=world.minY()>>4;
         for(int y=bottom-1;y<=bottom+world.sectionCount();y++){
-            var at=new LightSectionTopology.Section(pos.x(),y,pos.z());
-            var sky=light.dataForPacket(true,at).filter(layer->!layer.isEmpty()).orElse(null);
-            var block=light.dataForPacket(false,at).filter(layer->!layer.isEmpty()).orElse(null);
+            var sky=light.savedLayer(true,y);
+            var block=light.savedLayer(false,y);
             if(y>=bottom&&y<bottom+world.sectionCount()){
                 var section=terrain.storageSection(y,registry,keepNoiseBiomes);
                 sections.add(section.withLight(true,sky).withLight(false,block).tag());

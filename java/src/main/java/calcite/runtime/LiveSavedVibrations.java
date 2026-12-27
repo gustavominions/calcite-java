@@ -387,17 +387,18 @@ final class LiveSavedVibrations {
 
     /** Resolve only the known physical ordinary arrow's owner. The saved
      * owner UUID alone is not proof of an admitted game-source identity. */
-    private boolean arrowResponsible(Event e){
-        if(arrowItems==null||arrowOnline.isEmpty())return false;
+    private LiveEmbeddedArrows.ResponsibleSource arrowSource(Event e){
+        if(arrowItems==null||arrowOnline.isEmpty())return null;
         var f=e.raw.children();
         UUID source=calcite.game.EntityUuids.read(f.get("source"));
         UUID stored=calcite.game.EntityUuids.read(f.get("projectile_owner"));
-        if(source==null)return false;
+        if(source==null)return null;
         for(var known:arrowItems.responsibleArrowSources(world.gameTime(),arrowOnline))
-            if(source.equals(known.uuid()))return stored==null||stored.equals(known.owner());
-        return false;
+            if(source.equals(known.uuid()))return stored==null||stored.equals(known.owner())?known:null;
+        return null;
     }
-    private void shriekerParticles(BlockPos pos,Event event,int delay,boolean select){
+    private boolean arrowResponsible(Event e){return arrowSource(e)!=null;}
+    private void carriedParticles(BlockPos pos,Event event,int delay,boolean select){
         if(select)particle.send(event.from,pos,delay);
         if(!reloaded.contains(pos)){
             int initial=(int)event.distance;
@@ -407,6 +408,89 @@ final class LiveSavedVibrations {
             if(particle.send(next,pos,delay))reloaded.add(pos);
         }
     }
+    private record ArrowPair(BlockPos receiver,CompoundTag row){}
+    /** Exactly two saved listener owners and all needed source cells held.
+     * Refuse a third listener, wool, a resonator, or unsupported geometry. */
+    private ArrowPair arrowPair(BlockPos source,CompoundTag sourceRow){
+        if(!aroundTicking(source)||!soleRow(source,sourceRow))return null;
+        var sourceId=sourceRow.children().get("id");
+        Tag wanted=SENSOR.equals(sourceId)?SHRIEKER:SHRIEKER.equals(sourceId)?SENSOR:null;
+        if(wanted==null)return null;
+        var at=source;
+        int minSy=(at.y()-NOTE_POST_RADIUS)>>4,maxSy=(at.y()+NOTE_POST_RADIUS)>>4;
+        ArrowPair pair=null;
+        int sourceRows=0;
+        for(int cx=(at.x()-NOTE_POST_RADIUS)>>4;cx<=(at.x()+NOTE_POST_RADIUS)>>4;cx++)
+            for(int cz=(at.z()-NOTE_POST_RADIUS)>>4;cz<=(at.z()+NOTE_POST_RADIUS)>>4;cz++){
+                var col=new ChunkPos(cx,cz);var full=level.full(col);
+                if(!level.blocksTicking(col)||full.isEmpty()||full.get().document()==null)return null;
+                var doc=full.get().document();
+                if(occlusionPotential(doc,minSy,maxSy)!=0)return null;
+                var tag=doc.tag().children().get("block_entities");
+                if(tag==null)continue;
+                if(!(tag instanceof ListTag entries))return null;
+                for(var raw:entries.elements()){
+                    if(!(raw instanceof CompoundTag row))return null;
+                    var f=row.children();if(f.get("id")==null||!OTHER.contains(f.get("id")))continue;
+                    if(!(f.get("x") instanceof IntTag x)||!(f.get("y") instanceof IntTag y)||!(f.get("z") instanceof IntTag z))return null;
+                    var p=new BlockPos(x.value(),y.value(),z.value());
+                    if(p.equals(source)){
+                        if(!row.equals(sourceRow)||++sourceRows!=1)return null;
+                    }else{
+                        if(pair!=null||!wanted.equals(f.get("id"))||!p.chunk().equals(source.chunk())||
+                                p.x()>>4!=cx||p.z()>>4!=cz)return null;
+                        pair=new ArrowPair(p,row);
+                    }
+                }
+            }
+        if(sourceRows!=1||pair==null||!aroundTicking(pair.receiver)||!soleRow(pair.receiver,pair.row))return null;
+        long dx=(long)source.x()-pair.receiver.x(),dy=(long)source.y()-pair.receiver.y(),dz=(long)source.z()-pair.receiver.z();
+        if(Math.abs(dx)>8||Math.abs(dy)>8||Math.abs(dz)>8||dx*dx+dy*dy+dz*dz>64)return null;
+        var sensor=SENSOR.equals(sourceId)?source:pair.receiver;
+        for(var side:Direction.values()){
+            int state=world.state(side.move(sensor)).orElse(-1);
+            if(state<0||R.commandText(state).equals("minecraft:amethyst_block"))return null;
+        }
+        return pair;
+    }
+
+    private Candidate arrowTendrils(BlockPos sensor,CompoundTag row,Event arrived,int state){
+        if(!blocks.savedOrdinarySensorInactive(state)||arrived.frequency!=2||
+                !new StringTag("minecraft:projectile_land").equals(arrived.raw.children().get("game_event")))return null;
+        var source=arrowSource(arrived);
+        if(source==null||!arrowItems.embeddedArrowSourceContact(source.uuid(),arrived.from,world.gameTime()))return null;
+        var hit=new BlockPos(floor(arrived.from.x()),floor(arrived.from.y()),floor(arrived.from.z()));
+        int hitState=world.state(hit).orElse(-1);
+        if(hitState<0||!R.commandText(hitState).equals("minecraft:stone"))return null;
+        var pair=arrowPair(sensor,row);if(pair==null)return null;
+        var target=pair.receiver;var shrieker=pair.row;
+        int st=world.state(target).orElse(-1);
+        if(st<0||!blocks.savedShriekerInactive(st)||!(shrieker.children().get("warning_level") instanceof IntTag warning)||
+                warning.value()<0||warning.value()>4)return null;
+        var data=carried(shrieker.children().get("listener"),8,true);
+        if(data==null||data.current!=null||data.candidate!=null)return null;
+        double dx=(double)sensor.x()-target.x(),dy=(double)sensor.y()-target.y(),dz=(double)sensor.z()-target.z();
+        float distance=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
+        if(distance<1||distance>8)return null;
+        var origin=new Vec3(sensor.x()+.5,sensor.y()+.5,sensor.z()+.5);
+        var raw=new CompoundTag(Map.of("game_event",new StringTag(TENDRILS),"distance",new FloatTag(distance),
+                "pos",new ListTag(6,List.of(new DoubleTag(origin.x()),new DoubleTag(origin.y()),new DoubleTag(origin.z()))),
+                "source",LiveItemEntities.uuidTag(source.uuid()),"projectile_owner",LiveItemEntities.uuidTag(source.owner())));
+        return new Candidate(target,shrieker,tag(null,0,new Event(raw,origin,distance,0),world.gameTime()));
+    }
+    /** A cold persisted tendrils event can still identify its exact ordinary
+     * sensor receipt, with its actual active timer and frequency 2. */
+    private boolean witnessedTendrilsPair(BlockPos shrieker,CompoundTag row,Event event){
+        var pair=arrowPair(shrieker,row);if(pair==null)return false;
+        var sensor=pair.receiver;
+        if(event.from.x()!=sensor.x()+.5||event.from.y()!=sensor.y()+.5||event.from.z()!=sensor.z()+.5)return false;
+        int s=world.state(sensor).orElse(-1);
+        if(s<0||!blocks.savedOrdinarySensorActive(s)||!world.hasBlockTick(blocks.blockKind(s),sensor)||
+                !new IntTag(2).equals(pair.row.children().get("last_vibration_frequency")))return false;
+        var data=carried(pair.row.children().get("listener"),8);
+        return data!=null&&data.current==null&&data.candidate==null;
+    }
+
     private boolean tickShrieker(BlockPos.ChunkPos column,CompoundTag row)throws IOException{
         // Flush pending state + listener transactions before reading the next
         // cut, including a previously deferred activation continuation.
@@ -428,9 +512,9 @@ final class LiveSavedVibrations {
         if(event==null||!arrowResponsible(event))return true;
         int remaining=countDown(delay);boolean arrives=remaining==0&&aroundTicking(pos);
         boolean active=arrives&&blocks.savedShriekerInactive(current.getAsInt());
-        if(active&&!isolated(pos))return true;
+        if(active&&!isolated(pos)&&!witnessedTendrilsPair(pos,row,event))return true;
         final Event selected=event;final int initial=delay;
-        Runnable particles=()->shriekerParticles(pos,selected,initial,select);
+        Runnable particles=()->carriedParticles(pos,selected,initial,select);
         if(select||remaining!=delay||arrives){
             var next=tag(arrives?null:event,remaining,candidate,chosen);
             if(active){
@@ -472,7 +556,17 @@ final class LiveSavedVibrations {
         boolean active=arrives&&blocks.savedSensorInactive(currentState.getAsInt());
         // Fail closed before the particle, decrement, random or NBT mutation
         // if the unsupported downstream event/resonator path would be needed.
-        if(active&&!isolated(pos))return true;
+        if(active&&!isolated(pos)){
+            var receiver=arrowTendrils(pos,row,event,currentState.getAsInt());
+            if(receiver==null)return true;
+            int power=receivedPower(event.from,pos,false);
+            var next=tag(null,0,candidate,chosen);
+            final Event selected=event;final int initial=delay;
+            if(!blocks.activateSavedSensorTendrils(pos,row,next,power,currentState.getAsInt(),receiver,
+                    ()->carriedParticles(pos,selected,initial,select)))
+                throw new IOException("paired arrow sensor activation lost the checked receiver");
+            return true;
+        }
         if(select){
             particle.send(event.from,pos,delay);touched(pos);
         }

@@ -267,7 +267,7 @@ public final class LivePlayWorld {
         Tag id=expected.children().get("id");
         if(frequency<1||frequency>15||
                 !new StringTag("minecraft:sculk_sensor").equals(id)&&!new StringTag("minecraft:calibrated_sculk_sensor").equals(id))return false;
-        return editSavedVibrationState(pos,expected,listener,"last_vibration_frequency",frequency,before,state,3,null);
+        return editSavedVibrationState(pos,expected,listener,"last_vibration_frequency",frequency,before,state,3,null,null);
     }
 
     /** Commit the non-summoning shrieker's state, cleared listener and warning level together. */
@@ -275,11 +275,22 @@ public final class LivePlayWorld {
                               Runnable particles,Runnable after)throws IOException{
         check();flush();
         if(!new StringTag("minecraft:sculk_shrieker").equals(expected.children().get("id")))return false;
-        return editSavedVibrationState(pos,expected,listener,"warning_level",0,before,state,2,new PowerFeedback(particles,after));
+        return editSavedVibrationState(pos,expected,listener,"warning_level",0,before,state,2,new PowerFeedback(particles,after),null);
     }
 
+    /** One physically checked sensor and the same-column tendrils receiver. */
+    boolean editSavedSensorTendrils(BlockPos pos,CompoundTag expected,CompoundTag listener,int before,int active,
+            LiveSavedVibrations.Candidate receiver,Runnable particles,Runnable after)throws IOException{
+        check();flush();
+        if(!new StringTag("minecraft:sculk_sensor").equals(expected.children().get("id"))||
+                receiver==null||receiver.target().equals(pos)||!receiver.target().chunk().equals(pos.chunk())||
+                !new StringTag("minecraft:sculk_shrieker").equals(receiver.expected().children().get("id"))||
+                blockEntity(receiver.target()).filter(receiver.expected()::equals).isEmpty())return false;
+        return editSavedVibrationState(pos,expected,listener,"last_vibration_frequency",2,before,active,3,
+                new PowerFeedback(particles,after),receiver);
+    }
     private boolean editSavedVibrationState(BlockPos pos,CompoundTag expected,CompoundTag listener,String field,
-            int value,int before,int state,int flags,PowerFeedback feedback)throws IOException{
+            int value,int before,int state,int flags,PowerFeedback feedback,LiveSavedVibrations.Candidate receiver)throws IOException{
         var center=new ChunkPos(pos.x()>>4,pos.z()>>4);
         var loaded=level.editable(center);
         var current=level.block(pos);
@@ -308,7 +319,9 @@ public final class LivePlayWorld {
         }
         if(!combined)throw new IOException("saved vibration activation omitted its column");
         var source=edit.orElseThrow();
-        queueReplacement(new LiveChunkEditor.Edit(source.block(),changes,source.lights()),before,flags,feedback);
+        var combinedEdit=new LiveChunkEditor.Edit(source.block(),changes,source.lights());
+        if(receiver!=null)combinedEdit=withVibrationCandidate(combinedEdit,center,receiver);
+        queueReplacement(combinedEdit,before,flags,feedback);
         flush();
         return true;
     }
@@ -563,7 +576,7 @@ public final class LivePlayWorld {
             throw new IOException("source-water campfire lost its checked vibration receiver");
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
-        var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
+        var replacement=candidate==null?edit.orElseThrow():withVibrationCandidate(edit.orElseThrow(),at,candidate);
         queueReplacement(replacement,expected,3,new PowerFeedback(before,after));
         flush();
         return true;
@@ -708,7 +721,7 @@ public final class LivePlayWorld {
             throw new IOException("thermal ice lost the checked vibration receiver");
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
-        var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
+        var replacement=candidate==null?edit.orElseThrow():withVibrationCandidate(edit.orElseThrow(),at,candidate);
         queueReplacement(replacement,expected,3,new PowerFeedback(null,waterAfter));
         flush();return true;
     }
@@ -801,7 +814,7 @@ public final class LivePlayWorld {
             throw new IOException("scheduled frosted age lost its checked vibration receiver");
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
-        var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
+        var replacement=candidate==null?edit.orElseThrow():withVibrationCandidate(edit.orElseThrow(),at,candidate);
         queueReplacement(replacement,expected,2,new PowerFeedback(null,schedule));
         flush();return true;
     }
@@ -855,13 +868,13 @@ public final class LivePlayWorld {
             throw new IOException("powered trapdoor lost the checked vibration receiver");
         var edit=level.lighting().replace(position(pos),state);
         if(edit.isEmpty())return false;
-        var replacement=candidate==null?edit.orElseThrow():withSourceLessCandidate(edit.orElseThrow(),at,candidate);
+        var replacement=candidate==null?edit.orElseThrow():withVibrationCandidate(edit.orElseThrow(),at,candidate);
         queueReplacement(replacement,expected,2,new PowerFeedback(before,after));
         flush();
         return true;
     }
 
-    private LiveChunkEditor.Edit withSourceLessCandidate(LiveChunkEditor.Edit edit,ChunkPos center,
+    private LiveChunkEditor.Edit withVibrationCandidate(LiveChunkEditor.Edit edit,ChunkPos center,
                                                         LiveSavedVibrations.Candidate candidate)throws IOException{
         var changes=new ArrayList<LiveChunkEditor.Change>();
         boolean merged=false;
@@ -915,7 +928,7 @@ public final class LivePlayWorld {
         var step=lighting.finishStep();
         var first=new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(pos.pack(),state),
                 step.changes(),step.lights());
-        queueReplacement(candidate==null?first:withSourceLessCandidate(first,at,candidate),expected,2,new PowerFeedback(before,null));
+        queueReplacement(candidate==null?first:withVibrationCandidate(first,at,candidate),expected,2,new PowerFeedback(before,null));
         queueReplacement(new LiveChunkEditor.Edit(new calcite.wire.PlayBlockActionPackets.Update(other.pack(),nextOther),
                 List.of(),List.of()),oldOther,2);
         flush();

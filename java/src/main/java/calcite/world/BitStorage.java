@@ -26,6 +26,9 @@ public final class BitStorage {
     public int bits() { return bits; }
     public long mask() { return mask; }
     public long[] words() { return words.clone(); }
+    boolean sameWords(BitStorage other){
+        return other!=null&&bits==other.bits&&capacity==other.capacity&&Arrays.equals(words,other.words);
+    }
     public int get(int index) {
         Objects.checkIndex(index, capacity);
         if (bits == 4) return (int) (words[index >>> 4] >>> ((index & 15) << 2)) & 15;

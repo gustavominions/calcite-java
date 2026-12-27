@@ -12,6 +12,7 @@ final class UniformFlatGround {
     private final WorldChunk ground;
     private final List<RuntimePalette.DiskData> quarts;
     private final List<List<Integer>> post;
+    private volatile FreshStockLighting.FlatLight light;
     private static final SavedChunkTicks.Queues EMPTY_TICKS=new SavedChunkTicks.Queues(List.of(),List.of());
 
     static boolean supports(FlatWorldSettings flat) {
@@ -54,6 +55,25 @@ final class UniformFlatGround {
         post=java.util.Collections.nCopies(level.height()>>4,List.of());
     }
 
+    boolean matches(FreshStockDecoration.Column column){
+        var terrain=column.terrain();
+        return terrain.uniformOwner()==this&&terrain.column().matchesUniformGround(ground)
+                &&column.blockEntities().isEmpty()&&column.entities().isEmpty()&&column.pois().isEmpty()
+                &&column.ticks().blocks().isEmpty()&&column.ticks().fluids().isEmpty()
+                &&LegacyProtoCompletion.emptyStructures(column.structures())
+                &&terrain.postProcessing().stream().allMatch(List::isEmpty);
+    }
+
+    /** Publish at most one exact settled light snapshot, not a mutable light engine. */
+    FreshStockLighting.FlatLight cachedLight(java.util.function.Supplier<FreshStockLighting.FlatLight> build){
+        var got=light;
+        if(got!=null)return got;
+        synchronized(this){
+            if(light==null)light=build.get();
+            return light;
+        }
+    }
+
     StockWorldGeneration.Cohort begin(ChunkPos center) {
         return new StockWorldGeneration.Cohort() {
             private final List<ChunkPos> positions=FeatureDependencyPlan.window(center,1);
@@ -63,7 +83,7 @@ final class UniformFlatGround {
             public boolean advance() {
                 if(next>=positions.size())return false;
                 var pos=positions.get(next);
-                bodies.put(pos,new FreshStockDecoration.Column(TerrainHandoff.uniformGround(pos,ground,quarts,post),EMPTY_TICKS));
+                bodies.put(pos,new FreshStockDecoration.Column(TerrainHandoff.uniformGround(pos,UniformFlatGround.this,ground,quarts,post),EMPTY_TICKS));
                 next++;
                 return true;
             }

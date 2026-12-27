@@ -85,3 +85,39 @@ steps and 564 feature passes become 54 independent materializations, with
 the per-generator prototype constructed once. This is source-derived wire
 evidence, not a complete independent native server run, timing measurement
 or native lighting cache.
+
+### Private uniform light and packet owner
+
+Calx `world/flat.calx:FlatWorld.of` stores the normal chunk-data body and
+the settled `FlatChunk.light` once for its infinitely repeated ground.
+`FlatWorld.chunk_packet` then supplies only the requested position to that
+body. The ordinary Java uniform generator now likewise keeps one private,
+lazy immutable packet/light snapshot for its own ground. The first real
+3×3 light settlement still uses the existing engine and all its masks and
+implicit/explicit layer distinctions. Later requests clone mutable terrain,
+use the cached wire sections and heightmap body with their actual position,
+and save position-specific NBT through the same persistence path. The
+live lighting owner receives its existing implicit-empty-layer handoff
+receipt, not the cached mutable light engine.
+
+Reuse is authorized only when all nine checked positions carry the exact
+same generator-private ground receipt, their block/biome palettes,
+heightmaps and occupancy still match the prototype, and the column is
+stock skylit and has no generated entities, POI, ticks or structures.
+Any edited center, edited neighbor, biome/height change, mixed ground
+owner or request without sky runs normal lighting. Packed-word comparison
+does not require scanning dense voxels, creating a world-level global cache
+or adding a mutation hook to the block edit path.
+
+`UniformFlatLightTest` checks concurrent first requests and subsequent
+signed-position requests on three grounds (classic, luminous and void).
+Three settlements supply 15 pristine FULL requests, including concurrent
+first admissions, with 18 actual guarded engine fallback cases. A/B
+comparisons with the original independent decoration/lighting owner
+are exact for 194,203 packet bytes, 264,713 FULL NBT bytes and 32,022
+storage-only NBT bytes through physical Anvil close/reopen. Live implicit
+zero layers match and caller mutations of returned wire arrays cannot
+alter the retained body. This is a source-backed cache ownership port and
+a byte comparison against the existing ordinary Java engine, not a
+standalone native executable comparison, elapsed speedup, or live edited
+world lighting cache.

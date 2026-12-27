@@ -57,6 +57,11 @@ public final class RuntimePalette {
         return result;
     }
 
+    boolean sameExact(RuntimePalette other){
+        return kind==other.kind&&registry==other.registry&&global==other.global&&palette.equals(other.palette)
+                &&(values==null?other.values==null:values.sameWords(other.values));
+    }
+
     public Kind kind() { return kind; }
     public int registrySize() { return registry; }
     public int entries() { return entries; }

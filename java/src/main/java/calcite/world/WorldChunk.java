@@ -55,6 +55,20 @@ public final class WorldChunk {
         return copy;
     }
 
+    /** Read-only equality of the ground packet inputs, without dense voxel scans or
+     * allocations. Editing/restoring any detached block or biome palette, heights
+     * or occupancy invalidates a uniform ground lighting receipt. */
+    boolean matchesUniformGround(WorldChunk ground){
+        if(properties!=ground.properties||minY!=ground.minY||maxY!=ground.maxY||nonEmptyMask!=ground.nonEmptyMask)return false;
+        for(int i=0;i<sections.length;i++){
+            var s=sections[i];var g=ground.sections[i];
+            if(!s.blocks.sameExact(g.blocks)||!s.biomes.sameExact(g.biomes)
+                    ||s.nonEmpty!=g.nonEmpty||s.fluid!=g.fluid)return false;
+        }
+        for(int i=0;i<heights.length;i++)if(!heights[i].sameWords(ground.heights[i]))return false;
+        return true;
+    }
+
     public int minY() { return minY; }
     public int maxYExclusive() { return maxY; }
     public int sectionCount() { return sections.length; }
