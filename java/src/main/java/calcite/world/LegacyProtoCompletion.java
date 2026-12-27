@@ -522,13 +522,59 @@ final class LegacyProtoCompletion {
         }catch(IllegalArgumentException invalid){return false;}
     }
 
+    /** Native parked old body with no blending area, already decorated.
+     * This is only a physical shape for adjacent late writes, never an
+     * admission of its own feature or initial-mob step. */
+    static boolean markedLateWritable(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        if(dim.minY()!=-64||dim.sections()!=24)return false;
+        var f=doc.tag().children();
+        if(!(f.get("retrogen") instanceof CompoundTag retro)||!pastSpawnRetrogen(retro)
+                ||!new ByteTag((byte)1).equals(retro.children().get("has_below_zero_retrogen"))
+                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(retro.children().keySet())
+                ||!Set.of("features","initialize_light").contains(path(f.get("status")))
+                ||!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(-4).equals(f.get("yPos"))||!new ByteTag((byte)0).equals(f.get("isLightOn"))
+                ||!structuredFields(f.get("structures"))||!emptyStructures(f.get("structures"))
+                ||!emptyList(f.get("entities"))||!emptyList(f.get("block_entities"))
+                ||!(f.get("LastUpdate") instanceof LongTag)||!(f.get("InhabitedTime") instanceof LongTag)
+                ||!tickRows(doc)||doc.sections().size()!=24
+                ||!(f.get("Heightmaps") instanceof CompoundTag maps)||maps.children().size()!=WorldChunk.Heightmap.values().length)
+            return false;
+        for(String key:List.of("blending_data","UpgradeData","below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
+        var raw=retro.children();
+        if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)||words.value().length>4))return false;
+        if(!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8)return false;
+        int target=RETRO_STAGE.indexOf(retrogenTarget(retro));
+        for(var stage:stages.elements())if(RETRO_STAGE.indexOf(path(stage))>target)return false;
+        var reg=VanillaWorldRegistries.v26_4_1();
+        var shape=new WorldChunk(-64,24,ChunkProperties.vanilla26_4_1());
+        try{
+            // The adjacent feature owner retains valid pending offsets; it
+            // does NOT run the old column's own post-processing. Its separate
+            // FULL admission still needs SavedPostProcessing.supported.
+            SavedPostProcessing.offsets(doc,-64,24);
+            for(var kind:WorldChunk.Heightmap.values()){
+                if(!(maps.children().get(kind.name()) instanceof LongArrayTag words))return false;
+                shape.setHeightWords(kind,words.value());
+            }
+            for(int y=-4;y<20;y++){
+                var section=doc.section(y).orElseThrow();
+                if(section.tag().children().containsKey("SkyLight")||section.tag().children().containsKey("BlockLight")
+                        ||section.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
+                        ||section.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).isEmpty()
+                        ||section.palette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes()).isEmpty())return false;
+            }
+        }catch(IllegalArgumentException|NoSuchElementException invalid){return false;}
+        return true;
+    }
+
     /** An already decorated unlit stock neighbor can receive later decoration, but not replay its own pass. */
     static boolean lateWritable(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim) {
         var fields=doc.tag().children();
         String stage=path(fields.get("status"));
         if(!("features".equals(stage)||"initialize_light".equals(stage))
                 ||!emptyList(fields.get("block_entities"))||!emptyStructures(fields.get("structures"))
-                ||!readyToPromote(doc,true,false,dim))return false;
+                ||!(readyToPromote(doc,true,false,dim)||markedLateWritable(doc,dim)))return false;
         if(doc.sections().size()!=dim.sections())return false;
         var registry=VanillaWorldRegistries.v26_4_1();
         for(int y=dim.minY()>>4;y<dim.maxY()>>4;y++){

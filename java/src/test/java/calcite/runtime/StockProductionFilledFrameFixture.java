@@ -151,6 +151,7 @@ public final class StockProductionFilledFrameFixture {
             reserved(save,1);turns(items,COLLISION,1,100);turns(items,COLLISION,101,202);
             reserved(save,3);eq(items.views().size(),0,"neither prepared birth entered the live owner");
             eq(disk.read(COLLISION).entities(),List.of(collisionRow()),"same sidecar unchanged after second birth refusal");
+            eq(items.headlessFrameIndexRows(COLLISION),0,"unproved second birth retires its spatial key");
             eq(pub.soundSeeds(DIM).getAsLong(),RegionCounters.mix(GOLDEN),"no refusal sound draw");
             eq(pub.drain().size(),0,"no refusal audience");
         }

@@ -25,7 +25,24 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         default List<LateDecoration> lateDecorations(){return List.of();}
     }
 
-    public record LateDecoration(ChunkNbtDocument before,ChunkNbtDocument after) {
+    /** The actual stock generator issues this only after its marked
+     * neighbor was decorated by the fresh center. No generic delta can
+     * stand in for this source-specific authority. */
+    public static final class MarkedLateReceipt {
+        private final StockWorldGeneration owner;
+        private final ChunkPos center;
+        private final ChunkNbtDocument before,after;
+        private MarkedLateReceipt(StockWorldGeneration owner,ChunkPos center,ChunkNbtDocument before,ChunkNbtDocument after){
+            this.owner=owner;this.center=center;this.before=before;this.after=after;
+        }
+        boolean matches(ChunkPos center,LateDecoration delta,String dimension,CompoundTag settings)throws IOException{
+            return this.center.equals(center)&&owner.guardedPreTerrainOwner()&&owner.dimension.equals(dimension)
+                    &&owner.settings.equals(settings)&&java.util.Arrays.equals(before.bytes(),delta.before().bytes())
+                    &&java.util.Arrays.equals(after.bytes(),delta.after().bytes());
+        }
+    }
+    public record LateDecoration(ChunkNbtDocument before,ChunkNbtDocument after,MarkedLateReceipt marked) {
+        public LateDecoration(ChunkNbtDocument before,ChunkNbtDocument after){this(before,after,null);}
         public LateDecoration {
             Objects.requireNonNull(before);Objects.requireNonNull(after);
             if(!before.position().equals(after.position())||!before.status().equals(after.status()))
@@ -231,9 +248,27 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 ||LegacyProtoCompletion.reachedLegacyTerrain(d,level.minY(),level.height()/16)
                 ||LegacyProtoCompletion.ordinaryDecoratedDependency(d,level.minY(),level.height()/16))))
             throw new UnsupportedOperationException("pre-terrain retrogen requires its stock overworld generation owner");
-        if(kind==Kind.NOISE&&!neighbors.isEmpty())
-            return FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,facts,
+        if(kind==Kind.NOISE&&!neighbors.isEmpty()){
+            var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,sky);
+            boolean marked=neighbors.stream().noneMatch(d->d.position().equals(pos))
+                    &&neighbors.stream().anyMatch(d->Math.abs((long)d.position().x()-pos.x())<=1
+                        &&Math.abs((long)d.position().z()-pos.z())<=1&&LegacyProtoCompletion.markedLateWritable(d,bounds));
+            if(marked&&!guardedPreTerrainOwner())
+                throw new UnsupportedOperationException("marked late retrogen requires its stock overworld generation owner");
+            var cohort=FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,facts,
                     structureAssets,structures,neighbors);
+            if(!marked)return cohort;
+            return new Cohort(){
+                public ChunkPos nextDecoration(){return cohort.nextDecoration();}
+                public boolean advance(){return cohort.advance();}
+                public Optional<Map<ChunkPos,FreshStockDecoration.Column>> take(){return cohort.take();}
+                public List<LateDecoration> lateDecorations(){
+                    return cohort.lateDecorations().stream().map(delta->delta.before().tag().children().containsKey("retrogen")
+                            ?new LateDecoration(delta.before(),delta.after(),new MarkedLateReceipt(
+                                StockWorldGeneration.this,pos,delta.before(),delta.after())):delta).toList();
+                }
+            };
+        }
         return begin(pos);
     }
 

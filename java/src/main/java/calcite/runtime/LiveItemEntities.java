@@ -358,6 +358,7 @@ public final class LiveItemEntities {
         List<CompoundTag> belowWorldCushions=List.of();
         final List<HeadlessCushion> headlessCushions=new ArrayList<>();
         final List<HeadlessFrame> headlessFrames=new ArrayList<>();
+        StockHeadlessFrameIndex headlessFrameIndex;
         final List<SavedCreakingRoot> creakingRoots=new ArrayList<>();
         List<KeptStockSpawnCount> keptLocal=List.of();
         FixedFrameSignals frames;
@@ -425,9 +426,11 @@ public final class LiveItemEntities {
     private final Set<ChunkPos> headlessCushionColumns=new LinkedHashSet<>();
     private static final class HeadlessFrame {
         final CompoundTag row;final StockHeadlessFrame.Body body;final boolean noDropOnly;
+        final StockHeadlessFrameIndex.Key spatialKey;
         final calcite.world.WorldgenRandom.Legacy itemChanceRandom;int sinceCheck;
-        HeadlessFrame(CompoundTag row,StockHeadlessFrame.Body body,boolean noDropOnly,long seed){
-            this.row=row;this.body=body;this.noDropOnly=noDropOnly;
+        HeadlessFrame(CompoundTag row,StockHeadlessFrame.Body body,boolean noDropOnly,long seed,
+                      StockHeadlessFrameIndex.Key spatialKey){
+            this.row=row;this.body=body;this.noDropOnly=noDropOnly;this.spatialKey=spatialKey;
             // Body.made consumes exactly the constructor UUID from this
             // stream. An ordinary stationary frame has no other private
             // draws until a drops-enabled break rolls its held item.
@@ -439,6 +442,16 @@ public final class LiveItemEntities {
         }
     }
     private final Set<ChunkPos> headlessFrameColumns=new LinkedHashSet<>();
+    private long headlessFrameOverlapQueries;
+    long headlessFrameOverlapQueries(){check();return headlessFrameOverlapQueries;}
+    int headlessFrameIndexRows(ChunkPos source){
+        check();var col=columns.get(source);
+        return col==null||col.headlessFrameIndex==null?0:col.headlessFrameIndex.size();
+    }
+    int headlessFrameIndexKeys(ChunkPos source){
+        check();var col=columns.get(source);
+        return col==null||col.headlessFrameIndex==null?0:col.headlessFrameIndex.distinct();
+    }
     record SavedCreakingHome(int entity,UUID uuid,ChunkPos source,BlockPos home,Optional<Boolean> heldHeartMatch){}
     private static final class SavedCreakingRoot {
         final int entity;CompoundTag current;final StockSavedCreakingHome.Body body;final StockCreakingIdle idle;
@@ -776,7 +789,9 @@ public final class LiveItemEntities {
                     world.headlessFrameSupport(ordinaryFrame)!=null){
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid ordinary frame identity");
                 long seed=savedRootSeed(id); // saved UUID overrides generated constructor UUID
-                column.untouched.add(row);column.headlessFrames.add(new HeadlessFrame(row,ordinaryFrame,noDropSupport,seed));
+                if(column.headlessFrameIndex==null)column.headlessFrameIndex=new StockHeadlessFrameIndex();
+                var key=column.headlessFrameIndex.admit(ordinaryFrame);
+                column.untouched.add(row);column.headlessFrames.add(new HeadlessFrame(row,ordinaryFrame,noDropSupport,seed,key));
                 // Native load_onto sets read_sound for a held item. There
                 // is no registered level audience in this owner, but its
                 // ordinary sound supplier must advance in saved-row order.
@@ -2149,6 +2164,7 @@ public final class LiveItemEntities {
             var col=columns.get(pos);if(col==null)return false;
             if(col.untouched.size()!=col.headlessFrames.size())return false;
             if(col.headlessFrames.isEmpty())continue;
+            if(col.headlessFrameIndex==null||col.headlessFrameIndex.size()!=col.headlessFrames.size())return false;
             if(owner!=null)return false;owner=pos;
             for(var run:col.headlessFrames){
                 int current=run.body.anchor().y()>>4;
@@ -2166,23 +2182,30 @@ public final class LiveItemEntities {
             var pos=new ChunkPos(x,z);var col=columns.get(pos);
             if(col==null||!world.residentSearchAccessible(pos))return false;
             if(pos.equals(owner)){
-                if(col.untouched.size()!=col.headlessFrames.size())return false;
+                if(col.untouched.size()!=col.headlessFrames.size()||col.headlessFrameIndex==null||
+                        col.headlessFrameIndex.size()!=col.headlessFrames.size())return false;
             }else if(!col.untouched.isEmpty())return false;
         }
         return world.headlessFrameBreakClear(body);
+    }
+    private static void retireHeadlessFrame(Column col,java.util.Iterator<HeadlessFrame> it,HeadlessFrame run){
+        col.headlessFrameIndex.retire(run.spatialKey);it.remove();
+    }
+    private static void retireHeadlessFrameOwner(Column col){
+        col.headlessFrames.clear();col.headlessFrameIndex=null;
     }
     private void tickHeadlessFrames(PreparedResidents cut,boolean ordered)throws IOException{
         if(headlessFrameColumns.isEmpty())return;
         if(!world.headlessFrameAudienceFree()||!nativeSavedRootSource()){
             // A real audience or an uncertain native owner ends the
             // whole headless receipt, including temporarily paused rows.
-            for(var pos:headlessFrameColumns){var col=columns.get(pos);if(col!=null)col.headlessFrames.clear();}
+            for(var pos:headlessFrameColumns){var col=columns.get(pos);if(col!=null)retireHeadlessFrameOwner(col);}
             headlessFrameColumns.clear();return;
         }
         for(var pos:cut.active){
             if(!headlessFrameColumns.contains(pos)||!world.available(pos))continue;
             var col=columns.get(pos);if(col==null)continue;
-            if(!ordered){col.headlessFrames.clear();headlessFrameColumns.remove(pos);continue;}
+            if(!ordered){retireHeadlessFrameOwner(col);headlessFrameColumns.remove(pos);continue;}
             // The ordinary frame owner remains source-local, with
             // native same-section saved row order. For a shared anchor
             // and direction, the first check sees the next surviving
@@ -2190,19 +2213,21 @@ public final class LiveItemEntities {
             Boolean validPhysical=null;
             for(var it=col.headlessFrames.iterator();it.hasNext();){
                 var run=it.next();var body=run.body;
-                if((run.noDropOnly&&cushionDrops.getAsBoolean())||!nativeSavedRootSource()){it.remove();continue;}
+                if((run.noDropOnly&&cushionDrops.getAsBoolean())||!nativeSavedRootSource()){retireHeadlessFrame(col,it,run);continue;}
                 if(run.sinceCheck++<100)continue;
                 run.sinceCheck=0;
                 var support=world.headlessFrameSupport(body);
                 if(support==null||!opaqueStockIdentityAvailable(body.uuid(),pos)||
                         !StockBelowWorldCushion.uniqueRoot(body.uuid(),col.saved.entities())||
-                        !headlessFrameDispatchEmpty(body,pos)){it.remove();continue;}
-                boolean overlapping=false;
-                for(var other:col.headlessFrames)if(run!=other&&body.anchor().equals(other.body.anchor())&&
-                        body.direction()==other.body.direction()){overlapping=true;break;}
+                        !headlessFrameDispatchEmpty(body,pos)){retireHeadlessFrame(col,it,run);continue;}
+                // Native hanging_in searches intersecting rows of its
+                // section and excludes this ID. For the admitted non-map
+                // frame boxes/facing this is the exact one-key count.
+                headlessFrameOverlapQueries++;
+                boolean overlapping=col.headlessFrameIndex.overlaps(run.spatialKey);
                 if(support&&!overlapping)continue;
                 if(validPhysical==null)validPhysical=storage.read(pos).digest().equals(col.saved.digest());
-                if(!validPhysical){it.remove();continue;}
+                if(!validPhysical){retireHeadlessFrame(col,it,run);continue;}
                 Item ownDrop=null,containedDrop=null;
                 if(cushionDrops.getAsBoolean()){
                     // Native hanging_loot builds the whole-frame stack,
@@ -2210,15 +2235,15 @@ public final class LiveItemEntities {
                     // or one). hanging_dropped makes the two in that order.
                     boolean contained=run.itemChanceRandom!=null&&run.itemChanceRandom.nextFloat()<body.dropChance();
                     var saved=StockItemData.toSavedPlay(new Stack(StockItemData.id(body.item()),1,List.of()));
-                    if(saved==null){it.remove();continue;}
+                    if(saved==null){retireHeadlessFrame(col,it,run);continue;}
                     ownDrop=selectedHangingDrop(col,saved,body.dropPosition(),"frame");
-                    if(ownDrop==null){constructorReservations.uncertain();it.remove();continue;}
+                    if(ownDrop==null){constructorReservations.uncertain();retireHeadlessFrame(col,it,run);continue;}
                     if(contained){
                         containedDrop=selectedHangingDrop(col,body.contained(),body.dropPosition(),"frame item");
                         if(containedDrop==null||ownDrop.uuid.equals(containedDrop.uuid)){
                             // Both births must be proved before changing the
                             // one sidecar. Never publish only the first row.
-                            constructorReservations.uncertain();it.remove();continue;
+                            constructorReservations.uncertain();retireHeadlessFrame(col,it,run);continue;
                         }
                     }
                 }
@@ -2229,9 +2254,11 @@ public final class LiveItemEntities {
                 if(!col.untouched.remove(run.row))throw new IllegalStateException("lost frame owner");
                 if(ownDrop!=null)admit(ownDrop);
                 if(containedDrop!=null)admit(containedDrop);
-                it.remove();dirty.add(pos);pendingTransfers=true;
+                retireHeadlessFrame(col,it,run);dirty.add(pos);pendingTransfers=true;
             }
-            if(col.headlessFrames.isEmpty())headlessFrameColumns.remove(pos);
+            if(col.headlessFrames.isEmpty()){
+                col.headlessFrameIndex=null;headlessFrameColumns.remove(pos);
+            }
             col.frames=FixedFrameSignals.read(pos,col.untouched);
         }
     }

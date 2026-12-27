@@ -24,6 +24,11 @@ final class LateProtoDecoration {
                 :java.util.Collections.nCopies(level.height()/16,List.<Integer>of());
         boolean blocksChanged=!Arrays.equals(original,made.blocks),ticksChanged=!queues.equals(changedQueues),
                 marksChanged=!oldMarks.equals(made.post);
+        // A marked old neighbor currently owns only the independently
+        // checked mark-preserving block delta. Its deferred work is kept
+        // exactly, never run or changed by this narrower handoff.
+        if(before.tag().children().containsKey("retrogen")&&(ticksChanged||marksChanged))
+            throw new UnsupportedOperationException("marked late retrogen changed pending work");
         if(!blocksChanged&&!ticksChanged&&!marksChanged)return Optional.empty();
 
         var updated=before;

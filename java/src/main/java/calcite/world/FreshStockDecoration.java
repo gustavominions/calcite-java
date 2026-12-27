@@ -333,7 +333,10 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,false);
             for(var pos:required){
                 var doc=saved.get(pos);
-                if(doc!=null&&LegacyProtoCompletion.lateWritable(doc,bounds))writable.add(pos);
+                if(doc!=null&&LegacyProtoCompletion.lateWritable(doc,bounds)
+                        &&(!doc.tag().children().containsKey("retrogen")||name.equals("minecraft:overworld")
+                            &&Math.abs((long)pos.x()-center.x())<=1&&Math.abs((long)pos.z()-center.z())<=1))
+                    writable.add(pos);
             }
         }
         lateInputs=java.util.Set.copyOf(writable);

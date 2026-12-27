@@ -1,0 +1,50 @@
+// Source hanging_survives/hanging_in condition for ordinary frames:
+// an intersecting other frame facing the same way blocks survival.
+// All admitted bodies here are in one section with proven support.
+pub struct FrameRow {
+    id:i32
+    dir:i32
+    area:Aabb
+    live:bool=true
+}
+fn rectangle(x:i32,y:i32,z:i32,dir:i32,kind:i32,id:i32)->FrameRow{
+    let h=Hanging{body:Body(),kind:kind,at:(x,y,z),dir:dir}
+    let (x0,y0,z0,x1,y1,z1)=h.pop_box()
+    return FrameRow{id:id,dir:dir,area:Aabb.of(x0,y0,z0,x1,y1,z1)}
+}
+pub fn main(){
+    var rows:List<FrameRow>=[]
+    var id=1
+    // 108 anchors x6 face groups; the first member of each group and
+    // then the second members in reverse physical source order.
+    for y in [66,68,70]{for z in [2,4,6,8,10,12]{for x in [2,4,6,8,10,12]{for dir in 0..6{
+        rows.push(rectangle(x,y,z,dir,FRAME,id));id+=1
+    }}}}
+    for y in [70,68,66]{for z in [12,10,8,6,4,2]{for x in [12,10,8,6,4,2]{for dir in [5,4,3,2,1,0]{
+        rows.push(rectangle(x,y,z,dir,GLOW_FRAME,id));id+=1
+    }}}}
+    var visits:i64=0
+    var breaks=0
+    for i in 0..rows.len(){
+        let row=rows[i]
+        var blocked=false
+        var queried=0
+        // Exact source geometry and direction filter; this is the old
+        // scan's observation count, not a benchmark of the native index.
+        for j in 0..rows.len(){
+            let other=rows[j]
+            if not other.live{continue}
+            queried+=1
+            if i!=j and other.dir==row.dir and other.area.intersects(row.area.min_x,row.area.min_y,row.area.min_z,
+                    row.area.max_x,row.area.max_y,row.area.max_z){
+                blocked=true
+                break
+            }
+        }
+        visits+=i64(queried)
+        if blocked{rows[i].live=false;breaks+=1}
+        println("check {row.id} {if blocked{1}else{0}} {queried}")
+    }
+    for row in rows{if row.live{println("survive {row.id}")}}
+    println("total {rows.len()} {breaks} {visits}")
+}

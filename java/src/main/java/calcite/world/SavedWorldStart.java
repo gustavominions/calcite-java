@@ -2254,6 +2254,19 @@ public final class SavedWorldStart implements AutoCloseable {
                             ||!LegacyProtoCompletion.lateWritable(after,realm.bounds())
                             ||!LateProtoDecoration.retainsMetadata(before,after))
                         throw new IOException("invalid late feature-stage border replacement: "+at);
+                    if(before.tag().children().containsKey("retrogen")){
+                        if(delta.marked()==null||!delta.marked().matches(center,delta,dimension,expectedSettings)
+                                ||!unkeyed||savedStructures||!guardedRetrogenOwner()||rescue!=null
+                                ||Math.abs((long)at.x()-center.x())>1||Math.abs((long)at.z()-center.z())>1)
+                            throw new IOException("invalid marked late retrogen receipt: "+at);
+                        for(String key:List.of("PostProcessing","block_ticks","fluid_ticks"))
+                            if(!Objects.equals(before.tag().children().get(key),after.tag().children().get(key)))
+                                throw new IOException("marked late retrogen altered pending work: "+at);
+                        if(pendingPois.containsKey(at)||VoidChunkFrontier.read(poi,at).isPresent()||VoidChunkFrontier.read(entities,at).isPresent()
+                                ||!Files.notExists(poi.resolve(at.externalFilename()),NOFOLLOW_LINKS)
+                                ||!Files.notExists(entities.resolve(at.externalFilename()),NOFOLLOW_LINKS))
+                            return Optional.empty();
+                    }else if(delta.marked()!=null)throw new IOException("marked late receipt for ordinary border: "+at);
                     var current=VoidChunkFrontier.read(region,at);
                     if(current.isEmpty())return Optional.empty();
                     // A server-owned newer partial save's timestamps and stage survive

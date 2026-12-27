@@ -164,6 +164,7 @@ public final class StockProductionHeadlessFrameFixture {
             reserved(save,39);turns(items,COMP,1,202);reserved(save,39);
             eq(disk.read(COMP).entities(),List.of(row(body(COMP,0,1,false,false))),"unproved output receiver retained");
             eq(items.views().size(),0,"no unproved birth");
+            eq(items.headlessFrameIndexRows(COMP),0,"unproved output no retained spatial owner");
         }
         try(var hold=held(owner,STALE)){
             reserved(save,40);turns(items,STALE,1,100);
@@ -172,6 +173,7 @@ public final class StockProductionHeadlessFrameFixture {
             turns(items,STALE,101,202);reserved(save,40);
             eq(disk.read(STALE).entities(),List.of(replacement),"stale physical frame survives unproved old owner");
             eq(items.views().size(),0,"no stale item birth");
+            eq(items.headlessFrameIndexRows(STALE),0,"stale physical receipt retires its spatial key");
         }
         // Three broken unsupported, one duplicate, three later survivors,
         // six audible drops =13 native break sound draws.
