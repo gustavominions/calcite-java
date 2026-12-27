@@ -251,6 +251,43 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return FreshStockDecoration.zeroStructureRetrogen(pos,noise,seed,level,source,surfaces,carvers,facts,structureAssets,neighbors);
     }
 
+    /** A native already-lit upgrading body has no terrain/structure/feature
+     * step left. Admit positive structure influence only when its center
+     * metadata and entire native start window match the actual stock engine.
+     * No fresh placement, terrain generation or mob-generation code is called. */
+    FreshWorldTerrain.StructureProof proveStructuredLitRetrogen(ChunkNbtDocument center,
+                    List<ChunkNbtDocument> physical,SavedChunkFeed.Dimension bounds)throws IOException{
+        if(kind!=Kind.NOISE||!dimension.equals("minecraft:overworld")||!dimensionType.equals("minecraft:overworld")
+                ||!sky||!structures||structureAssets==null||!noise.equals("minecraft:overworld")
+                ||!LegacyProtoCompletion.structuredLitRetrogenSource(center,bounds))
+            throw new UnsupportedOperationException("structured lit retrogen requires matching stock structure owner");
+        var at=center.position();
+        int limit=30_000_000>>4;
+        if(at.x()<-limit+8||at.x()>=limit-8||at.z()<-limit+8||at.z()>=limit-8)
+            throw new UnsupportedOperationException("structured lit retrogen proof crosses world boundary");
+        var docs=new java.util.HashMap<ChunkPos,ChunkNbtDocument>();
+        for(var doc:physical)if(docs.putIfAbsent(doc.position(),doc)!=null)
+            throw new UnsupportedOperationException("duplicate structured lit retrogen source");
+        var actual=FreshWorldTerrain.withStructures(noise,seed,level,source,surfaces,carvers,
+                structureAssets.assets(),structureAssets.pools());
+        var proof=actual.structureProof(at);
+        if(!proof.adapted()||!proof.structures().equals(center.tag().children().get("structures")))
+            throw new UnsupportedOperationException("structured lit retrogen center influence differs from stock proof");
+        for(int z=at.z()-8;z<=at.z()+8;z++)for(int x=at.x()-8;x<=at.x()+8;x++){
+            var pos=new ChunkPos(x,z);var doc=docs.get(pos);
+            if(doc==null||!new calcite.wire.NbtCodec.IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1)
+                    .equals(doc.tag().children().get("DataVersion"))
+                    ||(pos.equals(at)?!Objects.equals(doc.tag().children().get("structures"),center.tag().children().get("structures"))
+                        :!SavedTerrainColumns.full(doc))
+                    ||!LegacyProtoCompletion.structuredFields(doc.tag().children().get("structures")))
+                throw new UnsupportedOperationException("structured lit retrogen needs a complete physical 17x17 slot at "+pos);
+            var physicalStarts=((calcite.wire.NbtCodec.CompoundTag)doc.tag().children().get("structures")).children().get("starts");
+            if(!actual.savedStarts(pos).equals(physicalStarts))
+                throw new UnsupportedOperationException("structured lit retrogen saved starts differ from stock proof at "+pos);
+        }
+        return proof;
+    }
+
     @Override public Cohort resumeStrictLegacyBorder(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
         if(!guardedPreTerrainOwner()||neighbors.stream().noneMatch(doc->doc.position().equals(pos)
                 &&LegacyProtoCompletion.strictLegacyBorderInput(doc,level.minY(),level.height()/16)))

@@ -64,3 +64,49 @@ level33 admission preserve those same bytes and queues. A canceled or
 foreign owner, six malformed light/metadata/entity/quart cases and a
 positive original-mob seed do not publish a replacement. All previously
 marked and unlit retrogen paths retain their independent regressions.
+
+## CAL-3243: positive stock structure influence after light
+
+Native `server/chunk_jobs.calx::lit_as_saved` leaves the saved
+terrain/rest alone; for an upgrading body, it sets no initial-mob
+step (`mobs and unspawned and not upgrading`). A current stock
+Overworld LIGHT or SPAWN below-zero source that has already reached
+its lit stage can therefore retain real positive structure data
+without placing a structure again.
+
+The demanded FULL storage owner now admits only the typed
+past-SPAWN lit source (LIGHT targeting SPAWN/FULL, SPAWN targeting
+FULL), exact existing stock settings/registry/generator, no saved
+block entities or mobs, and a canonical physical body. Its actual
+stock structure engine must prove nonzero density adaptation and
+exact saved center starts/references. In the native 8-chunk radius,
+each of the 289 physical current slots must be present, the 288
+neighbors must already be FULL, the structure envelope must be
+canonical, and each physical start map must equal the actual
+stock engine's starts at that slot. The center's references
+are compared to the exact engine result; the other slots'
+references are retained, not recomputed or used as authority.
+This verifies the physical source of the center's immutable
+influence, not a newly generated terrain claim. No terrain,
+feature, light or mob step is invoked, and no new tickets are
+acquired. The saved starts loader may not rewrite that source
+during promotion. The existing compare-before-write and
+withdrawn FULL demand guard still apply.
+
+`StructuredLitRetrogenResumeTest` uses actual seed-42 fixed
+plains structure generation: a village start/ref and positive
+stock density adaptation at (9,11), real terrain and lighting
+from the stock owner, then an authored already-settled old save.
+The 288 neighbor FULL Anvil slots contain actual matching stock
+starts and references, with benign authored terrain. Three
+physical LIGHT→SPAWN/FULL and SPAWN→FULL promotions retain exactly
+70,311 FULL NBT bytes and 25,732 packet bytes, including old
+terrain, light, structure fields and unrelated retained tags.
+The cold reloads and every one of the 288 neighboring slot bytes
+match. Eight controls refuse or leave the source unchanged:
+unlit, saved mob, reached target, withdrawn demand, wrong
+generator, missing outer slot, altered outer start and wrong
+center reference. This does not admit noncanonical historical
+start geometry, positive unlit/preterrain structure placement,
+pending block entities, custom providers or a new border-only
+holder. No native executable or live performance claim.

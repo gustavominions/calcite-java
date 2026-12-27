@@ -156,6 +156,13 @@ public final class FreshWorldTerrain {
         return new StockStructurePlacement(assets,starts.placementView(),templates,facts,region,position,seed);
     }
 
+    /** The native reference window consults starts owned by each physical slot. */
+    CompoundTag savedStarts(ChunkPos position) {
+        requireBounds(position);
+        if(starts==null)throw new IllegalStateException("structure generation is disabled");
+        return StructureStarts.keyedTags(starts.startsAt(position.x(),position.z()));
+    }
+
     CompoundTag savedStructures(ChunkPos position) {
         requireBounds(position);
         if(starts==null) throw new IllegalStateException("structure generation is disabled");

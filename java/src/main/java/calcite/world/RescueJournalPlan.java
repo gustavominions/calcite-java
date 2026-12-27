@@ -77,11 +77,13 @@ final class RescueJournalPlan {
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
                 String fingerprint,List<String> oversizedTerrain,String allPastMark,String timedPastMark,
-                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest) {
+                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest,Set<String> timedOversizedNewer) {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain);
-            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); }
+            markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=Set.copyOf(timedOversizedNewer); }
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
         boolean mixedTimed(){return timedWitness!=null&&!files.isEmpty()&&!regions.isEmpty();}
+        boolean timedOversized(){return timedWitness!=null&&!oversizedTerrain.isEmpty();}
+        boolean timedTerrainWitness(){return mixedTimed()||timedOversized();}
         // Homogeneous historical sidecars retain their exact format. The
         // mixed cut binds every admitted original file AND every targeted
         // ordinary terrain slot's original encoded record.
@@ -89,21 +91,25 @@ final class RescueJournalPlan {
             var keys=new HashSet<String>();
             for(var row:files)keys.add(row.key());
             if(timedClockBackupDigest!=null)keys.add(CLOCK_BACKUP);
-            if(mixedTimed())for(var region:regions)for(var edit:region.edits())
+            if(timedTerrainWitness())for(var region:regions)for(var edit:region.edits())
                 keys.add(terrainKey(region.folder(),edit.position()));
             return Set.copyOf(keys);
         }
         Plan withTimed(RescuePastMarks.Timed witness){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest);
+                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest,timedOversizedNewer);
         }
         Plan withOlder(List<String> selection){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest,timedOversizedNewer);
+        }
+        Plan withTimedOversizedNewer(Set<String> newer){
+            return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,timedFiles,timedClockBackupDigest,newer);
         }
         Plan withTimedFiles(Map<String,String> witnesses){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest,timedOversizedNewer);
         }
     }
 
@@ -163,6 +169,7 @@ final class RescueJournalPlan {
         var saverKnown = new HashSet<String>();
         var latest = new LinkedHashMap<String,Seen>();
         var oversized=new LinkedHashMap<String,Long>();
+        var timedOversizedSeen=new HashSet<String>();
         Log previous = null;
         String allPastMark=null,timedPastMark=null,timedClockBackupDigest=null;
         long tick = 0, batches = 0, torn = 0;
@@ -218,8 +225,9 @@ final class RescueJournalPlan {
                             // Timed stock families have distinct exact
                             // validators: inline terrain, UUID primaries and
                             // explicitly bound canonical saved-data owners.
-                            // Other file classes, all-past metadata, external
-                            // and oversized records stay unadmitted.
+                            // Other file classes, all-past metadata and external
+                            // records stay unadmitted. A narrow timed newest
+                            // oversized cut needs an existing readable prior.
                             boolean terrain=target.kind==Kind.TERRAIN&&payload.length<=255L*AnvilRegionFile.SECTOR_BYTES;
                             boolean player=timedPastMark!=null&&target.kind==Kind.PLAYER;
                             boolean saved=timedPastMark!=null&&target.kind==Kind.SAVED&&timedSavedKind(key)!=null;
@@ -228,7 +236,12 @@ final class RescueJournalPlan {
                         }
                         try { validate(target,payload,mark!=null&&timedPastMark!=null?timedSavedKind(key):null); }
                         catch(AnvilCompression.SizeLimit quota){
-                            if(mark!=null)throw unsupportedMark(log.name,mark);
+                            if(mark!=null){
+                                if(timedPastMark==null||target.kind!=Kind.TERRAIN||!ordinaryTimedOversizedFolder(target.folder)
+                                        ||latest.get(key)==null||Long.compareUnsigned(latest.get(key).tick,record.tick())>=0)
+                                    throw unsupportedMark(log.name,mark);
+                                timedOversizedSeen.add(key);
+                            }
                             // CAL-3208: only the explicit gzip/deflate inflated stream limit of terrain.
                             // Framing/CRC, target, journal kind and compressed-size cap passed.
                             // Other validation, including independent NBT limits and pre-limit stream errors, is unchanged.
@@ -277,6 +290,10 @@ final class RescueJournalPlan {
                 }
             }
         }
+        if(timedPastMark!=null&&!timedOversizedSeen.isEmpty()&&(!timedOversizedSeen.equals(oversized.keySet())
+                ||!latest.keySet().containsAll(oversized.keySet())
+                ||latest.values().stream().anyMatch(row->row.target.kind!=Kind.TERRAIN||!ordinaryTimedOversizedFolder(row.target.folder))))
+            throw unsupportedMark(previous.name,timedPastMark);
         if(timedPastMark!=null&&latest.keySet().stream().anyMatch(RescueJournalPlan::pairedMetadataKey)
                 &&(!pairedMetadata(latest.keySet())||timedClockBackupDigest==null))
             throw unsupportedMark(previous.name,timedPastMark);
@@ -303,7 +320,13 @@ final class RescueJournalPlan {
         return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
                 oversized.keySet().stream().sorted().toList(),allPastMark,timedPastMark,null,
                 allPastMark==null&&timedPastMark==null?List.of():List.copyOf(latest.keySet()),
-                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest);
+                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of());
+    }
+
+    private static boolean ordinaryTimedOversizedFolder(String folder){
+        return "dimensions/minecraft/overworld/region".equals(folder)
+                ||"dimensions/minecraft/the_nether/region".equals(folder)
+                ||"dimensions/minecraft/the_end/region".equals(folder);
     }
 
     private static IOException unsupportedMark(String journal,String mark){

@@ -40,12 +40,13 @@ final class StockRescueReplay implements AutoCloseable {
         Report { oversized=List.copyOf(oversized); older=List.copyOf(older); }
     }
     record Preview(long batches, long tick, long tornBytes, int files, int records, int newRegions,
-                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness,Map<String,String> timedFiles) {
-        Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); }
+                   List<LargeTerrain> oversized,List<String> older,RescuePastMarks.Timed timedWitness,Map<String,String> timedFiles,java.util.Set<String> timedOversizedNewer) {
+        Preview { oversized=List.copyOf(oversized); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); timedOversizedNewer=java.util.Set.copyOf(timedOversizedNewer); }
     }
-    record TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests) {
-        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older){this(witness,older,Map.of());}
-        TimedSelection { java.util.Objects.requireNonNull(witness); older=java.util.Set.copyOf(older); fileDigests=Map.copyOf(fileDigests); }
+    record TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests,java.util.Set<String> oversizedNewer) {
+        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older){this(witness,older,Map.of(),java.util.Set.of());}
+        TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests){this(witness,older,fileDigests,java.util.Set.of());}
+        TimedSelection { java.util.Objects.requireNonNull(witness); older=java.util.Set.copyOf(older); fileDigests=Map.copyOf(fileDigests); oversizedNewer=java.util.Set.copyOf(oversizedNewer); }
     }
     private record FileTarget(Path path, byte[] bytes, boolean changed,String beforeDigest) {}
     private record RegionTarget(Path folder, int x, int z) {
@@ -213,6 +214,10 @@ final class StockRescueReplay implements AutoCloseable {
                 before.keep(key.path());
                 for(var edit:planned.chunks)if(edit.changed())before.keep(key.folder.resolve(edit.position.externalFilename()));
             }
+            if(ready.plan.timedOversized()){
+                StorageProviderPin.requireAnvil(world);
+                requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),new java.util.HashSet<>());
+            }
             recordWrites += publishRegion(key,planned,timestamp,witness);
 
         }
@@ -244,12 +249,31 @@ final class StockRescueReplay implements AutoCloseable {
                 for(var target:ready.regions.keySet())before.keep(target.path());
                 for(var row:ready.files)before.keep(row.path());
                 if(ready.plan.timedClockBackupDigest()!=null)verifyCompletedTimedMetadata(ready);
+                if(ready.plan.timedOversized())verifyCompletedTimedOversized(ready);
             }
             syncBeforeRetirement(ready,true);
         }
         if(ready.plan.timedClockBackupDigest()!=null)verifyCompletedTimedMetadata(ready);
+        if(ready.plan.timedOversized())verifyCompletedTimedOversized(ready);
         uncertain = false;
         return new Report(new Applied(fileWrites,recordWrites),ready.oversized,ready.plan.older());
+    }
+
+    private void verifyCompletedTimedOversized(Prepared ready)throws IOException{
+        StorageProviderPin.requireAnvil(world);
+        var checked=new java.util.HashSet<Path>();
+        for(var entry:ready.regions.entrySet()){
+            var key=entry.getKey();
+            requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),checked);
+            requireDirectories(world,key.folder());
+            requireRegular(key.path());requireUnshared(key.path());
+            try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){
+                if(!region.diagnostics().isEmpty())throw new IOException("native timed oversized region header changed");
+                for(var edit:entry.getValue().chunks())
+                    if(region.isExternal(edit.position())||!Arrays.equals(edit.record(),region.readJournalRecord(edit.position()).orElse(null)))
+                        throw new IOException("native timed oversized terrain changed before retirement: "+edit.position());
+            }
+        }
     }
 
     private void verifyCompletedTimedMetadata(Prepared ready)throws IOException{
@@ -305,7 +329,7 @@ final class StockRescueReplay implements AutoCloseable {
             for (var chunk : region.chunks) if (chunk.changed()) records++;
         }
         var plan = ready.plan;
-        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness(),plan.timedFiles());
+        return new Preview(plan.batches(),plan.tick(),plan.tornBytes(),files,records,newRegions,ready.oversized,plan.older(),plan.timedWitness(),plan.timedFiles(),plan.timedOversizedNewer());
     }
 
     private static Prepared prepare(Path world, String level, Map<String,byte[]> journals, boolean privateCopy)
@@ -331,7 +355,12 @@ final class StockRescueReplay implements AutoCloseable {
         if(selection!=null&&(!selection.witness().equals(plan.timedWitness())||
                 !plan.markedKeys().containsAll(selection.older())))
             throw new IOException("native timed written-past mark/selection differs from its persisted plan");
+        if(selection!=null&&(!plan.oversizedTerrain().containsAll(selection.oversizedNewer())
+                ||!selection.older().containsAll(selection.oversizedNewer())
+                ||!plan.timedOversized()&&!selection.oversizedNewer().isEmpty()))
+            throw new IOException("native timed oversized newer selection differs");
         var retained=new java.util.HashSet<String>();
+        var oversizedNewer=new java.util.HashSet<String>();
         var files = new ArrayList<FileTarget>();
         var fileDigests=new LinkedHashMap<String,String>();
         if(selection!=null&&!plan.timedWitnessKeys().equals(selection.fileDigests().keySet()))
@@ -435,7 +464,26 @@ final class StockRescueReplay implements AutoCloseable {
                             // previous write may now have a time after the mark.
                             boolean keep=plan.allPastMark()!=null||(selection!=null?selection.older().contains(journalKey):
                                     (long)region.timestamp(edit.position())>=plan.timedWitness().second());
-                            if(plan.mixedTimed()){
+                            if(plan.timedOversized()&&edit.newestOversized()){
+                                // Native only asks whether the newest omitted
+                                // record is already saved where the readable
+                                // fallback will not go back. A previously
+                                // restored fallback's later header is not
+                                // evidence of that newest record.
+                                boolean newer=selection==null?keep:selection.oversizedNewer().contains(journalKey);
+                                if(selection!=null&&keep&&newer!=((long)region.timestamp(edit.position())>=plan.timedWitness().second()))
+                                    throw new IOException("native timed oversized retained header classification changed: "+journalKey);
+                                if(newer){
+                                    oversized.remove(journalKey);
+                                    oversizedNewer.add(journalKey);
+                                }else{
+                                    if(selection==null)keep=newerSavedTerrain(edit.position(),before.record(),record);
+                                    else if(keep&&!newerSavedTerrain(edit.position(),before.record(),record))
+                                        throw new IOException("native timed oversized retained fallback time differs: "+journalKey);
+                                    oversized.put(journalKey,!keep);
+                                }
+                            }
+                            if(plan.timedTerrainWitness()){
                                 String beforeHash=SavedWorldWritePlan.digest(before.record());
                                 String original=selection==null?beforeHash:selection.fileDigests().get(journalKey);
                                 // With a persisted mixed cut, a later timestamp
@@ -450,7 +498,7 @@ final class StockRescueReplay implements AutoCloseable {
                             }
                             if(keep){record=before.record();retained.add(journalKey);}
                         }
-                        if(edit.newestOversized()){
+                        if(edit.newestOversized()&&!plan.timedOversized()){
                             String journalKey=batch.folder()+"/c."+edit.position().x()+"."+edit.position().z()+".chunk";
                             boolean keep=newerSavedTerrain(edit.position(),before.record(),record);
                             oversized.put(journalKey,!keep);
@@ -476,7 +524,9 @@ final class StockRescueReplay implements AutoCloseable {
         if(plan.markedPast()){
             if(selection!=null&&!retained.equals(selection.older()))
                 throw new IOException("native timed written-past selection changed");
-            plan=plan.withOlder(plan.markedKeys().stream().filter(retained::contains).toList()).withTimedFiles(fileDigests);
+            if(selection!=null&&!oversizedNewer.equals(selection.oversizedNewer()))
+                throw new IOException("native timed oversized newer selection changed");
+            plan=plan.withOlder(plan.markedKeys().stream().filter(retained::contains).toList()).withTimedFiles(fileDigests).withTimedOversizedNewer(oversizedNewer);
         }
         return new Prepared(plan,files,regions,oversized.entrySet().stream()
                 .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList());

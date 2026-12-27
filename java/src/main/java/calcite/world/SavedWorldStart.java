@@ -1842,8 +1842,27 @@ public final class SavedWorldStart implements AutoCloseable {
                             promotion=lit;
                         }
                     }
+                    boolean positiveLit=promotion.isEmpty()&&zeroStructureOwner()
+                            &&LegacyProtoCompletion.structuredLitRetrogenSource(normalized,realm.bounds());
+                    if(positiveLit){
+                        // Native lit_as_saved retains all terrain/light/starts and
+                        // skips the original mob step for an upgrading chunk.
+                        // The same demanded FULL owner checks the known physical
+                        // reference window; it never acquires generation tickets.
+                        if(!(generator instanceof StockWorldGeneration stock)
+                                ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings()))
+                            throw new IOException("structured lit retrogen requires its stock generation owner");
+                        if(!Arrays.equals(original.bytes(),normalized.bytes()))
+                            throw new IOException("structured lit retrogen requires a canonical physical source");
+                        var physical=neighbors(at,true);
+                        var proof=stock.proveStructuredLitRetrogen(normalized,physical,realm.bounds());
+                        promotion=LegacyProtoCompletion.promoteStructuredLitRetrogen(normalized,realm.bounds(),proof);
+                        if(promotion.isEmpty())throw new IOException("structured lit retrogen proof did not match its source");
+                    }
                     if(promotion.isPresent()) {
                         var promoted=canonicalStarts(promotion.orElseThrow());
+                        if(positiveLit&&!promoted.tag().equals(promotion.orElseThrow().tag()))
+                            throw new IOException("structured lit retrogen would change its old starts");
                         NamedTransfer transfer=null;
                         if(!named.isEmpty()){
                             var prior=stockEntityStorage(dimension).read(at);

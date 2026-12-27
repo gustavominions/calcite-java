@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Summarize the audited native-history ledger; not a server parity score."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+
+STATES = {
+    "partial", "audited_gap", "audited_native_qa", "verified_focused_behavior",
+    "synced_non_java", "deferred_perf", "verified_existing_behavior",
+}
+EVIDENCE = {"partial", "verified_focused_behavior", "verified_existing_behavior"}
+PENDING = {"partial", "audited_gap"}
+
+
+def summarize(ledger):
+    rows = ledger["commits"]
+    total = ledger["native_history_synced"]
+    if not isinstance(total, int) or total < 1 or total != len(rows) or len({row["commit"] for row in rows}) != total:
+        raise ValueError("native revision inventory is not unique and complete")
+    counts = Counter(row["functional_port_audit"] for row in rows)
+    unknown = counts.keys() - STATES
+    if unknown:
+        raise ValueError(f"unknown audit states: {sorted(unknown)}")
+    evidence = sum(counts[state] for state in EVIDENCE)
+    pending = sum(counts[state] for state in PENDING)
+    paths = {
+        path for row in rows if row["functional_port_audit"] in PENDING
+        for path in row["paths"]
+        if path.startswith("src/") and not path.startswith("src/test/")
+        and path.endswith(".calx")
+    }
+    return {
+        "native_base": ledger["native_base"],
+        "native_head": ledger["native_head"],
+        "revisions": total,
+        "revisions_with_some_functional_evidence": evidence,
+        "evidence_percent": round(100 * evidence / total, 2),
+        "verified_focused_or_existing": counts["verified_focused_behavior"] + counts["verified_existing_behavior"],
+        "partial": counts["partial"],
+        "audited_gap": counts["audited_gap"],
+        "functional_revisions_pending": pending,
+        "distinct_native_production_calx_paths_touched_by_pending": len(paths),
+        "native_qa": counts["audited_native_qa"],
+        "non_java": counts["synced_non_java"],
+        "deferred_performance": counts["deferred_perf"],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ledger", type=Path, default=Path(__file__).resolve().parent.parent / "docs/upstream/0a957126-delta.json")
+    parser.add_argument("--json", action="store_true", help="emit machine-readable counts")
+    args = parser.parse_args()
+    status = summarize(json.loads(args.ledger.read_text(encoding="utf-8")))
+    if args.json:
+        print(json.dumps(status, indent=2, sort_keys=True))
+        return
+    print(f"native {status['native_base'][:8]} .. {status['native_head'][:8]}")
+    print(f"functional evidence: {status['revisions_with_some_functional_evidence']}/{status['revisions']} ({status['evidence_percent']:.2f}%)")
+    print(f"verified focused/existing: {status['verified_focused_or_existing']}")
+    print(f"remaining functional revisions: {status['functional_revisions_pending']} "
+          f"({status['partial']} partial, {status['audited_gap']} gaps)")
+    print(f"pending revisions touch {status['distinct_native_production_calx_paths_touched_by_pending']} distinct native production .calx paths")
+    print(f"separate: {status['native_qa']} native QA, {status['non_java']} non-Java, {status['deferred_performance']} performance")
+    print("evidence coverage is not full port completion, a Java file count, or official-client parity")
+
+
+if __name__ == "__main__":
+    main()

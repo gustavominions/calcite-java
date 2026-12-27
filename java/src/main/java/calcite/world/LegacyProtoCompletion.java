@@ -459,6 +459,16 @@ final class LegacyProtoCompletion {
     /** CAL-3243: a valid lit-only retrogen is upgrading, so native lit_as_saved
      * skips its initial-mob step. This does not admit an unlit or custom chunk. */
     static boolean litRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return litRetrogen(doc,dim,false);
+    }
+
+    /** Shape only; a positive structure body still needs the actual stock
+     * immutable start/ref proof supplied by its owning generator. */
+    static boolean structuredLitRetrogenSource(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return litRetrogen(doc,dim,true);
+    }
+
+    private static boolean litRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean structured){
         if(dim.minY()!=-64||dim.sections()!=24||!dim.hasSky())return false;
         var f=doc.tag().children();
         String stage=path(f.get("status"));
@@ -466,7 +476,8 @@ final class LegacyProtoCompletion {
                 ||!new IntTag(dim.minSection()).equals(f.get("yPos"))
                 ||!new ByteTag((byte)1).equals(f.get("isLightOn"))
                 ||!(f.get("retrogen") instanceof CompoundTag r)||!pastSpawnRetrogen(r)
-                ||!emptyStructures(f.get("structures")))return false;
+                ||(structured?emptyStructures(f.get("structures"))||!structuredFields(f.get("structures"))
+                    :!emptyStructures(f.get("structures"))))return false;
         var raw=r.children();
         if(!stage.equals("light")&&!(stage.equals("spawn")&&path(raw.get("target_status")).equals("full")))return false;
         if(!new ByteTag((byte)1).equals(raw.get("has_below_zero_retrogen"))
@@ -529,6 +540,23 @@ final class LegacyProtoCompletion {
             for(int y=dim.minSection();y<dim.minSection()+dim.sections();y++)if(!seen.contains(y))return false;
         }catch(IllegalArgumentException invalid){return false;}
         return true;
+    }
+
+    /** Exact canonical saved structure envelope, not a decoded-start admission. */
+    static boolean structuredFields(Tag tag){
+        if(!(tag instanceof CompoundTag c)||!c.children().keySet().equals(Set.of("starts","References"))
+                ||!(c.children().get("starts") instanceof CompoundTag starts)
+                ||!(c.children().get("References") instanceof CompoundTag refs))return false;
+        for(var value:starts.children().values())if(!(value instanceof CompoundTag))return false;
+        for(var value:refs.children().values())if(!(value instanceof LongArrayTag words)||words.value().length==0)return false;
+        return true;
+    }
+
+    static Optional<ChunkNbtDocument> promoteStructuredLitRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,
+                                                                  FreshWorldTerrain.StructureProof proof){
+        return structuredLitRetrogenSource(doc,dim)&&proof!=null&&proof.position().equals(doc.position())
+                &&proof.adapted()&&proof.structures().equals(doc.tag().children().get("structures"))
+                ?Optional.of(litToFull(doc)):Optional.empty();
     }
 
     static Optional<ChunkNbtDocument> promoteLitRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){

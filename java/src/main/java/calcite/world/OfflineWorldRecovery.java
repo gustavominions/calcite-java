@@ -173,7 +173,7 @@ public final class OfflineWorldRecovery {
             // is retained on any failure. Use the source's first exact selection
             // and preserve the timed mark mtime in the new copy.
             var timed=preview==null?null:preview.timedWitness();
-            var selection=timed==null?null:new StockRescueReplay.TimedSelection(timed,java.util.Set.copyOf(preview.older()),preview.timedFiles());
+            var selection=timed==null?null:new StockRescueReplay.TimedSelection(timed,java.util.Set.copyOf(preview.older()),preview.timedFiles(),preview.timedOversizedNewer());
 
             createPrivateDirectory(copy);
             var incomplete = copy.resolve(INCOMPLETE);

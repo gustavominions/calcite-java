@@ -4,6 +4,19 @@ The default original Calcite reference is `2246d8100a78d9ab7784a3907e5d95fb0e051
 The separately pinned synced reference is `faf2c24c2dcfba01d0c4c6195a942c7e0902e8f1`.
 Functional equivalence comes first. Performance is a later, separately measured target.
 
+### Current source-history port: native `0a957126`
+
+The native source-history audit after the sync from `6dcf75e8` is kept
+in [the 112-revision delta ledger](upstream/0a957126-delta.json).
+Run `python3 java/tools/port-status.py` (or `--json`) from the repository
+root for its current verified counts. A partial revision has some
+functional evidence but still has unported behavior. The percentage of
+revisions with evidence is not a completed-port percentage, and the
+distinct affected Calx paths are not missing Java files. The historical
+sealed-case ledger below is a separate measurement from an older
+native reference. Neither metric alone proves stock client playability
+or whole-server performance.
+
 ### Datapack function checkpoint, `2cf517a49`
 
 The server now loads world-pack functions and tags, expands compound macros,
