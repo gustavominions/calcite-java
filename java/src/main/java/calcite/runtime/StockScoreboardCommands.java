@@ -178,6 +178,16 @@ public final class StockScoreboardCommands {
         }
         return Optional.empty();
     }
+    private static CompoundTag newObjective(String name,String criteria,Tag shown){
+        // Native objective_tag omits the dummy criterion and integer
+        // render defaults. add_objective selects hearts for health.
+        var fields=new HashMap<String,Tag>();
+        fields.put("Name",new StringTag(name));
+        if(!criteria.equals("dummy"))fields.put("CriteriaName",new StringTag(criteria));
+        fields.put("DisplayName",shown);
+        if(criteria.equals("health"))fields.put("RenderType",new StringTag("hearts"));
+        return new CompoundTag(fields);
+    }
     private static ObjectiveView view(String name,CompoundTag obj) {
         return new ObjectiveView(title(obj,name),str(obj,"RenderType","").equals("hearts")?Render.HEARTS:Render.INTEGER,
                 formatOnWire(obj.children().get("format")));
@@ -430,14 +440,18 @@ public final class StockScoreboardCommands {
         return true;
     }
     private static CompoundTag newOperationScore(ScoreKey key,int value,Tag display){
-        // Native score_tag: default zero omitted, locked true, with the
+        return newStaticScore(key,value,true,display,null);
+    }
+    private static CompoundTag newStaticScore(ScoreKey key,int value,boolean locked,Tag display,Tag format){
+        // Native score_tag: default zero/unlocked fields omitted, with
         // actual JavaHashMap field order rather than unspecified Map.of.
         var fields=new HashMap<String,Tag>();
         fields.put("Name",new StringTag(key.holder));
         fields.put("Objective",new StringTag(key.objective));
         if(value!=0)fields.put("Score",new IntTag(value));
-        fields.put("Locked",new ByteTag((byte)1));
+        if(locked)fields.put("Locked",new ByteTag((byte)1));
         if(display!=null)fields.put("display",display);
+        if(format!=null)fields.put("format",format);
         return new CompoundTag(fields);
     }
     private static boolean ordinaryOperationTarget(String token){
@@ -524,20 +538,6 @@ public final class StockScoreboardCommands {
             default -> false;
         };
     }
-    private static TranslatableText.Text formattedObjective(String name,CompoundTag object) {
-        var component=title(object,name);
-        var fields=new LinkedHashMap<String,Tag>();
-        if(component instanceof CompoundTag compound)fields.putAll(compound.children());
-        else if(component instanceof StringTag literal)fields.put("text",literal);
-        else {
-            fields.put("text",new StringTag(""));
-            fields.put("extra",component);
-        }
-        fields.put("hover_event",new CompoundTag(Map.of("action",new StringTag("show_text"),
-                "value",new StringTag(name))));
-        return new TranslatableText.Text(new TranslatableText("chat.square_brackets",Optional.empty(),
-                List.of(new TranslatableText.Text(new CompoundTag(fields)))).toNbt());
-    }
     // Native ComponentUtils.formatList: literal siblings stay strings in
     // the mixed NbtOps list, while only the separators carry gray style.
     // Unlike the older flattened text, each objective keeps its own hover.
@@ -590,14 +590,31 @@ public final class StockScoreboardCommands {
                 List.of(new TranslatableText.Text(listingHover(shown,name)))).toNbt());
     }
     private TranslatableText.Text listingHolder(String target,String holder,List<PreparedCohortService.Player> players){
-        // A literal fake/offline name has no native getFeedbackDisplayName
-        // decoration. Reuse the already admitted live player's name view.
+        // Ordinary static holders now have the source-native component
+        // shape; keep the previous dynamic listing projection otherwise.
+        if(ordinaryOperationTarget(target))return scoreFeedbackHolder(target,holder,players);
         if(!target.startsWith("#"))for(var p:players)if(p.name().equals(holder)){
             var names=StockChatNames.context(chatData(),players,ignored->Optional.empty());
             var shown=names.player(p);
             if(shown.isPresent())return new TranslatableText.Text(listingHover(shown.orElseThrow(),holder));
         }
         return text(holder);
+    }
+    private TranslatableText.Text scoreFeedbackHolder(String target,String holder,List<PreparedCohortService.Player> players){
+        // Native HolderFound.feedback: an already selected live static
+        // player gets their shown name with feedback hover, whereas * and
+        // literal fake/offline holders always remain plain. Unsupported
+        // dynamic shapes retain their previous literal presentation.
+        if(target.equals("*")||target.startsWith("#")||!ordinaryOperationTarget(target)||teams==null)return text(holder);
+        PreparedCohortService.Player picked=null;
+        for(var player:players)if(player.name().equals(holder)){
+            if(picked!=null)return text(holder);
+            picked=player;
+        }
+        if(picked==null)return text(holder);
+        var team=teams.membership(holder);
+        if(team!=null&&!team.mutable())return text(holder);
+        return new TranslatableText.Text(listingHover(scorePlayerDisplay(picked,team),holder));
     }
     private Optional<List<byte[]>> trigger(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
@@ -632,7 +649,7 @@ public final class StockScoreboardCommands {
         if(changed&&tracked().contains(name))
             access.broadcast(List.of(new SetScore(source.name(),name,after,
                     Optional.ofNullable(updated.children().get("display")),formatOnWire(updated.children().get("format"))).encode()));
-        var formatted=formattedObjective(name,objective);
+        var formatted=listingObjective(name,objective);
         return action.equals("simple")?reply(feedback,false,"commands.trigger.simple.success",formatted):
                 reply(feedback,false,"commands.trigger."+action+".success",formatted,number(amount));
     }
@@ -828,7 +845,7 @@ public final class StockScoreboardCommands {
             boolean fresh=before==null;
             if(fresh)before=with(newScore(h,name),"Score",null);
             if(isName&&!fresh&&java.util.Objects.equals(before.children().get(key),visual))continue;
-            var next=with(before,key,visual);
+            var next=fresh?newStaticScore(scoreKey,0,true,isName?visual:null,isName?null:visual):with(before,key,visual);
             edits.put(scoreKey,next);
             if(tracked)packets.add(new SetScore(h,name,value(next),Optional.ofNullable(next.children().get("display")),
                     formatOnWire(next.children().get("format"))).encode());
@@ -838,8 +855,8 @@ public final class StockScoreboardCommands {
         if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
         String message="commands.scoreboard.players.display."+(isName?"name":"numberFormat")+
                 (visual==null?".clear":".set")+".success."+(who.size()==1?"single":"multiple");
-        TranslatableText.Argument holder=who.size()==1?text(who.getFirst()):number(who.size());
-        var shown=new TranslatableText.Text(title(obj,name));
+        TranslatableText.Argument holder=who.size()==1?scoreFeedbackHolder(target,who.getFirst(),players):number(who.size());
+        var shown=listingObjective(name,obj);
         return isName&&visual!=null?reply(feedback,false,message,new TranslatableText.Text(visual),holder,shown):
                 reply(feedback,false,message,holder,shown);
     }
@@ -864,15 +881,18 @@ public final class StockScoreboardCommands {
         return query.isEmpty()?Optional.empty():Optional.of(getScore(query.get().holder,query.get().objective,feedback));
     }
     private ScoreGetOutcome getScore(String holder,String objective,boolean feedback)throws IOException{
+        return getScore(holder,objective,feedback,text(holder));
+    }
+    private ScoreGetOutcome getScore(String holder,String objective,boolean feedback,TranslatableText.Text holderFeedback)throws IOException{
         var obj=objectives.get(objective);
         if(obj==null)return new ScoreGetOutcome(false,0,
                 reply(true,true,"arguments.objective.notFound",text(objective)).orElseThrow());
         var score=scores.get(new ScoreKey(holder,objective));
         if(score==null)return new ScoreGetOutcome(false,0,
-                reply(true,true,"commands.scoreboard.players.get.null",text(objective),text(holder)).orElseThrow());
+                reply(true,true,"commands.scoreboard.players.get.null",text(objective),holderFeedback).orElseThrow());
         int number=value(score);
         return new ScoreGetOutcome(true,number,reply(feedback,false,"commands.scoreboard.players.get.success",
-                text(holder),number(number),new TranslatableText.Text(title(obj,objective))).orElseThrow());
+                holderFeedback,number(number),listingObjective(objective,obj)).orElseThrow());
     }
     public synchronized Optional<List<byte[]>> execute(String command,int permission,boolean feedback,PreparedCohortService.Player source,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access)throws IOException {
@@ -919,10 +939,11 @@ public final class StockScoreboardCommands {
                     if(!criterion(criteria))return reply(true,true,"argument.criteria.invalid",text(criteria));
                     if(objectives.containsKey(name))return reply(true,true,"commands.scoreboard.objectives.add.duplicate");
                     Tag title=in.more()?component(in.take()):new StringTag(name);
-                    objectives.put(name,new CompoundTag(Map.of("Name",new StringTag(name),"CriteriaName",new StringTag(criteria),"DisplayName",title)));
+                    var made=newObjective(name,criteria,title);
+                    objectives.put(name,made);
                     suggestionNames=suggestionNames.added(name);
                     save(); // native creates an untracked objective silently
-                    return reply(feedback,false,"commands.scoreboard.objectives.add.success",new TranslatableText.Text(title));
+                    return reply(feedback,false,"commands.scoreboard.objectives.add.success",listingObjective(name,made));
                 }
                 var obj=objectives.get(name);
                 if(obj==null)return reply(true,true,"arguments.objective.notFound",text(name));
@@ -938,7 +959,7 @@ public final class StockScoreboardCommands {
                     });installDisplay(staged);
                     suggestionNames=suggestionNames.removed(name);
                     save();if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
-                    return reply(feedback,false,"commands.scoreboard.objectives.remove.success",new TranslatableText.Text(title(obj,name)));
+                    return reply(feedback,false,"commands.scoreboard.objectives.remove.success",listingObjective(name,obj));
                 }
                 if(verb.equals("modify")) {
                     String field=in.take();
@@ -965,10 +986,10 @@ public final class StockScoreboardCommands {
                     byte[] packet=previous.contains(name)?new SetObjective(name,new Update(view(name,next))).encode():null;
                     objectives.put(name,next);save();
                     if(packet!=null)access.broadcast(List.of(packet));
-                    if(field.equals("displayname"))return reply(feedback,false,"commands.scoreboard.objectives.modify.displayname",text(name),formattedObjective(name,next));
-                    if(field.equals("rendertype"))return reply(feedback,false,"commands.scoreboard.objectives.modify.rendertype",formattedObjective(name,next));
+                    if(field.equals("displayname"))return reply(feedback,false,"commands.scoreboard.objectives.modify.displayname",text(name),listingObjective(name,next));
+                    if(field.equals("rendertype"))return reply(feedback,false,"commands.scoreboard.objectives.modify.rendertype",listingObjective(name,next));
                     if(field.equals("numberformat"))return reply(feedback,false,"commands.scoreboard.objectives.modify.objectiveFormat."+(next.children().containsKey("format")?"set":"clear"),text(name));
-                    return reply(feedback,false,"commands.scoreboard.objectives.modify.displayAutoUpdate."+(arg.equals("true")?"enable":"disable"),text(name),new TranslatableText.Text(title(next,name)));
+                    return reply(feedback,false,"commands.scoreboard.objectives.modify.displayAutoUpdate."+(arg.equals("true")?"enable":"disable"),text(name),listingObjective(name,next));
                 }
                 return Optional.empty();
             }
@@ -1043,14 +1064,14 @@ public final class StockScoreboardCommands {
                 if(count!=0||membershipChanged)save();
                 if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
 
-                if(name==null)return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.all.single",text(who.getFirst())):
+                if(name==null)return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.all.single",scoreFeedbackHolder(target,who.getFirst(),players)):
                         reply(feedback,false,"commands.scoreboard.players.reset.all.multiple",number(who.size()));
-                return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.specific.single",new TranslatableText.Text(title(obj,name)),text(who.getFirst())):
-                        reply(feedback,false,"commands.scoreboard.players.reset.specific.multiple",new TranslatableText.Text(title(obj,name)),number(who.size()));
+                return who.size()==1?reply(feedback,false,"commands.scoreboard.players.reset.specific.single",listingObjective(name,obj),scoreFeedbackHolder(target,who.getFirst(),players)):
+                        reply(feedback,false,"commands.scoreboard.players.reset.specific.multiple",listingObjective(name,obj),number(who.size()));
             }
             if(name==null)return Optional.empty();
-            Tag shown=title(obj,name);
-            if(verb.equals("get"))return Optional.of(getScore(who.getFirst(),name,feedback).packets());
+            if(verb.equals("get"))return Optional.of(getScore(who.getFirst(),name,feedback,
+                    scoreFeedbackHolder(target,who.getFirst(),players)).packets());
             if(verb.equals("enable")) {
                 if(!str(obj,"CriteriaName","dummy").equals("trigger"))return reply(true,true,"commands.scoreboard.players.enable.invalid");
                 // Native unlock sends a ScoreSent only for a just-created
@@ -1064,7 +1085,7 @@ public final class StockScoreboardCommands {
                     if(score!=null&&!locked(score))continue;
                     boolean fresh=score==null;
                     if(fresh)score=newScore(h,name);
-                    var next=with(score,"Locked",null);
+                    var next=fresh?newStaticScore(key,0,false,null,null):with(score,"Locked",null);
                     edits.put(key,next);
                     if(fresh&&tracked)packets.add(new SetScore(h,name,value(next),
                             Optional.ofNullable(next.children().get("display")),formatOnWire(next.children().get("format"))).encode());
@@ -1073,8 +1094,9 @@ public final class StockScoreboardCommands {
                 if(changed==0)return reply(true,true,"commands.scoreboard.players.enable.failed");
                 edits.forEach(this::putScore);save();
                 if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
-                return changed==1?reply(feedback,false,"commands.scoreboard.players.enable.success.single",new TranslatableText.Text(shown),text(edits.keySet().iterator().next().holder)):
-                        reply(feedback,false,"commands.scoreboard.players.enable.success.multiple",new TranslatableText.Text(shown),number(changed));
+                return changed==1?reply(feedback,false,"commands.scoreboard.players.enable.success.single",listingObjective(name,obj),
+                        scoreFeedbackHolder(target,edits.keySet().iterator().next().holder,players)):
+                        reply(feedback,false,"commands.scoreboard.players.enable.success.multiple",listingObjective(name,obj),number(changed));
             }
             if(verb.equals("operation")) {
                 String op=in.take(),from=in.take(),fromName=in.take();
@@ -1152,8 +1174,8 @@ public final class StockScoreboardCommands {
                     }
                     publish(previous,access);
                 }
-                return who.size()==1?reply(feedback,false,"commands.scoreboard.players.operation.success.single",new TranslatableText.Text(shown),text(who.getFirst()),number(total)):
-                        reply(feedback,false,"commands.scoreboard.players.operation.success.multiple",new TranslatableText.Text(shown),number(who.size()));
+                return who.size()==1?reply(feedback,false,"commands.scoreboard.players.operation.success.single",listingObjective(name,obj),scoreFeedbackHolder(target,who.getFirst(),players),number(total)):
+                        reply(feedback,false,"commands.scoreboard.players.operation.success.multiple",listingObjective(name,obj),number(who.size()));
             }
             if(!List.of("set","add","remove").contains(verb)||!in.more())return Optional.empty();
             if(READ_ONLY.contains(str(obj,"CriteriaName","dummy")))return reply(true,true,"commands.scoreboard.objectives.modify.readonly",text(name));
@@ -1179,7 +1201,7 @@ public final class StockScoreboardCommands {
                     boolean displayChanged=display!=null&&!display.equals(score.children().get("display"));
                     if(!fresh&&after==before&&!displayChanged)continue;
                     CompoundTag changed;
-                    if(follows&&fresh)changed=newOperationScore(key,after,display);
+                    if(fresh)changed=newStaticScore(key,after,true,display,null);
                     else{
                         changed=with(score,"Score",new IntTag(after));
                         if(displayChanged)changed=with(changed,"display",display);
@@ -1197,10 +1219,17 @@ public final class StockScoreboardCommands {
                 if(!edits.isEmpty()){edits.forEach(this::putScore);save();}
                 if(packets!=null&&!packets.isEmpty())access.broadcast(List.copyOf(packets));
             }else publish(previous,access);
-            if(verb.equals("set"))return who.size()==1?reply(feedback,false,"commands.scoreboard.players.set.success.single",new TranslatableText.Text(shown),text(who.getFirst()),number(amount)):
-                    reply(feedback,false,"commands.scoreboard.players.set.success.multiple",new TranslatableText.Text(shown),number(who.size()),number(amount));
-            return who.size()==1?reply(feedback,false,"commands.scoreboard.players."+verb+".success.single",number(amount),new TranslatableText.Text(shown),text(who.getFirst()),number(total)):
-                    reply(feedback,false,"commands.scoreboard.players."+verb+".success.multiple",number(amount),new TranslatableText.Text(shown),number(who.size()));
+            var shown=listingObjective(name,obj);
+            if(verb.equals("set")){
+                // Native CommandResponseTracker(..., any=false) counts
+                // only nonzero result values, even while every selected
+                // score really becomes zero and the total returns zero.
+                int count=amount==0?0:who.size();
+                return count==1?reply(feedback,false,"commands.scoreboard.players.set.success.single",shown,scoreFeedbackHolder(target,who.getFirst(),players),number(amount)):
+                        reply(feedback,false,"commands.scoreboard.players.set.success.multiple",shown,number(count),number(amount));
+            }
+            return who.size()==1?reply(feedback,false,"commands.scoreboard.players."+verb+".success.single",number(amount),shown,scoreFeedbackHolder(target,who.getFirst(),players),number(total)):
+                    reply(feedback,false,"commands.scoreboard.players."+verb+".success.multiple",number(amount),shown,number(who.size()));
         } catch(IllegalArgumentException|StockPlayerSelectors.UnsupportedOption invalid){return Optional.empty();}
     }
 }

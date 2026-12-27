@@ -302,7 +302,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return StockSavedMapDecorations.writableFrameBannerLabels(contents.banners());
         }
         /** Exact one-row native tracked boundary, only for an
-         * ordinary banner-only map with its actual list index receipt.
+         * ordinary banner-only map with its actual native index receipt.
          * General display/copy, physical frame and rich-label bounds
          * continue to use canonicalBannerRows and MAX_FRAME_ROWS. */
         boolean literalBoundarySource(){
@@ -310,7 +310,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     !Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
                     !(contents.banners() instanceof ListTag list)||
                     list.elements().size()!=StockSavedMapDecorations.MAX_LITERAL_BANNERS||
-                    contents.bannerIndex()==null||!contents.bannerIndex().listOnly()||
+                    contents.bannerIndex()==null||
                     contents.bannerIndex().rows().size()!=StockSavedMapDecorations.MAX_LITERAL_BANNERS)return false;
             for(var raw:list.elements()){
                 if(!(raw instanceof CompoundTag row))return false;
@@ -469,7 +469,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     contents.marks()!=null)return false;
             if(contents.frames()==null){
                 if(contents.bannerIndex()!=null&&!contents.bannerIndex().listOnly())
-                    return canonicalLiteralBannerRows(); // canonical <=256, existing raster owner only
+                    return canonicalLiteralBannerRows()||literalBoundarySource(); // exact existing owner, strict 257th boundary only
                 return (literalBoundarySource()||canonicalBannerRows())&&
                         (contents.bannerIndex()!=null&&contents.bannerIndex().listOnly()||
                         dimension.equals("minecraft:the_nether")&&canonicalFrameBanners());

@@ -22,7 +22,8 @@ No receipt field is serialized.
 
 The newly admitted mutation path is the existing actual **locked**
 canonical literal banner-only item-on owner within the existing 256-row
-family. The prior 257th tracked-count boundary remains list-only.
+family. The prior 257th tracked-count boundary was initially list-only;
+the next bounded extension (below) admits its same native tree receipt.
 A subsequent bounded unlocked source slice (below) admits exact native
 ordered raster removals and the same existing guarded item-on turn.
 The existing managed physical frame source proof still does not admit
@@ -85,8 +86,9 @@ requires an existing registered ordinary actual drawing carrier,
 matching active physical draw guard, and the established local
 banner-check capability for non-ceiling terrain. Every potential
 ordinary hand drawer must retain that proof. Guest/explorer/alternate
-map sources, physical frames, rich/dynamic labels, unknown reads and
-the distinct 257-row boundary remain excluded from this extension.
+map sources, physical frames and rich/dynamic labels remain excluded.
+The distinct 257-row boundary was kept separate until the extension
+below.
 Any unknown sampled state aborts the complete staged cut; no partial
 marker or raster write reaches the saved map. Existing ceiling raster
 does not check banners, and the receipt remains unchanged on its
@@ -118,3 +120,45 @@ drawing, existing two-holder cadence, checkpoint and cold rescue.
 The five physical worlds together execute 25 prior gate refusal
 controls, 120 existing FULL samples, and 90 changed pixels; no new
 authority, tickets, readers or recipients are created.
+
+## exact final-capacity tree tracked boundary
+
+The same preexisting strict 257-row literal boundary now accepts an
+exact retained native tree receipt, as well as its prior list receipt.
+All existing conditions remain: 257 unique actual visible saved
+ordinary banner keys, literal labels, no frame/guest/alternate map
+source, strict existing registered ordinary holders, native tracked
+decoration limit, unchanged old before-image CAS, and no broader map
+display/copy, physical frame, rich label or arbitrary row cap.
+Unlocked trees must still have the matching active ordinary draw
+guard and existing local pixel/banner read capability.
+
+Two canonical fixtures carry twelve keys in the clicked banner's
+final low-512 bin, survive every native growth split, and start
+with 256 visible unique keys. A real 257th insertion changes the
+retained tree, a distinct 258th insertion is refused, the identical
+physical banner is removable even at tracked count 257, and it can
+subsequently be inserted again. Native cold read rebuilds the
+actual table from its packed NBT order rather than retaining the
+live link history. The pinned native C witness
+`StockBannerTreeIndexTest --native-boundary` compares **1,038
+operations, 1,498,843 bytes**, SHA-256
+`b918ca0cd76b174e02a503bbece21f40ad8ed526aa4b11e0e0a30a91ada9148e`,
+including the exact two physical fixture insertion/removal/cold
+prefixes at capacity512 and complete final drains.
+
+The actual locked End fixture refuses mutation without an existing
+holder and when a current recipient holds an alternate map source.
+The same two actual stock carriers receive exact marker order for
+257→256→257. A separate same-tree tracking map with two live
+player markers refuses adding a new key at 256 saved banners;
+its physical file remains unchanged. The above-limit physical
+same-banner removal is exercised again after cold rescue, with
+exact byte checkpoint of both saved generations.
+
+The actual unlocked nontracking fixture uses the already registered
+selected carrier and guard, exact FULL local raster, existing two
+holders and exact pixel/marker cadence. Another physical click
+cannot create the 258th row; removal/reinsertion follows the same
+retained tree receipt and keeps the raster intact. All prior
+independent copy/display/physical frame limits remain unchanged.

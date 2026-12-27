@@ -56,11 +56,15 @@ public final class StockUnlockedMapBannerRasterUseTest {
         // 12 source FULL chunks (including out-of-radius predecessors).
         StockEndMapRasterOwnerTest.seedEnd(root,1,2,-9,2);
         StockRasterBannerCheckOwnerTest.seedBannerChunk(root,false);
-        var initialRows=boundary?boundaryRows():treeCount>0?StockBannerTreeIndexTest.treeToggleRows(treeCount):null;
+        var initialRows=boundary?(treeCount>0?StockBannerTreeIndexTest.treeBoundaryRows(true):boundaryRows()):
+                treeCount>0?StockBannerTreeIndexTest.treeToggleRows(treeCount):null;
         var source=new StockMapScaling.MapData(END,CENTER,CENTER,4,tracking,false,false,
                 new StockMapScaling.SavedContents(new ByteArrayTag(BLANK),initialRows,null,null));
         var treeReceipt=treeCount>0?source.contents().bannerIndex().put(BANNER):null;
-        if(treeReceipt!=null){eq(source.contents().bannerIndex().listOnly(),treeCount==10);eq(treeReceipt.listOnly(),false);}
+        if(treeReceipt!=null){
+            eq(source.contents().bannerIndex().listOnly(),treeCount==10);eq(treeReceipt.listOnly(),false);
+            if(boundary){eq(treeReceipt.capacity(),512);eq(treeReceipt.rows().size(),257);}
+        }
         var packed=treeReceipt==null?addPacked(initialRows):(ListTag)treeReceipt.pack();
         var liveIcons=new ArrayList<>(icons(initialRows));liveIcons.add(ICON);
         StockMapBannerUseOwnerTest.seedMap(root,7,source);var file=root.resolve("data/minecraft/maps/7.dat");
@@ -150,6 +154,7 @@ public final class StockUnlockedMapBannerRasterUseTest {
                     eq(stats.value("minecraft:used","minecraft:filled_map"),1);
                     eq(maps.snapshot(7).contents().banners(),packed);
                     if(treeReceipt!=null)eq(maps.snapshot(7).contents().bannerIndex(),treeReceipt);
+                    if(boundary)eq(maps.snapshot(7).literalBoundarySource(),true);
                     eq(Arrays.equals(maps.snapshot(7).contents().colors().value(),BLANK),true);
                     var aa=new ArrayList<byte[]>();var bb=new ArrayList<byte[]>();
                     a.tick(g->{aa.addAll(g);return true;});b.tick(g->{bb.addAll(g);return true;});
@@ -183,6 +188,29 @@ public final class StockUnlockedMapBannerRasterUseTest {
                     var coords=new ArrayList<String>();
                     for(int x=16;x<=32;x+=16)for(int z=-144;z<=32;z+=16)coords.add(x+","+z);
                     eq(reads,coords);eq(banners,List.of("banner-17,39,16:SAME","banner-17,39,16:SAME"));
+                    if(boundary&&treeReceipt!=null){
+                        // The exact already registered actor and its
+                        // active matching guard continue to own the
+                        // map after its first combined raster turn.
+                        var other=new BlockPos(18,39,16);
+                        snapshot.set(StockMapBannerUseOwnerTest.motion(other,Mode.SURVIVAL,true));
+                        StockMapBannerUseOwnerTest.use(input,other,seq++,0,true);
+                        eq(stats.value("minecraft:used","minecraft:filled_map"),1);
+                        eq(maps.snapshot(7).contents().bannerIndex(),treeReceipt); // 258 refused
+                        snapshot.set(near);StockMapBannerUseOwnerTest.use(input,CLICK,seq++,0,true);
+                        treeReceipt=treeReceipt.remove(Set.of(StockBannerIndex.key(BANNER)));
+                        eq(maps.snapshot(7).contents().bannerIndex(),treeReceipt);
+                        eq(maps.snapshot(7).literalBoundarySource(),false);
+                        eq(treeReceipt.rows().size(),256);
+                        StockMapBannerUseOwnerTest.use(input,CLICK,seq++,0,true);
+                        treeReceipt=treeReceipt.put(BANNER);packed=(ListTag)treeReceipt.pack();
+                        eq(maps.snapshot(7).contents().bannerIndex(),treeReceipt);
+                        eq(maps.snapshot(7).literalBoundarySource(),true);
+                        eq(treeReceipt.rows().size(),257);
+                        eq(stats.value("minecraft:used","minecraft:filled_map"),3);
+                        eq(reads,coords);eq(banners,List.of("banner-17,39,16:SAME","banner-17,39,16:SAME",
+                                "banner-17,39,16:SAME","banner-17,39,16:SAME"));
+                    }
                     eq(Arrays.equals(before,Files.readAllBytes(file)),true);
                     eq(Set.copyOf(level.fullDemand()),demand);
                 }
@@ -223,7 +251,8 @@ public final class StockUnlockedMapBannerRasterUseTest {
             physical(root.resolve("boundary"),false,true);
             physical(root.resolve("tree-growth"),true,false,10);
             physical(root.resolve("tree-existing"),false,false,11);
-            System.out.println("unlocked tracked/untracked actual item banner/raster: matched registered holder+guard, 25 competing/absent receipt refusals, 120 existing FULL samples, 90 changed pixels, including native 257th boundary and exact native list→tree/tree→tree receipts, exact tracking combined/nontracking separate marker cadence for ten holders, exact cold rescue");
+            physical(root.resolve("tree-boundary"),false,true,256);
+            System.out.println("unlocked tracked/untracked actual item banner/raster: matched registered holder+guard, 30 competing/absent receipt refusals, 144 existing FULL samples, 108 changed pixels, including native 257th list/tree boundary and exact native list→tree/tree→tree receipts, exact tracking combined/nontracking separate marker cadence for twelve holders, exact cold rescue");
         }
         finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

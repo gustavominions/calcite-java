@@ -178,6 +178,7 @@ final class StockRescueReplay implements AutoCloseable {
         var regions = ready.regions;
 
         int fileWrites = 0, recordWrites = 0;
+        var publishedTimedOversizedFiles=new java.util.HashSet<Path>();
         // The original's ordinary path writes files first, then region folders.
         // A partial exception leaves the private copy uncertain; the journal is untouched.
         uncertain = true;
@@ -194,15 +195,15 @@ final class StockRescueReplay implements AutoCloseable {
                         throw new IOException("native timed metadata bank changed after its before-image: "+row.path);
                 }
                 if(ready.plan.timedOversized()){
-                    // The one admitted saved-data target is the existing
-                    // minecraft command-storage file. Before its first
-                    // publication, every inline terrain endpoint still
-                    // has the exact prepared raw body and stock pin.
+                    // Before each differing existing file publication
+                    // every inline terrain endpoint still has its prepared
+                    // body/stock pin, and pending/retained/already-published
+                    // files have their respective exact image.
                     verifyPendingTimedOversized(ready);
-                    if(row.beforeDigest()==null||!row.beforeDigest().equals(SavedWorldWritePlan.digest(read(row.path))))
-                        throw new IOException("native mixed timed oversized command storage changed after its before-image: "+row.path);
+                    verifyPendingTimedOversizedFiles(ready,publishedTimedOversizedFiles);
                 }
                 replace(row.path, row.bytes);
+                if(ready.plan.timedOversized())publishedTimedOversizedFiles.add(row.path);
                 fileWrites++;
                 witness.applied(world.relativize(row.path).toString().replace('\\','/'));
             }
@@ -226,6 +227,10 @@ final class StockRescueReplay implements AutoCloseable {
             if(ready.plan.timedOversized()){
                 verifyTimedOversizedPins(ready);
                 verifyTimedOversizedFiles(ready);
+                try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){
+                    if(!region.diagnostics().isEmpty())throw new IOException("native timed oversized region header changed before publication");
+                    for(var edit:planned.chunks())verifyRetainedTimedOversizedHeader(ready,key,region,edit.position());
+                }
             }
             recordWrites += publishRegion(key,planned,timestamp,witness);
 
@@ -276,8 +281,30 @@ final class StockRescueReplay implements AutoCloseable {
     }
 
     private void verifyTimedOversizedFiles(Prepared ready)throws IOException{
-        for(var row:ready.files)if(!Arrays.equals(row.bytes(),read(row.path())))
-            throw new IOException("native mixed timed oversized command storage changed: "+row.path());
+        for(var row:ready.files){
+            requireUnshared(row.path());
+            if(!Arrays.equals(row.bytes(),read(row.path())))
+                throw new IOException("native mixed timed oversized saved file changed: "+row.path());
+        }
+    }
+
+    private void verifyPendingTimedOversizedFiles(Prepared ready,java.util.Set<Path> published)throws IOException{
+        for(var row:ready.files){
+            requireUnshared(row.path());
+            byte[] current=read(row.path());
+            if(!row.changed()||published.contains(row.path())){
+                if(!Arrays.equals(row.bytes(),current))
+                    throw new IOException("native mixed timed oversized retained/published file changed: "+row.path());
+            }else if(row.beforeDigest()==null||!row.beforeDigest().equals(SavedWorldWritePlan.digest(current)))
+                throw new IOException("native mixed timed oversized pending file changed after before-image: "+row.path());
+        }
+    }
+
+    private void verifyRetainedTimedOversizedHeader(Prepared ready,RegionTarget key,AnvilRegionFile region,ChunkPos at)throws IOException{
+        String journalKey=RescueJournalPlan.terrainKey(world.relativize(key.folder()).toString().replace('\\','/'),at);
+        if(ready.plan.oversizedTerrain().contains(journalKey)&&ready.plan.older().contains(journalKey)
+                &&ready.plan.timedOversizedNewer().contains(journalKey)!=((long)region.timestamp(at)>=ready.plan.timedWitness().second()))
+            throw new IOException("native timed oversized retained header changed during publication: "+journalKey);
     }
 
     private void verifyPendingTimedOversized(Prepared ready)throws IOException{
@@ -287,9 +314,11 @@ final class StockRescueReplay implements AutoCloseable {
             requireDirectories(world,key.folder());requireRegular(key.path());requireUnshared(key.path());
             try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){
                 if(!region.diagnostics().isEmpty())throw new IOException("native mixed timed oversized region header changed");
-                for(var edit:entry.getValue().chunks())
+                for(var edit:entry.getValue().chunks()){
                     if(region.isExternal(edit.position())||!Arrays.equals(edit.beforeDigest(),slotDigest(region.readJournalRecord(edit.position()).orElse(null))))
-                        throw new IOException("native mixed timed oversized terrain changed before first file: "+edit.position());
+                        throw new IOException("native mixed timed oversized terrain changed before file: "+edit.position());
+                    verifyRetainedTimedOversizedHeader(ready,key,region,edit.position());
+                }
             }
         }
     }
@@ -303,9 +332,11 @@ final class StockRescueReplay implements AutoCloseable {
             requireRegular(key.path());requireUnshared(key.path());
             try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){
                 if(!region.diagnostics().isEmpty())throw new IOException("native timed oversized region header changed");
-                for(var edit:entry.getValue().chunks())
+                for(var edit:entry.getValue().chunks()){
                     if(region.isExternal(edit.position())||!Arrays.equals(edit.record(),region.readJournalRecord(edit.position()).orElse(null)))
                         throw new IOException("native timed oversized terrain changed before retirement: "+edit.position());
+                    verifyRetainedTimedOversizedHeader(ready,key,region,edit.position());
+                }
             }
         }
     }

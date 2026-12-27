@@ -133,7 +133,10 @@ public final class StockScoreResetUnlockOwnerTest {
                 var one=r.run("scoreboard players enable @a quest",ENABLE,true,List.of());digest.update(Files.readAllBytes(file));
                 // Native count-single feedback refers to the one changed
                 // holder, not an already unlocked first holder.
-                if(candidate)eq(argument(one,1),new StringTag("Bob"));
+                if(candidate)eq(argument(one,1),row("text",new StringTag("Bob"),
+                        "click_event",row("action",new StringTag("suggest_command"),"command",new StringTag("/tell Bob ")),
+                        "hover_event",row("action",new StringTag("show_text"),"value",new StringTag("Bob")),
+                        "insertion",new StringTag("Bob")));
                 eq(row(file,"Bob","quest").children().containsKey("Locked"),false);
                 var order=holderOrder(r.board,r.access);
                 var expected=order.stream().filter(n->n.startsWith("#h")&&!n.equals("#hiddenlocked")

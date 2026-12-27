@@ -63,3 +63,37 @@ removes it. Earlier below-world cushion, fixed map-frame/passive frame,
 retained corpse, and the 4,096 native item constructor fixture suite
 pass. Cushion movement/behavior expectations are source-derived;
 no freshly executed Calx cushion binary or whole-server parity claim.
+
+## Actual clock-bound factory no-drop owner
+
+The ordinary exclusive, non-recording stock factory can now admit
+the same canonical dry headless support subset through its existing
+precise native saved-root constructor reservation. This production
+route is limited to `entity_drops=false`: a native hanging break with
+that rule consumes no new ItemEntity constructor or private RNG.
+This does not activate the explicitly seeded fixture's true-drop route
+in the ordinary factory. The saved body still uses the original
+constructor ID/seed position and existing level sound supplier.
+
+The narrow production receipt is retired, leaving its row opaque,
+if an observed active turn encounters enabled drops, or a due check
+cannot establish the prior owner ordering, exact support geometry,
+unique identity or physical before-image. It cannot spuriously restart
+after a refused interval. No additional player audience, item birth,
+ticket, mount or generic hanging actor is admitted.
+
+`OnlineNoDropCushionTest` uses the actual pinned registry/stock asset
+factory, not a substitute item seed bind. Four canonical roots on
+stone, dirt, bedrock and grass survive turn 101, all four physically
+break on turn 202 after support removal; two audible draws correspond
+to the same shared level supplier and two are Silent. An additional
+Silent root survives 100 turns, unloads/re-admits, preserves the exact
+cold reset/stale-cut behavior and breaks on the next native turn 101.
+Eight ordered native constructor reservations, no new item bodies or
+outgoing packets, an enabled-drop transition and a mixed opaque row
+refusal are observed. A fresh exclusive cold owner confirms five
+removed physical rows; a true-drop production owner and actual recorded
+factory each refuse a canonical unsupported root with no reservation,
+birth or sound draw. The same real baseline owner leaves an unsupported
+root present at turn 101. No source revision closure, audience support
+or generic constructor claim.

@@ -149,7 +149,7 @@ public final class StockScoreOperationDeltaOwnerTest {
                         score("#multi","to",4),score("Bob","from",3)),4);digest.update(Files.readAllBytes(file));
                 r.op("@a","to","><","#multi","from",true,List.of(score("Alice","to",2),score("#multi","from",100),
                         score("Bob","to",100),score("#multi","from",200)),null);digest.update(Files.readAllBytes(file));
-                r.run("scoreboard players set Bob from 0","commands.scoreboard.players.set.success.single",true,List.of(score("Bob","from",0)),null);digest.update(Files.readAllBytes(file));
+                r.run("scoreboard players set Bob from 0",candidate?"commands.scoreboard.players.set.success.multiple":"commands.scoreboard.players.set.success.single",true,List.of(score("Bob","from",0)),null);digest.update(Files.readAllBytes(file));
                 r.run("scoreboard players operation #multi to /= @a from","arguments.operation.div0",false,List.of(),null);
                 eq(owner.scoreReader().score("#multi","to"),OptionalInt.of(4));eq(owner.scoreReader().score("Alice","from"),OptionalInt.of(17));
                 r.run("scoreboard players operation "+h(0)+" to >< "+h(0)+" readonly","commands.scoreboard.objectives.modify.readonly",false,List.of(),null);

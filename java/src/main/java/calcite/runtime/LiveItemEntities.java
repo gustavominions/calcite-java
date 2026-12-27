@@ -413,8 +413,10 @@ public final class LiveItemEntities {
     private final Set<ChunkPos> keptLocalColumns=new LinkedHashSet<>();
     private final Set<ChunkPos> belowWorldCushionColumns=new LinkedHashSet<>();
     private static final class HeadlessCushion {
-        final CompoundTag row;final StockBelowWorldCushion.Body body;int sinceCheck;
-        HeadlessCushion(CompoundTag row,StockBelowWorldCushion.Body body){this.row=row;this.body=body;}
+        final CompoundTag row;final StockBelowWorldCushion.Body body;final boolean noDropOnly;int sinceCheck;
+        HeadlessCushion(CompoundTag row,StockBelowWorldCushion.Body body,boolean noDropOnly){
+            this.row=row;this.body=body;this.noDropOnly=noDropOnly;
+        }
     }
     private final Set<ChunkPos> headlessCushionColumns=new LinkedHashSet<>();
     record SavedCreakingHome(int entity,UUID uuid,ChunkPos source,BlockPos home,Optional<Boolean> heldHeartMatch){}
@@ -732,12 +734,17 @@ public final class LiveItemEntities {
                 savedRootSeed(id);
                 column.untouched.add(row);belowWorldCushions.add(row);continue;
             }
-            var support=itemBodySeeds==null||cushionDrops==null?null:StockBelowWorldCushion.headlessSupportBody(row,pos,world.minY());
+            // Actual stock no-drops break requires no fresh ItemEntity RNG.
+            // The full explicitly seeded fixture retains its prior drop route;
+            // never start the production receipt with entity_drops enabled.
+            boolean noDropSupport=itemBodySeeds==null&&cushionDrops!=null&&nativeSavedRootSource()&&!cushionDrops.getAsBoolean();
+            var support=cushionDrops==null||itemBodySeeds==null&&!noDropSupport?null:
+                    StockBelowWorldCushion.headlessSupportBody(row,pos,world.minY());
             if(support!=null&&opaqueStockIdentityAvailable(support.uuid(),pos)&&StockBelowWorldCushion.uniqueRoot(support.uuid(),snapshot.entities())
                     &&world.headlessCushionSupport(support.position())!=null){
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid cushion entity ID");
-                itemBodySeeds.applyAsLong(id);
-                column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support));continue;
+                savedRootSeed(id); // native constructor reservation; no later private draw in the no-drops check
+                column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support,noDropSupport));continue;
             }
             var creaking=!savedCreakingHomes||!nativeSavedRootSource()?null:StockSavedCreakingHome.read(row,pos);
             if(creaking==null&&savedCreakingHomes&&nativeSavedRootSource())
@@ -2019,19 +2026,27 @@ public final class LiveItemEntities {
             Boolean beforeValid=null;
             for(var it=col.headlessCushions.iterator();it.hasNext();){
                 var run=it.next();
+                // A production no-drop receipt cannot transition into an
+                // unproved fresh drop clock or restart after an unproved
+                // due check. Leave the saved root opaque, not discarded.
+                if(run.noDropOnly&&cushionDrops.getAsBoolean()){it.remove();continue;}
                 if(run.sinceCheck++<100)continue;
                 run.sinceCheck=0;
-                if(!ordered)continue;
-                if(world.headlessCushionSupport(run.body.position())!=Boolean.FALSE
-                        ||!opaqueStockIdentityAvailable(run.body.uuid(),pos)
-                        ||!StockBelowWorldCushion.uniqueRoot(run.body.uuid(),col.saved.entities()))continue;
+                if(!ordered){if(run.noDropOnly)it.remove();continue;}
+                Boolean support=world.headlessCushionSupport(run.body.position());
+                if(support==null||!opaqueStockIdentityAvailable(run.body.uuid(),pos)
+                        ||!StockBelowWorldCushion.uniqueRoot(run.body.uuid(),col.saved.entities())){
+                    if(run.noDropOnly)it.remove();continue;
+                }
+                if(support)continue;
                 // A stale physical sidecar cannot consume sound or birth
                 // draws. This check is on the already-held physical owner,
                 // only when a break is actually due.
                 if(beforeValid==null)beforeValid=storage.read(pos).digest().equals(col.saved.digest());
-                if(!beforeValid)continue;
+                if(!beforeValid){if(run.noDropOnly)it.remove();continue;}
                 Item drop=null;
                 if(cushionDrops.getAsBoolean()){
+                    if(run.noDropOnly){it.remove();continue;}
                     var saved=StockItemData.toSavedPlay(new Stack(StockItemData.id("minecraft:"+run.body.color()+"_cushion"),1,List.of()));
                     if(saved==null)continue;
                     // Native make_drop: ItemEntity.new at the cushion

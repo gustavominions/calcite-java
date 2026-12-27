@@ -13,7 +13,9 @@ oversized suppression predicate. No other namespace, player
 file, other saved data, new/missing file, provider, external
 terrain or generic path is admitted in this mixed slice.
 The existing older homogeneous and readable mixed scopes
-are not changed.
+are not changed. A separate UUID-primary mixed oversized
+slice admits player-only plus terrain, never command+player,
+and strengthens its cross-file fences.
 
 The combined source has one complete ordinary saver and
 its exact journal, original command body, raw terrain slots,

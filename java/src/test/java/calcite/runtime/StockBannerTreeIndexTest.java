@@ -128,6 +128,43 @@ public final class StockBannerTreeIndexTest {
         }
         return new ListTag(10,List.copyOf(rows));
     }
+    /** Exact visible literal boundary fixture. Twelve positions in
+     * the actual clicked key's final low-512 bin survive every native
+     * resize, then ordinary unique rows bring the source to 256. */
+    static ListTag treeBoundaryRows(boolean raster){
+        var rows=new ArrayList<Tag>();var seen=new HashSet<BlockPos>();
+        int start=raster?-1000:0;
+        outer:for(int y=0;y<256;y++)for(int z=start;z<start+16;z++)for(int x=start;x<start+16;x++){
+            var p=new BlockPos(x,y,z);
+            if((spread(p)&511)!=(spread(KEEP)&511))continue;
+            seen.add(p);rows.add(row(p,0,"boundary "+rows.size()));
+            if(rows.size()==12)break outer;
+        }
+        eq(rows.size(),12);
+        outer:for(int y=0;y<256;y++)for(int z=start;z<start+16;z++)for(int x=start;x<start+16;x++){
+            var p=new BlockPos(x,y,z);if(!seen.add(p))continue;
+            rows.add(row(p,0,"boundary "+rows.size()));
+            if(rows.size()==256)break outer;
+        }
+        eq(rows.size(),256);var raw=new ListTag(10,List.copyOf(rows));
+        var index=StockBannerIndex.read(raw);eq(index.capacity(),512);eq(index.listOnly(),false);
+        var bin=index.trees().stream().filter(t->t.bucket()==(spread(KEEP)&511)).findFirst().orElseThrow();
+        eq(bin.nodes().size()>=12,true);return raw;
+    }
+    private static void boundaryTrace(boolean emit){
+        var tr=new Trace(emit);var keep=row(KEEP,11,"keep");
+        for(boolean raster:List.of(false,true)){
+            for(var raw:treeBoundaryRows(raster).elements())tr.put((CompoundTag)raw);
+            eq(tr.t.capacity(),512);eq(tr.t.rows().size(),256);
+            tr.put(keep);eq(tr.t.rows().size(),257);eq(tr.t.listOnly(),false);
+            tr.remove(keep);eq(tr.t.rows().size(),256);
+            tr.put(keep);eq(tr.t.rows().size(),257);
+            tr.cold();eq(tr.t.capacity(),512);eq(tr.t.listOnly(),false);
+            tr.remove(keep);eq(tr.t.rows().size(),256);
+            tr.cold();drainRoots(tr,tr.t.rows().size());tr.cold();
+        }
+        if(!emit)System.out.println("native final-capacity banner boundary: "+tr.step+" operations, two exact 256→257→256→257→cold→256 retained tree sequences at 512");
+    }
     private static void rasterTrace(boolean emit){
         var tr=new Trace(emit);
         for(boolean keepTree:List.of(true,false)){
@@ -214,6 +251,7 @@ public final class StockBannerTreeIndexTest {
     }
     public static void main(String[] args){
         if(args.length>0&&args[0].equals("--native-raster"))rasterTrace(true);
-        else{exercise(args.length>0&&args[0].equals("--native-table"));if(args.length==0)rasterTrace(false);}
+        else if(args.length>0&&args[0].equals("--native-boundary"))boundaryTrace(true);
+        else{exercise(args.length>0&&args[0].equals("--native-table"));if(args.length==0){rasterTrace(false);boundaryTrace(false);}}
     }
 }

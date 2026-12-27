@@ -121,10 +121,11 @@ public final class StockScoreDeltaOwnerTest {
                 eq(bytes,candidate?35864L:803538L);
                 // Fresh zero is a real new score, even where numeric value
                 // is zero; the following identical set is a no-op. The
-                // existing stock newScore Map.of field order is JVM-specific,
-                // so cross-run physical digest above is the seeded cut.
-                r.run("scoreboard players set #fresh points 0",SET,true,List.of(score("#fresh","points",0)));
-                r.run("scoreboard players set #fresh points 0",SET,false,List.of());
+                // native zero-set tracker counts no nonzero holders even
+                // when a fresh physical score is made and shown.
+                String zeroKey=candidate?"commands.scoreboard.players.set.success.multiple":SET;
+                r.run("scoreboard players set #fresh points 0",zeroKey,true,List.of(score("#fresh","points",0)));
+                r.run("scoreboard players set #fresh points 0",zeroKey,false,List.of());
                 eq(owner.scoreReader().score("#fresh","points"),OptionalInt.of(0));
                 eq(owner.scoreReader().score(h(42),"points"),OptionalInt.of(1));
                 eq(owner.scoreReader().score(h(8),"hidden"),OptionalInt.of(99));

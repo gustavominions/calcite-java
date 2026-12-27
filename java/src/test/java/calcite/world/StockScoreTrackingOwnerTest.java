@@ -105,7 +105,7 @@ public final class StockScoreTrackingOwnerTest {
             // Exact source test/scoreboard.calx::commands shown/hidden
             // sequence, exercised through the real stock command owner.
             r.run("scoreboard objectives add k dummy \"K\"",ADD,true,List.of());
-            r.run("scoreboard players set Bot k 0","commands.scoreboard.players.set.success.single",true,List.of());
+            r.run("scoreboard players set Bot k 0",candidate?"commands.scoreboard.players.set.success.multiple":"commands.scoreboard.players.set.success.single",true,List.of());
             r.run("scoreboard objectives setdisplay sidebar k",DISPLAY,true,List.of(add("k"),display(DisplaySlot.SIDEBAR,"k"),score("Bot","k",0)));
             r.run("scoreboard objectives setdisplay list k",DISPLAY,true,List.of(display(DisplaySlot.LIST,"k")));
             r.run("scoreboard players set Bot k 5","commands.scoreboard.players.set.success.single",true,List.of(score("Bot","k",5)));
@@ -115,8 +115,8 @@ public final class StockScoreTrackingOwnerTest {
             r.run("scoreboard objectives setdisplay sidebar k",DISPLAY,true,List.of(add("k"),display(DisplaySlot.SIDEBAR,"k"),score("Bot","k",5)));
             r.run("scoreboard players reset Bot k","commands.scoreboard.players.reset.specific.single",true,List.of(new ResetScore("Bot",Optional.empty())));
             r.run("scoreboard players reset Bot k","commands.scoreboard.players.reset.specific.single",false,List.of());
-            r.run("scoreboard players set #a k 0","commands.scoreboard.players.set.success.single",true,List.of(score("#a","k",0)));
-            r.run("scoreboard players set #b k 0","commands.scoreboard.players.set.success.single",true,List.of(score("#b","k",0)));
+            r.run("scoreboard players set #a k 0",candidate?"commands.scoreboard.players.set.success.multiple":"commands.scoreboard.players.set.success.single",true,List.of(score("#a","k",0)));
+            r.run("scoreboard players set #b k 0",candidate?"commands.scoreboard.players.set.success.multiple":"commands.scoreboard.players.set.success.single",true,List.of(score("#b","k",0)));
             r.run("scoreboard objectives add t trigger \"T\"",ADD,true,List.of());
             r.run("scoreboard players enable #a t","commands.scoreboard.players.enable.success.single",true,List.of());
             r.run("scoreboard objectives remove k",REMOVE,true,List.of(remove("k")));

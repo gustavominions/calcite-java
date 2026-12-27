@@ -496,6 +496,116 @@ public final class StockMapBannerUseOwnerTest {
             eq(map.contents().bannerIndex().rows().size(),256);eq(map.bannerAt(CHANGE),null);
         }
     }
+    /** Actual 256→257 tree-backed tracked boundary under the same
+     * selected stock ingress, ordinary existing holders and save CAS. */
+    private static void physicalTreeBoundary(Path root)throws Exception{
+        Files.createDirectories(root);SavedWorldStartTest.setUp(root);StockEndMapRasterOwnerTest.seedEnd(root);
+        StockRasterBannerCheckOwnerTest.seedBannerChunk(root,false);
+        var raw=StockBannerTreeIndexTest.treeBoundaryRows(false);
+        var initial=data(END,16,false,true,raw);seedMap(root,7,initial);
+        seedMap(root,8,data(END,16,true,true,raw)); // two real player marks add to tracked count
+        var file=file(root,7);byte[] before=Files.readAllBytes(file),after=before;
+        byte[] trackedBefore=Files.readAllBytes(file(root,8));
+        var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-tree-boundary-rescue"));
+        var keep=row(KEEP,"blue","keep");var key=StockBannerIndex.key(keep);
+        var expected=initial.contents().bannerIndex();Tag packed=raw;
+        for(int round=0;round<2;round++){
+            boolean cold=round==1;
+            try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20);
+                var levels=new TicketedStockWorld.MultiDimension(saved,List.of(StockEndMapRasterOwnerTest.spec(root,OVER),
+                        StockEndMapRasterOwnerTest.spec(root,END)))){
+                eq(Arrays.equals(after,Files.readAllBytes(file)),true);
+                if(cold)expected=StockBannerIndex.read(packed);
+                var level=levels.level(END);var tickets=new ArrayList<TicketSavedData.Restored>();
+                for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)tickets.add(new TicketSavedData.Restored(new ChunkPos(x,z),
+                        new ChunkTickets.Ticket(ChunkTickets.Type.PREGEN,33)));
+                level.restoreTickets(tickets);for(var p:level.fullDemand())StockLocalBlockCommandOwnerTest.load(level,p);
+                var demand=Set.copyOf(level.fullDemand());var maps=saved.stockMapScaling();
+                var source=maps.snapshot(7);eq(source.contents().bannerIndex(),expected);
+                eq(source.contents().banners(),packed);eq(source.literalBoundarySource(),cold);
+                eq(expected.capacity(),512);eq(expected.listOnly(),false);
+                var actor=inv(saved,maps,root,20+round*2);var recipient=inv(saved,maps,root,21+round*2);
+                var stats=new PlayerStatistics(true);actor.bindStatistics(stats);
+                var world=new LivePlayWorld(level,false,e->{throw new AssertionError("tree boundary changed terrain");});
+                var fluids=new LiveFluidWorld(world,MovementShapeCatalog.builtin(),new LiveFluidWorld.Effects(){
+                    public void destroyWithDrops(BlockPos p,int limit){throw new AssertionError();}
+                    public void event(BlockPos p,int id,int data){throw new AssertionError();}
+                    public void sound(BlockPos p,String id){throw new AssertionError();}
+                    public void blockChanged(BlockPos p){throw new AssertionError();}
+                },new Random(1),1,2,false,false,false);
+                var blocks=new LiveBlockUpdates(world,k->REG.blockStates().decode(new StringTag(k)),fluids,512);
+                var motion=new AtomicReference<>(motion(KEEP,Mode.SURVIVAL,true));
+                var input=new LiveBlockUseIngress(world,blocks,actor,motion::get,()->false,0,256,
+                        p->true,p->false,box->true,h->{},null,false,MovementShapeCatalog.builtin(),new UUID(9741,20+round*2));
+                input.withPlayerEntity(20+round*2);input.withMapBannerUse(maps,END,levels::authoritativeGameTime);
+                int seq=1;
+                // Neither a transition into 257 nor a cold removal
+                // may manufacture a new boundary holder.
+                use(input,KEEP,seq++,0,true);eq(maps.snapshot(7),source);
+                eq(stats.value("minecraft:used","minecraft:filled_map"),0);
+                var poseA=new StockLockedMapDelivery.Pose("tree-a",END,17,16,0,false,levels.authoritativeGameTime());
+                var poseB=new StockLockedMapDelivery.Pose("tree-b",END,20,16,0,false,levels.authoritativeGameTime());
+                try(var a=maps.carrier(actor,()->true,()->poseA);var b=maps.carrier(recipient,()->true,()->poseB)){
+                    var first=new ArrayList<byte[]>();a.tick(g->{first.addAll(g);return true;});b.tick(g->{first.addAll(g);return true;});
+                    eq(first.size(),2);var icons=new ArrayList<>(savedIcons((ListTag)packed));
+                    for(var p:first)eq(banners(p),icons);
+                    if(!cold){
+                        recipient.inventory().setMenuSlot(36,new Stack(StockItemData.id("minecraft:ocean_monument_map"),1,
+                                List.of(new Change(Component.MAP_ID,new NumberValue(7)))));
+                        use(input,KEEP,seq++,0,true);eq(maps.snapshot(7),source);
+                        eq(stats.value("minecraft:used","minecraft:filled_map"),0);
+                        recipient.inventory().setMenuSlot(36,map(7));
+                        use(input,KEEP,seq++,0,true);expected=expected.put(keep);
+                        icons.add(marker(21,3,"keep",true,8));await(a,b,icons);
+                        eq(maps.snapshot(7).contents().bannerIndex(),expected);
+                        eq(maps.snapshot(7).literalBoundarySource(),true);eq(expected.rows().size(),257);
+                        motion.set(motion(CHANGE,Mode.SURVIVAL,true));use(input,CHANGE,seq++,0,true);
+                        eq(maps.snapshot(7).contents().bannerIndex(),expected);
+                        eq(stats.value("minecraft:used","minecraft:filled_map"),1); // 258 refused
+                        motion.set(motion(KEEP,Mode.SURVIVAL,true));use(input,KEEP,seq++,0,true);
+                        expected=expected.remove(Set.of(key));icons.remove(marker(21,3,"keep",true,8));await(a,b,icons);
+                        eq(maps.snapshot(7).contents().bannerIndex(),expected);
+                        eq(maps.snapshot(7).literalBoundarySource(),false);eq(expected.rows().size(),256);
+                        use(input,KEEP,seq++,0,true);expected=expected.put(keep);
+                        icons.add(marker(21,3,"keep",true,8));await(a,b,icons);
+                        eq(maps.snapshot(7).contents().bannerIndex(),expected);
+                        eq(maps.snapshot(7).literalBoundarySource(),true);eq(expected.rows().size(),257);
+                        eq(stats.value("minecraft:used","minecraft:filled_map"),3);
+                        // Existing two real live player marks count
+                        // alongside 256 banners. No 257th new key.
+                        actor.inventory().setMenuSlot(36,map(8));recipient.inventory().setMenuSlot(36,map(8));
+                        var tracked=new ArrayList<byte[]>();a.tick(g->{tracked.addAll(g);return true;});
+                        b.tick(g->{tracked.addAll(g);return true;});eq(tracked.size(),2);
+                        eq(PlayMapPackets.decode(tracked.getLast()).decorations().orElseThrow().stream().filter(m->m.type()==0).count(),2L);
+                        var trackedSource=maps.snapshot(8);eq(trackedSource.contents().bannerIndex(),initial.contents().bannerIndex());
+                        use(input,KEEP,seq++,0,true);eq(maps.snapshot(8),trackedSource);
+                        eq(stats.value("minecraft:used","minecraft:filled_map"),3);
+                    }else{
+                        use(input,KEEP,seq++,0,true);expected=expected.remove(Set.of(key));
+                        eq(icons.remove(marker(21,2,"keep",false,8)),true);await(a,b,icons);
+                        eq(maps.snapshot(7).contents().bannerIndex(),expected);
+                        eq(maps.snapshot(7).literalBoundarySource(),false);eq(expected.rows().size(),256);
+                        eq(stats.value("minecraft:used","minecraft:filled_map"),1);
+                    }
+                    eq(expected.capacity(),512);eq(expected.listOnly(),false);
+                    packed=expected.pack();eq(maps.snapshot(7).contents().banners(),packed);
+                    eq(Arrays.equals(after,Files.readAllBytes(file)),true);
+                }
+                eq(Set.copyOf(level.fullDemand()),demand);
+                saved.rescueTick(90+round*20);saved.checkpointStockMapFrames();
+                before=after;after=Files.readAllBytes(file);eq(Arrays.equals(before,after),false);
+                eq(Arrays.equals(trackedBefore,Files.readAllBytes(file(root,8))),true);
+            }
+            Files.write(file,before); // actual rescue must expose exact after-image
+        }
+        try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
+            eq(Arrays.equals(after,Files.readAllBytes(file)),true);
+            var finalMap=saved.stockMapScaling().snapshot(7);
+            eq(finalMap.contents().banners(),packed);eq(finalMap.contents().bannerIndex(),StockBannerIndex.read(packed));
+            eq(finalMap.contents().bannerIndex().capacity(),512);eq(finalMap.contents().bannerIndex().listOnly(),false);
+            eq(finalMap.bannerAt(KEEP),null);
+        }
+    }
     private static void bounded(){
         var literal=new StringTag("exact ☆");
         eq(StockSavedMapDecorations.plainLiteralName(literal),literal);
@@ -525,12 +635,13 @@ public final class StockMapBannerUseOwnerTest {
         eq(data(END,16,false,false,null).toggleLiteralBanner(at,0,null)!=null,true);
         eq(data(NETHER,16,true,null).toggleLiteralBanner(at,0,null)!=null,true);
     }
-    private static void literalBoundary(){
-        var raw=wideRows(256);
+    private static void literalBoundary(boolean tree){
+        var raw=tree?StockBannerTreeIndexTest.treeBoundaryRows(false):wideRows(256);
         var source=data(END,16,false,true,raw);
         var boundary=source.toggleLiteralBanner(KEEP,11,new StringTag("keep"));
         eq(boundary.literalBoundarySource(),true);
         eq(boundary.contents().bannerIndex().rows().size(),257);
+        eq(boundary.contents().bannerIndex().listOnly(),!tree);
         eq(StockSavedMapDecorations.read(boundary.contents()),null);
         eq(StockSavedMapDecorations.readDirect(boundary.contents()),null);
         eq(StockSavedMapDecorations.readCartography(boundary.contents()),null);
@@ -665,14 +776,14 @@ public final class StockMapBannerUseOwnerTest {
     public static void main(String[] args)throws Exception{
         if(args.length==1&&args[0].equals("--default-bin-table")){defaultBinTable();return;}
         if(args.length==1&&args[0].equals("--resize-banner-table")){resizeBannerTable();return;}
-        bounded();literalBoundary();var root=Files.createTempDirectory("stock-map-banner-use");
+        bounded();literalBoundary(false);literalBoundary(true);var root=Files.createTempDirectory("stock-map-banner-use");
         try{
             physical(root.resolve("end-tracking"),END,true,12345L);
-            removeColdBoundary(root.resolve("end-tracking"));
+            removeColdBoundary(root.resolve("end-tracking"));physicalTreeBoundary(root.resolve("tree-boundary"));
             physical(root.resolve("end-untracked"),END,false,12345L);
             physical(root.resolve("nether-tracking"),NETHER,true,12345L);
             physical(root.resolve("nether-untracked"),NETHER,false,21474836480L);
-            System.out.println("physical locked map banner use: 4 tracked/untracked End/Nether worlds, 43 main-hand source uses, including native tracked 257th boundary, counted-player refusal and cold above-limit removal, including exact early collision growth 16→32→64 and real tree insertion/removal, retained 11→13 and 255→256 growth, 8 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
+            System.out.println("physical locked map banner use: 5 tracked/untracked End/Nether worlds, 47 main-hand source uses, including native tracked 257th list/tree boundary, counted-player refusal and cold above-limit removal, including exact early collision growth 16→32→64 and real tree insertion/removal, retained 11→13 and 255→256 growth, 12 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
         finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

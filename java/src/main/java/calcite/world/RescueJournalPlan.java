@@ -293,9 +293,7 @@ final class RescueJournalPlan {
         }
         if(timedPastMark!=null&&!timedOversizedSeen.isEmpty()&&(!timedOversizedSeen.equals(oversized.keySet())
                 ||!latest.keySet().containsAll(oversized.keySet())
-                ||latest.entrySet().stream().anyMatch(row->!(row.getValue().target.kind==Kind.TERRAIN
-                        &&ordinaryTimedOversizedFolder(row.getValue().target.folder))
-                        &&!row.getKey().equals(TIMED_OVERSIZED_COMMAND))))
+                ||!ordinaryTimedOversizedMix(latest)))
             throw unsupportedMark(previous.name,timedPastMark);
         if(timedPastMark!=null&&latest.keySet().stream().anyMatch(RescueJournalPlan::pairedMetadataKey)
                 &&(!pairedMetadata(latest.keySet())||timedClockBackupDigest==null))
@@ -324,6 +322,20 @@ final class RescueJournalPlan {
                 oversized.keySet().stream().sorted().toList(),allPastMark,timedPastMark,null,
                 allPastMark==null&&timedPastMark==null?List.of():List.copyOf(latest.keySet()),
                 allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest,Set.of());
+    }
+
+    private static boolean ordinaryTimedOversizedMix(Map<String,Seen> latest){
+        // One separately proven saved family may join ordinary terrain.
+        // The existing stock command file is never mixed with UUID
+        // primaries, progress JSON, other namespaces or metadata.
+        boolean commands=latest.containsKey(TIMED_OVERSIZED_COMMAND);
+        for(var row:latest.entrySet()){
+            var target=row.getValue().target;
+            if(target.kind==Kind.TERRAIN&&ordinaryTimedOversizedFolder(target.folder))continue;
+            if(commands?row.getKey().equals(TIMED_OVERSIZED_COMMAND):target.kind==Kind.PLAYER)continue;
+            return false;
+        }
+        return true;
     }
 
     private static boolean ordinaryTimedOversizedFolder(String folder){
