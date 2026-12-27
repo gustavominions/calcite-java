@@ -49,3 +49,29 @@ Existing ResidentClimbableFall, 256 motion-order traces, HeldAirRows
 CorpseTravel, FarmlandLanding, GrowthRoom, ZombieHelmet (46 physical
 cases), BlazeWater (209 state rows) and MobAlertTarget regressions pass.
 No fresh native executable result or performance claim is made.
+
+### Grounded stationary NoAI: positive fall already reset by contact
+
+At Calx `0a957126`, `Mob.stepped_on` → `Mob.inside_walk` →
+`Mob.inside_walk_resolved` precedes `Living.check_fall_dy`. NoAI
+suppresses self travel, not these phases. A living body resting in web,
+berry, or a centered climbable can therefore erase a positive saved fall
+*before* the landing code sees it. The stationary body cannot satisfy
+the berry lateral-motion damage threshold. A neutral stock cube has no
+special step effect.
+
+The real retained-body owner now handles that narrow grounded case.
+The entire footprint must rest at integer Y on held stone, dirt, bedrock
+or ordinary grass cubes. The normal body/peer, border, wet-state and
+held-shell checks still apply; contact blocks in the grounded lane must
+have no stock collision box. A contact-only traversal with landing
+disabled must itself clear the prior distance. A grounded flag alone,
+a ledge or an unsupported surface cannot turn a positive fall into zero.
+Air-only positive landings, damage/sounds/callbacks, custom support,
+moving bodies and zero-prior grounded movement are outside this change.
+
+`ResidentNoAiStillContactTest` adds 42 stock contact scenes (seven species;
+web, four berry ages and a vine; four neutral supports across the matrix),
+42 physical entity Anvil reopens after contact removal and eight refusal
+controls. The expected reset follows the cited native order; this does
+not add a fresh native binary recording or imply broad movement parity.

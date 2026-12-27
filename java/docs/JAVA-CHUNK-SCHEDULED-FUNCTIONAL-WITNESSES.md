@@ -1,4 +1,4 @@
-# #1739 exact functional witnesses, no performance change
+# #1739 functional witnesses and movable chunk queue
 
 Native change 6ef0c3732f1eec3e38e0ed2cdea62e939de44eb2
 ("Speed up chunk tracking, scheduled ticks and mob turns") against
@@ -29,10 +29,15 @@ native and Java traces match in full (cmp):
 - SHA256 7b30bc573a673365ac0a94a1930775512e25f8f3a3f998d82abb823ee8c395bc.
 
 The independent native-generated digest is asserted in the test.
-Native uses movable local grid/intrusive queue; Java's existing fixed
-near-origin grid spills into general FIFO beyond its range. This
-proves order/settling, not equivalence of dense cache implementation
-or throughput.
+Java now uses the native 67×67 intrusive queue centered on the first
+source of a drained wave (up to 64 priority levels). Signed 32-bit
+coordinate translations wrap as in Calx. Movement beyond the window
+during a wave transfers the outstanding nodes to the general FIFO in
+priority and arrival order; the next wave can reuse the same grid.
+ChunkTrackerMovableWindowTest additionally distinguishes actual dense
+storage from a correct but always-spilled fallback, including remote
+and wrapping windows, all four inclusive corners, mid-wave spills and
+the 65-level fallback. No server-throughput claim.
 
 ## Scheduled ticks
 

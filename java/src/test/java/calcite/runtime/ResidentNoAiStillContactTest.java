@@ -95,6 +95,43 @@ public final class ResidentNoAiStillContactTest {
             }
         }finally{blocks.setBlock(8,y,8,0);blocks.setBlock(9,y,8,0);}
     }
+    private static void supported(TicketedStockLevel level,LiveItemPhysics p,Path path,int species,int k,String control,List<String[]> fixture)throws Exception{
+        String[] surface={"stone","bedrock","dirt","grass_block[snowy=false]"};
+        String[] contact={"cobweb","sweet_berry_bush[age=0]","sweet_berry_bush[age=1]",
+                "sweet_berry_bush[age=2]","sweet_berry_bush[age=3]","weeping_vines_plant"};
+        boolean good=control.isEmpty();
+        var feet=new Vec3(control.equals("ledge")?8.90:8.5,control.equals("floating")?64.125:64.0,8.5);
+        var blocks=level.editable(COL).orElseThrow().world();String label=TYPES[species]+"/"+contact[k]+"/"+control;
+        String below=switch(control){case "magma"->"magma_block";case "no floor"->"air";default->surface[(species+k)%surface.length];};
+        String effect=switch(control){case "air"->"air";case "wet"->"water";case "powder"->"powder_snow";default->contact[k];};
+        blocks.setBlock(8,63,8,state(below));blocks.setBlock(8,64,8,state(effect));
+        try{
+            var rows=new ArrayList<CompoundTag>();rows.add(row(species,feet,(k%2)==0,true));
+            if(control.equals("opaque"))rows.add(new CompoundTag(Map.of("id",new StringTag("minecraft:oak_boat"),
+                    "UUID",LiveItemEntities.uuidTag(new UUID(3242,2)),"Pos",vec(new Vec3(7.5,64,7.5)),"Motion",vec(ZERO))));
+            var disk=new ItemEntityAnvil(path);disk.initializeIfAbsent(COL,rows,0,()->{});var o=open(p,disk);
+            var r=p.stillDrySupportedReset(target(o).box(),feet,WIDTH[species],HEIGHT[species],7.5);
+            if(good){
+                eq(r!=null,true,label+" grounded contact");
+                // Use the pinned native stationary whole-cell projection for
+                // the same species, centered contact and state. At integer Y
+                // the centered feet are still inside the selected target cell.
+                int kind=k==5?5:10+k;var f=fixture.get((species*STATES.length+kind)*4);
+                eq(Integer.parseInt(f[0]),species,label+" native species");eq(Integer.parseInt(f[1]),kind,label+" native state");
+                raw(r.fall().pendingDistance(),bits(f[3]),label+" native contact before fallOn");
+                eq(r.fall().landedDistance().isEmpty(),true,label+" no landing damage");
+                var expected=new Vec3(bits(f[4]),bits(f[5]),bits(f[6]));
+                if(expected.equals(ZERO))eq(r.stuck(),LiveItemEntities.ResidentStuck.NONE,label+" native no stick");
+                else eq(r.stuck().scale(ONES),expected,label+" native sticky multiplier");
+            }else if(!control.equals("opaque"))eq(r,null,label+" refused terrain receipt");
+            o.tick(List.of(COL),1,2);o.flush(1,()->{});verify(o,disk,feet,good?0:7.5,true,label+" actual owner");
+            if(good){
+                o.unload(COL);blocks.setBlock(8,64,8,0);
+                var cold=open(p,new ItemEntityAnvil(path));cold.tick(List.of(COL),2,2);cold.flush(2,()->{});
+                verify(cold,disk,feet,0,true,label+" reset survives restart without contact");
+            }
+        }finally{blocks.setBlock(8,63,8,0);blocks.setBlock(8,64,8,0);}
+    }
     private static void refused(TicketedStockLevel level,LiveItemPhysics p,Path path,String kind)throws Exception{
         var feet=feet(0,0);var blocks=level.editable(COL).orElseThrow().world();
         blocks.setBlock(8,64,8,state(switch(kind){case "wet"->"ladder[facing=north,waterlogged=true]";case "powder"->"powder_snow";case "stone"->"stone";default->"sweet_berry_bush[age=3]";}));
@@ -118,6 +155,14 @@ public final class ResidentNoAiStillContactTest {
         try(var level=ResidentWaterFallTest.level(0);var hold=level.holdSpawn(COL)){
             level.settleBetweenTicks();level.startWork(COL,true);level.startWork(COL,false);
             var p=physics(level);
+            if(old&&args[0].equals("ground-probe")){
+                // Runs against the baseline classes too; no new diagnostic API.
+                var pos=new Vec3(8.5,64,8.5);var blocks=level.editable(COL).orElseThrow().world();
+                blocks.setBlock(8,63,8,state("stone"));blocks.setBlock(8,64,8,state("cobweb"));
+                var disk=new ItemEntityAnvil(root.resolve("ground-probe"));disk.initializeIfAbsent(COL,List.of(row(0,pos,true,true)),0,()->{});
+                var o=open(p,disk);o.tick(List.of(COL),1,2);o.flush(1,()->{});
+                verify(o,disk,pos,0,true,"grounded stock web reset");return;
+            }
             if(old){
                 // Baseline physical probe uses existing owner, not a new diagnostic method.
                 var pos=feet(0,0);level.editable(COL).orElseThrow().world().setBlock(8,64,8,state("ladder"));
@@ -130,6 +175,10 @@ public final class ResidentNoAiStillContactTest {
                 scene(level,p,root.resolve("scene-"+(i++)),s,k,g,f);
             }
             for(var kind:List.of("wet","powder","stone","opaque","ground"))refused(level,p,root.resolve(kind),kind);
+            for(int sp=0;sp<7;sp++)for(int k=0;k<6;k++)supported(level,p,root.resolve("ground-"+sp+"-"+k),sp,k,"",rows);
+            for(String control:List.of("no floor","floating","ledge","magma","air","wet","powder","opaque"))
+                supported(level,p,root.resolve("ground-"+control),0,0,control,rows);
+            System.out.println("grounded: 42 real reset-before-fallOn scenes, 42 Anvil restarts, 8 refusal controls");
             System.out.println("ResidentNoAiStillContactTest: 420 native held stationary contact projections, 840 actual body turns, 56 physical Anvil restarts, seven stock species, nine climbables/web/four berry ages, 5 conservative controls");
         }finally{try(var p=Files.walk(root)){for(var f:p.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}}
     }

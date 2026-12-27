@@ -392,6 +392,13 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 &&moved.position().y()==feet.y()+dy?moved:null;
     }
     @Override public LiveItemEntities.LivingFall stillDryResidentContact(Aabb body,Vec3 feet,float width,float height,double prior){
+        return stillContact(body,feet,width,height,prior,false);
+    }
+    @Override public LiveItemEntities.LivingFall stillDrySupportedReset(Aabb body,Vec3 feet,float width,float height,double prior){
+        if(!(prior>0)||!Double.isFinite(prior)||feet.y()!=Math.floor(feet.y())||body.minY()!=feet.y())return null;
+        return stillContact(body,feet,width,height,prior,true);
+    }
+    private LiveItemEntities.LivingFall stillContact(Aabb body,Vec3 feet,float width,float height,double prior,boolean grounded){
         var b=simpleDryCover(feet,width,height,new Vec3(0,0,0));
         if(b==null)return null;
         // No collision-travel request is invented. Body.finish_moves on
@@ -404,12 +411,18 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 if(state.isEmpty())return null;
                 int id=state.getAsInt();
                 if(id<0||id>=shapes.stateCount())return null;
-                if(id==0)continue;
+                // stepOn and on_pos must resolve to an inert full cube. Require
+                // support under the entire footprint, not a stale onGround bit.
+                boolean support=grounded&&y+1==feet.y()&&x+1.0>body.minX()&&x<body.maxX()
+                        &&z+1.0>body.minZ()&&z<body.maxZ();
+                if(id==0){if(support)return null;continue;}
                 if(residentFluids.fluid(id).id()!=residentFluids.emptyFluid())return null;
                 String name=registry.commandText(id);
-                if((name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air"))
-                        &&shapes.byState(id).boxes().isEmpty())continue;
-                if(ResidentFallContact.stationaryResetBlock(id))continue;
+                if(!support){
+                    if((name.equals("minecraft:air")||name.equals("minecraft:cave_air")||name.equals("minecraft:void_air"))
+                            &&shapes.byState(id).boxes().isEmpty())continue;
+                    if(ResidentFallContact.stationaryResetBlock(id)&&(!grounded||shapes.byState(id).boxes().isEmpty()))continue;
+                }
                 // Only inert full-cube support outside the actual body;
                 // a projecting/inside collider could need another effect.
                 boolean neutral=name.equals("minecraft:stone")||name.equals("minecraft:dirt")||name.equals("minecraft:bedrock")
@@ -418,7 +431,12 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                         ||body.intersects(new Aabb(x,y,z,x+1.0,y+1.0,z+1.0)))return null;
             }
         }
-        return ResidentFallContact.afterStillLivingEffects(residentFluids,body,feet,width,height,prior);
+        var contact=ResidentFallContact.afterStillLivingEffects(residentFluids,body,feet,width,height,prior);
+        // This projection intentionally does not pass onGround to the fall
+        // helper. A *contact*, not the mere fact of landing, must have erased
+        // fall. Otherwise native damage, sounds and block callbacks are due.
+        if(grounded&&contact.fall().pendingDistance()!=0)return null;
+        return contact;
     }
     @Override public LiveItemEntities.Move simpleDryClimbExit(Vec3 feet,double width,double height,Vec3 wanted){
         if(residentFluids==null||!shapes.pinnedStock())return null;

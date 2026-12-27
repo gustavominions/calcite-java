@@ -47,7 +47,9 @@ public final class AnvilRegionFile implements AutoCloseable {
     private Allocation allocation = new Allocation(new BitSet(), 0);
     private BitSet externalSlots;
     private final List<String> diagnostics = new ArrayList<>();
-    private boolean closed, dirty, failedWrite, newNamePending;
+    private boolean closed, failedWrite, newNamePending;
+    // Padding may still be due after an explicit sync (e.g. clear on a short last sector).
+    private boolean checkPaddingOnClose, needsCloseForce;
     private Object createdFileKey;
     private ByteBuffer headerBuffer, batchBuffer;
 
@@ -396,7 +398,7 @@ public final class AnvilRegionFile implements AutoCloseable {
             for (var write : writes) if (write.external())
                 stageExternal(write.chunk().position(), write.chunk().packed(), sidecars);
             // A failed body write may still have written part of the region.
-            dirty = true;
+            startingWrite();
             writeBatchBodies(writes, compression.id(), oldEnd);
             pad();
             if (durable) file.force(true);
@@ -439,7 +441,7 @@ public final class AnvilRegionFile implements AutoCloseable {
         scanSidecars();
         try (var sidecars = new Sidecars()) {
             if (external) stageExternal(pos, packed, sidecars);
-            dirty = true;
+            startingWrite();
             writeRecord(packed, compressionId, start, external);
             pad();
             if (durable) file.force(true);
@@ -560,7 +562,7 @@ public final class AnvilRegionFile implements AutoCloseable {
         try {
             locations[slot] = 0;
             timestamps[slot] = timestamp;
-            dirty = true;
+            startingWrite();
             writeHeader();
             if (removeExternal)syncRemovedNames(removeSidecar(pos,slot));
             release(old);
@@ -643,8 +645,19 @@ public final class AnvilRegionFile implements AutoCloseable {
         }
     }
 
+    private void startingWrite() {
+        // Mark before I/O. Even a short or failed write may need fencing on abandonment.
+        checkPaddingOnClose = true;
+        needsCloseForce = true;
+    }
+
     public synchronized void force() throws IOException {
-        ensureOpen();file.force(true);syncCreatedName();
+        ensureOpen();
+        file.force(true);
+        syncCreatedName();
+        // Like RegionFile.sync: only an explicit, successful fence discharges close.
+        // The per-write body/header barriers must not clear this obligation.
+        needsCloseForce = false;
     }
 
     @Override public synchronized void close() throws IOException {
@@ -655,15 +668,15 @@ public final class AnvilRegionFile implements AutoCloseable {
             // A clear publishes the header without going through normal payload padding.
             // CAL-2864: failure to pad must not prevent fencing earlier writes.
             if(!failedWrite)try{
-                if((dirty||fixtureDiagnostics!=null)&&file.size()%SECTOR_BYTES!=0){
-                    dirty=true;
+                if((checkPaddingOnClose||fixtureDiagnostics!=null)&&file.size()%SECTOR_BYTES!=0){
+                    needsCloseForce=true;
                     pad();
                 }
             }catch(IOException e){failure=e;}
             // A failed non-durable write abandons the in-memory header, not the writes
             // made before it. There may be no further open of this region to sync them.
             // Never rewrite/repair a failed header on close.
-            if((!failedWrite&&(dirty||newNamePending))||(failedWrite&&!durable&&dirty))try{
+            if((!failedWrite&&(needsCloseForce||newNamePending))||(failedWrite&&!durable&&needsCloseForce))try{
                 closingFile.force(true);
                 if(!failedWrite)syncCreatedName();
             }catch(IOException e){

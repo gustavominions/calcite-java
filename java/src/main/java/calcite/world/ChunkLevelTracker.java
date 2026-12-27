@@ -27,12 +27,14 @@ public final class ChunkLevelTracker {
     private int first;
     private boolean spilled;
     private Grid grid;
+    private int gridX0, gridZ0;
 
     /** Native bounded intrusive FIFO; allocated only when a local chunk is queued. */
     private static final class Grid {
-        static final char NIL=4096;
-        final byte[] values=new byte[4096], priorities=new byte[4096];
-        final char[] prev=new char[4096], next=new char[4096], head, tail;
+        static final int RADIUS=33, WIDTH=2*RADIUS+1;
+        static final char NIL=WIDTH*WIDTH;
+        final byte[] values=new byte[NIL], priorities=new byte[NIL];
+        final char[] prev=new char[NIL], next=new char[NIL], head, tail;
         long mask;
         int size;
         Grid(int levels) {
@@ -57,11 +59,12 @@ public final class ChunkLevelTracker {
             unlink(slot,level);return slot;
         }
     }
-    private static int gridSlot(long chunk) {
-        int x=(int)chunk,z=(int)(chunk>>32);
-        return x>=-32&&x<32&&z>=-32&&z<32?((z+32)<<6)|(x+32):-1;
+    private int gridSlot(long chunk) {
+        // Native wrapping_sub: even a window near the limits of i32 has unique slots.
+        int x=(int)chunk-gridX0,z=(int)(chunk>>32)-gridZ0;
+        return (x|z)>=0&&x<Grid.WIDTH&&z<Grid.WIDTH?z*Grid.WIDTH+x:-1;
     }
-    private static long gridNode(int slot){return pack((slot&63)-32,(slot>>6)-32);}
+    private long gridNode(int slot){return pack(gridX0+slot%Grid.WIDTH,gridZ0+slot/Grid.WIDTH);}
     private void spillGrid(){
         if(spilled)return;
         spilled=true;
@@ -91,6 +94,12 @@ public final class ChunkLevelTracker {
     public void update(long chunk, int level, boolean onlyDecreased, LevelStore levels) {
         if (chunk == SOURCE_CHUNK) return;
         int at = levels.level(chunk), stored = stored(chunk);
+        if (onlyDecreased && stored == SETTLED && clamp(level) >= clamp(at)) return;
+        // Anchor only between waves, never while coordinates still identify queued nodes.
+        if (!spilled && (grid == null || grid.size == 0)) {
+            gridX0 = (int)chunk - Grid.RADIUS;
+            gridZ0 = (int)(chunk >> 32) - Grid.RADIUS;
+        }
         int found = onlyDecreased ? 0 : clamp(fromNeighbors(chunk, SOURCE_CHUNK, clamp(level), levels));
         checkEdge(chunk, level, at, stored, onlyDecreased, found);
     }
@@ -154,8 +163,9 @@ public final class ChunkLevelTracker {
 
     private int stored(long chunk) {
         if(spilled)return computed.getOrDefault(chunk,SETTLED);
+        if(grid==null||grid.size==0)return SETTLED;
         int slot=gridSlot(chunk);
-        return grid==null||grid.size==0||slot<0?SETTLED:Byte.toUnsignedInt(grid.values[slot]);
+        return slot<0?SETTLED:Byte.toUnsignedInt(grid.values[slot]);
     }
 
     private int priority(int level, int intended) {

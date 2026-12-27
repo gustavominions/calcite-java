@@ -1065,8 +1065,10 @@ final class LiveResidentMobs {
                 // Witness the dry stationary, nonlanding ordinary body.
                 var still=new Vec3(0,0,0);
                 LiveItemEntities.LivingFall inside=null;
-                if(!m.ground&&simpleStillLivingBody(m,owner,still)){
-                    inside=world.stillDryResidentContact(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
+                if((!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
+                    inside=m.ground
+                            ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
+                            :world.stillDryResidentContact(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance);
                 }
                 // Preserve the previously admitted vertical witness on
                 // worlds/owners that cannot certify the expanded still cut.

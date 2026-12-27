@@ -199,6 +199,8 @@ public final class LiveItemEntities {
         }
         /** Null where a complete stationary dry inside witness is unavailable. */
         default LivingFall stillDryResidentContact(Aabb box,Vec3 feet,float width,float height,double prior){return null;}
+        /** Only a grounded still contact that removes positive fall before the landing checks. */
+        default LivingFall stillDrySupportedReset(Aabb box,Vec3 feet,float width,float height,double prior){return null;}
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier){return 0;}
         default int landingDamage(Aabb body,Vec3 feet,Vec3 moved,double distance,double safe,double multiplier,
                                   java.util.function.DoubleUnaryOperator effective){

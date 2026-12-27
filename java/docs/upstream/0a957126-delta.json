@@ -1813,7 +1813,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "External chunk sidecars forced even non-durable; actual denied POSIX directory fence after rename propagates and writer refuses reuse; 3145728 bytes preserved. Global native journal/LRU sync=false machinery remains absent."
+      "java_evidence": "External chunk sidecars forced even non-durable; actual denied POSIX directory fence after rename propagates and writer refuses reuse; 3145728 bytes preserved. Native RegionFile.sync/close semantics on stock MCA writes, batches and clears: only successful explicit force discharges the close fence; subsequent writes or physical padding rearm it. Seven physical JFR force counts and cold MCA contents compared. Global native journal/LRU sync=false machinery remains absent."
     },
     {
       "commit": "4ca2141d776c92c7dfd1d10efcda788a175299e4",
@@ -1928,7 +1928,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "verified_focused_behavior",
-      "java_evidence": "Actual current native levels fixture all 35880 rows and 578322 bytes exact through production Java ChunkLevelTracker; six saved scheduled ticks restore, capped drain, 291 bytes exact. Native movable cache, idle trim/split and other hot actor optimization not implemented. Actual stock scalar/indexed despawn now uses non-spectating present roster including dead players until actual removal, membership/position/removal cache invalidation; four exact128 boundary cases, two removed cases and two cached update/forget cases; seeded NoAI blaze306 active turns exact body RNG idle602 strict32/nextDown32. Other AI/combat/tempt and native scheduling unchanged."
+      "java_evidence": "Actual current native levels fixture all 35880 rows and 578322 bytes exact through production Java ChunkLevelTracker; six saved scheduled ticks restore, capped drain, 291 bytes exact. Movable 67x67 queue now anchors each idle wave, retains FIFO during partial spill and wraps near i32 limits; 65 levels use general storage. Idle trim/split and other hot actor optimizations remain separate. Actual stock scalar/indexed despawn now uses non-spectating present roster including dead players until actual removal, membership/position/removal cache invalidation; four exact128 boundary cases, two removed cases and two cached update/forget cases; seeded NoAI blaze306 active turns exact body RNG idle602 strict32/nextDown32. Other AI/combat/tempt and native scheduling unchanged."
     },
     {
       "commit": "a8986f0579d577add500db58fc9671e95df15d08",

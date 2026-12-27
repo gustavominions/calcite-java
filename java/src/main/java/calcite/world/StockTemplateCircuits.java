@@ -15,7 +15,7 @@ final class StockTemplateCircuits {
     static int update(FeatureRegion world,Pos pos,int state,int d,int neighbor,String shape) {
         return switch(shape) {
             case "RedstoneWireBlock" -> wire(world,pos,state,d,neighbor);
-            case "TripWireBlock" -> tripwire(state,d,neighbor);
+            case "TripWireBlock" -> StockTripwireShape.updated(state,d,neighbor);
             case "ObserverBlock" -> {
                 if(is(state,"facing",FeaturePredicates.direction(d))&&!is(state,"powered","true"))
                     world.schedule(false,FeatureFacts.blockId(state),pos,0);
@@ -44,13 +44,6 @@ final class StockTemplateCircuits {
             case "minecraft:comparator" -> world.comparatorOutput(at)>0;
             default -> false;
         };
-    }
-
-    private static int tripwire(int state,int d,int neighbor) {
-        if(d<2) return state;
-        boolean connected=FeatureFacts.block(neighbor).equals("minecraft:tripwire_hook")
-                ?is(neighbor,"facing",FeaturePredicates.direction(d^1)):sameBlock(state,neighbor);
-        return FeatureFacts.property(state,FeaturePredicates.direction(d),Boolean.toString(connected));
     }
 
     private static int wire(FeatureRegion world,Pos pos,int state,int d,int neighbor) {
@@ -121,9 +114,6 @@ final class StockTemplateCircuits {
     }
     private static boolean is(int state,String property,String value) {
         return FeatureFacts.property(state,property,value)==state;
-    }
-    private static boolean sameBlock(int a,int b) {
-        return FeatureFacts.blockId(a)==FeatureFacts.blockId(b);
     }
     private static Pos step(Pos pos,int d) {
         return NetherDecoration.moved(pos,NetherDecoration.SIDES[d]);
