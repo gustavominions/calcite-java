@@ -258,11 +258,19 @@ final class StockLockedMapDelivery {
         if(!dryEligible(row,held.data,carrier)||!maps.rasterWritable(held.id,held.data))return false;
         var cut=StockDryMapRaster.draw(held.data,held.colors,pose,step,carrier.dry);
         if(cut==null)return false;
-        if(!cut.changed())return true;
-        var before=held.data;var after=before.withDryRaster(cut.colors());
-        if(after==null||!maps.replaceRaster(held.id,before,after))return false;
-        held.data=after;held.colors=cut.colors();held.rasterChanged=true;
-        for(var recipient:held.holders)recipient.dirtyPixels(cut.minX(),cut.minY(),cut.maxX(),cut.maxY());
+        if(!cut.dirty())return true;
+        var removed=Set.copyOf(cut.removed());
+        var before=held.data;var after=before.withDryRaster(cut.colors(),removed);
+        if(after==null||!maps.replaceRaster(held.id,before,after,removed))return false;
+        held.data=after;held.colors=cut.colors();
+        // The native live decoration insertion order is independent
+        // of its saved banner table. A removal dirties every holder
+        // even if the removed key was outside display bounds.
+        for(var key:cut.removed())held.remove(key);
+        if(cut.changed()){
+            held.rasterChanged=true;
+            for(var recipient:held.holders)recipient.dirtyPixels(cut.minX(),cut.minY(),cut.maxX(),cut.maxY());
+        }
         return true;
     }
     private static boolean hasMapId(Stack stack,int id){

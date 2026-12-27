@@ -107,6 +107,11 @@ public final class LiveItemEntities {
         Tag struckState(){return target==null?LiveEmbeddedArrows.STONE:calcite.world.VanillaWorldRegistries.v26_4_1().blockStates().encode(target.before);}
         boolean needsCommit(){return candidate!=null||target!=null;}
     }
+    record DripleafLandPlan(BlockPos pos,int before,int next,long due,LiveSavedVibrations.Candidate receiver){}
+    static final class DripleafLandPost {
+        final DripleafLandPlan plan;boolean completed;
+        DripleafLandPost(DripleafLandPlan plan){this.plan=Objects.requireNonNull(plan);}
+    }
     public enum Fluid { NONE, WATER, LAVA }
     public record Move(Vec3 position, Vec3 velocity, boolean onGround,calcite.game.BlockPos support,boolean supportKnown) {
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
@@ -193,6 +198,8 @@ public final class LiveItemEntities {
         default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {}
         /** Existing ownerless projectile's canonical bell candidate only. */
         default boolean bellProjectileCandidate(calcite.game.BlockRaycast.Hit hit){return false;}
+        default DripleafLandPlan prepareSnowballDripleaf(calcite.game.BlockRaycast.Hit hit,Vec3 from,Vec3 to,long time){return null;}
+        default boolean commitSnowballDripleaf(DripleafLandPost post)throws IOException{return false;}
         default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit,boolean bell,Vec3 from,Vec3 to)throws IOException{
             snowballBlockHit(hit);
         }
@@ -569,6 +576,7 @@ public final class LiveItemEntities {
             throw new IllegalStateException("bind native constructor receipts before loading");
         constructorReservations=Objects.requireNonNull(reservations);
         arrows.bindStationarySeeds(this::takeSelectedConstructor);
+        orbs.bindSavedBodySeeds(this::takeSelectedConstructor);
     }
     private java.util.OptionalLong takeSelectedConstructor(int id){
         var seed=constructorReservations.selected(lastConstructor,id);
@@ -639,6 +647,26 @@ public final class LiveItemEntities {
             if(selectorNestedRoot(row.children())){
                 selectorRiderUncertainty=true;
                 if(constructorReservations!=null)constructorReservations.uncertain();
+            }
+            // Source read_entity takes its counters before ItemEntity.read
+            // discards a missing stack or ExperienceOrb.loaded rejects NaN
+            // Pos. These two already-proven rejection paths do not make the
+            // remaining constructor order uncertain. Keep the opaque repair
+            // row and no live object, as the existing Java owner does.
+            if(constructorReservations!=null&&constructorReservations.precise()){
+                var f=row.children();var kind=f.get("id");
+                boolean rejected=new StringTag("minecraft:item").equals(kind)&&!f.containsKey("Item")||
+                        new StringTag("minecraft:experience_orb").equals(kind)&&LiveExperienceOrbs.nativeRejectedPosition(f.get("Pos"));
+                if(rejected){
+                    int id=ids.getAsInt();if(id<0)throw new IOException("invalid rejected stock constructor ID");
+                    savedRootSeed(id);column.untouched.add(row);continue;
+                }
+                // EntityType.createNothing never allocates a player or
+                // admits it from a saved entity region. This is not an auth
+                // or join path. Keep this known simple row without a draw.
+                if(new StringTag("minecraft:player").equals(kind)){
+                    column.untouched.add(row);continue;
+                }
             }
             // Source read_entity constructs a cushion and consumes its
             // native entity ID and seed before Hanging.tick can discard it.
@@ -2045,9 +2073,11 @@ public final class LiveItemEntities {
     /** The bell's native living search grows the block by 48. Require the
      * entire corresponding owner neighborhood, with margin for section bodies
      * and no living/opaque rows or active player roster. No new load/ticket. */
-    boolean isolatedBellProjectile(calcite.game.BlockPos hit){
+    boolean isolatedBellProjectile(calcite.game.BlockPos hit){return isolatedProjectileReceivers(hit,50);}
+    boolean isolatedDripleafProjectile(calcite.game.BlockPos hit){return isolatedProjectileReceivers(hit,16);}
+    private boolean isolatedProjectileReceivers(calcite.game.BlockPos hit,int radius){
         if(!arrowFlightEmptyRoster||!mobs.views().isEmpty())return false;
-        for(int x=(hit.x()-50)>>4;x<=(hit.x()+50)>>4;x++)for(int z=(hit.z()-50)>>4;z<=(hit.z()+50)>>4;z++){
+        for(int x=(hit.x()-radius)>>4;x<=(hit.x()+radius)>>4;x++)for(int z=(hit.z()-radius)>>4;z<=(hit.z()+radius)>>4;z++){
             var col=new ChunkPos(x,z);var current=columns.get(col);
             if(!world.residentSearchAccessible(col)||current==null||!current.untouched.isEmpty())return false;
         }
@@ -2241,6 +2271,7 @@ public final class LiveItemEntities {
     /** Physical entity-sidecar transaction only; its caller owns that fence. */
     void flushEntityRows(int timestamp,Runnable beginWrite)throws IOException{
         check();
+        snowballs.finishPendingDripleaf();
         if(dirty.isEmpty())return;
         var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
         var after=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
@@ -2284,7 +2315,7 @@ public final class LiveItemEntities {
     /** Call after a successful flush before retiring a terrain column. */
     public void unload(ChunkPos pos) {
         check();
-        if (dirty.contains(pos)||arrows.pendingLandAt(pos)) throw new IllegalStateException("item column still has unsaved changes or landing receipt");
+        if (dirty.contains(pos)||arrows.pendingLandAt(pos)||snowballs.pendingDripleafAt(pos)) throw new IllegalStateException("item column still has unsaved changes or landing receipt");
         var removed=columns.remove(pos);
         if (removed!=null) {
             keptLocalColumns.remove(pos);

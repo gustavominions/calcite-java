@@ -54,6 +54,9 @@ public final class StockDataCommands {
     int countMatching(StorageQuery query)throws IOException {
         return query.path.count(read(query.id));
     }
+    static java.util.OptionalInt storageNumber(SavedWorldStart.CommandStorageReader reader,StorageQuery query)throws IOException{
+        return query.path.singleNumericInt(reader.read(query.id.namespace,query.id.path));
+    }
     // A bounded source-native execute store callback for the same storage
     // accessor, not a result inferred from formatted command feedback.
     record StoreQuery(boolean result,Id id,String path,String type,double scale) {}

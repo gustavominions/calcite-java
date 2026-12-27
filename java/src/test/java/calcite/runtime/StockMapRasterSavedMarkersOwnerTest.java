@@ -178,7 +178,7 @@ public final class StockMapRasterSavedMarkersOwnerTest {
     public static void main(String[] args)throws Exception{
         var nether=fixture(NETHER);var end=fixture(END);
         eq(nether.source().dryRasterSource(),true);eq(end.source().dryRasterSource(),true);
-        eq(data(END,end.cx,end.cz,nether.banners,end.frames).dryRasterSource(),false);
+        eq(data(END,end.cx,end.cz,nether.banners,end.frames).dryRasterSource(),true);
         for(var f:List.of(nether,end)){
             var next=f.source().withDryRaster(f.colors());eq(next.contents().banners(),f.packedBanners);
             eq(next.contents().frames(),f.packedFrames);eq(f.source().validDryRasterReplacement(next),true);

@@ -935,6 +935,54 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return lighting.column(pos).flatMap(held->held.world().stockMapPixel(x&15,z&15,scale,facts));
     }
 
+    /** Native check_banners may only inspect existing saved banner
+     * coordinates in the very same current published FULL column
+     * whose pixel was sampled. No editable/full acquisition, drain,
+     * new ticket, disk read or alternate registry. Same-color rich or
+     * ambiguous block-entity names remain unproved. */
+    StockDryMapRaster.BannerMatch stockMapBanner(StockDryMapRaster.Banner banner){
+        check();
+        var unknown=StockDryMapRaster.BannerMatch.UNKNOWN;
+        var gone=StockDryMapRaster.BannerMatch.GONE;
+        var pos=new ChunkPos(banner.x()>>4,banner.z()>>4);var current=sendable(pos);
+        if(current==null||current.full.document()==null)return unknown;
+        var held=lighting.column(pos).orElse(null);
+        if(held==null||banner.y()<held.world().minY()||banner.y()>=held.world().maxYExclusive())return unknown;
+        var regs=calcite.world.VanillaWorldRegistries.v26_4_1();
+        int state=held.world().block(banner.x()&15,banner.y(),banner.z()&15);
+        if(state<0||state>=regs.blockStates().size())return unknown;
+        int type=regs.blockType(state),dye=-1;
+        for(var color:calcite.wire.ScalarItemStacks.DyeColor.values()){
+            String prefix="minecraft:"+color.saved();
+            if(type==regs.blockTypeId(prefix+"_banner")||type==regs.blockTypeId(prefix+"_wall_banner")){
+                dye=color.ordinal();break;
+            }
+        }
+        if(dye!=banner.color())return gone; // no banner or a proven different stock dye
+        // The native banner color comes from the block, its optional
+        // name from the current block entity. Use the current FULL
+        // document, not the stale original loaded document.
+        Tag entries=current.full.document().tag().children().get("block_entities");
+        CompoundTag found=null;
+        if(entries!=null){
+            if(!(entries instanceof ListTag rows)||!rows.elements().isEmpty()&&rows.elementType()!=10)return unknown;
+            for(var raw:rows.elements()){
+                if(!(raw instanceof CompoundTag row))return unknown;
+                var fields=row.children();
+                if(!(fields.get("x") instanceof IntTag x)||!(fields.get("y") instanceof IntTag y)||
+                        !(fields.get("z") instanceof IntTag z))return unknown;
+                if(x.value()!=banner.x()||y.value()!=banner.y()||z.value()!=banner.z())continue;
+                if(found!=null||!new StringTag("minecraft:banner").equals(fields.get("id")))return unknown;
+                found=row;
+            }
+        }
+        Tag name=found==null?null:found.children().get("CustomName");
+        Tag saved=banner.name();
+        if(name!=null&&(!(name instanceof StringTag text)||text.value().length()>16384)||
+                saved!=null&&!(saved instanceof StringTag))return unknown;
+        return Objects.equals(name,saved)?StockDryMapRaster.BannerMatch.SAME:gone;
+    }
+
     /** The native ceiling noise still requires the current published
      * FULL body at this global pixel origin. It needs no terrain reads. */
     Optional<calcite.world.WorldChunk.DryMapPixel> stockCeilingMapPixel(int x,int z,int scale){

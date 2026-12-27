@@ -56,7 +56,7 @@ public final class StockCoordinateSuggestions {
      */
     public static Optional<PlayCommandSuggestions.Response> suggestions(
             PlayCommandSuggestions.Request request,int permission) {
-        if(permission<2||permission>4)return Optional.empty();
+        if(permission<2||permission>4||request.command().length()>32500)return Optional.empty();
         String command=request.command();
         int slash=command.startsWith("/")?1:0;
         String text=command.substring(slash);
@@ -65,12 +65,56 @@ public final class StockCoordinateSuggestions {
         if(text.startsWith("clone "))return group(request,slash+6,Kind.BLOCK,3);
         for(String action:List.of("replace","modify","fill","override")) {
             String prefix="item "+action+" block ";
-            if(text.startsWith(prefix))return group(request,slash+prefix.length(),Kind.BLOCK,1);
+            if(text.startsWith(prefix)){
+                var direct=group(request,slash+prefix.length(),Kind.BLOCK,1);
+                if(direct.isPresent())return direct;
+            }
         }
-        if(text.startsWith("execute positioned "))return group(request,slash+19,Kind.VECTOR,1);
-        if(text.startsWith("execute if block "))return group(request,slash+17,Kind.BLOCK,1);
-        if(text.startsWith("execute unless block "))return group(request,slash+21,Kind.BLOCK,1);
-        return Optional.empty();
+        if(text.startsWith("execute ")){
+            var nested=parsed(request,permission);
+            if(nested.isPresent())return nested;
+        }
+        if(text.startsWith("execute positioned ")){
+            var direct=group(request,slash+19,Kind.VECTOR,1);
+            if(direct.isPresent())return direct;
+        }
+        if(text.startsWith("execute if block ")){
+            var direct=group(request,slash+17,Kind.BLOCK,1);
+            if(direct.isPresent())return direct;
+        }
+        if(text.startsWith("execute unless block ")){
+            var direct=group(request,slash+21,Kind.BLOCK,1);
+            if(direct.isPresent())return direct;
+        }
+        if(!text.startsWith("execute ")&&!text.startsWith("item "))return Optional.empty();
+        return parsed(request,permission);
+    }
+
+    /** Follow the already projected execute redirects and the supported item source
+     * branches. The pinned parser supplies the argument boundary, including nested
+     * commands; don't split selector, quoted or NBT text on an apparent literal. */
+    private static Optional<PlayCommandSuggestions.Response> parsed(
+            PlayCommandSuggestions.Request request,int permission) {
+        CommandParser.CompletionCursor cursor;
+        try {cursor=CommandParser.completionCursor(request.command(),permission,name->null);}
+        catch(CommandParser.UnsupportedArgument unported){return Optional.empty();}
+        var path=cursor.path();
+        int offset=0;
+        while(offset<path.size()&&StockCommandTree.supportedExecuteNode(path.get(offset)))offset++;
+        var tail=path.subList(offset,path.size());
+        Kind kind=switch(cursor.parent()){
+            case 307 -> offset>0&&tail.isEmpty()?Kind.VECTOR:null;
+            case 53,125 -> offset>0&&tail.isEmpty()?Kind.BLOCK:null;
+            case 2140 -> tail.equals(List.of(2140))?Kind.BLOCK:null;
+            case 1358,1359 -> tail.equals(List.of(1358))
+                    ||tail.equals(List.of(1358,1359))?Kind.BLOCK:null;
+            case 382,383,384 -> tail.equals(List.of(382))
+                    ||tail.equals(List.of(382,383))||tail.equals(List.of(382,383,384))?Kind.BLOCK:null;
+            case 1665,1696,1727,1747,1658,1673,1689,1704,1720,1735 ->
+                    !tail.isEmpty()&&tail.getFirst()==1648?Kind.BLOCK:null;
+            default -> null;
+        };
+        return kind==null?Optional.empty():at(request,kind,Math.min(cursor.start(),request.command().length()));
     }
 
     private static Optional<PlayCommandSuggestions.Response> group(

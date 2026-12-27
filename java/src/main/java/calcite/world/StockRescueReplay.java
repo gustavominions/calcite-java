@@ -185,7 +185,7 @@ final class StockRescueReplay implements AutoCloseable {
                 replayDirectories(world, row.path.getParent(), true);
                 if (attributesIfPresent(row.path) != null) requireRegular(row.path);
                 if(row.beforeDigest()!=null&&!row.beforeDigest().equals(SavedWorldWritePlan.digest(read(row.path))))
-                    throw new IOException("native timed written-past current player changed after preflight: "+row.path);
+                    throw new IOException("native timed written-past current file changed after preflight: "+row.path);
                 if(before!=null)before.keep(row.path);
                 replace(row.path, row.bytes);
                 fileWrites++;
@@ -328,18 +328,18 @@ final class StockRescueReplay implements AutoCloseable {
             String beforeDigest=null;
             if(plan.timedWitness()!=null){
                 if(!replayDirectories(world,path.getParent(),false))
-                    throw new IOException("native timed written-past current player directory missing: "+path);
+                    throw new IOException("native timed written-past current file directory missing: "+path);
                 var attrs=attributesIfPresent(path);
                 if(attrs==null||!attrs.isRegularFile()||attrs.size()==0)
-                    throw new IOException("native timed written-past requires current nonempty player primary: "+path);
+                    throw new IOException("native timed written-past requires current nonempty stock file: "+path);
                 if(privateCopy)requireUnshared(path);
                 prior=read(path);
                 var after=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
                 if(!after.isRegularFile()||after.size()!=attrs.size()||prior.length!=attrs.size()||
                         !after.lastModifiedTime().equals(attrs.lastModifiedTime())||
                         attrs.fileKey()!=null&&!attrs.fileKey().equals(after.fileKey()))
-                    throw new IOException("native timed written-past current player changed during read: "+path);
-                RescueJournalPlan.validateTimedPlayer(row.key(),prior);
+                    throw new IOException("native timed written-past current file changed during read: "+path);
+                RescueJournalPlan.validateTimedFile(row.key(),prior);
                 beforeDigest=SavedWorldWritePlan.digest(prior);
                 // Native older_than_world uses nonempty current file and strictly
                 // later modification milliseconds. Unlike terrain's >= seconds,
@@ -349,7 +349,7 @@ final class StockRescueReplay implements AutoCloseable {
                 String original=selection==null?beforeDigest:selection.fileDigests().get(row.key());
                 if(original==null||(!original.equals(beforeDigest)&&(keep||
                         !SavedWorldWritePlan.digest(bytes).equals(beforeDigest))))
-                    throw new IOException("native timed written-past player bytes differ from persisted input and journal: "+path);
+                    throw new IOException("native timed written-past file bytes differ from persisted input and journal: "+path);
                 fileDigests.put(row.key(),original);
                 if(keep){bytes=prior;retained.add(row.key());}
             }else prior=replayDirectories(world,path.getParent(),false)?readIfPresent(path):null;

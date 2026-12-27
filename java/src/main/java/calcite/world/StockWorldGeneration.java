@@ -226,15 +226,23 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     /** Start a cohort using read-only saved chunks for legacy blending and terrain dependencies. */
     public Cohort begin(ChunkPos pos,Collection<ChunkNbtDocument> neighbors) throws IOException {
         Objects.requireNonNull(pos);
+        if(!earlyRetrogenOwner()&&neighbors.stream().anyMatch(d->d.position().equals(pos)
+                &&LegacyProtoCompletion.earlyRetrogenInput(d,level.minY(),level.height()/16)))
+            throw new UnsupportedOperationException("pre-terrain retrogen requires its stock overworld generation owner");
         if(kind==Kind.NOISE&&!neighbors.isEmpty())
             return FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,facts,
                     structureAssets,structures,neighbors);
         return begin(pos);
     }
 
+    private boolean earlyRetrogenOwner(){
+        return kind==Kind.NOISE&&dimension.equals("minecraft:overworld")&&sky&&!structures&&noise.equals("minecraft:overworld");
+    }
+
     @Override public Cohort resume(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
         if(kind!=Kind.NOISE||neighbors.stream().noneMatch(d->d.position().equals(pos)
-                &&(LegacyProtoCompletion.supported(d)||LegacyProtoCompletion.savedPrefix(d,level.minY(),level.height()/16))))
+                &&(LegacyProtoCompletion.supported(d)||LegacyProtoCompletion.savedPrefix(d,level.minY(),level.height()/16)
+                ||earlyRetrogenOwner()&&LegacyProtoCompletion.earlyRetrogenInput(d,level.minY(),level.height()/16))))
             throw new IOException("legacy protochunk requires its saved noise neighborhood");
         return begin(pos,neighbors);
     }

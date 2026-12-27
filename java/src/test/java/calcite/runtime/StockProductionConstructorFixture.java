@@ -43,7 +43,7 @@ public final class StockProductionConstructorFixture {
     private static CompoundTag unknown(){return new CompoundTag(Map.of("id",new StringTag("minecraft:oak_boat"),
             "UUID",LiveItemEntities.uuidTag(new UUID(1,3)),"Pos",vec(pos(UNKNOWN,75)),"Motion",vec(new Vec3(0,0,0))));}
     private static Path dimension(Path root,String dim){return root.resolve("dimensions/minecraft/"+dim.substring(10));}
-    private static void seed(Path root,String dim,ChunkPos at,String block,List<CompoundTag> tile,List<CompoundTag> entity)throws Exception{
+    static void seed(Path root,String dim,ChunkPos at,String block,List<CompoundTag> tile,List<CompoundTag> entity)throws Exception{
         var dir=dimension(root,dim);Files.createDirectories(dir.resolve("region"));Files.createDirectories(dir.resolve("entities"));
         var doc=ChunkNbtDocument.createFull(at,dim.equals(OVER)?-4:0);
         if(block!=null){var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
@@ -67,7 +67,7 @@ public final class StockProductionConstructorFixture {
         seed(root,OVER,LATE,"stone",List.of(),List.of(StockEmbeddedArrowSourceTest.row(2,null,pos(LATE,64.25),12,2)));
     }
     public static IntSupplier allocator(){return new StockEntityIds();}
-    private static AutoCloseable hold(PreparedCohortService.TicketedWorld owner,String dim,ChunkPos at)throws Exception{
+    static AutoCloseable hold(PreparedCohortService.TicketedWorld owner,String dim,ChunkPos at)throws Exception{
         var level=owner.level(dim);var hold=level.holdSpawn(at);
         try{StockLocalBlockCommandOwnerTest.load(level,at);level.promoteWaitingBodies();level.settleBetweenTicks();return hold;}
         catch(Exception fail){hold.close();throw fail;}

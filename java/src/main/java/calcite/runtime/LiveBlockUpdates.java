@@ -43,6 +43,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     void soilPushUp(java.util.function.Consumer<BlockPos> pushUp){soilPushUp=Objects.requireNonNull(pushUp);}
     private LiveBigDripleafTilt.Changed dripleafVibrations=(p,b,n)->{};
     void dripleafVibrations(LiveBigDripleafTilt.Changed output){dripleafVibrations=Objects.requireNonNull(output);}
+    private java.util.function.BiFunction<BlockPos,Integer,LiveSavedVibrations.Candidate> projectileDripleafVibrations=(p,s)->null;
+    void projectileDripleafVibrations(java.util.function.BiFunction<BlockPos,Integer,LiveSavedVibrations.Candidate> prepare){
+        projectileDripleafVibrations=Objects.requireNonNull(prepare);
+    }
     private LiveSnifferEggs snifferEggs;
     void snifferEggs(LiveSnifferEggs owner){snifferEggs=Objects.requireNonNull(owner);}
     private LiveDriedGhast driedGhast;
@@ -1802,6 +1806,28 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     private void lampLit(BlockPos pos,int s,boolean lit){
         try{world.replace(pos,with(s,"lit",Boolean.toString(lit)),2);}
         catch(IOException failure){throw new UncheckedIOException(failure);}
+    }
+    /** Native ownerless projectile tilt_leaf(full,true), not entity step. */
+    LiveItemEntities.DripleafLandPlan prepareProjectileDripleaf(BlockPos at,int before,int receivers,long time){
+        if(!LiveBigDripleaf.leaf(before)||world.state(at).orElse(-1)!=before||time!=world.gameTime())return null;
+        int next=with(before,"tilt","full");
+        var receiver=receivers==1&&before!=next?projectileDripleafVibrations.apply(at,before):null;
+        if(receivers!=0&&(receivers!=1||receiver==null))return null;
+        return new LiveItemEntities.DripleafLandPlan(at,before,next,Math.addExact(time,100),receiver);
+    }
+    boolean commitProjectileDripleaf(LiveItemEntities.DripleafLandPost post)throws IOException{
+        world.flush();
+        if(post.completed)return true;
+        var plan=post.plan;
+        if(!LiveBigDripleaf.leaf(plan.before())||!LiveBigDripleaf.leaf(plan.next())||!prop(plan.next(),"tilt").equals("full"))return false;
+        // Native tilt_leaf always sounds/schedules, even if the state already
+        // equals full; scheduler's existing pending key is never refreshed.
+        return world.replaceProjectileDripleaf(plan,()->{
+            float pitch=LiveBigDripleafTilt.pitch(fluids.random().nextFloat());
+            fluids.stockSound(plan.pos(),"minecraft:block.big_dripleaf.tilt_down",1F,pitch);
+            world.scheduleBlockAt(blockKind(plan.before()),plan.pos(),plan.due(),0);
+            post.completed=true;
+        });
     }
     /** Dispatch after the scheduled kind has been checked against the current block. */
     private void runDripleafTilt(int state,BlockPos at,boolean powered){

@@ -571,6 +571,10 @@ public final class TicketedStockLevel implements AutoCloseable {
         check();return chunks.stockMapPixel(worldX,worldZ,scale,mapFluidFacts);
     }
 
+    StockDryMapRaster.BannerMatch stockMapBanner(StockDryMapRaster.Banner banner){
+        check();return chunks.stockMapBanner(banner);
+    }
+
     /** Owner-local ceiling map sample. The drawing owner must prove
      * that this is the map's matching actual stock ceiling realm. */
     Optional<calcite.world.WorldChunk.DryMapPixel> stockCeilingMapPixel(int worldX,int worldZ,int scale){

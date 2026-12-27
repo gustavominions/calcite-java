@@ -30,6 +30,9 @@ public final class StockMapScaling implements IntFunction<Integer> {
         default boolean insertFrame(int id,MapData before,MapData after,calcite.game.BlockPos anchor,int entity,int rotation){return false;}
         default boolean rasterWritable(int id,MapData before){return false;}
         default boolean replaceRaster(int id,MapData before,MapData after){return false;}
+        default boolean replaceRaster(int id,MapData before,MapData after,Set<String> removed){
+            return removed.isEmpty()&&replaceRaster(id,before,after);
+        }
         default void checkpointFrames()throws java.io.IOException{}
     }
 
@@ -393,15 +396,46 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return expected==null?equals(next):expected.equals(next);
         }
 
-        /** The bounded stock drawing shape. Saved frame decorations
-         * alone never require a terrain mutation in MapData.update.
-         * Saved banner rows may coexist only under a proved stock
-         * ceiling: native skips check_banners in that branch.
-         * Live/physical frames remain a separate delivery-owner gate. */
+        /** The bounded stock drawing shape. Non-ceiling banner checks
+         * retain a seven-raw-row list-only index: deletion never shrinks
+         * its native 16-slot HashMap and rehydrating its packed survivors
+         * retains that exact table order. Physical frames are gated
+         * independently by the existing delivery owner. */
         public boolean dryRasterSource(){
             if(locked||!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
-                    contents.marks()!=null||contents.banners()!=null&&!dimension.equals("minecraft:the_nether"))return false;
-            return contents.frames()==null&&contents.banners()==null||replaceableFrameSource();
+                    contents.marks()!=null)return false;
+            if(contents.frames()==null&&contents.banners()==null)return true;
+            if(!replaceableFrameSource())return false;
+            return contents.banners()==null||dimension.equals("minecraft:the_nether")||bannerCount()<=7;
+        }
+        List<StockDryMapRaster.Banner> rasterBanners(){
+            if(contents.banners()==null||dimension.equals("minecraft:the_nether"))return List.of();
+            var rows=(ListTag)packedFrameBanners();
+            var out=new ArrayList<StockDryMapRaster.Banner>();
+            for(var raw:rows.elements()){
+                var m=((CompoundTag)raw).children();int[] at=((IntArrayTag)m.get("pos")).value();
+                int color=m.get("color") instanceof StringTag dye?
+                        calcite.wire.ScalarItemStacks.DyeColor.fromSaved(dye.value()).ordinal():0;
+                out.add(new StockDryMapRaster.Banner(bannerKey(at),at[0],at[1],at[2],color,m.get("name")));
+            }
+            // Native checks each sampled block dx outer/dz inner,
+            // then the matching banner keys in native index order.
+            out.sort(java.util.Comparator.comparingInt(StockDryMapRaster.Banner::x)
+                    .thenComparingInt(StockDryMapRaster.Banner::z));
+            return List.copyOf(out);
+        }
+        private Tag packedRasterBanners(Set<String> removed){
+            var packed=packedFrameBanners();
+            if(removed.isEmpty())return packed;
+            if(packed==null||dimension.equals("minecraft:the_nether"))return null;
+            var rows=new ArrayList<Tag>();int found=0;
+            for(var raw:((ListTag)packed).elements()){
+                var at=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();
+                if(removed.contains(bannerKey(at)))found++;else rows.add(raw);
+            }
+            if(found!=removed.size())throw new IllegalArgumentException("unproved banner removal");
+            // Native omits the field entirely for an empty index.
+            return rows.isEmpty()?null:new ListTag(10,List.copyOf(rows));
         }
         private Tag packedRasterFrames(){
             if(contents.frames()==null)return null;
@@ -412,19 +446,26 @@ public final class StockMapScaling implements IntFunction<Integer> {
             }
             return new ListTag(10,List.copyOf(index.values()));
         }
-        MapData withDryRaster(byte[] pixels){
-            if(!dryRasterSource()||pixels.length!=16384)return null;
-            // The dirty raster causes native MapData.pack to enumerate
-            // both saved indexes; its separate live decorations must
-            // not be sorted/deduplicated by this durable transformation.
+        MapData withDryRaster(byte[] pixels){return withDryRaster(pixels,Set.of());}
+        MapData withDryRaster(byte[] pixels,Set<String> removed){
+            if(!dryRasterSource()||pixels.length!=16384||!validRasterRemovals(removed))return null;
+            // The dirty raster or banner removal causes native MapData.pack
+            // to enumerate both saved indexes; its separate live decorations
+            // are not sorted/deduplicated by this durable transformation.
             return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,
-                    new SavedContents(new ByteArrayTag(pixels),packedFrameBanners(),packedRasterFrames(),null));
+                    new SavedContents(new ByteArrayTag(pixels),packedRasterBanners(removed),packedRasterFrames(),null));
         }
-        public boolean validDryRasterReplacement(MapData next){
-            return dryRasterSource()&&next!=null&&next.dryRasterSource()&&
+        private boolean validRasterRemovals(Set<String> removed){
+            if(removed.isEmpty())return true;
+            var banners=rasterBanners();
+            return banners.stream().map(StockDryMapRaster.Banner::key).collect(java.util.stream.Collectors.toSet()).containsAll(removed);
+        }
+        public boolean validDryRasterReplacement(MapData next){return validDryRasterReplacement(next,Set.of());}
+        public boolean validDryRasterReplacement(MapData next,Set<String> removed){
+            return dryRasterSource()&&next!=null&&next.dryRasterSource()&&validRasterRemovals(removed)&&
                     dimension.equals(next.dimension)&&centerX==next.centerX&&centerZ==next.centerZ&&scale==next.scale&&
                     tracking==next.tracking&&unlimited==next.unlimited&&locked==next.locked&&
-                    Objects.equals(next.contents.banners(),packedFrameBanners())&&
+                    Objects.equals(next.contents.banners(),packedRasterBanners(removed))&&
                     Objects.equals(next.contents.frames(),packedRasterFrames());
         }
 
@@ -480,7 +521,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         return store.insertFrame(id,before,after,receipt.anchor(),receipt.entity(),receipt.rotation());
     }
     boolean rasterWritable(int id,MapData data){return store.rasterWritable(id,data);}
-    boolean replaceRaster(int id,MapData before,MapData after){return store.replaceRaster(id,before,after);}
+    boolean replaceRaster(int id,MapData before,MapData after,Set<String> removed){return store.replaceRaster(id,before,after,removed);}
     boolean frameWritable(int id,MapData data){return store.frameWritable(id,data);}
     boolean replaceFrame(int id,MapData before,MapData after){return store.replaceFrame(id,before,after);}
     public void checkpointFrames()throws java.io.IOException{store.checkpointFrames();}

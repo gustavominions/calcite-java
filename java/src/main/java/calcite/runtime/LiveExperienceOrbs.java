@@ -56,9 +56,16 @@ final class LiveExperienceOrbs {
     private final Map<ChunkPos,TreeMap<Long,Resident>> byColumn=new HashMap<>();
     private long admission;
     private java.util.function.IntToLongFunction bodySeeds;
+    private java.util.function.IntFunction<java.util.OptionalLong> savedBodySeeds;
     void bindBodySeeds(java.util.function.IntToLongFunction seeds){
-        if(bodySeeds!=null||!orbs.isEmpty())throw new IllegalStateException("orb body seed source already in use");
+        if(bodySeeds!=null||savedBodySeeds!=null||!orbs.isEmpty())throw new IllegalStateException("orb body seed source already in use");
         bodySeeds=Objects.requireNonNull(seeds);
+    }
+    /** Stock production receipt for a canonical loaded orb only. It does
+     * not affect prepareAward's new constructor or current legacy tick loops. */
+    void bindSavedBodySeeds(java.util.function.IntFunction<java.util.OptionalLong> seeds){
+        if(bodySeeds!=null||savedBodySeeds!=null||!orbs.isEmpty())throw new IllegalStateException("orb body seed source already in use");
+        savedBodySeeds=Objects.requireNonNull(seeds);
     }
     Optional<Legacy.State> bodyRandomState(UUID uuid){
         var r=orbs.get(uuid);return r==null?Optional.empty():r.orb.bodyRandomState();
@@ -137,12 +144,17 @@ final class LiveExperienceOrbs {
         boolean floating=EntityNumbers.byteOr(f.get("NoGravity"),0)!=0;
         var saved=new ExperienceOrb.Saved(EntityNumbers.shortOr(f.get("Health"),5),EntityNumbers.shortOr(f.get("Age"),0),
                 EntityNumbers.shortOr(f.get("Value"),0),EntityNumbers.intOr(f.get("Count"),1));
-        var orb=bodySeeds==null?ExperienceOrb.restoreAirborne(id,uuid,rotation.yaw(),p,v,saved,floating):
-                ExperienceOrb.restoreSeeded(id,bodySeeds.applyAsLong(id),uuid,rotation.yaw(),p,v,saved,floating);
+        var seed=bodySeeds!=null?java.util.OptionalLong.of(bodySeeds.applyAsLong(id)):
+                savedBodySeeds!=null&&StockSavedOrbConstructor.canonical(tag)?savedBodySeeds.apply(id):java.util.OptionalLong.empty();
+        // Both existing restore paths have the same position, saved UUID,
+        // rotation, counts and current movement. restoreSeeded additionally
+        // retains Body.made's post-UUID source for this specific constructor.
+        var orb=seed.isEmpty()?ExperienceOrb.restoreAirborne(id,uuid,rotation.yaw(),p,v,saved,floating):
+                ExperienceOrb.restoreSeeded(id,seed.getAsLong(),uuid,rotation.yaw(),p,v,saved,floating);
         orb.restoreGround(EntityNumbers.byteOr(f.get("OnGround"),0)!=0);
         admit(new Resident(orb,tag,rotation.pitch()));return true;
     }
-    private static boolean nativeRejectedPosition(Tag pos){
+    static boolean nativeRejectedPosition(Tag pos){
         // Numeric list partial results use the first three values. Calx's clamp
         // leaves NaN unchanged but clamps infinity. Fewer than three default
         // to the origin, so a short list never proves native rejection.

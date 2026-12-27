@@ -197,6 +197,13 @@ final class LiveSavedVibrations {
         if(particle==null||!LiveBigDripleafTilt.valid(before,after)||world.state(from).orElse(-1)!=after)return;
         postSourceLess(from,"minecraft:block_change");
     }
+    /** Projectile full-tilt source changes state. The equally distant,
+     * same-tick projectile_land has frequency2, below BLOCK_CHANGE's11. */
+    Candidate projectileDripleafCandidate(BlockPos from,int before){
+        if(particle==null||!LiveBigDripleaf.leaf(before)||world.state(from).orElse(-1)!=before||
+                "full".equals(blocks.prop(before,"tilt")))return null;
+        return prepareSourceLess(from,"minecraft:block_change");
+    }
     /** Native source-less BLOCK_ACTIVATE after the real empty scheduled dispenser/dropper failure. */
     void emptyDispenserFailed(BlockPos from,int state){
         if(particle==null||world.state(from).orElse(-1)!=state||!StockEmptyDispenser.empty(world,from,state))return;

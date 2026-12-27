@@ -2,15 +2,22 @@ package calcite.runtime;
 
 import calcite.world.WorldChunk;
 import java.util.Optional;
+import java.util.LinkedHashSet;
+import java.util.List;
+import calcite.wire.NbtCodec.Tag;
 
 /** One staged native MapData.update turn over existing bounded stock FULL terrain.
- * No realm/chunk acquisition, banner mutation or partial publication. */
+ * No realm/chunk acquisition, terrain mutation or partial publication. */
 final class StockDryMapRaster {
     @FunctionalInterface interface Read {
         Optional<WorldChunk.DryMapPixel> pixel(String dimension,int x,int z,int scale);
+        default BannerMatch banner(String dimension,Banner banner){return BannerMatch.UNKNOWN;}
     }
-    record Cut(byte[] colors,int minX,int minY,int maxX,int maxY){
+    record Banner(String key,int x,int y,int z,int color,Tag name){}
+    enum BannerMatch { SAME, GONE, UNKNOWN }
+    record Cut(byte[] colors,int minX,int minY,int maxX,int maxY,List<String> removed){
         boolean changed(){return minX<=maxX;}
+        boolean dirty(){return changed()||!removed.isEmpty();}
     }
     private StockDryMapRaster(){}
     static Cut draw(StockMapScaling.MapData map,byte[] before,StockLockedMapDelivery.Pose p,int step,Read read){
@@ -24,6 +31,7 @@ final class StockDryMapRaster {
         int first=(int)Math.max(0,px-radius+1),last=(int)Math.min(128,px+radius);
         int top=(int)Math.max(-1,py-radius-1),bottom=(int)Math.min(128,py+radius);
         byte[] next=before;
+        var banners=map.rasterBanners();var removed=new LinkedHashSet<String>();
         int minX=128,minY=128,maxX=-1,maxY=-1;
         boolean consecutive=false;
         for(int imgX=first;imgX<last;imgX++){
@@ -38,6 +46,17 @@ final class StockDryMapRaster {
                 // preceding row -1), before its radius/dither write.
                 var cell=read.pixel(map.dimension(),(int)ax,(int)az,scale).orElse(null);
                 if(cell==null||cell.size()!=size)return null;
+                // check_banners is reached even outside the drawable
+                // radius/dither mask and for predecessor row -1. Only
+                // existing saved row coordinates in this sampled pixel
+                // can reach the actual held-column capability.
+                for(var banner:banners){
+                    if(banner.x()<ax||banner.x()>=ax+size||banner.z()<az||banner.z()>=az+size||
+                            removed.contains(banner.key()))continue;
+                    var match=read.banner(map.dimension(),banner);
+                    if(match==BannerMatch.UNKNOWN)return null;
+                    if(match==BannerMatch.GONE)removed.add(banner.key());
+                }
                 byte value=cell.shaded(previous,imgX,imgY);
                 previous=cell.height();
                 int dx=(int)(imgX-px),dy=(int)(imgY-py),distance=dx*dx+dy*dy;
@@ -53,6 +72,6 @@ final class StockDryMapRaster {
                 }
             }
         }
-        return new Cut(next,minX,minY,maxX,maxY);
+        return new Cut(next,minX,minY,maxX,maxY,List.copyOf(removed));
     }
 }

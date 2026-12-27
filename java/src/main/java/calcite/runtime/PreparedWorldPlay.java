@@ -1076,20 +1076,30 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (stopped || !peerUsed.compareAndSet(false, true)) throw new IOException("prepared peer unavailable");
     }
 
-    private Optional<calcite.world.WorldChunk.DryMapPixel> stockMapDryPixel(String dimension,int x,int z,int scale){
+    private boolean ordinaryMapRealm(String dimension,boolean ceiling){
         // The only terrain capability is this actual player's current
         // held stock level; never resolve another realm or load a
         // chunk for a map. Verify the real dimension type/ceiling.
         if(ticketWorld==null||ticketLevel==null||entry==null||
-                !dimension.equals(currentDimension(entry.join().dimension()))||world.dataPacks().hasWorldChanges())
-            return Optional.empty();
-        boolean ceiling=dimension.equals("minecraft:the_nether");
-        if(!ceiling&&!dimension.equals("minecraft:overworld")&&!dimension.equals("minecraft:the_end"))return Optional.empty();
-        boolean ordinary=world.realms().stream().anyMatch(r->r.name().equals(dimension)&&
+                !dimension.equals(currentDimension(entry.join().dimension()))||world.dataPacks().hasWorldChanges())return false;
+        if(!ceiling&&!dimension.equals("minecraft:overworld")&&!dimension.equals("minecraft:the_end"))return false;
+        return world.realms().stream().anyMatch(r->r.name().equals(dimension)&&
                 r.type().equals(dimension)&&r.ceiling()==ceiling);
-        if(!ordinary)return Optional.empty();
+    }
+    private Optional<calcite.world.WorldChunk.DryMapPixel> stockMapDryPixel(String dimension,int x,int z,int scale){
+        boolean ceiling=dimension.equals("minecraft:the_nether");
+        if(!ordinaryMapRealm(dimension,ceiling))return Optional.empty();
         return ceiling?ticketLevel.stockCeilingMapPixel(x,z,scale):ticketLevel.stockMapPixel(x,z,scale);
     }
+    private final StockDryMapRaster.Read stockMapTerrain=new StockDryMapRaster.Read(){
+        @Override public Optional<calcite.world.WorldChunk.DryMapPixel> pixel(String dimension,int x,int z,int scale){
+            return stockMapDryPixel(dimension,x,z,scale);
+        }
+        @Override public StockDryMapRaster.BannerMatch banner(String dimension,StockDryMapRaster.Banner banner){
+            if(!ordinaryMapRealm(dimension,false))return StockDryMapRaster.BannerMatch.UNKNOWN;
+            return ticketLevel.stockMapBanner(banner);
+        }
+    };
 
     /** Drive at the caller's recorded owner time in milliseconds. */
     private StockLockedMapDelivery.Pose stockMapPose(){
@@ -1180,7 +1190,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 if(mapCarrier==null){
                     mapHiddenEquipment=StockLockedMapDelivery.hiddenEquipment(ticketRegistries);
                     mapCarrier=world.stockMapScaling().carrier(stockInventory,()->!stopped&&!deathSettled&&vitals.health()>0,
-                            this::stockMapPose,this::stockMapDryPixel);
+                            this::stockMapPose,stockMapTerrain);
                 }
                 mapCarrier.tick(play::emitPreparedPeer);
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}

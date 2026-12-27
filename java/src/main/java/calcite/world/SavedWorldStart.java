@@ -542,7 +542,13 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public boolean replaceRaster(int id,calcite.runtime.StockMapScaling.MapData before,
                                                    calcite.runtime.StockMapScaling.MapData after){
                 synchronized(SavedWorldStart.this){
-                    return rasterWritable(id,before)&&before.validDryRasterReplacement(after)&&publishFrame(id,after);
+                    return replaceRaster(id,before,after,java.util.Set.of());
+                }
+            }
+            @Override public boolean replaceRaster(int id,calcite.runtime.StockMapScaling.MapData before,
+                    calcite.runtime.StockMapScaling.MapData after,java.util.Set<String> removed){
+                synchronized(SavedWorldStart.this){
+                    return rasterWritable(id,before)&&before.validDryRasterReplacement(after,removed)&&publishFrame(id,after);
                 }
             }
             @Override public boolean replaceFrame(int id,calcite.runtime.StockMapScaling.MapData before,
@@ -647,6 +653,17 @@ public final class SavedWorldStart implements AutoCloseable {
             throw new IOException("command storage requires its exclusive world owner");
         if(stockCommandStorage==null)stockCommandStorage=new StockCommandStorage();
         return stockCommandStorage;
+    }
+
+    /** Read-only lens lent to the stock loot evaluator. The same exclusive
+     * world/owner namespace cache is used; no storage mutation interface is
+     * handed to the loot condition and no namespace is read at binding. */
+    @FunctionalInterface public interface CommandStorageReader {
+        CompoundTag read(String namespace,String path)throws IOException;
+    }
+    public synchronized CommandStorageReader commandStorageReader()throws IOException {
+        var storage=stockCommandStorage(root);
+        return storage::read;
     }
 
     public final class StockCommandStorage {
@@ -1641,7 +1658,7 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(ordinary!=null)return ordinary;
                 ChunkNbtDocument original,normalized;
                 java.util.List<ChunkNbtDocument> neighborhood;
-                boolean fromTerrain;
+                boolean fromTerrain,earlyRetrogen;
                 synchronized(SavedWorldStart.this) {
                     check();
                     var bytes=VoidChunkFrontier.read(region,at);
@@ -1694,12 +1711,14 @@ public final class SavedWorldStart implements AutoCloseable {
                         return new SavedRead.Loaded(permitted.get()?loaded(at):Optional.empty());
                     }
                     fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableTerrain(normalized);
-                    if(fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections())
-                            ||LegacyProtoCompletion.reachedLegacyDecoration(normalized,realm.bounds().minY(),realm.bounds().sections()))
+                    earlyRetrogen=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&guardedReachedLegacyOwner(at)&&realm.bounds().hasSky()
+                            &&LegacyProtoCompletion.earlyRetrogenInput(normalized,realm.bounds().minY(),realm.bounds().sections());
+                    if((earlyRetrogen||fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections())
+                            ||LegacyProtoCompletion.reachedLegacyDecoration(normalized,realm.bounds().minY(),realm.bounds().sections())))
                             &&(!(generator instanceof StockWorldGeneration stock)
                             ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings())))
                         throw new IOException("saved terrain requires its stock generation owner");
-                    if(!fromTerrain&&!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
+                    if(!fromTerrain&&!earlyRetrogen&&!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
                     neighborhood=neighbors(at);
                     var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()
                             .orElseThrow(()->new IOException("legacy protochunk missing from its neighborhood"));
@@ -1710,10 +1729,10 @@ public final class SavedWorldStart implements AutoCloseable {
                 SavedRead.Finish finish=columns->{
                     if(!permitted.get())return Optional.empty();
                     var generated=FreshStockLighting.finish(at,columns,realm.bounds().hasSky(),ticks,0L);
-                    var completed=LegacyProtoCompletion.merge(normalized,generated,realm.bounds());
+                    var completed=LegacyProtoCompletion.merge(normalized,generated,realm.bounds(),earlyRetrogen);
                     synchronized(SavedWorldStart.this) {
                         if(!permitted.get())return Optional.empty();
-                        if(fromTerrain){
+                        if(fromTerrain||earlyRetrogen){
                             var now=neighbors(at);
                             if(now.size()!=neighborhood.size())throw new IOException("saved terrain neighborhood changed");
                             for(int i=0;i<now.size();i++)if(!Arrays.equals(now.get(i).bytes(),neighborhood.get(i).bytes()))

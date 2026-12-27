@@ -176,6 +176,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         saved=Map.copyOf(byPosition);
         var centerInput=saved.get(center);
         savedTerrain=centerInput!=null&&LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16);
+        boolean early=centerInput!=null&&LegacyProtoCompletion.earlyRetrogenInput(centerInput,level.minY(),level.height()/16);
         boolean reached=savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
         if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy decoration needs unstructured stock generation");
         if(savedTerrain&&(LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)||reached)
@@ -197,8 +198,24 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
         decorationPlan=FeatureDependencyPlan.passes(centers,1);
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);
+        for(var pos:required){
+            var doc=saved.get(pos);
+            if(doc!=null&&!SavedTerrainColumns.full(doc)&&LegacyProtoCompletion.parkedNeedsSpawnProof(doc)
+                    &&doc.status().map(v->v.replace("minecraft:","")).filter(v->Set.of("empty","noise_biomes").contains(v)).isPresent()
+                    &&(!pos.equals(center)||!early||structureCheck!=null||!name.equals("minecraft:overworld")
+                    ||!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
+                throw new UnsupportedOperationException("pre-terrain retrogen still requires its stock initial-mob generation proof");
+        }
         if(!suppliedBases.isEmpty()&&!suppliedBases.keySet().containsAll(required))
             throw new IllegalArgumentException("incomplete immutable terrain base receipt");
+        if(early)for(var pos:required)if(!pos.equals(center)){
+            var doc=saved.get(pos);
+            if(doc==null||!SavedTerrainColumns.full(doc)
+                    ||!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures"))
+                    ||doc.tag().children().get("block_entities")!=null
+                    &&!(doc.tag().children().get("block_entities") instanceof calcite.wire.NbtCodec.ListTag list&&list.elements().isEmpty()))
+                throw new UnsupportedOperationException("early retrogen needs a plain FULL dependency at "+pos);
+        }
         var writable=new java.util.HashSet<ChunkPos>();
         if(!savedTerrain&&!saved.containsKey(center)&&structureCheck==null) {
             var bounds=new SavedChunkFeed.Dimension(level.minY(),level.height()/16,false);
@@ -333,8 +350,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 var region=FeatureRegion.withRetainedBiomes(pos.x(),pos.z(),facts,local,seed,this::biome,
                         surfaces,settings.sea(),settings.height(),settings.legacy()).withSkyLight(!settings.name().equals("minecraft:nether")
                                 &&!settings.name().equals("minecraft:end"));
-                // A saved spawn/full-target retrogen has already passed features. Vanilla's
-                // WorldGenRegion permits this decoration to write only from -64 to -1.
+                // A past-features retrogen has already decorated its old terrain.
+                // Vanilla's WorldGenRegion permits writes only from -64 to -1.
                 if(retrogen(prior))region.withBelowZeroWrites();
                 if(sharedFresh)region.withSharedReadOnly();
                 var placement=placesStructures()?structureCheck.placement(pos,templates,facts,region):null;
@@ -473,11 +490,12 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         if(!(retro.children().get("target_status") instanceof StringTag target)) return false;
         String status=target.value().replace("minecraft:","");
         if(status.equals("spawn")||status.equals("full"))return true;
-        // A structurally admitted parked prefix with a pre-SPAWN target still
-        // had features in its original chunk. Its new decoration is below zero.
+        // Pre-SPAWN targets still had features in their original chunk.
+        // The constructor separately admits early pre-terrain inputs only with
+        // the stock original-mob proof; the new decoration is below zero.
         return Set.of("features","initialize_light","light").contains(status)
                 &&document.status().map(s->s.replace("minecraft:",""))
-                .filter(s->Set.of("terrain","features","initialize_light").contains(s)).isPresent();
+                .filter(s->Set.of("empty","noise_biomes","terrain","features","initialize_light").contains(s)).isPresent();
     }
 
     private static boolean rerunsBiomes(ChunkNbtDocument document) {

@@ -47,6 +47,10 @@ public final class StockBlockLoot {
     private final String[] blockKeys;
     private final Table[] blockTables;
     private final Map<String,String> rejected;
+    // Only the bounded selected stock block storage-condition table
+    // projection; ordinary named/inline command loot remains unchanged.
+    private final Map<String,Table> storageBlockTables;
+    private final Map<String,String> rejectedStorageBlocks;
     private final Supplier<SavedRandomSequences> sequences;
     private final Map<String,String> sequenceNames;
     private final boolean sheepShearing;
@@ -90,6 +94,7 @@ public final class StockBlockLoot {
             catch(UnsupportedLoot|IllegalArgumentException bad){invalid.put(key,bad.getMessage());}
         }
         tables=Map.copyOf(compiled);rejected=Map.copyOf(invalid);
+        storageBlockTables=Map.of();rejectedStorageBlocks=Map.of();
         blockKeys=stockKeys(this.blocks);
         blockTables=new Table[blockKeys.length];
         for(int type=0;type<blockKeys.length;type++)if(blockKeys[type]!=null)blockTables[type]=tables.get(blockKeys[type]);
@@ -118,15 +123,133 @@ public final class StockBlockLoot {
     }
 
     private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences) {
+        this(base,sequences,base.storageBlockTables,base.rejectedStorageBlocks);
+    }
+    private StockBlockLoot(StockBlockLoot base,Supplier<SavedRandomSequences> sequences,
+                           Map<String,Table> storageTables,Map<String,String> rejectedStorage) {
         documents=base.documents;predicates=base.predicates;
         itemTags=base.itemTags;blockTags=base.blockTags;enchantTags=base.enchantTags;
         itemFunctions=base.itemFunctions;
         tables=base.tables;rejected=base.rejected;sequenceNames=base.sequenceNames;sheepShearing=base.sheepShearing;
         blockKeys=base.blockKeys;blockTables=base.blockTables;
-        this.sequences=java.util.Objects.requireNonNull(sequences);
+        this.sequences=sequences;
+        storageBlockTables=Map.copyOf(storageTables);rejectedStorageBlocks=Map.copyOf(rejectedStorage);
     }
     public StockBlockLoot withSequences(Supplier<SavedRandomSequences> sequences) {
-        return new StockBlockLoot(this,sequences);
+        return new StockBlockLoot(this,java.util.Objects.requireNonNull(sequences));
+    }
+
+    /**
+     * Selected already-captured world packs, native #1788 storage loot test.
+     * This is NOT a generic custom table loader: only one deterministic
+     * alternatives pool of registered item leaves and StorageValue tests on
+     * a stock block table is admitted. Named/inline/other pack tables remain
+     * on their existing routes. No plugin authority or filesystem access.
+     */
+    public StockBlockLoot withSelectedStorageBlockLoot(calcite.pack.ServerDataPacks packs,
+              calcite.world.SavedWorldStart.CommandStorageReader reader) {
+        java.util.Objects.requireNonNull(packs);java.util.Objects.requireNonNull(reader);
+        var additions=new HashMap<String,Table>();var failures=new HashMap<String,String>();
+        var visited=new HashSet<String>();
+        for(String key:blockKeys){
+            if(key==null||!visited.add(key))continue;
+            var bytes=packs.resource("minecraft","loot_table/"+key+".json");
+            if(bytes.isEmpty())continue;
+            byte[] raw=bytes.orElseThrow();
+            // Do not broaden other unsupported pack shapes here. An
+            // identified storage-dependent override must fail closed if it
+            // cannot be compiled in full.
+            if(raw.length>1<<20){
+                // Inspect only the marker bytes; do not decode a potentially
+                // much larger unrelated selected pack resource as JSON.
+                if(storageMarker(raw))failures.put(key,"oversized storage loot document");
+                continue;
+            }
+            String text=new String(raw,StandardCharsets.UTF_8);
+            Object parsed;
+            try{parsed=JsonReader.parseTree(text);}
+            catch(IllegalArgumentException malformed){
+                if(text.contains("minecraft:storage"))failures.put(key,"malformed storage loot document");
+                continue;
+            }
+            if(!usesStorage(parsed))continue;
+            try{additions.put(key,storageTable(parsed,reader));}
+            catch(UnsupportedLoot|IllegalArgumentException invalid){failures.put(key,invalid.getMessage());}
+        }
+        if(additions.isEmpty()&&failures.isEmpty())return this;
+        return new StockBlockLoot(this,sequences,additions,failures);
+    }
+
+    private static boolean storageMarker(byte[] raw){
+        byte[] marker="minecraft:storage".getBytes(StandardCharsets.US_ASCII);
+        outer:for(int i=0;i<=raw.length-marker.length;i++){
+            for(int j=0;j<marker.length;j++)if(raw[i+j]!=marker[j])continue outer;
+            return true;
+        }
+        return false;
+    }
+    private static boolean usesStorage(Object raw){
+        if(raw instanceof Map<?,?> fields){
+            if("minecraft:storage".equals(fields.get("type")))return true;
+            for(Object v:fields.values())if(usesStorage(v))return true;
+        }else if(raw instanceof List<?> rows){
+            for(Object v:rows)if(usesStorage(v))return true;
+        }
+        return false;
+    }
+    private record StorageBranch(int item,StockDataCommands.StorageQuery query,int fallback,Integer min,Integer max) {
+        boolean matches(calcite.world.SavedWorldStart.CommandStorageReader reader){
+            if(min==null&&max==null)return true; // native open_line does not work out its value
+            int value;
+            try{value=StockDataCommands.storageNumber(reader,query).orElse(fallback);}
+            catch(IOException|IllegalArgumentException refused){throw bad("stock storage loot read failed");}
+            return (min==null||value>=min)&&(max==null||value<=max);
+        }
+    }
+    private static Table storageTable(Object raw,calcite.world.SavedWorldStart.CommandStorageReader reader){
+        var doc=map(raw);checkKeys(doc,Set.of("type","pools"));
+        if(!"minecraft:block".equals(doc.get("type")))throw bad("storage loot block context");
+        var pools=list(doc.get("pools"));
+        if(pools.size()!=1)throw bad("storage loot pool count");
+        var pool=map(pools.getFirst());checkKeys(pool,Set.of("rolls","entries"));
+        if(integer(pool.get("rolls"))!=1)throw bad("storage loot roll count");
+        var entries=list(pool.get("entries"));
+        if(entries.size()!=1)throw bad("storage loot entry count");
+        var alternative=map(entries.getFirst());checkKeys(alternative,Set.of("type","children"));
+        if(!"minecraft:alternatives".equals(alternative.get("type")))throw bad("storage loot alternatives");
+        var children=list(alternative.get("children"));
+        if(children.size()<2||children.size()>64)throw bad("storage loot branch count");
+        var branches=new ArrayList<StorageBranch>();
+        for(int i=0;i<children.size();i++){
+            var child=map(children.get(i));checkKeys(child,Set.of("type","name","condition"));
+            if(!"minecraft:item".equals(child.get("type")))throw bad("storage loot item leaf");
+            int item=itemId(string(child.get("name")));
+            if(i+1==children.size()){
+                if(child.containsKey("condition"))throw bad("storage loot unconditional last leaf");
+                branches.add(new StorageBranch(item,null,0,null,null));continue;
+            }
+            var test=map(child.get("condition"));checkKeys(test,Set.of("type","value","test"));
+            if(!"minecraft:int_value_check".equals(test.get("type")))throw bad("storage loot condition type");
+            var value=map(test.get("value"));checkKeys(value,Set.of("type","storage","path","fallback"));
+            if(!"minecraft:storage".equals(value.get("type")))throw bad("storage loot provider type");
+            var query=StockDataCommands.storageQuery(string(value.get("storage")),string(value.get("path")));
+            int fallback=value.containsKey("fallback")?integer(value.get("fallback")):0;
+            Integer min=null,max=null;
+            if(test.get("test") instanceof Map<?,?> limit){
+                var bounds=map(limit);checkKeys(bounds,Set.of("min","max"));
+                if(bounds.containsKey("min"))min=integer(bounds.get("min"));
+                if(bounds.containsKey("max"))max=integer(bounds.get("max"));
+                if(min!=null&&max!=null&&max<min)throw bad("storage loot range");
+            }else if(test.containsKey("test")){
+                int exact=integer(test.get("test"));min=exact;max=exact;
+            }
+            branches.add(new StorageBranch(item,query,fallback,min,max));
+        }
+        var compiled=List.copyOf(branches);
+        return c->{
+            for(var branch:compiled)if(branch.matches(reader))return List.of(stack(branch.item,1));
+            throw new AssertionError("storage loot missing fallback");
+        };
     }
 
     public static StockBlockLoot load(Path bundle,PinnedVanillaRegistrySnapshot registry)throws IOException {
@@ -227,6 +350,9 @@ public final class StockBlockLoot {
         int type=blocks.blockType(state);
         String key=blockKeys[type];
         if(key==null)return List.of();
+        if(rejectedStorageBlocks.containsKey(key))throw bad("unsupported storage block loot "+key+": "+rejectedStorageBlocks.get(key));
+        var selected=storageBlockTables.get(key);
+        if(selected!=null)return rollSequence(null,selected,state,tool,random,context);
         var table=blockTables[type];
         if(table==null)throw new UnsupportedLoot("unsupported block loot "+blocks.blockName(type)+": "+rejected.getOrDefault(key,"missing table"));
         return roll(key,table,state,tool,random,context);
@@ -412,7 +538,8 @@ public final class StockBlockLoot {
     }
     public boolean supports(int state){
         int type=blocks.blockType(state);
-        return blockKeys[type]==null||blockTables[type]!=null;
+        String key=blockKeys[type];
+        return key==null||!rejectedStorageBlocks.containsKey(key)&&(storageBlockTables.containsKey(key)||blockTables[type]!=null);
     }
 
     boolean supportsBerryHarvest(int state){

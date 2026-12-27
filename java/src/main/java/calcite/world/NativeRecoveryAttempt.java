@@ -104,11 +104,18 @@ final class NativeRecoveryAttempt {
         return attempt;
     }
 
-    private static boolean timedPlayerKey(String key){return key.startsWith("players/data/");}
-
-    private static Map<String,String> timedFamily(Map<String,String> witnesses,boolean player){
+    private enum TimedFamily {
+        PLAYER("players","player"), COMMAND("command-storage","command"), TERRAIN("terrain","terrain");
+        final String family,rowKind;
+        TimedFamily(String family,String rowKind){this.family=family;this.rowKind=rowKind;}
+        static TimedFamily of(String key){
+            if(key.startsWith("players/data/"))return PLAYER;
+            return RescueJournalPlan.timedCommandStorageKey(key)?COMMAND:TERRAIN;
+        }
+    }
+    private static Map<String,String> timedFamily(Map<String,String> witnesses,TimedFamily family){
         var rows=new java.util.TreeMap<String,String>();
-        for(var row:witnesses.entrySet())if(timedPlayerKey(row.getKey())==player)rows.put(row.getKey(),row.getValue());
+        for(var row:witnesses.entrySet())if(TimedFamily.of(row.getKey())==family)rows.put(row.getKey(),row.getValue());
         return rows;
     }
 
@@ -119,8 +126,8 @@ final class NativeRecoveryAttempt {
         // Preserve the homogeneous historical sidecars byte-for-byte. The
         // bounded mixed cut adds an independently checksummed terrain row
         // section with the exact encoded record of each initial slot.
-        appendTimedFamily(text,timedFamily(witnesses,true),"players","player");
-        appendTimedFamily(text,timedFamily(witnesses,false),"terrain","terrain");
+        for(var family:TimedFamily.values())
+            appendTimedFamily(text,timedFamily(witnesses,family),family.family,family.rowKind);
         return text.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -166,13 +173,15 @@ final class NativeRecoveryAttempt {
         String text=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
         if(!text.startsWith(prefix)||!text.endsWith("\n"))
             throw new IOException("native timed written-past mark differs from attempt's persisted selection");
-        var playerKeys=new HashSet<String>();var terrainKeys=new HashSet<String>();
-        for(String key:witnessKeys)(timedPlayerKey(key)?playerKeys:terrainKeys).add(key);
-        var players=verifyTimedFamily(text.substring(prefix.length()),playerKeys,"players","player");
-        var terrain=verifyTimedFamily(players.remaining(),terrainKeys,"terrain","terrain");
-        var witnesses=new LinkedHashMap<String,String>(players.rows());
-        witnesses.putAll(terrain.rows());
-        if(!terrain.remaining().isEmpty()||!witnesses.keySet().equals(witnessKeys)||
+        var witnesses=new LinkedHashMap<String,String>();
+        String remaining=text.substring(prefix.length());
+        for(var family:TimedFamily.values()){
+            var keys=new HashSet<String>();
+            for(String key:witnessKeys)if(TimedFamily.of(key)==family)keys.add(key);
+            var parsed=verifyTimedFamily(remaining,keys,family.family,family.rowKind);
+            witnesses.putAll(parsed.rows());remaining=parsed.remaining();
+        }
+        if(!remaining.isEmpty()||!witnesses.keySet().equals(witnessKeys)||
                 !Arrays.equals(raw,timedWitness(markerDigest,mark,witnesses)))
             throw new IOException("native timed written-past witness set differs");
         return Map.copyOf(witnesses);
@@ -232,8 +241,9 @@ final class NativeRecoveryAttempt {
         // Keep every existing before-image, including the copies made by native before the cut.
         Path replaced=attempt.resolve("replaced");
         if(selection!=null){
-            verifyTimedPlayerBeforeImages(world,replaced,timedFamily(selection.fileDigests(),true));
-            if(plan.mixedTimed())verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),false));
+            verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.PLAYER));
+            verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.COMMAND));
+            if(plan.mixedTimed())verifyTimedTerrainBeforeImages(world,replaced,plan,timedFamily(selection.fileDigests(),TimedFamily.TERRAIN));
         }
         var destination=rescue.resolve("applied-"+STAMP.format(Instant.now())+"-"+marker.id);
         if(attributes(destination)!=null)throw new IOException("attempt archive already exists: "+destination);
@@ -260,7 +270,7 @@ final class NativeRecoveryAttempt {
         for(var row:recovered.oversized())System.err.println(row.notice()+"; journal kept at "+destination);
     }
 
-    private static void verifyTimedPlayerBeforeImages(Path world,Path replaced,Map<String,String> originals)throws IOException{
+    private static void verifyTimedFileBeforeImages(Path world,Path replaced,Map<String,String> originals)throws IOException{
         // A changed primary is only repeatable with the exact earlier image
         // that should have been synced before its first publication. Refuse
         // missing/damaged kept images rather than replacing them with new bytes.
@@ -269,9 +279,9 @@ final class NativeRecoveryAttempt {
             var kept=timedImage(replaced,row.getKey(),true);
             String original=row.getValue();
             if(kept!=null&&!original.equals(SavedWorldWritePlan.digest(read(kept,AnvilCompression.MAX_COMPRESSED_BYTES))))
-                throw new IOException("native timed written-past player before-image differs: "+row.getKey());
+                throw new IOException("native timed written-past file before-image differs: "+row.getKey());
             if(!original.equals(SavedWorldWritePlan.digest(read(current,AnvilCompression.MAX_COMPRESSED_BYTES)))&&kept==null)
-                throw new IOException("native timed written-past player before-image missing: "+row.getKey());
+                throw new IOException("native timed written-past file before-image missing: "+row.getKey());
         }
     }
 
@@ -314,7 +324,8 @@ final class NativeRecoveryAttempt {
 
     private static Path timedImage(Path base,String key,boolean optional)throws IOException{
         // Keys passed here are already validated canonical player primary or
-        // ordinary region filenames derived from the journal's stock plan.
+        // command-storage namespace files or ordinary region filenames
+        // derived from the journal's stock plan.
         var parts=key.split("/");
         Path current=base;
         for(int i=0;i<parts.length;i++){

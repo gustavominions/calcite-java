@@ -1222,6 +1222,25 @@ public final class LivePlayWorld {
         return edit;
     }
 
+    /** Source-specific full dripleaf tilt, with a checked optional sensor
+     * selector in the same physical document. The retained feedback owns the
+     * native pitch draw, registered sound and already captured due tick. */
+    boolean replaceProjectileDripleaf(LiveItemEntities.DripleafLandPlan plan,Runnable feedback)throws IOException{
+        check();flush();
+        var pos=plan.pos();if(state(pos).orElse(-1)!=plan.before()||!LiveBigDripleaf.leaf(plan.before())||
+                !LiveBigDripleaf.leaf(plan.next()))return false;
+        var center=new ChunkPos(pos.x()>>4,pos.z()>>4);var held=level.editable(center);
+        if(held.isEmpty()||!LiveChunkEditor.canReplace(held.orElseThrow(),position(pos),plan.next()))return false;
+        var candidate=plan.receiver();
+        if(candidate!=null&&(!candidate.target().chunk().equals(pos.chunk())||candidate.target().equals(pos)||
+                !blockEntity(candidate.target()).filter(candidate.expected()::equals).isPresent()))return false;
+        if(plan.before()==plan.next()){if(candidate!=null)return false;feedback.run();return true;}
+        var edit=level.lighting().replace(position(pos),plan.next());
+        if(edit.isEmpty())return false;
+        var replacement=candidate==null?edit.orElseThrow():withVibrationCandidate(edit.orElseThrow(),center,candidate);
+        queueReplacement(replacement,plan.before(),2,new PowerFeedback(null,feedback));flush();return true;
+    }
+
     /** The arrow's native target pulse: flags3 first, then its already
      * captured due tick. A refused durable change retains that continuation. */
     boolean replaceArrowTargetPower(BlockPos pos,int before,int next,int kind,long due)throws IOException{
@@ -1387,8 +1406,10 @@ public final class LivePlayWorld {
     int previousState() { check(); return previousState; }
     public void scheduleBlock(int kind, BlockPos pos, int delay, int priority) {
         check();
-        var ticks = simulation();
-        ticks.scheduleBlock(new Tick(kind, pos, ticks.gameTime() + Math.max(0, delay), priority, order++));
+        scheduleBlockAt(kind,pos,simulation().gameTime()+Math.max(0,delay),priority);
+    }
+    void scheduleBlockAt(int kind,BlockPos pos,long due,int priority){
+        check();simulation().scheduleBlock(new Tick(kind,pos,due,priority,order++));
     }
     public void scheduleFluid(int kind, BlockPos pos, int delay, int priority) {
         check();

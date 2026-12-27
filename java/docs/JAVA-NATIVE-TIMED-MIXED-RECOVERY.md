@@ -46,3 +46,5 @@ Earlier homogeneous player/terrain and all-past behaviors remain.
 This is a source-derived physical Java test, not a native binary run or
 real power-loss claim. Mixed journal origin, generic files, level
 identity changes, provider storage and broader rollback remain unported.
+
+Follow-up: [stock command storage](JAVA-NATIVE-TIMED-COMMAND-STORAGE.md) also admits its canonical current namespace file; other generic saved-data types remain outside this scope.

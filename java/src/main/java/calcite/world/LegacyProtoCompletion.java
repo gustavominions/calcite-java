@@ -46,6 +46,35 @@ final class LegacyProtoCompletion {
         return pastSpawnRetrogen(retro);
     }
 
+    /** CAL-3243: a pre-terrain retrogen with past features but not past spawn.
+     * The physical old-body receipt alone is not the empty original-mob proof.
+     * Only the actual matching stock owner can supply that separately.
+     */
+    static boolean earlyRetrogenInput(ChunkNbtDocument doc,int minY,int sections){
+        if(minY!=-64||sections!=24)return false;
+        var f=doc.tag().children();
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(minY>>4).equals(f.get("yPos"))
+                ||!Set.of("empty","noise_biomes").contains(path(f.get("status")))
+                ||!(f.get("retrogen") instanceof CompoundTag r)||!parkedNeedsSpawnProof(doc)
+                ||!new ByteTag((byte)0).equals(f.get("isLightOn"))
+                ||!emptyStructures(f.get("structures"))||!canonicalReachedMetadata(doc)
+                ||!emptyList(f.get("block_ticks"))||!emptyList(f.get("fluid_ticks"))
+                ||SavedPostProcessing.hasMarks(doc))return false;
+        var raw=r.children();
+        if(!Set.of("features","initialize_light","light").contains(retrogenTarget(r))
+                ||!new ByteTag((byte)1).equals(raw.get("has_below_zero_retrogen"))
+                ||!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8
+                ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(raw.keySet()))
+            return false;
+        int target=RETRO_STAGE.indexOf(retrogenTarget(r));
+        for(var stage:stages.elements())if(!STAGES.contains(path(stage))
+                ||RETRO_STAGE.indexOf(path(stage))>target)return false;
+        if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
+                ||words.value().length>4))return false;
+        return unlitDecoratedBody(doc,minY,sections);
+    }
+
     private static final List<String> RETRO_STAGE=List.of("terrain","features","initialize_light","light","spawn","full");
     private static String retrogenTarget(CompoundTag retro) {
         var decoded=ChunkNbtSnapshot.savedRetrogen(retro);
@@ -65,8 +94,9 @@ final class LegacyProtoCompletion {
     private static boolean pastSpawnRetrogen(CompoundTag retro) {
         return Set.of("spawn","full").contains(retrogenTarget(retro));
     }
-    // Only use this after parkedRetrogen/savedPrefix validation. Before SPAWN the
+    // Recognize the early raw target, not an admission receipt. Before SPAWN the
     // native initial-mob step is still due unless the existing stock seed proves empty.
+    // Callers must separately validate the pre-terrain/parked physical body.
     static boolean parkedNeedsSpawnProof(ChunkNbtDocument doc){
         return doc.tag().children().get("retrogen") instanceof CompoundTag r
                 &&Set.of("features","initialize_light","light").contains(path(r.children().get("target_status")));
@@ -425,8 +455,14 @@ final class LegacyProtoCompletion {
     /** Preserve source fields and section extensions while replacing generated terrain and light. */
     static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
                                   SavedChunkFeed.Dimension dimension)throws IOException {
+        return merge(source,result,dimension,false);
+    }
+    static ChunkNbtDocument merge(ChunkNbtDocument source,FreshStockLighting.Generated result,
+                                  SavedChunkFeed.Dimension dimension,boolean provedEarlyRetrogen)throws IOException {
         boolean carriedTerrain=savedPrefix(source,dimension.minY(),dimension.sections());
-        if(!supported(source)&&!carriedTerrain)throw new IOException("unsupported saved protochunk");
+        if(!supported(source)&&!carriedTerrain
+                &&!(provedEarlyRetrogen&&dimension.hasSky()&&earlyRetrogenInput(source,dimension.minY(),dimension.sections())))
+            throw new IOException("unsupported saved protochunk");
         var generated=result.document();
         if(!source.position().equals(generated.position())||!result.entities().isEmpty()
                 ||!emptyStructures(generated.tag().children().get("structures")))

@@ -128,6 +128,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
         randomBlocks.soilDirtVibrations(vibrations::soilDirtChanged);
         blocks.soilDirtVibrations(vibrations::soilDirtChanged);
         blocks.dripleafVibrations(vibrations::dripleafChanged);
+        blocks.projectileDripleafVibrations(vibrations::projectileDripleafCandidate);
         randomBlocks.stockDripstone(new LiveStockDripstone(world,fluids,blocks::blockKind));
     }
     void arrowVibrationSources(LiveItemEntities items,java.util.Set<java.util.UUID> online){

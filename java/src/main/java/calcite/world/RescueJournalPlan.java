@@ -29,6 +29,7 @@ final class RescueJournalPlan {
     private static final Pattern LOG = Pattern.compile("(journal|entities-[a-z0-9_.:-]+)-([0-9]+)\\.bin");
     private static final Pattern COMPONENT = Pattern.compile("[a-z0-9_.-]+");
     private static final Pattern PLAYER = Pattern.compile("players/data/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.dat");
+    private static final Pattern TIMED_COMMAND_STORAGE=Pattern.compile("data/([a-z0-9_.-]+)/command_storage\\.dat");
     private static final Pattern COLUMN = Pattern.compile("c\\.(-?[0-9]+)\\.(-?[0-9]+)\\.chunk");
 
     private RescueJournalPlan() {}
@@ -179,16 +180,17 @@ final class RescueJournalPlan {
                         Target target = target(key);
                         byte[] payload = record.payload();
                         if(mark!=null){
-                            // One timed ordinary saver can hold both readable
-                            // inline terrain and UUID player primaries; each
-                            // family still has its own exact validation below.
+                            // Timed stock families have distinct exact
+                            // validators: inline terrain, UUID primaries and
+                            // the canonical command-storage namespace file.
                             // Other file classes, all-past metadata, external
-                            // and oversized records remain unadmitted.
+                            // and oversized records stay unadmitted.
                             boolean terrain=target.kind==Kind.TERRAIN&&payload.length<=255L*AnvilRegionFile.SECTOR_BYTES;
                             boolean player=timedPastMark!=null&&target.kind==Kind.PLAYER;
-                            if(payload.length==0||(!terrain&&!player))throw unsupportedMark(log.name,mark);
+                            boolean command=timedPastMark!=null&&target.kind==Kind.SAVED&&timedCommandStorageKey(key);
+                            if(payload.length==0||(!terrain&&!player&&!command))throw unsupportedMark(log.name,mark);
                         }
-                        try { validate(target,payload); }
+                        try { validate(target,payload,mark!=null&&timedPastMark!=null&&timedCommandStorageKey(key)); }
                         catch(AnvilCompression.SizeLimit quota){
                             if(mark!=null)throw unsupportedMark(log.name,mark);
                             // CAL-3208: only the explicit gzip/deflate inflated stream limit of terrain.
@@ -248,11 +250,17 @@ final class RescueJournalPlan {
                 " requires supported recovery; journal and save retained");
     }
 
-    static void validateTimedPlayer(String key,byte[] bytes)throws IOException{
+    static boolean timedCommandStorageKey(String key){
+        var matched=TIMED_COMMAND_STORAGE.matcher(key);
+        return matched.matches()&&!matched.group(1).equals(".")&&!matched.group(1).equals("..");
+    }
+
+    static void validateTimedFile(String key,byte[] bytes)throws IOException{
         var target=target(key);
-        if(target.kind!=Kind.PLAYER||bytes==null||bytes.length==0)
-            throw new IOException("native timed written-past mark requires a readable current player primary: "+key);
-        validate(target,bytes);
+        boolean command=target.kind==Kind.SAVED&&timedCommandStorageKey(key);
+        if((target.kind!=Kind.PLAYER&&!command)||bytes==null||bytes.length==0)
+            throw new IOException("native timed written-past mark requires a readable current stock file: "+key);
+        validate(target,bytes,command);
     }
 
     static void validateRetainedTerrain(ChunkPos at,byte[] record)throws IOException{
@@ -306,7 +314,10 @@ final class RescueJournalPlan {
         throw new IOException("unsupported stock journal key");
     }
 
-    private static void validate(Target target, byte[] bytes) throws IOException {
+    private static void validate(Target target,byte[] bytes)throws IOException{
+        validate(target,bytes,false);
+    }
+    private static void validate(Target target, byte[] bytes,boolean timedCommandStorage) throws IOException {
         if (target.position != null && bytes.length == 0) return;
         if (target.kind == Kind.PROGRESS) {
             if (bytes.length > MAX_PROGRESS_BYTES) throw new IOException("player progress exceeds the offline limit");
@@ -350,6 +361,20 @@ final class RescueJournalPlan {
             }
             case SAVED -> {
                 if (!fields.containsKey("data")) throw new IOException("saved record is missing data");
+                if(timedCommandStorage){
+                    // The real stock CommandStorage owner reads the namespace
+                    // file's contents as resource paths -> compounds. Narrow
+                    // timed admission to that canonical current saved-data
+                    // envelope, not arbitrary saved NBT or a foreign schema.
+                    if(!fields.keySet().equals(Set.of("DataVersion","data"))
+                            ||!(fields.get("data") instanceof CompoundTag data)
+                            ||!data.children().keySet().equals(Set.of("contents"))
+                            ||!(data.children().get("contents") instanceof CompoundTag contents))
+                        throw new IOException("native timed command storage has an unsupported saved envelope");
+                    for(var row:contents.children().entrySet())
+                        if(!row.getKey().matches("[a-z0-9/_.-]+")||!(row.getValue() instanceof CompoundTag))
+                            throw new IOException("native timed command storage has an unsupported contents entry");
+                }
             }
             case TERRAIN -> {
                 terrainTime(target.position,fields);

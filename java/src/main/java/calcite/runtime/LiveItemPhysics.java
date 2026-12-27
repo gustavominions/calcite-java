@@ -1000,6 +1000,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {
         if(blockImpacts!=null)blockImpacts.snowballBlockHit(hit);
     }
+    @Override public LiveItemEntities.DripleafLandPlan prepareSnowballDripleaf(calcite.game.BlockRaycast.Hit hit,Vec3 from,Vec3 to,long time){
+        if(blockImpacts==null||hit==null||hit.missed()||hit.border())return null;
+        int s=level.block(hit.block()).orElse(-1);
+        if(!LiveBigDripleaf.leaf(s)||!ChunkPos.containing(from.x(),from.z()).equals(ChunkPos.containing(hit.block().x(),hit.block().z()))||
+                !hit.equals(traceProjectile(from,to)))return null;
+        int receivers=arrowLandSensors(hit.block());
+        return receivers<0?null:blockImpacts.prepareProjectileDripleaf(hit.block(),s,receivers,time);
+    }
+    @Override public boolean commitSnowballDripleaf(LiveItemEntities.DripleafLandPost post)throws IOException{
+        return blockImpacts!=null&&blockImpacts.commitProjectileDripleaf(post);
+    }
     @Override public boolean bellProjectileCandidate(calcite.game.BlockRaycast.Hit hit){
         if(blockImpacts==null||hit==null||hit.missed()||hit.border())return false;
         var at=hit.block();int state=level.block(at).orElse(-1);

@@ -34,6 +34,23 @@ final class StockStoragePath {
             find(data,path.steps(),0,search,new Match());
             return search.count;
         }
+        java.util.OptionalInt singleNumericInt(Tag data){
+            var search=new Search(true);
+            find(data,path.steps(),0,search,new Match());
+            if(search.count!=1)return java.util.OptionalInt.empty();
+            // Native StoredNumberAccess uses Number.intValue, not the
+            // floor conversion of a data-get command result.
+            Tag tag=search.values.getFirst();
+            return switch(tag){
+                case ByteTag b -> java.util.OptionalInt.of(b.value());
+                case ShortTag n -> java.util.OptionalInt.of(n.value());
+                case IntTag n -> java.util.OptionalInt.of(n.value());
+                case LongTag n -> java.util.OptionalInt.of((int)n.value());
+                case FloatTag n -> java.util.OptionalInt.of((int)n.value());
+                case DoubleTag n -> java.util.OptionalInt.of((int)n.value());
+                default -> java.util.OptionalInt.empty();
+            };
+        }
     }
     static CountQuery countQuery(String text){return new CountQuery(path(text));}
     private static final class Run {

@@ -14,7 +14,7 @@ negative-Y feature bounds, but have not spawned. Require the exact
 stock ordinary owner and existing empty initial-mob proof; no positive
 initial mob generation is activated. Both the actual disk adapter and
 detached stock generation constructor refuse a seed without that proof.
-The pre-terrain retrogen owner and all prior lit guards remain unchanged.
+The earlier pre-terrain SPAWN/FULL owner and the prior lit guards remain unchanged.
 
 The native generator uses a LegacyRandom WorldgenRandom seeded by
 set_decoration_seed and iterates packs only while the first float is
@@ -41,3 +41,36 @@ Three reached-target marker combinations and the unproved seed remain
 refused; already-supported prior unlit and lit resume tests still pass.
 No claim on whole scheduler parking/renewal, positive initial-mob
 generation, or custom/structure/entity/partial-neighbor handoffs.
+
+
+## Pre-terrain physical FULL resume
+
+Native `server/chunk_jobs.calx:saved_of` returns `Saved.Retrogen` when
+the effective status has no terrain and a true below-zero marker exists.
+`worldgen/scheduler.calx` retains the same independent flags, feeds
+past_spawn to TERRAIN and past_features to DECORATE. For an EMPTY or
+NOISE_BIOMES source with target FEATURES, INITIALIZE_LIGHT or LIGHT, the
+old body's terrain must actually be regenerated under Y=0 while the
+ordinary original-mob step is still due after lighting.
+
+Admit this only through the matching unkeyed stock Overworld noise FULL
+owner, no structures or custom registry/data changes, exact old 0..255
+blend range, canonical marker and complete unlit palettes, no pending
+source ticks/marks/entities, an exact empty first original-mob draw, and
+a plain physical FULL dependency closure. The saved halo is rechecked
+before publication; the source marker is cleared only at FULL. No new
+border/parked pre-terrain authority and no positive original-mob or
+partial-neighbor generation. Keep the earlier SPAWN/FULL admission
+unchanged.
+
+`InterruptedBelowZeroRetrogenTest early` uses datafix-shaped ordered rerun
+intervals and six early-target physical completions against two same-seed
+SPAWN-target baselines. Each regenerates 16,319 cells below zero, preserves
+81,919 old nonnegative-Y cells and applies the one original bedrock-to-
+deepslate change, keeps the missing-bedrock column air, and writes exact
+52,147-byte FULL bodies and 48,309-byte chunk packets on cold reopen.
+All 224 FULL neighbor slots remain unchanged for each run. A stale halo
+cannot publish; a foreign owner, cancelled read, malformed marker/body,
+missing FULL dependency and positive first original-mob draw are
+refused. These are actual Java generation/storage results with a native
+source and RNG witness, not new end-to-end Calx server equivalence.
