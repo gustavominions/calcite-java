@@ -260,10 +260,10 @@ public final class StockExecuteCommand {
     private static void selector(Words input,List<String> args) {
         playerSelector(input.take(),args);
     }
-    // The native item fast count and selectors_in_place pig type/tag
+    // The native item fast count and owned stock living type/tag
     // cases are narrowly read-only. Not an executor/position/slot target,
     // and not a generic entity selector. No distance, NBT or predicates.
-    private record PlainResidentCount(boolean pig,int limit,List<String> tags){}
+    private record PlainResidentCount(String family,int limit,List<String> tags){}
     private static Optional<PlainResidentCount> plainResidentCount(String token){
         if(!token.startsWith("@e[")||!token.endsWith("]"))return Optional.empty();
         String family=null;
@@ -277,7 +277,7 @@ public final class StockExecuteCommand {
             if(key.equals("type")&&family==null){
                 if(value.startsWith(":"))value="minecraft"+value;
                 if(value.startsWith("minecraft:"))value=value.substring("minecraft:".length());
-                if(!value.equals("item")&&!value.equals("pig"))return Optional.empty();
+                if(!value.equals("item")&&LiveResidentMobs.type("minecraft:"+value)==null)return Optional.empty();
                 family=value;
             }else if(key.equals("limit")&&!limited&&value.matches("[0-9]+")){
                 try{limit=Integer.parseInt(value);}catch(NumberFormatException invalid){return Optional.empty();}
@@ -287,7 +287,7 @@ public final class StockExecuteCommand {
             else return Optional.empty();
         }
         if(family==null||family.equals("item")&&!tags.isEmpty())return Optional.empty();
-        return Optional.of(new PlainResidentCount(family.equals("pig"),limit,List.copyOf(tags)));
+        return Optional.of(new PlainResidentCount(family,limit,List.copyOf(tags)));
     }
     private static void playerSelector(String token,List<String> args){
         StockPlayerSelectors.validate(token);
@@ -474,7 +474,7 @@ public final class StockExecuteCommand {
                             if(resident.isPresent()){
                                 if(world==null)throw new IllegalArgumentException();
                                 var query=resident.orElseThrow();
-                                var countAll=query.pig?world.selectorPigCount(query.tags):world.selectorItemCount();
+                                var countAll=query.family.equals("item")?world.selectorItemCount():world.selectorLivingCount("minecraft:"+query.family,query.tags);
                                 if(countAll.isEmpty())throw new IllegalArgumentException("incomplete stock resident selector cut");
                                 int count=(int)Math.min((long)query.limit,countAll.getAsLong());
                                 pass=count>0;

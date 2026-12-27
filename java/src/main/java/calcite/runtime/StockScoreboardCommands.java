@@ -183,6 +183,39 @@ public final class StockScoreboardCommands {
                 formatOnWire(obj.children().get("format")));
     }
     private Set<String> tracked(){return new LinkedHashSet<>(slots.values());}
+    private static final DisplaySlot[] TRACKING_SLOTS=DisplaySlot.values();
+    // Native set_display/getStartTrackingPackets/getStopTrackingPackets:
+    // compute the precise slot/objective transition on its staged copy,
+    // preserving the duplicate Display packet where the old objective
+    // remains tracked and the new objective already was tracked.
+    private void changeDisplay(Map<DisplaySlot,String> staged,DisplaySlot slot,String name,
+                               List<byte[]> packets)throws IOException{
+        String old=staged.get(slot);
+        boolean wasTracked=name!=null&&staged.containsValue(name);
+        if(name==null)staged.remove(slot);else staged.put(slot,name);
+        if(old!=null&&!old.equals(name)){
+            if(staged.containsValue(old))packets.add(new SetDisplayObjective(slot,Optional.ofNullable(name)).encode());
+            else packets.add(new SetObjective(old,Remove.INSTANCE).encode());
+        }
+        if(name==null)return;
+        if(wasTracked){
+            packets.add(new SetDisplayObjective(slot,Optional.of(name)).encode());
+            return;
+        }
+        packets.add(new SetObjective(name,new Add(view(name,objectives.get(name)))).encode());
+        for(var s:TRACKING_SLOTS)if(name.equals(staged.get(s)))
+            packets.add(new SetDisplayObjective(s,Optional.of(name)).encode());
+        // Native scores_of scans the holder OpenHashMap in iterator
+        // order, opposite its ascending getTrackedPlayers() stream.
+        for(String holder:holderNames.names()){
+            var score=scores.get(new ScoreKey(holder,name));
+            if(score!=null)packets.add(new SetScore(holder,name,value(score),Optional.ofNullable(score.children().get("display")),
+                    formatOnWire(score.children().get("format"))).encode());
+        }
+    }
+    private void installDisplay(Map<DisplaySlot,String> staged){
+        slots.clear();slots.putAll(staged);
+    }
     public synchronized List<byte[]> snapshot()throws IOException {
         var packets=new ArrayList<byte[]>();
         var tracked=tracked();
@@ -703,8 +736,11 @@ public final class StockScoreboardCommands {
                     if(name!=null&&!objectives.containsKey(name))return reply(true,true,"arguments.objective.notFound",text(name));
                     if(java.util.Objects.equals(slots.get(display),name))return reply(true,true,name==null?
                             "commands.scoreboard.objectives.display.alreadyEmpty":"commands.scoreboard.objectives.display.alreadySet");
-                    if(name==null)slots.remove(display);else slots.put(display,name);
-                    publish(previous,access);
+                    var staged=new LinkedHashMap<>(slots);
+                    var packets=new ArrayList<byte[]>();
+                    changeDisplay(staged,display,name,packets);
+                    installDisplay(staged);save();
+                    if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
                     return name==null?reply(feedback,false,"commands.scoreboard.objectives.display.cleared",text(slotName)):
                             reply(feedback,false,"commands.scoreboard.objectives.display.set",text(slotName),
                                     new TranslatableText.Text(title(objectives.get(name),name)));
@@ -717,18 +753,23 @@ public final class StockScoreboardCommands {
                     Tag title=in.more()?component(in.take()):new StringTag(name);
                     objectives.put(name,new CompoundTag(Map.of("Name",new StringTag(name),"CriteriaName",new StringTag(criteria),"DisplayName",title)));
                     suggestionNames=suggestionNames.added(name);
-                    publish(previous,access);
+                    save(); // native creates an untracked objective silently
                     return reply(feedback,false,"commands.scoreboard.objectives.add.success",new TranslatableText.Text(title));
                 }
                 var obj=objectives.get(name);
                 if(obj==null)return reply(true,true,"arguments.objective.notFound",text(name));
                 if(verb.equals("remove")) {
+                    // Native remove first clears the displaying slots in
+                    // protocol slot order, finally stopping that objective.
+                    // Build packets while the old objective is still owned.
+                    var staged=new LinkedHashMap<>(slots);var packets=new ArrayList<byte[]>();
+                    for(var s:TRACKING_SLOTS)if(name.equals(staged.get(s)))changeDisplay(staged,s,null,packets);
                     objectives.remove(name);scores.keySet().removeIf(k->{
                         if(!k.objective.equals(name))return false;
                         unindexScore(k);return true;
-                    });slots.values().removeIf(name::equals);
+                    });installDisplay(staged);
                     suggestionNames=suggestionNames.removed(name);
-                    publish(previous,access);
+                    save();if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
                     return reply(feedback,false,"commands.scoreboard.objectives.remove.success",new TranslatableText.Text(title(obj,name)));
                 }
                 if(verb.equals("modify")) {

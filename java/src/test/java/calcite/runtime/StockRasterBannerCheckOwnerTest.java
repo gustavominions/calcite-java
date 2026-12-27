@@ -72,6 +72,9 @@ public final class StockRasterBannerCheckOwnerTest {
     }
     static void seedBannerChunk(Path root,boolean unsupported)throws IOException{seedBannerChunk(root,END,unsupported);}
     static void seedBannerChunk(Path root,String dimension,boolean unsupported)throws IOException{
+        seedBannerChunk(root,dimension,unsupported,null);
+    }
+    static void seedBannerChunk(Path root,String dimension,boolean unsupported,calcite.game.BlockPos extra)throws IOException{
         var pos=new ChunkPos(1,1);
         var w=new WorldChunk(0,16,ChunkProperties.vanilla26_4_1());
         var blocks=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0);
@@ -81,6 +84,12 @@ public final class StockRasterBannerCheckOwnerTest {
         for(int x=1;x<=3;x++){
             int state=state(x==3?"red_wall_banner":"blue_banner");
             w.setBlock(x,39,0,state);blocks.set(x,39&15,0,state);
+        }
+        if(extra!=null){
+            if(extra.x()>>4!=1||extra.z()>>4!=1||extra.y()!=39)throw new IllegalArgumentException("extra physical banner column");
+            int state=state("blue_banner");
+            w.setBlock(extra.x()&15,39,extra.z()&15,state);
+            blocks.set(extra.x()&15,39&15,extra.z()&15,state);
         }
         var sections=new ArrayList<Tag>();for(int y=-1;y<=16;y++){
             var section=ChunkSectionNbt.create(y).withLight(false,new NibbleLayer(0));
@@ -93,9 +102,11 @@ public final class StockRasterBannerCheckOwnerTest {
         var doc=ChunkNbtDocument.createFull(pos,0);var tags=new HashMap<>(doc.tag().children());
         tags.put("sections",new ListTag(10,sections));tags.put("Heightmaps",new CompoundTag(heights));
         tags.put("isLightOn",new ByteTag((byte)1));
-        tags.put("block_entities",new ListTag(10,List.of(entity(17,16,new CompoundTag(Map.of("text",new StringTag("keep")))),
+        var entities=new ArrayList<Tag>(List.of(entity(17,16,new CompoundTag(Map.of("text",new StringTag("keep")))),
                 entity(18,16,unsupported?new CompoundTag(Map.of("text",new StringTag("old"),"bold",new ByteTag((byte)1))):new StringTag("new")),
-                entity(19,16,new StringTag("same name")))));
+                entity(19,16,new StringTag("same name"))));
+        if(extra!=null)entities.add(entity(extra.x(),extra.z(),new StringTag("tree alt")));
+        tags.put("block_entities",new ListTag(10,entities));
         try(var region=AnvilRegionFile.open(root.resolve("dimensions/"+dimension.replace(':','/')+"/region"),0,0,false)){
             doc.withTag(new CompoundTag(tags)).writeTo(region,AnvilCompression.DEFLATE,2);
         }

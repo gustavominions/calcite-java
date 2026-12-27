@@ -27,7 +27,7 @@ public final class StockUnlockedMapBannerRasterUseTest {
         var index=StockBannerIndex.read(null);var raw=new ArrayList<Tag>();
         outer:for(int y=0;y<256;y++)for(int x=-1000;x<-984;x++)for(int z=-1000;z<-984;z++){
             var row=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{x,y,z}),"name",new StringTag("remote "+raw.size())));
-            var next=index.put(row);if(next==null)continue;index=next;raw.add(row);
+            var next=index.put(row);if(next==null||!next.listOnly())continue;index=next;raw.add(row);
             if(raw.size()==256)break outer;
         }
         eq(raw.size(),256);return new ListTag(10,raw);

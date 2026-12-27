@@ -1077,8 +1077,13 @@ public final class LiveItemEntities {
         return java.util.OptionalLong.of(count);
     }
     java.util.OptionalLong selectorPigCount(Set<ChunkPos> accessible,List<String> tags){
+        return selectorLivingCount("minecraft:pig",accessible,tags);
+    }
+    java.util.OptionalLong selectorLivingCount(String family,Set<ChunkPos> accessible,List<String> tags){
         check();
-        return completeSelectorCut(accessible,"pig")?mobs.selectorPigCount(accessible,tags):java.util.OptionalLong.empty();
+        if(LiveResidentMobs.type(family)==null)return java.util.OptionalLong.empty();
+        String name=family.substring("minecraft:".length());
+        return completeSelectorCut(accessible,name)?mobs.selectorLivingCount(family,accessible,tags):java.util.OptionalLong.empty();
     }
     private boolean completeSelectorCut(Set<ChunkPos> accessible,String family){
         if(selectorRiderUncertainty&&!accessible.isEmpty())return false;

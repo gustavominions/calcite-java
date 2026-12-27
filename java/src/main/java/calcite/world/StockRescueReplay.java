@@ -187,6 +187,7 @@ final class StockRescueReplay implements AutoCloseable {
                 if(row.beforeDigest()!=null&&!row.beforeDigest().equals(SavedWorldWritePlan.digest(read(row.path))))
                     throw new IOException("native timed written-past current file changed after preflight: "+row.path);
                 if(before!=null)before.keep(row.path);
+                if(ready.plan.timedClockBackupDigest()!=null)verifyClockBackup(world,ready.plan,true);
                 replace(row.path, row.bytes);
                 fileWrites++;
                 witness.applied(world.relativize(row.path).toString().replace('\\','/'));
@@ -231,6 +232,7 @@ final class StockRescueReplay implements AutoCloseable {
                 }
             }
         }
+        if(ready.plan.timedClockBackupDigest()!=null)verifyClockBackup(world,ready.plan,true);
         if(retiring){
             // Reissuing current inline bytes in a fully-past attempt still writes the disk.
             // Preserve each exact region before-image before the first such force/rewrite.
@@ -240,6 +242,7 @@ final class StockRescueReplay implements AutoCloseable {
             }
             syncBeforeRetirement(ready,true);
         }
+        if(ready.plan.timedClockBackupDigest()!=null)verifyClockBackup(world,ready.plan,true);
         uncertain = false;
         return new Report(new Applied(fileWrites,recordWrites),ready.oversized,ready.plan.older());
     }
@@ -322,6 +325,12 @@ final class StockRescueReplay implements AutoCloseable {
         var fileDigests=new LinkedHashMap<String,String>();
         if(selection!=null&&!plan.timedWitnessKeys().equals(selection.fileDigests().keySet()))
             throw new IOException("native timed written-past witness set differs");
+        if(plan.timedClockBackupDigest()!=null){
+            String backup=verifyClockBackup(world,plan,privateCopy);
+            if(selection!=null&&!backup.equals(selection.fileDigests().get(RescueJournalPlan.CLOCK_BACKUP)))
+                throw new IOException("native timed clock-level backup witness differs");
+            fileDigests.put(RescueJournalPlan.CLOCK_BACKUP,backup);
+        }
         var checkedDimensions = new java.util.HashSet<Path>();
         for (var row : plan.files()) {
             Path path = resolveTarget(world, row.key());
@@ -351,6 +360,8 @@ final class StockRescueReplay implements AutoCloseable {
                 // a file at precisely the mark time is NOT already newer.
                 boolean keep=selection!=null?selection.older().contains(row.key()):
                         attrs.lastModifiedTime().toMillis()>plan.timedWitness().modifiedMillis();
+                if(row.key().equals(RescueJournalPlan.CLOCK_LEVEL)&&(!keep||!Arrays.equals(prior,bytes)))
+                    throw new IOException("native timed clock-level must be the exact already-later journal image");
                 String original=selection==null?beforeDigest:selection.fileDigests().get(row.key());
                 if(original==null||(!original.equals(beforeDigest)&&(keep||
                         !SavedWorldWritePlan.digest(bytes).equals(beforeDigest))))
@@ -452,6 +463,26 @@ final class StockRescueReplay implements AutoCloseable {
         }
         return new Prepared(plan,files,regions,oversized.entrySet().stream()
                 .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList());
+    }
+
+    /** Actual preceding level body is a read-only witness, never
+     * a new journal target. The clock saver published level first,
+     * retaining this exact previous body as level.dat_old. */
+    private static String verifyClockBackup(Path world,RescueJournalPlan.Plan plan,boolean privateCopy)throws IOException{
+        Path path=world.resolve(RescueJournalPlan.CLOCK_BACKUP);
+        requireRegular(path);if(privateCopy)requireUnshared(path);
+        var backup=WorldTimeFiles.Image.capture(path);
+        if(backup.bytes()==null||!plan.timedClockBackupDigest().equals(backup.digest()))
+            throw new IOException("native timed clock-level backup differs from prior journal identity");
+        var level=plan.files().stream().filter(row->row.key().equals(RescueJournalPlan.CLOCK_LEVEL)).findFirst().orElseThrow();
+        Path primary=world.resolve(RescueJournalPlan.CLOCK_LEVEL);
+        requireRegular(primary);if(privateCopy)requireUnshared(primary);
+        if(!Arrays.equals(level.payload(),read(primary)))
+            throw new IOException("native timed clock-level witness is not the exact current primary");
+        if(!RescueJournalPlan.timedClockLevelIdentity(backup.bytes()).equals(RescueJournalPlan.timedClockLevelIdentity(level.payload())))
+            throw new IOException("native timed clock-level backup has different immutable world metadata");
+        backup.verify();
+        return backup.digest();
     }
 
     static void requireAnvilFolder(Path world,String name,Path folder,java.util.Set<Path> checkedDimensions)

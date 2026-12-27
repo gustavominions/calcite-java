@@ -92,17 +92,11 @@ public final class StockMapBannerUseOwnerTest {
         for(int n=0;n<11;n++)rows.add(row(new BlockPos(n*3,39,2+n),null,"row "+n));
         return new ListTag(10,List.copyOf(rows));
     }
-    private static ListTag collisionRows(){
-        String key="banner-"+KEEP.x()+","+KEEP.y()+","+KEEP.z();int h=key.hashCode();int bin=(h^(h>>>16))&63;
-        var rows=new ArrayList<Tag>();
-        outer:for(int x=0;x<32;x++)for(int z=0;z<32;z++){
-            var at=new BlockPos(x,KEEP.y(),z);
-            if(at.equals(KEEP)||at.equals(CHANGE)||at.equals(RED))continue;
-            String candidate="banner-"+x+","+KEEP.y()+","+z;int c=candidate.hashCode();
-            if(((c^(c>>>16))&63)==bin)rows.add(row(at,null,"collision "+x+","+z));
-            if(rows.size()==8)break outer;
-        }
-        eq(rows.size(),8);return new ListTag(10,List.copyOf(rows));
+    private static ListTag collisionRows(){return StockBannerTreeIndexTest.collisionRows();}
+    private static final BlockPos TREE_ALT=StockBannerTreeIndexTest.linkedPhysical();
+    private static PlayMapPackets.Decoration liveMarker(BlockPos at,int type,String name,int spin){
+        byte x=(byte)(int)((at.x()+.5-16)*2+.5),z=(byte)(int)((at.z()+.5-16)*2+.5);
+        return new PlayMapPackets.Decoration(type,x,z,(byte)spin,Optional.of(new StringTag(name)));
     }
     private static ListTag earlySplitRows(){
         String key="banner-"+KEEP.x()+","+KEEP.y()+","+KEEP.z();int h=key.hashCode();int low=(h^(h>>>16))&15;
@@ -150,7 +144,7 @@ public final class StockMapBannerUseOwnerTest {
         var table=StockBannerIndex.read(null);var raw=new ArrayList<Tag>();
         outer:for(int y=0;y<256;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
             var r=row(new BlockPos(x,y,z),null,"wide "+raw.size());
-            var next=table.put(r);if(next==null)continue;table=next;raw.add(r);
+            var next=table.put(r);if(next==null||!next.listOnly())continue;table=next;raw.add(r);
             if(raw.size()==count)break outer;
         }
         eq(raw.size(),count);eq(StockBannerIndex.read(new ListTag(10,raw)),table);return new ListTag(10,raw);
@@ -166,7 +160,7 @@ public final class StockMapBannerUseOwnerTest {
         var dataFields=new HashMap<>(((CompoundTag)rootFields.get("Data")).children());
         dataFields.put("Time",new LongTag(gameTime));rootFields.put("Data",new CompoundTag(dataFields));
         Files.write(levelDat,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named(meta.name(),new CompoundTag(rootFields)))));
-        StockRasterBannerCheckOwnerTest.seedBannerChunk(root,dimension,false);
+        StockRasterBannerCheckOwnerTest.seedBannerChunk(root,dimension,false,tracking&&dimension.equals(END)?TREE_ALT:null);
         int phase=(int)(gameTime/10L),spin=dimension.equals(NETHER)?((phase*phase*34187121+phase*121)>>15)&15:8;
         var old=new CompoundTag(Map.of("pos",new IntArrayTag(new int[]{CHANGE.x(),CHANGE.y(),CHANGE.z()}),
                 "color",new StringTag("blue"),"name",new CompoundTag(Map.of("text",new StringTag("old")))));
@@ -179,7 +173,7 @@ public final class StockMapBannerUseOwnerTest {
         byte[] original=Files.readAllBytes(file(root,7)),after;
         boolean grow=tracking&&dimension.equals(END);
         var baseGrowth=growthRows();var collision=collisionRows();var wide=wideRows(255);
-        byte[] beforeGrowth=null,afterGrowth=null,beforeCollision=null,beforeWide=null,afterWide=null,beforeTracked=null,afterTracked=null;
+        byte[] beforeGrowth=null,afterGrowth=null,beforeCollision=null,afterCollision=null,beforeWide=null,afterWide=null,beforeTracked=null,afterTracked=null;
         if(grow){
             seedMap(root,11,data(dimension,16,true,true,baseGrowth));
             seedMap(root,12,data(dimension,16,true,true,collision));
@@ -189,6 +183,11 @@ public final class StockMapBannerUseOwnerTest {
         }
         var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-map-banner-use-rescue"));
         var kept=row(KEEP,"blue","keep");var changed=row(CHANGE,"blue","new");var red=row(RED,"red","same name");
+        var alt=row(TREE_ALT,"blue","tree alt");
+        var treeFinal=StockBannerIndex.read(collision);
+        for(int i=0;i<2;i++)treeFinal=treeFinal.put(kept).remove(Set.of(StockBannerIndex.key(kept)));
+        treeFinal=treeFinal.put(kept).put(alt).remove(Set.of(StockBannerIndex.key(kept))).put(kept);
+        eq(treeFinal.listOnly(),false);
         ListTag last=packed(changed,kept,red);
         var wideFinal=plusAtCapacity(plusAtCapacity(wide,changed,512),red,512);
         var trackedRows=plusAtCapacity(wide,kept,512);
@@ -285,8 +284,8 @@ public final class StockMapBannerUseOwnerTest {
                     // Eight same-bin saved rows at all three
                     // capacities. The same actual clicked ninth key
                     // causes early growth to 32 then 64 (retained
-                    // after removal), and only a real tree at 64 is
-                    // refused. No reconstructed default table.
+                    // after removal), then an actual native tree at 64.
+                    // No reconstructed default table.
                     actor.inventory().setMenuSlot(36,map(12));recipient.inventory().setMenuSlot(36,map(12));
                     var cPackets=new ArrayList<byte[]>();a.tick(g->{cPackets.addAll(g);return true;});
                     b.tick(g->{cPackets.addAll(g);return true;});eq(cPackets.size(),2);
@@ -294,20 +293,35 @@ public final class StockMapBannerUseOwnerTest {
                     eq(maps.snapshot(12).contents().bannerIndex().capacity(),16);
                     var cIcons=new ArrayList<>(savedIcons(collision));cIcons.add(marker(21,3,"keep",true,spin));
                     var cRows=new ArrayList<>(collision.elements());cRows.add(kept);
-                    var nine=new ListTag(10,cRows);
+                    var nine=new ListTag(10,cRows);var receipt=StockBannerIndex.read(collision);
                     motion.set(motion(KEEP,Mode.SURVIVAL,true));
                     for(int cap:List.of(32,64)){
                         use(input,KEEP,seq++,0,true);
+                        receipt=receipt.put(kept);eq(maps.snapshot(12).contents().bannerIndex(),receipt);
                         eq(maps.snapshot(12).contents().bannerIndex().capacity(),cap);
                         eq(maps.snapshot(12).contents().banners(),nine);await(a,b,12,cIcons);
                         use(input,KEEP,seq++,0,true);
+                        receipt=receipt.remove(Set.of(StockBannerIndex.key(kept)));eq(maps.snapshot(12).contents().bannerIndex(),receipt);
                         eq(maps.snapshot(12).contents().bannerIndex().capacity(),cap);
                         eq(maps.snapshot(12).contents().banners(),collision);await(a,b,12,savedIcons(collision));
                     }
                     use(input,KEEP,seq++,0,true);
-                    eq(stats.value("minecraft:used","minecraft:filled_map"),15);
-                    eq(maps.snapshot(12).contents().bannerIndex().capacity(),64);
-                    eq(maps.snapshot(12).contents().banners(),collision);
+                    receipt=receipt.put(kept);eq(receipt.listOnly(),false);
+                    eq(maps.snapshot(12).contents().bannerIndex(),receipt);
+                    eq(maps.snapshot(12).contents().banners(),receipt.pack());await(a,b,12,cIcons);
+                    // Actual source adds a distinct same-bin banner
+                    // into the live RB tree, then removes/reinserts
+                    // the original key with its exact retained links.
+                    motion.set(motion(TREE_ALT,Mode.SURVIVAL,true));use(input,TREE_ALT,seq++,0,true);
+                    receipt=receipt.put(alt);eq(maps.snapshot(12).contents().bannerIndex(),receipt);
+                    var altIcon=liveMarker(TREE_ALT,21,"tree alt",spin);cIcons.add(altIcon);await(a,b,12,cIcons);
+                    motion.set(motion(KEEP,Mode.SURVIVAL,true));use(input,KEEP,seq++,0,true);
+                    receipt=receipt.remove(Set.of(StockBannerIndex.key(kept)));eq(maps.snapshot(12).contents().bannerIndex(),receipt);
+                    cIcons.remove(marker(21,3,"keep",true,spin));await(a,b,12,cIcons);
+                    use(input,KEEP,seq++,0,true);receipt=receipt.put(kept);eq(receipt,treeFinal);
+                    eq(maps.snapshot(12).contents().bannerIndex(),treeFinal);
+                    cIcons.add(marker(21,3,"keep",true,spin));await(a,b,12,cIcons);
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),19);
                     // Near native bound: existing real 255-row
                     // nontracking map shares the same actual recipients.
                     actor.inventory().setMenuSlot(36,map(13));recipient.inventory().setMenuSlot(36,map(13));
@@ -324,7 +338,7 @@ public final class StockMapBannerUseOwnerTest {
                     recipient.inventory().setMenuSlot(36,new Stack(StockItemData.id("minecraft:ocean_monument_map"),1,
                             List.of(new Change(Component.MAP_ID,new NumberValue(13)))));
                     use(input,CHANGE,seq++,0,true);
-                    eq(stats.value("minecraft:used","minecraft:filled_map"),16);
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),20);
                     eq(maps.snapshot(13).contents().bannerIndex().rows().size(),256);
                     recipient.inventory().setMenuSlot(36,map(13));
                     use(input,CHANGE,seq++,0,true);
@@ -335,7 +349,7 @@ public final class StockMapBannerUseOwnerTest {
                     // The actual existing 257 tracked banner markers
                     // refuse another distinct key (258).
                     motion.set(motion(RED,Mode.SURVIVAL,true));use(input,RED,seq++,0,true);
-                    eq(stats.value("minecraft:used","minecraft:filled_map"),17);
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),21);
                     eq(maps.snapshot(13).contents().bannerIndex().rows().size(),257);
                     // Same semantic physical banner removal bypasses
                     // native tracked_over even while tracked==257.
@@ -346,7 +360,7 @@ public final class StockMapBannerUseOwnerTest {
                     highIcons.add(marker(24,7,"same name",true,spin));await(a,b,13,highIcons);
                     eq(maps.snapshot(13).contents().banners(),wideFinal);
                     eq(maps.snapshot(13).contents().bannerIndex().capacity(),512);
-                    eq(stats.value("minecraft:used","minecraft:filled_map"),19);
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),23);
                     // A tracking map's actual live count includes its
                     // two current player icons, not only saved banners.
                     // 256 saved rows + 2 players refuses a new key;
@@ -358,12 +372,12 @@ public final class StockMapBannerUseOwnerTest {
                     var marked=PlayMapPackets.decode(trackingPackets.getLast()).decorations().orElseThrow();
                     eq(marked.stream().filter(m->m.type()==0).count(),2L);
                     motion.set(motion(CHANGE,Mode.SURVIVAL,true));use(input,CHANGE,seq++,0,true);
-                    eq(stats.value("minecraft:used","minecraft:filled_map"),19);eq(maps.snapshot(14).contents().banners(),trackedRows);
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),23);eq(maps.snapshot(14).contents().banners(),trackedRows);
                     motion.set(motion(KEEP,Mode.SURVIVAL,true));use(input,KEEP,seq++,0,true);
                     await(a,b,14,savedIcons(atCapacity(wide,512)));
                     eq(maps.snapshot(14).contents().bannerIndex().rows().size(),255);
                     use(input,KEEP,seq++,0,true); // 255 banners + 2 live player marks still exceeds 256.
-                    eq(stats.value("minecraft:used","minecraft:filled_map"),20);
+                    eq(stats.value("minecraft:used","minecraft:filled_map"),24);
                     eq(maps.snapshot(14).contents().banners(),atCapacity(wide,512));
                     eq(Arrays.equals(beforeGrowth,Files.readAllBytes(file(root,11))),true);
                     eq(Arrays.equals(beforeCollision,Files.readAllBytes(file(root,12))),true);
@@ -377,9 +391,9 @@ public final class StockMapBannerUseOwnerTest {
             if(grow){afterGrowth=Files.readAllBytes(file(root,11));eq(Arrays.equals(beforeGrowth,afterGrowth),false);
                 afterWide=Files.readAllBytes(file(root,13));eq(Arrays.equals(beforeWide,afterWide),false);
                 afterTracked=Files.readAllBytes(file(root,14));eq(Arrays.equals(beforeTracked,afterTracked),false);
-                eq(Arrays.equals(beforeCollision,Files.readAllBytes(file(root,12))),true);}
+                afterCollision=Files.readAllBytes(file(root,12));eq(Arrays.equals(beforeCollision,afterCollision),false);}
         }
-        Files.write(file(root,7),original);if(grow){Files.write(file(root,11),beforeGrowth);Files.write(file(root,13),beforeWide);Files.write(file(root,14),beforeTracked);}
+        Files.write(file(root,7),original);if(grow){Files.write(file(root,11),beforeGrowth);Files.write(file(root,12),beforeCollision);Files.write(file(root,13),beforeWide);Files.write(file(root,14),beforeTracked);}
         try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
             eq(Arrays.equals(after,Files.readAllBytes(file(root,7))),true);
             var maps=saved.stockMapScaling();eq(maps.snapshot(7).contents().banners(),last);
@@ -395,9 +409,10 @@ public final class StockMapBannerUseOwnerTest {
             }
             if(grow){
                 eq(Arrays.equals(afterGrowth,Files.readAllBytes(file(root,11))),true);
-                eq(Arrays.equals(beforeCollision,Files.readAllBytes(file(root,12))),true);
-                eq(maps.snapshot(12).contents().bannerIndex().capacity(),16);
-                eq(maps.snapshot(12).contents().banners(),collision);
+                eq(Arrays.equals(afterCollision,Files.readAllBytes(file(root,12))),true);
+                eq(maps.snapshot(12).contents().bannerIndex(),StockBannerIndex.read(treeFinal.pack()));
+                eq(maps.snapshot(12).contents().bannerIndex().listOnly(),true);
+                eq(maps.snapshot(12).contents().banners(),treeFinal.pack());
                 eq(maps.snapshot(11).contents().banners(),plusAtCapacity(baseGrowth,red,32));
                 eq(maps.snapshot(11).contents().bannerIndex().capacity(),16);
                 eq(Arrays.equals(afterWide,Files.readAllBytes(file(root,13))),true);
@@ -413,7 +428,7 @@ public final class StockMapBannerUseOwnerTest {
                 cold.inventory().setMenuSlot(36,map(12));
                 try(var c=maps.carrier(cold,()->true,()->p)){
                     var out=new ArrayList<byte[]>();c.tick(g->{out.addAll(g);return true;});eq(out.size(),1);
-                    eq(banners(out.getFirst(),12),savedIcons(collision));
+                    eq(banners(out.getFirst(),12),savedIcons((ListTag)treeFinal.pack()));
                 }
                 cold.inventory().setMenuSlot(36,map(13));
                 try(var c=maps.carrier(cold,()->true,()->p)){
@@ -620,7 +635,7 @@ public final class StockMapBannerUseOwnerTest {
             eq(source.contents().bannerIndex().capacity(),cap);eq(source.contents().bannerIndex().rows().size(),8);
             indexLine(++step,"-",KEEP,source);
         }
-        eq(source.toggleLiteralBanner(KEEP,11,new StringTag("keep")),null);
+        eq(source.toggleLiteralBanner(KEEP,11,new StringTag("keep")).contents().bannerIndex().listOnly(),false);
         source=StockMapScaling.MapData.read(source.packedData());
         eq(source.contents().bannerIndex().capacity(),16);indexLine(++step,"R",null,source);
         // Separate collision-driven split where the incoming chain
@@ -657,7 +672,7 @@ public final class StockMapBannerUseOwnerTest {
             physical(root.resolve("end-untracked"),END,false,12345L);
             physical(root.resolve("nether-tracking"),NETHER,true,12345L);
             physical(root.resolve("nether-untracked"),NETHER,false,21474836480L);
-            System.out.println("physical locked map banner use: 4 tracked/untracked End/Nether worlds, 39 main-hand source uses, including native tracked 257th boundary, counted-player refusal and cold above-limit removal, including exact early collision growth 16→32→64 and real tree refusal, retained 11→13 and 255→256 growth, 8 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
+            System.out.println("physical locked map banner use: 4 tracked/untracked End/Nether worlds, 43 main-hand source uses, including native tracked 257th boundary, counted-player refusal and cold above-limit removal, including exact early collision growth 16→32→64 and real tree insertion/removal, retained 11→13 and 255→256 growth, 8 actual holders; exact live half-block / cold anchor rotation, two authoritative/wrapping Nether clocks, missing-clock refusals, exact stats/checkpoint/rescue");}
         finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

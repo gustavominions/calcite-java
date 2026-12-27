@@ -623,8 +623,11 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         return items.selectorItemCount(publishedFullEntityCut(level));
     }
     @Override public java.util.OptionalLong selectorPigCount(List<String> tags){
+        return selectorLivingCount("minecraft:pig",tags);
+    }
+    @Override public java.util.OptionalLong selectorLivingCount(String family,List<String> tags){
         check();
-        return items==null?java.util.OptionalLong.empty():items.selectorPigCount(publishedFullEntityCut(level),tags);
+        return items==null?java.util.OptionalLong.empty():items.selectorLivingCount(family,publishedFullEntityCut(level),tags);
     }
     /** Published FULL holders in the current demand cut. Read only:
      * not a generation, storage drain, or resident admission. */
@@ -854,10 +857,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             return java.util.OptionalLong.of(count);
         }
         @Override public java.util.OptionalLong selectorPigCount(List<String> tags){
+            return selectorLivingCount("minecraft:pig",tags);
+        }
+        @Override public java.util.OptionalLong selectorLivingCount(String family,List<String> tags){
             check();
+            if(LiveResidentMobs.type(family)==null)return java.util.OptionalLong.empty();
             long count=0;
             for(var realm:dimensions.values()){
-                var n=realm.selectorPigCount(tags);
+                var n=realm.selectorLivingCount(family,tags);
                 if(n.isEmpty())return java.util.OptionalLong.empty();
                 count=Math.addExact(count,n.getAsLong());
             }

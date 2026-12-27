@@ -273,7 +273,110 @@ public final class StockAccessibleItemCountTest {
         System.out.println("resident selector index: item and tagged pig cross held FULL seam, one physical row each after cold reentry");
     }
 
+    private static CompoundTag living(String kind,UUID uuid,double x,float health,String... tags){
+        var fields=new LinkedHashMap<>(pig(uuid,x,health,tags).children());
+        fields.put("id",new StringTag("minecraft:"+kind));return new CompoundTag(fields);
+    }
+    // Native selectors_in_place uses a positive named type and applies
+    // positive/inverted/empty tags before copying a generic projection.
+    // Admit only the exact already-owned living types in the real cut.
+    private static void allLivingCounts(boolean baseline)throws Exception{
+        List<String> families=List.of("cow","mooshroom","pig","sheep","chicken","zombie","blaze");
+        Path scratch=Files.createTempDirectory("selector-stock-living");
+        try{
+            var root=Files.createDirectory(scratch.resolve("world"));SavedWorldStartTest.setUp(root);
+            seedTerrain(root,OVERWORLD,-64);seedTerrain(root,DEEP,0);
+            var aDisk=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities"));
+            var bDisk=new ItemEntityAnvil(root.resolve("dimensions/fixture/deep/entities"));
+            var westRows=new ArrayList<CompoundTag>();var eastRows=new ArrayList<CompoundTag>();var deepRows=new ArrayList<CompoundTag>();
+            for(int i=0;i<families.size();i++){
+                String kind=families.get(i);String tag="is_"+kind;
+                westRows.add(living(kind,new UUID(7001,i+1),8.5,10,"every",tag,tag));
+                eastRows.add(living(kind,new UUID(7002,i+1),20.5,10));
+                eastRows.add(living(kind,new UUID(7003,i+1),22.5,0,"every",tag)); // native death animation not Alive
+                deepRows.add(living(kind,new UUID(7004,i+1),8.5,10,"every"));
+            }
+            aDisk.initializeIfAbsent(WEST,westRows,0,()->{});aDisk.initializeIfAbsent(EAST,eastRows,0,()->{});
+            bDisk.initializeIfAbsent(WEST,deepRows,0,()->{});
+            var generation=new AtomicInteger();var trace=new ArrayList<String>();int observations=0;
+            for(int cold=0;cold<2;cold++)try(var save=SavedWorldStart.open(root);var world=world(root,save,generation)){
+                world.bindItems(save,new AtomicInteger()::incrementAndGet);
+                var a=world.liveItems(OVERWORLD).orElseThrow();var b=world.liveItems(DEEP).orElseThrow();
+                for(String dimension:List.of(OVERWORLD,DEEP))prepare(world.level(dimension));
+                for(String kind:families){
+                    check(execute(world,player(OVERWORLD),"execute unless entity @e[type="+kind+"] run say no",2,trace).isEmpty(),"incomplete "+kind+" cut");
+                    eq(trace,List.of());
+                }
+                for(var column:accessible(world.level(OVERWORLD)))a.activate(column);
+                for(var column:accessible(world.level(DEEP)))b.activate(column);
+                eq(a.mobViews().size(),21);eq(b.mobViews().size(),7);
+                var player=player(OVERWORLD);var loadedA=a.loadedColumns();var loadedB=b.loadedColumns();
+                long time=world.gameTime();boolean dirtyA=a.pendingTransfers(),dirtyB=b.pendingTransfers();
+                if(baseline){
+                    count(execute(world,player,"execute if entity @e[type=minecraft:zombie,tag=is_zombie]",2,trace),
+                            "commands.execute.conditional.pass_count",1);return;
+                }
+                for(String kind:families){
+                    String family="minecraft:"+kind,tag="is_"+kind;
+                    for(int permission:List.of(2,3,4)){
+                        count(execute(world,player,"execute if entity @e[type="+family+"]",permission,trace),"commands.execute.conditional.pass_count",3);
+                        count(execute(world,player,"execute if entity @e[type="+kind+",tag="+tag+"]",permission,trace),"commands.execute.conditional.pass_count",1);
+                        count(execute(world,player(DEEP),"execute if entity @e[limit=2,tag=every,type="+kind+"]",permission,trace),"commands.execute.conditional.pass_count",2);
+                        count(execute(world,player,"execute unless entity @e[type="+kind+",tag=!"+tag+"]",permission,trace),"commands.execute.conditional.fail_count",2);
+                        count(execute(world,player,"execute if entity @e[type="+kind+",tag=]",permission,trace),"commands.execute.conditional.pass_count",1);
+                        count(execute(world,player,"execute if entity @e[type="+kind+",tag=!]",permission,trace),"commands.execute.conditional.pass_count",2);
+                        response(execute(world,player,"execute unless entity @e[type="+kind+",tag=missing]",permission,trace),"commands.execute.conditional.pass");
+                        response(execute(world,player,"execute if entity @e[type="+kind+",tag=every,tag=!every]",permission,trace),"commands.execute.conditional.fail");
+                        observations+=8;
+                    }
+                    eq(world.selectorLivingCount(family,List.of("every")),OptionalLong.of(2));
+                    check(execute(world,player,"execute if entity @e[type="+kind+",tag="+tag+"] run say yes",2,trace).isPresent(),"redirected "+kind);
+                    eq(trace,List.of("say yes"));trace.clear();
+                    check(execute(world,player,"execute unless entity @e[type="+kind+"] run say no",2,trace).isPresent(),"redirected failed unless "+kind);
+                    eq(trace,List.of());
+                    for(String denied:List.of("execute as @e[type="+kind+"] run say no","execute at @e[type="+kind+"] run say no",
+                            "execute if entity @e[type="+kind+",distance=..10] run say no","execute if entity @e[type="+kind+",sort=random] run say no",
+                            "execute if entity @e[type=!"+kind+"] run say no","execute if entity @e[type="+kind+",nbt={}] run say no"))
+                        check(execute(world,player,denied,2,trace).isEmpty(),"unsupported resident selector "+denied);
+                    for(int denied:List.of(0,1))check(execute(world,player,"execute if entity @e[type="+kind+"] run say no",denied,trace).isEmpty(),"permission "+kind);
+                }
+                for(String kind:List.of("villager","creaking","armor_stand","falling_block","fixture:zombie")){
+                    check(execute(world,player,"execute if entity @e[type="+kind+"] run say no",2,trace).isEmpty(),"new unsupported body "+kind);
+                }
+                eq(a.loadedColumns(),loadedA);eq(b.loadedColumns(),loadedB);eq(world.gameTime(),time);
+                eq(a.pendingTransfers(),dirtyA);eq(b.pendingTransfers(),dirtyB);eq(generation.get(),0);
+                b.unload(WEST);for(String kind:families)check(world.selectorLivingCount("minecraft:"+kind,List.of()).isEmpty(),"withdrawn "+kind);
+                b.activate(WEST);for(String kind:families)eq(world.selectorLivingCount("minecraft:"+kind,List.of()),OptionalLong.of(3));
+            }
+            eq(aDisk.read(WEST).entities(),westRows);eq(aDisk.read(EAST).entities(),eastRows);eq(bDisk.read(WEST).entities(),deepRows);
+            eq(observations,336);System.out.println("stock living exact conditions: 7 species, 28 physical rows in 2 realms,336 terminal replies,2 cold admissions; permission, unsupported/mutation selectors, withdrawal and unchanged Anvil");
+        }finally{clean(scratch);}
+    }
+    private static void uncertainLivingCounts()throws Exception{
+        Path root=Files.createTempDirectory("selector-living-uncertain");
+        try{
+            var disk=new ItemEntityAnvil(root);
+            var opaque=new LinkedHashMap<>(living("blaze",U1,8.5,10,"one").children());opaque.remove("UUID");
+            var badTags=new LinkedHashMap<>(living("zombie",U2,9.5,10,"one").children());badTags.put("Tags",new StringTag("not a list"));
+            var known=living("cow",U3,10.5,10,"one");
+            disk.initializeIfAbsent(WEST,List.of(new CompoundTag(opaque),new CompoundTag(badTags),known),0,()->{});
+            try(var level=ResidentWaterFallTest.level(0);var held=level.holdSpawn(WEST)){
+                level.settleBetweenTicks();level.startWork(WEST,true);level.startWork(WEST,false);
+                var owner=ResidentWaterFallTest.residents(level,disk,true);
+                for(int i=0;i<2;i++){
+                    check(owner.selectorLivingCount("minecraft:blaze",Set.of(WEST),List.of()).isEmpty(),"opaque blaze");
+                    check(owner.selectorLivingCount("minecraft:zombie",Set.of(WEST),List.of("!missing")).isEmpty(),"bad zombie tags");
+                    eq(owner.selectorLivingCount("minecraft:zombie",Set.of(WEST),List.of()),OptionalLong.of(1));
+                    eq(owner.selectorLivingCount("minecraft:cow",Set.of(WEST),List.of("one")),OptionalLong.of(1));
+                    eq(owner.selectorLivingCount("minecraft:sheep",Set.of(WEST),List.of()),OptionalLong.of(0));
+                    check(owner.selectorLivingCount("minecraft:villager",Set.of(WEST),List.of()).isEmpty(),"unsupported villager");
+                }
+            }
+        }finally{clean(root);}
+    }
     public static void main(String[] args)throws Exception{
+        if(Arrays.equals(args,new String[]{"--old-living-probe"})){allLivingCounts(true);return;}
+        if(Arrays.equals(args,new String[]{"--all-living"})){allLivingCounts(false);uncertainLivingCounts();return;}
         if(Arrays.equals(args,new String[]{"--benchmark-index"})){largeIndex(true);return;}
         if(Arrays.equals(args,new String[]{"--large-index"})){largeIndex(false);indexedMovement();return;}
         boolean baseline=Arrays.equals(args,new String[]{"--old-owner-probe"});
@@ -395,7 +498,7 @@ public final class StockAccessibleItemCountTest {
                 eq(world.selectorPigCount(List.of()),OptionalLong.of(2));
             }
         }finally{clean(scratch);}
-        opaque();uncertainPigs();largeIndex(false);indexedMovement();
+        opaque();uncertainPigs();largeIndex(false);indexedMovement();allLivingCounts(false);uncertainLivingCounts();
         System.out.println("StockAccessibleItemCountTest: actual two-level FULL resident cuts, item and pig type/tag count/limit/Alive and redirected conditions, permission/refusals, pickup and pig death before retirement, withdrawal/re-admission, opaque/nested/malformed rows; no selector generation");
     }
 }

@@ -303,7 +303,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     !Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
                     !(contents.banners() instanceof ListTag list)||
                     list.elements().size()!=StockSavedMapDecorations.MAX_LITERAL_BANNERS||
-                    contents.bannerIndex()==null||
+                    contents.bannerIndex()==null||!contents.bannerIndex().listOnly()||
                     contents.bannerIndex().rows().size()!=StockSavedMapDecorations.MAX_LITERAL_BANNERS)return false;
             for(var raw:list.elements()){
                 if(!(raw instanceof CompoundTag row))return false;
@@ -325,7 +325,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return StockSavedMapDecorations.readLiteralBoundaryRows(contents.banners())!=null;
         }
         private boolean canonicalFrameBanners(){
-            if(!canonicalBannerRows())return false;
+            if(!canonicalBannerRows()||contents.bannerIndex()!=null&&!contents.bannerIndex().listOnly())return false;
             if(contents.banners()==null)return true;
             var keys=new HashSet<IntArrayTag>();
             for(var raw:((ListTag)contents.banners()).elements())
@@ -460,7 +460,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
         public boolean dryRasterSource(){
             if(locked||!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
                     contents.marks()!=null)return false;
-            if(contents.frames()==null)return literalBoundarySource()||canonicalBannerRows()&&(contents.bannerIndex()!=null||
+            if(contents.frames()==null)return (literalBoundarySource()||canonicalBannerRows())&&
+                    (contents.bannerIndex()!=null&&contents.bannerIndex().listOnly()||
                     dimension.equals("minecraft:the_nether")&&canonicalFrameBanners());
             if(!tracking||!replaceableFrameSource())return false;
             return contents.banners()==null||dimension.equals("minecraft:the_nether")||bannerCount()<=DEFAULT_BANNER_LIMIT;
@@ -580,7 +581,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
                     new SavedContents(contents.colors(),next.pack(),null,null,next));
             // A mutation into the 257-row boundary must itself
             // prove the strict source/label/projection shape.
-            return result.bannerCount()>MAX_FRAME_ROWS&&!result.literalBoundarySource()?null:result;
+            if(result.bannerCount()>MAX_FRAME_ROWS&&!result.literalBoundarySource())return null;
+            // A tree transition does not widen the established actual
+            // unlocked raster/guard source; multi-removal scan order
+            // is a separate native owner concern.
+            return !locked&&!result.dryRasterSource()?null:result;
         }
 
         private static int center(int coordinate, int size) {

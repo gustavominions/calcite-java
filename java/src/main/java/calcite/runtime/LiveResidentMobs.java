@@ -2285,15 +2285,19 @@ final class LiveResidentMobs {
                 m.yaw,m.pitch,m.health,64|(m.ground?1:0)|(m.fireTicks>0?8:0)|(m.presentation.glowing()?32:0));
     }
 
-    /** #1789 selectors_in_place pig case. Native passed_over tests the
+    /** #1789 selectors_in_place stock living type cases. Native passed_over tests
      * type and tags before copying Picking; Alive excludes dying bodies.
      * The stock resident has no tag mutation path, so its saved tags are
      * the authoritative immutable body membership, including the 1024 cap. */
-    java.util.OptionalLong selectorPigCount(Set<ChunkPos> accessible,List<String> tests){
+    java.util.OptionalLong selectorLivingCount(String family,Set<ChunkPos> accessible,List<String> tests){
+        if(type(family)==null)return java.util.OptionalLong.empty();
         if(accessible.isEmpty())return java.util.OptionalLong.of(0);
-        var species=kinSections.get("minecraft:pig");
-        if(species==null)return java.util.OptionalLong.of(0);
-        // All admitted pigs are ageable and already indexed by section.
+        var species=kinSections.get(family);
+        // All admitted ordinary farm animals are ageable and indexed by
+        // section; absent entries are authoritative after the outer cut.
+        // Zombie/blaze use the existing living owner rows, not kin sections.
+        if(species==null&&!family.equals("minecraft:zombie")&&!family.equals("minecraft:blaze"))
+            return java.util.OptionalLong.of(0);
         // A very sparse table after withdrawals may have more slots than
         // live residents; keep the work bounded by the smaller scan.
         var tags=new String[tests.size()];var inverted=new boolean[tags.length];
@@ -2301,16 +2305,16 @@ final class LiveResidentMobs {
             String t=tests.get(i);inverted[i]=t.startsWith("!");tags[i]=inverted[i]?t.substring(1):t;
         }
         long count=0;
-        if(species.rows.length<=mobs.size()){
+        if(species!=null&&species.rows.length<=mobs.size()){
             for(var row:species.rows)if(row!=null)
                 for(int i=0;i<row.size();i++){
-                    int result=selectorPig(row.get(i),accessible,tags,inverted);
+                    int result=selectorLiving(row.get(i),accessible,tags,inverted);
                     if(result<0)return java.util.OptionalLong.empty();
                     count+=result;
                 }
         }else{
-            for(var m:mobs.values())if(m.name.equals("minecraft:pig")){
-                int result=selectorPig(m,accessible,tags,inverted);
+            for(var m:mobs.values())if(m.name.equals(family)){
+                int result=selectorLiving(m,accessible,tags,inverted);
                 if(result<0)return java.util.OptionalLong.empty();
                 count+=result;
             }
@@ -2319,7 +2323,7 @@ final class LiveResidentMobs {
     }
     // Native passed_over applies the type/tag prefilter in place. No
     // entity projection or transient tag set is produced per query.
-    private static int selectorPig(Mob m,Set<ChunkPos> accessible,String[] tests,boolean[] inverted){
+    private static int selectorLiving(Mob m,Set<ChunkPos> accessible,String[] tests,boolean[] inverted){
         if(m.health<=0||!accessible.contains(m.column()))return 0;
         if(tests.length==0)return 1;
         var tags=m.selectorTags();

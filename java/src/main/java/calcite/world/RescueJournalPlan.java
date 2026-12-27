@@ -25,6 +25,9 @@ import static calcite.wire.NbtCodec.*;
 /** Detached stock format-2 replay plan for world files and Anvil terrain, entity and dimension POI records. */
 final class RescueJournalPlan {
     private static final int VERSION = MinecraftProtocol.DATA_VERSION;
+    static final String CLOCK_LEVEL="level.dat", CLOCK_BACKUP="level.dat_old", CLOCK_BANK="data/minecraft/world_clocks.dat";
+    private static final Set<String> CLOCK_PAIR=Set.of(CLOCK_LEVEL,CLOCK_BANK);
+    private static final Set<String> STOCK_CLOCK_NAMES=Set.of("minecraft:overworld","minecraft:the_end");
     private static final int FILE_RECORD = 1;
     private static final int MAX_PROGRESS_BYTES = 8 << 20;
     private static final Pattern LOG = Pattern.compile("(journal|entities-[a-z0-9_.:-]+)-([0-9]+)\\.bin");
@@ -68,7 +71,7 @@ final class RescueJournalPlan {
 
     record Plan(long tick, long batches, long tornBytes, List<FileWrite> files, List<RegionWrites> regions,
                 String fingerprint,List<String> oversizedTerrain,String allPastMark,String timedPastMark,
-                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles) {
+                RescuePastMarks.Timed timedWitness,List<String> markedKeys,List<String> older,Map<String,String> timedFiles,String timedClockBackupDigest) {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain);
             markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); }
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
@@ -79,21 +82,22 @@ final class RescueJournalPlan {
         Set<String> timedWitnessKeys(){
             var keys=new HashSet<String>();
             for(var row:files)keys.add(row.key());
+            if(timedClockBackupDigest!=null)keys.add(CLOCK_BACKUP);
             if(mixedTimed())for(var region:regions)for(var edit:region.edits())
                 keys.add(terrainKey(region.folder(),edit.position()));
             return Set.copyOf(keys);
         }
         Plan withTimed(RescuePastMarks.Timed witness){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles);
+                    allPastMark,timedPastMark,witness,markedKeys,older,timedFiles,timedClockBackupDigest);
         }
         Plan withOlder(List<String> selection){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,selection,timedFiles,timedClockBackupDigest);
         }
         Plan withTimedFiles(Map<String,String> witnesses){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
-                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses);
+                    allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses,timedClockBackupDigest);
         }
     }
 
@@ -154,7 +158,7 @@ final class RescueJournalPlan {
         var latest = new LinkedHashMap<String,Seen>();
         var oversized=new LinkedHashMap<String,Long>();
         Log previous = null;
-        String allPastMark=null,timedPastMark=null;
+        String allPastMark=null,timedPastMark=null,timedClockBackupDigest=null;
         long tick = 0, batches = 0, torn = 0;
         for (var log : logs) {
             if (previous != null && previous.prefix.equals(log.prefix) && previous.number == log.number)
@@ -188,6 +192,13 @@ final class RescueJournalPlan {
                 } else known.add(header.levelHash());
             }
             for (var batch : read.batches()) {
+                if(timedPastMark!=null&&batch.records().stream().anyMatch(row->CLOCK_PAIR.contains(row.key()))){
+                    // Only the existing grouped metadata cut, without
+                    // an unrelated task or a changed level publication.
+                    if(batch.records().size()!=2||!batch.records().stream().map(RescueJournalFrames.Record::key)
+                            .collect(java.util.stream.Collectors.toSet()).equals(CLOCK_PAIR))
+                        throw unsupportedMark(log.name,mark);
+                }
                 batches++;
                 if (Long.compareUnsigned(batch.tick(),tick) > 0) tick = batch.tick();
                 for (var record : batch.records()) {
@@ -205,7 +216,8 @@ final class RescueJournalPlan {
                             boolean terrain=target.kind==Kind.TERRAIN&&payload.length<=255L*AnvilRegionFile.SECTOR_BYTES;
                             boolean player=timedPastMark!=null&&target.kind==Kind.PLAYER;
                             boolean saved=timedPastMark!=null&&target.kind==Kind.SAVED&&timedSavedKind(key)!=null;
-                            if(payload.length==0||(!terrain&&!player&&!saved))throw unsupportedMark(log.name,mark);
+                            boolean clockLevel=timedPastMark!=null&&target.kind==Kind.LEVEL&&key.equals(CLOCK_LEVEL);
+                            if(payload.length==0||(!terrain&&!player&&!saved&&!clockLevel))throw unsupportedMark(log.name,mark);
                         }
                         try { validate(target,payload,mark!=null&&timedPastMark!=null?timedSavedKind(key):null); }
                         catch(AnvilCompression.SizeLimit quota){
@@ -225,6 +237,13 @@ final class RescueJournalPlan {
                         if (target.position == null && !log.saver())
                             throw new IOException("an entity thread's log holds a file");
                         Seen old = latest.get(key);
+                        if(timedPastMark!=null&&key.equals(CLOCK_LEVEL)){
+                            if(old!=null&&!timedClockLevelIdentity(old.payload()).equals(timedClockLevelIdentity(payload)))
+                                throw new IOException("native timed clock-level cuts change immutable world metadata");
+                            timedClockBackupDigest=old==null?header.levelHash():digest(old.payload());
+                            if(!timedClockBackupDigest.matches("[0-9a-f]{64}"))
+                                throw new IOException("native timed clock-level cut lacks exact prior level identity");
+                        }
                         if(old!=null&&timedPastMark!=null&&timedTicketDimension(key)!=null
                                 &&!timedForcedTicketRows(old.payload()).equals(timedForcedTicketRows(payload)))
                             throw new IOException("native timed portal checkpoints change read-only forced ticket anchors");
@@ -239,6 +258,9 @@ final class RescueJournalPlan {
                 }
             }
         }
+        if(timedPastMark!=null&&(latest.containsKey(CLOCK_LEVEL)||latest.containsKey(CLOCK_BANK))
+                &&(!latest.keySet().equals(CLOCK_PAIR)||timedClockBackupDigest==null))
+            throw unsupportedMark(previous.name,timedPastMark);
         if((allPastMark!=null||timedPastMark!=null)&&latest.isEmpty())throw unsupportedMark(previous.name,allPastMark!=null?allPastMark:timedPastMark);
         if (batches != 0) {
             String current = currentLevel == null ? "" : digest(currentLevel);
@@ -262,7 +284,7 @@ final class RescueJournalPlan {
         return new Plan(tick,batches,torn,files,regions,fingerprint ? fingerprint(latest) : null,
                 oversized.keySet().stream().sorted().toList(),allPastMark,timedPastMark,null,
                 allPastMark==null&&timedPastMark==null?List.of():List.copyOf(latest.keySet()),
-                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of());
+                allPastMark==null?List.of():List.copyOf(latest.keySet()),Map.of(),timedClockBackupDigest);
     }
 
     private static IOException unsupportedMark(String journal,String mark){
@@ -289,7 +311,7 @@ final class RescueJournalPlan {
         var match=TIMED_TICKETS.matcher(key);
         return match.matches()?match.group(1):null;
     }
-    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS}
+    private enum TimedSavedKind {COMMAND_STORAGE,STOPWATCHES,SCOREBOARD,MAP,SCHEDULE,RANDOM_SEQUENCES,TICKETS,CLOCK_LEVEL,CLOCK_BANK}
     private static TimedSavedKind timedSavedKind(String key){
         if(timedCommandStorageKey(key))return TimedSavedKind.COMMAND_STORAGE;
         if(timedStopwatchesKey(key))return TimedSavedKind.STOPWATCHES;
@@ -298,12 +320,14 @@ final class RescueJournalPlan {
         if(timedScheduleKey(key))return TimedSavedKind.SCHEDULE;
         if(timedRandomSequencesKey(key))return TimedSavedKind.RANDOM_SEQUENCES;
         if(timedTicketDimension(key)!=null)return TimedSavedKind.TICKETS;
+        if(key.equals(CLOCK_LEVEL))return TimedSavedKind.CLOCK_LEVEL;
+        if(key.equals(CLOCK_BANK))return TimedSavedKind.CLOCK_BANK;
         return null;
     }
 
     static void validateTimedFile(String key,byte[] bytes)throws IOException{
         var target=target(key);
-        var saved=target.kind==Kind.SAVED?timedSavedKind(key):null;
+        var saved=target.kind==Kind.SAVED||target.kind==Kind.LEVEL?timedSavedKind(key):null;
         if((target.kind!=Kind.PLAYER&&saved==null)||bytes==null||bytes.length==0)
             throw new IOException("native timed written-past mark requires a readable current stock file: "+key);
         validate(target,bytes,saved);
@@ -396,6 +420,7 @@ final class RescueJournalPlan {
             case LEVEL -> {
                 if (!(fields.get("Data") instanceof CompoundTag data) || !data.children().containsKey("LevelName"))
                     throw new IOException("level is missing Data.LevelName");
+                if(timedSaved==TimedSavedKind.CLOCK_LEVEL)validateTimedClockLevel(root);
                 fields = data.children();
             }
             case PLAYER -> {
@@ -439,7 +464,8 @@ final class RescueJournalPlan {
                     else if(timedSaved==TimedSavedKind.MAP)validateTimedStockMap(data);
                     else if(timedSaved==TimedSavedKind.SCHEDULE)validateTimedStockSchedule(data);
                     else if(timedSaved==TimedSavedKind.RANDOM_SEQUENCES)validateTimedStockRandomSequences(data);
-                    else validateTimedStockTickets(data);
+                    else if(timedSaved==TimedSavedKind.TICKETS)validateTimedStockTickets(data);
+                    else validateTimedStockClockBank(data);
                 }
             }
             case TERRAIN -> {
@@ -457,6 +483,62 @@ final class RescueJournalPlan {
         }
         if (!new IntTag(VERSION).equals(fields.get("DataVersion")))
             throw new IOException("record data version does not match");
+    }
+
+    // This level is an exact, retained clock-pair witness only:
+    // no differing level publication, migration, difficulty or
+    // other authority change is admitted by timed recovery.
+    private static void validateTimedClockLevel(CompoundTag root)throws IOException{
+        if(!root.children().keySet().equals(Set.of("Data"))||!(root.children().get("Data") instanceof CompoundTag data))
+            throw new IOException("native timed clock level has unsupported envelope");
+        var fields=data.children();
+        if(!new IntTag(VERSION).equals(fields.get("DataVersion"))
+                ||!new IntTag(LevelData.FORMAT).equals(fields.get("version"))
+                ||!(fields.get("LevelName") instanceof StringTag)
+                ||!(fields.get("Time") instanceof LongTag time)||time.value()<0
+                ||!(fields.get("LastPlayed") instanceof LongTag played)||played.value()<0)
+            throw new IOException("native timed clock level has unsupported current metadata");
+        try{
+            LevelData.requireCurrent(data);LevelData.parse(data);
+            if(!LevelData.currentVersionTag(fields.get("Version")).equals(fields.get("Version"))
+                    ||!LevelData.currentHistoryTag(fields.get("version_history")).equals(fields.get("version_history"))
+                    ||!LevelData.currentDifficultyTag(fields.get("difficulty_settings"),null).equals(fields.get("difficulty_settings")))
+                throw new IOException("native timed clock level requires canonical current metadata");
+        }catch(IllegalArgumentException invalid){
+            throw new IOException("native timed clock level metadata is invalid",invalid);
+        }
+    }
+    static NbtCodec.Named timedClockLevelIdentity(byte[] bytes)throws IOException{
+        var doc=NbtCodec.readNamed(AnvilCompression.GZIP.decompress(bytes),DEFAULT_LIMITS);
+        if(!(doc.tag() instanceof CompoundTag root))throw new IOException("native timed clock level is not a compound");
+        validateTimedClockLevel(root);
+        var fields=new LinkedHashMap<>(((CompoundTag)root.children().get("Data")).children());
+        fields.remove("Time");fields.remove("LastPlayed");
+        return new NbtCodec.Named(doc.name(),new CompoundTag(Map.of("Data",new CompoundTag(fields))));
+    }
+
+    /** Native Clocks.pack for the current two ordinary stock clocks. */
+    private static void validateTimedStockClockBank(CompoundTag data)throws IOException{
+        if(!data.children().keySet().equals(STOCK_CLOCK_NAMES))
+            throw new IOException("native timed clock bank has unsupported clock names");
+        for(var raw:data.children().values()){
+            if(!(raw instanceof CompoundTag state))throw new IOException("native timed clock state is not a compound");
+            var row=state.children();
+            if(!Set.of("total_ticks","partial_tick","rate","paused").containsAll(row.keySet())
+                    ||!(row.get("total_ticks") instanceof LongTag)
+                    ||row.get("partial_tick")!=null&&(!(row.get("partial_tick") instanceof FloatTag p)
+                            ||!Float.isFinite(p.value())||p.value()<=0f||p.value()>=1f)
+                    ||row.get("rate")!=null&&(!(row.get("rate") instanceof FloatTag rate)
+                            ||!Float.isFinite(rate.value())||rate.value()<=0f||rate.value()==1f)
+                    ||row.get("paused")!=null&&!new ByteTag((byte)1).equals(row.get("paused")))
+                throw new IOException("native timed clock bank has unsupported state");
+        }
+        try{
+            if(!SavedWorldClocks.load(Optional.of(data)).pack().equals(data))
+                throw new IOException("native timed clock bank is not a canonical stock pack");
+        }catch(IllegalArgumentException invalid){
+            throw new IOException("native timed clock bank cannot be read exactly",invalid);
+        }
     }
 
     /** Native TicketStorage.pack, restricted to the stock bounded
