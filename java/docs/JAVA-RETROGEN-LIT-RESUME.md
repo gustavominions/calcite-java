@@ -183,3 +183,44 @@ shape families. The three marked lit and two marked
 decorated source controls still pass unchanged; these are
 not claims of original-mob or general positive structure
 generation parity.
+
+### Saved native structure reference counters
+
+Native `pieces.calx::load_start` and `Start.tag` retain the
+start's i32 `references` field; the scheduler increments it
+for recorded references. The geometry and beardifier in
+`references.calx` use the start ID, position, pieces and
+computed reference maps, not this counter. A physically
+loaded old structure that has already been referenced is
+not a newly generated zero-counter start.
+
+The Java stock structure-start model now carries this
+counter, defaulting to zero for fresh starts, and retains it
+when replacing a saved piece. The bounded positive retrogen
+proof uses a disposable actual start-index view for the
+entire 17×17 physical source window. Each saved start must
+still match every fresh serialized field and every piece
+exactly after restoring **only** its valid nonnegative
+i32 reference counter. The real structure-reference engine
+recomputes its center references and density inputs from
+this view; both remain equal to the verified fresh geometry,
+and the resulting center tag must equal the precise saved
+metadata, counters included. Unknown type/negative counters,
+changed geometry and all other mismatches still refuse.
+This does not implement arbitrary older piece decoding or
+new structure placement.
+
+The actual seed-42 village start at (9,11), with an authored
+saved reference counter 7, now exercises four additional
+physical and cold positive routes: marked and marker-free
+LIGHT, marked and marker-free already-decorated light.
+Each preserves 70,311 NBT and 25,732 packet bytes against
+the saved-count reference; all 288 FULL neighbors remain
+byte-equal. A LongTag counter, negative counter, and changed
+piece box individually refuse without a physical write.
+The independent positive village-gap preterrain plains/void
+and parked-TERRAIN fixtures also retain an actual neighboring
+village start with counter 1 or 7 (respectively), preserving
+every surrounding saved byte through their center-only
+feature work. No additional tickets, structure placement,
+terrain rewrite or entity handoff are enabled.

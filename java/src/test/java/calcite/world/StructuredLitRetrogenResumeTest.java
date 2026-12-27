@@ -23,6 +23,16 @@ public final class StructuredLitRetrogenResumeTest {
     private static ChunkNbtDocument without(ChunkNbtDocument doc,String key){
         var fields=new LinkedHashMap<>(doc.tag().children());fields.remove(key);return doc.withTag(new CompoundTag(fields));
     }
+    private static CompoundTag withStartReferenceTag(CompoundTag structures,String key,Tag count){
+        var fields=new LinkedHashMap<>(structures.children());
+        var starts=new LinkedHashMap<>(((CompoundTag)fields.get("starts")).children());
+        var data=new LinkedHashMap<>(((CompoundTag)starts.get(key)).children());
+        data.put("references",count);starts.put(key,new CompoundTag(data));fields.put("starts",new CompoundTag(starts));
+        return new CompoundTag(fields);
+    }
+    private static CompoundTag withStartCount(CompoundTag structures,String key,int count){
+        return withStartReferenceTag(structures,key,new IntTag(count));
+    }
     private static void write(Path folder,ChunkNbtDocument doc)throws Exception{
         var at=doc.position();
         try(var file=AnvilRegionFile.open(folder,at.regionX(),at.regionZ(),true)){doc.writeTo(file,AnvilCompression.DEFLATE,71);}
@@ -167,7 +177,9 @@ public final class StructuredLitRetrogenResumeTest {
                 "missing WG heightmaps refused");
         var halo=new LinkedHashMap<ChunkPos,byte[]>();var controls=new ArrayList<ChunkNbtDocument>();
         for(var p:FeatureDependencyPlan.window(at,8)){
-            var doc=p.equals(at)?old:oldGapSource(p,false,"minecraft:plains",world.savedStructures(p));
+            var structures=world.savedStructures(p);
+            if(p.equals(CENTER))structures=withStartCount(structures,"minecraft:village_plains",7);
+            var doc=p.equals(at)?old:oldGapSource(p,false,"minecraft:plains",structures);
             write(folder,doc);if(!p.equals(at))halo.put(p,doc.bytes());controls.add(with(doc,"structures",EMPTY_STRUCTURE));
         }
         byte[] fullBytes,packet;
@@ -229,7 +241,9 @@ public final class StructuredLitRetrogenResumeTest {
                 var original=oldGapSource(at,true,biome,proof.structures());
                 check(LegacyProtoCompletion.structuredGapPreTerrainSource(original,-64,24),"positive old terrain shape");
                 for(var p:FeatureDependencyPlan.window(at,8)){
-                    var doc=p.equals(at)?original:oldGapSource(p,false,biome,world.savedStructures(p));write(folder,doc);
+                    var structures=world.savedStructures(p);
+                    if(p.equals(CENTER))structures=withStartCount(structures,"minecraft:village_plains",1);
+                    var doc=p.equals(at)?original:oldGapSource(p,false,biome,structures);write(folder,doc);
                     if(!p.equals(at))halo.put(p,doc.bytes());controls.add(with(doc,"structures",EMPTY_STRUCTURE));
                 }
                 byte[] fullBytes,packet;
@@ -582,6 +596,50 @@ public final class StructuredLitRetrogenResumeTest {
             write(folder,ChunkNbtDocument.read(halo.get(unsafeAt)));
             for(var at:halo.keySet())check(Arrays.equals(read(folder,at),halo.get(at)),"marker-free negative altered neighbor");
             System.out.println("positive marker-free reached: 3 physical/cold exact FULL+packet pairs, actual empty original-mob seed, two positive-draw refusals and two old-range shape controls");
+
+            // The actual village start has been referenced by an earlier
+            // locate. Its native i32 counter is saved metadata, not a density
+            // input: the same physical geometry/ref arrays must still pass.
+            var counted=withStartCount(proof.structures(),"minecraft:village_plains",7);
+            var countedFull=with(full,"structures",counted);
+            var countedLit=litStage(countedFull,"light","full");
+            var countedDecorated=decoratedStage(countedFull,cols.get(CENTER),"initialize_light","full");
+            var wrongCount=with(countedLit,"structures",withStartReferenceTag(counted,"minecraft:village_plains",new LongTag(7)));
+            var negativeCount=with(countedLit,"structures",withStartCount(counted,"minecraft:village_plains",-1));
+            var rawStarts=new LinkedHashMap<>(((CompoundTag)counted.children().get("starts")).children());
+            var rawVillage=new LinkedHashMap<>(((CompoundTag)rawStarts.get("minecraft:village_plains")).children());
+            var pieces=new ArrayList<>(((ListTag)rawVillage.get("Children")).elements());
+            var rawPiece=new LinkedHashMap<>(((CompoundTag)pieces.getFirst()).children());
+            int[] box=((IntArrayTag)rawPiece.get("BB")).value().clone();box[1]--;
+            rawPiece.put("BB",new IntArrayTag(box));pieces.set(0,new CompoundTag(rawPiece));
+            rawVillage.put("Children",new ListTag(10,pieces));rawStarts.put("minecraft:village_plains",new CompoundTag(rawVillage));
+            var wrongGeometry=with(countedLit,"structures",new CompoundTag(Map.of("starts",new CompoundTag(rawStarts),"References",refs)));
+            try(var owner=SavedWorldStart.open(root)){
+                var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                for(var invalid:List.of(wrongCount,negativeCount,wrongGeometry)){
+                    write(folder,invalid);expectRefusal(disk,gen,"saved starts differ from stock proof");
+                    check(Arrays.equals(read(folder,CENTER),invalid.bytes()),"invalid counter/geometry source changed");
+                }
+            }
+            for(var stage:List.of(countedLit,without(countedLit,"retrogen"),countedDecorated,without(countedDecorated,"retrogen"))){
+                write(folder,stage);
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var read=disk.readForTicket(CENTER,new AtomicBoolean(true),gen,null);
+                    FreshStockLighting.Full result;
+                    if(read instanceof TicketedStockChunks.SavedRead.Resume resume)result=resume.finish().save(drain(resume)).orElseThrow();
+                    else result=((TicketedStockChunks.SavedRead.Loaded)read).body().orElseThrow();
+                    check(Arrays.equals(result.document().bytes(),countedFull.bytes())&&Arrays.equals(read(folder,CENTER),countedFull.bytes())
+                            &&Arrays.equals(result.packet().encode(),expectedPacket),"saved native reference count lost");
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,assets);var disk=disk(owner,gen);
+                    var got=disk.load(CENTER).orElseThrow();
+                    check(Arrays.equals(got.document().bytes(),countedFull.bytes())&&Arrays.equals(got.packet().encode(),expectedPacket),"cold count lost");
+                }
+            }
+            for(var at:halo.keySet())check(Arrays.equals(read(folder,at),halo.get(at)),"counted source wrote neighbor");
+            System.out.println("native saved start reference count: four physical/cold FULL+packet pairs, 7 retained, bad type/negative/geometry refused, 288 FULL slots unchanged");
             System.out.println("ok");
         }finally{try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}}
     }

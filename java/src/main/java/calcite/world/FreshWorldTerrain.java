@@ -121,6 +121,15 @@ public final class FreshWorldTerrain {
         return java.util.Optional.of(proof);
     }
 
+    /** Recompute the actual reference and density cut over the exact
+     * saved counters and otherwise identical verified fresh start geometry. */
+    StructureProof retainedStructureCountProof(ChunkPos center,Map<ChunkPos,CompoundTag> physicalStarts){
+        requireBounds(center);
+        if(starts==null)throw new IllegalStateException("proof requires the actual stock structure owner");
+        var view=starts.retainedReferenceCountWindow(center,physicalStarts);
+        return structureInputs(center,view).proof();
+    }
+
     boolean acceptsStructureProof(ChunkPos position,StructureProof proof){
         return proof!=null&&proof.seed()==seed&&noiseName.equals(proof.noise())&&level.equals(proof.level())
                 &&proof.source()==sourceDefinition&&position.equals(proof.position())&&proof.equals(structureProof(position));

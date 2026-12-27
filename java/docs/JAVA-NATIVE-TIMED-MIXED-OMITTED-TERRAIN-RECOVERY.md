@@ -6,7 +6,10 @@ proven newest oversized terrain with its readable prior
 and newest oversized terrain with no readable journal
 fallback, plus existing ordinary inline readable slots.
 This new mixed class is terrain-only at canonical stock
-dimension region paths. Every no-fallback key has no
+dimension region paths. A separate later slice admits only
+the exact already-later existing minecraft command-storage
+file as read-only observed data, with full time/body witness;
+other/differing saved files remain refused. Every no-fallback key has no
 actual readable journal record in the source history;
 every fallback-bearing oversized key has an older readable
 same-slot record; all original current slots must exist
@@ -80,7 +83,7 @@ publication before next, both replacement MCAs before
 observed-only copy, moved journal, prior readable body
 resurfaced under later header and lost observed-only copy.
 Twenty-one controls refuse missing/invalid/external/orphan
-read-only slots, non-terrain mixed file, -all and provider
+read-only slots, non-terrain mixed file not strictly later, -all and provider
 pin, raw or same/cross-class header drift, changed/lost
 observed or replacement kept images, forged suppression/
 corrupt witness and same/other/already-published/final

@@ -174,6 +174,17 @@ public final class OfflineWorldRecovery {
             // and preserve the timed mark mtime in the new copy.
             var timed=preview==null?null:preview.timedWitness();
             var selection=timed==null?null:new StockRescueReplay.TimedSelection(timed,java.util.Set.copyOf(preview.older()),preview.timedFiles(),preview.timedOversizedNewer());
+            java.nio.file.attribute.FileTime retainedCommandTime=null;
+            if(plan.timedRetainedCommand()){
+                // This one observed current file has a bound native
+                // timestamp, unlike an ordinary differing copied target.
+                // Preserve that exact instant in the private destination;
+                // the source file is never retimestamped or written.
+                String key=RescueJournalPlan.TIMED_OVERSIZED_COMMAND;
+                retainedCommandTime=requireRegular(source.resolve(key)).lastModifiedTime();
+                if(!RescueJournalPlan.retainedCommandDigest(retainedCommandTime,plan.files().getFirst().payload()).equals(preview.timedFiles().get(key)))
+                    throw new IOException("retained command time changed before private copy");
+            }
 
             createPrivateDirectory(copy);
             var incomplete = copy.resolve(INCOMPLETE);
@@ -184,6 +195,12 @@ public final class OfflineWorldRecovery {
                 copyWorld(source, copy, sourceLock);
                 if(timed!=null)Files.setLastModifiedTime(copy.resolve(timed.name()),
                         java.nio.file.attribute.FileTime.fromMillis(timed.modifiedMillis()));
+                if(retainedCommandTime!=null){
+                    String key=RescueJournalPlan.TIMED_OVERSIZED_COMMAND;
+                    if(!retainedCommandTime.equals(requireRegular(source.resolve(key)).lastModifiedTime()))
+                        throw new IOException("retained command time changed during private copy");
+                    Files.setLastModifiedTime(copy.resolve(key),retainedCommandTime);
+                }
                 StockRescueReplay.Report applied;
                 try (var replay = StockRescueReplay.lockPrivateCopy(copy)) {
                     applied = selection==null?replay.applyReport(level,logs,timestamp):replay.applyTimedCopy(level,logs,timestamp,selection);

@@ -37,12 +37,14 @@ final class StructureStarts {
         }
     }
 
-    record Start(String id,int cx,int cz,List<Piece> pieces) {
+    record Start(String id,int cx,int cz,int references,List<Piece> pieces) {
+        Start(String id,int cx,int cz,List<Piece> pieces){this(id,cx,cz,0,pieces);}
+        Start {if(references<0)throw new IllegalArgumentException("negative saved structure reference count");}
         CompoundTag tag() {
             var fields=new HashMap<String,Tag>();
             fields.put("ChunkX",new IntTag(cx));
             fields.put("ChunkZ",new IntTag(cz));
-            fields.put("references",new IntTag(0));
+            fields.put("references",new IntTag(references));
             fields.put("Children",new ListTag(10,pieces.stream().map(p->(Tag)p.tag()).toList()));
             return new CompoundTag(fields);
         }
@@ -133,6 +135,32 @@ final class StructureStarts {
         return view;
     }
 
+    /** Native in_fresh_order retains each saved Start (its i32
+     * reference count included). For this bounded stock source every
+     * other serialized field, including every piece, must match the
+     * actual fresh geometry exactly. No old piece parser or placement
+     * authority is inferred from the counter. */
+    StructureStarts retainedReferenceCountWindow(ChunkPos center,Map<ChunkPos,CompoundTag> physical){
+        var view=placementView();
+        for(int z=center.z()-8;z<=center.z()+8;z++)for(int x=center.x()-8;x<=center.x()+8;x++){
+            var pos=new ChunkPos(x,z);var actual=startsAt(x,z);var saved=physical.get(pos);
+            if(saved==null||saved.children().size()!=actual.size())
+                throw new UnsupportedOperationException("structured retrogen saved starts differ from stock proof at "+pos);
+            var retained=new ArrayList<Start>();
+            for(var fresh:actual){
+                if(!(saved.children().get(fresh.id()) instanceof CompoundTag raw)
+                        ||!(raw.children().get("references") instanceof IntTag count)||count.value()<0)
+                    throw new UnsupportedOperationException("structured retrogen saved starts differ from stock proof at "+pos);
+                var start=new Start(fresh.id(),fresh.cx(),fresh.cz(),count.value(),fresh.pieces());
+                if(!start.tag().equals(raw))
+                    throw new UnsupportedOperationException("structured retrogen saved starts differ from stock proof at "+pos);
+                retained.add(start);
+            }
+            view.starts.put(pos,List.copyOf(retained));
+        }
+        return view;
+    }
+
     private NoiseTerrain.Column column(int x,int z) {
         return flatColumn==null?terrain.column(x,z,level):flatColumn;
     }
@@ -190,7 +218,7 @@ final class StructureStarts {
             var active=current.get(i);
             var pieces=new ArrayList<>(active.pieces());
             pieces.set(index,replacement);
-            current.set(i,new Start(active.id(),active.cx(),active.cz(),List.copyOf(pieces)));
+            current.set(i,new Start(active.id(),active.cx(),active.cz(),active.references(),List.copyOf(pieces)));
             var updated=List.copyOf(current);
             starts.put(pos,updated);
             if(this.index!=null)this.index.put(pos,updated);

@@ -86,6 +86,7 @@ final class RescueJournalPlan {
         boolean timedOversized(){return timedWitness!=null&&!oversizedTerrain.isEmpty();}
         boolean timedOversizedOnly(){return timedOversized()&&files.isEmpty()&&regions.isEmpty();}
         boolean timedHasOmitted(){return timedOversized()&&!timedOmittedKeys.isEmpty();}
+        boolean timedRetainedCommand(){return timedHasOmitted()&&files.size()==1&&files.getFirst().key().equals(TIMED_OVERSIZED_COMMAND);}
         boolean timedTerrainWitness(){return mixedTimed()||timedOversized();}
         // Homogeneous historical sidecars retain their exact format. The
         // mixed cut binds every admitted original file AND every targeted
@@ -304,7 +305,9 @@ final class RescueJournalPlan {
             boolean omittedMixed=!timedOversizedOnlySeen.isEmpty()&&!fallback.isEmpty()
                     &&java.util.Collections.disjoint(timedOversizedOnlySeen,latest.keySet())
                     &&latest.keySet().containsAll(fallback)
-                    &&latest.values().stream().allMatch(row->row.target.kind==Kind.TERRAIN&&ordinaryTimedOversizedFolder(row.target.folder));
+                    &&latest.entrySet().stream().allMatch(row->row.getValue().target.kind==Kind.TERRAIN
+                            &&ordinaryTimedOversizedFolder(row.getValue().target.folder)
+                            ||row.getKey().equals(TIMED_OVERSIZED_COMMAND));
             boolean previousMixed=timedOversizedOnlySeen.isEmpty()&&latest.keySet().containsAll(oversized.keySet())
                     &&ordinaryTimedOversizedMix(latest);
             if(!timedOversizedSeen.equals(oversized.keySet())||!omittedOnly&&!omittedMixed&&!previousMixed)
@@ -368,6 +371,15 @@ final class RescueJournalPlan {
      * same-class timestamp drift must refuse rather than reinterpret it. */
     static String omittedOnlyTerrainDigest(int timestamp,byte[] raw){
         return SavedWorldWritePlan.digest(ByteBuffer.allocate(4+raw.length).putInt(timestamp).put(raw).array());
+    }
+
+    /** The separate retained command cut never publishes a file.
+     * Bind its exact original file modification instant and raw payload,
+     * while the native retained predicate itself uses strict milliseconds. */
+    static String retainedCommandDigest(java.nio.file.attribute.FileTime modified,byte[] raw){
+        var instant=modified.toInstant();
+        return SavedWorldWritePlan.digest(ByteBuffer.allocate(12+raw.length).putLong(instant.getEpochSecond())
+                .putInt(instant.getNano()).put(raw).array());
     }
 
     private static boolean ordinaryTimedOversizedFolder(String folder){

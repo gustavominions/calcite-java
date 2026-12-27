@@ -285,9 +285,11 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
             throw new UnsupportedOperationException("duplicate "+prefix+" source");
         var actual=FreshWorldTerrain.withStructures(noise,seed,level,source,surfaces,carvers,
                 structureAssets.assets(),structureAssets.pools());
-        var proof=actual.structureProof(at);
-        if(!proof.adapted()||!proof.structures().equals(center.tag().children().get("structures")))
+        var fresh=actual.structureProof(at);
+        var centerStructures=(CompoundTag)center.tag().children().get("structures");
+        if(!fresh.adapted()||!Objects.equals(fresh.structures().children().get("References"),centerStructures.children().get("References")))
             throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
+        var physicalStarts=new LinkedHashMap<ChunkPos,CompoundTag>();
         for(int z=at.z()-8;z<=at.z()+8;z++)for(int x=at.x()-8;x<=at.x()+8;x++){
             var pos=new ChunkPos(x,z);var doc=docs.get(pos);
             if(doc==null||!new calcite.wire.NbtCodec.IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1)
@@ -296,10 +298,12 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                         :!SavedTerrainColumns.full(doc))
                     ||!LegacyProtoCompletion.structuredFields(doc.tag().children().get("structures")))
                 throw new UnsupportedOperationException(prefix+" needs a complete physical 17x17 slot at "+pos);
-            var physicalStarts=((calcite.wire.NbtCodec.CompoundTag)doc.tag().children().get("structures")).children().get("starts");
-            if(!actual.savedStarts(pos).equals(physicalStarts))
-                throw new UnsupportedOperationException(prefix+" saved starts differ from stock proof at "+pos);
+            var stored=(CompoundTag)((CompoundTag)doc.tag().children().get("structures")).children().get("starts");
+            physicalStarts.put(pos,stored);
         }
+        var proof=actual.retainedStructureCountProof(at,physicalStarts);
+        if(!proof.structures().equals(centerStructures)||!proof.density().equals(fresh.density()))
+            throw new UnsupportedOperationException(prefix+" center influence differs from stock proof");
         return new ProvenStructuredRetrogen(actual,proof);
     }
 

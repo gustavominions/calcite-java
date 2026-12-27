@@ -51,3 +51,36 @@ No launcher search, download, cache publication, retry, boot-cache
 serialization, or native `vanilla_data_both`/client-stretch equivalence
 is claimed. No benchmark, startup-latency, or server throughput result
 is implied by the acquisition count.
+
+## Exact commit and actual standalone entry proof
+
+The upstream commit `d8db81687ae48987ab692c23a9b1f9157464432b`
+changes `vanilla_data_both` to always return the second data view:
+when the stretch cannot be kept, this is `Data.of_zip(zip.copy())`
+rather than an absent data view that forces a second acquisition.
+Its `Boot.files` consumer keeps that memory view, and `write_rest`
+serializes locations only where `Data.is_on_disk()`. Installed
+launcher discovery, download and client stretch handling themselves
+predate that delta.
+
+`OnlineLocalBootServerTest` now launches the actual `ServerMain --play`
+entry, not only a catalog constructor, in a fresh process with a
+regular file obstructing the cache folder and the exact pinned full
+local stock assets. The explicit new flat world runs five actual
+ticks; an independent process reopens that world for another five
+ticks. In both processes JFR `jdk.FileRead` records exactly 64,187,408
+bytes from the authenticated server bundle, not two acquisitions.
+The ordinary server listener starts and drains, the original cache
+blocker is byte-identical, neither boot archive nor cache file is
+created, and independent cold world reads confirm the same seed and
+generation settings bytes. This is a test of actual local startup,
+not a startup timing comparison.
+
+The source of the normal-world creation route passes the same
+verified boot bundle into its initial structure, jigsaw-pool and
+template readers. Its expensive initial terrain generation was not
+part of this bounded standalone proof. Java's memory-only local
+archive still has no native disk-backed boot-cache serializer or
+launcher/client-stretch acquisition path; the noncached acquisition
+behavior of CAL-3146 is demonstrated without claiming broader
+native cache/launcher equivalence or full revision parity.

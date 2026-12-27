@@ -281,12 +281,13 @@ public final class RescueTimedOversizedTerrainRecoveryTest {
                 var rows=new ArrayList<>(batch.records());
                 if(kind.equals("mixed-omitted-file")&&batch.tick()==20){
                     // Now the separately proven terrain-only mixed cut
-                    // may observe no-fallback slots. A compound with even
-                    // the otherwise proven stock saved file remains out.
+                    // may observe no-fallback slots. A mixed saved file not strictly
+                    // later than the mark remains outside the read-only slice.
                     rows.removeIf(r->r.key().equals(key(A)));
                     byte[] command=AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
                             "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of("contents",new CompoundTag(Map.of()))))))));
                     Files.write(f.world.resolve("data/minecraft/command_storage.dat"),command);
+                    Files.setLastModifiedTime(f.world.resolve("data/minecraft/command_storage.dat"),MARK);
                     rows.add(new RescueJournalFrames.Record(1,20,"data/minecraft/command_storage.dat",command));
                 }
                 if(kind.equals("mixed-file")&&batch.tick()==20)rows.add(new RescueJournalFrames.Record(1,20,"level.dat",f.level));

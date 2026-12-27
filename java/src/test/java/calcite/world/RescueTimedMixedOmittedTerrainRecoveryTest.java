@@ -269,6 +269,7 @@ public final class RescueTimedMixedOmittedTerrainRecoveryTest {
         byte[] data=AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
                 "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(Map.of("contents",new CompoundTag(Map.of()))))))));
         String key="data/minecraft/command_storage.dat";Files.write(f.world.resolve(key),data);
+        Files.setLastModifiedTime(f.world.resolve(key),MARK);
         var parsed=RescueJournalFrames.read(f.journal);
         try(var out=FileChannel.open(f.log,StandardOpenOption.WRITE,StandardOpenOption.APPEND)){
             var frame=ByteBuffer.wrap(RescueJournalWriter.frame(parsed.batches().getLast().sequence()+1,40,List.of(new RescueJournalFrames.Record(1,40,key,data))));

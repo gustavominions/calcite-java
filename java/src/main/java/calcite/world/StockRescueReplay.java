@@ -48,7 +48,7 @@ final class StockRescueReplay implements AutoCloseable {
         TimedSelection(RescuePastMarks.Timed witness,java.util.Set<String> older,Map<String,String> fileDigests){this(witness,older,fileDigests,java.util.Set.of());}
         TimedSelection { java.util.Objects.requireNonNull(witness); older=java.util.Set.copyOf(older); fileDigests=Map.copyOf(fileDigests); oversizedNewer=java.util.Set.copyOf(oversizedNewer); }
     }
-    private record FileTarget(Path path, byte[] bytes, boolean changed,String beforeDigest) {}
+    private record FileTarget(Path path, byte[] bytes, boolean changed,String beforeDigest,java.nio.file.attribute.FileTime retainedCommandTime) {}
     private record RegionTarget(Path folder, int x, int z) {
         Path path() { return folder.resolve("r." + x + "." + z + ".mca"); }
     }
@@ -237,6 +237,7 @@ final class StockRescueReplay implements AutoCloseable {
             var omitted=ready.omittedReadOnly.stream().filter(row->row.region().equals(key)).toList();
             recordWrites += publishRegion(key,planned,timestamp,witness,omitted);
             if(ready.plan.timedHasOmitted())verifyOmittedReadOnly(ready);
+            if(ready.plan.timedRetainedCommand())verifyTimedOversizedFiles(ready);
 
         }
 
@@ -297,14 +298,27 @@ final class StockRescueReplay implements AutoCloseable {
     private void verifyTimedOversizedFiles(Prepared ready)throws IOException{
         for(var row:ready.files){
             requireUnshared(row.path());
+            if(row.retainedCommandTime()!=null){verifyRetainedCommandFile(row);continue;}
             if(!Arrays.equals(row.bytes(),read(row.path())))
                 throw new IOException("native mixed timed oversized saved file changed: "+row.path());
         }
     }
 
+    private static void verifyRetainedCommandFile(FileTarget row)throws IOException{
+        var before=Files.readAttributes(row.path(),BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(row.changed()||!before.isRegularFile()||!row.retainedCommandTime().equals(before.lastModifiedTime())
+                ||!Arrays.equals(row.bytes(),read(row.path())))
+            throw new IOException("native mixed omitted retained command body or time changed: "+row.path());
+        var after=Files.readAttributes(row.path(),BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!after.isRegularFile()||before.size()!=after.size()||!before.lastModifiedTime().equals(after.lastModifiedTime())
+                ||before.fileKey()!=null&&!before.fileKey().equals(after.fileKey()))
+            throw new IOException("native mixed omitted retained command changed during read: "+row.path());
+    }
+
     private void verifyPendingTimedOversizedFiles(Prepared ready,java.util.Set<Path> published)throws IOException{
         for(var row:ready.files){
             requireUnshared(row.path());
+            if(row.retainedCommandTime()!=null){verifyRetainedCommandFile(row);continue;}
             byte[] current=read(row.path());
             if(!row.changed()||published.contains(row.path())){
                 if(!Arrays.equals(row.bytes(),current))
@@ -377,6 +391,9 @@ final class StockRescueReplay implements AutoCloseable {
     private void syncBeforeRetirement(Prepared ready,boolean replay)throws IOException {
         var directories=new java.util.LinkedHashSet<Path>();
         for(var row:ready.files){
+            // Native's already-later exact current retained command is
+            // observed and archived only, never a durability-reissue target.
+            if(row.retainedCommandTime()!=null)continue;
             if(!row.changed){
                 if(replay)rewriteSameFile(row.path,row.bytes);
                 else forceFile(row.path);
@@ -475,6 +492,7 @@ final class StockRescueReplay implements AutoCloseable {
             Path path = resolveTarget(world, row.key());
             byte[] bytes = row.payload(),prior;
             String beforeDigest=null;
+            java.nio.file.attribute.FileTime retainedCommandTime=null;
             if(plan.timedWitness()!=null){
                 String ticketDimension=RescueJournalPlan.timedTicketDimension(row.key());
                 if(ticketDimension!=null)requireAnvilDimension(world,resolveTarget(world,ticketDimension),checkedDimensions);
@@ -507,14 +525,24 @@ final class StockRescueReplay implements AutoCloseable {
                         attrs.lastModifiedTime().toMillis()>plan.timedWitness().modifiedMillis();
                 if(row.key().equals(RescueJournalPlan.CLOCK_LEVEL)&&(!keep||!Arrays.equals(prior,bytes)))
                     throw new IOException("native timed clock-level must be the exact already-later journal image");
-                String original=selection==null?beforeDigest:selection.fileDigests().get(row.key());
-                if(original==null||(!original.equals(beforeDigest)&&(keep||
-                        !SavedWorldWritePlan.digest(bytes).equals(beforeDigest))))
-                    throw new IOException("native timed written-past file bytes differ from persisted input and journal: "+path);
-                fileDigests.put(row.key(),original);
+                if(plan.timedRetainedCommand()&&row.key().equals(RescueJournalPlan.TIMED_OVERSIZED_COMMAND)){
+                    if(!keep||attrs.lastModifiedTime().toMillis()<=plan.timedWitness().modifiedMillis()||!Arrays.equals(prior,bytes))
+                        throw new IOException("native mixed omitted command must be exact current already-later latest journal image: "+path);
+                    retainedCommandTime=attrs.lastModifiedTime();
+                    String observed=RescueJournalPlan.retainedCommandDigest(retainedCommandTime,prior);
+                    if(selection!=null&&!observed.equals(selection.fileDigests().get(row.key())))
+                        throw new IOException("native mixed omitted retained command time/body witness differs: "+path);
+                    fileDigests.put(row.key(),observed);
+                }else{
+                    String original=selection==null?beforeDigest:selection.fileDigests().get(row.key());
+                    if(original==null||(!original.equals(beforeDigest)&&(keep||
+                            !SavedWorldWritePlan.digest(bytes).equals(beforeDigest))))
+                        throw new IOException("native timed written-past file bytes differ from persisted input and journal: "+path);
+                    fileDigests.put(row.key(),original);
+                }
                 if(keep){bytes=prior;retained.add(row.key());}
             }else prior=replayDirectories(world,path.getParent(),false)?readIfPresent(path):null;
-            files.add(new FileTarget(path,bytes,!Arrays.equals(bytes,prior),beforeDigest));
+            files.add(new FileTarget(path,bytes,!Arrays.equals(bytes,prior),beforeDigest,retainedCommandTime));
         }
         var regions = new LinkedHashMap<RegionTarget, RegionPlan>();
         var oversized=new LinkedHashMap<String,Boolean>();

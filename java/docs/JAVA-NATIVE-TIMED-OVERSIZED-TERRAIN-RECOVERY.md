@@ -32,8 +32,9 @@ A separate wholly oversized-only read-only slice observes
 existing inline slots without any fallback/replacement;
 a separate terrain-only mixed slice now permits them
 alongside readable replacement slots, with distinct read-only
-header/body witnesses. Mixing no-fallback slots with saved
-files still refuses.
+header/body witnesses. A separate slice admits only an exact already-later current
+minecraft command-storage file as read-only data; other or
+not-strictly-later saved files still refuse.
 
 Initial native header-kept slots suppress the newest oversized
 notice. Earlier headers with strictly newer LastUpdate keep
@@ -81,7 +82,7 @@ Five actual stopped child processes cover marked-only, after
 first real region publication before second, post-publication,
 moved journal before archive, and resurfaced original body
 under a later header. Twenty-three refusal controls cover
-missing/external/malformed/no-fallback-plus-saved-file/superseded/mixed
+missing/external/malformed/no-fallback-plus-not-later-saved-file/superseded/mixed
 and -all records, pins, unknown bodies, damaged/missing
 kept images, corrupt/forged witness, retained header drift,
 changed log and provider/body drift during/final callback.
