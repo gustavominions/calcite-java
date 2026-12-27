@@ -31,6 +31,49 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
     private final Runnable inventoryRepair;
     private final Supplier<Mode> mode;
     private final Consumer<byte[]> peerOutput;
+    record UsePlayer(String dimension,int teleport,Mode mode,boolean alive) {}
+    @FunctionalInterface interface DirectUse {
+        PreparedCohortService.DirectUseDecision decide(Hand hand,Stack item,boolean sneaking);
+    }
+    private java.util.function.BooleanSupplier listensForDirectUse;
+    private Supplier<UsePlayer> usePlayer;
+    private DirectUse directUse;
+    void bindDirectUse(java.util.function.BooleanSupplier listens,Supplier<UsePlayer> player,DirectUse callback) {
+        if(directUse!=null)throw new IllegalStateException("direct item use already bound");
+        listensForDirectUse=java.util.Objects.requireNonNull(listens);
+        usePlayer=java.util.Objects.requireNonNull(player);directUse=java.util.Objects.requireNonNull(callback);
+    }
+    @Override public boolean listensForDirectUse(){return directUse!=null&&listensForDirectUse.getAsBoolean();}
+    @Override public PlayerItemUse.UseAdmission beforeDirectUse(Hand hand,Stack stack,boolean sneaking) {
+        if(directUse==null)return PlayerItemUse.UseAdmission.ALLOW;
+        var player=usePlayer.get();
+        if(!player.alive()||player.mode()==Mode.SPECTATOR)return PlayerItemUse.UseAdmission.REFUSE;
+        var before=inventory.directUseHand(hand);
+        if(!sameStack(before.stack(),stack)||inventory.cooling(stack))return PlayerItemUse.UseAdmission.REFUSE;
+        var decision=directUse.decide(hand,stack,sneaking);
+        var current=usePlayer.get();
+        if(!current.alive())return PlayerItemUse.UseAdmission.REFUSE;
+        var after=inventory.directUseHand(hand);
+        final boolean unchanged=player.equals(current)&&before.selected()==after.selected()&&before.epoch()==after.epoch()
+                &&before.pick()==after.pick()&&sameStack(after.stack(),stack);
+        var component=StockConsumables.cooldown(stack);
+        String group=StockPlayInventoryOwner.cooldownGroup(stack,component);
+        if(unchanged&&!decision.cancelled()&&!inventory.cooling(after.stack())) {
+            String charged=null;
+            int ticks=decision.cooldownTicks();
+            if(ticks>0&&ticks<=72000) {
+                cooldowns().add(group,ticks);cooldownStarted(group,ticks);charged=group;
+            }
+            if(!decision.handled()&&before.menu()==after.menu())return new PlayerItemUse.UseAdmission(true,charged);
+        }
+        // Native take_back_use: repair only this group's predicted cooldown and current hand flags.
+        if(component!=null&&!cooldowns().isOnCooldown(group))cooldownEnded(group);
+        try {
+            output.accept(livingFlagsPacket());
+            inventory.repairDirectUse(hand,output);
+        } catch(IOException failure){throw new UncheckedIOException(failure);}
+        return PlayerItemUse.UseAdmission.REFUSE;
+    }
     private Consumer<Stack> consumed=stack->{};
     void onConsumed(Consumer<Stack> listener){consumed=java.util.Objects.requireNonNull(listener);}
     private final int entity;
@@ -71,10 +114,13 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         livingFlags = (byte)(livingFlags & ~1);
         publishLivingFlags();
     }
+    private byte[] livingFlagsPacket()throws IOException {
+        return PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,List.of(
+                new PlayEntityMetadata.Field(8,new PlayEntityMetadata.Tiny(livingFlags)))));
+    }
     private void publishLivingFlags() {
         try {
-            byte[] packet=PlayEntityMetadata.write(new PlayEntityMetadata.Update(entity,List.of(
-                    new PlayEntityMetadata.Field(8,new PlayEntityMetadata.Tiny(livingFlags)))));
+            byte[] packet=livingFlagsPacket();
             output.accept(packet);
             peerOutput.accept(packet);
         } catch(IOException failure) { throw new UncheckedIOException(failure); }

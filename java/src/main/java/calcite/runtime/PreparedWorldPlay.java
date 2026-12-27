@@ -222,6 +222,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
         boolean allow(PeerState player,Stack item)throws IOException;
     }
     private Consumption consumption;
+    @FunctionalInterface interface DirectItemUse {
+        PreparedCohortService.DirectUseDecision decide(PeerState player,calcite.game.PlayerBlockUse.Hand hand,
+                                                        Stack item,boolean sneaking)throws IOException;
+    }
+    private java.util.function.BooleanSupplier listensForDirectItemUse;
+    private DirectItemUse directItemUse;
     @FunctionalInterface interface HealCallback {
         LiveItemEntities.HealDecision offer(PeerState player,float amount,String reason)throws IOException;
     }
@@ -882,6 +888,11 @@ public final class PreparedWorldPlay implements AutoCloseable {
                             consumption==null?null:this::allowConsumption,
                             ()->stockInventory.ingress().repair(itemOutput),
                             ()->motion.snapshot().profile().mode(),this::publishTracked);
+                    if(directItemUse!=null)itemUseWorld.bindDirectUse(listensForDirectItemUse,
+                            ()->new LiveStockItemUseWorld.UsePlayer(currentDimension(joined.dimension()),motion.nextTeleportId(),
+                                    motion.snapshot().profile().mode(),!stopped&&!deathSettled&&play.hasActivePreparedPlay()
+                                    &&motion.snapshot().profile().body().alive()&&vitals.health()>0),
+                            this::directItemUse);
                     itemUseWorld.onConsumed(stack->{
                         if(advancementLedger!=null)applyAdvancementRewards(advancementLedger.consumed(stack,advancementTime));
                     });
@@ -1553,6 +1564,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
     void withCohortConsumption(Consumption callback){
         if(peerUsed.get()||consumption!=null)throw new IllegalStateException("cohort consumption already bound");
         consumption=Objects.requireNonNull(callback);
+    }
+
+    void withCohortDirectItemUse(java.util.function.BooleanSupplier listens,DirectItemUse callback){
+        if(peerUsed.get()||directItemUse!=null)throw new IllegalStateException("direct item use already bound");
+        listensForDirectItemUse=Objects.requireNonNull(listens);directItemUse=Objects.requireNonNull(callback);
+    }
+
+    private PreparedCohortService.DirectUseDecision directItemUse(calcite.game.PlayerBlockUse.Hand hand,Stack stack,boolean sneaking){
+        bindOwner();
+        var peer=peerState().orElse(null);
+        if(peer==null)return PreparedCohortService.DirectUseDecision.CANCELLED;
+        try{return directItemUse.decide(peer,hand,stack,sneaking);}
+        catch(IOException failure){throw new java.io.UncheckedIOException(failure);}
     }
 
     void withCohortHeal(java.util.function.BooleanSupplier listens,HealCallback callback){

@@ -621,6 +621,12 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             List<PreparedCohortService.Player> players) throws IOException { return next.transfers(tick, players); }
     @Override public void transferred(PreparedCohortService.TransferResult result) throws IOException { next.transferred(result); }
 
+    // No ABI 1.6 guest event advertised by this ABI 1.1 runtime.
+    @Override public boolean listensForDirectItemUse(){return next.listensForDirectItemUse();}
+    @Override public PreparedCohortService.DirectUseDecision directItemUse(
+            PreparedCohortService.DirectItemUse event,PreparedCohortService.DirectUseDecision previous)throws IOException{
+        return next.directItemUse(event,previous);
+    }
     @Override public boolean allowConsumption(PreparedCohortService.Player player,calcite.wire.ScalarItemStacks.Stack item)
             throws IOException {
         if(host!=null&&host.listensForConsumption()&&ownsSession(player)){

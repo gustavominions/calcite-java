@@ -13,6 +13,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Objects;
 import java.security.MessageDigest;
@@ -27,6 +28,9 @@ final class RescueJournalFile implements AutoCloseable {
     private final Object fileKey;
     private MessageDigest committed;
     private long durableEnd;
+    private record RetainedProof(long offset,byte[] header,int bodyLength,byte[] bodyHash){}
+    private List<RetainedProof> pendingProof;
+    private byte[] pendingHeader;
     private long sequence = 1;
     private boolean failed;
 
@@ -36,7 +40,7 @@ final class RescueJournalFile implements AutoCloseable {
     }
     private AppendWitness appendWitness;
 
-    private RescueJournalFile(Path path,FileChannel channel,boolean ordinary)throws IOException {
+    private RescueJournalFile(Path path,FileChannel channel,boolean ordinary,boolean prepareOrdinary)throws IOException {
         this.path=path.toAbsolutePath().normalize();
         this.channel=channel;
         var attrs=Files.readAttributes(this.path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
@@ -45,6 +49,7 @@ final class RescueJournalFile implements AutoCloseable {
         // A streamed retained/compaction history has its own source and
         // publication fences. Do not invent a retry proof for that handle.
         committed=ordinary&&fileKey!=null?sha256():null;
+        pendingProof=prepareOrdinary&&fileKey!=null?new ArrayList<>():null;
     }
 
     synchronized void observeRecoverableAppend(AppendWitness witness)throws IOException{
@@ -52,14 +57,14 @@ final class RescueJournalFile implements AutoCloseable {
         appendWitness=Objects.requireNonNull(witness);
     }
 
-    private static MessageDigest sha256(){
+    static MessageDigest sha256(){
         try{return MessageDigest.getInstance("SHA-256");}
         catch(NoSuchAlgorithmException missing){throw new AssertionError(missing);}
     }
 
     /** Create a new journal without replacing any existing file. */
     static RescueJournalFile create(Path path, RescueJournalFrames.Header header) throws IOException {
-        return create(path,header,false);
+        return create(path,header,false,false);
     }
 
     /** Only a refused open, before any journal bytes are attempted, can defer compaction. */
@@ -69,10 +74,14 @@ final class RescueJournalFile implements AutoCloseable {
     }
 
     static RescueJournalFile createForCompaction(Path path,RescueJournalFrames.Header header)throws IOException{
-        return create(path,header,true);
+        return create(path,header,true,false);
     }
 
-    private static RescueJournalFile create(Path path,RescueJournalFrames.Header header,boolean classifyOpen)throws IOException{
+    static RescueJournalFile createForOrdinaryCompaction(Path path,RescueJournalFrames.Header header)throws IOException{
+        return create(path,header,true,true);
+    }
+
+    private static RescueJournalFile create(Path path,RescueJournalFrames.Header header,boolean classifyOpen,boolean prepareOrdinary)throws IOException{
         byte[] start = RescueJournalWriter.start(header);
         FileChannel channel;
         try{
@@ -83,9 +92,10 @@ final class RescueJournalFile implements AutoCloseable {
             throw refused;
         }
         try {
-            var journal = new RescueJournalFile(path,channel,!classifyOpen);
+            var journal = new RescueJournalFile(path,channel,!classifyOpen,prepareOrdinary);
             journal.writeDurably(start);
             journal.committed(start);
+            if(journal.pendingProof!=null)journal.pendingHeader=start;
             return journal;
         } catch (IOException | RuntimeException failure) {
             try { channel.close(); } catch (IOException close) { failure.addSuppressed(close); }
@@ -187,6 +197,52 @@ final class RescueJournalFile implements AutoCloseable {
         }
     }
 
+    /** Return only the exact existing committed chain captured by this owner. */
+    synchronized byte[] committedSourceHash(long extent,Object ownerKey)throws IOException{
+        if(committed==null)return null;
+        if(failed||!channel.isOpen()||extent!=durableEnd||channel.position()!=extent||!Objects.equals(fileKey,ownerKey))
+            throw new IOException("ordinary compaction source does not match committed descriptor");
+        try{return ((MessageDigest)committed.clone()).digest();}
+        catch(CloneNotSupportedException unsupported){return null;}
+    }
+
+    /** No proof is published until the complete exact successor and its name
+     * have actually been forced, the original retained source checked, and
+     * every framed byte is independently checked on this same descriptor. */
+    synchronized void activateCompactedOrdinary(long extent,Object ownerKey)throws IOException{
+        if(pendingProof==null)return;
+        if(failed||!channel.isOpen()||!Objects.equals(fileKey,ownerKey)||channel.position()!=extent||
+                sequence!=pendingProof.size()+1L)throw new IOException("ordinary compacted successor lacks held proof");
+        var before=owned();
+        if(before.size()!=extent||channel.size()!=extent)throw new IOException("ordinary compacted extent changed");
+        var next=sha256();var buffer=ByteBuffer.allocate(64<<10);
+        long at=checkExact(next,pendingHeader,buffer,0);
+        for(var frame:pendingProof){
+            if(frame.offset()!=at)throw new IOException("ordinary compacted frame offset changed");
+            at=checkExact(next,frame.header(),buffer,at);
+            var body=sha256();int left=frame.bodyLength();
+            while(left>0){
+                int n=Math.min(left,buffer.capacity());buffer.clear().limit(n);readExact(buffer,at);
+                next.update(buffer.array(),0,n);body.update(buffer.array(),0,n);at+=n;left-=n;
+            }
+            if(!Arrays.equals(body.digest(),frame.bodyHash()))throw new IOException("ordinary compacted exact retained body changed");
+        }
+        var after=owned();
+        if(at!=extent||after.size()!=extent||channel.size()!=extent||!after.lastModifiedTime().equals(before.lastModifiedTime()))
+            throw new IOException("ordinary compacted successor changed during proof");
+        pendingHeader=null;pendingProof=null;committed=next;durableEnd=extent;
+    }
+
+    private long checkExact(MessageDigest next,byte[] expected,ByteBuffer buffer,long at)throws IOException{
+        for(int offset=0;offset<expected.length;){
+            int n=Math.min(expected.length-offset,buffer.capacity());buffer.clear().limit(n);readExact(buffer,at);
+            if(!Arrays.equals(buffer.array(),0,n,expected,offset,offset+n))
+                throw new IOException("ordinary compacted exact frame/header changed");
+            next.update(buffer.array(),0,n);offset+=n;at+=n;
+        }
+        return at;
+    }
+
     /** CAL-3206: write a checked ordinary piece directly from the retained source offsets. */
     synchronized void appendRetained(long tick,RescueJournalRetained source,RescueJournalRetained.Piece piece)
             throws IOException {
@@ -202,12 +258,20 @@ final class RescueJournalFile implements AutoCloseable {
         // A failure after the placeholder/header leaves only an uncertain replacement.
         failed=true;
         writeBytes(head.array(),head.capacity());
-        source.copy(piece,crc,this::writeBytes);
+        var bodyHash=pendingProof!=null?sha256():null;
+        source.copy(piece,crc,(bytes,count)->{
+            if(bodyHash!=null)bodyHash.update(bytes,0,count);
+            writeBytes(bytes,count);
+        });
         if(channel.position()-start!=piece.bytes())throw new IOException("retained frame extent differs");
         // Publish length last, only after the source checks and checksum are complete.
         patchInt(start+4,(int)crc.getValue());
         patchInt(start,piece.bytes()-8);
         channel.force(true);
+        if(pendingProof!=null){
+            head.putInt(0,piece.bytes()-8).putInt(4,(int)crc.getValue());
+            pendingProof.add(new RetainedProof(start,head.array(),piece.bytes()-head.capacity(),bodyHash.digest()));
+        }
         sequence++;failed=false;
     }
 

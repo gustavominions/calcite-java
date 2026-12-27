@@ -11,6 +11,7 @@ import calcite.game.PlayerInventory;
 import calcite.game.PlayerItemUse;
 import calcite.game.PlayInventoryBinding;
 import calcite.game.StockConsumables;
+import calcite.game.PlayerBlockUse;
 import calcite.wire.PlayContainerPackets;
 import calcite.wire.PlayContainerButtonPackets;
 import calcite.wire.PlayCraftingTablePackets;
@@ -253,7 +254,8 @@ public final class StockPlayInventoryOwner {
         cooldowns.add(group,ticks);
         output.accept(packet);
     }
-    private static String cooldownGroup(Stack stack,PlayerItemUse.Cooldown cooldown) {
+    /** The normal held-group calculation used by both native cooldown entry points. */
+    static String cooldownGroup(Stack stack,PlayerItemUse.Cooldown cooldown) {
         return cooldown!=null&&cooldown.group()!=null?cooldown.group():StockItemData.name(stack.item());
     }
     /** A detached command insertion plan. Overflow must be reserved before commit. */
@@ -1436,6 +1438,25 @@ public final class StockPlayInventoryOwner {
     void withClickGate(BooleanSupplier listens,ClickGate gate){
         check();if(clickGate!=null)throw new IllegalStateException("click gate already installed");
         listensForClick=Objects.requireNonNull(listens);clickGate=Objects.requireNonNull(gate);
+    }
+    record DirectUseHand(int selected,long epoch,int pick,Stack stack,Object menu) {}
+    DirectUseHand directUseHand(PlayerBlockUse.Hand hand) {
+        check();
+        int slot=hand==PlayerBlockUse.Hand.MAIN?36+selected:45;
+        return new DirectUseHand(selected, hand==PlayerBlockUse.Hand.MAIN?inventory.watchHand(selected):0,
+                inventory.bundlePick(slot),inventory.menuSlot(slot),activeMenu());
+    }
+    void repairDirectUse(PlayerBlockUse.Hand hand,Consumer<byte[]> output)throws ProtocolException {
+        check();
+        if(table!=null)table.withOutput(output,table.menu::sendAll);
+        else if(storage!=null)storage.withOutput(output,storage.menu::sendAll);
+        else if(station!=null)station.withOutput(output,()->{station.menu.sendAll();station.sendData();});
+        else {ingress.repair(output);return;}
+        if(hand==PlayerBlockUse.Hand.OFF) {
+            var held=inventory.menuSlot(45);
+            menu.equipmentSent(45,held);
+            output.accept(calcite.wire.PlayStockInventoryReturns.equipment(40,held));
+        }
     }
     private InventoryMenu<Stack> activeMenu(){
         return table!=null?table.menu:storage!=null?storage.menu:station!=null?station.menu:menu;

@@ -54,7 +54,7 @@ final class PlayItemUseIngress {
         if (world.held(hand) == null) return;
         motion.useItemRotation(packet.yaw(), packet.pitch());
         if(blocks!=null&&blocks.bucketInAir(hand,motion.snapshot(),send,visible))return;
-        use.start(hand);
+        use.start(hand,motion.onFootInput().map(PlayMotionBinding.OnFootInput::shift).orElse(false));
     }
 
     boolean release(int id, byte[] body) throws ProtocolException {

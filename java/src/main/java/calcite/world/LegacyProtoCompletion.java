@@ -526,6 +526,14 @@ final class LegacyProtoCompletion {
      * This is only a physical shape for adjacent late writes, never an
      * admission of its own feature or initial-mob step. */
     static boolean markedLateWritable(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return markedLateShape(doc,dim,false);
+    }
+    /** Only the newest server save may supply opaque retained light; the
+     * original detached feature input stays the checked unlit/no-layer shape. */
+    static boolean markedLateNewest(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        return markedLateShape(doc,dim,true);
+    }
+    private static boolean markedLateShape(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean retainedLight){
         if(dim.minY()!=-64||dim.sections()!=24)return false;
         var f=doc.tag().children();
         if(!(f.get("retrogen") instanceof CompoundTag retro)||!pastSpawnRetrogen(retro)
@@ -537,7 +545,7 @@ final class LegacyProtoCompletion {
                 ||!structuredFields(f.get("structures"))||!emptyStructures(f.get("structures"))
                 ||!emptyList(f.get("entities"))||!emptyList(f.get("block_entities"))
                 ||!(f.get("LastUpdate") instanceof LongTag)||!(f.get("InhabitedTime") instanceof LongTag)
-                ||!tickRows(doc)||doc.sections().size()!=24
+                ||!tickRows(doc)||doc.sections().size()<24||doc.sections().size()>(retainedLight?26:24)
                 ||!(f.get("Heightmaps") instanceof CompoundTag maps)||maps.children().size()!=WorldChunk.Heightmap.values().length)
             return false;
         for(String key:List.of("blending_data","UpgradeData","below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
@@ -557,13 +565,31 @@ final class LegacyProtoCompletion {
                 if(!(maps.children().get(kind.name()) instanceof LongArrayTag words))return false;
                 shape.setHeightWords(kind,words.value());
             }
-            for(int y=-4;y<20;y++){
-                var section=doc.section(y).orElseThrow();
-                if(section.tag().children().containsKey("SkyLight")||section.tag().children().containsKey("BlockLight")
-                        ||section.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
+            var seen=new HashSet<Integer>();int previous=-6;
+            for(var section:doc.sections()){
+                int y=section.y();
+                if(y< -5||y>20||!seen.add(y))return false;
+                var fields=section.tag().children();
+                boolean sky=fields.containsKey("SkyLight"),block=fields.containsKey("BlockLight");
+                if(!retainedLight&&(sky||block||y< -4||y>=20))return false;
+                if(retainedLight){
+                    // Native ChunkData.add_light inserts lower/upper boundary
+                    // sections outside the 24 terrain rows in height order.
+                    if(y<=previous||!List.copyOf(fields.keySet()).equals(List.copyOf(section.nativeOrder().tag().children().keySet())))
+                        return false;
+                    previous=y;
+                    if(sky)section.light(true);
+                    if(block)section.light(false);
+                    if(y< -4||y>=20){
+                        if(!(sky||block)||!Set.of("Y","SkyLight","BlockLight").containsAll(fields.keySet()))return false;
+                        continue;
+                    }
+                }
+                if(section.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
                         ||section.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).isEmpty()
                         ||section.palette(RuntimePalette.Kind.NOISE_BIOMES,reg.biomes()).isEmpty())return false;
             }
+            for(int y=-4;y<20;y++)if(!seen.contains(y))return false;
         }catch(IllegalArgumentException|NoSuchElementException invalid){return false;}
         return true;
     }

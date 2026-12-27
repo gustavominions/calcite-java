@@ -356,13 +356,16 @@ final class RescueJournalRotation implements AutoCloseable {
                         && Long.compareUnsigned(entry.getValue().generation, generation) >= 0)
                     kept.put(entry.getKey(), entry.getValue());
             }
+            byte[] exactSourceHash=null;
             if(!kept.isEmpty()){
+                if(optionalCompaction&&!spatialOnly&&prefix.equals("journal")&&writingBase==null)
+                    exactSourceHash=file.committedSourceHash(size,activeFileKey);
                 var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
                 for(var row:kept.entrySet()){
                     var m=row.getValue();
                     expected.put(row.getKey(),new RescueJournalRetained.Expected(m.tick,m.length,m.checksum));
                 }
-                retained=RescueJournalRetained.open(path,size,activeFileKey,activeHeader,expected);
+                retained=RescueJournalRetained.open(path,size,activeFileKey,activeHeader,expected,exactSourceHash);
             }
             long number = old.isEmpty() ? 1 : old.getLast().number + 1;
             if (number == 0) throw new IOException("journal ordinal exhausted");
@@ -387,8 +390,8 @@ final class RescueJournalRotation implements AutoCloseable {
             long nextSize=addSize(nextHeader.length,retained==null?0:retained.rewrittenBytes());
             if(retained!=null)retained.verifySource();
             try{
-                replacement=optionalCompaction?RescueJournalFile.createForCompaction(next,header):
-                        RescueJournalFile.create(next,header);
+                replacement=exactSourceHash!=null?RescueJournalFile.createForOrdinaryCompaction(next,header):
+                        optionalCompaction?RescueJournalFile.createForCompaction(next,header):RescueJournalFile.create(next,header);
             }catch(RescueJournalFile.OpenRefused refused){
                 // CAL-2891 / D2576: the batch that prompted optional compaction is
                 // already durable. No replacement was opened or written; if the old
@@ -409,6 +412,10 @@ final class RescueJournalRotation implements AutoCloseable {
             if(!identity.isRegularFile()||identity.size()!=nextSize)throw new IOException("compacted journal changed before publication");
             // The replacement's directory entry must survive a crash before any old file is removed.
             syncDirectory();
+            if(exactSourceHash!=null){
+                if(ordinaryCompactionWitness!=null)ordinaryCompactionWitness.forced(next);
+                replacement.activateCompactedOrdinary(nextSize,identity.fileKey());
+            }
             // Publish only after the complete replacement has been synced.
             if (file != null) file.close();
             file = replacement;
@@ -461,6 +468,14 @@ final class RescueJournalRotation implements AutoCloseable {
                 ||!Files.notExists(next,NOFOLLOW_LINKS)||!prior.equals(listed()))return false;
         var found=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
         return found.isRegularFile()&&found.size()==size&&activeFileKey.equals(found.fileKey());
+    }
+
+    @FunctionalInterface interface OrdinaryCompactionWitness { void forced(Path successor)throws IOException; }
+    private OrdinaryCompactionWitness ordinaryCompactionWitness;
+    synchronized void observeOrdinaryCompaction(OrdinaryCompactionWitness witness)throws IOException{
+        requireActive();
+        if(ordinaryCompactionWitness!=null)throw new IOException("ordinary compaction witness already installed");
+        ordinaryCompactionWitness=java.util.Objects.requireNonNull(witness);
     }
 
     private void syncDirectory() throws IOException {

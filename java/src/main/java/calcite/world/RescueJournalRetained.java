@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,7 +24,7 @@ final class RescueJournalRetained implements AutoCloseable {
     private static final int BUFFER=64*1024, FRAME=8, BATCH=20, RECORD=15;
 
     record Expected(long tick,int length,long checksum) {}
-    private record Slice(String key,int kind,long tick,long offset,int bytes,int length,long payloadSum,long recordSum) {}
+    private record Slice(String key,int kind,long tick,long offset,int bytes,int length,long payloadSum,long recordSum,byte[] exactHash) {}
     static final class Piece {
         private final List<Slice> rows;
         private final int bytes;
@@ -48,6 +50,11 @@ final class RescueJournalRetained implements AutoCloseable {
     /** Scan only the exact owner extent and header; fail before replacement creation on invalid data. */
     static RescueJournalRetained open(Path path,long size,Object ownerKey,byte[] header,
                                       Map<String,Expected> expected)throws IOException {
+        return open(path,size,ownerKey,header,expected,null);
+    }
+
+    static RescueJournalRetained open(Path path,long size,Object ownerKey,byte[] header,
+                                      Map<String,Expected> expected,byte[] exactSourceHash)throws IOException {
         if(path==null||header==null)throw new IOException("missing active journal");
         var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!attrs.isRegularFile()||attrs.size()!=size||ownerKey!=null&&!ownerKey.equals(attrs.fileKey()))
@@ -56,7 +63,7 @@ final class RescueJournalRetained implements AutoCloseable {
         var retained=new RescueJournalRetained(path,size,attrs.fileKey(),input);
         try{
             retained.verifySource();
-            retained.index(header,expected);
+            retained.index(header,expected,exactSourceHash);
             retained.verifySource();
             return retained;
         }catch(IOException|RuntimeException failure){
@@ -76,8 +83,8 @@ final class RescueJournalRetained implements AutoCloseable {
             throw new IOException("active journal changed during compaction");
     }
 
-    private void index(byte[] header,Map<String,Expected> expected)throws IOException{
-        var scan=new Cursor(input,size);
+    private void index(byte[] header,Map<String,Expected> expected,byte[] exactSourceHash)throws IOException{
+        var scan=new Cursor(input,size,exactSourceHash!=null?RescueJournalFile.sha256():null);
         var actualHeader=new byte[header.length];
         scan.take(actualHeader,actualHeader.length,null,null,null);
         // The owner created these exact bytes, including the format-2 header CRC.
@@ -122,17 +129,21 @@ final class RescueJournalRetained implements AutoCloseable {
                 if(expected.containsKey(key)){
                     recordCRC.reset();payloadCRC.reset();
                     recordCRC.update(recordHead);recordCRC.update(keyBytes);recordCRC.update(lengthHead);
-                    scan.take(null,length,crc,recordCRC,payloadCRC);
+                    var rowHash=exactSourceHash!=null?RescueJournalFile.sha256():null;
+                    if(rowHash!=null){rowHash.update(recordHead);rowHash.update(keyBytes);rowHash.update(lengthHead);}
+                    scan.take(null,length,crc,recordCRC,payloadCRC,rowHash);
                     var previous=latest.get(key);
                     if(previous==null||!RescueJournalRotation.spatial(key)
                             ||Long.compareUnsigned(previous.tick(),rowTick)<=0)
                         latest.put(key,new Slice(key,kind,rowTick,offset,Math.toIntExact(scan.at()-offset),
-                                length,payloadCRC.getValue(),recordCRC.getValue()));
+                                length,payloadCRC.getValue(),recordCRC.getValue(),rowHash==null?null:rowHash.digest()));
                 }else scan.take(null,length,crc,null,null);
             }
             if(scan.at()!=end||(int)crc.getValue()!=sum)throw new IOException("invalid active journal frame checksum or extent");
         }
 
+        if(exactSourceHash!=null&&!Arrays.equals(exactSourceHash,scan.exactHash.digest()))
+            throw new IOException("active ordinary journal committed source hash changed before compaction");
         // Validate every retained key before admitting any of its offsets.
         var indexedKeys=new LinkedHashMap<String,Slice>();
         for(var entry:expected.entrySet()){
@@ -178,6 +189,7 @@ final class RescueJournalRetained implements AutoCloseable {
         var buffer=ByteBuffer.wrap(copyBuffer);
         for(var row:piece.rows){
             crc.reset();
+            var rowHash=row.exactHash()!=null?RescueJournalFile.sha256():null;
             long at=row.offset();int left=row.bytes();
             while(left>0){
                 int count=Math.min(left,copyBuffer.length);
@@ -189,10 +201,12 @@ final class RescueJournalRetained implements AutoCloseable {
                     place+=read;
                 }
                 crc.update(copyBuffer,0,count);frameCRC.update(copyBuffer,0,count);
+                if(rowHash!=null)rowHash.update(copyBuffer,0,count);
                 output.write(copyBuffer,count);
                 at+=count;left-=count;
             }
-            if(crc.getValue()!=row.recordSum())throw new IOException("retained journal record changed during copy");
+            if(crc.getValue()!=row.recordSum()||rowHash!=null&&!Arrays.equals(rowHash.digest(),row.exactHash()))
+                throw new IOException("retained journal record changed during copy");
         }
     }
 
@@ -204,9 +218,13 @@ final class RescueJournalRetained implements AutoCloseable {
         private final ByteBuffer buffer=ByteBuffer.wrap(bytes);
         private int next,limit;
         private long at;
-        Cursor(FileChannel input,long end){this.input=input;this.end=end;}
+        private final MessageDigest exactHash;
+        Cursor(FileChannel input,long end,MessageDigest exactHash){this.input=input;this.end=end;this.exactHash=exactHash;}
         long at(){return at;}
         void take(byte[] into,int count,CRC32C a,CRC32C b,CRC32C c)throws IOException {
+            take(into,count,a,b,c,null);
+        }
+        void take(byte[] into,int count,CRC32C a,CRC32C b,CRC32C c,MessageDigest rowHash)throws IOException {
             if(count<0||count>end-at)throw new IOException("short active journal");
             int copied=0;
             while(copied<count){
@@ -216,6 +234,8 @@ final class RescueJournalRetained implements AutoCloseable {
                 if(a!=null)a.update(bytes,next,n);
                 if(b!=null)b.update(bytes,next,n);
                 if(c!=null)c.update(bytes,next,n);
+                if(exactHash!=null)exactHash.update(bytes,next,n);
+                if(rowHash!=null)rowHash.update(bytes,next,n);
                 next+=n;copied+=n;at+=n;
             }
         }

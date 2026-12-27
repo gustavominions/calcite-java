@@ -55,6 +55,27 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
 
     @Override public boolean allowPlayer(UUID id) { return next.allowPlayer(id); }
 
+    @Override public boolean listensForDirectItemUse(){
+        return plugins.listens("player_use_item")||next.listensForDirectItemUse();
+    }
+
+    @Override public PreparedCohortService.DirectUseDecision directItemUse(
+            PreparedCohortService.DirectItemUse event,PreparedCohortService.DirectUseDecision previous)throws IOException {
+        if(!plugins.listens("player_use_item"))return next.directItemUse(event,previous);
+        var saved=calcite.world.StockItemData.toSavedPlay(event.item());
+        if(saved==null)return next.directItemUse(event,previous);
+        var result=plugins.dispatch(new PluginEvent("player_use_item",PluginEvent.Scope.REGION,true,previous.cancelled(),
+                Map.of("player",uuid(event.player().id()),"hand",integer(event.hand()==calcite.game.PlayerBlockUse.Hand.MAIN?0:1),
+                        "item",calcite.wire.NbtCodec.writeNetwork(saved),"sneaking",new byte[]{(byte)(event.sneaking()?1:0)},
+                        "handled",new byte[]{(byte)(previous.handled()?1:0)},"cooldown_ticks",integer(previous.cooldownTicks())),
+                Set.of("handled","cooldown_ticks")));
+        var fields=result.fields();
+        byte[] handled=fields.get("handled"),cooldown=fields.get("cooldown_ticks");
+        return next.directItemUse(event,new PreparedCohortService.DirectUseDecision(result.cancelled(),
+                handled.length==1&&handled[0]==1,cooldown.length==4?ByteBuffer.wrap(cooldown)
+                .order(ByteOrder.LITTLE_ENDIAN).getInt():0));
+    }
+
     @Override public boolean allowConsumption(PreparedCohortService.Player player,calcite.wire.ScalarItemStacks.Stack item)
             throws IOException {
         var saved = calcite.world.StockItemData.toSavedPlay(item);

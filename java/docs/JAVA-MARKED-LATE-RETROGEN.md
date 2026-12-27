@@ -86,3 +86,61 @@ whole saved-retrogen scheduler or native raw Anvil-byte comparison.
 No general old blending area, positive structure/mob handoff,
 arbitrary marked pending work mutation, or park-all-neighbor
 scheduler claim.
+
+## Latest server-only light retention
+
+Native `region.calx:SavedLight.taken_from` takes the saved per-section
+layers out of the old body, separately from `RegionChunk.light` (the
+one gameplay brightness queries read). Native `generator.calx:late_data`
+uses that **latest** saved light when it exists, or the older retained
+feature body's saved-light fallback otherwise; `ChunkData.add_light`
+adds boundary sections only if they hold a layer.
+
+The marked late feature input above remains strictly without light.
+Only after its opaque block delta was produced can the physical
+server save receive a newer typed light cut. The latest body must
+still be unlit, have the same full interior terrain and every
+consumed metadata field, with only valid 2,048-byte light arrays
+in ordered physical sections and optional light-only lower/upper
+boundary rows. The rebase uses these latest sections and replaces
+only the changed block-state containers and final heightmaps from
+the proven feature cut. All light tags, existing pending marks,
+times/status, marker, biome containers, unrelated section metadata
+and boundary rows are carried unchanged. No light computation,
+packet publication, admission of an already-lit or broad
+initial-light source, or old-holder FULL promotion is added.
+
+`MarkedLateLightRetrogenTest` repeats the independently checked
+native 39-block feature cut with a real later physical save
+containing five light layers: both arrays in changed-section 0,
+an explicit-zero block layer in changed-section 2, and one in each
+boundary section -5/20. The resulting 34,790-byte marked border is
+exactly the expected raw Java document with all five 2,048-byte
+arrays and 26 ordered section rows, 181 unchanged pending marks
+and exact native terrain/metadata. The same 34,953-byte center and
+all 223 neighboring FULL slots remain unchanged. Malformed light
+length, changed terrain and changed metadata in the newest body
+each win without modification; prior forged/withdrawn/stale
+marker/sidecar and own-promotion refusal controls still pass.
+Physical cold rereads preserve the entire raw result.
+
+`java/tools/reference/reproduce-marked-late-light.sh` independently
+extracts and compiles the **actual** current native
+`SavedLight.taken_from`, `add_to`, `ChunkData.add_light` and signed
+layer conversion functions, from SHA-pinned native source files.
+Its deliberately narrow fixture uses only the fields those
+methods touch, not a full native scheduler. It reproduces the
+same five native FNV-1a-64 hashes, checked by the Java test:
+
+| section | block FNV64 | sky FNV64 |
+| --- | ---: | ---: |
+| -5 | 18065668452877611813 | absent |
+| 0 | 6951834552101421861 | 1866184142881370917 |
+| 2 | 2937223237197546277 | absent |
+| 20 | absent | 17152617439312397093 |
+
+All lengths are 2048. Native row output SHA-256
+`69e6e5eba9f4288dd7da610349f2cf2bcb401cc2ad399dbf849fb00375db6549`
+(compiler available for this exact extraction:
+`34c6db6258fa`). The earlier independent native plain feature
+witness and actual Java physical save controls remain unchanged.

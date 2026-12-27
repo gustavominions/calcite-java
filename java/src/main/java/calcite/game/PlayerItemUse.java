@@ -22,6 +22,11 @@ public final class PlayerItemUse<S> {
         }
     }
 
+    /** A pre-use decision from the bound owner; a charged group belongs only to this new use. */
+    public record UseAdmission(boolean proceed, String chargedGroup) {
+        public static final UseAdmission ALLOW = new UseAdmission(true, null);
+        public static final UseAdmission REFUSE = new UseAdmission(false, null);
+    }
     public interface World<S> {
         S held(Hand hand);
         void setHeld(Hand hand, S stack);
@@ -40,6 +45,9 @@ public final class PlayerItemUse<S> {
         boolean invulnerable();
         boolean infiniteMaterials();
         default boolean enabled(S stack) { return true; }
+        default boolean listensForDirectUse() { return false; }
+        /** Only after the stock consumable and its initial held cooldown have been checked. */
+        default UseAdmission beforeDirectUse(Hand hand, S stack, boolean sneaking) { return UseAdmission.ALLOW; }
         /** Plugin cancellation and any replacement of the held stack are checked before consumption. */
         default boolean allowConsume(Hand hand, S stack) { return true; }
         default boolean livingFactsAvailable() { return true; }
@@ -74,6 +82,7 @@ public final class PlayerItemUse<S> {
     private Hand hand;
     private S used;
     private int remaining, duration;
+    private String chargedUseGroup;
 
     public PlayerItemUse(World<S> world) { this.world = Objects.requireNonNull(world); }
     public boolean active() { return hand != null; }
@@ -85,15 +94,24 @@ public final class PlayerItemUse<S> {
         return c.cooldown() != null && c.cooldown().group() != null ? c.cooldown().group() : world.itemId(stack);
     }
 
-    public Result start(Hand hand) {
+    public Result start(Hand hand) { return start(hand, false); }
+
+    public Result start(Hand hand, boolean sneaking) {
         Objects.requireNonNull(hand);
+        boolean listens = world.listensForDirectUse();
         S stack = world.held(hand);
-        if (active() || world.spectator() || stack == null || !world.enabled(stack)) return Result.REJECTED;
+        if ((!listens && active()) || world.spectator() || stack == null || !world.enabled(stack)) return Result.REJECTED;
         Consumable c = world.consumable(stack);
         if (c == null || world.cooldowns().isOnCooldown(group(stack, c))) return Result.REJECTED;
+        UseAdmission admission = listens ? world.beforeDirectUse(hand, stack, sneaking) : UseAdmission.ALLOW;
+        // A second request while already using must not replace the active use's charged group.
+        if (listens && (!admission.proceed() || active() || world.spectator() || !world.sameStack(world.held(hand), stack)
+                || world.cooldowns().isOnCooldown(group(stack, c)) && !group(stack, c).equals(admission.chargedGroup())))
+            return Result.REJECTED;
         if (c.food() != null && !world.invulnerable() && !c.food().canAlwaysEat() && world.status().food() >= 20)
             return Result.REJECTED;
         this.hand = hand;
+        chargedUseGroup = admission.chargedGroup();
         used = stack;
         remaining = duration = c.ticks();
         if (duration == 0) return finish();
@@ -118,7 +136,7 @@ public final class PlayerItemUse<S> {
         Hand previous = hand;
         S stack = used;
         boolean started = duration > 0;
-        hand = null; used = null; remaining = duration = 0;
+        hand = null; used = null; remaining = duration = 0; chargedUseGroup = null;
         if (started) world.stopped(previous, stack);
     }
 
@@ -147,7 +165,7 @@ public final class PlayerItemUse<S> {
                 else world.giveOrDrop(remainder);
             }
         }
-        if (c.cooldown() != null) {
+        if (c.cooldown() != null && !group(stack, c).equals(chargedUseGroup)) {
             String group = group(stack, c);
             int ticks = ItemCooldowns.fromSeconds(c.cooldown().seconds());
             world.cooldowns().add(group, ticks);

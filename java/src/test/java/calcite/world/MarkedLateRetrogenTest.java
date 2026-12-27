@@ -184,7 +184,53 @@ public final class MarkedLateRetrogenTest {
         for(int k=0;k<4;k++)check(heightWords(row.heights[k]).equals(fields.get(FINAL.get(k).name())),"native heightmap "+FINAL.get(k));
         if(compareMarks)check(SavedPostProcessing.offsets(doc,-64,24).equals(row.marks),"native marks");
     }
+    private static byte[] layer(int salt){
+        byte[] out=new byte[2048];for(int i=0;i<out.length;i++)out[i]=(byte)(i*29+salt);
+        return out;
+    }
+    private static ChunkNbtDocument latestLight(ChunkNbtDocument doc){
+        // Exact native add_light order: below, interior rows, above.
+        var rows=new ArrayList<Tag>();
+        rows.add(ChunkSectionNbt.create(-5).withLight(false,NibbleLayer.fromBytes(layer(17))).tag());
+        for(var section:doc.sections()){
+            if(section.y()==0)section=section.withLight(true,NibbleLayer.fromBytes(layer(29)))
+                    .withLight(false,NibbleLayer.fromBytes(layer(55)));
+            if(section.y()==2)section=section.withLight(false,NibbleLayer.fromBytes(new byte[2048]));
+            rows.add(section.tag());
+        }
+        rows.add(ChunkSectionNbt.create(20).withLight(true,NibbleLayer.fromBytes(layer(101))).tag());
+        return with(doc,"sections",new ListTag(10,rows));
+    }
+    private static String nativeLayerHash(ChunkNbtDocument doc,int section,boolean sky){
+        byte[] raw=doc.section(section).orElseThrow().light(sky).orElseThrow().toBytes();
+        check(raw.length==2048,"native exact layer length");
+        long hash=0xcbf29ce484222325L;
+        for(byte value:raw)hash=(hash^(value&255))*0x100000001b3L;
+        return Long.toUnsignedString(hash);
+    }
+    private static void exactLight(ChunkNbtDocument a,ChunkNbtDocument b){
+        check(a.sections().size()==26&&b.sections().size()==26,"native saved light boundary rows");
+        for(int y=-5;y<=20;y++){
+            var row=a.section(y).orElseThrow();var expected=b.section(y).orElseThrow();
+            for(String name:List.of("SkyLight","BlockLight"))
+                check(Objects.equals(row.tag().children().get(name),expected.tag().children().get(name)),
+                        "native retained raw light layer "+y+" "+name);
+        }
+        // Actual native SavedLight.taken_from -> ChunkData.add_light
+        // source-extraction receipt, independently generated from native functions.
+        check(nativeLayerHash(a,-5,false).equals("18065668452877611813")
+                &&nativeLayerHash(a,0,false).equals("6951834552101421861")
+                &&nativeLayerHash(a,0,true).equals("1866184142881370917")
+                &&nativeLayerHash(a,2,false).equals("2937223237197546277")
+                &&nativeLayerHash(a,20,true).equals("17152617439312397093"),"independent native light data hashes");
+        check(Arrays.equals(a.section(0).orElseThrow().light(true).orElseThrow().toBytes(),layer(29))
+                &&Arrays.equals(a.section(0).orElseThrow().light(false).orElseThrow().toBytes(),layer(55))
+                &&Arrays.equals(a.section(2).orElseThrow().light(false).orElseThrow().toBytes(),new byte[2048]),
+                "nonempty and explicit-zero light bytes");
+    }
+
     public static void main(String... args)throws Exception{
+        boolean newestLayer=args.length==1&&args[0].equals("light");
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS"};
         for(var key:keys)if(System.getenv(key)==null){System.out.println("needs pinned stock assets");System.exit(77);}
         var surfaces=SurfaceAssets.open(Path.of(System.getenv(keys[0])));var carvers=CarverAssets.open(Path.of(System.getenv(keys[1])));
@@ -224,6 +270,7 @@ public final class MarkedLateRetrogenTest {
                 if(nativeRow==null)nativeRow=realStockTerrain(terrain,p);
                 var full=document(p,nativeRow,false);write(folder,full);fullSlots.put(p,full.bytes());
             }
+            byte[] expectedCold;
             try(var owner=SavedWorldStart.open(root)){
                 var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
                 var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
@@ -273,21 +320,46 @@ public final class MarkedLateRetrogenTest {
                 check(disk.publishForTicket(CENTER,made,new AtomicBoolean(true),ignored->{},late).isEmpty()
                         &&Arrays.equals(read(folder,BORDER).orElseThrow(),stale.bytes())&&read(folder,CENTER).isEmpty(),"changed old marker must win");
                 var latest=with(with(with(old,"status",new StringTag("minecraft:initialize_light")),"LastUpdate",new LongTag(101)),"InhabitedTime",new LongTag(103));
-                write(folder,latest);
                 var expect=with(with(with(delta.after(),"status",new StringTag("minecraft:initialize_light")),"LastUpdate",new LongTag(101)),"InhabitedTime",new LongTag(103));
+                if(newestLayer){
+                    latest=latestLight(latest);expect=latestLight(expect);
+                    check(!LegacyProtoCompletion.markedLateWritable(latest,BOUNDS)&&LegacyProtoCompletion.markedLateNewest(latest,BOUNDS),
+                            "retained light is newest-server-source-only");
+                    var row=latest.section(0).orElseThrow();var invalid=new LinkedHashMap<>(row.tag().children());
+                    invalid.put("SkyLight",new ByteArrayTag(new byte[2047]));
+                    var malformed=latest.withSection(new ChunkSectionNbt(new CompoundTag(invalid)));write(folder,malformed);
+                    check(!LegacyProtoCompletion.markedLateNewest(malformed,BOUNDS)
+                            &&disk.publishForTicket(CENTER,made,new AtomicBoolean(true),ignored->{},late).isEmpty()
+                            &&Arrays.equals(read(folder,BORDER).orElseThrow(),malformed.bytes()),"malformed newest light array won its slot");
+                    var blocks=row.palette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates()).orElseThrow();
+                    blocks.set(0,blocks.get(0)==0?1:0);
+                    var changedTerrain=latest.withSection(row.withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),blocks));write(folder,changedTerrain);
+                    check(disk.publishForTicket(CENTER,made,new AtomicBoolean(true),ignored->{},late).isEmpty()
+                            &&Arrays.equals(read(folder,BORDER).orElseThrow(),changedTerrain.bytes()),"changed newest terrain won its slot");
+                    var changedMetadata=with(latest,"fixture:changed_owner",new IntTag(1));write(folder,changedMetadata);
+                    check(disk.publishForTicket(CENTER,made,new AtomicBoolean(true),ignored->{},late).isEmpty()
+                            &&Arrays.equals(read(folder,BORDER).orElseThrow(),changedMetadata.bytes()),"changed newest metadata won its slot");
+                }
+                write(folder,latest);
+                check(Arrays.equals(read(folder,BORDER).orElseThrow(),latest.bytes()),"exact raw latest before publication");
                 var result=disk.publishForTicket(CENTER,made,new AtomicBoolean(true),ignored->{},late).orElseThrow();
+                expectedCold=expect.bytes();
                 check(Arrays.equals(result.document().bytes(),made.document().bytes())
                         &&Arrays.equals(read(folder,BORDER).orElseThrow(),expect.bytes()),"newer old stage/times and exact native block write");
-                compareNative(ChunkNbtDocument.read(read(folder,BORDER).orElseThrow()),afterNative,true);
+                var physical=ChunkNbtDocument.read(read(folder,BORDER).orElseThrow());
+                compareNative(physical,afterNative,true);
+                if(newestLayer){exactLight(physical,latest);exactLight(physical,expect);}
                 try(var file=AnvilRegionFile.openReadOnly(folder,BORDER.regionX(),BORDER.regionZ())){
                     check(Arrays.equals(file.read(BORDER).orElseThrow(),expect.bytes()),"physical marked late raw");
                 }
-                System.out.println("native marked late: "+changed+" exact above-zero neighbor changes, center "+made.document().bytes().length+" and border "+expect.bytes().length+" raw bytes; no own feature or sidecars");
+                System.out.println("native marked late: "+changed+" exact above-zero neighbor changes, center "+made.document().bytes().length+" and border "+expect.bytes().length+" raw bytes; no own feature or sidecars"+(newestLayer?", 5 exact latest raw light layers incl explicit zero and two boundaries":""));
             }
             try(var owner=SavedWorldStart.open(root)){
                 var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
                 var full=disk.load(CENTER).orElseThrow();compareNative(full.document(),nativeData.after.get(CENTER),true);
                 var border=ChunkNbtDocument.read(read(folder,BORDER).orElseThrow());compareNative(border,afterNative,true);
+                check(Arrays.equals(border.bytes(),expectedCold),"exact cold raw newest marked body");
+                if(newestLayer)exactLight(border,latestLight(document(BORDER,beforeNative,true)));
                 check(border.tag().children().get("retrogen").equals(MARKER)
                         &&new LongTag(101).equals(border.tag().children().get("LastUpdate"))
                         &&new LongTag(103).equals(border.tag().children().get("InhabitedTime"))

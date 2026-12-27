@@ -81,8 +81,13 @@ final class LateProtoDecoration {
     static Optional<ChunkNbtDocument> overNewest(StockWorldGeneration.LateDecoration change,
             ChunkNbtDocument newest,SavedChunkFeed.Dimension dimension) {
         var before=change.before();var after=change.after();
-        if(!before.position().equals(newest.position())||!LegacyProtoCompletion.lateWritable(newest,dimension)
-                ||!retainsMetadata(before,after))return Optional.empty();
+        boolean marked=before.tag().children().containsKey("retrogen");
+        boolean retainLatestLight=marked&&newest.sections().stream().anyMatch(section->
+                section.tag().children().containsKey("SkyLight")||section.tag().children().containsKey("BlockLight"));
+        if(!before.position().equals(newest.position())||!retainsMetadata(before,after)
+                ||marked&&change.marked()==null
+                ||!(retainLatestLight?LegacyProtoCompletion.markedLateNewest(newest,dimension)
+                    :LegacyProtoCompletion.lateWritable(newest,dimension)))return Optional.empty();
         // A later unloaded decorated save can be INITIALIZE_LIGHT, but never
         // move a snapshot backwards or overwrite a lit/full body.
         if(stage(before).equals("initialize_light")&&!stage(newest).equals("initialize_light"))return Optional.empty();
@@ -98,9 +103,38 @@ final class LateProtoDecoration {
         for(String key:List.of("status","LastUpdate","InhabitedTime","isLightOn")){
             original.remove(key);latest.remove(key);
         }
+        if(retainLatestLight){
+            // The latest physical server save owns these opaque light
+            // arrays. No generator input field may otherwise change.
+            original.remove("sections");latest.remove("sections");
+            for(var old:before.sections()){
+                var found=newest.section(old.y());
+                if(found.isEmpty())return Optional.empty();
+                var withoutLight=new LinkedHashMap<>(found.orElseThrow().tag().children());
+                withoutLight.remove("SkyLight");withoutLight.remove("BlockLight");
+                if(!withoutLight.equals(old.tag().children()))return Optional.empty();
+            }
+        }
         if(!original.equals(latest))return Optional.empty();
         var fields=new LinkedHashMap<>(newest.tag().children());
-        for(String key:List.of("sections","Heightmaps","PostProcessing","block_ticks","fluid_ticks")){
+        if(retainLatestLight){
+            var sections=new ArrayList<Tag>();
+            for(var latestSection:newest.sections()){
+                // Never materialize/propagate or replace a saved light
+                // layer, including the two light-only boundary rows.
+                if(latestSection.y()<dimension.minSection()||latestSection.y()>=dimension.minSection()+dimension.sections()){
+                    sections.add(latestSection.tag());continue;
+                }
+                var initial=before.section(latestSection.y()).orElseThrow().tag().children().get("block_states");
+                var replaced=after.section(latestSection.y()).orElseThrow().tag().children().get("block_states");
+                if(java.util.Objects.equals(initial,replaced)){sections.add(latestSection.tag());continue;}
+                var section=new LinkedHashMap<>(latestSection.tag().children());
+                section.put("block_states",replaced);
+                sections.add(new CompoundTag(section));
+            }
+            fields.put("sections",new ListTag(10,sections));
+        }
+        for(String key:retainLatestLight?List.of("Heightmaps"):List.of("sections","Heightmaps","PostProcessing","block_ticks","fluid_ticks")){
             var old=before.tag().children().get(key);var replacement=after.tag().children().get(key);
             if(java.util.Objects.equals(old,replacement))continue;
             if(replacement==null)fields.remove(key);else fields.put(key,replacement);

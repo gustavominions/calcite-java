@@ -174,6 +174,13 @@ public final class PreparedCohortService {
     public record BlockPlacement(Player player,calcite.game.BlockPos pos,calcite.game.BlockPos against,
                                  int state,boolean cancelled) {}
     public record PlacementDecision(int state,boolean cancelled) {}
+    /** Trusted Java SPI only; this is not a guest ABI event registration. */
+    public record DirectItemUse(Player player,calcite.game.PlayerBlockUse.Hand hand,
+                                calcite.wire.ScalarItemStacks.Stack item,boolean sneaking) {}
+    public record DirectUseDecision(boolean cancelled,boolean handled,int cooldownTicks) {
+        public static final DirectUseDecision ALLOW=new DirectUseDecision(false,false,0);
+        public static final DirectUseDecision CANCELLED=new DirectUseDecision(true,false,0);
+    }
     public record InventoryClick(Player player,calcite.wire.PlayContainerPackets.Header header,
             List<calcite.wire.ScalarItemStacks.Stack> visible,calcite.wire.ScalarItemStacks.Stack carried,
             boolean cancelled){
@@ -394,6 +401,9 @@ public final class PreparedCohortService {
         default boolean allowResidentInteraction(ResidentInteraction interaction)throws IOException { return true; }
         /** Runs only for a valid changed hotbar selection before it reaches the stock owner. */
         default boolean allowHeldSelection(Player player,int oldSlot,int requested)throws IOException { return true; }
+        /** Only the admitted stock direct-consumable path, and only a trusted local listener. */
+        default boolean listensForDirectItemUse(){return false;}
+        default DirectUseDecision directItemUse(DirectItemUse event,DirectUseDecision previous)throws IOException{return previous;}
         /** Before food, effects or stock mutate when the owner's use actually completes. */
         default boolean allowConsumption(Player player,calcite.wire.ScalarItemStacks.Stack item)throws IOException {
             return true;
@@ -915,6 +925,9 @@ public final class PreparedCohortService {
                                 if(chatAudience!=null)owner.withCohortChat(chat.authorities(),chatAudience);
                                 owner.withCohortRealmChange((from,peer)->afterTick.changedWorld(player(peer),from));
                                 owner.withCohortConsumption((peer,item)->afterTick.allowConsumption(player(peer),item));
+                                owner.withCohortDirectItemUse(afterTick::listensForDirectItemUse,
+                                        (peer,hand,item,sneaking)->afterTick.directItemUse(
+                                                new DirectItemUse(player(peer),hand,item,sneaking),DirectUseDecision.ALLOW));
                                 owner.withCohortHeal(afterTick::listensForPlayerHeal,
                                         (peer,amount,reason)->afterTick.playerHeal(player(peer),amount,reason));
                                 owner.withCohortHeldSelection((peer,oldSlot,requested)->
