@@ -265,6 +265,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return java.util.Optional.of(schedule);
             }
             public long gameTime() { return world.gameTime(); }
+            @Override public java.util.OptionalLong authoritativeGameTime(){
+                return stockSelectorOwner?world.authoritativeGameTime():java.util.OptionalLong.empty();
+            }
             @Override public void handedMillis(long now)throws IOException{
                 stopwatchSave.handedMillis(now);world.handedConstructorMillis(now);
             }

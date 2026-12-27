@@ -38,3 +38,35 @@ and compare stdout to
 calcite.runtime.StockNetherMapTimeOwnerTest --native-table.
 The earlier Overworld/End and static map carrier fixtures remain exact.
 No end-to-end official-client or full #1791/#1793 parity or speed claim.
+
+## Actual ordinary factory and encrypted map recipient
+
+The existing prepared player's map pose already requests
+`TicketedWorld.authoritativeGameTime()`, and MultiDimension owns
+the exact signed saved game time. The ordinary OnlineWorldFactory
+decorator previously inherited the absent default, so the proven
+Nether map marker route refused ordinary network holders despite the
+actual owner knowing the time. The exclusive vanilla nonrecording
+factory now forwards that existing read-only receipt. It does not
+use the wall clock, infer a realm, create a map or admit another
+recipient; all existing saved-map, holder and source gates remain.
+The recorded factory still returns absent.
+
+`OnlineAuthoritativeMapClockTest` compares the actual stock factory's
+physical saved game time -1 (not an absence sentinel), a frozen turn
+that remains -1 and one normal turn that reaches zero. Its real
+recording factory continues returning no authoritative map-time
+receipt. The historical actual wrapper fails the signed ordinary
+receipt with an empty optional.
+
+`StockNetherMapClockTcpTest` covers actual synthetic encrypted
+loopback profiles in the regular stock factory. A saved held locked
+Nether map is delivered with its exact 16,384 raster bytes and
+native marker position/rotation at frozen saved game time 12345.
+Twenty normal game turns reach 12365, followed by the expected
+marker-only update (rotation 0→6 with no raster patch). A nearby
+Playing peer not holding the map receives no map updates. Two
+healthy drained saves and a cold physical world read retain game
+time 12365 and byte-identical locked map contents. This is the real
+ordinary held-map route, not an official Mojang-client claim or new
+map drawing/recipient/recording admission.

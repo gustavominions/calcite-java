@@ -629,7 +629,10 @@ final class StockLockedMapDelivery {
     private static final class Holding {
         final Carrier player;
         final String name;
-        boolean sent,dirtyDecorations=true;
+        boolean sent;
+        // A new holder has never published the map's decoration
+        // generation, so its initial decoration update is dirty.
+        long shownGeneration;
         int decorationTick,drawStep;
         int minX=0,minY=0,maxX=127,maxY=127;
         Holding(Carrier player,String name){this.player=player;this.name=name;}
@@ -643,7 +646,11 @@ final class StockLockedMapDelivery {
         final int id;
         StockMapScaling.MapData data;
         final ArrayList<Holding> holders=new ArrayList<>();
+        // Lookup only: the native holding order and its deliberate
+        // skip-next removal loop remain in the independent list.
+        final IdentityHashMap<Carrier,Holding> holdingByLife=new IdentityHashMap<>();
         final LinkedHashMap<String,PlayMapPackets.Decoration> decorations=new LinkedHashMap<>();
+        long decorationGeneration=1;
         byte[] colors;
         boolean rasterChanged;
         final List<byte[]> initialPacket;
@@ -660,8 +667,25 @@ final class StockLockedMapDelivery {
             initialPacket=SharedPlayPackets.forRecipients(List.of(new PlayMapPackets.Update(id,(byte)data.scale(),data.locked(),
                     Optional.of(initialDecorations),Optional.of(raster)).encode()),2);
         }
-        Holding find(Carrier carrier){for(var h:holders)if(h.player==carrier)return h;return null;}
-        private void decorationsDirty(){for(var h:holders)h.dirtyDecorations=true;}
+        Holding find(Carrier carrier){return holdingByLife.get(carrier);}
+        private void holding(Carrier carrier,String name){
+            if(find(carrier)!=null)return;
+            var h=new Holding(carrier,name);holdingByLife.put(carrier,h);holders.add(h);
+        }
+        private void forget(int i){
+            var old=holders.remove(i);
+            if(holdingByLife.remove(old.player)!=old)throw new IllegalStateException("map holding life index");
+        }
+        /** Native setDecorationsDirty marks every current holding.
+         * A generation is the identical lazy predicate without a
+         * recipient-wide fanout on every framed-map absence removal.
+         * A successful decoration send alone acknowledges it. */
+        private void decorationsDirty(){
+            if(decorationGeneration==Long.MAX_VALUE){
+                for(var h:holders)h.shownGeneration=0;
+                decorationGeneration=1;
+            }else decorationGeneration++;
+        }
         private void remove(String key){decorations.remove(key);decorationsDirty();}
         private boolean nether(){return "minecraft:the_nether".equals(data.dimension());}
         private void mark(String name,Pose pose,OptionalLong time){
@@ -703,7 +727,7 @@ final class StockLockedMapDelivery {
             // actual level time, even on a map that doesn't track players.
             if(target!=null&&nether()&&!decorations.containsKey("+")&&
                     (current==null||current.gameTime().isEmpty()))return false;
-            if(find(carrier)==null)holders.add(new Holding(carrier,current==null?"":current.name()));
+            holding(carrier,current==null?"":current.name());
             // The native ordered removal deliberately advances past the next slot
             // after removal, including when its decoration was already absent.
             for(int i=0;i<holders.size();i++){
@@ -711,7 +735,7 @@ final class StockLockedMapDelivery {
                 // Native Carrier.seen uses the particular MapItem and its ID,
                 // even though MapData/holding state is shared by map ID.
                 boolean gone=h.player!=carrier&&!h.player.has(row.item(),id);
-                if(gone){holders.remove(i);remove(h.name);continue;}
+                if(gone){forget(i);remove(h.name);continue;}
                 var at=h.player==carrier?current:h.player.pose();
                 if(data.tracking()){
                     if(at==null)return false;
@@ -731,7 +755,7 @@ final class StockLockedMapDelivery {
         }
         boolean tickFrame(FrameCarrier recipient,Map<Carrier,FrameCarrier> all,boolean settled){
             var carrier=recipient.carrier();
-            if(find(carrier)==null)holders.add(new Holding(carrier,recipient.pose().name()));
+            holding(carrier,recipient.pose().name());
             // Native getHoldingPlayer then removes even an absent own icon
             // when the recipient doesn't hold a matching ordinary map.
             if(!recipient.hasMap())remove(recipient.pose().name());
@@ -741,7 +765,7 @@ final class StockLockedMapDelivery {
             if(!settled)for(int i=0;i<holders.size();i++){
                 var h=holders.get(i);
                 var other=all.get(h.player);
-                if(other==null){holders.remove(i);remove(h.name);still=false;continue;}
+                if(other==null){forget(i);remove(h.name);still=false;continue;}
                 if(other.pose().hidden()){
                     still=false;
                     if(h.player!=carrier)remove(h.name);
@@ -759,7 +783,7 @@ final class StockLockedMapDelivery {
             return new PlayMapPackets.ColorPatch(h.minX,h.minY,width,height,pixels);
         }
         boolean send(Holding h,Predicate<List<byte[]>> output)throws IOException{
-            boolean dirty=h.dirtyDecorations;
+            boolean dirty=h.shownGeneration!=decorationGeneration;
             boolean show=dirty&&h.decorationTick%5==0,pixelsDirty=h.pixelsDirty();
             if(!pixelsDirty&&!show){if(dirty)h.decorationTick++;return true;}
             List<byte[]> group;
@@ -773,7 +797,7 @@ final class StockLockedMapDelivery {
             h.sent=true;
             if(pixelsDirty)h.clearPixels();
             if(dirty)h.decorationTick++;
-            if(show)h.dirtyDecorations=false;
+            if(show)h.shownGeneration=decorationGeneration;
             return true;
         }
     }

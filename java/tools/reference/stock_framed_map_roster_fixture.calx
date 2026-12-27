@@ -1,0 +1,124 @@
+// Appended to the exact extracted native map methods by
+// reproduce-framed-map-roster.sh. Frame is always the actual pinned
+// unnamed ordinary filled_map stock stack, no plugin marks/names.
+const COUNT:usize=32
+const TURN_COUNT:usize=80
+struct Slot {
+    serial:i64=1
+    active:bool=true
+    hidden:bool=false
+    realm:i32=0
+    kind:i32=0
+}
+fn carrier(s:Slot,i:usize)->Carrier{
+    var maps=List<(String,i32)>()
+    if s.kind==1 { maps.push((String("minecraft:filled_map"),7)) }
+    else if s.kind==2 { maps.push((String("minecraft:ocean_monument_map"),7)) }
+    else if s.kind==3 { maps.push((String("minecraft:filled_map"),8)) }
+    return Carrier{entity:i32.wrap(i)+1,serial:s.serial,name:"P{i}",
+        dimension:if s.realm==0{String("minecraft:overworld")}else{String("minecraft:the_end")},
+        x:f64(i32.wrap(i)*2),z:f64(i32.wrap(i%9)),y_rot:f32.nearest(f64(i32.wrap(i)*11)),
+        maps:maps,hidden:s.hidden}
+}
+fn roster(slots:List<Slot>,order:List<usize>)->Carriers{
+    var out=Carriers()
+    for i in order{if slots[i].active{out.add(carrier(slots[i],i))}}
+    return out
+}
+fn varint(bytes:mut List<u8>,value:i32){
+    var v=u32.wrap(value)
+    while v>=128{bytes.push(u8.wrap((v&127)|128));v=v>>7}
+    bytes.push(u8.wrap(v))
+}
+fn hex(bytes:List<u8>)->String{
+    let digits:[rune;16]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
+    var out=String()
+    for b in bytes {out.push(digits[usize(b/16)]);out.push(digits[usize(b%16)])}
+    return out
+}
+// Native MapSent, encoded in the pinned protocol/play.calx fields:
+// varint packet/map, scale, locked, optional unnamed decoration list,
+// then MapPixels optional rectangle and length-prefixed byte array.
+// This small source-format writer avoids building the native server/network.
+fn wire(sent:MapSent?)->String{
+    let m=sent else return String("-")
+    var bytes=List<u8>();varint(mut bytes,MAP_PACKET);varint(mut bytes,7)
+    bytes.push(u8.wrap(m.scale));bytes.push(if m.locked{1u8}else{0u8})
+    if let shown=m.decorations{
+        bytes.push(1u8);varint(mut bytes,i32.wrap(shown.len()))
+        for d in shown{
+            assert(d.name==none,"named map fixture")
+            varint(mut bytes,d.kind)
+            bytes.push(u8.wrap(d.x));bytes.push(u8.wrap(d.y));bytes.push(u8.wrap(d.rot));bytes.push(0u8)
+        }
+    }else{bytes.push(0u8)}
+    if let p=m.patch{
+        bytes.push(u8.wrap(p.width));bytes.push(u8.wrap(p.height));bytes.push(u8.wrap(p.x));bytes.push(u8.wrap(p.y))
+        varint(mut bytes,i32.wrap(p.colors.len()))
+        for b in p.colors{bytes.push(b)}
+    }else{bytes.push(0u8)}
+    return hex(bytes)
+}
+fn initial()->MapData{
+    var d=MapData.fresh(0.0,0.0,0,true,false,String("minecraft:overworld"));d.locked=true
+    for i in 0usize..16384{d.colors[i]=u8.wrap(i*73+11)}
+    // Identical canonical saved-frame read loop for the physical
+    // Java fixture: saved entity99 at the actual fixed anchor.
+    d.frames.insert(frame_key(4,64,4),Frame{x:4,y:64,z:4,rotation:180,entity:99})
+    d.add_decoration(FRAME,false,0,String("frame-99"),4.0,4.0,180.0,none)
+    return d
+}
+pub fn main(){
+    var fields=JavaHashMap<String,Tag>();fields.insert(String("id"),Tag.Str(String("minecraft:filled_map")))
+    var components=JavaHashMap<String,Tag>();components.insert(String("minecraft:map_id"),Tag.Int(7))
+    fields.insert(String("components"),Tag.Compound(components))
+    let stack=Tag.Compound(fields)
+    var short=initial();var long=short.copy()
+    var slots=List<Slot>();var order=List<usize>()
+    for i in 0..COUNT{
+        slots.push(Slot{kind:i32.wrap(i%4)});order.push(i)
+    }
+    // Seed real ordinary holder marks as well as the saved frame, so
+    // wrong item/ID, hidden and retired lifetimes have icons to remove.
+    let first=roster(slots,order)
+    for i in order{
+        if slots[i].kind!=1{continue}
+        let p=carrier(slots[i],i)
+        _=short.tick_carried_by(p.copy(),stack,7,first,0,none)
+        _=long.tick_carried_by(p.copy(),stack,7,first,0,none)
+        let a=wire(short.update_for(p.entity,p.serial));let b=wire(long.update_for(p.entity,p.serial))
+        assert(a==b,"ordinary {i}");println("ordinary {i} {p.serial} {a}")
+    }
+    var skipped=0usize
+    for t in 0..TURN_COUNT{
+        if t>=40{
+            for i in 0..COUNT{
+                if (t*7+i*13)%53==0 { slots[i].active=not slots[i].active }
+                if (t*11+i*3)%41==0 { slots[i].hidden=not slots[i].hidden }
+                if (t*5+i*7)%37==0 { slots[i].kind=(slots[i].kind+1)%4 }
+                if (t*3+i*17)%59==0 { slots[i].realm=1-slots[i].realm }
+                if (t*17+i*11)%97==0 {
+                    slots[i].serial+=1
+                    for j in 0..order.len(){if order[j]==i{_=order.remove(j);break}}
+                    order.push(i)
+                }
+            }
+        }
+        let all=roster(slots,order)
+        let frame=some((101,(4,64,4),90))
+        var settled=false
+        for i in order{
+            // Existing stock Java audience only: currently active
+            // registered lives in the frame's actual dimension.
+            if not slots[i].active or slots[i].realm!=0{continue}
+            let p=carrier(slots[i],i)
+            if settled {skipped+=1}
+            settled=short.tick_carried_by(p.copy(),stack,7,all,i64.wrap(t*10),frame,settled)
+            _=long.tick_carried_by(p.copy(),stack,7,all,i64.wrap(t*10),frame)
+            let a=wire(short.update_for(p.entity,p.serial));let b=wire(long.update_for(p.entity,p.serial))
+            assert(a==b,"settled versus full native roster {t}/{i}/{p.serial}")
+            println("frame {t} {i} {p.serial} {a}")
+        }
+    }
+    assert(skipped>1000,"native settled path was skipped {skipped} times")
+}
