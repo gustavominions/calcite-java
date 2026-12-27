@@ -176,7 +176,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         saved=Map.copyOf(byPosition);
         var centerInput=saved.get(center);
         savedTerrain=centerInput!=null&&LegacyProtoCompletion.savedPrefix(centerInput,level.minY(),level.height()/16);
-        boolean early=centerInput!=null&&LegacyProtoCompletion.earlyRetrogenInput(centerInput,level.minY(),level.height()/16);
+        boolean guardedPreTerrain=centerInput!=null&&LegacyProtoCompletion.guardedPreTerrainInput(centerInput,level.minY(),level.height()/16);
         boolean reached=savedTerrain&&LegacyProtoCompletion.reachedLegacyDecoration(centerInput,level.minY(),level.height()/16);
         if(reached&&structureCheck!=null)throw new UnsupportedOperationException("marker-free legacy decoration needs unstructured stock generation");
         if(savedTerrain&&(LegacyProtoCompletion.parkedNeedsSpawnProof(centerInput)||reached)
@@ -200,21 +200,23 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);
         for(var pos:required){
             var doc=saved.get(pos);
-            if(doc!=null&&!SavedTerrainColumns.full(doc)&&LegacyProtoCompletion.parkedNeedsSpawnProof(doc)
-                    &&doc.status().map(v->v.replace("minecraft:","")).filter(v->Set.of("empty","noise_biomes").contains(v)).isPresent()
-                    &&(!pos.equals(center)||!early||structureCheck!=null||!name.equals("minecraft:overworld")
-                    ||!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
-                throw new UnsupportedOperationException("pre-terrain retrogen still requires its stock initial-mob generation proof");
+            if(doc!=null&&LegacyProtoCompletion.preTerrainStage(doc)
+                    &&doc.tag().children().get("retrogen") instanceof CompoundTag marker
+                    &&marker.children().get("has_below_zero_retrogen") instanceof calcite.wire.NbtCodec.ByteTag flag&&flag.value()!=0
+                    &&(LegacyProtoCompletion.parkedNeedsSpawnProof(doc)||!LegacyProtoCompletion.supported(doc))
+                    &&(!pos.equals(center)||!guardedPreTerrain||structureCheck!=null||!name.equals("minecraft:overworld")
+                    ||LegacyProtoCompletion.parkedNeedsSpawnProof(doc)&&!LegacyProtoCompletion.initialStockSpawnEmpty(seed,center)))
+                throw new UnsupportedOperationException("pre-terrain retrogen still requires its stock initial-mob generation proof or admitted source");
         }
         if(!suppliedBases.isEmpty()&&!suppliedBases.keySet().containsAll(required))
             throw new IllegalArgumentException("incomplete immutable terrain base receipt");
-        if(early)for(var pos:required)if(!pos.equals(center)){
+        if(guardedPreTerrain)for(var pos:required)if(!pos.equals(center)){
             var doc=saved.get(pos);
             if(doc==null||!SavedTerrainColumns.full(doc)
                     ||!LegacyProtoCompletion.emptyStructures(doc.tag().children().get("structures"))
                     ||doc.tag().children().get("block_entities")!=null
                     &&!(doc.tag().children().get("block_entities") instanceof calcite.wire.NbtCodec.ListTag list&&list.elements().isEmpty()))
-                throw new UnsupportedOperationException("early retrogen needs a plain FULL dependency at "+pos);
+                throw new UnsupportedOperationException("guarded retrogen needs a plain FULL dependency at "+pos);
         }
         var writable=new java.util.HashSet<ChunkPos>();
         if(!savedTerrain&&!saved.containsKey(center)&&structureCheck==null) {
@@ -455,7 +457,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
             var blender=blender(p);
             boolean retro=retrogen(doc);
             if(retro&&(!rerunsBiomes(doc)||doc.tag().children().get("blending_data") instanceof CompoundTag
-                    &&doc.status().orElse("").replace("minecraft:","").equals("noise_biomes")))
+                    &&Set.of("noise_biomes","biomes").contains(doc.status().orElse("").replace("minecraft:",""))))
                 return SavedTerrainColumns.quarts(doc,level);
             if(blender.empty()&&!retro) return biomes.quartPalettes(p,level.minY(),level.height());
             var registry=VanillaWorldRegistries.v26_4_1().biomes();
@@ -494,8 +496,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         // The constructor separately admits early pre-terrain inputs only with
         // the stock original-mob proof; the new decoration is below zero.
         return Set.of("features","initialize_light","light").contains(status)
-                &&document.status().map(s->s.replace("minecraft:",""))
-                .filter(s->Set.of("empty","noise_biomes","terrain","features","initialize_light").contains(s)).isPresent();
+                &&(LegacyProtoCompletion.preTerrainStage(document)||document.status().map(s->s.replace("minecraft:",""))
+                .filter(s->Set.of("terrain","features","initialize_light").contains(s)).isPresent());
     }
 
     private static boolean rerunsBiomes(ChunkNbtDocument document) {

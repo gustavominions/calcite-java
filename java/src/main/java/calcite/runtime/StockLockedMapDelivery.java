@@ -315,7 +315,7 @@ final class StockLockedMapDelivery {
      * banner-check capability, not a pixel-only lambda. */
     private boolean unlockedBannerPartner(int id,StockMapScaling.MapData before,StockMapScaling.MapData after,
             MapState held,StockPlayInventoryOwner actor,StockDryMapRaster.Banner banner){
-        if(held==null||held.data!=before||held.partialSavedProjection||!managedDrawOwners(id,after))return false;
+        if(held==null||held.data!=before||held.partialSavedProjection||!ordinaryDrawOwners(id,after))return false;
         boolean checks=!after.dimension().equals("minecraft:the_nether");
         for(var c:carriers){
             if(checks&&possibleHandDraw(id,after,c.inventory,c.inPlay,c::pose)&&
@@ -378,7 +378,11 @@ final class StockLockedMapDelivery {
                 (offhand==null||offhand.id()!=id||offhand.target()==null&&!offhand.unsupportedNamed());
     }
     private boolean managedDrawOwners(int id,StockMapScaling.MapData data){
-        if(!data.tracking()||!data.dryRasterSource()||unknownFrameObservation||unmanagedFrameMaps.contains(id))
+        // Managed frame drawing remains strictly tracking-only.
+        return data.tracking()&&ordinaryDrawOwners(id,data);
+    }
+    private boolean ordinaryDrawOwners(int id,StockMapScaling.MapData data){
+        if(!data.dryRasterSource()||unknownFrameObservation||unmanagedFrameMaps.contains(id))
             return false;
         for(var c:carriers)
             if(possibleHandDraw(id,data,c.inventory,c.inPlay,c::pose)&&!compatibleDrawingCarrier(id,data,c))return false;

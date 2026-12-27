@@ -40,7 +40,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
 
     private enum Kind { NOISE, FLAT, DEBUG }
     private final CompoundTag settings;
-    private final String dimension, noise;
+    private final String dimension, noise, dimensionType;
     private final long seed;
     private final NoiseTerrain.Level level;
     private final boolean sky, structures;
@@ -86,7 +86,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         structures=flag(data.getOrDefault("generate_structures",data.get("generate_features")),true);
         var dimensions=compound(data.get("dimensions"));
         var stem=compound(dimensions.children().get(this.dimension));
-        String type=string(stem.children().get("type"));
+        String type=string(stem.children().get("type"));dimensionType=type;
         var bounds=resolved==null?switch(type) {
             case "minecraft:overworld","minecraft:overworld_caves" -> new NoiseTerrain.Level(-64,384);
             case "minecraft:the_nether","minecraft:the_end" -> new NoiseTerrain.Level(0,256);
@@ -226,8 +226,8 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     /** Start a cohort using read-only saved chunks for legacy blending and terrain dependencies. */
     public Cohort begin(ChunkPos pos,Collection<ChunkNbtDocument> neighbors) throws IOException {
         Objects.requireNonNull(pos);
-        if(!earlyRetrogenOwner()&&neighbors.stream().anyMatch(d->d.position().equals(pos)
-                &&LegacyProtoCompletion.earlyRetrogenInput(d,level.minY(),level.height()/16)))
+        if(!guardedPreTerrainOwner()&&neighbors.stream().anyMatch(d->d.position().equals(pos)
+                &&LegacyProtoCompletion.guardedPreTerrainInput(d,level.minY(),level.height()/16)))
             throw new UnsupportedOperationException("pre-terrain retrogen requires its stock overworld generation owner");
         if(kind==Kind.NOISE&&!neighbors.isEmpty())
             return FreshStockDecoration.open(pos,noise,seed,level,source,surfaces,carvers,facts,
@@ -235,14 +235,15 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return begin(pos);
     }
 
-    private boolean earlyRetrogenOwner(){
-        return kind==Kind.NOISE&&dimension.equals("minecraft:overworld")&&sky&&!structures&&noise.equals("minecraft:overworld");
+    private boolean guardedPreTerrainOwner(){
+        return kind==Kind.NOISE&&dimension.equals("minecraft:overworld")&&dimensionType.equals("minecraft:overworld")
+                &&sky&&!structures&&noise.equals("minecraft:overworld");
     }
 
     @Override public Cohort resume(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException {
         if(kind!=Kind.NOISE||neighbors.stream().noneMatch(d->d.position().equals(pos)
                 &&(LegacyProtoCompletion.supported(d)||LegacyProtoCompletion.savedPrefix(d,level.minY(),level.height()/16)
-                ||earlyRetrogenOwner()&&LegacyProtoCompletion.earlyRetrogenInput(d,level.minY(),level.height()/16))))
+                ||guardedPreTerrainOwner()&&LegacyProtoCompletion.guardedPreTerrainInput(d,level.minY(),level.height()/16))))
             throw new IOException("legacy protochunk requires its saved noise neighborhood");
         return begin(pos,neighbors);
     }

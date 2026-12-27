@@ -436,6 +436,171 @@ public final class InterruptedBelowZeroRetrogenTest {
                 +"staleness/withdrawal/partial neighbor, foreign owner, four malformed sources and positive mob seed refused");
     }
 
+    private static ChunkNbtDocument addedStage(ChunkNbtDocument source,String stage,String target){
+        var fields=new LinkedHashMap<>(RETRO.children());
+        fields.put("target_status",new StringTag("minecraft:"+target));
+        var order=List.of("structure_starts","structure_references","noise_biomes","biomes","terrain",
+                "features","initialize_light","light","spawn","full");
+        // The original EMPTY marker may remain intact as the saved prefix
+        // progresses; a saved BIOMES stage must retain its noise quarts even
+        // when the original rerun interval still includes BIOMES.
+        fields.put("statuses_to_rerun",new ListTag(8,order.subList(0,order.indexOf(target)+1).stream()
+                .map(n->(Tag)new StringTag("minecraft:"+n)).toList()));
+        return with(with(source,"status",new StringTag("minecraft:"+stage)),"retrogen",new CompoundTag(fields));
+    }
+
+    /** Native saved_of admits all statuses before TERRAIN. Distinct saved
+     * quart palettes make a read-vs-regenerate regression observable. */
+    private static void additionalPreTerrainStages(Path root,SurfaceAssets surfaces,CarverAssets carvers,Path facts)throws Exception{
+        var folder=root.resolve("dimensions/minecraft/overworld/region");
+        var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
+        var halo=new HashMap<ChunkPos,byte[]>();
+        for(var pos:required)if(!pos.equals(CENTER)){write(folder,input(pos,false));halo.put(pos,read(folder,pos));}
+        int plains=REG.biomes().decode(new StringTag("minecraft:plains")),ocean=REG.biomes().decode(new StringTag("minecraft:ocean"));
+        var old=input(CENTER,true);
+        for(int y=-4;y<20;y++){
+            var sec=old.section(y).orElseThrow();
+            var quart=sec.palette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes()).orElseThrow();
+            if(y<0){
+                sec=sec.withPalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates(),
+                        new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,REG.blockStates().size(),0));
+                // Distinct old cave-range quart; it is deliberately not one
+                // of the five retained fresh cave biomes.
+                quart.set(1,1,1,ocean);
+            }
+            sec=sec.withPalette(RuntimePalette.Kind.NOISE_BIOMES,REG.biomes(),quart)
+                    .withPalette(RuntimePalette.Kind.BIOMES,REG.biomes(),new RuntimePalette(RuntimePalette.Kind.BIOMES,REG.biomes().size(),plains));
+            old=old.withSection(sec);
+        }
+        settings(root,true);
+        int exact=0,quarts=0;var references=new HashMap<String,FreshStockLighting.Full>();
+        for(String stage:List.of("structure_starts","structure_references","biomes")){
+            FreshStockLighting.Full baseline=null;
+            boolean retained=stage.equals("biomes");
+            for(String target:List.of("spawn","features","initialize_light","light")){
+                var source=addedStage(old,stage,target);
+                assert LegacyProtoCompletion.guardedPreTerrainInput(source,-64,24)
+                        &&LegacyProtoCompletion.earlyRetrogenInput(source,-64,24)==!target.equals("spawn");
+                write(folder,source);FreshStockLighting.Full result;
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    assert disk.borderProbe().orElseThrow().inspect(CENTER) instanceof TicketedStockChunks.TerrainInput;
+                    var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                    var co=(FreshStockDecoration)resumed.cohort();var observed=co.quart(CENTER);
+                    for(int y=-4;y<20;y++)for(int x=0;x<4;x++)for(int q=0;q<4;q++)for(int z=0;z<4;z++){
+                        int expected=retained&&y<0&&x==1&&q==1&&z==1?ocean:plains;
+                        assert observed.get(y+4).get(x,q,z)==expected:"wrong saved/generated quart at "+stage+":"+y+","+x+","+q+","+z;
+                        quarts++;
+                    }
+                    int passes=0;
+                    for(;;){if(CENTER.equals(co.nextDecoration()))passes++;if(!co.advance())break;}
+                    assert passes==1;
+                    result=resumed.finish().save(co.take().orElseThrow()).orElseThrow();
+                    var savedQuarts=SavedTerrainColumns.quarts(result.document(),LEVEL);
+                    for(int y=0;y<24;y++)for(int i=0;i<64;i++)assert savedQuarts.get(y).get(i)==observed.get(y).get(i);
+                    int[] before=SavedTerrainColumns.blocks(source,LEVEL),after=SavedTerrainColumns.blocks(result.document(),LEVEL);
+                    assert !Arrays.equals(before,after);
+                    for(int i=64*256;i<after.length;i++)assert before[i]==after[i];
+                }
+                assert Arrays.equals(result.document().bytes(),read(folder,CENTER));
+                if(target.equals("spawn")){
+                    baseline=result;references.put(stage,baseline);
+                    System.out.println("pre-terrain "+stage+" saved-quart cut: "+result.document().bytes().length
+                            +" FULL / "+result.packet().encode().length+" packet bytes; retained old lower quarts="+retained);
+                }else{
+                    assert Arrays.equals(baseline.document().bytes(),result.document().bytes())
+                            &&Arrays.equals(baseline.packet().encode(),result.packet().encode());
+                    exact++;
+                }
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    var cold=disk.load(CENTER).orElseThrow();
+                    assert Arrays.equals(result.document().bytes(),cold.document().bytes())
+                            &&Arrays.equals(result.packet().encode(),cold.packet().encode());
+                }
+                for(var row:halo.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+            }
+        }
+        assert exact==9&&quarts==18432;
+        assert Arrays.equals(references.get("structure_starts").document().bytes(),references.get("structure_references").document().bytes());
+        assert !Arrays.equals(references.get("biomes").document().bytes(),references.get("structure_starts").document().bytes());
+        // In the native job a past-SPAWN marker bypasses the initial-mob
+        // draw, whereas an earlier target under this same seed still owes it.
+        settings(root,false);
+        for(String stage:List.of("structure_starts","structure_references","biomes")){
+            FreshStockLighting.Full expected=null;
+            for(String target:List.of("spawn","full")){
+                var source=addedStage(old,stage,target);write(folder,source);
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                    while(resumed.cohort().advance()){}
+                    var baseline=resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow();
+                    if(expected==null)expected=baseline;
+                    else assert Arrays.equals(expected.document().bytes(),baseline.document().bytes())
+                            &&Arrays.equals(expected.packet().encode(),baseline.packet().encode());
+                }
+                var parked=ChunkNbtDocument.read(parkThroughBorder(root,folder,surfaces,carvers,facts,source,new ChunkPos(1,0),0));
+                assert parked.status().orElseThrow().equals("minecraft:initialize_light")
+                        &&parked.tag().children().get("retrogen").equals(source.tag().children().get("retrogen"));
+                try(var owner=SavedWorldStart.open(root)){
+                    var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                    var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                    var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                    for(;;){assert resumed.cohort().nextDecoration()==null;if(!resumed.cohort().advance())break;}
+                    var result=resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow();
+                    assert result.document().status().orElseThrow().equals("minecraft:full")&&!result.document().tag().children().containsKey("retrogen");
+                    assert Arrays.equals(expected.document().bytes(),result.document().bytes())
+                            &&Arrays.equals(expected.packet().encode(),result.packet().encode())
+                            &&Arrays.equals(result.document().bytes(),read(folder,CENTER));
+                }
+                for(var row:halo.entrySet())assert Arrays.equals(row.getValue(),read(folder,row.getKey()));
+            }
+            var early=addedStage(old,stage,"light");
+            assert Arrays.equals(early.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,early,new ChunkPos(1,0),0));
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                assert disk.borderProbe().orElseThrow().inspect(CENTER)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("positive unspawned stage accepted");}
+                catch(IOException refused){}
+            }
+            assert Arrays.equals(early.bytes(),read(folder,CENTER));
+        }
+        settings(root,true);
+        var valid=addedStage(old,"biomes","light");
+        write(folder,valid);
+        try(var owner=SavedWorldStart.open(root)){
+            var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+            var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+            var copied=new LinkedHashMap<>(generator.settings().children());
+            var dims=new LinkedHashMap<>(((CompoundTag)copied.get("dimensions")).children());
+            var stem=new LinkedHashMap<>(((CompoundTag)dims.get(DIM)).children());
+            stem.put("type",new StringTag("fixture:overworld_like"));dims.put(DIM,new CompoundTag(stem));
+            copied.put("dimensions",new CompoundTag(dims));
+            var custom=StockWorldGeneration.open(new CompoundTag(copied),DIM,surfaces,carvers,facts,null,BOUNDS);
+            try{custom.resume(CENTER,disk.neighbors(CENTER));throw new AssertionError("foreign dimension type admitted");}
+            catch(IOException refused){}
+            try{custom.begin(CENTER,disk.neighbors(CENTER));throw new AssertionError("foreign direct begin admitted");}
+            catch(UnsupportedOperationException refused){}
+        }
+        var noBlocks=valid.section(-4).orElseThrow();
+        var without=new LinkedHashMap<>(noBlocks.tag().children());without.remove("block_states");
+        var noBiome=new LinkedHashMap<>(noBlocks.tag().children());noBiome.remove("biomes");
+        var unsupported=List.of(with(valid,"structures",new CompoundTag(Map.of("starts",new CompoundTag(Map.of(
+                "minecraft:shipwreck",new CompoundTag(Map.of("id",new StringTag("minecraft:shipwreck")))))))),
+                valid.withSection(new ChunkSectionNbt(new CompoundTag(without))),
+                valid.withSection(new ChunkSectionNbt(new CompoundTag(noBiome))));
+        for(var doc:unsupported){
+            assert !LegacyProtoCompletion.guardedPreTerrainInput(doc,-64,24);
+            assert Arrays.equals(doc.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,doc,new ChunkPos(1,0),0));
+        }
+        System.out.println("three native preterrain statuses: "+quarts+" exact quart values and saved output grids, nine early-target FULL comparisons, six past-SPAWN positive-seed exact parks, unspawned/foreign type/structure/palette controls refused");
+    }
+
     public static void main(String[] args)throws Exception{
         nativeSpawnCut();
         var surfaces=SurfaceAssets.open(Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_SURFACE_ASSETS"))));
@@ -445,6 +610,7 @@ public final class InterruptedBelowZeroRetrogenTest {
         try {
             SavedWorldStartTest.setUp(root);
             if(args.length==1&&args[0].equals("early")){preTerrainTargets(root,surfaces,carvers,facts);return;}
+            if(args.length==1&&args[0].equals("stages")){additionalPreTerrainStages(root,surfaces,carvers,facts);return;}
             settings(root,false);
             var folder=root.resolve("dimensions/minecraft/overworld/region");
             var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(CENTER,1));
@@ -1029,6 +1195,7 @@ public final class InterruptedBelowZeroRetrogenTest {
                 assert Arrays.equals(reachedLight.bytes(),read(folder,CENTER));
             }
             preTerrainTargets(root,surfaces,carvers,facts);
+            additionalPreTerrainStages(root,surfaces,carvers,facts);
             assert admitted==6&&rejected==3;
             System.out.println("CAL-3243 past-features/pre-SPAWN: six physical earlier-target resumes exact "+safeFull.bytes().length+" FULL bytes, three reached-target refusals, unproved seed refused by disk and direct generation");
         }finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}

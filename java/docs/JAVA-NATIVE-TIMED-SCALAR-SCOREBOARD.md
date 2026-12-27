@@ -48,3 +48,5 @@ missing/empty, generic/all-mark and before-image/witness refusals
 preserve the source. This is a guarded source-derived physical Java
 fixture, not a native executable or power-loss claim. Teams, rich
 formats/criteria and broader saved-data/journal origins remain out.
+
+Follow-up: [plain default-policy teams](JAVA-NATIVE-TIMED-PLAIN-TEAMS.md) now admits the guarded literal team rows and color sidebar slots in the same exact scoreboard witness. Other teams, rich content and non-default policy remain out.

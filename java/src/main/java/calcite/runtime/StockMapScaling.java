@@ -406,7 +406,11 @@ public final class StockMapScaling implements IntFunction<Integer> {
             if(locked||!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
                     contents.marks()!=null)return false;
             if(contents.frames()==null&&contents.banners()==null)return true;
-            if(!replaceableFrameSource())return false;
+            // Native drawing does not depend on trackingPosition.
+            // The ordinary nontracking owner can preserve a canonical
+            // banner index only, never a saved or physical frame index.
+            if(tracking){if(!replaceableFrameSource())return false;}
+            else if(contents.frames()!=null||!canonicalFrameBanners())return false;
             return contents.banners()==null||dimension.equals("minecraft:the_nether")||bannerCount()<=7;
         }
         List<StockDryMapRaster.Banner> rasterBanners(){
@@ -474,7 +478,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
          * index only, no frame/guest rows. ≤7 raw rows retain the native
          * default 16-bin order across both insertion and removal. */
         public boolean literalBannerToggleSource(){
-            if(!locked&&(!tracking||!dryRasterSource())||contents.frames()!=null||contents.marks()!=null||
+            if(!locked&&!dryRasterSource()||contents.frames()!=null||contents.marks()!=null||
                     !Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
                     !canonicalFrameBanners()||bannerCount()>7)return false;
             if(contents.banners()!=null)for(var raw:((ListTag)contents.banners()).elements()){

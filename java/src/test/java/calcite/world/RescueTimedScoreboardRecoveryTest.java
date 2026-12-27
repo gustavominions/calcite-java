@@ -31,42 +31,72 @@ public final class RescueTimedScoreboardRecoveryTest {
             direct(root.resolve("empty-scoreboard"),98_000,true);
             sourceSparse(root.resolve("source-sparse-earlier"),98_000);sourceSparse(root.resolve("source-sparse-later"),100_000);
             resumed(root.resolve("resume"),false);resumed(root.resolve("mixed-command"),true);
+            for(long time:List.of(98_000L,99_000L,100_000L))teamDirect(root.resolve("teams-"+time),time,false,false);
+            teamDirect(root.resolve("teams-empty"),98_000,true,false);
+            teamDirect(root.resolve("teams-only"),98_000,false,true);
+            allTeamColors(root.resolve("team-colors"));
+            resumed(root.resolve("teams-resume"),false,true);resumed(root.resolve("teams-mixed-command"),true,true);
             for(String kind:List.of("teams","rich","criteria","duplicate-objective","orphan-score","numeric-score","display",
                     "journal-rich","missing","empty","other","all","unknown","unknown-retained","unknown-after-apply",
-                    "lost-before-image","changed-before-image","witness"))refused(root.resolve(kind),kind);
+                    "lost-before-image","changed-before-image","witness","team-duplicate","team-duplicate-member",
+                    "team-rich","team-color","team-policy","team-members","team-slot","journal-team-policy"))
+                refused(root.resolve(kind),kind);
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
-        System.out.println("RescueTimedScoreboardRecoveryTest: actual scalar objective/score/display writes; exact earlier/equal/later, empty and source-sparse copy/cold packets, persisted mixed command cut, 18 strict shape/integrity refusals");
+        System.out.println("RescueTimedScoreboardRecoveryTest: actual scalar objective/score/display writes; exact earlier/equal/later, empty and source-sparse copy/cold packets, plain default-policy teams and all 16 color slots, persisted mixed command cuts, 26 strict shape/integrity refusals");
     }
     private static void run(StockScoreboardCommands scores,String command)throws IOException{
         check(scores.execute(command,4,true,null,List.of(),ACCESS).isPresent(),"actual scoreboard command refused "+command);
     }
     private static Fixture fixture(Path parent,long mtime,boolean mixed,boolean emptyFinal)throws Exception{
+        return fixture(parent,mtime,mixed,emptyFinal,false,false);
+    }
+    private static Fixture fixture(Path parent,long mtime,boolean mixed,boolean emptyFinal,boolean teams,boolean teamsOnly)throws Exception{
         Path world=Files.createDirectories(parent.resolve("world")),logs=Files.createDirectory(parent.resolve("rescue"));
         SavedWorldStartTest.setUp(world);
         var old=new LinkedHashMap<String,byte[]>();var next=new LinkedHashMap<String,byte[]>();
-        List<byte[]> oldPackets,nextPackets;
+        List<byte[]> oldPackets,nextPackets;int batches=mixed?2:0;
         try(var owner=SavedWorldStart.openWithRescueJournal(world,logs,"world",16L<<20)){
             var command=mixed?owner.stockCommandStorage(world):null;
             if(command!=null){owner.rescueTick(10);command.write("fixture","score",EARLY);old.put(COMMAND,Files.readAllBytes(world.resolve(COMMAND)));}
             var scores=StockScoreboardCommands.open(owner);owner.rescueTick(11);
-            for(String cmd:List.of("scoreboard objectives add points dummy","scoreboard objectives add reserve dummy",
-                    "scoreboard players set peer points 7","scoreboard players set #fake reserve -2",
-                    "scoreboard objectives setdisplay sidebar points","scoreboard objectives setdisplay list reserve"))run(scores,cmd);
-            old.put(KEY,Files.readAllBytes(world.resolve(KEY)));oldPackets=scores.snapshot();
+            if(!teamsOnly){
+                var scalar=List.of("scoreboard objectives add points dummy","scoreboard objectives add reserve dummy",
+                        "scoreboard players set peer points 7","scoreboard players set #fake reserve -2",
+                        "scoreboard objectives setdisplay sidebar points","scoreboard objectives setdisplay list reserve");
+                for(String cmd:scalar)run(scores,cmd);batches+=scalar.size();
+            }
+            if(teams){
+                var team=List.of("team add red \"Red Team\"","team add blue \"Blue Team\"",
+                        "team join red Alice","team join red #Aa","team join red #BB","team join blue bob",
+                        "team modify red color red","team modify blue color dark_blue",
+                        "team modify red prefix \"[R] \"","team modify blue suffix \" [B]\"");
+                for(String cmd:team)run(scores,cmd);batches+=team.size();
+                if(!teamsOnly){run(scores,"scoreboard objectives setdisplay sidebar.team.red points");batches++;}
+            }
+            old.put(KEY,Files.readAllBytes(world.resolve(KEY)));oldPackets=scores.joinSnapshot();
             if(command!=null){owner.rescueTick(20);command.write("fixture","score",LATE);next.put(COMMAND,Files.readAllBytes(world.resolve(COMMAND)));}
             owner.rescueTick(21);
-            if(emptyFinal){
-                run(scores,"scoreboard objectives remove points");run(scores,"scoreboard objectives remove reserve");
-            }else{
-                run(scores,"scoreboard players add peer points 2");
-                // Native canonical Score.Tag omits the zero default.
-                run(scores,"scoreboard players set #fake reserve 0");
+            if(!teamsOnly){
+                if(emptyFinal){
+                    run(scores,"scoreboard objectives remove points");run(scores,"scoreboard objectives remove reserve");
+                }else{
+                    run(scores,"scoreboard players add peer points 2");
+                    // Native canonical Score.Tag omits the zero default.
+                    run(scores,"scoreboard players set #fake reserve 0");
+                }
+                batches+=2;
             }
-            next.put(KEY,Files.readAllBytes(world.resolve(KEY)));nextPackets=scores.snapshot();
+            if(teams){
+                var changes=emptyFinal?List.of("team remove red","team remove blue"):
+                        List.of("team join blue Alice","team modify blue color reset",
+                                "team modify red displayName \"Ruby\"","team modify red suffix \"!\"");
+                for(String cmd:changes)run(scores,cmd);batches+=changes.size();
+            }
+            next.put(KEY,Files.readAllBytes(world.resolve(KEY)));nextPackets=scores.joinSnapshot();
         }
-        check(oldPackets.size()>=6&&(emptyFinal?nextPackets.isEmpty():!nextPackets.isEmpty()),"actual scoreboard packet projection incomplete");
+        check(oldPackets.size()>=(teamsOnly?2:6)&&(emptyFinal?nextPackets.isEmpty():!nextPackets.isEmpty()),"actual scoreboard packet projection incomplete");
         byte[] journal=Files.readAllBytes(logs.resolve(LOG)),level=Files.readAllBytes(world.resolve("level.dat"));
-        var read=RescueJournalFrames.read(journal);check(read.problem()==null&&read.torn()==0&&read.batches().size()==(mixed?10:8),"actual scoreboard journal batch count");
+        var read=RescueJournalFrames.read(journal);check(read.problem()==null&&read.torn()==0&&read.batches().size()==batches,"actual scoreboard journal batch count");
         var latest=new LinkedHashMap<String,byte[]>();
         for(var frame:read.batches())for(var row:frame.records())latest.put(row.key(),row.payload());
         for(var row:next.entrySet())check(Arrays.equals(row.getValue(),latest.get(row.getKey())),"actual scoreboard after-image missing");
@@ -92,7 +122,7 @@ public final class RescueTimedScoreboardRecoveryTest {
     }
     private static void verify(Fixture f,Path world,SavedWorldStart owner)throws IOException{
         for(var key:f.old.keySet())check(Arrays.equals((f.older.contains(key)?f.old:f.next).get(key),Files.readAllBytes(world.resolve(key))),"wrong scalar scoreboard file "+key);
-        packets(f.older.contains(KEY)?f.oldPackets:f.nextPackets,StockScoreboardCommands.open(owner).snapshot());
+        packets(f.older.contains(KEY)?f.oldPackets:f.nextPackets,StockScoreboardCommands.open(owner).joinSnapshot());
         if(f.old.containsKey(COMMAND))check(owner.stockCommandStorage(world).read("fixture","score").equals(LATE),"mixed command read differs");
         check(Arrays.equals(f.level,Files.readAllBytes(world.resolve("level.dat"))),"level changed");
         check(Arrays.equals((f.older.contains(KEY)?f.old:f.next).get(KEY),Files.readAllBytes(world.resolve(KEY))),"scoreboard read rewrote file");
@@ -116,6 +146,53 @@ public final class RescueTimedScoreboardRecoveryTest {
         try(var owner=SavedWorldStart.open(copy)){verify(f,copy,owner);}
         check(Arrays.equals(f.old.get(KEY),Files.readAllBytes(f.world.resolve(KEY)))&&Arrays.equals(f.journal,Files.readAllBytes(f.log)),"copy mutated source");
         start(f);archive(f);
+    }
+    private static void teamDirect(Path parent,long mtime,boolean empty,boolean teamsOnly)throws Exception{
+        var f=fixture(parent,mtime,false,empty,true,teamsOnly);preview(f);var copy=parent.resolve("copy");
+        check(OfflineWorldRecovery.recover(f.world,f.logs,copy,"world",120).files()==(mtime>MARK.toMillis()?0:1),"team copy count differs");
+        try(var owner=SavedWorldStart.open(copy)){verify(f,copy,owner);}
+        check(Arrays.equals(f.old.get(KEY),Files.readAllBytes(f.world.resolve(KEY)))&&Arrays.equals(f.journal,Files.readAllBytes(f.log)),"team copy mutated source");
+        start(f);archive(f);
+    }
+    /** Each native color and sidebar color slot is an actual stock command
+     * save in the one marked ordinary journal. The retained primary also
+     * spells the recognized true/default team policy explicitly, to prove
+     * we do not need to normalize those bytes during cold recovery. */
+    private static void allTeamColors(Path parent)throws Exception{
+        Path world=Files.createDirectories(parent.resolve("world")),logs=Files.createDirectory(parent.resolve("rescue"));
+        SavedWorldStartTest.setUp(world);byte[] old,next;List<byte[]> oldPackets,nextPackets;
+        var colors=List.of("black","dark_blue","dark_green","dark_aqua","dark_red","dark_purple","gold","gray",
+                "dark_gray","blue","green","aqua","red","light_purple","yellow","white");
+        try(var owner=SavedWorldStart.openWithRescueJournal(world,logs,"world",16L<<20)){
+            var scores=StockScoreboardCommands.open(owner);owner.rescueTick(11);
+            run(scores,"team add colorful");run(scores,"scoreboard objectives add points dummy");
+            run(scores,"scoreboard players set peer points 7");
+            for(String color:colors){
+                run(scores,"team modify colorful color "+color);
+                run(scores,"scoreboard objectives setdisplay sidebar.team."+color+" points");
+            }
+            old=Files.readAllBytes(world.resolve(KEY));oldPackets=scores.joinSnapshot();
+            owner.rescueTick(12);run(scores,"team modify colorful color reset");
+            run(scores,"scoreboard objectives setdisplay sidebar.team.white");
+            next=Files.readAllBytes(world.resolve(KEY));nextPackets=scores.joinSnapshot();
+        }
+        byte[] journal=Files.readAllBytes(logs.resolve(LOG)),level=Files.readAllBytes(world.resolve("level.dat"));
+        var read=RescueJournalFrames.read(journal);
+        check(read.problem()==null&&read.torn()==0&&read.batches().size()==37,"all-color actual journal count");
+        var top=(CompoundTag)NbtCodec.readNamed(AnvilCompression.GZIP.decompress(old),NbtCodec.DEFAULT_LIMITS).tag();
+        var data=new LinkedHashMap<>(((CompoundTag)top.children().get("data")).children());
+        var rows=(ListTag)data.get("Teams");var team=new LinkedHashMap<>(((CompoundTag)rows.elements().getFirst()).children());
+        team.put("AllowFriendlyFire",new ByteTag((byte)1));team.put("SeeFriendlyInvisibles",new ByteTag((byte)1));
+        for(String flag:List.of("NameTagVisibility","DeathMessageVisibility","CollisionRule"))team.put(flag,new StringTag("always"));
+        data.put("Teams",new ListTag(10,List.of(new CompoundTag(team))));
+        old=AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
+                "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",new CompoundTag(data))))));
+        // Model the readable current vanilla-style explicit default fields.
+        Files.write(world.resolve(KEY),old);Files.setLastModifiedTime(world.resolve(KEY),FileTime.fromMillis(100_000));
+        Path mark=world.resolve("rescue-past-"+read.header().id()+"-100");
+        Files.createFile(mark);Files.setLastModifiedTime(mark,MARK);
+        var f=new Fixture(world,logs,logs.resolve(LOG),mark,journal,level,Map.of(KEY,old),Map.of(KEY,next),oldPackets,nextPackets,List.of(KEY));
+        preview(f);start(f);archive(f);
     }
     // Native scoreboard.assemble omits empty lists/maps and objective_tag
     // omits dummy criteria. Use these actual command-generated values in
@@ -180,7 +257,10 @@ public final class RescueTimedScoreboardRecoveryTest {
         RescueFilesystem.syncDirectory(attempt);RescueFilesystem.syncDirectory(f.logs);
     }
     private static void resumed(Path parent,boolean mixed)throws Exception{
-        var f=fixture(parent,98_000,mixed,false);var p=preview(f);var attempt=begin(f);
+        resumed(parent,mixed,false);
+    }
+    private static void resumed(Path parent,boolean mixed,boolean teams)throws Exception{
+        var f=fixture(parent,98_000,mixed,false,teams,false);var p=preview(f);var attempt=begin(f);
         byte[] intent=Files.readAllBytes(attempt.resolve("attempt.bin")),proof=Files.readAllBytes(attempt.resolve("timed-past.bin"));
         apply(f,p,attempt,mixed);
         if(mixed){
@@ -213,6 +293,28 @@ public final class RescueTimedScoreboardRecoveryTest {
                 scores.set(0,new CompoundTag(row));fields.put("PlayerScores",new ListTag(10,scores));
             }
             case "display" -> fields.put("DisplaySlots",new CompoundTag(Map.of("sidebar",new StringTag("missing"))));
+            case "team-slot" -> fields.put("DisplaySlots",new CompoundTag(Map.of("sidebar.team.invalid",new StringTag("points"))));
+            case "team-duplicate","team-duplicate-member","team-rich","team-color","team-policy","team-members" -> {
+                var teamRows=new ArrayList<>(((ListTag)fields.get("Teams")).elements());
+                if(kind.equals("team-duplicate"))teamRows.add(teamRows.getFirst());
+                else{
+                    var team=new LinkedHashMap<>(((CompoundTag)teamRows.getFirst()).children());
+                    switch(kind){
+                        case "team-duplicate-member" -> {
+                            var other=(CompoundTag)teamRows.getLast();var otherMember=((ListTag)other.children().get("Players")).elements().getFirst();
+                            var players=new ArrayList<>(((ListTag)team.get("Players")).elements());players.add(otherMember);
+                            team.put("Players",new ListTag(8,players));
+                        }
+                        case "team-rich" -> team.put("DisplayName",new CompoundTag(Map.of("text",new StringTag("rich"))));
+                        case "team-color" -> team.put("TeamColor",new StringTag("unknown"));
+                        case "team-policy" -> team.put("AllowFriendlyFire",new ByteTag((byte)0));
+                        case "team-members" -> team.put("Players",new ListTag(3,List.of(new IntTag(1))));
+                        default -> throw new AssertionError(kind);
+                    }
+                    teamRows.set(0,new CompoundTag(team));
+                }
+                fields.put("Teams",new ListTag(10,teamRows));
+            }
             default -> throw new AssertionError(kind);
         }
         return AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
@@ -221,16 +323,18 @@ public final class RescueTimedScoreboardRecoveryTest {
     private static void rewrite(Fixture f,String kind)throws IOException{
         var read=RescueJournalFrames.read(f.journal);var rows=new ArrayList<RescueJournalFrames.Record>();
         for(var frame:read.batches())rows.addAll(frame.records());
-        rows.add(new RescueJournalFrames.Record(1,35,kind.equals("journal-rich")?KEY:"data/minecraft/other_scoreboard.dat",
-                kind.equals("journal-rich")?changed(f,"rich"):f.next.get(KEY)));
+        rows.add(new RescueJournalFrames.Record(1,35,kind.equals("other")?"data/minecraft/other_scoreboard.dat":KEY,
+                kind.equals("journal-rich")?changed(f,"rich"):kind.equals("journal-team-policy")?changed(f,"team-policy"):f.next.get(KEY)));
         Files.delete(f.log);
         try(var log=RescueJournalFile.create(f.log,read.header())){log.append(35,rows);}
     }
     private static void refused(Path parent,String kind)throws Exception{
-        var f=fixture(parent,kind.equals("unknown-retained")?100_000:98_000,false,false);Path attempt=null;
+        boolean teams=kind.startsWith("team-")||kind.equals("journal-team-policy");
+        var f=fixture(parent,kind.equals("unknown-retained")?100_000:98_000,false,false,teams,false);Path attempt=null;
         switch(kind){
-            case "teams","rich","criteria","duplicate-objective","orphan-score","numeric-score","display" -> Files.write(f.world.resolve(KEY),changed(f,kind));
-            case "journal-rich","other" -> rewrite(f,kind);
+            case "teams","rich","criteria","duplicate-objective","orphan-score","numeric-score","display",
+                    "team-duplicate","team-duplicate-member","team-rich","team-color","team-policy","team-members","team-slot" -> Files.write(f.world.resolve(KEY),changed(f,kind));
+            case "journal-rich","journal-team-policy","other" -> rewrite(f,kind);
             case "missing" -> Files.delete(f.world.resolve(KEY));
             case "empty" -> Files.write(f.world.resolve(KEY),new byte[0]);
             case "all" -> Files.move(f.mark,f.mark.resolveSibling(f.mark.getFileName().toString().replace("-100","-all")));

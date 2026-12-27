@@ -36,8 +36,7 @@ countdown rows (including a falling one and a silent one), five guarded
 unsupported rows. Source-derived physical fixtures, not latest native
 executable or official-client proof.
 
-Out of scope: nonempty grids or recipe success, loot-table or arbitrary
-malformed/opaque/owner row behavior, menu and slot edits, player/plugin
-recipe selection, hopper inventory changes, other comparators, full revision
-completion. The native empty failure for pending loot is deliberately refused,
-not unpacked or approximated by the empty owner.
+Out of scope: nonempty grids or recipe success, arbitrary malformed/opaque/owner
+row behavior, menu and slot edits, player/plugin recipe selection, hopper inventory
+changes, other comparators, full revision completion. Canonical pending-loot
+failure without unpacking is the separate scope in JAVA-STOCK-PENDING-LOOT-CRAFTER.md.

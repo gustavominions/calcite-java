@@ -62,7 +62,7 @@ public final class StockEmptyCrafterOwnerTest {
         var c=GUARDS.get(index);var f=new LinkedHashMap<>(c.row(false,0).children());
         switch(index){
             case 0->f.put("Items",new ListTag(10,List.of(new CompoundTag(Map.of("Slot",new ByteTag((byte)1),"id",new StringTag("minecraft:stick"),"count",new IntTag(1))))));
-            case 1->f.put("LootTable",new StringTag("minecraft:chests/simple_dungeon"));
+            case 1->{f.put("LootTable",new StringTag("minecraft:chests/simple_dungeon"));f.put("LootTableSeed",new IntTag(1));}
             case 2->f.put("custom_name",new StringTag("opaque"));
             case 3->f.put("triggered",new StringTag("0"));
             case 4->f.put("crafting_ticks_remaining",new IntTag(7));

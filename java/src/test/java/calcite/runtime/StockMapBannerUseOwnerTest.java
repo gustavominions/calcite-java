@@ -196,7 +196,7 @@ public final class StockMapBannerUseOwnerTest {
         eq(seven.toggleLiteralBanner(new BlockPos(24,39,16),1,null),null);
         eq(seven.toggleLiteralBanner(at,1,null)!=null,true);
         eq(data(END,16,false,null).toggleLiteralBanner(at,0,null)!=null,true);
-        eq(data(END,16,false,false,null).toggleLiteralBanner(at,0,null),null);
+        eq(data(END,16,false,false,null).toggleLiteralBanner(at,0,null)!=null,true);
         eq(data(NETHER,16,true,null).toggleLiteralBanner(at,0,null)!=null,true);
     }
     public static void main(String[] args)throws Exception{

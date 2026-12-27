@@ -36,6 +36,11 @@ final class RescueJournalPlan {
     private static final Set<String> OBJECTIVE_FIELDS=Set.of("Name","CriteriaName","DisplayName","RenderType","display_auto_update");
     private static final Set<String> SCORE_FIELDS=Set.of("Name","Objective","Score","Locked");
     private static final Set<String> DISPLAY_SLOTS=Set.of("list","sidebar","below_name");
+    private static final Set<String> TEAM_COLORS=Set.of("black","dark_blue","dark_green","dark_aqua","dark_red",
+            "dark_purple","gold","gray","dark_gray","blue","green","aqua","red","light_purple","yellow","white");
+    private static final Set<String> TEAM_FIELDS=Set.of("Name","DisplayName","TeamColor","AllowFriendlyFire",
+            "SeeFriendlyInvisibles","MemberNamePrefix","MemberNameSuffix","NameTagVisibility",
+            "DeathMessageVisibility","CollisionRule","Players");
     private static final Pattern COLUMN = Pattern.compile("c\\.(-?[0-9]+)\\.(-?[0-9]+)\\.chunk");
 
     private RescueJournalPlan() {}
@@ -405,7 +410,7 @@ final class RescueJournalPlan {
                                 throw new IOException("native timed stopwatches has an unsupported saved ID",malformed);
                             }
                         }
-                    }else validateTimedScalarScoreboard(data);
+                    }else validateTimedPlainScoreboard(data);
                 }
             }
             case TERRAIN -> {
@@ -434,16 +439,54 @@ final class RescueJournalPlan {
         return rows.elements();
     }
     private record ScoreIdentity(String holder,String objective){}
-    /** Bounded scalar scoreboard save, independent of command execution.
-     * The native pack omits default/empty fields while the current stock
-     * Java owner can explicitly retain the dummy criterion and empty lists.
-     * Rich components/formats, teams, custom criteria and partial records
-     * are not guessed into a valid saved owner cut. */
-    private static void validateTimedScalarScoreboard(CompoundTag data)throws IOException{
+    private static boolean ordinaryDisplaySlot(String slot){
+        return DISPLAY_SLOTS.contains(slot)||slot.startsWith("sidebar.team.")
+                &&TEAM_COLORS.contains(slot.substring("sidebar.team.".length()));
+    }
+    private static boolean plainOptionalText(Map<String,Tag> fields,String key){
+        return !fields.containsKey(key)||fields.get(key) instanceof StringTag text&&text.value().length()<=32767;
+    }
+    /** Native team_tag's plain current shape and the existing stock
+     * mutable team's default gameplay policy. Do not admit partial color,
+     * ambiguous membership, rich text or gameplay policy we cannot own. */
+    private static void validateTimedPlainTeams(List<Tag> rows)throws IOException{
+        var teams=new HashSet<String>();var members=new HashSet<String>();
+        for(var entry:rows){
+            if(!(entry instanceof CompoundTag team))throw new IOException("native timed scoreboard has invalid team");
+            var fields=team.children();var color=fields.get("TeamColor");
+            if(!TEAM_FIELDS.containsAll(fields.keySet())
+                    ||!(fields.get("Name") instanceof StringTag name)||!SCALAR_OBJECTIVE.matcher(name.value()).matches()
+                    ||!teams.add(name.value())
+                    ||!(fields.get("DisplayName") instanceof StringTag title)||title.value().length()>32767
+                    ||!plainOptionalText(fields,"MemberNamePrefix")||!plainOptionalText(fields,"MemberNameSuffix")
+                    ||color!=null&&(!(color instanceof StringTag value)||!TEAM_COLORS.contains(value.value())))
+                throw new IOException("native timed scoreboard has unsupported or duplicate plain team");
+            for(String flag:List.of("AllowFriendlyFire","SeeFriendlyInvisibles"))
+                if(fields.containsKey(flag)&&!new ByteTag((byte)1).equals(fields.get(flag)))
+                    throw new IOException("native timed scoreboard has unsupported team policy");
+            for(String policy:List.of("NameTagVisibility","DeathMessageVisibility","CollisionRule"))
+                if(fields.containsKey(policy)&&!new StringTag("always").equals(fields.get(policy)))
+                    throw new IOException("native timed scoreboard has unsupported team policy");
+            var listed=fields.get("Players");
+            if(listed==null)continue;
+            if(!(listed instanceof ListTag players)||(players.elementType()!=8&&
+                    !(players.elementType()==0&&players.elements().isEmpty())))
+                throw new IOException("native timed scoreboard has unsupported team members");
+            for(var player:players.elements())
+                if(!(player instanceof StringTag member)||!SCALAR_HOLDER.matcher(member.value()).matches()||!members.add(member.value()))
+                    throw new IOException("native timed scoreboard has unsupported or duplicate team member");
+        }
+    }
+    /** Bounded scalar scoreboard and plain teams, independent of command
+     * execution. The native pack omits default/empty fields while the
+     * current stock Java owner can explicitly retain dummy and empty lists.
+     * Rich components/formats, non-default team policies, custom criteria
+     * and partial records are not guessed into a saved owner cut. */
+    private static void validateTimedPlainScoreboard(CompoundTag data)throws IOException{
         var fields=data.children();
-        if(!SCOREBOARD_FIELDS.containsAll(fields.keySet())
-                ||!scoreboardRows(fields,"Teams").isEmpty())
-            throw new IOException("native timed scoreboard has unsupported fields or teams");
+        if(!SCOREBOARD_FIELDS.containsAll(fields.keySet()))
+            throw new IOException("native timed scoreboard has unsupported fields");
+        validateTimedPlainTeams(scoreboardRows(fields,"Teams"));
         var objectives=new HashSet<String>();
         for(var tag:scoreboardRows(fields,"Objectives")){
             if(!(tag instanceof CompoundTag row))throw new IOException("native timed scoreboard has invalid objective");
@@ -473,7 +516,7 @@ final class RescueJournalPlan {
         if(displays!=null){
             if(!(displays instanceof CompoundTag slots))throw new IOException("native timed scoreboard has invalid display slots");
             for(var row:slots.children().entrySet())
-                if(!DISPLAY_SLOTS.contains(row.getKey())
+                if(!ordinaryDisplaySlot(row.getKey())
                         ||!(row.getValue() instanceof StringTag name)||!objectives.contains(name.value()))
                     throw new IOException("native timed scoreboard has unsupported display slot");
         }

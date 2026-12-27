@@ -100,3 +100,41 @@ held transitions return `SavedRead.Promote`, a changed halo returns
 exactly. Stale center/halo, withdrawn worker, physical partial neighbor,
 foreign owner and positive initial-mob controls cannot publish a
 parked body.
+
+
+### Remaining stock pre-terrain status IDs
+
+Native `saved_of` uses `!has_terrain(effective_status)`, not an
+EMPTY/NOISE_BIOMES whitelist. The same true below-zero source also
+arrives from STRUCTURE_STARTS, STRUCTURE_REFERENCES or BIOMES.
+`worldgen/blending.calx:old_chunk_of` sets `biomes_done` from
+`format.has_noise_biomes(data.status)`; the scheduler retains that
+saved noise grid when ready, otherwise `retro_biomes` generates the
+lower range while retaining the old upper range. BIOMES therefore
+retains the exact saved quart grid even if the old rerun interval
+still contains BIOMES. Actual terrain generation recomputes per-block
+biomes using these quarts, like native `Worker.terrain`.
+
+The three extra statuses use the same matching unkeyed, structure-
+disabled stock Overworld owner, empty structures and entities, canonical
+old blend/marker, complete typed block and noise biome containers (the
+native old-chunk parser ignores sections without blocks), and a real
+per-block biome container at BIOMES. A past-SPAWN/FULL target is
+already upgrading and does not need the ordinary empty first draw;
+early targets still require it. The same FULL halo, stale receipt and
+withdrawal fences apply. This does not add generic structure starts,
+references, placement or arbitrary custom generation.
+
+The physical `InterruptedBelowZeroRetrogenTest stages` uses a distinct
+old lower-range ocean quart per negative section against fixed plains.
+STRUCTURE_STARTS and STRUCTURE_REFERENCES regenerate those quarts;
+BIOMES retains all four, and the final stored grid exactly matches
+the generation inputs. Across the 12 physical runs, 18,432 quart
+values and all final grids match; nine early-target FULL comparisons
+are exact to the respective same-seed SPAWN body. Starts/references
+produce the same 50,022-byte FULL/46,254-byte packet; BIOMES produces
+52,182/48,310 bytes. Six additional marked SPAWN/FULL positive-draw
+runs park and cold-resume exactly to their same-seed direct reference.
+The three earlier-target positive-draw paths, nonstock dimension type,
+positive structure metadata and missing block/per-block-biome containers remain refused.
+All 224 physical neighbors remain unchanged in each admitted closure.

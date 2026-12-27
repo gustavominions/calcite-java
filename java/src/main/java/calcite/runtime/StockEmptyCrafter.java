@@ -7,7 +7,7 @@ import calcite.world.VanillaWorldRegistries;
 import java.io.IOException;
 import java.util.*;
 
-/** Actual held, canonical empty CrafterBlock. No recipes, slots or loot ingress. */
+/** Actual held, canonical empty or pending-loot CrafterBlock. No recipes, slots or loot loading. */
 final class StockEmptyCrafter {
     private static final VanillaWorldRegistries R=VanillaWorldRegistries.v26_4_1();
     private static final int KIND=R.blockTypeId("minecraft:crafter"),FIRST=first(KIND),END=first(KIND+1);
@@ -24,7 +24,17 @@ final class StockEmptyCrafter {
         return out;
     }
     private static final StringTag ID=new StringTag("minecraft:crafter");
-    private static final Set<String> FIELDS=Set.of("id","x","y","z","Items","disabled_slots","triggered","crafting_ticks_remaining");
+    private static final Set<String> FIELDS=Set.of("id","x","y","z","Items","disabled_slots","triggered","crafting_ticks_remaining",
+            "LootTable","LootTableSeed");
+    private static boolean stockTable(Tag raw){
+        if(!(raw instanceof StringTag table))return false;
+        var name=table.value();if(!name.startsWith("minecraft:")||name.length()==10)return false;
+        for(int i=10;i<name.length();i++){
+            char c=name.charAt(i);
+            if(!(c>='a'&&c<='z'||c>='0'&&c<='9'||c=='_'||c=='.'||c=='/'||c=='-'))return false;
+        }
+        return true;
+    }
     private final LivePlayWorld world;
     private final TicketedStockLevel level;
     private final LiveBlockUpdates blocks;
@@ -50,6 +60,12 @@ final class StockEmptyCrafter {
         if(!FIELDS.containsAll(fields.keySet())||!ID.equals(fields.get("id"))||
                 !new IntTag(p.x()).equals(fields.get("x"))||!new IntTag(p.y()).equals(fields.get("y"))||
                 !new IntTag(p.z()).equals(fields.get("z")))return false;
+        // Native has_loot_table fails before recipe or loot access, and
+        // getRedstoneSignal reads only disabled slots while loot is pending.
+        // Admit only the supported canonical saved table and seed fields;
+        // never resolve, generate or replace the table.
+        var table=fields.get("LootTable");var seed=fields.get("LootTableSeed");
+        if(table==null?seed!=null:!stockTable(table)||seed!=null&&!(seed instanceof LongTag))return false;
         var items=fields.get("Items");
         if(items!=null&&(!(items instanceof ListTag list)||!list.elements().isEmpty()||
                 list.elementType()!=0&&list.elementType()!=10))return false;
