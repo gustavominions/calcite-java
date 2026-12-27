@@ -572,6 +572,8 @@ final class StockRescueReplay implements AutoCloseable {
             var cut=TimedPlayerBackupRecovery.prepare(world,plan,selection);
             return new Prepared(cut.plan(),List.of(),Map.of(),List.of(),List.of(),List.of(),null,cut);
         }
+        if(plan.timedBackupLevel())
+            throw new IOException("native mixed level/UUID timed recovery requires the exact missing-primary backup cut");
         if(plan.timedClockBackupDigest()!=null){
             String backup=verifyClockBackup(world,plan,privateCopy);
             if(selection!=null&&!backup.equals(selection.fileDigests().get(RescueJournalPlan.CLOCK_BACKUP)))

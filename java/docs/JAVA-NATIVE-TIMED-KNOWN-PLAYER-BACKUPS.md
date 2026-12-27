@@ -103,6 +103,9 @@ timestamp drift, native mark drift, and callback
 cross-primary/time changes.
 
 This is the known current stock UUID-only portion of
-native CAL-3121 written-past. The literal mixed missing
-level/UUID fixture, time-and-size-only identity,
-unknown newer backups, and providers remain partial.
+native CAL-3121 written-past. A separate subsequent
+known mixed level/UUID missing backup slice is documented
+in JAVA-NATIVE-TIMED-KNOWN-LEVEL-PLAYER-BACKUPS.md.
+The literal arbitrary mixed native fixture,
+time-and-size-only identity, unknown newer backups,
+and providers remain partial.

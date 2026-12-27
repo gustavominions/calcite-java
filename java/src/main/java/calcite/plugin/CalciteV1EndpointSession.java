@@ -98,7 +98,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             this(permissions, data, tasks, worldLifecycle, commands, null);
         }
         public Services {
-            language = Map.copyOf(language);
+            language = calcite.world.PackedStockLanguage.retain(language);
             Objects.requireNonNull(permissions); Objects.requireNonNull(data); Objects.requireNonNull(tasks);
         }
     }

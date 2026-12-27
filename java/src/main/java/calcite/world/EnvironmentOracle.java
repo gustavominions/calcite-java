@@ -35,6 +35,12 @@ public final class EnvironmentOracle {
         return new EnvironmentOracle(EnvironmentAssets.load(bundle,language,false));
     }
 
+    // Detached, authenticated stock owner for the native packed-language candidate.
+    // No CLI, boot/cache, plugin or untrusted-input option enables this representation.
+    static EnvironmentOracle openPackedLanguage(Path verifiedLocalBundle)throws IOException {
+        return new EnvironmentOracle(EnvironmentAssets.load(VerifiedVanillaBundle.open(verifiedLocalBundle),true,false,true));
+    }
+
     public List<StockTimeMarker> timeMarkers(){return assets.timeMarkers();}
     public List<StockClockTimeline> clockTimelines(){return assets.clockTimelines();}
 

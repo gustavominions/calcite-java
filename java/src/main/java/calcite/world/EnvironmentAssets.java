@@ -57,6 +57,11 @@ final class EnvironmentAssets {
     }
 
     static EnvironmentAssets load(VerifiedVanillaBundle bundle,boolean language,boolean density)throws IOException {
+        return load(bundle,language,density,false);
+    }
+
+    // Explicit internal candidate only; ordinary Java reads retain MapN.
+    static EnvironmentAssets load(VerifiedVanillaBundle bundle,boolean language,boolean density,boolean packedLanguage)throws IOException {
         var result = new EnvironmentAssets();
         String english = null, deprecated = null;
         var functions=new HashMap<String,Object>();
@@ -85,7 +90,7 @@ final class EnvironmentAssets {
         if (result.dimensions.size() != 4 || result.clocks.isEmpty() || result.timelines.isEmpty() || result.tags.isEmpty())
             throw new IOException("missing verified vanilla environment data");
         if (language) {
-            result.language=readLanguage(english,deprecated);
+            result.language=readLanguage(english,deprecated,packedLanguage);
             result.componentJson=BundledJsonTree.open(bundle.gsonBytes());
         }
         if(density) {
@@ -108,7 +113,7 @@ final class EnvironmentAssets {
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bounded(input, limit))).toString();
     }
 
-    private static Map<String, String> readLanguage(String english, String deprecated) throws IOException {
+    private static Map<String, String> readLanguage(String english, String deprecated,boolean packedLanguage) throws IOException {
         if (english == null || deprecated == null) throw new IOException("missing verified vanilla language data");
         var translations = new HashMap<String, String>();
         try {
@@ -136,7 +141,7 @@ final class EnvironmentAssets {
                 if (found == null) translations.remove(name);
                 else translations.put(name, found);
             }
-            return Map.copyOf(translations);
+            return packedLanguage?PackedStockLanguage.ofVerified(translations):Map.copyOf(translations);
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid vanilla language JSON", malformed);
         }

@@ -9,8 +9,9 @@ import java.nio.file.attribute.FileTime;
 import java.util.*;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** CAL-3121: a missing primary and exact known current UUID backup in
- * one ordinary timed saver. No backup publication or player session. */
+/** CAL-3121: missing primary and exact known UUID backup, optionally
+ * one actual immutable level metadata owner, in one ordinary timed
+ * saver. No backup publication or player session. */
 final class TimedPlayerBackupRecovery {
     private TimedPlayerBackupRecovery(){}
     private record Image(byte[] bytes,FileTime time,Object key){}
@@ -37,7 +38,10 @@ final class TimedPlayerBackupRecovery {
             var old=stable(backup);
             RescueJournalPlan.validateTimedFile(row.key(),old.bytes);
             boolean retained=old.time.toMillis()>source.timedWitness().modifiedMillis();
-            String expected=retained?SavedWorldWritePlan.digest(row.payload()):source.timedPlayerPriors().get(row.key());
+            boolean level=row.key().equals(RescueJournalPlan.CLOCK_LEVEL);
+            String expected=retained?SavedWorldWritePlan.digest(row.payload()):level?source.timedPlayerLevelPrior():source.timedPlayerPriors().get(row.key());
+            if(level&&!RescueJournalPlan.timedClockLevelIdentity(old.bytes).equals(RescueJournalPlan.timedClockLevelIdentity(row.payload())))
+                throw new IOException("native timed backup level changes immutable current world metadata");
             if(expected==null||!expected.equals(SavedWorldWritePlan.digest(old.bytes)))
                 throw new IOException("native timed UUID backup is not the exact chosen journal body: "+row.key());
             var current=attributes(primary);
@@ -59,6 +63,10 @@ final class TimedPlayerBackupRecovery {
         StorageProviderPin.requireAnvil(world);
         if(!source.timedWitness().equals(RescuePastMarks.requireTimed(world,source.timedWitness().name())))
             throw new IOException("native timed UUID backup mark changed");
+        // In the mixed native half-replacement cut the current primary
+        // may legitimately be absent; its exact known backup is instead
+        // a row of this same immutable scope, rechecked with every UUID.
+        if(source.timedBackupLevel())return;
         var image=stable(world.resolve("level.dat"));
         if(!source.timedPlayerBaseLevel().equals(SavedWorldWritePlan.digest(image.bytes)))
             throw new IOException("native timed UUID backup requires existing exact current journal level");
@@ -131,8 +139,9 @@ final class TimedPlayerBackupRecovery {
                     MetadataPublication.syncMoved(row.primary);
                 }finally{Files.deleteIfExists(stage);}
             }
-            if(cut.rows.stream().anyMatch(row->!row.retained))for(Path p=cut.rows.getFirst().primary.getParent();p!=null&&p.startsWith(world);p=p.getParent())
-                RescueFilesystem.syncDirectory(p);
+            var directories=new TreeSet<Path>(Comparator.comparingInt(Path::getNameCount).reversed().thenComparing(Comparator.naturalOrder()));
+            for(var row:cut.rows)if(!row.retained)for(Path p=row.primary.getParent();p!=null&&p.startsWith(world);p=p.getParent())directories.add(p);
+            for(Path p:directories)RescueFilesystem.syncDirectory(p);
         }
         verify(world,cut,published,true);
         return count;
@@ -150,7 +159,7 @@ final class TimedPlayerBackupRecovery {
         Path temp=Files.createTempFile(path.getParent(),".calcite-rescue-player-",".part");
         try(var out=FileChannel.open(temp,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
             var data=ByteBuffer.wrap(bytes);
-            while(data.hasRemaining())if(out.write(data)<=0)throw new IOException("native timed UUID backup primary staging stalled");
+            while(data.hasRemaining())if(out.write(data)<=0)throw new IOException("native timed known backup primary staging stalled");
             out.force(true);return temp;
         }catch(IOException failure){try{Files.deleteIfExists(temp);}catch(IOException cleanup){failure.addSuppressed(cleanup);}throw failure;}
     }

@@ -56,7 +56,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     public CalciteV1CohortRuntime(List<Module> modules, Path dataRoot,
             PreparedCohortService.AfterTick next, Function<String, CalciteV1WorldBlocks.World> worldLevels,
             Map<String,String> language) {
-        this.language = Map.copyOf(language);
+        this.language = calcite.world.PackedStockLanguage.retain(language);
         this.modules = List.copyOf(modules);
         configurationStart=configurationChannels=playChannels=!modules.isEmpty();
         this.dataRoot = Objects.requireNonNull(dataRoot);

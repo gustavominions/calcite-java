@@ -147,8 +147,11 @@ final class NativeRecoveryAttempt {
         // Preserve each earlier admitted sidecar byte-for-byte when its
         // newer families are absent. Each stock file family has a sorted
         // checksum, and mixed terrain has its exact initial slot digest.
+        boolean mixedBackup=backupPlayers&&witnesses.containsKey(RescueJournalPlan.CLOCK_LEVEL);
         for(var family:TimedFamily.values()){
             var rows=timedFamily(witnesses,family);
+            if(mixedBackup&&family==TimedFamily.PLAYER)rows.put(RescueJournalPlan.CLOCK_LEVEL,witnesses.get(RescueJournalPlan.CLOCK_LEVEL));
+            if(mixedBackup&&family==TimedFamily.CLOCK_METADATA)rows.remove(RescueJournalPlan.CLOCK_LEVEL);
             if(family==TimedFamily.TERRAIN&&!readOnlyKeys.isEmpty()){
                 var readOnly=new java.util.TreeMap<String,String>();
                 for(String key:readOnlyKeys)if(rows.containsKey(key))readOnly.put(key,rows.remove(key));
@@ -159,7 +162,7 @@ final class NativeRecoveryAttempt {
             else if(family==TimedFamily.PLAYER&&retainedPlayers)
                 appendTimedFamily(text,rows,"readonly-players","readonly-player");
             else if(family==TimedFamily.PLAYER&&backupPlayers)
-                appendTimedFamily(text,rows,"backup-players","backup-player");
+                appendTimedFamily(text,rows,mixedBackup?"backup-level-players":"backup-players",mixedBackup?"backup-level-player":"backup-player");
             else appendTimedFamily(text,rows,family.family,family.rowKind);
         }
         if(oversized){
@@ -220,11 +223,15 @@ final class NativeRecoveryAttempt {
             throw new IOException("native timed written-past mark differs from attempt's persisted selection");
         var witnesses=new LinkedHashMap<String,String>();
         String remaining=text.substring(prefix.length());
-        boolean backupPlayers=remaining.startsWith("backup-players-sha256=");
-        if(backupPlayers&&!plan.timedBackupPlayerEligible())throw new IOException("native timed UUID backup witness on unsupported source");
+        boolean mixedBackup=remaining.startsWith("backup-level-players-sha256=");
+        boolean backupPlayers=mixedBackup||remaining.startsWith("backup-players-sha256=");
+        if(backupPlayers&&(!plan.timedBackupPlayerEligible()||mixedBackup!=plan.timedBackupLevel()))
+            throw new IOException("native timed level/UUID backup witness on unsupported source");
         for(var family:TimedFamily.values()){
             var keys=new HashSet<String>();
             for(String key:witnessKeys)if(TimedFamily.of(key)==family)keys.add(key);
+            if(mixedBackup&&family==TimedFamily.PLAYER)keys.add(RescueJournalPlan.CLOCK_LEVEL);
+            if(mixedBackup&&family==TimedFamily.CLOCK_METADATA)keys.remove(RescueJournalPlan.CLOCK_LEVEL);
             if(family==TimedFamily.TERRAIN&&!plan.timedOmittedKeys().isEmpty()){
                 var omitted=new HashSet<>(keys);omitted.retainAll(plan.timedOmittedKeys());keys.removeAll(omitted);
                 var replaced=verifyTimedFamily(remaining,keys,family.family,family.rowKind);
@@ -234,8 +241,8 @@ final class NativeRecoveryAttempt {
             }else{
                 boolean retainedCommand=family==TimedFamily.COMMAND&&plan.timedRetainedCommand();
                 boolean retainedPlayers=family==TimedFamily.PLAYER&&plan.timedRetainedPlayers();
-                var parsed=verifyTimedFamily(remaining,keys,retainedCommand?"readonly-command-storage":retainedPlayers?"readonly-players":backupPlayers&&family==TimedFamily.PLAYER?"backup-players":family.family,
-                        retainedCommand?"readonly-command":retainedPlayers?"readonly-player":backupPlayers&&family==TimedFamily.PLAYER?"backup-player":family.rowKind);
+                var parsed=verifyTimedFamily(remaining,keys,retainedCommand?"readonly-command-storage":retainedPlayers?"readonly-players":backupPlayers&&family==TimedFamily.PLAYER?mixedBackup?"backup-level-players":"backup-players":family.family,
+                        retainedCommand?"readonly-command":retainedPlayers?"readonly-player":backupPlayers&&family==TimedFamily.PLAYER?mixedBackup?"backup-level-player":"backup-player":family.rowKind);
                 witnesses.putAll(parsed.rows());remaining=parsed.remaining();
             }
         }
@@ -358,7 +365,8 @@ final class NativeRecoveryAttempt {
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.SCHEDULE));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.RANDOM_SEQUENCES));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.TICKETS));
-            verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.CLOCK_METADATA));
+            if(!selection.backupPlayers()||!plan.timedBackupLevel())
+                verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.CLOCK_METADATA));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.WEATHER));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.RULES));
             verifyTimedFileBeforeImages(world,replaced,timedFamily(selection.fileDigests(),TimedFamily.BORDER));

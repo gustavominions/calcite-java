@@ -39,6 +39,10 @@ public final class CalciteV1TextPlainTest {
         Map<String,String> english = args.length == 1 ? EnvironmentOracle.open(Path.of(args[0]), true).language()
                 : Map.of("entity.minecraft.zombie","Zombie","death.attack.mob","%1$s was slain by %2$s",
                         "commands.give.success.single","Gave %s %s to %s","options.percent_value","%s: %s%%");
+        verify(english);
+    }
+
+    public static void verify(Map<String,String> english)throws Exception {
         var dir = Files.createTempDirectory("calcite-text");
         try (var data = new CalciteV1DataService(dir,new CalciteV1DataService.Owners() {
             public UUID player(long h) { return null; }
@@ -46,6 +50,8 @@ public final class CalciteV1TextPlainTest {
         })) {
             var services = new CalciteV1EndpointSession.Services(new CalciteV1PermissionService(h -> null,null),
                     data,new CalciteV1GlobalTaskService(1),null,null,null,null,null,null,null,english);
+            if(english instanceof calcite.world.PackedStockLanguage&&services.language()!=english)
+                throw new AssertionError("verified immutable stock language was copied");
             var zombie = tr("entity.minecraft.zombie");
             CalciteV1EndpointSession.Hook load = (call,core) -> {
                 check(core,call.token(),zombie,"entity.minecraft.zombie");

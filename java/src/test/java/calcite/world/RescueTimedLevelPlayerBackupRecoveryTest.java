@@ -1,0 +1,307 @@
+package calcite.world;
+
+import calcite.runtime.PlayerSaveFiles;
+import calcite.runtime.SavedPlayerPosition;
+import calcite.wire.NbtCodec;
+import calcite.wire.NbtCodec.*;
+import java.io.*;
+import java.nio.channels.FileChannel;
+import java.nio.file.*;
+import java.nio.file.attribute.*;
+import java.time.*;
+import java.util.*;
+
+/** Actual clean stock level-only saver + UUID checkpoint callback under
+ * the same world lease. Native CAL-3121 missing level/UUID primaries. */
+public final class RescueTimedLevelPlayerBackupRecoveryTest {
+    private static final String LEVEL="level.dat",LOG="journal-1.bin";
+    private static final UUID A=new UUID(3121,11),B=new UUID(3121,12),OTHER=new UUID(3121,13);
+    private static final List<UUID> PLAYERS=List.of(A,B);
+    private static final FileTime MARK=FileTime.fromMillis(100_000);
+    private static final List<String> CONTROLS=List.of("missing-level-backup","unknown-level","unknown-valid-level","later-prior-level","earlier-latest-level","present-level","present-player",
+            "immutable-level-journal","clock-mix","same-tick-level","all-mark","current-level-after-mark","retained-player-after-mark","changed-kept-level","lost-kept-level",
+            "foreign-primary-copy","changed-witness","missing-witness","same-ms-level-time","level-hook","player-hook-level-time","mark-hook");
+    private record Row(byte[] prior,byte[] latest,byte[] old,FileTime time,Object identity,boolean retained){}
+    private record Fixture(Path world,Path logs,Path log,Path mark,byte[] journal,byte[] baseLevel,Map<String,Row> rows,Map<Path,byte[]> unrelated){}
+    private static String key(UUID id){return "players/data/"+id+".dat";}
+    private static String old(String key){return key+"_old";}
+    private static CompoundTag player(UUID id,int marker){
+        long a=id.getMostSignificantBits(),b=id.getLeastSignificantBits();
+        return PlayerSaveFiles.withPose(new CompoundTag(Map.of("UUID",new IntArrayTag(new int[]{(int)(a>>>32),(int)a,(int)(b>>>32),(int)b}),
+                "fixture",new IntTag(marker),"SelectedItemSlot",new IntTag(marker%9))),"minecraft:overworld",
+                new SavedPlayerPosition.Position(8.5,64,8.5),new SavedPlayerPosition.Rotation(0,0));
+    }
+    private static StockWorldRescue actualJournal(SavedWorldStart owner)throws Exception{
+        var field=SavedWorldStart.class.getDeclaredField("rescue");field.setAccessible(true);
+        var rescue=(StockWorldRescue)field.get(owner);check(rescue!=null,"actual stock metadata saver journal absent");return rescue;
+    }
+    private static Fixture fixture(Path root,boolean laterLevel,boolean singleLevel)throws Exception{return fixture(root,laterLevel,singleLevel,false);}
+    private static Fixture fixture(Path root,boolean laterLevel,boolean singleLevel,boolean allPlayersLater)throws Exception{
+        Path world=Files.createDirectories(root.resolve("world")),logs=Files.createDirectory(root.resolve("rescue"));
+        SavedWorldStartTest.setUp(world);
+        var playerFiles=new PlayerSaveFiles(world.resolve("players/data"),Clock.systemUTC());
+        for(var id:PLAYERS)playerFiles.save(id,player(id,1));playerFiles.save(OTHER,player(OTHER,88));
+        byte[] base=Files.readAllBytes(world.resolve(LEVEL)),levelPrior=base,levelLatest;
+        var prior=new LinkedHashMap<UUID,byte[]>();var source=new LinkedHashMap<UUID,PlayerSaveFiles.CheckpointSource>();
+        var rows=new LinkedHashMap<String,Row>();var unrelated=new LinkedHashMap<Path,byte[]>();
+        for(Path at:List.of(Path.of("data/minecraft/world_clocks.dat"),Path.of("data/minecraft/world_gen_settings.dat"),
+                Path.of("data/minecraft/game_rules.dat"),Path.of("dimensions/minecraft/overworld/region/r.0.0.mca"),Path.of(key(OTHER))))
+            unrelated.put(at,Files.readAllBytes(world.resolve(at)));
+        try(var owner=SavedWorldStart.openWithRescueJournal(world,logs,"world",16L<<20)){
+            var rescue=actualJournal(owner);var saver=owner.prepareStockClockSave();var start=saver.start();
+            check(!start.clocks().global().dirty(),"fixture stock clocks not clean");
+            if(!singleLevel){
+                owner.rescueTick(5);saver.checkpoint(start.metadata().time()+1,start.clocks(),30_001,null);
+                levelPrior=Files.readAllBytes(world.resolve(LEVEL));
+                check(Arrays.equals(base,Files.readAllBytes(world.resolve(old(LEVEL)))),"actual prior level backup differs");
+            }
+            for(int i=0;i<PLAYERS.size();i++){
+                var id=PLAYERS.get(i);int seq=i;var captured=playerFiles.captureCheckpoint(id);
+                var ready=PlayerSaveFiles.prepareCheckpoint(captured.source(),player(id,10+i));
+                source.put(id,playerFiles.publishCheckpoint(ready,()->rescue.playerCheckpoint(id,ready.bytes(),null,null,10+seq)));
+                prior.put(id,Files.readAllBytes(world.resolve(key(id))));
+            }
+            owner.rescueTick(20);saver.checkpoint(start.metadata().time()+2,start.clocks(),30_002,null);
+            levelLatest=Files.readAllBytes(world.resolve(LEVEL));
+            check(Arrays.equals(levelPrior,Files.readAllBytes(world.resolve(old(LEVEL)))),"actual latest level physical prior differs");
+            for(int i=0;i<PLAYERS.size();i++){
+                var id=PLAYERS.get(i);int seq=i;var prepared=PlayerSaveFiles.prepareCheckpoint(source.get(id),player(id,20+i));
+                playerFiles.publishCheckpoint(prepared,()->rescue.playerCheckpoint(id,prepared.bytes(),null,null,30+seq));
+                Path primary=world.resolve(key(id)),backup=world.resolve(old(key(id)));
+                byte[] latest=Files.readAllBytes(primary);
+                check(Arrays.equals(latest,prepared.bytes())&&Arrays.equals(prior.get(id),Files.readAllBytes(backup)),"actual player checkpoint source differs");
+                boolean later=allPlayersLater||i==1;
+                if(later)Files.move(primary,backup,StandardCopyOption.REPLACE_EXISTING);else Files.delete(primary);
+                Files.setLastModifiedTime(backup,later?FileTime.from(Instant.ofEpochSecond(100,123_456_789)):MARK);
+                var attrs=Files.readAttributes(backup,BasicFileAttributes.class);
+                rows.put(key(id),new Row(prior.get(id),latest,Files.readAllBytes(backup),attrs.lastModifiedTime(),attrs.fileKey(),later));
+            }
+        }
+        // Native gap between two moves: only existing known current-version
+        // backup survives; later branch has exact actual latest body.
+        Path primary=world.resolve(LEVEL),backup=world.resolve(old(LEVEL));
+        if(laterLevel)Files.move(primary,backup,StandardCopyOption.REPLACE_EXISTING);else Files.delete(primary);
+        Files.setLastModifiedTime(backup,laterLevel?FileTime.from(Instant.ofEpochSecond(100,987_654_321)):FileTime.from(Instant.ofEpochSecond(99,765_432_111)));
+        var attrs=Files.readAttributes(backup,BasicFileAttributes.class);
+        rows.put(LEVEL,new Row(levelPrior,levelLatest,Files.readAllBytes(backup),attrs.lastModifiedTime(),attrs.fileKey(),laterLevel));
+        Path log=logs.resolve(LOG);byte[] journal=Files.readAllBytes(log);var parsed=RescueJournalFrames.read(journal);
+        check(parsed.problem()==null&&parsed.torn()==0&&parsed.batches().size()==(singleLevel?5:6)
+                &&parsed.header().levelHash().equals(SavedWorldWritePlan.digest(base)),"actual complete level/player-only source differs");
+        var ordered=new LinkedHashSet<String>();var histories=new LinkedHashMap<String,List<byte[]>>();
+        for(var batch:parsed.batches()){
+            check(batch.records().size()==1,"actual clean clock owner wrote unrelated saved file");
+            var frame=batch.records().getFirst();ordered.add(frame.key());histories.computeIfAbsent(frame.key(),unused->new ArrayList<>()).add(frame.payload());
+        }
+        check(ordered.equals(rows.keySet()),"actual source keys differ");
+        for(var row:rows.entrySet()){
+            var history=histories.get(row.getKey());
+            check(Arrays.equals(history.getLast(),row.getValue().latest)&&
+                    (history.size()==1?row.getKey().equals(LEVEL)&&singleLevel&&Arrays.equals(row.getValue().prior,base):history.size()==2&&Arrays.equals(history.getFirst(),row.getValue().prior)),
+                    "actual physical/journal prior and latest differ");
+        }
+        var sourceOrdered=new LinkedHashMap<String,Row>();for(String key:ordered)sourceOrdered.put(key,rows.get(key));
+        Path mark=world.resolve("rescue-past-"+parsed.header().id()+"-101");Files.createFile(mark);Files.setLastModifiedTime(mark,MARK);
+        return new Fixture(world,logs,log,mark,journal,base,sourceOrdered,unrelated);
+    }
+    private static Fixture copy(Fixture f,Path root)throws IOException{
+        Path world=Files.createDirectories(root.resolve("world")),logs=Files.createDirectory(root.resolve("rescue"));
+        try(var walk=Files.walk(f.world)){for(var p:walk.sorted().toList()){
+            Path out=world.resolve(f.world.relativize(p));if(Files.isDirectory(p))Files.createDirectories(out);else Files.copy(p,out,StandardCopyOption.COPY_ATTRIBUTES);
+        }}
+        Files.write(logs.resolve(LOG),f.journal);var rows=new LinkedHashMap<String,Row>();for(var r:f.rows.entrySet()){
+            var a=Files.readAttributes(world.resolve(old(r.getKey())),BasicFileAttributes.class);var v=r.getValue();
+            rows.put(r.getKey(),new Row(v.prior,v.latest,v.old,a.lastModifiedTime(),a.fileKey(),v.retained));
+        }
+        return new Fixture(world,logs,logs.resolve(LOG),world.resolve(f.mark.getFileName()),f.journal,f.baseLevel,rows,f.unrelated);
+    }
+    private static Fixture equalLevel(Fixture f)throws IOException{
+        Path backup=f.world.resolve(old(LEVEL));var row=f.rows.get(LEVEL);Files.setLastModifiedTime(backup,MARK);
+        var attr=Files.readAttributes(backup,BasicFileAttributes.class);
+        var rows=new LinkedHashMap<>(f.rows);rows.put(LEVEL,new Row(row.prior,row.latest,row.old,attr.lastModifiedTime(),attr.fileKey(),false));
+        return new Fixture(f.world,f.logs,f.log,f.mark,f.journal,f.baseLevel,rows,f.unrelated);
+    }
+    private static List<String> older(Fixture f){return f.rows.entrySet().stream().filter(r->r.getValue().retained).map(Map.Entry::getKey).toList();}
+    private static StockRescueReplay.Preview preview(Fixture f)throws IOException{
+        var p=OfflineWorldRecovery.preview(f.world,f.logs,"world");
+        check(p.timedBackupPlayers()&&p.files()==f.rows.size()-older(f).size()&&p.records()==0&&p.older().equals(older(f)),"native mixed level backup selection differs: "+p);
+        for(var r:f.rows.entrySet())check(RescueJournalPlan.retainedObservationDigest(r.getValue().time,r.getValue().old).equals(p.timedFiles().get(r.getKey())),"mixed physical backup witness differs");
+        return p;
+    }
+    private static void verify(Fixture f,Path world,boolean inPlace,boolean levelLoaderRan)throws IOException{
+        for(var r:f.rows.entrySet()){
+            String key=r.getKey();var v=r.getValue();Path primary=world.resolve(key),backup=world.resolve(old(key));
+            var attrs=Files.readAttributes(backup,BasicFileAttributes.class);
+            check(Arrays.equals(v.old,Files.readAllBytes(backup))&&v.time.equals(attrs.lastModifiedTime())&&(!inPlace||Objects.equals(v.identity,attrs.fileKey())),"known backup raw/time/identity changed: "+key);
+            if(v.retained&&(!key.equals(LEVEL)||!levelLoaderRan))check(Files.notExists(primary),"retained native missing primary was written: "+key);
+            else check(Arrays.equals(v.latest,Files.readAllBytes(primary)),"restored exact body differs: "+key);
+        }
+        var level=f.rows.get(LEVEL);
+        if(!level.retained||levelLoaderRan)check(LevelDatFile.readCurrent(world).time()==12347,"actual current level metadata time differs");
+        var players=PlayerSaveFiles.readOnly(world.resolve("players/data"));
+        for(int i=0;i<PLAYERS.size();i++){
+            var id=PLAYERS.get(i);var got=players.load(id).orElseThrow();
+            check(got.from()==(f.rows.get(key(id)).retained?PlayerSaveFiles.From.PREVIOUS:PlayerSaveFiles.From.CURRENT)&&got.data().equals(player(id,20+i)),"actual cold player reader differs");
+        }
+        for(var r:f.unrelated.entrySet())check(Arrays.equals(r.getValue(),Files.readAllBytes(world.resolve(r.getKey()))),"unrelated clocks/rules/worldgen/player/terrain changed");
+    }
+    private static void start(Fixture f)throws IOException{
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){}
+        verify(f,f.world,true,true);
+    }
+    private static Path archive(Fixture f)throws IOException{
+        Path archive;try(var list=Files.list(f.logs)){archive=list.filter(p->p.getFileName().toString().startsWith("applied-")).findFirst().orElseThrow();}
+        var proof=Files.readString(archive.resolve("timed-past.bin"));
+        check(proof.contains("backup-level-players-sha256=")&&Arrays.equals(f.journal,Files.readAllBytes(archive.resolve(LOG)))&&
+                proof.contains("attempt-sha256="+SavedWorldWritePlan.digest(Files.readAllBytes(archive.resolve("attempt.bin")))),"mixed source/witness archive lost");
+        for(var r:f.rows.entrySet()){
+            check(proof.contains("backup-level-player="+RescueJournalPlan.retainedObservationDigest(r.getValue().time,r.getValue().old)+" "+r.getKey()+"\n")
+                    &&Arrays.equals(r.getValue().old,Files.readAllBytes(archive.resolve("replaced").resolve(old(r.getKey()))))
+                    &&Files.notExists(archive.resolve("replaced").resolve(r.getKey())),"mixed level/player observed backup archive differs");
+        }
+        return archive;
+    }
+    private static void direct(Fixture f)throws Exception{
+        var p=preview(f);Path dest=f.world.resolveSibling("private");
+        check(OfflineWorldRecovery.recover(f.world,f.logs,dest,"world",150).files()==p.files(),"native mixed private count differs");
+        verify(f,dest,false,false);
+        for(var r:f.rows.entrySet())check(Files.notExists(f.world.resolve(r.getKey()))&&Arrays.equals(r.getValue().old,Files.readAllBytes(f.world.resolve(old(r.getKey())))),"private copy changed source");
+        start(f);archive(f);
+    }
+    private static Path begin(Fixture f)throws IOException{
+        try(var ch=FileChannel.open(f.world.resolve("session.lock"),StandardOpenOption.WRITE);var held=ch.lock()){
+            var attempt=NativeRecoveryAttempt.mark(f.world,f.logs,"world",held,Map.of(LOG,f.journal));check(attempt!=null,"mixed source marker absent");return attempt;
+        }
+    }
+    private static void keep(Path world,Path active,Path target)throws IOException{
+        try{var m=NativeRecoveryAttempt.class.getDeclaredMethod("keep",Path.class,Path.class,Path.class);m.setAccessible(true);m.invoke(null,world,active.resolve("replaced"),target);}
+        catch(java.lang.reflect.InvocationTargetException e){if(e.getCause() instanceof IOException io)throw io;throw new AssertionError(e);}
+        catch(ReflectiveOperationException e){throw new AssertionError(e);}
+    }
+    private static StockRescueReplay.TimedSelection selection(StockRescueReplay.Preview p){
+        return new StockRescueReplay.TimedSelection(p.timedWitness(),Set.copyOf(p.older()),p.timedFiles(),p.timedOversizedNewer(),p.timedBackupPlayers());
+    }
+    private static void apply(Fixture f,Path active,StockRescueReplay.Preview p,StockRescueReplay.BeforeWrite hook)throws IOException{
+        try(var ch=FileChannel.open(f.world.resolve("session.lock"),StandardOpenOption.WRITE);var held=ch.lock()){
+            var r=StockRescueReplay.applyOwnedTimedReport(f.world,held,"world",Map.of(LOG,f.journal),150,target->{keep(f.world,active,target);if(hook!=null)hook.keep(target);},selection(p));
+            check(r.older().equals(p.older()),"native mixed retained choice differs");
+        }
+    }
+    private static void moveJournal(Path logs,Path active)throws IOException{Files.move(logs.resolve(LOG),active.resolve(LOG),StandardCopyOption.ATOMIC_MOVE);RescueFilesystem.syncDirectory(active);RescueFilesystem.syncDirectory(logs);}
+    private static Path active(Fixture f)throws IOException{try(var list=Files.list(f.logs)){return list.filter(p->p.getFileName().toString().startsWith("recovering-")).findFirst().orElseThrow();}}
+    private static void child(Path world,Path logs,String cut)throws Exception{
+        var p=OfflineWorldRecovery.preview(world,logs,"world");byte[] journal=Files.readAllBytes(logs.resolve(LOG));
+        try(var ch=FileChannel.open(world.resolve("session.lock"),StandardOpenOption.WRITE);var held=ch.lock()){
+            var active=NativeRecoveryAttempt.mark(world,logs,"world",held,Map.of(LOG,journal));if(cut.equals("marked"))Runtime.getRuntime().halt(90);
+            StockRescueReplay.applyOwnedTimedReport(world,held,"world",Map.of(LOG,journal),150,target->{
+                if(cut.equals("first")&&target.equals(world.resolve(old(key(A)))))Runtime.getRuntime().halt(90);
+                keep(world,active,target);
+            },selection(p));
+            if(cut.equals("moved")||cut.equals("resurfaced"))moveJournal(logs,active);Runtime.getRuntime().halt(90);
+        }
+    }
+    private static void resume(Fixture f,String cut)throws Exception{
+        String executable=Path.of(System.getProperty("java.home"),"bin","java").toString();
+        var child=new ProcessBuilder(executable,"-ea","-Xmx350m","-XX:ActiveProcessorCount=2","-cp",System.getProperty("java.class.path"),
+                RescueTimedLevelPlayerBackupRecoveryTest.class.getName(),f.world.toString(),f.logs.toString(),cut).inheritIO().start();
+        check(child.waitFor(45,java.util.concurrent.TimeUnit.SECONDS)&&child.exitValue()==90,"actual mixed level/UUID cut absent "+cut);
+        Path active=active(f);byte[] marker=Files.readAllBytes(active.resolve("attempt.bin")),proof=Files.readAllBytes(active.resolve("timed-past.bin"));
+        if(cut.equals("first"))check(Arrays.equals(f.rows.get(LEVEL).latest,Files.readAllBytes(f.world.resolve(LEVEL)))&&Files.notExists(f.world.resolve(key(A))),"actual level-first publication cut differs");
+        else if(!cut.equals("marked"))verify(f,f.world,true,false);
+        if(cut.equals("resurfaced"))Files.delete(f.world.resolve(LEVEL));
+        start(f);Path archived=archive(f);
+        check(Arrays.equals(marker,Files.readAllBytes(archived.resolve("attempt.bin")))&&Arrays.equals(proof,Files.readAllBytes(archived.resolve("timed-past.bin"))),"mixed resumed witness changed");
+    }
+    private static void alter(Fixture f,String kind)throws IOException{
+        var parsed=RescueJournalFrames.read(f.journal);Files.delete(f.log);
+        try(var out=RescueJournalFile.create(f.log,parsed.header())){
+            for(var batch:parsed.batches()){
+                var r=batch.records().getFirst();
+                if(r.key().equals(LEVEL)&&batch.tick()==20){
+                    if(kind.equals("same-tick-level"))r=new RescueJournalFrames.Record(1,5,LEVEL,r.payload());
+                    else if(kind.equals("immutable-level-journal")){
+                        var doc=NbtCodec.readNamed(AnvilCompression.GZIP.decompress(r.payload()),NbtCodec.DEFAULT_LIMITS);
+                        var fields=new LinkedHashMap<>(((CompoundTag)((CompoundTag)doc.tag()).children().get("Data")).children());
+                        fields.put("LevelName",new StringTag("different immutable world"));
+                        byte[] changed=AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named(doc.name(),new CompoundTag(Map.of("Data",new CompoundTag(fields))))));
+                        r=new RescueJournalFrames.Record(1,20,LEVEL,changed);
+                    }
+                }
+                out.append(batch.tick(),List.of(r));
+            }
+            if(kind.equals("clock-mix"))out.append(40,List.of(new RescueJournalFrames.Record(1,40,"data/minecraft/world_clocks.dat",f.unrelated.get(Path.of("data/minecraft/world_clocks.dat")))));
+        }
+    }
+    private static void refused(Fixture f,String kind)throws Exception{
+        Path active=null;var level=f.rows.get(LEVEL);Path backup=f.world.resolve(old(LEVEL));
+        switch(kind){
+            case "missing-level-backup" -> Files.delete(backup);
+            case "unknown-level" -> Files.write(backup,new byte[]{1,2,3});
+            case "unknown-valid-level" -> {
+                var doc=NbtCodec.readNamed(AnvilCompression.GZIP.decompress(level.prior),NbtCodec.DEFAULT_LIMITS);
+                var fields=new LinkedHashMap<>(((CompoundTag)((CompoundTag)doc.tag()).children().get("Data")).children());
+                fields.put("Time",new LongTag(98765));
+                Files.write(backup,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named(doc.name(),new CompoundTag(Map.of("Data",new CompoundTag(fields)))))));
+                Files.setLastModifiedTime(backup,level.time);
+            }
+            case "later-prior-level" -> Files.setLastModifiedTime(backup,FileTime.fromMillis(100_100));
+            case "earlier-latest-level" -> {Files.write(backup,level.latest);Files.setLastModifiedTime(backup,MARK);}
+            case "present-level" -> Files.write(f.world.resolve(LEVEL),level.prior);
+            case "present-player" -> Files.write(f.world.resolve(key(A)),f.rows.get(key(A)).prior);
+            case "immutable-level-journal","clock-mix","same-tick-level" -> alter(f,kind);
+            case "all-mark" -> Files.move(f.mark,f.mark.resolveSibling(f.mark.getFileName().toString().replace("-101","-all")));
+            case "current-level-after-mark","retained-player-after-mark","changed-kept-level","lost-kept-level","foreign-primary-copy","changed-witness","missing-witness","same-ms-level-time" -> {
+                var p=preview(f);active=begin(f);Path kept=active.resolve("replaced"),proof=active.resolve("timed-past.bin");
+                switch(kind){
+                    case "current-level-after-mark" -> Files.write(f.world.resolve(LEVEL),level.prior);
+                    case "retained-player-after-mark" -> Files.write(f.world.resolve(key(B)),f.rows.get(key(B)).latest);
+                    case "changed-kept-level","lost-kept-level","foreign-primary-copy" -> {
+                        apply(f,active,p,null);
+                        if(kind.equals("changed-kept-level"))Files.write(kept.resolve(old(LEVEL)),level.latest);
+                        else if(kind.equals("lost-kept-level"))Files.delete(kept.resolve(old(LEVEL)));
+                        else Files.write(kept.resolve(LEVEL),level.prior);
+                    }
+                    case "changed-witness" -> Files.writeString(proof,Files.readString(proof).replace(p.timedFiles().get(LEVEL),"0".repeat(64)));
+                    case "missing-witness" -> Files.delete(proof);
+                    case "same-ms-level-time" -> Files.setLastModifiedTime(backup,FileTime.from(level.time.toInstant().plusNanos(1)));
+                }
+                moveJournal(f.logs,active);
+            }
+            case "level-hook","player-hook-level-time","mark-hook" -> {
+                var p=preview(f);active=begin(f);var attempt=active;
+                reject(()->apply(f,attempt,p,target->{
+                    if(kind.equals("level-hook")&&target.equals(backup))Files.setLastModifiedTime(f.world.resolve(old(key(B))),FileTime.from(f.rows.get(key(B)).time.toInstant().plusNanos(1)));
+                    if(kind.equals("player-hook-level-time")&&target.equals(f.world.resolve(old(key(A)))))Files.setLastModifiedTime(backup,FileTime.from(level.time.toInstant().plusNanos(1)));
+                    if(kind.equals("mark-hook")&&target.equals(backup))Files.setLastModifiedTime(f.mark,FileTime.fromMillis(MARK.toMillis()+1));
+                }));
+                check(Files.notExists(f.world.resolve(key(A)))&&(kind.equals("player-hook-level-time")||Files.notExists(f.world.resolve(LEVEL))),"cross level/player refusal published another primary");
+                moveJournal(f.logs,active);
+            }
+            default -> throw new AssertionError(kind);
+        }
+        Path source=active==null?f.log:active.resolve(LOG);byte[] journal=Files.readAllBytes(source);
+        var disk=new LinkedHashMap<Path,byte[]>();for(String key:f.rows.keySet())for(String name:List.of(key,old(key))){Path path=f.world.resolve(name);if(Files.isRegularFile(path))disk.put(path,Files.readAllBytes(path));}
+        if(active==null){reject(()->OfflineWorldRecovery.preview(f.world,f.logs,"world"));reject(()->OfflineWorldRecovery.recover(f.world,f.logs,f.world.resolveSibling("private"),"world",150));
+            check(Files.notExists(f.world.resolveSibling("private")),"refused mixed private copy created");}
+        reject(()->{try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.logs,"world",16L<<20)){}});
+        for(var r:disk.entrySet())check(Arrays.equals(r.getValue(),Files.readAllBytes(r.getKey())),"refusal changed physical level/player input");
+        for(String key:f.rows.keySet())for(String name:List.of(key,old(key)))check(Files.exists(f.world.resolve(name))==disk.containsKey(f.world.resolve(name)),"refusal created or deleted physical input");
+        check(Arrays.equals(journal,Files.readAllBytes(source)),"refusal changed source journal");
+    }
+    public static void main(String[] args)throws Exception{
+        if(args.length==3){child(Path.of(args[0]),Path.of(args[1]),args[2]);return;}
+        Path root=Files.createTempDirectory("native-level-player-backup-recovery");
+        try{
+            var f=fixture(root.resolve("source"),false,false);direct(copy(f,root.resolve("direct-earlier")));direct(equalLevel(copy(f,root.resolve("direct-equal"))));
+            direct(fixture(root.resolve("direct-earlier-header-prior"),false,true));
+            var later=fixture(root.resolve("later-source"),true,true);direct(copy(later,root.resolve("direct-later-header-prior")));
+            direct(fixture(root.resolve("direct-all-retained"),true,true,true));
+            for(String cut:List.of("marked","first","all","moved","resurfaced"))resume(copy(f,root.resolve(cut)),cut);
+            for(String cut:List.of("marked","moved"))resume(copy(later,root.resolve("later-"+cut)),cut);
+            for(String kind:CONTROLS)refused(copy(f,root.resolve("refused-"+kind)),kind);
+        }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}}
+        System.out.println("RescueTimedLevelPlayerBackupRecoveryTest: actual level-only StockClockSave + UUID same saver, 6/5 durable frames, earlier/equal/header-prior/newer/all retained level backup, actual loader copy, seven killed JVMs, "+CONTROLS.size()+" integrity controls");
+    }
+    @FunctionalInterface interface Action{void run()throws Exception;}
+    private static void reject(Action a)throws Exception{try{a.run();}catch(IOException expected){return;}throw new AssertionError("unsupported mixed timed level/UUID backup admitted");}
+    private static void check(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
+}
