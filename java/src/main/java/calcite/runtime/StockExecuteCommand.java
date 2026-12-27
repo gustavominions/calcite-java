@@ -63,11 +63,13 @@ public final class StockExecuteCommand {
     }
     private record ItemQuery(int[] slots,Predicate<Stack> predicate) {}
     private record StopwatchQuery(String id,StockStopwatchCommand.Range range) {}
-    private record Op(String kind,List<String> args,ItemQuery itemQuery,StopwatchQuery stopwatch,StockDataCommands.StorageQuery storage) {
-        Op(String kind,List<String> args){this(kind,args,null,null,null);}
-        Op(String kind,List<String> args,ItemQuery itemQuery){this(kind,args,itemQuery,null,null);}
-        Op(String kind,List<String> args,StopwatchQuery stopwatch){this(kind,args,null,stopwatch,null);}
-        Op(String kind,List<String> args,StockDataCommands.StorageQuery storage){this(kind,args,null,null,storage);}
+    private record Op(String kind,List<String> args,ItemQuery itemQuery,StopwatchQuery stopwatch,
+                      StockDataCommands.StorageQuery storage,StockDataCommands.StoreQuery store) {
+        Op(String kind,List<String> args){this(kind,args,null,null,null,null);}
+        Op(String kind,List<String> args,ItemQuery itemQuery){this(kind,args,itemQuery,null,null,null);}
+        Op(String kind,List<String> args,StopwatchQuery stopwatch){this(kind,args,null,stopwatch,null,null);}
+        Op(String kind,List<String> args,StockDataCommands.StorageQuery storage){this(kind,args,null,null,storage,null);}
+        Op(String kind,List<String> args,StockDataCommands.StoreQuery store){this(kind,args,null,null,null,store);}
     }
     private record Plan(List<Op> ops,String command,Plan nested) {}
     private static final class Budget {int branches;}
@@ -101,19 +103,33 @@ public final class StockExecuteCommand {
             });
             // The game-loop function source has no player entity or relative position.
             // Only the already-positionless stopwatch/storage conditions may run here.
+            boolean hasStore=hasStore(plan);
+            // Preserve the existing dispatcher/authority for all ordinary
+            // execute plans. A store plan is admitted only with an exact
+            // typed stock data/count terminal and positionless modifiers.
+            if(hasStore&&(storage==null||!typedStoragePlan(plan,permission)))return Optional.empty();
             if(source==null&&!positionless(plan))return Optional.empty();
             var context=source==null?new Context(null,null,null,null,false):
                     new Context(source,source.dimension(),source.motion().position(),source.motion().facing(),source.commandLocalAnchorLift()!=0);
             var packets=new ArrayList<byte[]>();
-            run(plan,List.of(context),players,world,access,storage,dispatcher,new Budget(),feedback,false,packets);
+            run(plan,List.of(context),players,world,access,storage,dispatcher,new Budget(),feedback,false,packets,permission,List.of());
             return Optional.of(List.copyOf(packets));
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
         catch(UnsupportedSelector unsupported) {return reply(true,true,"argument.entity.notfound.entity");}
         catch(Limit exceeded) {return reply(true,true,"commands.execute.failed");}
     }
     private static boolean positionless(Plan plan){
-        return !plan.ops.isEmpty()&&plan.ops.stream().allMatch(op->op.stopwatch!=null||op.storage!=null)
+        return !plan.ops.isEmpty()&&plan.ops.stream().allMatch(op->op.stopwatch!=null||op.storage!=null||op.store!=null)
                 &&(plan.nested==null||positionless(plan.nested));
+    }
+    private static boolean hasStore(Plan plan){
+        return plan.ops.stream().anyMatch(op->op.store!=null)||(plan.nested!=null&&hasStore(plan.nested));
+    }
+    private static boolean typedStoragePlan(Plan plan,int permission)throws IOException{
+        if(plan.ops.stream().anyMatch(op->op.storage==null&&op.store==null))return false;
+        if(plan.nested!=null)return typedStoragePlan(plan.nested,permission);
+        if(plan.command!=null)return StockDataCommands.canGet(plan.command,permission);
+        return !plan.ops.isEmpty()&&plan.ops.getLast().storage!=null;
     }
     private static final class UnsupportedSelector extends RuntimeException {}
     private static final class Limit extends RuntimeException {}
@@ -154,6 +170,14 @@ public final class StockExecuteCommand {
                     String anchor=input.take();
                     if(!Set.of("eyes","feet").contains(anchor))throw new IllegalArgumentException();
                     args.add(anchor);
+                }
+                case "store" -> {
+                    String mode=input.take();
+                    if(!input.take().equals("storage"))throw new IllegalArgumentException();
+                    var query=StockDataCommands.storeQuery(mode,input.take(),input.take(),input.take(),input.take());
+                    ops.add(new Op(kind,List.of(),query));
+                    if(!input.more())throw new IllegalArgumentException("store needs a terminal command");
+                    continue;
                 }
                 case "align" -> {
                     String axes=input.take();
@@ -294,13 +318,25 @@ public final class StockExecuteCommand {
     }
     private static void run(Plan plan,List<Context> initial,List<PreparedCohortService.Player> players,
             PreparedCohortService.TicketedWorld world,PreparedCohortService.CommandAccess access,StockDataCommands storage,Dispatcher dispatcher,Budget budget,
-            boolean feedback,boolean forked,ArrayList<byte[]> packets)throws IOException {
+            boolean feedback,boolean forked,ArrayList<byte[]> packets,int permission,List<StockDataCommands.StoreQuery> inherited)throws IOException {
         List<Context> contexts=initial;
+        List<StockDataCommands.StoreQuery> stores=inherited;
+        ArrayList<StockDataCommands.StoreQuery> ownedStores=null;
         for(int step=0;step<plan.ops.size();step++) {
             var op=plan.ops.get(step);
             boolean terminal=plan.command==null&&plan.nested==null&&step==plan.ops.size()-1;
             if(!terminal&&(op.kind.equals("if")||op.kind.equals("unless")||op.kind.equals("as")||op.kind.equals("at")
                     ||(op.kind.equals("positioned")||op.kind.equals("rotated"))&&op.args.getFirst().equals("as")))forked=true;
+            if(op.store!=null){
+                if(storage==null)throw new IllegalArgumentException("stock command storage unavailable");
+                // All store plans are preflighted to one positionless source;
+                // chain callback order stays the native modifier order.
+                if(!contexts.isEmpty()){
+                    if(ownedStores==null){ownedStores=new ArrayList<>(stores);stores=ownedStores;}
+                    ownedStores.add(op.store);
+                }
+                continue;
+            }
             var next=new ArrayList<Context>();
             for(var c:contexts) {
                 var a=op.args;
@@ -346,6 +382,8 @@ public final class StockExecuteCommand {
                             if(terminal){
                                 if(++budget.branches>MAX_BRANCHES)throw new Limit();
                                 boolean positive=op.kind.equals("if");
+                                boolean success=pass==positive;
+                                if(!stores.isEmpty())storeAll(storage,stores,success,success?(positive?count:1):0);
                                 // Native execute_run hides CommandSyntaxException
                                 // feedback for failed fork branches, not successful ones.
                                 if(pass==positive||!forked){
@@ -439,13 +477,20 @@ public final class StockExecuteCommand {
         for(var c:contexts) {
             if(++budget.branches>MAX_BRANCHES)throw new Limit();
             if(plan.nested!=null) {
-                run(plan.nested,List.of(c),players,world,access,storage,dispatcher,budget,feedback,forked,packets);
+                run(plan.nested,List.of(c),players,world,access,storage,dispatcher,budget,feedback,forked,packets,permission,stores);
+            } else if(!stores.isEmpty()){
+                var result=storage.getOutcome(plan.command,permission,feedback).orElseThrow(IllegalArgumentException::new);
+                storeAll(storage,stores,result.success(),result.result());
+                packets.addAll(result.packets());
             } else {
                 var result=dispatcher.run(plan.command,c.source(),players);
                 if(result.isPresent())packets.addAll(result.orElseThrow());
                 else if(feedback)packets.addAll(reply(true,true,"command.unknown.command").orElseThrow());
             }
         }
+    }
+    private static void storeAll(StockDataCommands storage,List<StockDataCommands.StoreQuery> stores,boolean success,int result)throws IOException{
+        for(var callback:stores)storage.store(callback,success,result);
     }
     private static List<PreparedCohortService.Player> select(String token,Context c,
             List<PreparedCohortService.Player> players) {

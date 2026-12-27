@@ -122,6 +122,8 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public boolean residentSearchAccessible(ChunkPos column){return level.fullResident(column);}
     private static final int EMBEDDED_STONE=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
+    private static final int EMBEDDED_TARGET=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:target");
+    private boolean targetState(int state){return state>=0&&registry.blockType(state)==EMBEDDED_TARGET;}
     private java.util.function.BiConsumer<Vec3,Float> ordinaryArrowSound;
     void ordinaryArrowSound(java.util.function.BiConsumer<Vec3,Float> sound){ordinaryArrowSound=Objects.requireNonNull(sound);}
     @FunctionalInterface interface ArrowLandPrepare {
@@ -144,7 +146,15 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var candidate=arrowLandPrepare.prepare(hit,source,owner,time);
         return candidate==null?java.util.Optional.empty():java.util.Optional.of(new LiveItemEntities.ArrowLandPost(candidate));
     }
+    @Override public java.util.Optional<LiveItemEntities.ArrowLandPost> prepareArrowLand(calcite.game.BlockRaycast.Hit hit,
+            java.util.UUID source,java.util.UUID owner,long time){
+        if(!targetState(level.block(hit.block()).orElse(-1)))return prepareArrowLand(hit.block(),source,owner,time);
+        if(owner!=null||blockImpacts==null||arrowLandSensors(hit.block())!=0)return java.util.Optional.empty();
+        var target=blockImpacts.prepareArrowTarget(hit,time);
+        return target==null?java.util.Optional.empty():java.util.Optional.of(new LiveItemEntities.ArrowLandPost(null,target));
+    }
     @Override public boolean commitArrowLand(LiveItemEntities.ArrowLandPost post)throws IOException{
+        if(post.target()!=null)return blockImpacts!=null&&blockImpacts.commitArrowTarget(post.target());
         return post.candidate()==null||arrowLandCommit!=null&&arrowLandCommit.commit(post.candidate());
     }
     @Override public void ordinaryArrowHitSound(Vec3 at,float pitch){
@@ -152,6 +162,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         ordinaryArrowSound.accept(at,pitch);
     }
     @Override public calcite.game.BlockRaycast.Hit firstArrowStoneHit(Vec3 p,Vec3 motion){
+        return firstArrowBlockHit(p,motion,false);
+    }
+    @Override public calcite.game.BlockRaycast.Hit firstArrowBlockHit(Vec3 p,Vec3 motion,boolean ownerless){
         if(ordinaryArrowSound==null||motion.y()!=0.||motion.x()!=0.&&motion.z()!=0.||
                 Math.abs(motion.x())+Math.abs(motion.z())<.25||Math.abs(motion.x())+Math.abs(motion.z())>4.)return null;
         var to=new Vec3(p.x()+motion.x(),p.y(),p.z()+motion.z());
@@ -162,23 +175,28 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var column=ChunkPos.containing(p.x(),p.z());
         if(!column.equals(ChunkPos.containing(sweep.minX(),sweep.minZ()))||
                 !column.equals(ChunkPos.containing(sweep.maxX(),sweep.maxZ())))return null;
-        // Actual swept stock air and stone only, with enough shell for the
-        // ordinary block-effects traversal and no unproved boundary.
+        // Actual swept stock air/stone, or exactly one ownerless target
+        // first hit, with enough shell for ordinary block-effects traversal.
         if(sweep.minY()<minY||sweep.maxY()>=maxY||!level.fullResident(column))return null;
+        BlockPos target=null;
         for(int x=(int)Math.floor(sweep.minX());x<=Math.floor(sweep.maxX());x++)
             for(int y=(int)Math.floor(sweep.minY());y<=Math.floor(sweep.maxY());y++)
                 for(int z=(int)Math.floor(sweep.minZ());z<=Math.floor(sweep.maxZ());z++){
-                    int s=level.block(new BlockPos(x,y,z)).orElse(-1);
-                    if(s!=0&&s!=EMBEDDED_STONE)return null;
+                    var at=new BlockPos(x,y,z);int s=level.block(at).orElse(-1);
+                    if(s==0||s==EMBEDDED_STONE)continue;
+                    if(!ownerless||blockImpacts==null||!targetState(s)||target!=null)return null;
+                    target=at;
                 }
         if(level.block(new BlockPos((int)Math.floor(p.x()),(int)Math.floor(p.y()),(int)Math.floor(p.z()))).orElse(-1)!=0)return null;
         var hit=traceProjectile(p,to);
-        if(hit==null||hit.missed()||hit.border()||level.block(hit.block()).orElse(-1)!=EMBEDDED_STONE)return null;
+        if(hit==null||hit.missed()||hit.border())return null;
+        int struck=level.block(hit.block()).orElse(-1);
+        if(target==null?struck!=EMBEDDED_STONE:!hit.block().equals(target)||!targetState(struck))return null;
         var expected=motion.x()>0?calcite.game.FlowingFluid.Direction.WEST:motion.x()<0?calcite.game.FlowingFluid.Direction.EAST:
                 motion.z()>0?calcite.game.FlowingFluid.Direction.NORTH:calcite.game.FlowingFluid.Direction.SOUTH;
         if(hit.face()!=expected)return null;
         int sensors=arrowLandSensors(hit.block());
-        return sensors<0||sensors>0&&arrowLandPrepare==null?null:hit;
+        return sensors<0||sensors>0&&(target!=null||arrowLandPrepare==null)?null:hit;
     }
     private int arrowLandSensors(BlockPos at){
         // Native PROJECTILE_LAND radius16. Admit no block entity or a unique
@@ -199,6 +217,16 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         return count;
     }
     @Override public boolean embeddedArrowContact(Vec3 p){
+        return embeddedArrowContact(p,false);
+    }
+    @Override public boolean embeddedArrowContact(Vec3 p,calcite.wire.NbtCodec.Tag state){
+        if(LiveEmbeddedArrows.stoneState(state))return embeddedArrowContact(p);
+        try{
+            int saved=registry.blockStates().decode(state);
+            return targetState(saved)&&registry.blockStates().encode(saved).equals(state)&&embeddedArrowContact(p,true);
+        }catch(IllegalArgumentException invalid){return false;}
+    }
+    private boolean embeddedArrowContact(Vec3 p,boolean target){
         if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||
                 Math.abs(p.x())>30_000_000||Math.abs(p.z())>30_000_000||p.y()<minY||p.y()>=maxY)return false;
         // Arrow width/height 0.5f; shouldFall probes a separate ±0.06 cube.
@@ -207,12 +235,14 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         int x0=(int)Math.floor(p.x()-.25),x1=(int)Math.floor(p.x()+.25);
         int y0=(int)Math.floor(p.y()-.06),y1=(int)Math.floor(p.y()+.5);
         int z0=(int)Math.floor(p.z()-.25),z1=(int)Math.floor(p.z()+.25);
-        boolean touches=false;
+        boolean touches=false;int targets=0;
         for(int x=x0;x<=x1;x++)for(int y=y0;y<=y1;y++)for(int z=z0;z<=z1;z++){
             if(!level.fullResident(new ChunkPos(x>>4,z>>4)))return false;
             int s=level.block(new BlockPos(x,y,z)).orElse(-1);
-            if(s!=0&&s!=EMBEDDED_STONE)return false;
-            if(s==EMBEDDED_STONE&&p.x()+.06>x&&p.x()-.06<x+1.&&p.y()+.06>y&&p.y()-.06<y+1.
+            boolean isTarget=target&&targetState(s);
+            if(s!=0&&s!=EMBEDDED_STONE&&!isTarget)return false;
+            if(isTarget&&++targets>1)return false;
+            if((target?isTarget:s==EMBEDDED_STONE)&&p.x()+.06>x&&p.x()-.06<x+1.&&p.y()+.06>y&&p.y()-.06<y+1.
                     &&p.z()+.06>z&&p.z()-.06<z+1.)touches=true;
         }
         return touches;

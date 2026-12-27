@@ -54,6 +54,91 @@ public final class StockDataCommands {
     int countMatching(StorageQuery query)throws IOException {
         return query.path.count(read(query.id));
     }
+    // A bounded source-native execute store callback for the same storage
+    // accessor, not a result inferred from formatted command feedback.
+    record StoreQuery(boolean result,Id id,String path,String type,double scale) {}
+    static StoreQuery storeQuery(String mode,String id,String path,String type,String scale) {
+        if(!mode.equals("result")&&!mode.equals("success"))throw new IllegalArgumentException("invalid result mode");
+        if(!List.of("byte","short","int","long","float","double").contains(type))throw new IllegalArgumentException("invalid data type");
+        if(!scale.matches("-?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)"))throw new IllegalArgumentException("invalid scale");
+        double n=Double.parseDouble(scale);
+        if(!Double.isFinite(n))throw new IllegalArgumentException("invalid scale");
+        StockStoragePath.countQuery(path); // validate entire target path before owner access
+        return new StoreQuery(mode.equals("result"),Id.read(id),path,type,n);
+    }
+    record DataOutcome(boolean success,int result,List<byte[]> packets) {}
+    void store(StoreQuery query,boolean success,int result)throws IOException {
+        double v=(query.result?result:success?1:0)*query.scale;
+        Tag value=switch(query.type){
+            case "byte" -> new ByteTag((byte)(int)v);
+            case "short" -> new ShortTag((short)(int)v);
+            case "int" -> new IntTag((int)v);
+            case "long" -> new LongTag((long)v);
+            case "float" -> new FloatTag((float)v);
+            case "double" -> new DoubleTag(v);
+            default -> throw new IllegalArgumentException("invalid stored type");
+        };
+        var before=read(query.id);
+        try{
+            // Native change(always=true) submits the staged value even
+            // when setTag reports zero. The physical Java owner still
+            // elides exactly identical images and preserves failure fences.
+            var changed=StockStoragePath.edit(before,query.path,"set",List.of(value),0);
+            write(query.id,(CompoundTag)changed.value());
+        }catch(StockStoragePath.Failure ignored){
+            // Native store ignores path failures; only the staged path edit
+            // is discarded here. A real failed durable write must propagate.
+        }
+    }
+    private record GetQuery(Id id,String path,Double scale) {}
+    private static Optional<GetQuery> parseGet(String command,int permission)throws IOException{
+        if(permission<2||permission>4||!command.startsWith("data get storage ")||!StockCommandInput.valid(command,permission))
+            return Optional.empty();
+        try{
+            var in=new StockCommandInput(command);in.take();in.take();in.take();
+            Id id=Id.read(in.take());
+            String path=in.more()?in.take():null;Double scale=in.more()?Double.valueOf(in.take()):null;
+            if(in.more())return Optional.empty();
+            if(path!=null)StockStoragePath.countQuery(path); // same parser/refusals
+            return Optional.of(new GetQuery(id,path,scale));
+        }catch(IllegalArgumentException invalid){return Optional.empty();}
+    }
+    static boolean canGet(String command,int permission)throws IOException{return parseGet(command,permission).isPresent();}
+    Optional<DataOutcome> getOutcome(String command,int permission,boolean feedback)throws IOException{
+        var query=parseGet(command,permission);
+        return query.isEmpty()?Optional.empty():Optional.of(get(query.get(),feedback));
+    }
+    private DataOutcome get(GetQuery q,boolean feedback)throws IOException{
+        try{
+            Tag data=read(q.id);Tag result=data;
+            if(q.path!=null){
+                var found=StockStoragePath.findRequired(data,q.path);
+                if(found.size()!=1)return outcome(false,0,true,"commands.data.get.multiple");
+                result=found.getFirst();
+            }
+            if(q.scale!=null){
+                Double n=numberValue(result);
+                if(n==null)return outcome(false,0,true,"commands.data.get.invalid",text(q.path));
+                int value=(int)Math.floor(n*q.scale);
+                return outcome(true,value,feedback,"commands.data.storage.get",text(q.path),text(q.id.toString()),text(fixedScale(q.scale)),number(value));
+            }
+            int value=q.path==null?1:switch(result){
+                case StringTag s -> s.value().length();
+                case ListTag l -> l.elements().size();
+                case CompoundTag c -> c.children().size();
+                case ByteArrayTag a -> a.length();
+                case IntArrayTag a -> a.length();
+                case LongArrayTag a -> a.length();
+                default -> (int)Math.floor(numberValue(result)==null?0:numberValue(result));
+            };
+            return outcome(true,value,feedback,"commands.data.storage.query",text(q.id.toString()),pretty(result));
+        }catch(StockStoragePath.Failure failed){
+            return new DataOutcome(false,0,failureReply(failed).orElseThrow());
+        }
+    }
+    private static DataOutcome outcome(boolean success,int value,boolean feedback,String key,TranslatableText.Argument... args)throws IOException{
+        return new DataOutcome(success,value,reply(feedback,!success,key,args).orElseThrow());
+    }
     private static Tag snbt(String value) {
         var parsed=CommandSnbtPrefix.read(value,0);
         if(parsed.isEmpty()||parsed.orElseThrow().translation()!=null||parsed.orElseThrow().end()!=value.length())
@@ -147,21 +232,9 @@ public final class StockDataCommands {
         try {
             Id id=Id.read(in.take());
             if(verb.equals("get")) {
-                var data=read(id);
-                Tag result=data;String p=in.more()?in.take():null;
-                if(p!=null) {
-                    var found=StockStoragePath.findRequired(data,p);
-                    if(found.size()!=1)return reply(true,true,"commands.data.get.multiple");
-                    result=found.getFirst();
-                }
-                if(in.more()) {
-                    double scale=Double.parseDouble(in.take());
-                    Double n=numberValue(result);
-                    if(n==null)return reply(true,true,"commands.data.get.invalid",text(p));
-                    int value=(int)Math.floor(n*scale);
-                    return reply(feedback,false,"commands.data.storage.get",text(p),text(id.toString()),text(fixedScale(scale)),number(value));
-                }
-                return reply(feedback,false,"commands.data.storage.query",text(id.toString()),pretty(result));
+                String p=in.more()?in.take():null;Double scale=in.more()?Double.valueOf(in.take()):null;
+                if(in.more())return Optional.empty();
+                return Optional.of(get(new GetQuery(id,p,scale),feedback).packets());
             }
             StockStoragePath.Changed result;
             if(verb.equals("merge")) {

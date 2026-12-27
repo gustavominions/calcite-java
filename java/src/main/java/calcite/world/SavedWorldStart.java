@@ -97,9 +97,12 @@ public final class SavedWorldStart implements AutoCloseable {
     private final Set<TicketedStockChunks.Storage.RegionSave> awaitingStockRegionResults=new HashSet<>();
     final StockRegionInbox stockRegionInbox=new StockRegionInbox(); // one world lease's internal I/O lane
     private <T> T ordinaryRegionRead(String dimension,ChunkPos at,StockRegionInbox.Read<T> operation)throws IOException {
+        return ordinaryRegionRead(new StockRegionInbox.Region(dimension,at.regionX(),at.regionZ()),operation);
+    }
+    private <T> T ordinaryRegionRead(StockRegionInbox.ReadScope scope,StockRegionInbox.Read<T> operation)throws IOException {
         // Nested operations already own the physical lock and cannot wait on the lane.
         if(Thread.holdsLock(this))return operation.run();
-        var pending=stockRegionInbox.ask(new StockRegionInbox.Region(dimension,at.regionX(),at.regionZ()),operation);
+        var pending=stockRegionInbox.askWithin(scope,operation);
         return pending==null?operation.run():pending.await();
     }
     /** Clean refusal before journal/region writes; serial per-slot CAS can still save eligible members. */
@@ -1336,13 +1339,23 @@ public final class SavedWorldStart implements AutoCloseable {
                 });
             }
             public java.util.List<ChunkNbtDocument> neighbors(ChunkPos center)throws IOException {
+                int radius=16,limit=30_000_000>>4;
+                int x0=Math.max(-limit,center.x()-radius),x1=Math.min(limit-1,center.x()+radius);
+                int z0=Math.max(-limit,center.z()-radius),z1=Math.min(limit-1,center.z()+radius);
+                // A fresh generation worker asks for this entire saved input
+                // cut. Near a seam the center region alone is insufficient:
+                // old-area indexing and the terrain scan can open four MCA.
+                // Out-of-world inputs keep the prior direct validation.
+                if(center.x()<-limit||center.x()>=limit||center.z()<-limit||center.z()>=limit)
+                    return readNeighbors(center,x0,x1,z0,z1);
+                var scope=new StockRegionInbox.RegionSpan(dimension,x0>>5,x1>>5,z0>>5,z1>>5);
+                return ordinaryRegionRead(scope,()->readNeighbors(center,x0,x1,z0,z1));
+            }
+            private java.util.List<ChunkNbtDocument> readNeighbors(ChunkPos center,int x0,int x1,int z0,int z1)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();
                     var terrain=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(center,1));
-                    int radius=16,limit=30_000_000>>4;
                     var found=new LinkedHashMap<ChunkPos,ChunkNbtDocument>();
-                    int x0=Math.max(-limit,center.x()-radius),x1=Math.min(limit-1,center.x()+radius);
-                    int z0=Math.max(-limit,center.z()-radius),z1=Math.min(limit-1,center.z()+radius);
                     for(int rx=x0>>5;rx<=x1>>5;rx++)for(int rz=z0>>5;rz<=z1>>5;rz++){
                         var regionKey=new ChunkPos(rx,rz);
                         var indexed=oldAreas.get(regionKey);

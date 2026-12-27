@@ -179,6 +179,83 @@ public final class StockRegionReadPriorityTest {
             }finally{release.countDown();secondRelease.countDown();}
         }
     }
+    private static void sameInputs(List<ChunkNbtDocument> expected,List<ChunkNbtDocument> actual)throws IOException{
+        assert expected.size()==actual.size():"neighborhood lost a saved input";
+        for(int i=0;i<expected.size();i++){
+            assert expected.get(i).position().equals(actual.get(i).position()):"input order changed";
+            assert Arrays.equals(expected.get(i).bytes(),actual.get(i).bytes()):"input bytes changed";
+        }
+    }
+    /** A fresh generation worker needs a single ordered cut across four
+     * physical regions. The center in region (0,0) also opens region (1,0)
+     * and must wait for that earlier write; another center (0,0) whose scan
+     * does not reach region (1,0) should pass it. */
+    private static void neighborhoodReads(Path root,Path logs)throws Exception{
+        var x=new ChunkPos(32,0);var y=new ChunkPos(33,0);var center=new ChunkPos(31,0);
+        var region=root.resolve("dimensions/minecraft/overworld/region");
+        try(var file=AnvilRegionFile.open(region,1,0,true)){
+            for(var at:List.of(x,y)){
+                var original=ChunkNbtDocument.createFull(at,-4);
+                var tags=new LinkedHashMap<>(original.tag().children());tags.put("isLightOn",new ByteTag((byte)1));
+                original.withTag(new CompoundTag(tags)).writeTo(file,AnvilCompression.DEFLATE,1811);
+            }
+        }
+        var otherRegion=root.resolve("dimensions/fixture/deep/region");
+        byte[] otherRaw;
+        try(var file=AnvilRegionFile.open(otherRegion,1,0,true)){
+            var original=ChunkNbtDocument.createFull(x,0);
+            var tags=new LinkedHashMap<>(original.tag().children());tags.put("isLightOn",new ByteTag((byte)1));
+            var body=original.withTag(new CompoundTag(tags));body.writeTo(file,AnvilCompression.DEFLATE,1811);
+            otherRaw=body.bytes();
+        }
+        List<ChunkNbtDocument> durable;
+        try(var owner=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
+                var clients=Executors.newFixedThreadPool(3)){
+            var over=disk(owner,root,OVER);var deep=disk(owner,root,DEEP);
+            var c=edit(deep,C,710);var d=edit(deep,D,710);var e=edit(over,x,720);var f=edit(over,y,720);
+            var before=over.neighbors(center);var independentBefore=over.neighbors(A);
+            var otherBefore=deep.neighbors(center);
+            assert otherBefore.stream().anyMatch(b->b.position().equals(x));
+            assert before.stream().anyMatch(b->b.position().equals(x))&&before.stream().anyMatch(b->b.position().equals(y));
+            assert !independentBefore.isEmpty()&&independentBefore.stream().noneMatch(b->b.position().regionX()==1);
+            durable=before.stream().map(b->b.position().equals(x)?e.updated():b.position().equals(y)?f.updated():b).toList();
+            var first=deep.stageOrdinaryRegion(List.of(d,c)).orElseThrow();
+            var second=over.stageOrdinaryRegion(List.of(f,e)).orElseThrow();
+            var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+            var secondEntered=new CountDownLatch(1);var secondRelease=new CountDownLatch(1);
+            var inbox=owner.stockRegionInbox;
+            var log=logs.resolve("journal-1.bin");
+            int priorBatches=RescueJournalFrames.read(Files.readAllBytes(log)).batches().size();
+            var pending1=inbox.submit(SECOND,10,held(first,entered,release));
+            try{
+                assert entered.await(5,TimeUnit.SECONDS);
+                var pending2=inbox.submit(new StockRegionInbox.Region(OVER,1,0),10,held(second,secondEntered,secondRelease));
+                var overlapping=clients.submit(()->over.neighbors(center));waitReads(inbox,1);
+                var disjoint=clients.submit(()->over.neighbors(A));waitReads(inbox,2);
+                // The same coordinate in the other dimension is not a
+                // conflict with an Overworld write.
+                var otherDimension=clients.submit(()->deep.neighbors(center));waitReads(inbox,3);
+                assert !overlapping.isDone()&&!disjoint.isDone()&&!otherDimension.isDone();
+                release.countDown();pending1.await();
+                assert secondEntered.await(5,TimeUnit.SECONDS);
+                sameInputs(independentBefore,disjoint.get(1,TimeUnit.SECONDS));
+                sameInputs(otherBefore,otherDimension.get(1,TimeUnit.SECONDS));
+                assert !overlapping.isDone()&&Arrays.equals(raw(root,OVER,x),e.expected().bytes());
+                secondRelease.countDown();pending2.await();
+                sameInputs(durable,overlapping.get(5,TimeUnit.SECONDS));
+                var journal=RescueJournalFrames.read(Files.readAllBytes(log));
+                assert journal.problem()==null&&journal.torn()==0&&journal.batches().size()==priorBatches+2;
+                var latest=journal.batches().getLast().records();
+                assert latest.size()==2&&latest.getFirst().key().endsWith("/c.33.0.chunk")
+                        &&latest.getLast().key().endsWith("/c.32.0.chunk");
+                assert Arrays.equals(raw(root,OVER,x),e.updated().bytes())&&Arrays.equals(raw(root,OVER,y),f.updated().bytes());
+                assert Arrays.equals(raw(root,DEEP,x),otherRaw);
+            }finally{release.countDown();secondRelease.countDown();}
+        }
+        try(var owner=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20)){
+            sameInputs(durable,disk(owner,root,OVER).neighbors(center));
+        }
+    }
     private static void closedAsk(Path root,Path logs)throws Exception{
         try(var owner=SavedWorldStart.openWithRescueJournal(root,logs,"world",16L<<20);
                 var client=Executors.newSingleThreadExecutor()){
@@ -203,8 +280,8 @@ public final class StockRegionReadPriorityTest {
         var scratch=Files.createTempDirectory("stock-region-read-priority");
         try{
             var root=Files.createDirectory(scratch.resolve("world"));var logs=Files.createDirectory(scratch.resolve("logs"));
-            SavedWorldStartTest.setUp(root);physical(root,logs);due(root,logs);ticketReads(root,logs);closedAsk(root,logs);
-            System.out.println("stock region read priority: four actual disjoint reads overtake queued second region; same-region read and actual ticket FULL see only committed image; ticket absent/withdrawn do not publish; overdue region wins at exact native one-second boundary; closed lease refuses queued ask");
+            SavedWorldStartTest.setUp(root);physical(root,logs);due(root,logs);ticketReads(root,logs);neighborhoodReads(root,logs);closedAsk(root,logs);
+            System.out.println("stock region read priority: four actual disjoint reads overtake queued second region; same-region read and actual ticket FULL see only committed image; ticket absent/withdrawn do not publish; four-region neighborhood waits for overlapping durable image, disjoint reads pass; overdue region wins at exact native one-second boundary; closed lease refuses queued ask");
         }finally{try(var walk=Files.walk(scratch)){for(var path:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(path);}}
     }
 }

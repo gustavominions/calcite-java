@@ -2352,6 +2352,20 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         if(next!=s&&world.replace(pos,next,3).isEmpty())return;
         world.scheduleBlock(kind,pos,8,0);
     }
+    /** Only the ownerless ordinary arrow's proved first contact can use
+     * this internal native 20-tick target continuation. */
+    LiveItemEntities.ArrowTargetPost prepareArrowTarget(calcite.game.BlockRaycast.Hit hit,long time){
+        if(hit==null||hit.missed()||hit.border()||time!=world.gameTime())return null;
+        int state=read(hit.block());if(state<0||!is(state,"target"))return null;
+        int kind=blockKind(state),power=targetStrength(hit.face(),hit.point());
+        return new LiveItemEntities.ArrowTargetPost(hit.block(),state,with(state,"power",Integer.toString(power)),
+                world.hasBlockTick(kind,hit.block()),Math.addExact(time,20));
+    }
+    boolean commitArrowTarget(LiveItemEntities.ArrowTargetPost post)throws IOException{
+        if(post==null||!is(post.before(),"target")||!is(post.next(),"target"))return false;
+        if(post.pending())return true; // Existing pulse is not refreshed.
+        return world.replaceArrowTargetPower(post.pos(),post.before(),post.next(),blockKind(post.before()),post.due());
+    }
     static int targetStrength(Direction face,calcite.game.Vec3 point){
         double dx=Math.abs(point.x()-Math.floor(point.x())-.5);
         double dy=Math.abs(point.y()-Math.floor(point.y())-.5);

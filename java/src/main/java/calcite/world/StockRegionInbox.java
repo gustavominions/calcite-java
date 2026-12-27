@@ -15,12 +15,28 @@ final class StockRegionInbox implements AutoCloseable {
     private static final int READS=32;
     static final long WRITE_WAIT_NS=1_000_000_000L; // native CAL-1750
     static final long WRITE_HELD_BYTES=64L<<20;
-    record Region(String dimension,int x,int z) {
+    sealed interface ReadScope permits Region,RegionSpan {boolean includes(Region region);}
+    record Region(String dimension,int x,int z) implements ReadScope {
         Region {Objects.requireNonNull(dimension);}
+        public boolean includes(Region region){return equals(region);}
+    }
+    /** The stock generation input scan can open a two-by-two square of
+     * regions. Its complete frozen cut, not just the center, depends on
+     * every earlier overlapping region pass. */
+    record RegionSpan(String dimension,int minX,int maxX,int minZ,int maxZ) implements ReadScope {
+        RegionSpan {
+            Objects.requireNonNull(dimension);
+            if(minX>maxX||(long)maxX-minX>1||minZ>maxZ||(long)maxZ-minZ>1)
+                throw new IllegalArgumentException("stock region read span is not bounded");
+        }
+        public boolean includes(Region region){
+            return dimension.equals(region.dimension)&&region.x>=minX&&region.x<=maxX
+                    &&region.z>=minZ&&region.z<=maxZ;
+        }
     }
     @FunctionalInterface interface Read<T>{T run()throws IOException;}
     private record Write(Region region,long since,long sequence,long bytes,FutureTask<Void> task){}
-    private record Ask(Region region,long sequence,FutureTask<?> task){}
+    private record Ask(ReadScope scope,long sequence,FutureTask<?> task){}
     private final ArrayDeque<Write> writes=new ArrayDeque<>();
     private final ArrayDeque<Ask> reads=new ArrayDeque<>();
     private final LongSupplier nanoTime;
@@ -83,7 +99,10 @@ final class StockRegionInbox implements AutoCloseable {
     /** A read arriving while the worker is idle can use the existing direct
      * world-lock path, without waking a lane just to read a single slot. */
     <T> PendingRead<T> ask(Region region,Read<T> operation)throws IOException{
-        Objects.requireNonNull(region);Objects.requireNonNull(operation);
+        return askWithin(region,operation);
+    }
+    <T> PendingRead<T> askWithin(ReadScope scope,Read<T> operation)throws IOException{
+        Objects.requireNonNull(scope);Objects.requireNonNull(operation);
         boolean interrupted=false;
         try{
             synchronized(this){
@@ -93,17 +112,18 @@ final class StockRegionInbox implements AutoCloseable {
                 if(closed)throw new IOException("stock region inbox is closed");
                 if(!running&&writes.isEmpty()&&reads.isEmpty())return null;
                 var task=new FutureTask<T>(operation::run);
-                reads.addLast(new Ask(region,++sequence,task));wake();return new PendingRead<>(task);
+                reads.addLast(new Ask(scope,++sequence,task));wake();return new PendingRead<>(task);
             }
         }finally{if(interrupted)Thread.currentThread().interrupt();}
     }
     synchronized int pendingReads(){return reads.size();}
 
     /** The prospective grouped save is not a committed held native write:
-     * do not fabricate an after-image. A same-region ask waits behind its
-     * earlier capture. Independent asks can pass pending writes. */
+     * do not fabricate an after-image. An overlapping ask waits behind
+     * the earlier capture for any region in its scope. Independent asks
+     * can pass pending writes. */
     private boolean eligible(Ask ask){
-        for(var write:writes)if(write.sequence<ask.sequence&&write.region.equals(ask.region))return false;
+        for(var write:writes)if(write.sequence<ask.sequence&&ask.scope.includes(write.region))return false;
         return true;
     }
     private FutureTask<?> next(){

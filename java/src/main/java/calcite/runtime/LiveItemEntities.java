@@ -100,8 +100,13 @@ public final class LiveItemEntities {
 
     /** A projectile collision has exactly one target, either an entity or a block. */
     public record ProjectileImpact(int projectile,UUID projectileUuid,Integer entity,calcite.game.BlockPos block) {}
-    /** Private stock owner receipt: null candidate means proved no receiver. */
-    record ArrowLandPost(LiveSavedVibrations.Candidate candidate){}
+    /** Private stock first-hit continuation: target pulse or saved receiver, never both. */
+    record ArrowTargetPost(BlockPos pos,int before,int next,boolean pending,long due){}
+    record ArrowLandPost(LiveSavedVibrations.Candidate candidate,ArrowTargetPost target){
+        ArrowLandPost(LiveSavedVibrations.Candidate candidate){this(candidate,null);}
+        Tag struckState(){return target==null?LiveEmbeddedArrows.STONE:calcite.world.VanillaWorldRegistries.v26_4_1().blockStates().encode(target.before);}
+        boolean needsCommit(){return candidate!=null||target!=null;}
+    }
     public enum Fluid { NONE, WATER, LAVA }
     public record Move(Vec3 position, Vec3 velocity, boolean onGround,calcite.game.BlockPos support,boolean supportKnown) {
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
@@ -130,11 +135,20 @@ public final class LiveItemEntities {
         default boolean residentSearchAccessible(ChunkPos column){return available(column);}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
         default boolean embeddedArrowContact(Vec3 position){return false;}
+        default boolean embeddedArrowContact(Vec3 position,Tag state){
+            return LiveEmbeddedArrows.stoneState(state)&&embeddedArrowContact(position);
+        }
         /** One proven ordinary air/stone next-turn hit, with no unknown event receivers. */
         default calcite.game.BlockRaycast.Hit firstArrowStoneHit(Vec3 position,Vec3 motion){return null;}
+        default calcite.game.BlockRaycast.Hit firstArrowBlockHit(Vec3 position,Vec3 motion,boolean ownerless){
+            return firstArrowStoneHit(position,motion);
+        }
         default void ordinaryArrowHitSound(Vec3 position,float pitch){}
         default Optional<ArrowLandPost> prepareArrowLand(calcite.game.BlockPos hit,UUID source,UUID owner,long time){
             return Optional.empty();
+        }
+        default Optional<ArrowLandPost> prepareArrowLand(calcite.game.BlockRaycast.Hit hit,UUID source,UUID owner,long time){
+            return prepareArrowLand(hit.block(),source,owner,time);
         }
         default boolean commitArrowLand(ArrowLandPost post)throws IOException{return false;}
         Move move(Vec3 position, Vec3 velocity);

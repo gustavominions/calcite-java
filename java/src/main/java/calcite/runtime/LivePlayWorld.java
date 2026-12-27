@@ -1222,6 +1222,23 @@ public final class LivePlayWorld {
         return edit;
     }
 
+    /** The arrow's native target pulse: flags3 first, then its already
+     * captured due tick. A refused durable change retains that continuation. */
+    boolean replaceArrowTargetPower(BlockPos pos,int before,int next,int kind,long due)throws IOException{
+        check();flush();
+        var registry=calcite.world.VanillaWorldRegistries.v26_4_1();int target=registry.blockTypeId("minecraft:target");
+        if(registry.blockType(before)!=target||registry.blockType(next)!=target||
+                state(pos).orElse(-1)!=before||hasBlockTick(kind,pos))return false;
+        var held=level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4));
+        if(held.isEmpty()||!LiveChunkEditor.canReplace(held.orElseThrow(),position(pos),next))return false;
+        Runnable schedule=()->simulation().scheduleBlock(new Tick(kind,pos,due,0,order++));
+        if(next==before){schedule.run();return true;}
+        var edit=level.lighting().replace(position(pos),next);
+        if(edit.isEmpty())return false;
+        queueReplacement(edit.get(),before,3,new PowerFeedback(null,schedule));
+        flush();return true;
+    }
+
     TicketedStockLevel bellLevel(){check();return level;}
     /** Redstone-only ordinary bell transition, preserving the exact passive row. */
     boolean replaceBellPower(BlockPos pos,int expected,int next,CompoundTag row,Runnable ring,
