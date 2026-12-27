@@ -1722,7 +1722,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 // existing paired combat owner; only this exact body and still
                 // admitted attacker can receive the native player kill criteria.
                 if(direct!=null&&direct.victimBody()==vitals.status()&&vitals.health()<=0)
-                    direct.attacker().recordStockDirectPlayerKill(deathScoreBoard);
+                    direct.attacker().recordStockDirectPlayerKill(deathScoreBoard,profile.id(),profile.name());
             }
         }finally{if(hold!=null)hold.close();}
     }
@@ -1996,11 +1996,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private LiveDiggingIngress digInput(String dimension,LiveBlockUseIngress use)throws IOException {
         var hooks=ticketWorld.liveHooks(dimension).orElseThrow(()->new IOException("missing live block owner"));
         var realm=world.realms().stream().filter(r->r.name().equals(dimension)).findFirst().orElseThrow();
+        boolean savedDrops=prepared.blockDrops();
         var digging=new LiveDiggingIngress(hooks.world(),stockInventory,use,entry.motion()::snapshot,blockBorder(dimension),
                 entry.join().entityId(),realm.bounds().maxY(),
                 ticketWorld.miningTools().orElseThrow(()->new IOException("missing stock mining tools")),
                 ticketWorld.blockLoot().orElseThrow(()->new IOException("missing stock block loot")),
-                ticketWorld.liveItems(dimension).orElse(null),vitals,prepared.blockDrops());
+                ticketWorld.liveItems(dimension).orElse(null),vitals,()->ticketWorld.stockBlockDrops(savedDrops));
         if(blockBreak!=null)digging.withBreak(blockBreak);
         return digging;
     }
@@ -2775,12 +2776,12 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 ||deathScoreBoard!=attacker.deathScoreBoard||vitals==null||vitals.health()>0)return;
         stockDirectLethalHit=new StockDirectLethalHit(attacker,vitals.status());
     }
-    private void recordStockDirectPlayerKill(StockScoreboardCommands sameBoard)throws IOException{
+    private void recordStockDirectPlayerKill(StockScoreboardCommands sameBoard,UUID victimId,String victim)throws IOException{
         bindOwner();
         if(stopped||entry==null||deathScoreBoard!=sameBoard||!play.hasActivePreparedPlay()
                 ||!deathScoreActive.getAsBoolean())return;
         var profile=admitted.profile();
-        var scores=sameBoard.recordStockDirectPlayerKill(profile.id(),profile.name());
+        var scores=sameBoard.recordStockDirectPlayerKill(profile.id(),profile.name(),victimId,victim);
         if(!scores.isEmpty())deathScorePublication.accept(scores);
     }
 

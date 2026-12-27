@@ -7,8 +7,10 @@ import calcite.world.SceneCamera.*;
 import calcite.world.SavedMapRenderer.*;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
 import javax.imageio.ImageIO;
 
 /** Offline stock generator picture. Plugin source and active server worlds are not loaded. */
@@ -92,10 +94,43 @@ final class GeneratorRenderCommand {
                 +" and height "+cut.heights().low()+" to "+cut.heights().high();
         return "from "+area.x1()+", "+area.z1()+" to "+area.x2()+", "+area.z2();
     }
+    /** Keep the requested output unchanged until a complete picture wins
+     * the atomic publication. A process cancellation marks this fence
+     * before interrupting the generation/PNG owner and awaits its cleanup. */
+    private static final class PublicationFence implements AutoCloseable{
+        private final Thread owner=Thread.currentThread();
+        private final CountDownLatch finished=new CountDownLatch(1);
+        private final Thread shutdown=Thread.ofPlatform().name("calcite-render-publication-cleanup").unstarted(this::cancel);
+        private boolean canceled;
+        PublicationFence(){Runtime.getRuntime().addShutdownHook(shutdown);}
+        private void cancel(){
+            synchronized(this){
+                if(finished.getCount()!=0){
+                    canceled=true;
+                    owner.interrupt();
+                }
+            }
+            boolean interrupted=false;
+            for(;;)try{finished.await();break;}catch(InterruptedException e){interrupted=true;}
+            if(interrupted)Thread.currentThread().interrupt();
+        }
+        synchronized void check()throws InterruptedIOException{
+            if(canceled||owner.isInterrupted())throw new InterruptedIOException("generator render canceled");
+        }
+        synchronized void publish(Path ownTemp,Path output)throws IOException{
+            check();
+            Files.move(ownTemp,output,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        }
+        @Override public void close(){
+            synchronized(this){finished.countDown();}
+            try{Runtime.getRuntime().removeShutdownHook(shutdown);}
+            catch(IllegalStateException shuttingDown){/* The shutdown hook is released. */}
+        }
+    }
     static int run(String[] args){
         Job job;
         try{job=parse(args);}catch(IllegalArgumentException invalid){System.err.println("Invalid generator render options: "+invalid.getMessage());return 2;}
-        try{
+        try(var publication=new PublicationFence()){
             final BufferedImage image;final String result;String range=null;
             var filter=RenderBlockFilter.parse(job.only,job.without,job.assets==null?null:job.assets.resolve("features.gz"));
             if(job.density){
@@ -124,11 +159,12 @@ final class GeneratorRenderCommand {
                 result=(drawn.cut()==null?"Drew ":"Drew a slice through ")+drawn.chunks()+(drawn.chunks()==1?" chunk of ":" chunks of ")
                         +job.dimension+", "+place(drawn.area(),drawn.cut());
             }
+            publication.check();
             Path output=output(job).toAbsolutePath();
             Path temp=Files.createTempFile(output.getParent(),".calcite-render-", ".tmp");
             try{
                 if(!ImageIO.write(image,"png",temp.toFile()))throw new IOException("PNG writer unavailable");
-                Files.move(temp,output,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                publication.publish(temp,output);
             }finally{Files.deleteIfExists(temp);}
             System.out.printf("%s, into %s (%d × %d pixels)%n",result,output,image.getWidth(),image.getHeight());
             if(range!=null)System.out.println(range);

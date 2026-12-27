@@ -106,7 +106,9 @@ public final class StockScoreboardCommands {
     }
 
     private static boolean stockEventCriterion(String criterion){
-        return criterion.equals("deathCount")||criterion.equals("totalKillCount")||criterion.equals("playerKillCount");
+        if(criterion.equals("deathCount")||criterion.equals("totalKillCount")||criterion.equals("playerKillCount"))return true;
+        if(criterion.startsWith("teamkill."))return COLORS.contains(criterion.substring("teamkill.".length()));
+        return criterion.startsWith("killedByTeam.")&&COLORS.contains(criterion.substring("killedByTeam.".length()));
     }
 
     private void indexPassiveObjective(String name,CompoundTag objective){
@@ -587,38 +589,64 @@ public final class StockScoreboardCommands {
      * selection/permission and all other event criteria are unchanged. */
     synchronized List<byte[]> recordStockDeath(java.util.UUID id,String holder)throws IOException{
         var deaths=eventObjectives.get("deathCount");
-        return deaths==null?List.of():recordStockEvent(id,holder,List.of(deaths));
+        return deaths==null?List.of():recordStockEvent(List.of(new StockEventGroup(id,holder,deaths)));
     }
 
-    /** Existing plain direct lethal player receipt; native total before player. */
-    synchronized List<byte[]> recordStockDirectPlayerKill(java.util.UUID id,String holder)throws IOException{
-        var total=eventObjectives.get("totalKillCount");var player=eventObjectives.get("playerKillCount");
-        if(total==null&&player==null)return List.of();
-        return recordStockEvent(id,holder,total==null?List.of(player):player==null?List.of(total):List.of(total,player));
+    private record StockEventGroup(java.util.UUID id,String holder,LinkedHashSet<String> objectives){}
+    private void addStockEventGroup(List<StockEventGroup> groups,java.util.UUID id,String holder,String criterion){
+        var selected=eventObjectives.get(criterion);
+        if(selected!=null)groups.add(new StockEventGroup(id,holder,selected));
     }
 
-    private List<byte[]> recordStockEvent(java.util.UUID id,String holder,List<LinkedHashSet<String>> groups)throws IOException{
+    /** Existing plain direct lethal player receipt; source order is total,
+     * player, victim-team color on the attacker, attacker-team color on
+     * the victim. Team metadata is read only from this same static owner. */
+    synchronized List<byte[]> recordStockDirectPlayerKill(java.util.UUID id,String holder,java.util.UUID victimId,
+            String victim)throws IOException{
+        if(eventObjectives.isEmpty())return List.of();
+        var groups=new ArrayList<StockEventGroup>(4);
+        addStockEventGroup(groups,id,holder,"totalKillCount");
+        addStockEventGroup(groups,id,holder,"playerKillCount");
+        if(teams!=null){
+            var killed=teams.membership(victim);
+            var killer=teams.membership(holder);
+            if(killed!=null&&killed.mutable()&&killed.color()!=null&&COLORS.contains(killed.color()))
+                addStockEventGroup(groups,id,holder,"teamkill."+killed.color());
+            if(killer!=null&&killer.mutable()&&killer.color()!=null&&COLORS.contains(killer.color()))
+                addStockEventGroup(groups,victimId,victim,"killedByTeam."+killer.color());
+        }
+        return groups.isEmpty()?List.of():recordStockEvent(groups);
+    }
+
+    private List<byte[]> recordStockEvent(List<StockEventGroup> groups)throws IOException{
         var edits=new LinkedHashMap<ScoreKey,CompoundTag>();
         var packets=new ArrayList<byte[]>();
         Tag shown=null;boolean nameResolved=false;
-        for(var selected:groups)for(String name:selected){
-            var objective=objectives.get(name);
-            Tag display=null;
-            if(autoUpdate(objective)){
-                if(!nameResolved){
-                    nameResolved=true;
-                    if(teams!=null){
-                        var team=teams.membership(holder);
-                        if(team==null||team.mutable())shown=scorePlayerDisplay(id,holder,team);
-                    }
-                }
-                if(shown==null)continue;
-                display=shown;
+        java.util.UUID displayId=null;String displayHolder=null;
+        for(var group:groups){
+            var id=group.id();String holder=group.holder();
+            if(!id.equals(displayId)||!holder.equals(displayHolder)){
+                displayId=id;displayHolder=holder;shown=null;nameResolved=false;
             }
-            var key=new ScoreKey(holder,name);
-            boolean fresh=touchOperationScore(edits,key);
-            var score=edits.getOrDefault(key,scores.get(key));
-            stageOperationScore(edits,key,score,value(score)+1,display,fresh,slots.containsValue(name),packets);
+            for(String name:group.objectives()){
+                var objective=objectives.get(name);
+                Tag display=null;
+                if(autoUpdate(objective)){
+                    if(!nameResolved){
+                        nameResolved=true;
+                        if(teams!=null){
+                            var team=teams.membership(holder);
+                            if(team==null||team.mutable())shown=scorePlayerDisplay(id,holder,team);
+                        }
+                    }
+                    if(shown==null)continue;
+                    display=shown;
+                }
+                var key=new ScoreKey(holder,name);
+                boolean fresh=touchOperationScore(edits,key);
+                var score=edits.getOrDefault(key,scores.get(key));
+                stageOperationScore(edits,key,score,value(score)+1,display,fresh,slots.containsValue(name),packets);
+            }
         }
         if(!edits.isEmpty()){edits.forEach(this::putScore);save();}
         return List.copyOf(packets);

@@ -203,13 +203,13 @@ public final class StockGeneratorRenderer {
         var generator=generator(in,dimension,seed);
         var level=generator.level();
         if(level.minY()!=heights.low()||level.topExclusive()-1!=heights.high())throw new IOException("stock generator height differs from pinned bounds");
-        Path temp=Files.createTempDirectory("calcite-render-generator-");
-        try{
-            var ground=new PrivateGround(Files.createDirectories(temp.resolve("region")),generator,retainReferences,shared,witness);
+        try(var scope=OfflineGenerationScope.open("calcite-render-generator-")){
+            var ground=new PrivateGround(Files.createDirectories(scope.folder().resolve("region")),generator,retainReferences,shared,witness);
             ground.make(positions);
-            return picture.draw(ground);
-        }finally{
-            try(var files=Files.walk(temp)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}
+            OfflineGenerationScope.checkCanceled();
+            var drawn=picture.draw(ground);
+            OfflineGenerationScope.checkCanceled();
+            return drawn;
         }
     }
 
@@ -241,6 +241,7 @@ public final class StockGeneratorRenderer {
             var queued=new ArrayList<ChunkPos>(4);
             final int limit=shared?4:1;
             for(;;){
+                OfflineGenerationScope.checkCanceled();
                 while(queued.size()<limit&&ordered.hasNext()){
                     var next=ordered.next();
                     if(!made.contains(next)&&!queued.contains(next))queued.add(next);
@@ -281,6 +282,7 @@ public final class StockGeneratorRenderer {
             return FreshStockLighting.finishStorage(pos,decorated,generator.sky(),SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock());
         }
         private void store(ChunkPos pos,FreshStockLighting.Storage full)throws IOException{
+            OfflineGenerationScope.checkCanceled();
             if(!pos.equals(full.document().position())||made.contains(pos))
                 throw new IOException("unexpected scratch generation body "+pos);
             try(var file=AnvilRegionFile.open(region,pos.regionX(),pos.regionZ(),true)){
@@ -290,6 +292,7 @@ public final class StockGeneratorRenderer {
             made.add(pos);
             if(refs!=null)refs.put(pos,SceneStructureIndex.read(pos,full.document().tag().children().get("structures")).refs());
             if(witness!=null)witness.accept(pos);
+            OfflineGenerationScope.checkCanceled();
         }
         void makeReferencedOwners(List<ChunkPos> drawing)throws IOException{
             // Native read(scene) collects refs from finished drawing chunks only,

@@ -530,6 +530,8 @@ public final class PreparedCohortService {
         /** Drowning=1, fire=2, fall=4; read-only current stock damage rules.
          * Unsupported/recorded owners retain their prepared mask unchanged. */
         default int stockEnvironmentalDamageRules(int savedMask){return savedMask;}
+        /** Current stock block-drop rule at the existing mining completion cut. */
+        default boolean stockBlockDrops(boolean saved){return saved;}
         default boolean skipNight(String dimension)throws IOException {return false;}
         /** After the existing sleep-owner wake loop; stock weather is reset at
          * this cut, separately from whether its clock advanced. */

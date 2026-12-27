@@ -1,0 +1,19 @@
+pub fn main(){
+    for (x,y,z) in [(2,70,2),(1282,70,1442),(-18,70,-2)]{
+        for kind in [FRAME,GLOW_FRAME]{
+            for dir in 0..6{
+                var h=Hanging{body:Body(),kind:kind,at:(x,y,z),dir:dir}
+                h.recalculate()
+                let (x0,y0,z0,x1,y1,z1)=h.pop_box()
+                let (dx,dy,dz)=h.drop_place()
+                let (sx,sy,sz)=step(dir)
+                var checks:List<i32>=[]
+                for t in 1..203{
+                    if h.tick(-64){checks.push(t)}
+                }
+                assert(not h.body.removed and checks==[101,202] and h.since_check==0,"native old check counter")
+                println("{x} {y} {z} {kind} {dir} {x-sx} {y-sy} {z-sz} {h.body.x.to_bits()} {h.body.y.to_bits()} {h.body.z.to_bits()} {x0.to_bits()} {y0.to_bits()} {z0.to_bits()} {x1.to_bits()} {y1.to_bits()} {z1.to_bits()} {dx.to_bits()} {dy.to_bits()} {dz.to_bits()} {checks[0]} {checks[1]}")
+            }
+        }
+    }
+}

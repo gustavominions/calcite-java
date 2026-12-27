@@ -475,6 +475,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
     }
 
     private Optional<DetachedGroup> detachedCenters(List<ChunkPos> positions,boolean square)throws IOException{
+        OfflineGenerationScope.checkCanceled();
         if(kind!=Kind.NOISE||!settings.equals(StockWorldInitializer.settings(seed,false,false)))return Optional.empty();
         String stock=switch(dimension){
             case "minecraft:overworld" -> level.minY()==-64&&level.height()==384&&sky ? "minecraft:overworld" : "";
@@ -496,6 +497,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                 // requested independent feature cut over exactly its immutable base terrain.
                 var forks=cohort.forkAfterWrite();int verified=0;
                 for(int i=0;i<forks.size();i++){
+                    OfflineGenerationScope.checkCanceled();
                     var independent=forks.get(i);var pos=positions.get(i);
                     drainDetached(independent);
                     if(independent.generatedTerrainSteps()!=0)throw new IllegalStateException("independent feature fork regenerated terrain");
@@ -507,16 +509,19 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
                     finished.put(pos,FreshStockLighting.finishStorage(pos,columns.orElseThrow(),sky,
                             SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock()));
                 }
+                OfflineGenerationScope.checkCanceled();
                 return Optional.of(new DetachedGroup(finished,false,cohort.generatedTerrainSteps(),cohort.provedStructureBases(),cohort.adaptedBases(),verified));
             }
             var shared=cohort.take();
             if(shared.isEmpty())return Optional.empty();
             var columns=shared.orElseThrow();
             for(var center:positions){
+                OfflineGenerationScope.checkCanceled();
                 var halo=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
                 for(var at:FeatureDependencyPlan.window(center,1))halo.put(at,Objects.requireNonNull(columns.get(at)));
                 finished.put(center,FreshStockLighting.finishStorage(center,halo,sky,SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock()));
             }
+            OfflineGenerationScope.checkCanceled();
             return Optional.of(new DetachedGroup(finished,true,cohort.generatedTerrainSteps(),cohort.provedStructureBases(),cohort.adaptedBases(),0));
         }catch(UnsupportedOperationException unadmitted){return Optional.empty();}
     }

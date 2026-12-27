@@ -89,22 +89,26 @@ public final class StockGeneratorChecker {
         // One checked immutable stock catalog per invocation. Each worker
         // owns its own template decoder cache and ordinary generator.
         var factory=new Factory(inputs,seed,selected);
-        Path temp=Files.createTempDirectory("calcite-check-generator-");
-        try{
+        try(var scope=OfflineGenerationScope.open("calcite-check-generator-")){
+            var temp=scope.folder();
             var reports=new ArrayList<Done>();SavedRun first=null;
             for(int i=0;i<jobs.size();i++){
+                OfflineGenerationScope.checkCanceled();
                 var run=jobs.get(i);var order=run.reversed()?requested.reversed():requested;
                 progress.accept("Checking "+requested.size()+" chunk(s) with "+run.workers()+" worker(s)"+(run.reversed()?", reverse order":""));
                 var generated=make(factory,Files.createDirectory(temp.resolve("run-"+(i+1))),run,order,progress);
                 reports.add(generated.done());
                 witness.inspect(generated.done(),generated.folder(),generated.entities());
+                OfflineGenerationScope.checkCanceled();
                 if(first==null){first=generated;continue;}
                 var difference=compare(first,generated,scan);
+                OfflineGenerationScope.checkCanceled();
                 if(difference!=null)return new Result(requested.size(),reports,difference);
-                delete(generated.folder());
+                OfflineGenerationScope.delete(generated.folder());
             }
+            OfflineGenerationScope.checkCanceled();
             return new Result(requested.size(),reports,null);
-        }finally{delete(temp);}
+        }
     }
     /** One offline check owns the authenticated source archive and immutable
      * catalog. A worker creates only its own on-demand mutable decoder,
@@ -140,6 +144,7 @@ public final class StockGeneratorChecker {
         try(pool){
             try{
                 for(int at=0;at<order.size();at+=BATCH){
+                    OfflineGenerationScope.checkCanceled();
                     int end=Math.min(order.size(),at+BATCH);
                     // Use a compact requested square (or adjacent pair) only when
                     // the batch still supplies every requested worker. Non-adjacent
@@ -149,6 +154,7 @@ public final class StockGeneratorChecker {
                     int submitted=0;boolean pairJobs=active<=8&&end-at>=2*active;
                     boolean squareJobs=active<=4&&end-at>=4*active;
                     for(int j=at;j<end;){
+                        OfflineGenerationScope.checkCanceled();
                         var first=order.get(j++);
                         var group=List.of(first);
                         if(squareJobs&&j+3<=end&&FeatureDependencyPlan.compactSquare(order.subList(j-1,j+3))){
@@ -180,6 +186,7 @@ public final class StockGeneratorChecker {
                         sharedStructureProofs+=group.structureProofs();sharedAdaptedBases+=group.adaptedBases();
                         verifiedStructureBases+=group.verifiedStructureBases();
                         for(var result:group.centers()){
+                            OfflineGenerationScope.checkCanceled();
                             var pos=result.pos();var full=result.full();
                             try(var file=AnvilRegionFile.open(region,pos.regionX(),pos.regionZ(),true)){
                                 if(!file.diagnostics().isEmpty()||file.hasChunk(pos))throw new IOException("unexpected scratch Anvil slot "+pos);
@@ -201,6 +208,7 @@ public final class StockGeneratorChecker {
                 pool.shutdownNow();throw failed;
             }
         }
+        OfflineGenerationScope.checkCanceled();
         if(made!=order.size())throw new IOException("generator check did not save every chunk");
         return new SavedRun(region,new Done(run,made,peak.get(),sharedPairs,sharedTerrainPairs,sharedGeneratedTerrain,sharedStructureProofs,sharedAdaptedBases,verifiedStructureBases,sharedSquares,sharedTerrainSquares),Map.copyOf(entities),Map.copyOf(pois));
     }
@@ -233,12 +241,14 @@ public final class StockGeneratorChecker {
         // The native first differing chunk is region north/west, then slot
         // order within that region, not whatever worker returned first.
         for(int at=0;at<ordered.size();){
+            OfflineGenerationScope.checkCanceled();
             var start=ordered.get(at);int rx=start.regionX(),rz=start.regionZ();int end=at+1;
             while(end<ordered.size()&&ordered.get(end).regionX()==rx&&ordered.get(end).regionZ()==rz)end++;
             try(var a=AnvilRegionFile.openReadOnly(first.folder(),rx,rz);
                 var b=AnvilRegionFile.openReadOnly(now.folder(),rx,rz)){
                 if(!a.diagnostics().isEmpty()||!b.diagnostics().isEmpty())throw new IOException("unreadable checker region "+rx+","+rz);
                 for(int i=at;i<end;i++){
+                    OfflineGenerationScope.checkCanceled();
                     var pos=ordered.get(i);
                     var was=ChunkNbtDocument.readFrom(a,pos).orElseThrow(()->new IOException("missing checker chunk "+pos));
                     var is=ChunkNbtDocument.readFrom(b,pos).orElseThrow(()->new IOException("missing checker chunk "+pos));
@@ -259,8 +269,5 @@ public final class StockGeneratorChecker {
     private static Mismatch mismatch(ChunkPos pos,SavedRun first,SavedRun now,GeneratorChunkDifference.Difference d){
         return new Mismatch(pos,first.done().run(),now.done().run(),d.at(),d.kind().name().toLowerCase(Locale.ROOT),
                 d.before(),d.after(),d.parts());
-    }
-    private static void delete(Path folder)throws IOException{
-        try(var paths=Files.walk(folder)){for(var file:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(file);}
     }
 }

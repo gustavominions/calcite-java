@@ -24,7 +24,7 @@ public final class WorldBuildRecord {
     private WorldBuildRecord(){}
     record Identity(String tag,String base,String commit){}
     static boolean tag(String tag){return tag.equals("nightly")||RELEASE.matcher(tag).matches()||NIGHTLY.matcher(tag).matches();}
-    private static boolean release(String tag){return RELEASE.matcher(tag).matches();}
+    static boolean release(String tag){return RELEASE.matcher(tag).matches();}
     private static int number(String s){return s==null?0:Integer.parseInt(s);}
     private static Long millis(String text){
         try{

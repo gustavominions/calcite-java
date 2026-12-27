@@ -20,29 +20,64 @@ public final class StockDeathScoreTcpTest {
     private static final LoginPackets.Profile A=new LoginPackets.Profile(new UUID(796,21),"Alex",List.of()),
             B=new LoginPackets.Profile(new UUID(796,22),"Steve",List.of());
     private static final String KEY="data/minecraft/scoreboard.dat";
-    enum Scene { BORDER, DIRECT, RETIRED;
+    enum Scene { BORDER, DIRECT, TEAM, RETIRED;
         boolean direct(){return this!=BORDER;}
-        boolean credited(){return this==DIRECT;}
+        boolean credited(){return this==DIRECT||this==TEAM;}
+        boolean colored(){return this==TEAM||this==RETIRED;}
     }
     private static StringTag str(String s){return new StringTag(s);}
     private static CompoundTag row(Object... pairs){
         var map=new LinkedHashMap<String,Tag>();for(int i=0;i<pairs.length;i+=2)map.put((String)pairs[i],(Tag)pairs[i+1]);return new CompoundTag(map);
     }
     private static void eq(Object x,Object y){if(!Objects.equals(x,y))throw new AssertionError(x+" != "+y);}
+    private static CompoundTag team(String name,String color,LoginPackets.Profile member,String prefix){
+        var fields=new LinkedHashMap<String,Tag>();
+        fields.put("Name",str(name));fields.put("DisplayName",str(name));fields.put("Players",new ListTag(8,List.of(str(member.name()))));
+        fields.put("MemberNamePrefix",str(prefix));fields.put("MemberNameSuffix",str("!"));
+        if(color!=null)fields.put("TeamColor",str(color));
+        return new CompoundTag(fields);
+    }
+    private static CompoundTag hashRow(Object... pairs){
+        var fields=new HashMap<String,Tag>();for(int i=0;i<pairs.length;i+=2)fields.put((String)pairs[i],(Tag)pairs[i+1]);
+        return new CompoundTag(fields);
+    }
+    private static Tag teamDisplay(LoginPackets.Profile member,String color,String prefix){
+        UUID u=member.id();long high=u.getMostSignificantBits(),low=u.getLeastSignificantBits();
+        return hashRow("text",str(""),"extra",new ListTag(8,List.of(str(prefix),str(member.name()),str("!"))),
+                "color",str(color),"click_event",hashRow("action",str("suggest_command"),"command",str("/tell "+member.name()+" ")),
+                "hover_event",hashRow("action",str("show_entity"),"id",str("minecraft:player"),
+                        "uuid",new IntArrayTag(new int[]{(int)(high>>>32),(int)high,(int)(low>>>32),(int)low}),"name",str(member.name())),
+                "insertion",str(member.name()));
+    }
     private static CompoundTag board(Scene scene){
         var objectives=new ArrayList<Tag>();
         for(String name:List.of("first","hidden","new"))objectives.add(row("Name",str(name),"CriteriaName",str("deathCount"),"DisplayName",str(name)));
+        var displays=new LinkedHashMap<String,Tag>();
+        displays.put("sidebar",str("first"));displays.put("list",str("new"));
         if(scene.direct()){
             objectives.add(row("Name",str("total"),"CriteriaName",str("totalKillCount"),"DisplayName",str("total")));
             objectives.add(row("Name",str("totalHidden"),"CriteriaName",str("totalKillCount"),"DisplayName",str("totalHidden")));
             objectives.add(row("Name",str("player"),"CriteriaName",str("playerKillCount"),"DisplayName",str("player")));
+            objectives.add(row("Name",str("teamRed"),"CriteriaName",str("teamkill.red"),"DisplayName",str("teamRed"),
+                    "display_auto_update",new ByteTag((byte)1)));
+            objectives.add(row("Name",str("teamHidden"),"CriteriaName",str("teamkill.red"),"DisplayName",str("teamHidden")));
+            objectives.add(row("Name",str("victimBlue"),"CriteriaName",str("killedByTeam.blue"),"DisplayName",str("victimBlue"),
+                    "display_auto_update",new ByteTag((byte)1)));
+            objectives.add(row("Name",str("wrongTeam"),"CriteriaName",str("teamkill.blue"),"DisplayName",str("wrongTeam")));
+            objectives.add(row("Name",str("wrongVictim"),"CriteriaName",str("killedByTeam.red"),"DisplayName",str("wrongVictim")));
+            displays.put("sidebar.team.red",str("total"));displays.put("sidebar.team.blue",str("player"));
+            displays.put("sidebar.team.green",str("teamRed"));displays.put("sidebar.team.yellow",str("victimBlue"));
+            displays.put("sidebar.team.white",str("wrongTeam"));displays.put("sidebar.team.black",str("wrongVictim"));
         }
-        Tag displays=scene.direct()?row("sidebar",str("first"),"list",str("new"),"sidebar.team.red",str("total"),
-                "sidebar.team.blue",str("player")):row("sidebar",str("first"),"list",str("new"));
-        return row("Objectives",new ListTag(10,objectives),"PlayerScores",new ListTag(10,List.of(
+        var fields=new LinkedHashMap<String,Tag>();
+        fields.put("Objectives",new ListTag(10,objectives));
+        fields.put("PlayerScores",new ListTag(10,List.of(
                 row("Name",str(A.name()),"Objective",str("first"),"Score",new IntTag(Integer.MAX_VALUE)),
-                row("Name",str(A.name()),"Objective",str("hidden"),"Score",new IntTag(5)))),
-                "DisplaySlots",displays);
+                row("Name",str(A.name()),"Objective",str("hidden"),"Score",new IntTag(5)))));
+        fields.put("DisplaySlots",new CompoundTag(displays));
+        if(scene.direct())fields.put("Teams",new ListTag(10,List.of(
+                team("reds",scene.colored()?"red":null,A,"[R] "),team("blues",scene.colored()?"blue":null,B,"[B] "))));
+        return new CompoundTag(fields);
     }
     private static List<SetScore> expected(Scene scene){
         var out=new ArrayList<>(List.of(new SetScore(A.name(),"first",Integer.MIN_VALUE,Optional.empty(),Optional.empty()),
@@ -50,6 +85,10 @@ public final class StockDeathScoreTcpTest {
         if(scene.credited()){
             out.add(new SetScore(B.name(),"total",1,Optional.empty(),Optional.empty()));
             out.add(new SetScore(B.name(),"player",1,Optional.empty(),Optional.empty()));
+        }
+        if(scene==Scene.TEAM){
+            out.add(new SetScore(B.name(),"teamRed",1,Optional.of(teamDisplay(B,"blue","[B] ")),Optional.empty()));
+            out.add(new SetScore(A.name(),"victimBlue",1,Optional.of(teamDisplay(A,"red","[R] ")),Optional.empty()));
         }
         return out;
     }
@@ -222,6 +261,14 @@ public final class StockDeathScoreTcpTest {
                 eq(owner.scoreReader().score(B.name(),"total"),scene.credited()?OptionalInt.of(1):OptionalInt.empty());
                 eq(owner.scoreReader().score(B.name(),"totalHidden"),scene.credited()?OptionalInt.of(1):OptionalInt.empty());
                 eq(owner.scoreReader().score(B.name(),"player"),scene.credited()?OptionalInt.of(1):OptionalInt.empty());
+                var colored=scene==Scene.TEAM?OptionalInt.of(1):OptionalInt.empty();
+                eq(owner.scoreReader().score(B.name(),"teamRed"),colored);
+                eq(owner.scoreReader().score(B.name(),"teamHidden"),colored);
+                eq(owner.scoreReader().score(A.name(),"victimBlue"),colored);
+                eq(owner.scoreReader().score(B.name(),"wrongTeam"),OptionalInt.empty());
+                eq(owner.scoreReader().score(A.name(),"wrongVictim"),OptionalInt.empty());
+                eq(owner.scoreReader().score(A.name(),"teamRed"),OptionalInt.empty());
+                eq(owner.scoreReader().score(B.name(),"victimBlue"),OptionalInt.empty());
             }
             // The actual dead NBT is retained. Put its fixture pose at the
             // known safe spawn for cold admission; health/death state unchanged.
@@ -229,7 +276,7 @@ public final class StockDeathScoreTcpTest {
                     new SavedPlayerPosition.Position(spawn.x()+.5,spawn.y(),spawn.z()+.5),new SavedPlayerPosition.Rotation(0,0)));
             play(assets,world,Files.createDirectory(temp.resolve("cold-rescue")),false,scene);
             eq(Arrays.equals(after,Files.readAllBytes(file)),true);
-            System.out.println("actual ordinary "+scene+": "+(scene.credited()?8:scene==Scene.RETIRED?2:4)
+            System.out.println("actual ordinary "+scene+": "+(scene==Scene.TEAM?12:scene.credited()?8:scene==Scene.RETIRED?2:4)
                     +" exact live tracked bodies in source order, "+(scene.credited()?2:1)
                     +" durable scoreboard cuts, hidden constraints and cold saved-dead rejoin unchanged");
         }finally{try(var files=Files.walk(temp)){for(Path p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}

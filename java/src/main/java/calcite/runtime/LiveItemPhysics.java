@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.Aabb;
 import calcite.game.BlockPos;
+import calcite.game.FlowingFluid.Direction;
 import calcite.game.MovementShapeCatalog;
 import calcite.game.ShapeCollision;
 import calcite.game.SheepGrazing;
@@ -350,6 +351,58 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(!grazingEdits.uniqueBlockEntity(home,data)
                 ||!new StringTag("minecraft:creaking_heart").equals(data.children().get("id")))return null;
         return uuid.equals(calcite.game.EntityUuids.read(data.children().get("creaking")));
+    }
+    /** Existing passive stock world, no new ticket or audience. */
+    @Override public boolean headlessFrameAudienceFree(){
+        return !level.hasRegisteredPlayers()&&shapes.pinnedStock()&&grazingEdits!=null&&grazingEdits.stablePassiveSupport();
+    }
+    private boolean ordinaryFrameCube(int state){
+        if(state<0||state>=shapes.stateCount())return false;
+        String key=registry.commandText(state);
+        return (key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")||
+                key.equals("minecraft:grass_block[snowy=false]"))&&ResidentSpawnPosition.fullCollision(state)&&
+                shapes.byState(state).boxes().equals(java.util.List.of(new Aabb(0,0,0,1,1,1)));
+    }
+    @Override public Boolean headlessFrameSupport(StockHeadlessFrame.Body frame){
+        if(!headlessFrameAudienceFree())return null;
+        var at=frame.anchor();
+        if(at.y()<minY+1||at.y()>=maxY-1||!available(new ChunkPos(at.x()>>4,at.z()>>4)))return null;
+        // Native pop box is wholly within the anchor cell. The conservative
+        // surrounding shell rules out every extending/contextual collider.
+        // Known full cubes touching its outer face do not meet the box.
+        int here=-1,support=-1;var back=frame.support();
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++){
+                var p=at.offset(x,y,z);var st=reads.state(p);
+                if(st.isEmpty())return null;
+                int state=st.getAsInt();
+                if(!climbExitAir(state)&&!ordinaryFrameCube(state))return null;
+                if(p.equals(at))here=state;
+                if(p.equals(back))support=state;
+            }
+        }
+        var border=growthBorder.get();var box=frame.popBox();
+        if(border==null||here<0||support<0)return null;
+        return climbExitAir(here)&&ordinaryFrameCube(support)&&
+                border.contains(box.minX(),box.minZ())&&border.contains(box.maxX(),box.maxZ());
+    }
+    @Override public boolean headlessFrameBreakClear(StockHeadlessFrame.Body frame){
+        if(!headlessFrameAudienceFree()||arrowLandSensors(frame.anchor())!=0)return false;
+        // BLOCK_CHANGE and PROJECTILE_LAND have the same native radius16.
+        // This zero-receiver proof rejects every held block-entity row.
+        // The actual resident owner independently proves no entity listener.
+        // Native hanging_signal uses the air source, adjacent comparator
+        // or one after a conductor. The admitted ring has none or custom callbacks.
+        var at=frame.anchor();
+        try(var reads=new HeldCollisionReads(level)){
+            for(var d:java.util.List.of(Direction.NORTH,Direction.SOUTH,Direction.EAST,Direction.WEST)){
+                var adjacent=reads.state(d.move(at));var beyond=reads.state(d.move(d.move(at)));
+                if(adjacent.isEmpty()||beyond.isEmpty())return false;
+                if(!climbExitAir(adjacent.getAsInt())&&!ordinaryFrameCube(adjacent.getAsInt()))return false;
+                if(!climbExitAir(beyond.getAsInt())&&!ordinaryFrameCube(beyond.getAsInt()))return false;
+            }
+        }
+        return true;
     }
     @Override public Boolean headlessCushionSupport(Vec3 feet){
         // No audience expansion: an actual level player, even a

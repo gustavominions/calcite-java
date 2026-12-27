@@ -173,6 +173,9 @@ public final class LiveItemEntities {
         default Move simpleDryCorpseInside(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         /** Native one-cell cushion support, only with no present level audience. */
         default Boolean headlessCushionSupport(Vec3 feet){return null;}
+        default boolean headlessFrameAudienceFree(){return false;}
+        default Boolean headlessFrameSupport(StockHeadlessFrame.Body frame){return null;}
+        default boolean headlessFrameBreakClear(StockHeadlessFrame.Body frame){return false;}
         /** Loaded exact stock heart block/tag UUID relation; null if unavailable or ambiguous.
          * A receipt must not set Mob.heart_protects or authorize a teardown. */
         default Boolean savedCreakingHeartMatch(BlockPos home,UUID uuid){return null;}
@@ -354,6 +357,7 @@ public final class LiveItemEntities {
         final List<CompoundTag> untouched = new ArrayList<>();
         List<CompoundTag> belowWorldCushions=List.of();
         final List<HeadlessCushion> headlessCushions=new ArrayList<>();
+        final List<HeadlessFrame> headlessFrames=new ArrayList<>();
         final List<SavedCreakingRoot> creakingRoots=new ArrayList<>();
         List<KeptStockSpawnCount> keptLocal=List.of();
         FixedFrameSignals frames;
@@ -419,6 +423,13 @@ public final class LiveItemEntities {
         }
     }
     private final Set<ChunkPos> headlessCushionColumns=new LinkedHashSet<>();
+    private static final class HeadlessFrame {
+        final CompoundTag row;final StockHeadlessFrame.Body body;final boolean noDropOnly;int sinceCheck;
+        HeadlessFrame(CompoundTag row,StockHeadlessFrame.Body body,boolean noDropOnly){
+            this.row=row;this.body=body;this.noDropOnly=noDropOnly;
+        }
+    }
+    private final Set<ChunkPos> headlessFrameColumns=new LinkedHashSet<>();
     record SavedCreakingHome(int entity,UUID uuid,ChunkPos source,BlockPos home,Optional<Boolean> heldHeartMatch){}
     private static final class SavedCreakingRoot {
         final int entity;CompoundTag current;final StockSavedCreakingHome.Body body;final StockCreakingIdle idle;
@@ -747,6 +758,17 @@ public final class LiveItemEntities {
                 savedRootSeed(id); // native cushion constructor reservation, independent of the later drop body
                 column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support,productionSupport,noDropSupport));continue;
             }
+            // The production saved-constructor source may admit a separate,
+            // bounded empty nonfixed frame support owner. Nothing about the
+            // physical map/tracker/interaction gates changes.
+            var ordinaryFrame=productionSupport?StockHeadlessFrame.read(row,pos,world.minY()):null;
+            if(ordinaryFrame!=null&&opaqueStockIdentityAvailable(ordinaryFrame.uuid(),pos)&&
+                    StockBelowWorldCushion.uniqueRoot(ordinaryFrame.uuid(),snapshot.entities())&&
+                    world.headlessFrameSupport(ordinaryFrame)!=null){
+                int id=ids.getAsInt();if(id<0)throw new IOException("invalid ordinary frame identity");
+                savedRootSeed(id); // native constructor reservation, saved UUID overrides generated UUID
+                column.untouched.add(row);column.headlessFrames.add(new HeadlessFrame(row,ordinaryFrame,noDropSupport));continue;
+            }
             var creaking=!savedCreakingHomes||!nativeSavedRootSource()?null:StockSavedCreakingHome.read(row,pos);
             if(creaking==null&&savedCreakingHomes&&nativeSavedRootSource())
                 creaking=StockSavedCreakingHome.terminalRoot(row,pos);
@@ -849,6 +871,7 @@ public final class LiveItemEntities {
             column.belowWorldCushions=List.copyOf(belowWorldCushions);belowWorldCushionColumns.add(pos);
         }
         if(!column.headlessCushions.isEmpty())headlessCushionColumns.add(pos);
+        if(!column.headlessFrames.isEmpty())headlessFrameColumns.add(pos);
         if(!column.creakingRoots.isEmpty())savedCreakingColumns.add(pos);
         columns.put(pos,column);fixedFrameUuids.addAll(seenFrames);
         if(!column.keptLocal.isEmpty())keptLocalColumns.add(pos);
@@ -1829,12 +1852,14 @@ public final class LiveItemEntities {
             // Capture the order witness before another entity could die
             // or leave this owner during its ordinary turn.
             boolean cushionOrder=headlessCushionDue(cut)&&headlessCushionOrderKnown(cut);
+            boolean frameOrder=!headlessFrameColumns.isEmpty()&&headlessFrameOrderKnown(cut);
             // Native ordinary monster peaceful disposal precedes this
             // tick_start lane; leave it and unsupported difficulty out.
             ChunkPos orphanOwner=difficulty>0?isolatedCreakingResidueOwner(cut):null;
             tickResidents(cut,gameTime,difficulty,includeNatural);
             tickBelowWorldCushions(cut);
             tickHeadlessCushions(cut,cushionOrder);
+            tickHeadlessFrames(cut,frameOrder);
             if(orphanOwner!=null&&orphanOwner.equals(isolatedCreakingResidueOwner(cut)))tickCreakingResidues(orphanOwner);
             tickFixedMaps(cut,gameTime);
             if(cut.listing!=null)previousListing=Map.copyOf(cut.listing);
@@ -2019,16 +2044,20 @@ public final class LiveItemEntities {
      * headless support-break root. Do not enable the general seeded item
      * constructor or any other fresh item birth source. */
     private Item cushionDrop(Column col,HeadlessCushion source,CompoundTag saved)throws IOException{
-        if(!source.production||source.noDropOnly||!nativeSavedRootSource())return null;
+        if(!source.production||source.noDropOnly)return null;
+        return selectedHangingDrop(col,saved,source.body.position(),"cushion");
+    }
+    private Item selectedHangingDrop(Column col,CompoundTag saved,Vec3 position,String kind)throws IOException{
+        if(!nativeSavedRootSource())return null;
         int id=ids.getAsInt();
-        if(id<0)throw new IOException("invalid cushion drop constructor");
+        if(id<0)throw new IOException("invalid "+kind+" drop constructor");
         var seed=takeSelectedConstructor(id);
         if(seed.isEmpty())return null;
         var birth=ItemBodyRandom.made(seed.getAsLong(),true);
         UUID uuid=birth.uuid();
         // A born item cannot replace any saved physical occupant, even
         // another cushion at this same held column.
-        if(!opaqueStockIdentityAvailable(uuid,columnOf(source.body.position()))
+        if(!opaqueStockIdentityAvailable(uuid,columnOf(position))
                 ||col.saved.entities().stream().anyMatch(r->uuid.equals(calcite.game.EntityUuids.read(r.children().get("UUID")))))
             return null;
         var initial=new LinkedHashMap<String,Tag>();
@@ -2036,7 +2065,7 @@ public final class LiveItemEntities {
         initial.put("Invulnerable",new ByteTag((byte)0));initial.put("PortalCooldown",new IntTag(0));
         initial.put("fall_distance",new DoubleTag(0));
         var item=new Item(id,uuid,new CompoundTag(initial),new DroppedItem(saved,5,0,10,null,null),
-                source.body.position(),birth.motion(),new ResidentRotation(birth.yaw(),0),false,false,birth.random());
+                position,birth.motion(),new ResidentRotation(birth.yaw(),0),false,false,birth.random());
         // The existing bounded ordinary item private escape receipt may
         // retire on its next unsupported move; this is a birth proof, not
         // authorization to use the all-body fixture's general seeded physics.
@@ -2092,6 +2121,91 @@ public final class LiveItemEntities {
                 it.remove();dirty.add(pos);pendingTransfers=true;
             }
             if(col.headlessCushions.isEmpty())headlessCushionColumns.remove(pos);
+        }
+    }
+
+    /** A single ordinary frame-only physical section retains native root
+     * order; an actual player, another body, unknown roots or unavailable
+     * event-dispatch region prevents speculative continuation. */
+    private boolean headlessFrameOrderKnown(PreparedResidents cut){
+        if(!world.headlessFrameAudienceFree()||!nativeSavedRootSource()||!items.isEmpty()||!mobs.views().isEmpty()||
+                !orbs.views().isEmpty()||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()||!arrows.views().isEmpty())return false;
+        ChunkPos owner=null;Integer sy=null;
+        for(var pos:cut.active){
+            var col=columns.get(pos);if(col==null)return false;
+            if(col.untouched.size()!=col.headlessFrames.size())return false;
+            if(col.headlessFrames.isEmpty())continue;
+            if(owner!=null)return false;owner=pos;
+            for(var run:col.headlessFrames){
+                int current=run.body.anchor().y()>>4;
+                if(sy!=null&&sy!=current)return false;sy=current;
+            }
+        }
+        return owner!=null;
+    }
+    private boolean headlessFrameDispatchEmpty(StockHeadlessFrame.Body body,ChunkPos owner){
+        var at=body.anchor();
+        // Native post dispatches over the existing held 16-block radius.
+        // Every such physical resident column must have been admitted;
+        // no undiscovered listener or new read/ticket is authorized.
+        for(int x=(at.x()-16)>>4;x<=(at.x()+16)>>4;x++)for(int z=(at.z()-16)>>4;z<=(at.z()+16)>>4;z++){
+            var pos=new ChunkPos(x,z);var col=columns.get(pos);
+            if(col==null||!world.residentSearchAccessible(pos))return false;
+            if(pos.equals(owner)){
+                if(col.untouched.size()!=col.headlessFrames.size())return false;
+            }else if(!col.untouched.isEmpty())return false;
+        }
+        return world.headlessFrameBreakClear(body);
+    }
+    private void tickHeadlessFrames(PreparedResidents cut,boolean ordered)throws IOException{
+        if(headlessFrameColumns.isEmpty())return;
+        if(!world.headlessFrameAudienceFree()||!nativeSavedRootSource()){
+            // A real audience or an uncertain native owner ends the
+            // whole headless receipt, including temporarily paused rows.
+            for(var pos:headlessFrameColumns){var col=columns.get(pos);if(col!=null)col.headlessFrames.clear();}
+            headlessFrameColumns.clear();return;
+        }
+        for(var pos:cut.active){
+            if(!headlessFrameColumns.contains(pos)||!world.available(pos))continue;
+            var col=columns.get(pos);if(col==null)continue;
+            if(!ordered){col.headlessFrames.clear();headlessFrameColumns.remove(pos);continue;}
+            // The ordinary frame owner remains source-local, with
+            // native same-section saved row order. For a shared anchor
+            // and direction, the first check sees the next surviving
+            // frame; an earlier break is absent for the next check.
+            Boolean validPhysical=null;
+            for(var it=col.headlessFrames.iterator();it.hasNext();){
+                var run=it.next();var body=run.body;
+                if((run.noDropOnly&&cushionDrops.getAsBoolean())||!nativeSavedRootSource()){it.remove();continue;}
+                if(run.sinceCheck++<100)continue;
+                run.sinceCheck=0;
+                var support=world.headlessFrameSupport(body);
+                if(support==null||!opaqueStockIdentityAvailable(body.uuid(),pos)||
+                        !StockBelowWorldCushion.uniqueRoot(body.uuid(),col.saved.entities())||
+                        !headlessFrameDispatchEmpty(body,pos)){it.remove();continue;}
+                boolean overlapping=false;
+                for(var other:col.headlessFrames)if(run!=other&&body.anchor().equals(other.body.anchor())&&
+                        body.direction()==other.body.direction()){overlapping=true;break;}
+                if(support&&!overlapping)continue;
+                if(validPhysical==null)validPhysical=storage.read(pos).digest().equals(col.saved.digest());
+                if(!validPhysical){it.remove();continue;}
+                Item drop=null;
+                if(cushionDrops.getAsBoolean()){
+                    var saved=StockItemData.toSavedPlay(new Stack(StockItemData.id(body.item()),1,List.of()));
+                    if(saved==null){it.remove();continue;}
+                    drop=selectedHangingDrop(col,saved,body.dropPosition(),"frame");
+                    if(drop==null){it.remove();continue;}
+                }
+                // Native break sound, then ordinary drop, then the
+                // BLOCK_CHANGE and output-signal pass. The proven empty
+                // event/neighbor owner requires no outward mutation.
+                if(!body.silent())cushionSoundSeed.getAsLong();
+                if(!col.untouched.remove(run.row))throw new IllegalStateException("lost frame owner");
+                if(drop!=null)admit(drop);
+                it.remove();dirty.add(pos);pendingTransfers=true;
+            }
+            if(col.headlessFrames.isEmpty())headlessFrameColumns.remove(pos);
+            col.frames=FixedFrameSignals.read(pos,col.untouched);
         }
     }
 
@@ -2470,6 +2584,7 @@ public final class LiveItemEntities {
             fixedMapColumns.remove(pos);
             belowWorldCushionColumns.remove(pos);
             headlessCushionColumns.remove(pos);
+            headlessFrameColumns.remove(pos);
             savedCreakingColumns.remove(pos);
             if(removed.frameIndex!=null)for(var frame:removed.frameIndex.views()){
                 fixedFrameUuids.remove(frame.uuid());
