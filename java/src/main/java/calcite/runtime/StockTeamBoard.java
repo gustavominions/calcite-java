@@ -19,17 +19,28 @@ final class StockTeamBoard {
     // Native JavaHashSet<String> scans its default .75 table in bucket order,
     // preserving insertion order within each bucket. Removing doesn't shrink it.
     static final class Members {
-        final ArrayList<String> inserted;
+        final LinkedHashSet<String> inserted;
         int capacity;
-        Members(){inserted=new ArrayList<>();capacity=16;}
-        Members(Members old){inserted=new ArrayList<>(old.inserted);capacity=old.capacity;}
+        private List<String> ordered;
+        Members(){inserted=new LinkedHashSet<>();capacity=16;}
+        Members(Members old){inserted=new LinkedHashSet<>(old.inserted);capacity=old.capacity;ordered=old.ordered;}
         boolean contains(String name){return inserted.contains(name);}
-        void add(String name){if(!contains(name)){inserted.add(name);if(inserted.size()>capacity*3L/4)capacity=Math.multiplyExact(capacity,2);}}
-        void remove(String name){inserted.remove(name);}
+        void add(String name){
+            if(inserted.add(name)){
+                ordered=null;
+                if(inserted.size()>capacity*3L/4)capacity=Math.multiplyExact(capacity,2);
+            }
+        }
+        void remove(String name){if(inserted.remove(name))ordered=null;}
         List<String> names(){
-            var list=new ArrayList<>(inserted);
-            list.sort(Comparator.comparingInt(n->(n.hashCode()^(n.hashCode()>>>16))&(capacity-1)));
-            return list;
+            // The same native bucket traversal is used for both the saved
+            // team and its presentation packet. Cache its immutable view.
+            if(ordered==null){
+                var list=new ArrayList<>(inserted);
+                list.sort(Comparator.comparingInt(n->(n.hashCode()^(n.hashCode()>>>16))&(capacity-1)));
+                ordered=List.copyOf(list);
+            }
+            return ordered;
         }
     }
 
@@ -77,15 +88,27 @@ final class StockTeamBoard {
         }
     }
     private final LinkedHashMap<String,Team> teams;
+    // Native teamsByPlayer / team_of: member ownership is no longer a scan
+    // of every team. A staged copy detaches on its first membership mutation.
+    private HashMap<String,String> teamOf;
+    private boolean ownsTeamOf=true;
     private ObjectiveSuggestionNames order;
 
-    private StockTeamBoard(){teams=new LinkedHashMap<>();order=ObjectiveSuggestionNames.fromTeams(List.of());}
-    StockTeamBoard(StockTeamBoard old){teams=new LinkedHashMap<>(old.teams);order=old.order;}
+    private StockTeamBoard(){teams=new LinkedHashMap<>();teamOf=new HashMap<>();order=ObjectiveSuggestionNames.fromTeams(List.of());}
+    StockTeamBoard(StockTeamBoard old){
+        teams=new LinkedHashMap<>(old.teams);teamOf=old.teamOf;order=old.order;
+        // Both versions retain the immutable-by-discipline owner cut until
+        // a membership mutation actually occurs. Read-only/visual stages
+        // do not copy thousands of unrelated member keys.
+        ownsTeamOf=false;old.ownsTeamOf=false;
+    }
+    private void mutateTeamOf(){
+        if(!ownsTeamOf){teamOf=new HashMap<>(teamOf);ownsTeamOf=true;}
+    }
     static StockTeamBoard load(Tag raw){
         var out=new StockTeamBoard();
         if(raw==null)return out;
         if(!(raw instanceof ListTag list)||!list.elements().isEmpty()&&list.elementType()!=10)throw new IllegalArgumentException("invalid teams");
-        var members=new HashSet<String>();
         var colorErrors=new ArrayList<String>();
         for(Tag row:list.elements()){
             if(!(row instanceof CompoundTag c))throw new IllegalArgumentException("invalid team");
@@ -112,7 +135,7 @@ final class StockTeamBoard {
             if(names!=null){
                 if(!(names instanceof ListTag pl)||!pl.elements().isEmpty()&&pl.elementType()!=8)throw new IllegalArgumentException("invalid team members");
                 for(var value:pl.elements()){
-                    if(!(value instanceof StringTag n)||!members.add(n.value()))throw new IllegalArgumentException("duplicate team member");
+                    if(!(value instanceof StringTag n)||out.teamOf.putIfAbsent(n.value(),name)!=null)throw new IllegalArgumentException("duplicate team member");
                     set.add(n.value());
                 }
             }
@@ -150,22 +173,34 @@ final class StockTeamBoard {
     Team team(String name){return teams.get(name);}
     List<String> names(){return order.names();}
     Team membership(String member){
-        for(var team:teams.values())if(team.members.contains(member))return team;
-        return null;
+        String name=teamOf.get(member);
+        return name==null?null:teams.get(name);
     }
     Team create(String name){
         var raw=new CompoundTag(Map.of("Name",new StringTag(name),"DisplayName",new StringTag(name)));
         var t=new Team(name,raw,new Members(),true);
         teams.put(name,t);order=order.added(name);return t;
     }
-    void remove(String name){teams.remove(name);order=order.removed(name);}
+    void remove(String name){
+        Team gone=teams.remove(name);
+        if(gone!=null&&!gone.members.inserted.isEmpty()){
+            mutateTeamOf();
+            for(String member:gone.members.inserted)teamOf.remove(member,name);
+        }
+        order=order.removed(name);
+    }
     void color(String name,String color){teams.put(name,team(name).changedColor(color));}
     void visual(String name,String field,Tag value){teams.put(name,team(name).changedText(field,value));}
     void addMember(String name,String member){
-        var old=team(name);var set=new Members(old.members);set.add(member);teams.put(name,old.changedMembers(set));
+        var old=team(name);
+        String previous=teamOf.get(member);
+        if(previous!=null&&!previous.equals(name))throw new IllegalStateException("member's previous team not removed");
+        var set=new Members(old.members);set.add(member);teams.put(name,old.changedMembers(set));
+        if(previous==null){mutateTeamOf();teamOf.put(member,name);}
     }
     void removeMember(String name,String member){
         var old=team(name);var set=new Members(old.members);set.remove(member);teams.put(name,old.changedMembers(set));
+        if(name.equals(teamOf.get(member))){mutateTeamOf();teamOf.remove(member,name);}
     }
     Tag packed(){
         if(teams.isEmpty())return null;

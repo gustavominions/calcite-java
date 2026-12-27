@@ -176,8 +176,8 @@ public final class StockTrackingBannerFixedFramesTest {
                 "{text:'x',shadow_color:[1f,0f,1f]}","[]")){
             eq(data(true,new ListTag(10,List.of(banner(1,1,null,tag(invalidName)))),frameRows).replaceableFrameSource(),false);
         }
-        for(var invalid:List.of(new ListTag(10,List.of(WHITE,WHITE)),
-                new ListTag(10,List.of(banner(1,1,"white",null))),
+        eq(data(true,new ListTag(10,List.of(WHITE,WHITE)),frameRows).replaceableFrameSource(),true);
+        for(var invalid:List.of(new ListTag(10,List.of(banner(1,1,"white",null))),
                 new ListTag(10,List.of(banner(1,1,"absent_dye",null))),
                 new ListTag(10,List.of(banner(1,1,null,new CompoundTag(Map.of("selector",new StringTag("@a")))))))){
             eq(data(true,invalid,frameRows).replaceableFrameSource(),false);

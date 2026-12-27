@@ -334,7 +334,7 @@ public final class PlayerSaveFiles {
                 throw failure;
             }
         }
-        void publish()throws IOException{Files.move(temporary,target,ATOMIC_MOVE,REPLACE_EXISTING);}
+        void publish()throws IOException{MetadataPublication.moveWithRetry(temporary,target);}
         public void close()throws IOException{Files.deleteIfExists(temporary);}
     }
 
@@ -367,10 +367,13 @@ public final class PlayerSaveFiles {
         try{
             putAndSync(replacement,ready.compressed);
             // Snapshot the existing primary first, leaving it visible until replacement completes.
-            boolean backup=false;
-            try{preserve(primary,old);backup=true;}catch(NoSuchFileException fresh){}
-            if(backup)MetadataPublication.syncMoved(old);
-            Files.move(replacement,primary,ATOMIC_MOVE,REPLACE_EXISTING);
+            // Do not misclassify a disappearing staged/backup path during
+            // an attempted move as a never-existing player primary.
+            if(!Files.notExists(primary,NOFOLLOW_LINKS)){
+                preserve(primary,old,true);
+                MetadataPublication.syncMoved(old);
+            }
+            MetadataPublication.moveWithRetry(replacement,primary);
             MetadataPublication.syncMoved(primary);
         }finally{Files.deleteIfExists(replacement);}
     }
@@ -426,7 +429,9 @@ public final class PlayerSaveFiles {
         try(var out=new GZIPOutputStream(sink)){out.write(raw);}
         return sink.toByteArray();
     }
-    private void preserve(Path current,Path to)throws IOException {
+    private void preserve(Path current,Path to)throws IOException { preserve(current,to,false); }
+
+    private void preserve(Path current,Path to,boolean metadataBackup)throws IOException {
         regularIfPresent(current);regularIfPresent(to);
         byte[] bytes=storedBytes(current);
         var stamp=Files.getLastModifiedTime(current,NOFOLLOW_LINKS);
@@ -434,7 +439,8 @@ public final class PlayerSaveFiles {
         try{
             putAndSync(tmp,bytes);
             Files.setLastModifiedTime(tmp,stamp);
-            Files.move(tmp,to,ATOMIC_MOVE,REPLACE_EXISTING);
+            if(metadataBackup)MetadataPublication.moveWithRetry(tmp,to);
+            else Files.move(tmp,to,ATOMIC_MOVE,REPLACE_EXISTING);
         }finally{Files.deleteIfExists(tmp);}
     }
     private static void putAndSync(Path p,byte[] bytes)throws IOException {

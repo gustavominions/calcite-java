@@ -118,7 +118,7 @@ public final class StockTrackingMultipleFixedFramesTest {
                 savedFrame(8,64,13,603,0),savedFrame(8,64,4,604,0)));
         writeMap(folder.resolve("8.dat"),new ListTag(10,collisions),false);
         var duplicate=new ArrayList<Tag>(frameRows().elements());duplicate.set(0,savedFrame(9,64,4,77,0));duplicate.set(1,savedFrame(9,64,4,78,90));
-        writeMap(folder.resolve("9.dat"),new ListTag(10,duplicate),false);
+        writeMap(folder.resolve("9.dat"),new ListTag(10,duplicate),true);
         writeMap(folder.resolve("10.dat"),frameRows(),false); // actual anchor (10,64,4) absent
         writeMap(folder.resolve("11.dat"),frameRows(),true); // unknown physical data
         var before=new LinkedHashMap<Path,byte[]>();try(var files=Files.list(folder)){for(var f:files.toList())before.put(f,Files.readAllBytes(f));}

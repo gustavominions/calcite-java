@@ -9,6 +9,7 @@ import calcite.wire.TranslatableText;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,6 +43,10 @@ public final class StockScoreboardCommands {
     private ObjectiveSuggestionNames holderNames,committedHolderNames;
     private record ScoreKey(String holder,String objective) {}
     private final Map<ScoreKey,CompoundTag> scores=new LinkedHashMap<>();
+    // Native playerScores groups each holder's rows by objective. Keep the
+    // existing observable flat table order for saved bytes and packets, and
+    // an owner-local holder index for listing/resetting individual rows.
+    private final Map<String,LinkedHashSet<ScoreKey>> scoresByHolder=new HashMap<>();
     private final Map<DisplaySlot,String> slots=new LinkedHashMap<>();
     private final Map<String,Tag> other=new LinkedHashMap<>();
 
@@ -71,7 +76,7 @@ public final class StockScoreboardCommands {
         locatorColors=locatorColors(other.get("Teams"));
     }
     private void restore(CompoundTag data){
-        objectives.clear();scores.clear();slots.clear();other.clear();
+        objectives.clear();scores.clear();scoresByHolder.clear();slots.clear();other.clear();
         other.putAll(data.children());
         for(Tag tag:list(data.children().get("Objectives")))if(tag instanceof CompoundTag obj) {
             String name=str(obj,"Name","");if(!name.isEmpty())objectives.put(name,obj);
@@ -81,7 +86,7 @@ public final class StockScoreboardCommands {
             var key=new ScoreKey(str(score,"Name",""),str(score,"Objective",""));
             if(objectives.containsKey(key.objective)){
                 if(score.children().containsKey("Score")&&!numeric(score.children().get("Score")))badScores++;
-                scores.put(key,canonicalScore(score));
+                storeIndexedScore(key,score);
             }
         }
         if(badScores!=0)System.getLogger(StockScoreboardCommands.class.getName()).log(System.Logger.Level.WARNING,
@@ -344,7 +349,20 @@ public final class StockScoreboardCommands {
 
     private void putScore(ScoreKey key,CompoundTag score){
         if(!holderNames.contains(key.holder))holderNames=holderNames.added(key.holder);
-        scores.put(key,canonicalScore(score));
+        storeIndexedScore(key,score);
+    }
+    private void storeIndexedScore(ScoreKey key,CompoundTag score){
+        if(scores.put(key,canonicalScore(score))==null)
+            scoresByHolder.computeIfAbsent(key.holder,ignored->new LinkedHashSet<>()).add(key);
+    }
+    private void unindexScore(ScoreKey key){
+        var owned=scoresByHolder.get(key.holder);
+        if(owned==null||!owned.remove(key))throw new IllegalStateException("missing holder score index");
+        if(owned.isEmpty())scoresByHolder.remove(key.holder);
+    }
+    private boolean removeScore(ScoreKey key){
+        if(scores.remove(key)==null)return false;
+        unindexScore(key);return true;
     }
     private void restoreCommitted(){
         restore(committed);
@@ -524,7 +542,7 @@ public final class StockScoreboardCommands {
             }
             if(t==null)return reply(true,true,"team.notFound",text(name));
             if(verb.equals("list")){
-                var members=t.members().names();members.sort(String::compareTo);
+                var members=new ArrayList<>(t.members().names());members.sort(String::compareTo);
                 if(members.isEmpty())return reply(feedback,false,"commands.team.list.members.empty",teamShown(t));
                 var components=members.stream().map(n->(Tag)new CompoundTag(Map.of("text",new StringTag(n),"color",new StringTag("green")))).toList();
                 return reply(feedback,false,"commands.team.list.members.success",teamShown(t),number(members.size()),new TranslatableText.Text(formattedList(components)));
@@ -674,7 +692,10 @@ public final class StockScoreboardCommands {
                 var obj=objectives.get(name);
                 if(obj==null)return reply(true,true,"arguments.objective.notFound",text(name));
                 if(verb.equals("remove")) {
-                    objectives.remove(name);scores.keySet().removeIf(k->k.objective.equals(name));slots.values().removeIf(name::equals);
+                    objectives.remove(name);scores.keySet().removeIf(k->{
+                        if(!k.objective.equals(name))return false;
+                        unindexScore(k);return true;
+                    });slots.values().removeIf(name::equals);
                     suggestionNames=suggestionNames.removed(name);
                     publish(previous,access);
                     return reply(feedback,false,"commands.scoreboard.objectives.remove.success",new TranslatableText.Text(title(obj,name)));
@@ -725,8 +746,8 @@ public final class StockScoreboardCommands {
             if(who.isEmpty())return reply(true,true,target.equals("*")?"argument.scoreHolder.empty":"argument.entity.notfound.entity");
             if(verb.equals("list")) {
                 String h=who.getFirst();
-                var entries=scores.entrySet().stream().filter(e->e.getKey().holder.equals(h)).toList();
-                return entries.isEmpty()?reply(feedback,false,"commands.scoreboard.players.list.entity.empty",text(h)):
+                var entries=scoresByHolder.get(h);
+                return entries==null||entries.isEmpty()?reply(feedback,false,"commands.scoreboard.players.list.entity.empty",text(h)):
                         reply(feedback,false,"commands.scoreboard.players.list.entity.success",text(h),number(entries.size()));
             }
             String name=in.more()?in.take():null;
@@ -735,9 +756,11 @@ public final class StockScoreboardCommands {
             if(verb.equals("reset")) {
                 int count=0;
                 for(String h:who) {
-                    var keys=scores.keySet().stream().filter(k->k.holder.equals(h)&&(name==null||k.objective.equals(name))).toList();
-                    for(var k:keys){scores.remove(k);count++;}
-                    if(holderNames.contains(h)&&(name==null||scores.keySet().stream().noneMatch(k->k.holder.equals(h))))
+                    if(name==null){
+                        var keys=scoresByHolder.get(h);
+                        if(keys!=null)for(var key:List.copyOf(keys)){if(removeScore(key))count++;}
+                    }else if(removeScore(new ScoreKey(h,name)))count++;
+                    if(holderNames.contains(h)&&(name==null||!scoresByHolder.containsKey(h)))
                         holderNames=holderNames.removed(h);
                 }
                 publish(previous,access);

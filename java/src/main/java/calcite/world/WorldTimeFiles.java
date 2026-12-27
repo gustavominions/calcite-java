@@ -698,9 +698,13 @@ final class WorldTimeFiles {
 
         private void publish(Witness witness,boolean metadata)throws IOException{
             verifySavedSource();
-            Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-            if(metadata)MetadataPublication.syncMoved(target);
-            else RescueFilesystem.syncDirectory(target.getParent());
+            if(metadata){
+                MetadataPublication.moveWithRetry(temporary,target);
+                MetadataPublication.syncMoved(target);
+            }else{
+                Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                RescueFilesystem.syncDirectory(target.getParent());
+            }
             witness.published(target);
         }
 
