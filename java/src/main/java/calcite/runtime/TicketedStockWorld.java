@@ -428,7 +428,13 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(h.world().containers.present())h.world().containers.runEvents(simulation.tickingNow());
             h.blocks().notes.runEvents(simulation.tickingNow());
         }
-        if(items!=null)items.tickAfterNatural(level.entityTickingColumns(),level.entityListing(),timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal());
+        if(items!=null){
+            if(items.pendingArrowLand())flushItems();
+            items.tickAfterNatural(level.entityTickingColumns(),level.entityListing(),timeline.gameTime,border.difficulty(timeline.difficulty).difficulty().ordinal());
+            // A proved projectile-land selector belongs to this owner turn,
+            // not the ordinary 600-tick entity checkpoint.
+            if(items.pendingArrowLand())flushItems();
+        }
     }
 
     private void finishResidentTurn(boolean normal)throws IOException{
@@ -464,6 +470,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             physics.honeySound(live::itemHoneySound);
             physics.rocketHoneySound(live::rocketHoneySound);
             if(live.ordinaryArrowSoundBound())physics.ordinaryArrowSound(live::ordinaryArrowSound);
+            if(live.ordinaryArrowLandBound())physics.ordinaryArrowLand(live::prepareOrdinaryArrowLand,live::commitOrdinaryArrowLand);
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
         if(breedingStatistics!=null)items.bindBreedingStatistics(breedingStatistics);
@@ -504,11 +511,14 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
     private void flushItems()throws IOException {
         if(items==null)return;
         boolean[] started={false};
-        try{items.flush((int)(System.currentTimeMillis()/1000),()->started[0]=true);}
+        try{items.flushEntityRows((int)(System.currentTimeMillis()/1000),()->started[0]=true);}
         catch(IOException|RuntimeException failure){
             if(started[0])throw itemSave.fenceStockEntityWrite(failure);
             throw failure;
         }
+        // The sensor row is a separate terrain-owned physical receipt.
+        // Its refusal is not an uncertain *entity* sidecar write.
+        items.publishArrowLands();
     }
     public void flushItemTransfers()throws IOException {
         check();if(items!=null&&items.pendingTransfers())flushItems();

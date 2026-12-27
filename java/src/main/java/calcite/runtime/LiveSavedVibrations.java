@@ -385,6 +385,32 @@ final class LiveSavedVibrations {
         return new Candidate(target,receiver,tag(null,0,event,now));
     }
 
+    /** Existing checked same-column ordinary sensor, with the actual
+     * source-bearing hit receipt added instead of a source-less post. */
+    Candidate prepareArrowLand(BlockPos hit,UUID source,UUID owner,long time){
+        if(particle==null||source==null||time!=world.gameTime())return null;
+        int state=world.state(hit).orElse(-1);
+        if(state<0||!R.commandText(state).equals("minecraft:stone"))return null;
+        var prepared=prepareSourceLess(hit,"minecraft:projectile_land");
+        if(prepared==null)return null;
+        var data=carried(prepared.listener(),8);
+        if(data==null||data.current!=null||data.candidate==null||data.candidate.frequency!=2||data.chosenAt!=time)return null;
+        var event=data.candidate;var raw=new LinkedHashMap<>(event.raw.children());
+        raw.put("source",LiveItemEntities.uuidTag(source));
+        if(owner!=null)raw.put("projectile_owner",LiveItemEntities.uuidTag(owner));
+        return new Candidate(prepared.target(),prepared.expected(),
+                tag(null,0,new Event(new CompoundTag(raw),event.from,event.distance,2),time));
+    }
+    boolean commitArrowLand(Candidate candidate)throws IOException{
+        var p=candidate.target();int state=world.state(p).orElse(-1);
+        if(state<0||!blocks.savedOrdinarySensorInactive(state)||
+                world.blockEntity(p).filter(candidate.expected()::equals).isEmpty()||
+                !soleRow(p,candidate.expected()))return false;
+        if(!world.blockEntityField(p,"listener",candidate.listener()))
+            throw new IOException("saved arrow landing candidate lost its checked owner");
+        return true;
+    }
+
     /** Resolve only the known physical ordinary arrow's owner. The saved
      * owner UUID alone is not proof of an admitted game-source identity. */
     private LiveEmbeddedArrows.ResponsibleSource arrowSource(Event e){

@@ -321,7 +321,7 @@ final class StockStoragePath {
         long at=raw<0?(long)size+raw:raw;
         return at<0||at>=size?-1:(int)at;
     }
-    private static List<Tag> elements(Tag value) {
+    static List<Tag> elements(Tag value) {
         if(value instanceof ListTag list){
             // Native Tag.List reads a binary compound-list element through
             // addAndUnwrap. Unwrap precisely one level: a logical literal

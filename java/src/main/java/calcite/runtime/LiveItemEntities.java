@@ -100,6 +100,8 @@ public final class LiveItemEntities {
 
     /** A projectile collision has exactly one target, either an entity or a block. */
     public record ProjectileImpact(int projectile,UUID projectileUuid,Integer entity,calcite.game.BlockPos block) {}
+    /** Private stock owner receipt: null candidate means proved no receiver. */
+    record ArrowLandPost(LiveSavedVibrations.Candidate candidate){}
     public enum Fluid { NONE, WATER, LAVA }
     public record Move(Vec3 position, Vec3 velocity, boolean onGround,calcite.game.BlockPos support,boolean supportKnown) {
         public Move(Vec3 position,Vec3 velocity,boolean onGround){this(position,velocity,onGround,null,false);}
@@ -131,6 +133,10 @@ public final class LiveItemEntities {
         /** One proven ordinary air/stone next-turn hit, with no unknown event receivers. */
         default calcite.game.BlockRaycast.Hit firstArrowStoneHit(Vec3 position,Vec3 motion){return null;}
         default void ordinaryArrowHitSound(Vec3 position,float pitch){}
+        default Optional<ArrowLandPost> prepareArrowLand(calcite.game.BlockPos hit,UUID source,UUID owner,long time){
+            return Optional.empty();
+        }
+        default boolean commitArrowLand(ArrowLandPost post)throws IOException{return false;}
         Move move(Vec3 position, Vec3 velocity);
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Witness only a dry, collision-free ordinary vertical travel. */
@@ -2001,9 +2007,14 @@ public final class LiveItemEntities {
     }
 
     /** Flush all changed columns after comparing their original sidecar bytes. */
+    public boolean pendingArrowLand(){check();return arrows.pendingLands();}
     public void flush(int timestamp,Runnable beginWrite) throws IOException {
+        flushEntityRows(timestamp,beginWrite);publishArrowLands();
+    }
+    /** Physical entity-sidecar transaction only; its caller owns that fence. */
+    void flushEntityRows(int timestamp,Runnable beginWrite)throws IOException{
         check();
-        if (dirty.isEmpty()) return;
+        if(dirty.isEmpty())return;
         var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
         var after=new LinkedHashMap<ChunkPos,List<CompoundTag>>();
         for (var pos : dirty) {
@@ -2024,6 +2035,14 @@ public final class LiveItemEntities {
             saved.forEach((pos,snapshot)->columns.get(pos).saved=snapshot);
             dirty.clear(); pendingTransfers=false;
         } catch (IOException uncertain) { throw uncertain; }
+    }
+    void publishArrowLands()throws IOException{
+        check();
+        if(!dirty.isEmpty())throw new IllegalStateException("arrow source sidecar must commit before its landing receipt");
+        // The admitted source sidecar is physically committed. The isolated
+        // same-column listener has its own checked durable receipt; a known
+        // refusal retains it for retry without re-running the hit or sound.
+        arrows.publishLands();
     }
     public boolean pendingTransfers(){check();return pendingTransfers;}
     public Set<ChunkPos> loadedColumns(){check();return Set.copyOf(columns.keySet());}

@@ -5,7 +5,7 @@ Port of native Calcite `render/generate.calx` (`checked`, `each_way`,
 `render/generator.calx` (`unnamed`) from
 `0a95712650ed9b8ec7f19a9a04e0933de1d8fdc0`. This is the detached stock
 generator portion. No plugin runner, server login, GPU, live ticket or
-shared-saved-neighbor scheduler is introduced or tested.
+saved-neighbor or live scheduler is introduced or tested.
 
     --check-generator vanilla --assets DIR --seed 42 \
         --area -736,448,-721,479 --dimension overworld --workers 1,2
@@ -101,3 +101,31 @@ metadata. Java-to-Java comparison of the physical saved full NBT and
 ordered sidecars including Java POIs matches across all runs. The native
 helper's five-line diagnostic transcript SHA-256 is
 `a60962b3e69a35b3c6ad52571288536679133ea15026a06b4e6cc21e44577511`.
+
+### Shared detached requests
+
+Native `render/generate.calx:each_way` submits all requested centers to the
+shared generator rather than rebuilding independent dependencies for each.
+The stock Java checker now shares a bounded adjacent pair on a worker
+for the stock normal settings and up to eight workers, whenever the batch
+still supplies enough jobs for every requested worker.
+Its single rank-ordered dependency closure is the union of both centers'
+required passes. Original stock structures must have no starts or reference
+influence anywhere in the closure. Feature passes must be observational:
+a block/marker, tick, entity or block-entity write attempt refuses the
+shared owner before publishing anything. This matters because an added
+later pass might otherwise change another center's halo. Refused jobs use
+the former independent generator. A shared job only returns the two
+independent finished storage documents; its mutable terrain never leaves
+that job and no live ticket has access to this path.
+
+`SharedGeneratorCheckTest` requests two adjacent ordinary stock End gap
+centers with widths 1/2/reversed-2. The serial worker admits one real shared
+job: 450 independent terrain steps / 188 passes become 270 terrain steps /
+118 observational passes. Each parallel run still uses both workers. All
+six physically saved FULL NBT bodies (23,880 bytes) match byte for byte
+for their positions, sidecars agree, and scratch folders retire. A known
+positive shipwreck structure pair, a nonadjacent pair and an actual End
+feature-write attempt refuse the shared owner. This is a bounded shared
+checker ownership port, not native general scheduler parity, arbitrary
+shared feature writes, live pregen admission or an elapsed speed benchmark.

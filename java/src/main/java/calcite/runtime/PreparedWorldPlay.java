@@ -1076,6 +1076,19 @@ public final class PreparedWorldPlay implements AutoCloseable {
         if (stopped || !peerUsed.compareAndSet(false, true)) throw new IOException("prepared peer unavailable");
     }
 
+    private Optional<calcite.world.WorldChunk.DryMapPixel> stockMapDryPixel(String dimension,int x,int z,int scale){
+        // The only terrain capability is this actual player's current
+        // held stock non-ceiling level; never resolve another realm or
+        // load a chunk for a map. No custom world facts are inferred.
+        if(ticketWorld==null||ticketLevel==null||entry==null||!dimension.equals("minecraft:overworld")||
+                !dimension.equals(currentDimension(entry.join().dimension()))||world.dataPacks().hasWorldChanges())
+            return Optional.empty();
+        boolean ordinary=world.realms().stream().anyMatch(r->r.name().equals(dimension)&&
+                r.type().equals("minecraft:overworld")&&!r.ceiling());
+        if(!ordinary)return Optional.empty();
+        return ticketLevel.stockDryMapPixel(x,z,scale);
+    }
+
     /** Drive at the caller's recorded owner time in milliseconds. */
     private StockLockedMapDelivery.Pose stockMapPose(){
         if(mapHiddenEquipment==null||entry==null||stockInventory==null)return null;
@@ -1164,7 +1177,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
             try{
                 if(mapCarrier==null){
                     mapHiddenEquipment=StockLockedMapDelivery.hiddenEquipment(ticketRegistries);
-                    mapCarrier=world.stockMapScaling().carrier(stockInventory,()->!stopped&&!deathSettled&&vitals.health()>0,this::stockMapPose);
+                    mapCarrier=world.stockMapScaling().carrier(stockInventory,()->!stopped&&!deathSettled&&vitals.health()>0,
+                            this::stockMapPose,this::stockMapDryPixel);
                 }
                 mapCarrier.tick(play::emitPreparedPeer);
             }catch(IOException failure){throw new java.io.UncheckedIOException(failure);}

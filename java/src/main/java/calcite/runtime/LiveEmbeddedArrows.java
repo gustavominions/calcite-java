@@ -46,6 +46,8 @@ final class LiveEmbeddedArrows {
     private final Set<ChunkPos> dirty;
     private final Map<UUID,Arrow> rows=new LinkedHashMap<>();
     private final List<Gone> gone=new ArrayList<>();
+    private record Land(UUID uuid,Vec3 at,float pitch,LiveItemEntities.ArrowLandPost post){}
+    private final ArrayDeque<Land> pendingLand=new ArrayDeque<>();
     private final ResidentTurns<Arrow> turns=new ResidentTurns<>();
     private IntToLongFunction seeds;
     LiveEmbeddedArrows(LiveItemEntities.World world,IntSupplier ids,Set<ChunkPos> dirty){
@@ -111,12 +113,16 @@ final class LiveEmbeddedArrows {
                 var p=hit.point();double back=(double).05F;
                 var landed=new Vec3(p.x()-Math.signum(arrow.motion.x())*back,p.y(),
                         p.z()-Math.signum(arrow.motion.z())*back);
-                if(!world.embeddedArrowContact(landed)||
+                if(!world.embeddedArrowContact(landed))continue;
+                var proposed=world.prepareArrowLand(hit.block(),arrow.uuid,arrow.owner,time);
+                if(proposed.isEmpty()||
                         !impactGate.test(new LiveItemEntities.ProjectileImpact(arrow.entity,arrow.uuid,null,hit.block())))continue;
                 // Existing native-style cancellation authority can change
                 // geometry. Re-prove after the callback before mutation.
                 if(!hit.equals(world.firstArrowStoneHit(arrow.pos,arrow.motion))||!clear.test(hit.block())||
                         !world.embeddedArrowContact(landed))continue;
+                var post=world.prepareArrowLand(hit.block(),arrow.uuid,arrow.owner,time);
+                if(post.isEmpty()||!post.equals(proposed))continue;
                 var f=new LinkedHashMap<>(arrow.original.children());
                 f.put("Pos",new ListTag(6,List.of(new DoubleTag(landed.x()),new DoubleTag(landed.y()),new DoubleTag(landed.z()))));
                 f.put("Motion",new ListTag(6,List.of(new DoubleTag(0.),new DoubleTag(0.),new DoubleTag(0.))));
@@ -124,7 +130,8 @@ final class LiveEmbeddedArrows {
                 arrow.pos=landed;arrow.motion=new Vec3(0,0,0);arrow.original=new CompoundTag(f);arrow.flying=false;
                 arrow.shake=7;dirty.add(arrow.column());
                 float pitch=1.2F/(arrow.body.nextFloat()*.2F+.9F);
-                world.ordinaryArrowHitSound(landed,pitch);
+                if(post.get().candidate()==null)world.ordinaryArrowHitSound(landed,pitch);
+                else pendingLand.addLast(new Land(arrow.uuid,landed,pitch,post.get()));
                 // Native first hit sets shake7 after its initial shake check;
                 // it does not run the in-ground lifespan branch this turn.
                 arrow.trackerTurns++;arrow.updates++;
@@ -147,11 +154,29 @@ final class LiveEmbeddedArrows {
             }
         }
     }
+    boolean pendingLands(){return !pendingLand.isEmpty();}
+    void publishLands()throws IOException{
+        while(!pendingLand.isEmpty()){
+            var land=pendingLand.getFirst();var arrow=rows.get(land.uuid);
+            if(arrow==null||arrow.flying||!arrow.pos.equals(land.at))
+                throw new IOException("durable arrow source owner changed before its landing receipt");
+            // The entity sidecar has already committed. The listener row
+            // writes once, then the hit feedback precedes subsequent sensor
+            // particle/activation turns. A refused listener keeps this receipt.
+            world.commitArrowLand(land.post);
+            pendingLand.removeFirst();
+            world.ordinaryArrowHitSound(land.at,land.pitch);
+        }
+    }
     int count(){return rows.size();}
     List<CompoundTag> save(ChunkPos column){
         return rows.values().stream().filter(a->a.column().equals(column)).map(Arrow::save).toList();
     }
-    void unload(ChunkPos column){rows.values().removeIf(a->a.column().equals(column));}
+    void unload(ChunkPos column){
+        for(var land:pendingLand)if(ChunkPos.containing(land.at.x(),land.at.z()).equals(column))
+            throw new IllegalStateException("arrow landing receipt still held");
+        rows.values().removeIf(a->a.column().equals(column));
+    }
     List<View> views(){return rows.values().stream().map(Arrow::view).toList();}
     List<Presentation> presentations(Vec3 viewer,double range,java.util.function.Predicate<ChunkPos> sent,
                                      java.util.function.Predicate<ChunkPos> listed){

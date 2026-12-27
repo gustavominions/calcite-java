@@ -239,6 +239,39 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
         return begin(pos,neighbors);
     }
 
+    /** Detached stock checker only: run adjacent requests over a single
+     * native rank closure; no publication, no saved inputs and no sidecars. */
+    Optional<Map<ChunkPos,FreshStockLighting.Storage>> detachedPair(List<ChunkPos> positions)throws IOException{
+        if(kind!=Kind.NOISE||!settings.equals(StockWorldInitializer.settings(seed,false,false)))return Optional.empty();
+        String stock=switch(dimension){
+            case "minecraft:overworld" -> level.minY()==-64&&level.height()==384&&sky ? "minecraft:overworld" : "";
+            case "minecraft:the_nether" -> level.minY()==0&&level.height()==256&&!sky ? "minecraft:nether" : "";
+            case "minecraft:the_end" -> level.minY()==0&&level.height()==256&&sky ? "minecraft:end" : "";
+            default -> "";
+        };
+        if(!stock.equals(noise))return Optional.empty();
+        try{
+            var pair=FreshStockDecoration.sharedPair(positions,noise,seed,level,source,surfaces,carvers,facts,structureAssets,structures);
+            if(pair.isEmpty())return Optional.empty();
+            var cohort=pair.orElseThrow();
+            for(;;){
+                if(Thread.currentThread().isInterrupted())throw new IOException("shared generation canceled");
+                if(!cohort.advance())break;
+            }
+            var shared=cohort.take();
+            if(shared.isEmpty())return Optional.empty();
+            var columns=shared.orElseThrow();var finished=new LinkedHashMap<ChunkPos,FreshStockLighting.Storage>();
+            for(var center:positions){
+                var halo=new LinkedHashMap<ChunkPos,FreshStockDecoration.Column>();
+                for(var at:FeatureDependencyPlan.window(center,1))halo.put(at,Objects.requireNonNull(columns.get(at)));
+                // Mutable column bodies are confined to this detached job. No
+                // caller receives a shared column or permission to publish it.
+                finished.put(center,FreshStockLighting.finishStorage(center,halo,sky,SavedChunkTicks.WORLDGEN,0,GeneratedBlockRegistry.stock()));
+            }
+            return Optional.of(Map.copyOf(finished));
+        }catch(UnsupportedOperationException unadmitted){return Optional.empty();}
+    }
+
     @Override public Cohort begin(ChunkPos pos) throws IOException {
         Objects.requireNonNull(pos);
         return switch(kind) {

@@ -18,8 +18,8 @@ import java.util.function.Supplier;
 
 /**
  * A bounded stock subset of MapItemSavedData holding. A locked raster stays
- * fixed; an unlocked raster can be published only while the actual admitted
- * holder ticks cannot read a terrain cell or mutate its raster.
+ * fixed; unlocked maps require the actual no-draw proof or the narrow
+ * owner-bound dry FULL raster transaction.
  * State is shared by the actual world owner, not by world coordinates or
  * unrelated connection IDs; one Carrier represents one live player life.
  */
@@ -87,8 +87,11 @@ final class StockLockedMapDelivery {
         return open(inventory,inPlay,()->null);
     }
     Carrier open(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> pose){
+        return open(inventory,inPlay,pose,null);
+    }
+    Carrier open(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> pose,StockDryMapRaster.Read dry){
         check();
-        var carrier=new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose));
+        var carrier=new Carrier(Objects.requireNonNull(inventory),Objects.requireNonNull(inPlay),Objects.requireNonNull(pose),dry);
         carriers.add(carrier);return carrier;
     }
 
@@ -190,7 +193,8 @@ final class StockLockedMapDelivery {
             // dimension mismatch. In the same level a fully clipped drawing
             // window also leaves every pixel and banner unchanged.
             var pose=carrier.pose();
-            if(pose==null||(current.dimension().equals(pose.dimension())&&!outsideDrawWindow(current,pose))){
+            if(pose==null||(current.dimension().equals(pose.dimension())&&!outsideDrawWindow(current,pose)&&
+                    !dryEligible(row,current,carrier))){
                 // This map must not later resume from a stale saved raster.
                 // All actual holders share this refusal for the rest of the owner.
                 refused.add(id);state.remove(id);return null;
@@ -214,6 +218,27 @@ final class StockLockedMapDelivery {
             // an owner/connection fault; keep the unsupported map out of this subset.
             refused.add(id);return null;
         }
+    }
+    private boolean dryEligible(MapStack row,StockMapScaling.MapData map,Carrier carrier){
+        return carrier.dry!=null&&map.dryRasterSource()&&!observedPhysicalFrameMaps.contains(row.id())&&
+                row.target()==null&&!row.unsupportedNamed();
+    }
+    private boolean draw(MapState held,Carrier carrier,MapStack row){
+        if(held.data.locked()||!row.hand())return true;
+        var pose=carrier.pose();if(pose==null)return false;
+        if(!held.data.dimension().equals(pose.dimension()))return true;
+        var h=held.find(carrier);if(h==null)return false;
+        int step=++h.drawStep; // native same-level clipped turns still advance this holder's step
+        if(outsideDrawWindow(held.data,pose))return true;
+        if(!dryEligible(row,held.data,carrier)||!maps.rasterWritable(held.id,held.data))return false;
+        var cut=StockDryMapRaster.draw(held.data,held.colors,pose,step,carrier.dry);
+        if(cut==null)return false;
+        if(!cut.changed())return true;
+        var before=held.data;var after=before.withDryRaster(cut.colors());
+        if(after==null||!maps.replaceRaster(held.id,before,after))return false;
+        held.data=after;held.colors=cut.colors();held.rasterChanged=true;
+        for(var recipient:held.holders)recipient.dirtyPixels(cut.minX(),cut.minY(),cut.maxX(),cut.maxY());
+        return true;
     }
     private static boolean hasMapId(Stack stack,int id){
         var row=map(stack);return row!=null&&row.id()==id;
@@ -391,15 +416,22 @@ final class StockLockedMapDelivery {
         final Carrier player;
         final String name;
         boolean sent,dirtyDecorations=true;
-        int decorationTick;
+        int decorationTick,drawStep;
+        int minX=0,minY=0,maxX=127,maxY=127;
         Holding(Carrier player,String name){this.player=player;this.name=name;}
+        boolean pixelsDirty(){return minX<=maxX;}
+        void dirtyPixels(int x,int y,int lastX,int lastY){
+            minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,lastX);maxY=Math.max(maxY,lastY);
+        }
+        void clearPixels(){minX=minY=128;maxX=maxY=-1;}
     }
     private static final class MapState {
         final int id;
         StockMapScaling.MapData data;
         final ArrayList<Holding> holders=new ArrayList<>();
         final LinkedHashMap<String,PlayMapPackets.Decoration> decorations=new LinkedHashMap<>();
-        final PlayMapPackets.ColorPatch raster;
+        byte[] colors;
+        boolean rasterChanged;
         final List<byte[]> initialPacket;
         final List<PlayMapPackets.Decoration> initialDecorations;
         final boolean partialSavedProjection;
@@ -409,7 +441,8 @@ final class StockLockedMapDelivery {
             // phase has no level even on the Nether, so it uses the stored yaw.
             for(var m:saved)decorate(m.key(),m.kind(),m.x(),m.z(),m.yaw(),m.name(),false,OptionalLong.empty());
             initialDecorations=List.copyOf(decorations.values());
-            raster=new PlayMapPackets.ColorPatch(0,0,128,128,data.contents().colors().value());
+            colors=data.contents().colors().value();
+            var raster=new PlayMapPackets.ColorPatch(0,0,128,128,colors);
             initialPacket=SharedPlayPackets.forRecipients(List.of(new PlayMapPackets.Update(id,(byte)data.scale(),data.locked(),
                     Optional.of(initialDecorations),Optional.of(raster)).encode()),2);
         }
@@ -505,19 +538,26 @@ final class StockLockedMapDelivery {
             return still;
         }
 
+        private PlayMapPackets.ColorPatch patch(Holding h){
+            int width=h.maxX-h.minX+1,height=h.maxY-h.minY+1;
+            byte[] pixels=new byte[width*height];
+            for(int row=0;row<height;row++)System.arraycopy(colors,h.minX+(h.minY+row)*128,pixels,row*width,width);
+            return new PlayMapPackets.ColorPatch(h.minX,h.minY,width,height,pixels);
+        }
         boolean send(Holding h,Predicate<List<byte[]>> output)throws IOException{
             boolean dirty=h.dirtyDecorations;
-            boolean show=dirty&&h.decorationTick%5==0;
-            if(h.sent&&!show){if(dirty)h.decorationTick++;return true;}
+            boolean show=dirty&&h.decorationTick%5==0,pixelsDirty=h.pixelsDirty();
+            if(!pixelsDirty&&!show){if(dirty)h.decorationTick++;return true;}
             List<byte[]> group;
-            if(!h.sent&&show&&initialDecorations.equals(List.copyOf(decorations.values())))group=initialPacket;
+            if(!rasterChanged&&!h.sent&&show&&initialDecorations.equals(List.copyOf(decorations.values())))group=initialPacket;
             else {
                 var dec=show?Optional.of(List.copyOf(decorations.values())):Optional.<List<PlayMapPackets.Decoration>>empty();
-                var pixels=h.sent?Optional.<PlayMapPackets.ColorPatch>empty():Optional.of(raster);
+                var pixels=pixelsDirty?Optional.of(patch(h)):Optional.<PlayMapPackets.ColorPatch>empty();
                 group=List.of(new PlayMapPackets.Update(id,(byte)data.scale(),data.locked(),dec,pixels).encode());
             }
             if(!output.test(group))return false;
             h.sent=true;
+            if(pixelsDirty)h.clearPixels();
             if(dirty)h.decorationTick++;
             if(show)h.dirtyDecorations=false;
             return true;
@@ -529,8 +569,9 @@ final class StockLockedMapDelivery {
         private BooleanSupplier inPlay;
         private Supplier<Pose> position;
         private Predicate<List<byte[]>> publisher;
-        private Carrier(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> position){
-            this.inventory=inventory;this.inPlay=inPlay;this.position=position;
+        private StockDryMapRaster.Read dry;
+        private Carrier(StockPlayInventoryOwner inventory,BooleanSupplier inPlay,Supplier<Pose> position,StockDryMapRaster.Read dry){
+            this.inventory=inventory;this.inPlay=inPlay;this.position=position;this.dry=dry;
         }
         private Pose pose(){
             if(position==null)return null;
@@ -567,7 +608,7 @@ final class StockLockedMapDelivery {
                 }
                 if(keptMain!=null&&row.id()==keptMain.id())continue;
                 var held=get(row,this);
-                if(held!=null&&!held.tick(this,row)){
+                if(held!=null&&(!held.tick(this,row)||!draw(held,this,row))){
                     // A missing authoritative position/visibility receipt must not
                     // expose a stale or guessed icon to another connection.
                     refused.add(row.id());state.remove(row.id());
@@ -582,6 +623,6 @@ final class StockLockedMapDelivery {
                 if(h!=null&&!held.send(h,output))return;
             }
         }
-        @Override public void close(){check();carriers.remove(this);inventory=null;inPlay=null;position=null;publisher=null;}
+        @Override public void close(){check();carriers.remove(this);inventory=null;inPlay=null;position=null;publisher=null;dry=null;}
     }
 }

@@ -73,7 +73,7 @@ final class FeatureRegion {
     private final Map<StructureMobKey,Integer> structureMobCounts=new HashMap<>();
     private final NoiseTerrain.Level level;
     private boolean skyLight=true;
-    private boolean belowZeroWrites;
+    private boolean belowZeroWrites,sharedReadOnly;
     private final int cx,cz;
     private final BiomeZoom zoom;
     @FunctionalInterface
@@ -327,6 +327,13 @@ final class FeatureRegion {
         return this;
     }
 
+    /** A detached rank-union pair may not assume its later passes were part
+     * of either independent center's cut. Allow only observational passes. */
+    FeatureRegion withSharedReadOnly(){sharedReadOnly=true;return this;}
+    private void refuseSharedWrite(){
+        if(sharedReadOnly)throw new UnsupportedOperationException("shared feature pass needs an independent writable owner");
+    }
+
     private boolean writableY(int y) { return !belowZeroWrites||(y>=-64&&y<0); }
 
     private FeatureRegion(int cx,int cz,FeatureFacts facts,List<Chunk> chunks,long seed,QuartBiomes biomes,
@@ -424,6 +431,7 @@ final class FeatureRegion {
         var c=chunk(p.x,p.z);
         if(c!=null&&!outside(p.y)){
             if(c.imposter)throw new UnsupportedOperationException("saved terrain requires a live imposter section write");
+            refuseSharedWrite();
             c.store(p,state);
         }
     }
@@ -447,6 +455,7 @@ final class FeatureRegion {
         var c=chunk(at.x,at.z);
         if(c==null||state<0||state>=PROPERTIES.stateCount()) return false;
         if(c.imposter)return true;
+        refuseSharedWrite();
         // ProtoChunk returns void air outside its height; the region still handles write side effects.
         boolean inHeight=!outside(at.y);
         int before=VOID;
@@ -512,6 +521,7 @@ final class FeatureRegion {
         if(!writableY(p.y))return;
         var c=resolve(p.x,p.z);
         if(c==null||!c.blockEntities.containsKey(p)) return;
+        refuseSharedWrite();
         fields.putIfAbsent("components",new CompoundTag(Map.of()));
         fields.put("id",new StringTag(kind));
         fields.put("x",new IntTag(p.x)); fields.put("y",new IntTag(p.y)); fields.put("z",new IntTag(p.z));
@@ -701,19 +711,21 @@ final class FeatureRegion {
 
     void addEntity(Pos p,Tag nbt) {
         var chunk=resolve(p.x,p.z);
-        if(chunk!=null&&!chunk.imposter)chunk.entities.add(nbt);
+        if(chunk!=null&&!chunk.imposter){refuseSharedWrite();chunk.entities.add(nbt);}
     }
 
     void mark(Pos at) {
         if(!writableY(at.y))return;
         var c=chunk(at.x,at.z);
-        if(c!=null&&!c.imposter&&!outside(at.y))
+        if(c!=null&&!c.imposter&&!outside(at.y)){
+            refuseSharedWrite();
             c.post.get((at.y-level.minY())>>4).add((at.x&15)|((at.y&15)<<4)|((at.z&15)<<8));
+        }
     }
 
     void schedule(boolean fluid,int kind,Pos at,int priority) {
         var c=chunk(at.x,at.z);
-        if(c!=null&&!c.imposter)(fluid?c.fluidsScheduled:c.blocksScheduled).schedule(new Tick(kind,at,priority));
+        if(c!=null&&!c.imposter){refuseSharedWrite();(fluid?c.fluidsScheduled:c.blocksScheduled).schedule(new Tick(kind,at,priority));}
     }
 
     boolean hasBlockTick(int kind,Pos at) {

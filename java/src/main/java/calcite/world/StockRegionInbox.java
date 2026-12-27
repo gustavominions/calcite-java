@@ -11,7 +11,8 @@ import java.util.function.LongSupplier;
 /** One ordinary terrain pass at a time, with independent saved reads picked
  * at region boundaries. Physical CAS, journal and header still use the world lease. */
 final class StockRegionInbox implements AutoCloseable {
-    private static final int WRITES=8,READS=32;
+    static final int WRITE_CAPACITY=8;
+    private static final int READS=32;
     static final long WRITE_WAIT_NS=1_000_000_000L; // native CAL-1750
     static final long WRITE_HELD_BYTES=64L<<20;
     record Region(String dimension,int x,int z) {
@@ -70,7 +71,7 @@ final class StockRegionInbox implements AutoCloseable {
         Objects.requireNonNull(region);Objects.requireNonNull(capture);
         var task=new FutureTask<Void>(()->{try(capture){capture.publish();}return null;});
         synchronized(this){
-            if(!closed&&writes.size()<WRITES&&bytes>=0&&bytes<=(16L<<20)){
+            if(!closed&&writes.size()<WRITE_CAPACITY&&bytes>=0&&bytes<=(16L<<20)){
                 writes.addLast(new Write(region,nanoTime.getAsLong(),++sequence,bytes,task));heldBytes+=bytes;wake();
                 return new Pending(task);
             }

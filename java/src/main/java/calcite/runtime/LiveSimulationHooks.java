@@ -130,6 +130,13 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     void arrowVibrationSources(LiveItemEntities items,java.util.Set<java.util.UUID> online){
         vibrations.arrowSources(items,online);
     }
+    boolean ordinaryArrowLandBound(){return savedVibrationFeedback;}
+    LiveSavedVibrations.Candidate prepareOrdinaryArrowLand(BlockPos at,java.util.UUID source,java.util.UUID owner,long time){
+        return vibrations.prepareArrowLand(at,source,owner,time);
+    }
+    boolean commitOrdinaryArrowLand(LiveSavedVibrations.Candidate candidate)throws IOException{
+        return vibrations.commitArrowLand(candidate);
+    }
     public LivePlayWorld world() { return world; }
     public void bindEyeblossomFeedback(LiveBlockPublications out,String dimension){
         eyeblossoms.feedback(update->out.particles(dimension,update));

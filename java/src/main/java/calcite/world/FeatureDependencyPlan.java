@@ -18,9 +18,15 @@ public final class FeatureDependencyPlan {
     /** All passes needed to finish the requested radius, ordered before their dependents. */
     public static List<ChunkPos> passes(ChunkPos center,int radius) {
         if(radius<0||radius>8) throw new IllegalArgumentException("decoration radius must be 0 through 8");
+        return passes(List.of(center),radius);
+    }
+
+    /** The dependency closure of a bounded group of requested centers. */
+    static List<ChunkPos> passes(List<ChunkPos> centers,int radius){
+        if(radius<0||radius>8||centers.isEmpty()||centers.size()>2)throw new IllegalArgumentException("invalid fresh pair radius");
         var needed=new HashSet<ChunkPos>();
         var pending=new ArrayList<ChunkPos>();
-        for(var pos:window(center,radius)) if(needed.add(pos)) pending.add(pos);
+        for(var center:centers)for(var pos:window(center,radius))if(needed.add(pos))pending.add(pos);
         for(int i=0;i<pending.size();i++) {
             var pos=pending.get(i);
             for(var neighbor:window(pos,2))

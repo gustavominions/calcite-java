@@ -97,7 +97,7 @@ public final class StockCommandStorageFilterOwnerTest {
                             throw new AssertionError(command+" -> "+reply);
                         if(values.size()==1){
                             var shown=((ListTag)reply.children().get("with")).elements().getLast();
-                            if(!new StringTag(CommandSnbtPrefix.print(values.getFirst())).equals(shown))
+                            if(!calcite.runtime.StockNbtPretty.render(values.getFirst()).equals(shown))
                                 throw new AssertionError(command+" value "+shown);
                         }
                     }else{

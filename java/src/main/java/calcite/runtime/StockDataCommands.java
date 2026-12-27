@@ -52,6 +52,21 @@ public final class StockDataCommands {
     }
     private static List<Tag> find(Tag tag,String path) {return StockStoragePath.find(tag,path);}
     private static TranslatableText.Text shown(Tag tag){return text(CommandSnbtPrefix.print(tag));}
+    private static TranslatableText.Text pretty(Tag tag){return new TranslatableText.Text(StockNbtPretty.render(tag));}
+    private static Double numberValue(Tag tag){
+        return switch(tag){
+            case ByteTag n -> (double)n.value();
+            case ShortTag n -> (double)n.value();
+            case IntTag n -> (double)n.value();
+            case LongTag n -> (double)n.value();
+            case FloatTag n -> (double)n.value();
+            case DoubleTag n -> n.value();
+            default -> null;
+        };
+    }
+    private static String fixedScale(double scale){
+        return String.format(java.util.Locale.ROOT,"%.2f",scale);
+    }
     private static CompoundTag playerData(PreparedCohortService.Player player) {
         var pos=player.motion().position();var facing=player.motion().facing();var id=player.id();
         long most=id.getMostSignificantBits(),least=id.getLeastSignificantBits();
@@ -106,12 +121,11 @@ public final class StockDataCommands {
             }
             if(in.more()) {
                 double scale=Double.parseDouble(in.take());
-                double n=data instanceof IntTag v?v.value():data instanceof LongTag v?v.value():data instanceof DoubleTag v?v.value():
-                        data instanceof FloatTag v?v.value():data instanceof ByteTag v?v.value():data instanceof ShortTag v?v.value():Double.NaN;
-                if(Double.isNaN(n))return reply(true,true,"commands.data.get.invalid",text(path));
-                return reply(feedback,false,"commands.data.entity.get",text(path),text(target.name()),text(Double.toString(scale)),number((int)Math.floor(n*scale)));
+                Double n=numberValue(data);
+                if(n==null)return reply(true,true,"commands.data.get.invalid",text(path));
+                return reply(feedback,false,"commands.data.entity.get",text(path),text(target.name()),text(fixedScale(scale)),number((int)Math.floor(n*scale)));
             }
-            return reply(feedback,false,"commands.data.entity.query",text(target.name()),shown(data));
+            return reply(feedback,false,"commands.data.entity.query",text(target.name()),pretty(data));
         } catch(StockStoragePath.Failure failed){return failureReply(failed);}
         catch(IllegalArgumentException|StockPlayerSelectors.UnsupportedOption invalid){return Optional.empty();}
     }
@@ -121,8 +135,9 @@ public final class StockDataCommands {
         var in=new StockCommandInput(command);in.take();String verb=in.take();
         if(!in.more()||!in.take().equals("storage"))return Optional.empty();
         try {
-            Id id=Id.read(in.take());var data=read(id);
+            Id id=Id.read(in.take());
             if(verb.equals("get")) {
+                var data=read(id);
                 Tag result=data;String p=in.more()?in.take():null;
                 if(p!=null) {
                     var found=StockStoragePath.findRequired(data,p);
@@ -131,21 +146,21 @@ public final class StockDataCommands {
                 }
                 if(in.more()) {
                     double scale=Double.parseDouble(in.take());
-                    double n=result instanceof IntTag v?v.value():result instanceof LongTag v?v.value():result instanceof DoubleTag v?v.value():
-                            result instanceof FloatTag v?v.value():result instanceof ByteTag v?v.value():result instanceof ShortTag v?v.value():Double.NaN;
-                    if(Double.isNaN(n))return reply(true,true,"commands.data.get.invalid",text(p));
+                    Double n=numberValue(result);
+                    if(n==null)return reply(true,true,"commands.data.get.invalid",text(p));
                     int value=(int)Math.floor(n*scale);
-                    return reply(feedback,false,"commands.data.storage.get",text(p),text(id.toString()),text(Double.toString(scale)),number(value));
+                    return reply(feedback,false,"commands.data.storage.get",text(p),text(id.toString()),text(fixedScale(scale)),number(value));
                 }
-                return reply(feedback,false,"commands.data.storage.query",text(id.toString()),shown(result));
+                return reply(feedback,false,"commands.data.storage.query",text(id.toString()),pretty(result));
             }
             StockStoragePath.Changed result;
             if(verb.equals("merge")) {
+                var data=read(id);
                 if(!(snbt(in.take()) instanceof CompoundTag add))return Optional.empty();
                 var merged=StockStoragePath.merge(data,add);
                 result=new StockStoragePath.Changed(merged,StockStoragePath.logicalEquals(merged,data)?0:1);
             } else if(verb.equals("remove")) {
-                result=StockStoragePath.edit(data,in.take(),"remove",List.of(),0);
+                result=StockStoragePath.edit(read(id),in.take(),"remove",List.of(),0);
             } else if(verb.equals("modify")) {
                 String path=in.take(),action=in.take();int index=action.equals("insert")?Integer.parseInt(in.take()):0;
                 String provider=in.take();List<Tag> values;
@@ -181,7 +196,9 @@ public final class StockDataCommands {
                         values=List.copyOf(textValues);
                     }else if(in.more())return Optional.empty();
                 } else return Optional.empty();
-                result=StockStoragePath.edit(data,path,action,values,index);
+                // Native manipulateData resolves source values first; a
+                // failed source never loads the target's namespace.
+                result=StockStoragePath.edit(read(id),path,action,values,index);
             } else return Optional.empty();
             if(result.count()==0)return reply(true,true,"commands.data.merge.failed");
             write(id,(CompoundTag)result.value());

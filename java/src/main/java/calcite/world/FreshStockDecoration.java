@@ -63,7 +63,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     private final StockStructureTemplates templates;
     private final ClimateBiomeSource.Resolver biomes;
     private final StockDecorator decorator;
-    private final List<ChunkPos> terrainPlan, decorationPlan;
+    private final List<ChunkPos> terrainPlan, decorationPlan, outputPositions;
+    private final boolean sharedFresh;
     private final Map<ChunkPos,FeatureRegion.Chunk> chunks=new HashMap<>();
     private final Map<ChunkPos,List<RuntimePalette>> quarts=new HashMap<>();
     private final Map<ChunkPos,ChunkNbtDocument> saved;
@@ -118,10 +119,42 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,List.of());
     }
 
+    /** The detached checker may request a single shared closure for an adjacent
+     * pair, after proving there are no structure influences in the entire closure.
+     * Do not expose these shared column receipts to the live ticket path. */
+    static Optional<FreshStockDecoration> sharedPair(List<ChunkPos> centers,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,Path facts,
+            StockWorldGeneration.Structures assets,boolean structures)throws IOException{
+        if(centers.size()!=2)throw new IllegalArgumentException("expected two centers");
+        var a=centers.getFirst();var b=centers.getLast();
+        if(Math.abs((long)a.x()-b.x())+Math.abs((long)a.z()-b.z())!=1)return Optional.empty();
+        var check=structures?FreshWorldTerrain.withStructures(name,seed,level,source,surfaces,carvers,assets.assets(),assets.pools()):null;
+        var required=FeatureDependencyPlan.terrainFor(FeatureDependencyPlan.passes(centers,1));
+        int limit=30_000_000>>4;
+        for(var pos:required)if(pos.x() < -limit+8 || pos.x() >= limit-8 || pos.z() < -limit+8 || pos.z() >= limit-8)
+            return Optional.empty();
+        if(check!=null)for(var pos:required.stream().sorted(Comparator.comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z)).toList())
+            if(check.hasStructureInfluence(pos))return Optional.empty();
+        return Optional.of(new FreshStockDecoration(a,name,seed,level,source,surfaces,carvers,FeatureFacts.open(facts),
+                check,assets==null?null:assets.templates(),List.of(),centers));
+    }
+
     private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
             ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
             FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents) {
+        this(center,name,seed,level,source,surfaces,carvers,facts,structureCheck,templates,documents,List.of(center));
+    }
+
+    private FreshStockDecoration(ChunkPos center,String name,long seed,NoiseTerrain.Level level,
+            ClimateBiomeSource source,SurfaceAssets surfaces,CarverAssets carvers,FeatureFacts facts,
+            FreshWorldTerrain structureCheck,StockStructureTemplates templates,Collection<ChunkNbtDocument> documents,
+            List<ChunkPos> centers) {
         this.center=Objects.requireNonNull(center);
+        sharedFresh=centers.size()==2;
+        if(sharedFresh&&!documents.isEmpty())throw new IllegalArgumentException("fresh shared pair cannot carry saved inputs");
+        var output=new java.util.LinkedHashSet<ChunkPos>();
+        for(var at:centers)output.addAll(FeatureDependencyPlan.window(at,1));
+        outputPositions=List.copyOf(output);
         var byPosition=new HashMap<ChunkPos,ChunkNbtDocument>();
         for(var document:documents) if(byPosition.putIfAbsent(document.position(),document)!=null)
             throw new IllegalArgumentException("duplicate saved generation neighbor");
@@ -147,7 +180,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
         terrain=new CarverTerrain(surfaces,Objects.requireNonNull(carvers),name,seed,source,null,null);
         decorator=new StockDecorator(facts,source,router,new CarverProviders.Bounds(settings.minY(),settings.height(),settings.sea()),templates);
         // Finish the center and its eight neighbors so the caller can initialize fresh light.
-        decorationPlan=FeatureDependencyPlan.passes(center,1);
+        decorationPlan=FeatureDependencyPlan.passes(centers,1);
         var required=FeatureDependencyPlan.terrainFor(decorationPlan);
         var writable=new java.util.HashSet<ChunkPos>();
         if(!savedTerrain&&!saved.containsKey(center)&&structureCheck==null) {
@@ -269,6 +302,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 // A saved spawn/full-target retrogen has already passed features. Vanilla's
                 // WorldGenRegion permits this decoration to write only from -64 to -1.
                 if(retrogen(prior))region.withBelowZeroWrites();
+                if(sharedFresh)region.withSharedReadOnly();
                 var placement=placesStructures()?structureCheck.placement(pos,templates,facts,region):null;
                 decorator.decorateRetained(region,pos.x(),pos.z(),seed,neighbors.stream().map(this::quart).toList(),
                         step->{ if(placement!=null) placement.step(step); });
@@ -286,7 +320,8 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
     public Optional<Map<ChunkPos,Column>> take() {
         if(failed||taken||terrainNext!=terrainPlan.size()||decorationNext!=decorationPlan.size()) return Optional.empty();
         try {
-            for(var chunk:chunks.values()) if(templates==null&&chunk.hasRealBlockEntities()) {
+            for(var chunk:chunks.values()) if(templates==null&&chunk.hasRealBlockEntities()
+                    ||sharedFresh&&(!chunk.blockEntities.isEmpty()||!chunk.entities.isEmpty()||!chunk.savedPois().isEmpty())) {
                 failed=true;
                 return Optional.empty();
             }
@@ -295,7 +330,7 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 LateProtoDecoration.merge(saved.get(pos),chunks.get(pos)).ifPresent(changed::add);
             late=List.copyOf(changed);
             var result=new LinkedHashMap<ChunkPos,Column>();
-            for(var pos:FeatureDependencyPlan.window(center,1)) {
+            for(var pos:outputPositions) {
                 var neighbors=new LinkedHashMap<ChunkPos,List<RuntimePalette>>();
                 for(var near:FeatureDependencyPlan.window(pos,1)) neighbors.put(near,quart(near));
                 var chunk=chunks.get(pos);

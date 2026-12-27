@@ -124,6 +124,29 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     private static final int EMBEDDED_STONE=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
     private java.util.function.BiConsumer<Vec3,Float> ordinaryArrowSound;
     void ordinaryArrowSound(java.util.function.BiConsumer<Vec3,Float> sound){ordinaryArrowSound=Objects.requireNonNull(sound);}
+    @FunctionalInterface interface ArrowLandPrepare {
+        LiveSavedVibrations.Candidate prepare(BlockPos hit,java.util.UUID source,java.util.UUID owner,long time);
+    }
+    @FunctionalInterface interface ArrowLandCommit {
+        boolean commit(LiveSavedVibrations.Candidate candidate)throws IOException;
+    }
+    private ArrowLandPrepare arrowLandPrepare;
+    private ArrowLandCommit arrowLandCommit;
+    void ordinaryArrowLand(ArrowLandPrepare prepare,ArrowLandCommit commit){
+        arrowLandPrepare=Objects.requireNonNull(prepare);arrowLandCommit=Objects.requireNonNull(commit);
+    }
+    @Override public java.util.Optional<LiveItemEntities.ArrowLandPost> prepareArrowLand(BlockPos hit,
+            java.util.UUID source,java.util.UUID owner,long time){
+        int sensors=arrowLandSensors(hit);
+        if(sensors<0)return java.util.Optional.empty();
+        if(sensors==0)return java.util.Optional.of(new LiveItemEntities.ArrowLandPost(null));
+        if(arrowLandPrepare==null)return java.util.Optional.empty();
+        var candidate=arrowLandPrepare.prepare(hit,source,owner,time);
+        return candidate==null?java.util.Optional.empty():java.util.Optional.of(new LiveItemEntities.ArrowLandPost(candidate));
+    }
+    @Override public boolean commitArrowLand(LiveItemEntities.ArrowLandPost post)throws IOException{
+        return post.candidate()==null||arrowLandCommit!=null&&arrowLandCommit.commit(post.candidate());
+    }
     @Override public void ordinaryArrowHitSound(Vec3 at,float pitch){
         if(ordinaryArrowSound==null)throw new IllegalStateException("arrow sound source unavailable");
         ordinaryArrowSound.accept(at,pitch);
@@ -154,16 +177,26 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var expected=motion.x()>0?calcite.game.FlowingFluid.Direction.WEST:motion.x()<0?calcite.game.FlowingFluid.Direction.EAST:
                 motion.z()>0?calcite.game.FlowingFluid.Direction.NORTH:calcite.game.FlowingFluid.Direction.SOUTH;
         if(hit.face()!=expected)return null;
-        var at=hit.block();
-        // Native PROJECTILE_LAND radius16: every candidate physical block
-        // entity region held. This slice will not invent a downstream receiver.
+        int sensors=arrowLandSensors(hit.block());
+        return sensors<0||sensors>0&&arrowLandPrepare==null?null:hit;
+    }
+    private int arrowLandSensors(BlockPos at){
+        // Native PROJECTILE_LAND radius16. Admit no block entity or a unique
+        // ordinary saved sensor in this hit column; no generic receivers.
+        int count=0;
         for(int x=(at.x()-16)>>4;x<=(at.x()+16)>>4;x++)for(int z=(at.z()-16)>>4;z<=(at.z()+16)>>4;z++){
             var col=new ChunkPos(x,z);var full=level.full(col);
-            if(!level.fullResident(col)||full.isEmpty()||full.get().document()==null)return null;
+            if(!level.fullResident(col)||full.isEmpty()||full.get().document()==null)return -1;
             var be=full.get().document().tag().children().get("block_entities");
-            if(be!=null&&(!(be instanceof calcite.wire.NbtCodec.ListTag rows)||!rows.elements().isEmpty()))return null;
+            if(be==null)continue;
+            if(!(be instanceof calcite.wire.NbtCodec.ListTag rows))return -1;
+            for(var raw:rows.elements()){
+                if(!(raw instanceof calcite.wire.NbtCodec.CompoundTag row)||++count!=1||
+                        !new StringTag("minecraft:sculk_sensor").equals(row.children().get("id"))||
+                        !col.equals(ChunkPos.containing(at.x(),at.z())))return -1;
+            }
         }
-        return hit;
+        return count;
     }
     @Override public boolean embeddedArrowContact(Vec3 p){
         if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||

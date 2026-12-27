@@ -93,7 +93,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private boolean initializingStockSpawn;
     private VoidChunkFrontier voidFrontier;
     private final Set<String> stockStorageOpened=new HashSet<>();
-    private final Set<TicketedStockChunks.Storage.RegionWrite> stagedStockRegions=new HashSet<>();
+    private final Map<StockRegionInbox.Region,TicketedStockChunks.Storage.RegionWrite> stagedStockRegions=new LinkedHashMap<>();
     private final Set<TicketedStockChunks.Storage.RegionSave> awaitingStockRegionResults=new HashSet<>();
     final StockRegionInbox stockRegionInbox=new StockRegionInbox(); // one world lease's internal I/O lane
     private <T> T ordinaryRegionRead(String dimension,ChunkPos at,StockRegionInbox.Read<T> operation)throws IOException {
@@ -509,8 +509,17 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             @Override public boolean frameWritable(int id,calcite.runtime.StockMapScaling.MapData before){
                 synchronized(SavedWorldStart.this){
+                    return before!=null&&before.replaceableFrameSource()&&mapWritable(id,before);
+                }
+            }
+            @Override public boolean rasterWritable(int id,calcite.runtime.StockMapScaling.MapData before){
+                synchronized(SavedWorldStart.this){
+                    return before!=null&&before.dryRasterSource()&&mapWritable(id,before);
+                }
+            }
+            private boolean mapWritable(int id,calcite.runtime.StockMapScaling.MapData before){
                     active();
-                    if(id<0||before==null||!before.replaceableFrameSource()||maps.getOrDefault(id,Optional.empty()).orElse(null)!=before)return false;
+                    if(id<0||maps.getOrDefault(id,Optional.empty()).orElse(null)!=before)return false;
                     try{
                         requireKnownSave();
                         if(frameSources.containsKey(id))return true;
@@ -526,6 +535,11 @@ public final class SavedWorldStart implements AutoCloseable {
                         source.verifyWritable();
                         frameSources.put(id,source);return true;
                     }catch(IOException invalid){return false;}
+            }
+            @Override public boolean replaceRaster(int id,calcite.runtime.StockMapScaling.MapData before,
+                                                   calcite.runtime.StockMapScaling.MapData after){
+                synchronized(SavedWorldStart.this){
+                    return rasterWritable(id,before)&&before.validDryRasterReplacement(after)&&publishFrame(id,after);
                 }
             }
             @Override public boolean replaceFrame(int id,calcite.runtime.StockMapScaling.MapData before,
@@ -1365,8 +1379,10 @@ public final class SavedWorldStart implements AutoCloseable {
             private final Map<ChunkNbtDocument,ChunkNbtDocument> sourceForPromotion=new WeakHashMap<>();
             record NamedTransfer(ItemEntityAnvil.Snapshot prior,List<CompoundTag> rows){}
             private final Map<ChunkNbtDocument,NamedTransfer> pendingEntities=new WeakHashMap<>();
+            // A direct/proto/generated mutation may have side effects that
+            // cross a region. Retain its conservative owner-wide epoch.
+            // Ordinary disjoint region passes instead have exclusive keys.
             private long regionWriteEpoch;
-            private OrdinaryRegionStage stagedRegion;
             private List<CompoundTag> named(ChunkNbtDocument doc){
                 return namedEnd&&new IntTag(MinecraftProtocol.DATA_VERSION).equals(doc.tag().children().get("DataVersion"))
                         &&emptySpawn.test(doc.position())?SavedProtoCrystals.named(doc,realm.bounds().minY(),realm.bounds().maxY()):List.of();
@@ -1393,7 +1409,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     TicketedStockChunks.Generate generator,java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException{
                 synchronized(SavedWorldStart.this){
                     check();
-                    if(!permitted.get()||!unkeyed||rescue!=null||stagedRegion!=null||!guardedRetrogenOwner()
+                    if(!permitted.get()||!unkeyed||rescue!=null||stagedStockRegions.keySet().stream().anyMatch(r->r.dimension().equals(dimension))||!guardedRetrogenOwner()
                             ||!(generator instanceof StockWorldGeneration stock)||!dimension.equals(stock.dimension())
                             ||!expectedSettings.equals(stock.settings())||pendingPois.containsKey(at))return false;
                     var original=held.document();var body=held.columns().get(at);
@@ -1808,10 +1824,14 @@ public final class SavedWorldStart implements AutoCloseable {
                     List<TicketedStockChunks.Storage.SaveRequest> requests)throws IOException {
                 synchronized(SavedWorldStart.this){
                     check();
-                    if(stagedRegion!=null)throw new IOException("stock region pass still awaiting publication");
                     if(requests.size()<2||requests.size()>TicketedStockChunks.Storage.REGION_PASS_LIMIT)return Optional.empty();
                     var group=List.copyOf(requests);
                     var first=group.getFirst().position();
+                    var key=new StockRegionInbox.Region(dimension,first.regionX(),first.regionZ());
+                    if(stagedStockRegions.containsKey(key))
+                        throw new IOException("stock region pass still awaiting publication");
+                    if(stagedStockRegions.size()>=StockRegionInbox.WRITE_CAPACITY)
+                        throw new IOException("stock region capture limit reached");
                     var positions=new HashSet<ChunkPos>();
                     var rows=new ArrayList<OrdinaryRow>(group.size());
                     long bytesHeld=0;
@@ -1857,7 +1877,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     if(timestamp<0||timestamp>0xffff_ffffL)throw new IOException("invalid region pass write timestamp");
                     var staged=new OrdinaryRegionStage(first.regionX(),first.regionZ(),List.copyOf(rows),
                             regionWriteEpoch,journal,generation,savedTick,(int)timestamp);
-                    stagedRegion=staged;stagedStockRegions.add(staged);
+                    stagedStockRegions.put(key,staged);
                     return Optional.of(staged);
                 }
             }
@@ -1870,6 +1890,10 @@ public final class SavedWorldStart implements AutoCloseable {
                 // hand a receipt to another thread requiring that monitor.
                 // Keep the exact inline path for such nested storage calls.
                 if(Thread.holdsLock(SavedWorldStart.this)){
+                    // An inline save must not jump this dimension's earlier
+                    // queued capture just because the requested region is disjoint.
+                    if(stagedStockRegions.keySet().stream().anyMatch(r->r.dimension().equals(dimension)))
+                        throw new IOException("stock region pass still awaiting publication");
                     try(var plan=stageOrdinaryRegion(requests).orElse(null)){
                         if(plan==null)return false;
                         plan.publish();return true;
@@ -1885,10 +1909,12 @@ public final class SavedWorldStart implements AutoCloseable {
                 synchronized(SavedWorldStart.this){
                     var plan=stageOrdinaryRegion(requests).orElse(null);
                     if(plan==null)return Optional.empty();
-                    var captured=stagedRegion;
-                    if(captured!=plan)throw new IllegalStateException("foreign stock region capture");
+                    var captured=(OrdinaryRegionStage)plan;
+                    var key=new StockRegionInbox.Region(dimension,captured.rx,captured.rz);
+                    if(stagedStockRegions.get(key)!=captured)
+                        throw new IllegalStateException("foreign stock region capture");
                     long bytes=captured.rows.stream().mapToLong(row->row.encoded.packed().length).sum();
-                    var pending=stockRegionInbox.submit(new StockRegionInbox.Region(dimension,captured.rx,captured.rz),bytes,plan);
+                    var pending=stockRegionInbox.submit(key,bytes,plan);
                     var receipt=new TicketedStockChunks.Storage.RegionSave(){
                         public boolean done(){return pending.done();}
                         public boolean await()throws IOException{
@@ -1932,7 +1958,8 @@ public final class SavedWorldStart implements AutoCloseable {
 
                 @Override public void publish()throws IOException{
                     synchronized(SavedWorldStart.this){
-                        if(retired||stagedRegion!=this)throw new IOException("stock region pass already retired");
+                        var key=new StockRegionInbox.Region(dimension,rx,rz);
+                        if(retired||stagedStockRegions.get(key)!=this)throw new IOException("stock region pass already retired");
                         boolean writing=false;
                         try{
                             check();
@@ -1960,7 +1987,9 @@ public final class SavedWorldStart implements AutoCloseable {
                                 file.writePreflightBatch(rows.stream().map(OrdinaryRow::encoded).toList(),AnvilCompression.DEFLATE,timestamp);
                                 permits();
                             }
-                            regionWriteEpoch++;
+                            // The exclusive region key and byte CAS cover
+                            // this pass. Do not supersede other captured
+                            // disjoint ordinary regions on the same lane.
                             for(var row:rows){
                                 var expected=row.request.expected();var updated=row.request.updated();
                                 var listed=readForPoi.remove(expected);
@@ -1979,8 +2008,9 @@ public final class SavedWorldStart implements AutoCloseable {
                 @Override public void close(){
                     synchronized(SavedWorldStart.this){
                         if(retired)return;
-                        if(stagedRegion!=this)throw new IllegalStateException("foreign stock region pass");
-                        retired=true;stagedRegion=null;stagedStockRegions.remove(this);
+                        var key=new StockRegionInbox.Region(dimension,rx,rz);
+                        if(stagedStockRegions.get(key)!=this)throw new IllegalStateException("foreign stock region pass");
+                        retired=true;stagedStockRegions.remove(key);
                     }
                 }
             }
@@ -4403,7 +4433,7 @@ public final class SavedWorldStart implements AutoCloseable {
             closed=true;
             stockRegionInbox.close();
             try(var channel=lockFile;var lease=lock;var journal=rescue){
-                for(var stage:List.copyOf(stagedStockRegions))stage.close();
+                for(var stage:List.copyOf(stagedStockRegions.values()))stage.close();
                 awaitingStockRegionResults.clear();
                 if(firstFailure!=null)throw firstFailure;
                 if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
