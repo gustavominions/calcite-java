@@ -171,11 +171,13 @@ final class LiveSnowballs {
             var hit=ray.hit();
             if(hit!=null||solid){
                 var event=new LiveItemEntities.ProjectileImpact(ball.id,ball.uuid,hit==null?null:hit.entity(),hit==null?block.block():null);
+                boolean bell=hit==null&&ball.owner==null&&!ball.original.children().containsKey("Owner")&&
+                        world.bellProjectileCandidate(block);
                 if(impactGate.test(event)){
-                    cachedViews=null;
+                    cachedViews=null;var start=ball.pos;
                     ball.pos=hit==null?block.point():hit.point();
                     if(hit!=null&&!hit.player())owner.snowballHit(hit.entity(),v,ball.owner);
-                    if(hit==null)world.snowballBlockHit(block);
+                    if(hit==null)world.snowballBlockHit(block,bell&&owner.isolatedBellProjectile(block.block()),start,end);
                     impact(ball,from,gameTime);continue;
                 }
             }

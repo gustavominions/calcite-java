@@ -133,13 +133,16 @@ final class LegacyProtoCompletion {
      * unlit terrain, both biome grids and all six heightmaps. Its own stock mob step
      * still needs the same empty-seed proof as the early-target marked case. */
     static boolean reachedLegacyDecoration(ChunkNbtDocument doc,int minY,int sections){
+        return canonicalReachedMetadata(doc)&&markerFreeDecoration(doc,minY,sections);
+    }
+
+    private static final CompoundTag OLD_BLEND_RANGE=new CompoundTag(Map.of("min_section",new IntTag(0),"max_section",new IntTag(16)));
+    private static boolean canonicalReachedMetadata(ChunkNbtDocument doc){
         var f=doc.tag().children();
-        if(!new CompoundTag(Map.of("min_section",new IntTag(0),"max_section",new IntTag(16))).equals(f.get("blending_data")))
+        if(!OLD_BLEND_RANGE.equals(f.get("blending_data")))
             return false;
-        if(f.containsKey("UpgradeData")&&(!(f.get("UpgradeData") instanceof CompoundTag upgrade)
-                ||!Set.of("Sides").equals(upgrade.children().keySet())
-                ||!(upgrade.children().get("Sides") instanceof ByteTag)))return false;
-        return markerFreeDecoration(doc,minY,sections);
+        return !f.containsKey("UpgradeData")||f.get("UpgradeData") instanceof CompoundTag upgrade
+                &&Set.of("Sides").equals(upgrade.children().keySet())&&upgrade.children().get("Sides") instanceof ByteTag;
     }
 
     /** Native saved_of also returns SAVED_DECORATED for an ordinary unlit proto.
@@ -320,6 +323,25 @@ final class LegacyProtoCompletion {
         for(var entry:stages.elements())if(!STAGES.contains(path(entry)))return false;
         if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)
                 ||words.value().length>4))return false;
+        return litBody(doc,dim,false);
+    }
+
+    /** Native LIGHT target has now removed its upgrade marker. The old saved
+     * terrain/light is already whole; the caller must prove the ordinary
+     * original-mob step is empty, not treat this as an upgrading marked chunk. */
+    static boolean reachedLegacyLight(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
+        if(dim.minY()!=-64||dim.sections()!=24||!dim.hasSky())return false;
+        var f=doc.tag().children();
+        if(!new IntTag(ChunkNbtDocument.DATA_VERSION_26_4_1).equals(f.get("DataVersion"))
+                ||!new IntTag(dim.minSection()).equals(f.get("yPos"))
+                ||!new ByteTag((byte)1).equals(f.get("isLightOn"))
+                ||f.containsKey("retrogen")||!path(f.get("status")).equals("light")
+                ||!emptyStructures(f.get("structures"))||!canonicalReachedMetadata(doc))return false;
+        return litBody(doc,dim,true);
+    }
+
+    private static boolean litBody(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean strictReached){
+        var f=doc.tag().children();
         for(String key:List.of("below_zero_retrogen","carving_mask"))if(f.containsKey(key))return false;
         for(String key:List.of("block_entities","entities"))if(!emptyList(f.get(key)))return false;
         if(!tickRows(doc)||!SavedPostProcessing.supported(doc,dim.minY(),dim.sections()))return false;
@@ -332,6 +354,13 @@ final class LegacyProtoCompletion {
                 if(!(maps.children().get(kind.name()) instanceof LongArrayTag words))return false;
                 heights.setHeightWords(kind,words.value());
             }
+            if(strictReached){
+                for(var entry:maps.children().entrySet()){
+                    WorldChunk.Heightmap kind=WorldChunk.Heightmap.valueOf(entry.getKey());
+                    if(!(entry.getValue() instanceof LongArrayTag words))return false;
+                    heights.setHeightWords(kind,words.value());
+                }
+            }
             var seen=new HashSet<Integer>();
             for(var sec:doc.sections()){
                 int y=sec.y();
@@ -341,7 +370,8 @@ final class LegacyProtoCompletion {
                     if(sec.tag().children().containsKey("noise_biomes"))return false;
                     if(sec.palette(RuntimePalette.Kind.BLOCK_STATES,reg.blockStates()).isEmpty()
                             ||sec.palette(RuntimePalette.Kind.BIOMES,reg.biomes()).isEmpty())return false;
-                }
+                }else if(strictReached&&List.of("block_states","biomes","noise_biomes").stream().anyMatch(sec.tag().children()::containsKey))
+                    return false;
             }
             for(int y=dim.minSection();y<dim.minSection()+dim.sections();y++)if(!seen.contains(y))return false;
         }catch(IllegalArgumentException invalid){return false;}
@@ -349,7 +379,14 @@ final class LegacyProtoCompletion {
     }
 
     static Optional<ChunkNbtDocument> promoteLitRetrogen(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
-        if(!litRetrogen(doc,dim))return Optional.empty();
+        return litRetrogen(doc,dim)?Optional.of(litToFull(doc)):Optional.empty();
+    }
+
+    static Optional<ChunkNbtDocument> promoteReachedLegacyLight(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean emptySpawnProof){
+        return emptySpawnProof&&reachedLegacyLight(doc,dim)?Optional.of(litToFull(doc)):Optional.empty();
+    }
+
+    private static ChunkNbtDocument litToFull(ChunkNbtDocument doc){
         var fields=new LinkedHashMap<>(doc.tag().children());
         fields.put("status",new StringTag("minecraft:full"));
         fields.remove("retrogen");fields.remove("entities");
@@ -357,7 +394,7 @@ final class LegacyProtoCompletion {
         var maps=new LinkedHashMap<>(((CompoundTag)fields.get("Heightmaps")).children());
         maps.remove("WORLD_SURFACE_WG");maps.remove("OCEAN_FLOOR_WG");
         fields.put("Heightmaps",new CompoundTag(maps));
-        return Optional.of(doc.withTag(new CompoundTag(fields)));
+        return doc.withTag(new CompoundTag(fields));
     }
 
     /** Unlit input is still provisional. Its holder must complete and save the real light update. */

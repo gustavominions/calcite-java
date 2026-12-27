@@ -191,6 +191,11 @@ public final class LiveItemEntities {
         default Move corpseGroundTravel(Vec3 position,Vec3 velocity,double width,double height){return null;}
         default calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){return null;}
         default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {}
+        /** Existing ownerless projectile's canonical bell candidate only. */
+        default boolean bellProjectileCandidate(calcite.game.BlockRaycast.Hit hit){return false;}
+        default void snowballBlockHit(calcite.game.BlockRaycast.Hit hit,boolean bell,Vec3 from,Vec3 to)throws IOException{
+            snowballBlockHit(hit);
+        }
         default double snowballBubbleY(Vec3 from,Vec3 to,double velocity,boolean first){return velocity;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
          * Detached or unproved terrain adapters retain their previous navigation lane. */
@@ -343,7 +348,7 @@ public final class LiveItemEntities {
     private final Thread owner = Thread.currentThread();
     private final World world;
     private final ItemEntityAnvil storage;
-    private final IntSupplier ids;
+    private final IntSupplier ids,rawIds;
     private final Supplier<UUID> uuids;
     private final Map<ChunkPos,Column> columns = new LinkedHashMap<>();
     private final Set<ChunkPos> keptLocalColumns=new LinkedHashSet<>();
@@ -538,17 +543,39 @@ public final class LiveItemEntities {
 
     public LiveItemEntities(World world, ItemEntityAnvil storage, IntSupplier ids, Supplier<UUID> uuids) {
         this.world=Objects.requireNonNull(world); this.storage=Objects.requireNonNull(storage);
-        this.ids=Objects.requireNonNull(ids); this.uuids=Objects.requireNonNull(uuids);
-        this.orbs=new LiveExperienceOrbs(world,ids,uuids,dirty);
-        this.fireworks=new LiveFireworks(world,ids,uuids,dirty);
-        this.mobs=new LiveResidentMobs(world,ids,uuids,dirty);
-        this.snowballs=new LiveSnowballs(world,ids,uuids,dirty,mobs,projectilePlayers);
-        this.arrows=new LiveEmbeddedArrows(world,ids,dirty);
+        this.rawIds=Objects.requireNonNull(ids);this.ids=this::nextConstructorId;this.uuids=Objects.requireNonNull(uuids);
+        this.orbs=new LiveExperienceOrbs(world,this.ids,uuids,dirty);
+        this.fireworks=new LiveFireworks(world,this.ids,uuids,dirty);
+        this.mobs=new LiveResidentMobs(world,this.ids,uuids,dirty);
+        this.snowballs=new LiveSnowballs(world,this.ids,uuids,dirty,mobs,projectilePlayers);
+        this.arrows=new LiveEmbeddedArrows(world,this.ids,dirty);
     }
     private void check() {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
     }
     private RegionCounters.Seeds bodySeedCounter;
+    private StockConstructorReservations constructorReservations;
+    private StockConstructorReservations.Reserved lastConstructor;
+    private int nextConstructorId(){
+        int id=rawIds.getAsInt();
+        if(constructorReservations!=null&&id>=0)lastConstructor=constructorReservations.reserve(id);
+        return id;
+    }
+    /** Actual ordinary stock online owner: reserve every existing constructor
+     * in allocation order, but only admit independently proven saved roots.
+     * The complete seeded fixture (AI, fresh drops, airborne arrows) stays off. */
+    void bindNativeSavedConstructorReservations(StockConstructorReservations reservations){
+        check();if(!columns.isEmpty()||itemBodySeeds!=null||constructorReservations!=null)
+            throw new IllegalStateException("bind native constructor receipts before loading");
+        constructorReservations=Objects.requireNonNull(reservations);
+        arrows.bindStationarySeeds(this::takeSelectedConstructor);
+    }
+    private java.util.OptionalLong takeSelectedConstructor(int id){
+        var seed=constructorReservations.selected(lastConstructor,id);
+        lastConstructor=null;return seed;
+    }
+    private boolean nativeSavedRootSource(){return itemBodySeeds!=null||constructorReservations!=null&&constructorReservations.precise();}
+    private long savedRootSeed(int id){return itemBodySeeds!=null?itemBodySeeds.applyAsLong(id):takeSelectedConstructor(id).orElseThrow();}
     private boolean keptArmorStandRoots;
     /** Explicit Easy fixture of Calx's kept armor-stand route, when the living facts
      * are not ready. Other Java-unported or malformed records do not imply that route. */
@@ -561,7 +588,7 @@ public final class LiveItemEntities {
     private java.util.function.IntToLongFunction itemBodySeeds;
     /** Opt-in native body draw source; saved UUIDs still override the constructor UUID. */
     void bindBodySeeds(RegionCounters.Seeds seeds,java.util.function.LongSupplier now){
-        check();if(!columns.isEmpty())throw new IllegalStateException("bind body seeds before loading");
+        check();if(!columns.isEmpty()||constructorReservations!=null||itemBodySeeds!=null)throw new IllegalStateException("bind body seeds before loading");
         Objects.requireNonNull(seeds);Objects.requireNonNull(now);
         itemBodySeeds=id->seeds.take(id,now.getAsLong());
         mobs.bindBodySeeds(itemBodySeeds);fireworks.bindBodySeeds(itemBodySeeds);snowballs.bindBodySeeds(itemBodySeeds);arrows.bindBodySeeds(itemBodySeeds);orbs.bindBodySeeds(itemBodySeeds);bodySeedCounter=seeds;
@@ -576,7 +603,7 @@ public final class LiveItemEntities {
         return mobs.bodyRandomState(uuid);
     }
     RegionalSpawnDraws.Batch beginRegionalDraws(RegionalSpawnDraws draws,Collection<Long> active,RegionCounters.Seeds seeds,long now){
-        check();if(!(ids instanceof StockEntityIds allocator))throw new IllegalStateException("no reserver for shared entity IDs");
+        check();if(!(rawIds instanceof StockEntityIds allocator)||constructorReservations!=null)throw new IllegalStateException("no compatible regional reserver for shared entity IDs");
         if(bodySeedCounter!=null&&bodySeedCounter!=seeds)throw new IllegalArgumentException("regional seeds must share the level entity source");
         return draws.begin(active,allocator,seeds,now);
     }
@@ -609,13 +636,16 @@ public final class LiveItemEntities {
             int viewsBefore=frameViews.size();
             try {
             if(trackFixedFrames)observePhysicalFrameMaps(row,0,observed);
-            if(selectorNestedRoot(row.children()))selectorRiderUncertainty=true;
+            if(selectorNestedRoot(row.children())){
+                selectorRiderUncertainty=true;
+                if(constructorReservations!=null)constructorReservations.uncertain();
+            }
             // Source read_entity constructs a cushion and consumes its
             // native entity ID and seed before Hanging.tick can discard it.
-            var cushion=itemBodySeeds==null?null:StockBelowWorldCushion.read(row,pos,world.minY());
+            var cushion=!nativeSavedRootSource()?null:StockBelowWorldCushion.read(row,pos,world.minY());
             if(cushion!=null&&opaqueStockIdentityAvailable(cushion,pos)&&StockBelowWorldCushion.uniqueRoot(cushion,snapshot.entities())){
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid cushion entity ID");
-                itemBodySeeds.applyAsLong(id);
+                savedRootSeed(id);
                 column.untouched.add(row);belowWorldCushions.add(row);continue;
             }
             var support=itemBodySeeds==null||cushionDrops==null?null:StockBelowWorldCushion.headlessSupportBody(row,pos,world.minY());
@@ -625,16 +655,21 @@ public final class LiveItemEntities {
                 itemBodySeeds.applyAsLong(id);
                 column.untouched.add(row);column.headlessCushions.add(new HeadlessCushion(row,support));continue;
             }
-            var creaking=!savedCreakingHomes||itemBodySeeds==null?null:StockSavedCreakingHome.read(row,pos);
-            if(creaking==null&&savedCreakingHomes&&itemBodySeeds!=null)
+            var creaking=!savedCreakingHomes||!nativeSavedRootSource()?null:StockSavedCreakingHome.read(row,pos);
+            if(creaking==null&&savedCreakingHomes&&nativeSavedRootSource())
                 creaking=StockSavedCreakingHome.terminalRoot(row,pos);
+            // The ordinary factory must not reserve a merely recognizable
+            // opaque saved Brain. The existing narrow NoAI owner is the
+            // source-backed admission, only when the body is actually held.
+            if(creaking!=null&&constructorReservations!=null&&(StockSavedCreakingHome.terminalDeath(row)<0||
+                    !world.dryHeadlessCreakingStill(StockSavedCreakingHome.position(row),StockSavedCreakingHome.grounded(row))))creaking=null;
             if(creaking!=null&&opaqueStockIdentityAvailable(creaking.uuid(),pos)&&StockBelowWorldCushion.uniqueRoot(creaking.uuid(),snapshot.entities())){
                 // Mob.made also builds a live creaking Brain using its
                 // private body stream. Only reserve the constructor from
                 // the shared level ID/seed stream; never fake that Brain
                 // or run ordinary resident AI on this saved root.
                 int id=ids.getAsInt();if(id<0)throw new IOException("invalid creaking root ID");
-                long seed=itemBodySeeds.applyAsLong(id);
+                long seed=savedRootSeed(id);
                 column.untouched.add(row);column.creakingRoots.add(new SavedCreakingRoot(id,row,creaking,seed));continue;
             }
             if(keptArmorStandRoots&&KeptRootIds.armorStand(row)){
@@ -661,6 +696,10 @@ public final class LiveItemEntities {
                             if(frame.view().mapStack()!=null)enterFrameMap.accept(frame.view());
                             if(frame.loadSound()!=null)fixedFrameLoadSound.accept(frame.loadSound());
                         });
+                // Unknown/malformed stock roots have no settled native
+                // constructor ordering. Do not infer extra IDs or begin
+                // a new exact saved-root lane after one of these records.
+                if(constructorReservations!=null&&viewsBefore==frameViews.size())constructorReservations.uncertain();
                 continue;
             }
             var item=parsed.orElseThrow();
@@ -724,6 +763,7 @@ public final class LiveItemEntities {
         for (var item : loaded) admit(item);
         completed=true;
         } finally {
+            if(!completed&&constructorReservations!=null)constructorReservations.uncertain();
             if(!completed&&allObserved!=null)for(int id:allObserved)frameMapObservation.accept(id,false);
             if(!columns.containsKey(pos))for(var view:frameViews)if(view.mapStack()!=null)leaveFrameMap.accept(view);
         }
@@ -2001,6 +2041,17 @@ public final class LiveItemEntities {
         snowballs.tick(ticking,relisted,this::activate,this,gameTime);
         arrows.tick(ticking,relisted,gameTime,this::isolatedArrowFlight,ordinaryProjectileImpact);
         projectilePlayers.clear();
+    }
+    /** The bell's native living search grows the block by 48. Require the
+     * entire corresponding owner neighborhood, with margin for section bodies
+     * and no living/opaque rows or active player roster. No new load/ticket. */
+    boolean isolatedBellProjectile(calcite.game.BlockPos hit){
+        if(!arrowFlightEmptyRoster||!mobs.views().isEmpty())return false;
+        for(int x=(hit.x()-50)>>4;x<=(hit.x()+50)>>4;x++)for(int z=(hit.z()-50)>>4;z<=(hit.z()+50)>>4;z++){
+            var col=new ChunkPos(x,z);var current=columns.get(col);
+            if(!world.residentSearchAccessible(col)||current==null||!current.untouched.isEmpty())return false;
+        }
+        return true;
     }
     /** Entire native projectile-land notification footprint has no
      * other entity owner rows and the current active roster is empty.

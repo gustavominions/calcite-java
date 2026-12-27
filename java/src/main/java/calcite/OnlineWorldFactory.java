@@ -114,6 +114,16 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         ticks = SavedChunkTicks.stockOwner();
     }
 
+    /** Only true ordinary owner receipt and vanilla data select the new
+     * constructor reservation lane. The existing recording/replay and
+     * non-stock paths are not re-seeded. */
+    static void bindResidentConstructors(TicketedStockWorld.MultiDimension world,SavedWorldStart save,
+            java.util.function.IntSupplier ids,long ownerMillis,boolean ordinary)throws IOException {
+        if(ordinary&&save.dataPacks().enabled().equals(List.of("vanilla"))&&!save.dataPacks().hasWorldChanges())
+            world.bindItems(save,ids,ownerMillis);
+        else world.bindItems(save,ids);
+    }
+
     /** Bind the existing owner recording before any world opens. Replay takes runtime seeds
      * from this tape, not from the saved generation seed or new system entropy. */
     void withReplaySeeds(calcite.runtime.ReplayInputTape tape){
@@ -253,7 +263,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                 return java.util.Optional.of(schedule);
             }
             public long gameTime() { return world.gameTime(); }
-            @Override public void handedMillis(long now)throws IOException{stopwatchSave.handedMillis(now);}
+            @Override public void handedMillis(long now)throws IOException{
+                stopwatchSave.handedMillis(now);world.handedConstructorMillis(now);
+            }
             public java.util.Optional<calcite.pack.ServerFunctions> functions() { return java.util.Optional.of(functions); }
             private final StockMetadataCheckpoint metadataCheckpoint=new StockMetadataCheckpoint();
             public TicketedStockLevel level() { return world.level(); }
@@ -318,7 +330,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public java.util.Optional<byte[]> drainDifficultyUpdate(){return world.drainDifficultyUpdate();}
             public java.util.Optional<LiveSimulationHooks> liveHooks(String dimension) { return world.liveHooks(dimension); }
             public void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {
-                world.bindItems(save,ids);
+                world.bindItems(save,ids);finishEntityBinding();
+            }
+            @Override public void bindEntityIds(java.util.function.IntSupplier ids,long ownerMillis)throws IOException {
+                bindResidentConstructors(world,save,ids,ownerMillis,replaySeeds==null);finishEntityBinding();
+            }
+            private void finishEntityBinding(){
                 world.bindSheepColors(crafting);
                 world.spawnSettings(spawnSettings);
                 if(replaySeeds==null)world.bindTimeMarkers(save,spawnEnvironment);

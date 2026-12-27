@@ -32,10 +32,15 @@ public final class RescueTimedPlayerRecoveryTest {
             resume(scratch.resolve("resume-empty-older"),true);
             for(String kind:List.of("unknown-current","unknown-retained","changed-witness","changed-marker","no-sidecar","old-attempt","lost-before-image","changed-before-image"))
                 resumeRefused(scratch.resolve(kind),kind);
-            for(String kind:List.of("wrong-uuid","missing","empty","bad","all","mixed-level","mixed-terrain","mixed-other","ambiguous"))
+            mixedDirect(scratch.resolve("mixed-direct"));
+            mixedResume(scratch.resolve("mixed-resume"),false);
+            mixedResume(scratch.resolve("mixed-partial"),true);
+            for(String kind:List.of("terrain-current","terrain-retained","terrain-lost-before-image","terrain-changed-before-image","terrain-unknown-after-apply","terrain-witness","terrain-pinned"))
+                mixedRefused(scratch.resolve(kind),kind);
+            for(String kind:List.of("wrong-uuid","missing","empty","bad","all","mixed-level","mixed-terrain-absent","mixed-other","ambiguous"))
                 refused(scratch.resolve(kind),kind);
         }finally{try(var walk=Files.walk(scratch)){for(var at:walk.sorted(Comparator.reverseOrder()).toList())Files.delete(at);}}
-        System.out.println("RescueTimedPlayerRecoveryTest: earlier/equal/later mtime, valid UUID primary, exact copy/start/archive, two resumed decisions, 17 refused inputs/cuts");
+        System.out.println("RescueTimedPlayerRecoveryTest: earlier/equal/later mtime, valid UUID primary, exact copy/start/archive, two resumed decisions, 17 refused inputs/cuts; mixed player+inline terrain: 7 exact witnesses, direct/cold/two resumed cuts and 7 additional integrity refusals");
     }
     private static Fixture fixture(Path parent,boolean empty,boolean markPresent)throws Exception{
         Path root=Files.createDirectories(parent.resolve("world")), journal=Files.createDirectory(parent.resolve("rescue"));
@@ -172,17 +177,18 @@ public final class RescueTimedPlayerRecoveryTest {
             case "empty" -> Files.write(primary(f,LATE),new byte[0]);
             case "bad" -> Files.write(primary(f,LATE),new byte[]{1,2,3});
             case "all" -> Files.move(f.mark,f.root.resolve("rescue-past-"+ID+"-all"),StandardCopyOption.ATOMIC_MOVE);
-            case "mixed-level","mixed-terrain","mixed-other" -> {
+            case "mixed-level","mixed-terrain-absent","mixed-other" -> {
                 var extra=new ArrayList<>(rows);
-                String key=switch(kind){case "mixed-level"->"level.dat";case "mixed-terrain"->"dimensions/minecraft/overworld/region/c.0.0.chunk";default->"players/stats/"+LATE+".json";};
+                String key=switch(kind){case "mixed-level"->"level.dat";case "mixed-terrain-absent"->"dimensions/minecraft/overworld/region/c.0.0.chunk";default->"players/stats/"+LATE+".json";};
                 byte[] payload;
                 if(kind.equals("mixed-level"))payload=f.level;
-                else if(kind.equals("mixed-terrain")){
-                    try(var region=AnvilRegionFile.openReadOnly(f.root.resolve("dimensions/minecraft/overworld/region"),0,0)){
+                else if(kind.equals("mixed-terrain-absent")){
+                    try(var region=AnvilRegionFile.open(f.root.resolve("dimensions/minecraft/overworld/region"),0,0,true)){
                         payload=region.readJournalRecord(new ChunkPos(0,0)).orElseThrow();
+                        region.clear(new ChunkPos(0,0),99);
                     }
                 }else payload=("{\"stats\":{},\"DataVersion\":"+MinecraftProtocol.DATA_VERSION+"}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                // Actual valid ordinary mixed records remain outside this slice.
+                // Missing inline terrain and other file families remain outside this slice.
                 extra.add(new RescueJournalFrames.Record(1,31,key,payload));write(f.log,f.level,extra);
             }
             case "ambiguous" -> Files.createFile(f.root.resolve("rescue-past-"+ID+"-101"));
@@ -194,6 +200,153 @@ public final class RescueTimedPlayerRecoveryTest {
         check(Files.notExists(parent.resolve("copy")),"refusal created private copy "+kind);
         reject(()->start(f));preserved(f,prior);check(Arrays.equals(log,Files.readAllBytes(f.log)),"refused log changed");
         try(var files=Files.list(f.journal)){check(files.noneMatch(x->x.getFileName().toString().startsWith("recovering-")),"refusal began attempt");}
+    }
+    private static final String REGION="dimensions/minecraft/overworld/region";
+    private static final ChunkPos TA=new ChunkPos(10,10),TB=new ChunkPos(11,10),TC=new ChunkPos(12,10),TD=new ChunkPos(13,10);
+    private static final List<ChunkPos> TERRAIN=List.of(TA,TB,TC,TD);
+    private static String terrainKey(ChunkPos at){return REGION+"/c."+at.x()+"."+at.z()+".chunk";}
+    private record Mixed(Fixture f,Map<ChunkPos,byte[]> original,Map<ChunkPos,byte[]> oldRaw,
+                         Map<ChunkPos,byte[]> pending,byte[] neighbor,byte[] wholeRegion){}
+    private static byte[] terrain(ChunkPos at,long time)throws IOException{
+        var doc=ChunkNbtDocument.createFull(at,-4);
+        var tags=new LinkedHashMap<>(doc.tag().children());tags.put("LastUpdate",new calcite.wire.NbtCodec.LongTag(time));
+        return doc.withTag(new CompoundTag(tags)).bytes();
+    }
+    private static byte[] terrainRecord(byte[] raw)throws IOException{
+        var packed=AnvilCompression.DEFLATE.compress(raw);
+        return java.nio.ByteBuffer.allocate(packed.length+5).putInt(packed.length+1)
+                .put((byte)AnvilCompression.DEFLATE.id()).put(packed).array();
+    }
+    private static Mixed mixed(Path parent)throws Exception{
+        var f=fixture(parent,false,true);
+        Map<ChunkPos,byte[]> original=new LinkedHashMap<>(),raw=new LinkedHashMap<>(),pending=new LinkedHashMap<>();
+        byte[] neighbor;
+        try(var region=AnvilRegionFile.open(f.root.resolve(REGION),0,0,true)){
+            for(int i=0;i<TERRAIN.size();i++){
+                var at=TERRAIN.get(i);
+                byte[] body=terrain(at,i==0?900:5); // LastUpdate intentionally opposite to slot time.
+                region.write(at,body,AnvilCompression.DEFLATE,switch(i){case 0->99;case 1->100;case 2->101;default->Integer.MIN_VALUE;});
+                raw.put(at,body);original.put(at,region.readJournalRecord(at).orElseThrow());
+                pending.put(at,terrainRecord(terrain(at,20+i)));
+            }
+            neighbor=region.readJournalRecord(new ChunkPos(0,0)).orElseThrow();
+        }
+        var players=RescueJournalFrames.read(f.logBytes).batches().getFirst().records();
+        var rows=List.of(players.get(0),new RescueJournalFrames.Record(1,30,terrainKey(TA),pending.get(TA)),
+                new RescueJournalFrames.Record(1,30,terrainKey(TB),pending.get(TB)),players.get(1),players.get(2),
+                new RescueJournalFrames.Record(1,30,terrainKey(TC),pending.get(TC)),
+                new RescueJournalFrames.Record(1,30,terrainKey(TD),pending.get(TD)));
+        write(f.log,f.level,rows);
+        f=new Fixture(f.root,f.journal,f.log,f.mark,Files.readAllBytes(f.log),f.level,f.current,f.old,f.pending,f.times,
+                f.neighbor,List.of(terrainKey(TB),key(LATE),terrainKey(TC)));
+        return new Mixed(f,original,raw,pending,neighbor,Files.readAllBytes(f.root.resolve(REGION).resolve(TA.regionFilename())));
+    }
+    private static void verifyMixed(Mixed m,Path root)throws IOException{
+        verify(m.f,root);
+        try(var region=AnvilRegionFile.openReadOnly(root.resolve(REGION),0,0)){
+            for(var at:TERRAIN){
+                boolean keep=m.f.older.contains(terrainKey(at));
+                check(Arrays.equals((keep?m.original:m.pending).get(at),region.readJournalRecord(at).orElseThrow()),"wrong mixed slot "+at);
+                if(keep)check(region.timestamp(at)==(at.equals(TB)?100:101),"mixed retained time changed");
+            }
+            check(Arrays.equals(m.neighbor,region.readJournalRecord(new ChunkPos(0,0)).orElseThrow()),"mixed untouched neighbor changed");
+        }
+    }
+    private static StockRescueReplay.Preview mixedPreview(Mixed m)throws IOException{
+        var f=m.f;var p=OfflineWorldRecovery.preview(f.root,f.journal,"world");
+        check(p.files()==2&&p.records()==2&&p.older().equals(f.older),"mixed native second/millisecond threshold/order differs");
+        check(p.timedFiles().size()==7,"mixed witness missing");
+        for(var at:TERRAIN)check(SavedWorldWritePlan.digest(m.original.get(at)).equals(p.timedFiles().get(terrainKey(at))),"mixed slot not witnessed");
+        for(var id:PLAYERS)check(SavedWorldWritePlan.digest(f.current.get(id)).equals(p.timedFiles().get(key(id))),"mixed player not witnessed");
+        return p;
+    }
+    private static void archiveMixed(Mixed m)throws IOException{
+        Path path=archive(m.f);
+        check(Arrays.equals(m.wholeRegion,Files.readAllBytes(path.resolve("replaced").resolve(REGION).resolve(TA.regionFilename()))),"mixed before-image region changed");
+        String witness=Files.readString(path.resolve("timed-past.bin"));
+        check(witness.contains("terrain-sha256=")&&witness.contains("players-sha256="),"mixed witness lost section");
+    }
+    private static void mixedDirect(Path parent)throws Exception{
+        var m=mixed(parent);var f=m.f;mixedPreview(m);
+        Path copy=parent.resolve("copy");
+        var applied=OfflineWorldRecovery.recover(f.root,f.journal,copy,"world",120);
+        check(applied.files()==2&&applied.records()==2,"mixed copy count");
+        verifyMixed(m,copy);
+        check(Arrays.equals(m.wholeRegion,Files.readAllBytes(f.root.resolve(REGION).resolve(TA.regionFilename()))),"copy mutated source region");
+        preserved(f,f.current);check(Arrays.equals(f.logBytes,Files.readAllBytes(f.log)),"copy changed journal");
+        start(f);verifyMixed(m,f.root);archiveMixed(m);
+    }
+    private static void mixedResume(Path parent,boolean partial)throws Exception{
+        var m=mixed(parent);var f=m.f;var preview=mixedPreview(m);var attempt=begin(f);
+        byte[] marker=Files.readAllBytes(attempt.resolve("attempt.bin")),witness=Files.readAllBytes(attempt.resolve("timed-past.bin"));
+        if(partial){
+            // Real interrupted attempt: both changed player files have
+            // been published and kept; the first region keep is refused.
+            try(var lock=FileChannel.open(f.root.resolve("session.lock"),StandardOpenOption.WRITE);var held=lock.lock()){
+                var keep=NativeRecoveryAttempt.class.getDeclaredMethod("keep",Path.class,Path.class,Path.class);
+                keep.setAccessible(true);
+                var selected=new StockRescueReplay.TimedSelection(preview.timedWitness(),Set.copyOf(f.older),preview.timedFiles());
+                reject(()->StockRescueReplay.applyOwnedTimedReport(f.root,held,"world",Map.of(LOG,f.logBytes),150,target->{
+                    if(target.getFileName().toString().endsWith(".mca"))throw new IOException("fixture interrupted after players");
+                    try{keep.invoke(null,f.root,attempt.resolve("replaced"),target);}
+                    catch(java.lang.reflect.InvocationTargetException e){if(e.getCause() instanceof IOException io)throw io;throw new AssertionError(e);}
+                    catch(ReflectiveOperationException e){throw new AssertionError(e);}
+                },selected));
+            }
+            verify(f,f.root);
+            check(Arrays.equals(m.wholeRegion,Files.readAllBytes(f.root.resolve(REGION).resolve(TA.regionFilename()))),"partial attempt wrote region");
+        }else{
+            applyFixture(f,preview,attempt);verifyMixed(m,f.root);
+            // Both old bodies become visible with later timestamps. The
+            // persisted selection, not a new threshold decision, wins.
+            Files.write(primary(f,EARLY),f.current.get(EARLY));Files.setLastModifiedTime(primary(f,EARLY),FileTime.fromMillis(200_000));
+            try(var region=AnvilRegionFile.open(f.root.resolve(REGION),0,0,true)){
+                region.write(TA,m.oldRaw.get(TA),AnvilCompression.DEFLATE,200);
+            }
+        }
+        Files.move(f.log,attempt.resolve(LOG),StandardCopyOption.ATOMIC_MOVE);
+        RescueFilesystem.syncDirectory(attempt);RescueFilesystem.syncDirectory(f.journal);
+        start(f);verifyMixed(m,f.root);archiveMixed(m);
+        Path archived=archive(f);
+        check(Arrays.equals(marker,Files.readAllBytes(archived.resolve("attempt.bin")))&&
+                Arrays.equals(witness,Files.readAllBytes(archived.resolve("timed-past.bin"))),"mixed resume rewrote witness");
+    }
+    private static void mixedRefused(Path parent,String kind)throws Exception{
+        var m=mixed(parent);var f=m.f;var preview=mixedPreview(m);var attempt=begin(f);
+        Path kept=attempt.resolve("replaced").resolve(REGION).resolve(TA.regionFilename());
+        switch(kind){
+            case "terrain-current","terrain-retained" -> {
+                var at=kind.equals("terrain-current")?TA:TB;
+                try(var region=AnvilRegionFile.open(f.root.resolve(REGION),0,0,true)){
+                    region.write(at,terrain(at,998),AnvilCompression.DEFLATE,200);
+                }
+            }
+            case "terrain-lost-before-image","terrain-changed-before-image","terrain-unknown-after-apply" -> {
+                applyFixture(f,preview,attempt);verifyMixed(m,f.root);
+                if(kind.equals("terrain-lost-before-image"))Files.move(kept,parent.resolve("saved-region.mca"),StandardCopyOption.ATOMIC_MOVE);
+                else try(var region=AnvilRegionFile.open(kind.equals("terrain-changed-before-image")?kept.getParent():f.root.resolve(REGION),0,0,true)){
+                    region.write(TA,terrain(TA,998),AnvilCompression.DEFLATE,200);
+                }
+            }
+            case "terrain-pinned" -> {
+                var pin=Files.createDirectories(f.root.resolve(REGION).getParent().resolve("storage")).resolve("pin.txt");
+                Files.writeString(pin,"calcite storage pin\nformat=1\nprovider=fixture\nprovider-format=1\nworld=00000000000000000000000000000001\n");
+            }
+            case "terrain-witness" -> {
+                var proof=attempt.resolve("timed-past.bin");
+                Files.writeString(proof,Files.readString(proof).replace(SavedWorldWritePlan.digest(m.original.get(TA)),SavedWorldWritePlan.digest(m.pending.get(TA))));
+            }
+            default -> throw new AssertionError(kind);
+        }
+        var players=snapshot(f);byte[] region=Files.readAllBytes(f.root.resolve(REGION).resolve(TA.regionFilename()));
+        byte[] intent=Files.readAllBytes(attempt.resolve("attempt.bin")),proof=Files.readAllBytes(attempt.resolve("timed-past.bin"));
+        Files.move(f.log,attempt.resolve(LOG),StandardCopyOption.ATOMIC_MOVE);
+        RescueFilesystem.syncDirectory(attempt);RescueFilesystem.syncDirectory(f.journal);
+        reject(()->start(f));preserved(f,players);
+        check(Arrays.equals(region,Files.readAllBytes(f.root.resolve(REGION).resolve(TA.regionFilename()))),"refused mixed attempt mutated region");
+        check(Arrays.equals(f.logBytes,Files.readAllBytes(attempt.resolve(LOG))),"refused mixed attempt changed journal");
+        check(Arrays.equals(intent,Files.readAllBytes(attempt.resolve("attempt.bin")))&&
+                Arrays.equals(proof,Files.readAllBytes(attempt.resolve("timed-past.bin"))),"refused mixed attempt changed witness");
     }
     private static Map<UUID,byte[]> snapshot(Fixture f)throws IOException{
         var out=new LinkedHashMap<UUID,byte[]>();for(var id:PLAYERS)if(Files.exists(primary(f,id)))out.put(id,Files.readAllBytes(primary(f,id)));return out;

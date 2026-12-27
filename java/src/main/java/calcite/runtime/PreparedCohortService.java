@@ -496,6 +496,9 @@ public final class PreparedCohortService {
         default void arrowVibrationPlayers(java.util.Set<UUID> online){}
         /** Bind the cohort-wide entity ID allocator on the world owner before ticking. */
         default void bindEntityIds(java.util.function.IntSupplier ids)throws IOException {}
+        /** First actual tick-owner receipt, before any admissions; optional
+         * factories remain on their existing ID-only branch. */
+        default void bindEntityIds(java.util.function.IntSupplier ids,long ownerMillis)throws IOException {bindEntityIds(ids);}
         /** Route upward block displacement to the admitted players of each dimension. */
         default void bindPlayerPushUp(java.util.function.BiConsumer<String,calcite.game.BlockPos> pushUp) {}
         /** A successful ordinary stock birth credits its actual playing cause,
@@ -1271,7 +1274,7 @@ public final class PreparedCohortService {
                             try{
                                 var opened=Objects.requireNonNull(worldFactory.open(world,tape==null?storage:null));
                                 try{
-                                    opened.bindEntityIds(ids);
+                                    opened.bindEntityIds(ids,TimeUnit.NANOSECONDS.toMillis(now));
                                     opened.bindPlayerPushUp((dimension,pos)->{
                                         for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.closed&&!slot.finished)
                                             slot.owner.liftFromBlock(dimension,pos);

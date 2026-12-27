@@ -1049,6 +1049,15 @@ public final class SavedWorldStart implements AutoCloseable {
         return new CompoundTag(payload);
     }
 
+    /** Current leased world's same single-owner constructor stream used
+     * by Prepared.begin for its admitted player. Not the worldgen seed
+     * or the independent level sound/weather streams. */
+    public synchronized calcite.runtime.RegionCounters.Seeds stockConstructorSeeds()throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||!dataPacks.enabled().equals(List.of("vanilla"))||dataPacks.hasWorldChanges())
+            throw new IOException("stock constructor stream requires the exclusive vanilla world");
+        return playerEntitySeeds;
+    }
     /** Shared sidecar owner for an already opened exclusive stock dimension. */
     public synchronized ItemEntityAnvil stockEntityStorage(String dimension)throws IOException {
         active();requireKnownSave();
@@ -1409,13 +1418,16 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&new StringTag("minecraft:overworld").equals(generatorSettings.get("settings"))
                         &&feed.usesVanillaRegistries()&&!dataPacks.hasWorldChanges();
             }
+            private boolean guardedReachedLegacyOwner(ChunkPos at){
+                return unkeyed&&!savedStructures&&guardedRetrogenOwner()&&emptySpawn.test(at);
+            }
             private boolean resumableTerrain(ChunkNbtDocument doc){
                 return savedNoise&&(LegacyProtoCompletion.terrain(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&emptySpawn.test(doc.position())||OVERWORLD.equals(realm.type())
                         &&LegacyProtoCompletion.parkedRetrogen(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)
                         ||guardedRetrogenOwner()&&emptySpawn.test(doc.position()))
-                        ||unkeyed&&!savedStructures&&guardedRetrogenOwner()&&emptySpawn.test(doc.position())
+                        ||guardedReachedLegacyOwner(doc.position())
                         &&LegacyProtoCompletion.reachedLegacyDecoration(doc,realm.bounds().minY(),realm.bounds().sections()));
             }
             @Override public boolean parkResumedBorder(ChunkPos at,TicketedStockChunks.ResumedTerrain held,
@@ -1464,6 +1476,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 // physical source, not a normalized receipt.
                                 var marked=canonicalExistingProtoMarks(doc);
                                 if(!(marked.tag().children().containsKey("retrogen")&&guardedRetrogenOwner()&&LegacyProtoCompletion.litRetrogen(marked,realm.bounds()))
+                                        &&!(LegacyProtoCompletion.reachedLegacyLight(marked,realm.bounds())&&guardedReachedLegacyOwner(at))
                                         &&!LegacyProtoCompletion.readyToPromote(marked,
                                         emptySpawn.test(at),!named(doc).isEmpty(),realm.bounds()))return TicketedStockChunks.BorderSlot.OCCUPIED;
                                 return doc.status().filter(v->v.equals("spawn")||v.equals("minecraft:spawn")).isPresent()
@@ -1644,12 +1657,15 @@ public final class SavedWorldStart implements AutoCloseable {
                     normalized=version==ChunkNbtDocument.DATA_VERSION_26_4_1?canonicalExistingProtoMarks(input):input;
                     var named=version==MinecraftProtocol.DATA_VERSION?named(normalized):List.<CompoundTag>of();
                     var promotion=LegacyProtoCompletion.promote(normalized,version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
-                    if(promotion.isEmpty()&&normalized.tag().children().containsKey("retrogen")&&guardedRetrogenOwner()){
-                        var lit=LegacyProtoCompletion.promoteLitRetrogen(normalized,realm.bounds());
+                    if(promotion.isEmpty()&&(normalized.tag().children().containsKey("retrogen")
+                            ||normalized.status().filter(s->s.equals("minecraft:light")||s.equals("light")).isPresent())&&guardedRetrogenOwner()){
+                        var lit=normalized.tag().children().containsKey("retrogen")
+                                ?LegacyProtoCompletion.promoteLitRetrogen(normalized,realm.bounds())
+                                :LegacyProtoCompletion.promoteReachedLegacyLight(normalized,realm.bounds(),guardedReachedLegacyOwner(at));
                         if(lit.isPresent()){
                             if(!(generator instanceof StockWorldGeneration stock)
                                     ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings()))
-                                throw new IOException("saved lit retrogen requires its stock generation owner");
+                                throw new IOException("saved lit retrogen or reached legacy light requires its stock generation owner");
                             promotion=lit;
                         }
                     }

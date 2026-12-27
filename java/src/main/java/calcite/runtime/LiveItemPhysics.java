@@ -1000,6 +1000,39 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     @Override public void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {
         if(blockImpacts!=null)blockImpacts.snowballBlockHit(hit);
     }
+    @Override public boolean bellProjectileCandidate(calcite.game.BlockRaycast.Hit hit){
+        if(blockImpacts==null||hit==null||hit.missed()||hit.border())return false;
+        var at=hit.block();int state=level.block(at).orElse(-1);
+        if(!calcite.world.StockBellShape.properHit(state,hit.face().ordinal(),hit.point().y()-at.y())||
+                !blockImpacts.bells.held(at))return false;
+        // The current saved snowball owner does not post a general projectile
+        // vibration. Prove no receiver in either equal-position radius16 post,
+        // allowing only passive canonical bell rows in those held columns.
+        for(int x=(at.x()-16)>>4;x<=(at.x()+16)>>4;x++)for(int z=(at.z()-16)>>4;z<=(at.z()+16)>>4;z++){
+            var col=new ChunkPos(x,z);var full=level.full(col);
+            if(!level.fullResident(col)||full.isEmpty()||full.get().document()==null)return false;
+            var raw=full.get().document().tag().children().get("block_entities");
+            if(raw==null)continue;
+            if(!(raw instanceof calcite.wire.NbtCodec.ListTag rows))return false;
+            var positions=new java.util.HashSet<BlockPos>();
+            for(var item:rows.elements()){
+                if(!(item instanceof calcite.wire.NbtCodec.CompoundTag row)||
+                        !(row.children().get("x") instanceof calcite.wire.NbtCodec.IntTag xx)||
+                        !(row.children().get("y") instanceof calcite.wire.NbtCodec.IntTag yy)||
+                        !(row.children().get("z") instanceof calcite.wire.NbtCodec.IntTag zz))return false;
+                var pos=new BlockPos(xx.value(),yy.value(),zz.value());
+                if((pos.x()>>4)!=x||(pos.z()>>4)!=z||!positions.add(pos)||!LiveBells.canonical(row,pos)||!blockImpacts.bells.held(pos))return false;
+            }
+        }
+        return true;
+    }
+    @Override public void snowballBlockHit(calcite.game.BlockRaycast.Hit hit,boolean bell,Vec3 from,Vec3 to)throws IOException{
+        if(blockImpacts==null)return;
+        // The existing impact callback may have edited its geometry. A new
+        // bell reaction needs the exact same live first block hit and receipt.
+        if(bell&&(!hit.equals(traceProjectile(from,to))||!bellProjectileCandidate(hit)))return;
+        blockImpacts.snowballBlockHit(hit,bell);
+    }
     @Override public calcite.game.BlockRaycast.Hit traceProjectile(Vec3 from,Vec3 to){
         return calcite.game.BlockRaycast.trace(new calcite.game.BlockRaycast.Shapes(){
             public java.util.List<Aabb> boxes(BlockPos pos,calcite.game.BlockRaycast.ShapeKind kind){

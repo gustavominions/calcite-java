@@ -43,6 +43,9 @@ final class LiveBells {
         for(var it=events.iterator();it.hasNext();){
             var event=it.next();if(!ticking.contains(event.pos.chunk()))continue;
             it.remove();if(!held(event.pos))continue;
+            // Native triggerEvent/hear_bell resets the shake again when the
+            // queued event actually runs, including a deferred event.
+            shaking.put(event.pos,0);
             if(output!=null)output.bellEvent(dimension,event.pos,R.blockType(world.state(event.pos).orElseThrow()),event.facing.ordinal());
         }
     }

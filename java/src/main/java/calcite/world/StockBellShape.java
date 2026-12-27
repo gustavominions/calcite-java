@@ -15,6 +15,15 @@ public final class StockBellShape {
         for(int d=2;d<6;d++)if(is(s,"facing",FeaturePredicates.direction(d)))return d;
         return -1;
     }
+    /** Native BellBlock.isProperHit: no vertical face, at or below the
+     * widened f32 height, floor along / walls across / ceiling any axis. */
+    public static boolean properHit(int state,int face,double relativeY){
+        if(!handles(state)||face<2||face>5||!Double.isFinite(relativeY)||relativeY>(double).8124F)return false;
+        boolean sameAxis=facing(state)/2==face/2;
+        if(is(state,"attachment","floor"))return sameAxis;
+        if(is(state,"attachment","single_wall")||is(state,"attachment","double_wall"))return !sameAxis;
+        return is(state,"attachment","ceiling");
+    }
     /** Direction of the support as native bell_toward's opposite. */
     public static int support(int state){
         if(!handles(state))return -1;

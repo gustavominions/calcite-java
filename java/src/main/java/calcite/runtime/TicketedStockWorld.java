@@ -451,7 +451,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         }
     }
 
-    private void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
+    private void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids,StockConstructorReservations constructors)throws IOException {
         check();
         if(items!=null)throw new IllegalStateException("item owner already bound");
         var storage=save.stockEntityStorage(spec.dimension());
@@ -474,6 +474,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             if(live.ordinaryArrowLandBound())physics.ordinaryArrowLand(live::prepareOrdinaryArrowLand,live::commitOrdinaryArrowLand);
         }
         items=new LiveItemEntities(physics,storage,ids,java.util.UUID::randomUUID);
+        if(constructors!=null&&hooks instanceof LiveSimulationHooks)items.bindNativeSavedConstructorReservations(constructors);
         if(breedingStatistics!=null)items.bindBreedingStatistics(breedingStatistics);
         items.bindResidentTeams(save.stockScoreboard());
         if(naturalAudit!=null)items.bindNaturalAudit(naturalAudit);
@@ -721,9 +722,20 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                         " unsupported saved chunk ticket entries in "+entry.getKey());
             }
         }
+        private StockConstructorReservations constructors;
         public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids)throws IOException {
-            check();for(var world:dimensions.values())world.bindItems(save,ids);
+            check();for(var world:dimensions.values())world.bindItems(save,ids,null);
         }
+        /** Production-only tick clock receipt: one constructor source across
+         * all ordinary dimensions and the admitted player, using the actual
+         * shared cohort allocator. Detached fixture/recording keeps legacy. */
+        public void bindItems(SavedWorldStart save,java.util.function.IntSupplier ids,long ownerMillis)throws IOException {
+            check();if(!(ids instanceof StockEntityIds)||constructors!=null||dimensions.values().stream().anyMatch(w->!(w.hooks instanceof LiveSimulationHooks)))
+                throw new IOException("native saved constructor reservations need the live stock cohort owner");
+            constructors=new StockConstructorReservations(save.stockConstructorSeeds(),ownerMillis);
+            for(var world:dimensions.values())world.bindItems(save,ids,constructors);
+        }
+        public void handedConstructorMillis(long ownerMillis){check();if(constructors!=null)constructors.handed(ownerMillis);}
         public void bindSheepColors(StockCraftingRecipes crafting){
             check();var colors=StockSheepColors.compile(Objects.requireNonNull(crafting));
             for(var world:dimensions.values())world.items.sheepColors(colors,world.simulation::nextSheepColor);

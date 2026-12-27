@@ -2327,7 +2327,8 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
     }
     private boolean sculkSensor(int s) { return is(s,"sculk_sensor")||is(s,"calibrated_sculk_sensor"); }
     /** Native block-specific effects of an accepted stock snowball hit. */
-    void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {
+    void snowballBlockHit(calcite.game.BlockRaycast.Hit hit)throws IOException {snowballBlockHit(hit,false);}
+    void snowballBlockHit(calcite.game.BlockRaycast.Hit hit,boolean bell)throws IOException {
         if(hit==null||hit.missed()||hit.border())return;
         BlockPos pos=hit.block();
         var current=state(pos);
@@ -2339,6 +2340,11 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
                  "minecraft:medium_amethyst_bud","minecraft:large_amethyst_bud","minecraft:amethyst_cluster" -> {
                 float pitch=.5f+fluids.random().nextFloat()*1.2f;
                 fluids.stockSound(pos,"minecraft:block.amethyst_block.chime",1f,pitch);
+                return;
+            }
+            case "minecraft:bell" -> {
+                if(bell&&bells.held(pos)&&StockBellShape.properHit(s,hit.face().ordinal(),hit.point().y()-pos.y()))
+                    bells.ring(pos,hit.face());
                 return;
             }
             case "minecraft:target" -> {}

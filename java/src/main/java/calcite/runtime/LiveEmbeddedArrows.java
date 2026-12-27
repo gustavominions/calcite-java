@@ -53,12 +53,19 @@ final class LiveEmbeddedArrows {
     private final ArrayDeque<Land> pendingLand=new ArrayDeque<>();
     private final ResidentTurns<Arrow> turns=new ResidentTurns<>();
     private IntToLongFunction seeds;
+    private java.util.function.IntFunction<OptionalLong> stationarySeeds;
     LiveEmbeddedArrows(LiveItemEntities.World world,IntSupplier ids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.dirty=dirty;
     }
     void bindBodySeeds(IntToLongFunction seeds){
-        if(this.seeds!=null||!rows.isEmpty())throw new IllegalStateException("arrow body seed source in use");
+        if(this.seeds!=null||stationarySeeds!=null||!rows.isEmpty())throw new IllegalStateException("arrow body seed source in use");
         this.seeds=Objects.requireNonNull(seeds);
+    }
+    /** Only a stationary saved root gets its existing constructor receipt.
+     * The unproved production flight/impact admission remains disabled. */
+    void bindStationarySeeds(java.util.function.IntFunction<OptionalLong> seeds){
+        if(this.seeds!=null||stationarySeeds!=null||!rows.isEmpty())throw new IllegalStateException("arrow body seed source in use");
+        stationarySeeds=Objects.requireNonNull(seeds);
     }
     Optional<Legacy.State> bodyRandomState(UUID uuid){
         var row=rows.get(uuid);return row==null||row.body==null?Optional.empty():Optional.of(row.body.snapshot());
@@ -101,7 +108,9 @@ final class LiveEmbeddedArrows {
                     world.firstArrowBlockHit(pos,motion,owner==null)==null)return false;
         }else if(motion.x()!=0.||motion.y()!=0.||motion.z()!=0.||!world.embeddedArrowContact(pos,state))return false;
         int entity=ids.getAsInt();if(entity<0||rows.containsKey(uuid))throw new IOException("duplicate arrow identity");
-        var body=seeds==null?null:new Legacy(seeds.applyAsLong(entity));
+        var seed=seeds!=null?OptionalLong.of(seeds.applyAsLong(entity)):
+                !flying&&stationarySeeds!=null?stationarySeeds.apply(entity):OptionalLong.empty();
+        var body=seed.isPresent()?new Legacy(seed.getAsLong()):null;
         if(body!=null)ResidentBodyRandom.uuid(body); // Native constructor UUID draw, saved UUID then replaces it.
         rows.put(uuid,new Arrow(entity,uuid,owner,pos,root,life.value(),Byte.toUnsignedInt(shake.value()),body,motion,flying));return true;
     }

@@ -15,6 +15,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -53,6 +54,17 @@ final class RescueJournalPlan {
         Plan { files = List.copyOf(files); regions = List.copyOf(regions); oversizedTerrain=List.copyOf(oversizedTerrain);
             markedKeys=List.copyOf(markedKeys); older=List.copyOf(older); timedFiles=Map.copyOf(timedFiles); }
         boolean markedPast(){return allPastMark!=null||timedPastMark!=null;}
+        boolean mixedTimed(){return timedWitness!=null&&!files.isEmpty()&&!regions.isEmpty();}
+        // Homogeneous historical sidecars retain their exact format. The
+        // mixed cut binds every player's original file AND every targeted
+        // ordinary terrain slot's original encoded record.
+        Set<String> timedWitnessKeys(){
+            var keys=new HashSet<String>();
+            for(var row:files)keys.add(row.key());
+            if(mixedTimed())for(var region:regions)for(var edit:region.edits())
+                keys.add(terrainKey(region.folder(),edit.position()));
+            return Set.copyOf(keys);
+        }
         Plan withTimed(RescuePastMarks.Timed witness){
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
                     allPastMark,timedPastMark,witness,markedKeys,older,timedFiles);
@@ -65,6 +77,10 @@ final class RescueJournalPlan {
             return new Plan(tick,batches,tornBytes,files,regions,fingerprint,oversizedTerrain,
                     allPastMark,timedPastMark,timedWitness,markedKeys,older,witnesses);
         }
+    }
+
+    static String terrainKey(String folder,ChunkPos at){
+        return folder+"/c."+at.x()+"."+at.z()+".chunk";
     }
 
     private record Log(String name, String prefix, long number, byte[] bytes) {
@@ -121,7 +137,6 @@ final class RescueJournalPlan {
         var oversized=new LinkedHashMap<String,Long>();
         Log previous = null;
         String allPastMark=null,timedPastMark=null;
-        Kind markedKind=null;
         long tick = 0, batches = 0, torn = 0;
         for (var log : logs) {
             if (previous != null && previous.prefix.equals(log.prefix) && previous.number == log.number)
@@ -164,13 +179,14 @@ final class RescueJournalPlan {
                         Target target = target(key);
                         byte[] payload = record.payload();
                         if(mark!=null){
-                            // Timed metadata is deliberately the homogeneous UUID
-                            // player-file family only. All-past remains terrain-only.
+                            // One timed ordinary saver can hold both readable
+                            // inline terrain and UUID player primaries; each
+                            // family still has its own exact validation below.
+                            // Other file classes, all-past metadata, external
+                            // and oversized records remain unadmitted.
                             boolean terrain=target.kind==Kind.TERRAIN&&payload.length<=255L*AnvilRegionFile.SECTOR_BYTES;
                             boolean player=timedPastMark!=null&&target.kind==Kind.PLAYER;
-                            if(payload.length==0||(!terrain&&!player)||markedKind!=null&&markedKind!=target.kind)
-                                throw unsupportedMark(log.name,mark);
-                            markedKind=target.kind;
+                            if(payload.length==0||(!terrain&&!player))throw unsupportedMark(log.name,mark);
                         }
                         try { validate(target,payload); }
                         catch(AnvilCompression.SizeLimit quota){

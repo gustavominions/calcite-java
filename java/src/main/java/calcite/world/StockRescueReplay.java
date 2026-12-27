@@ -320,9 +320,8 @@ final class StockRescueReplay implements AutoCloseable {
         var retained=new java.util.HashSet<String>();
         var files = new ArrayList<FileTarget>();
         var fileDigests=new LinkedHashMap<String,String>();
-        var fileKeys=plan.files().stream().map(RescueJournalPlan.FileWrite::key).collect(java.util.stream.Collectors.toSet());
-        if(selection!=null&&!fileKeys.equals(selection.fileDigests().keySet()))
-            throw new IOException("native timed written-past player witness set differs");
+        if(selection!=null&&!plan.timedWitnessKeys().equals(selection.fileDigests().keySet()))
+            throw new IOException("native timed written-past witness set differs");
         for (var row : plan.files()) {
             Path path = resolveTarget(world, row.key());
             byte[] bytes = row.payload(),prior;
@@ -397,13 +396,26 @@ final class StockRescueReplay implements AutoCloseable {
                             if(region==null||before.missingExternal()||before.record()==null||region.isExternal(edit.position()))
                                 throw new IOException("native written-past mark requires readable inline saved terrain at "+edit.position());
                             RescueJournalPlan.validateRetainedTerrain(edit.position(),before.record());
-                            String journalKey=batch.folder()+"/c."+edit.position().x()+"."+edit.position().z()+".chunk";
+                            String journalKey=RescueJournalPlan.terrainKey(batch.folder(),edit.position());
                             // Native storage/rescue.calx::older_than_world compares the
                             // signed raw i32 slot time to the marker's i64 second.
                             // On resume the first decision is authoritative; a successful
                             // previous write may now have a time after the mark.
                             boolean keep=plan.allPastMark()!=null||(selection!=null?selection.older().contains(journalKey):
                                     (long)region.timestamp(edit.position())>=plan.timedWitness().second());
+                            if(plan.mixedTimed()){
+                                String beforeHash=SavedWorldWritePlan.digest(before.record());
+                                String original=selection==null?beforeHash:selection.fileDigests().get(journalKey);
+                                // With a persisted mixed cut, a later timestamp
+                                // cannot substitute an unknown terrain body.
+                                // Only the initial slot or the exact applied
+                                // journal image is repeatable; retained slots
+                                // always match the original.
+                                if(original==null||(!original.equals(beforeHash)&&(keep||
+                                        !SavedWorldWritePlan.digest(record).equals(beforeHash))))
+                                    throw new IOException("native timed written-past terrain differs from persisted input and journal: "+journalKey);
+                                fileDigests.put(journalKey,original);
+                            }
                             if(keep){record=before.record();retained.add(journalKey);}
                         }
                         if(edit.newestOversized()){
@@ -438,7 +450,7 @@ final class StockRescueReplay implements AutoCloseable {
                 .map(row->new LargeTerrain(row.getKey(),row.getValue())).toList());
     }
 
-    private static void requireAnvilFolder(Path world,String name,Path folder,java.util.Set<Path> checkedDimensions)
+    static void requireAnvilFolder(Path world,String name,Path folder,java.util.Set<Path> checkedDimensions)
             throws IOException {
         if(name.startsWith("dimensions/")&&checkedDimensions.add(folder.getParent())){
             var storage=folder.getParent().resolve("storage");

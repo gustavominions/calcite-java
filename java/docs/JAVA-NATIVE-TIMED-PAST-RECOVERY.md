@@ -91,3 +91,5 @@ Remaining:
 - Native current-format timed attempts without the Java witness,
   arbitrary matching multiple markers and source-native rollback,
   provider, entity/POI/empty-slot/external cases are still unsupported.
+
+Follow-up: [one timed stock terrain/player cut](JAVA-NATIVE-TIMED-MIXED-RECOVERY.md) also handles both validated families in a single ordinary saver with exact original mixed slot/file witnesses. The independent heterogeneous journal origins and other metadata listed above remain out.

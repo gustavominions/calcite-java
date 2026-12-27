@@ -14,7 +14,7 @@ mark. The latter is restored from the journal; the former's existing
 bytes remain. Native write_again reissues current bytes before the
 journal is let go (CAL-2953).
 
-This admits one narrower timed **homogeneous player-primary NBT**
+The original slice admits one narrower timed **homogeneous player-primary NBT**
 case in addition to the earlier separate timed/mark-all inline terrain
 cases. One complete ordinary format-2 saver with exact current level
 identity and exactly one matching real empty timed native marker.
@@ -24,7 +24,7 @@ Every actual primary must exist, be a regular nonempty readable file
 with the same UUID/version, and have a stable byte read and actual
 mtime/extent/file identity where available. No _old fallback, malformed
 or missing primary, future/foreign player, mark-all player records,
-mixed terrain/file/level/progress/other saved data/provider targets,
+mixed terrain/file/level/progress/other saved data/provider targets (at that slice),
 or ambiguous marks. Native supports some of those states; this slice
 does not guess unsupported semantics. The existing level identity
 check remains, even where native allows a marked newer level identity.
@@ -67,7 +67,7 @@ required. Archive has exact original primary before-images, original
 log, native marker and Java witness. Unknown valid current and
 retained snapshots, modified witness/marker, missing sidecar, prior
 unmarked attempt, wrong/missing/empty/malformed player, all mark,
-valid mixed level/terrain/stat records, duplicate timed mark,
+valid mixed level/terrain/stat records (at that slice), duplicate timed mark,
 and missing/corrupt original before-image after actual first apply
 are refused; source/attempt bytes remain untouched. No live user
 world, actual disk-failure or native binary test.
@@ -78,3 +78,5 @@ empty/deleted files, mark-all metadata, external/entity/POI and
 mixed journal record origin, native rollback and arbitrary provider
 worlds. Retain conservative refusal until their actual owners can
 validate identities and persisted dispositions.
+
+Follow-up: [one timed stock terrain/player cut](JAVA-NATIVE-TIMED-MIXED-RECOVERY.md) now admits both validated families in a single ordinary saver, preserving the homogeneous sidecars. Other mixed files and multi-journal origins remain refused.

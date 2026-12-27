@@ -33,3 +33,34 @@ promotions and three physical cold reopens match 50,270 FULL bytes and
 46,260 packet bytes, exact both delayed tick rows and all 224 original
 FULL neighbors. The cancelled ticket and foreign-generator cases leave
 the original physical marker/body byte-for-byte unchanged.
+
+## Marker-free old LIGHT target
+
+Native `parked_with` keeps the below-zero marker only while its target
+status is ahead of the saved stage. On reaching LIGHT the marker is gone.
+Native `chunk_jobs.calx:lit_as_saved` then no longer has the upgrading
+exception to `mobs && unspawned && !upgrading`. The ordinary stock mob
+step must be known empty before Java promotes that marker-free body.
+
+The real stock border/readForTicket owner now admits this narrowly
+validated already-lit ordinary Overworld source, with matching unkeyed
+structure-disabled generator settings and the existing exact empty
+original-mob seed proof. The source has the canonical old 0..255 blend
+range, sides-only UpgradeData (or none), current data version, all 24
+complete final block/biome sections, valid saved light including any
+boundary sections, typed heightmaps (four live maps and any retained
+`_WG` maps), no unsupported marks/tick rows, entities or structures. No
+terrain, decoration, lighting or mob-generation job is run; the stored
+light and delayed queues are carried unchanged and the obsolete WG maps
+are removed at FULL. This does not admit arbitrary historical upgrade
+indices, legacy providers, custom settings or positive original mobs.
+
+The physical fixture builds a marker-free LIGHT source from the actual
+empty-seed completed below-zero terrain, with two delayed ticks and
+retained old metadata. Four-map and six-map saved stages independently
+cold-promote to identical 50,165-byte FULL NBT and 46,256-byte chunk
+packets. Cold reopen and repeated actual level34 withdrawal/rehold then
+level33 admission preserve those same bytes and queues. A canceled or
+foreign owner, six malformed light/metadata/entity/quart cases and a
+positive original-mob seed do not publish a replacement. All previously
+marked and unlit retrogen paths retain their independent regressions.
