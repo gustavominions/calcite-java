@@ -118,6 +118,15 @@ public final class LiveChunkLighting {
         return awaitingLight.contains(at);
     }
 
+    /** Read-only proof that no admitted light/edit work may still change
+     * the requested snapshot. Do not advance the light engine for a resend. */
+    public boolean settledForResend(ChunkPos at) {
+        check();
+        return columns.containsKey(at)&&!awaitingLight.contains(at)&&!hasReadyLight()
+                &&!lighting.hasLightWork()&&lightSections.isEmpty()&&blockSections.isEmpty()
+                &&notifications.isEmpty()&&relit.isEmpty();
+    }
+
     /** Withdraw only after pending changes for this column have been collected and saved. */
     public void withdraw(ChunkPos at) {
         check();

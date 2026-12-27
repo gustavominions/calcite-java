@@ -12,6 +12,8 @@ import java.util.*;
  */
 public final class PlayerChunkView {
     public static final int VANILLA_MAX_VIEW=32, MAX_CHUNKS_PER_TICK=256, DEFAULT_BYTES_PER_TICK=16<<20;
+    static final int MAX_RESEND_CHUNKS=1024;
+    private static final int AGAIN_MOST=64, AGAIN_LOOKS=16, NEAR=33;
     private static final Comparator<Ranked> BY_DISTANCE=Comparator.comparingInt(Ranked::distance);
     public record Rate(int cap,float multiplier,float boost,int maxBatches) {
         public Rate {
@@ -51,6 +53,8 @@ public final class PlayerChunkView {
     @FunctionalInterface public interface Chunks {
         /** Nonblocking lookup of the authoritative snapshot known to be sendable now. */
         Optional<ChunkPacket> ready(ChunkPos chunk);
+        /** Existing published, light-settled FULL image only; no read, demand or generation. */
+        default Optional<ChunkPacket> resendReady(ChunkPos chunk){return Optional.empty();}
     }
     public record Delta(Optional<ChunkPos> newCenter,List<ChunkPos> forgotten) {
         public Delta {forgotten=List.copyOf(forgotten);}
@@ -69,6 +73,9 @@ public final class PlayerChunkView {
     private final Chunks source;
     private final Pending pending=new Pending();
     private final Set<ChunkPos> seen=new HashSet<>();
+    // Native send_first_again has its own priority FIFO: these columns
+    // remain sent and still receive ordinary block/entity updates meanwhile.
+    private LinkedHashSet<ChunkPos> again;
     private final Rate rate;
     private final int byteBudget;
     private View view;
@@ -157,8 +164,32 @@ public final class PlayerChunkView {
     void retire(){
         owner();
         for(var at:tracked)pending.remove(at.pack());
-        seen.clear();tracked=List.of();view=null;
+        seen.clear();if(again!=null)again.clear();tracked=List.of();view=null;
     }
+
+    private boolean nearSeen(ChunkPos chunk){
+        return view!=null&&seen.contains(chunk)&&Math.abs((long)chunk.x()-view.center.x())<=NEAR
+                &&Math.abs((long)chunk.z()-view.center.z())<=NEAR;
+    }
+
+    /** Trusted local same-view requests only. Refuse an overflowing set
+     * atomically: the native whole-view/inventory fallback is not bound. */
+    boolean sendFirstAgain(List<ChunkPos> keys){
+        owner();
+        if(keys==null||keys.size()>MAX_RESEND_CHUNKS)return false;
+        if(keys.isEmpty())return true;
+        var first=new LinkedHashSet<ChunkPos>();
+        for(var key:keys){
+            if(key==null)return false;
+            if(nearSeen(key))first.add(key);
+        }
+        if(first.isEmpty())return true;
+        if(again!=null)first.addAll(again);
+        if(first.size()>MAX_RESEND_CHUNKS)return false;
+        if(!first.isEmpty())again=first;
+        return true;
+    }
+    int queuedResends(){owner();return again==null?0:again.size();}
 
     public void readyAgain(ChunkPos chunk){
         owner();if(view!=null&&view.sees(chunk)){seen.remove(chunk);pending.add(chunk.pack());}
@@ -184,7 +215,7 @@ public final class PlayerChunkView {
         owner();
         if(unacknowledged>=window)return;
         quota=Math.min(Math.max(desired,1),quota+desired);
-        if(view==null||quota<1||pending.size==0)return;
+        if(view==null||quota<1||(pending.size==0&&(again==null||again.isEmpty())))return;
         int limit=Math.min(MAX_CHUNKS_PER_TICK,(int)Math.floor(quota));
         var ranked=new ArrayList<Ranked>(pending.size);
         for(long k:pending.stream())ranked.add(new Ranked(ChunkPos.unpack(k).distanceSquared(playerChunk),k));
@@ -195,15 +226,35 @@ public final class PlayerChunkView {
         }else if(ranked.size()<=limit){ranked.sort(BY_DISTANCE);picked=ranked;}
         else picked=least(ranked,limit);
         var positions=new ArrayList<ChunkPos>();var bodies=new ArrayList<byte[]>();
-        int total=0;
+        int total=0;boolean fullBytes=false;
         for(var r:picked){
             var c=ChunkPos.unpack(r.key);var data=source.ready(c);
             if(data.isEmpty())continue;
             if(!data.get().position().equals(c))throw new IOException("ready chunk position does not match request");
             byte[] body=data.get().encode();
             if(body.length>byteBudget)throw new IOException("chunk exceeds per-tick payload limit");
-            if(total>byteBudget-body.length)break; // preserve ordering and leave the remainder pending
+            if(total>byteBudget-body.length){fullBytes=true;break;} // preserve ordering and leave the remainder pending
             total+=body.length;positions.add(c);bodies.add(body);
+        }
+        // Native next_again runs after ordinary pending, at most 64
+        // additional chunks and 16 extra probes. A not-ready existing
+        // snapshot rotates, never starting a demand. Both normal and
+        // repeated chunks share this view's quota/byte/batch credit.
+        if(!fullBytes&&again!=null&&!again.isEmpty()){
+            int ceiling=Math.min(limit,positions.size()+AGAIN_MOST);
+            int probes=Math.min(again.size(),ceiling+AGAIN_LOOKS);
+            for(var at:new ArrayList<>(again)){
+                if(positions.size()>=ceiling||probes--==0)break;
+                if(!nearSeen(at)){again.remove(at);continue;}
+                if(positions.contains(at))continue;
+                var data=source.resendReady(at);
+                if(data.isEmpty()){again.remove(at);again.add(at);continue;}
+                if(!data.get().position().equals(at))throw new IOException("resend chunk position does not match request");
+                byte[] body=data.get().encode();
+                if(body.length>byteBudget)throw new IOException("resend chunk exceeds per-tick payload limit");
+                if(total>byteBudget-body.length)break;
+                total+=body.length;positions.add(at);bodies.add(body);
+            }
         }
         if(positions.isEmpty())return;
         int n=positions.size();
@@ -216,7 +267,7 @@ public final class PlayerChunkView {
             packets.add(PlayWorldPackets.writeBatchFinish(size));
             var batch=new Batch(positions.subList(at,end),packets);
             sink.accept(batch);
-            for(var c:batch.chunks()){seen.add(c);pending.remove(c.pack());}
+            for(var c:batch.chunks()){seen.add(c);pending.remove(c.pack());if(again!=null)again.remove(c);}
             quota=Float.isInfinite(quota)?quota:quota-size;
             unacknowledged++;
             at=end;

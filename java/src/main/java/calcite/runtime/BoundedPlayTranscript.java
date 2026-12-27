@@ -849,6 +849,15 @@ public final class BoundedPlayTranscript {
         return e!=null&&e.session.view.sent(chunk);
     }
 
+    /** Existing stock Play only; the sender retains its real delivery
+     * membership and no additional ticket or raw packet may be requested. */
+    boolean queueStockChunkResends(List<ChunkPos> keys){
+        var e=activePreparedPlay();
+        if(e==null||e.session.stockOwner==null||!e.session.sharedChunkBarrier()
+                ||!e.session.wantsLiveWorldPackets()||!e.session.openChunkView())return false;
+        return e.session.view.sendFirstAgain(keys);
+    }
+
     boolean preparedLightBorder(ChunkPos chunk) {
         var e=activePreparedPlay();
         return e!=null&&e.session.view.onTrackedBorder(chunk);

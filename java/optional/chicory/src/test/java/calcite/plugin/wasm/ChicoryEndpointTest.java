@@ -99,6 +99,7 @@ public final class ChicoryEndpointTest {
         check(digest.equals("9d5344fd6ac9436267ad209a3047139baec0372c72d14df665e7ef5b1b8fc5b4"));
         versionedGeneralImports(module);
         ChicoryCallStartFixture.run(module);
+        ChicoryLazyErrorWordsFixture.run();
         byte[] input = utf("déterministe");
         try (var ep = new ChicoryEndpoint("plug", module)) {
             expect(IllegalStateException.class,"state", () -> ep.call(1, 0, input));

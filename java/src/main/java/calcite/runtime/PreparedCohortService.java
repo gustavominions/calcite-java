@@ -421,6 +421,10 @@ public final class PreparedCohortService {
         default boolean allowProjectileHit(String dimension,LiveItemEntities.ProjectileImpact impact)throws IOException { return true; }
         default boolean allowNaturalSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
         default boolean allowBreedingSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
+        /** Opt-in for trusted local Java hosts only. The current verified peer
+         * is the sole recipient; no guest ABI/translated client is admitted. */
+        default boolean listensForStockChunkResends(){return false;}
+        default List<calcite.world.ChunkPos> stockChunkResends(long tick,Player player){return List.of();}
         default List<Transfer> transfers(long tick,List<Player> players)throws IOException { return List.of(); }
         default void transferred(TransferResult result)throws IOException {}
         /** Observe a committed realm change on the destination owner. */
@@ -1687,6 +1691,17 @@ public final class PreparedCohortService {
                             selected.landing=storage.submit(()->owner.prepareTicketedLanding(request));
                         }
                     }
+                    // The shared world has settled block/light publication
+                    // before this existing transport barrier. No new recipient
+                    // or terrain demand, and no recording without a replay owner.
+                    if(worldFactory!=null&&tape==null&&afterTick.listensForStockChunkResends())
+                        for(var owner:live)if(afterTick.allowPlayer(owner.peerId())){
+                            var state=owner.peerState();
+                            if(state.isEmpty())continue;
+                            var receipt=selectorPlayer(state.orElseThrow(),owner);
+                            var asked=afterTick.stockChunkResends(number,receipt);
+                            if(asked!=null&&!asked.isEmpty())owner.queueStockChunkResends(receipt,asked);
+                        }
                     finishChunkBarrier(()->tracking.tickPlayerList(live),live,
                             owner->worldFactory!=null&&afterTick.allowPlayer(owner.peerId()),PreparedWorldPlay::sendChunksAtBarrier);
                     tracking.refreshStatus(listener,now);

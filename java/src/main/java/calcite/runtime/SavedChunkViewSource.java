@@ -110,6 +110,11 @@ public final class SavedChunkViewSource implements PlayerChunkView.Chunks, AutoC
         var original=ready.get(c);
         return Optional.ofNullable(original==null||projection==null?original:projection.apply(original));
     }
+    @Override public Optional<ChunkPacket> resendReady(ChunkPos c){
+        owner();
+        return closed||frontier==null||audit!=null||projection!=null||!eligible(c)
+                ?Optional.empty():frontier.publishedResend(c);
+    }
     public Optional<Failure> failure(ChunkPos c){owner();return Optional.ofNullable(failed.get(c));}
     public int buffered(){owner();return frontier==null?reading.size()+ready.size():frontier.buffered();}
 

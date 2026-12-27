@@ -577,7 +577,7 @@
       ],
       "native_history_synced": true,
       "functional_port_audit": "partial",
-      "java_evidence": "Existing ABI dispatcher records exact native function/status diagnostics, success/stale context preserved and new invocation reset; current module load/callback diagnostics. No gate, permission, fault accounting changes; optional interpreter/CPU/fuel timing not validated. Actual optional Chicory1.7.5 pinned interpreter now compiled/exercised: trusted 520B source-authored error-words fixture verifies copied log: bad_argument, retained after success/stale token, invocation reset, exact negative callback and discarded output, actual deliberate TrapException reason + retirement; 4 exact data_write: missing_capability chunk denials with no persisted write; full optional suite and3 actual interpreted encrypted TCP fixtures green. No production gate/fuel/grant change. Native Wasmtime wall/CPU/fuel timing/crash diagnostics still absent; partial remains."
+      "java_evidence": "Existing ABI dispatcher records exact native function/status diagnostics, success/stale context preserved and new invocation reset; current module load/callback diagnostics. No gate, permission, fault accounting changes; optional interpreter/CPU/fuel timing not validated. Actual optional Chicory1.7.5 pinned interpreter now compiled/exercised: trusted 520B source-authored error-words fixture verifies copied log: bad_argument, retained after success/stale token, invocation reset, exact negative callback and discarded output, actual deliberate TrapException reason + retirement; 4 exact data_write: missing_capability chunk denials with no persisted write; full optional suite and3 actual interpreted encrypted TCP fixtures green. No production gate/fuel/grant change. Native Wasmtime wall/CPU/fuel timing/crash diagnostics still absent; partial remains. Actual native generic lazy (function,status) words in shared trusted core, explicit/stale/success/kept bytes unchanged, actual pinned WAT guest and full optional Chicory fixtures pass. 500k denied imports with no last_error read scoped median28.233→4.788ms and56000160→160 allocated bytes; every-read allocation unchanged, no whole-runtime claim. Native CPU/fuel/service diagnostic wording still partial."
     },
     {
       "commit": "c383734e207894f2a62801df1f9e6e868e11c199",
@@ -3246,8 +3246,8 @@
         "src/test/resend.calx"
       ],
       "native_history_synced": true,
-      "functional_port_audit": "audited_gap",
-      "java_evidence": "Native translated connection-specific chunk resend owner for claimed plugin absent; no scope/authority change."
+      "functional_port_audit": "partial",
+      "java_evidence": "Actual trusted local existing AfterTick owner can request same-view current stock FULL/light resend only to the already active exact UUID/entity/dimension and placement. Native separate FIFO dedup normal-first ACK, 64 sends/16 probes, cap1024 refusal, transport acceptance and lifecycle retirement, no new tickets/reads/raw/auth. Two real encrypted peers49+49 baseline, two actual changed current owner packets exact for one peer only, no inventory/entity/forget/ticket; unseen/overflow refused. Cold196608 decoded cell IDs/heightmaps/present light arrays exact; unused palette and explicit empty mask disk normalization not claimed byte-wire parity. Native all-view overflow fallback, guest ABI, async first/last translated light and hot restart absent."
     },
     {
       "commit": "90eb25af50267c99330519112114bbf2210ec83d",

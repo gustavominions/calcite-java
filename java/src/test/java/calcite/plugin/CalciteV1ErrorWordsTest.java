@@ -16,6 +16,7 @@ public final class CalciteV1ErrorWordsTest {
     private static final byte[] FLOOD=new byte[70_000];
 
     public static void main(String[] args)throws Exception{
+        if(args.length==1&&args[0].startsWith("--bench")){bench(args[0].equals("--bench-read"));return;}
         direct();
         activeOwner();
         System.out.println("ABI error words: exact function/status, success and stale-context isolation, retained bytes, new invocation reset, active callback/load diagnostics and checked backend stop reason.");
@@ -44,6 +45,11 @@ public final class CalciteV1ErrorWordsTest {
             core.lastError("local host detail");
             eq(0,core.dispatch(LOG,token,memory,2,0,0));
             eq("local host detail",read(core,token));
+            eq(CalciteV1.UNSUPPORTED,core.dispatch(999,token,memory));
+            eq("unknown: unsupported",read(core,token));
+            core.lastError("fresh host detail");
+            eq(0,core.dispatch(LOG,token,memory,2,0,0));
+            eq("fresh host detail",read(core,token));
             eq(-1,core.dispatch(LAST_ERROR,token,memory,memory.length,256));
             eq("last_error: bad_argument",read(core,token));
         }
@@ -107,6 +113,32 @@ public final class CalciteV1ErrorWordsTest {
             System.setErr(original);
             try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
         }
+    }
+
+    private static volatile long sink;
+    // Separate allocation/wall comparison of the real refusal path. No Wasm or server performance claim.
+    private static void bench(boolean readEach){
+        var token=CalciteV1.ContextToken.make(CalciteV1.Scope.REGION,false,1,7);
+        try(var core=new CalciteV1Core(new CalciteV1.Invocation(token,0,1),"words",new byte[0])){
+            byte[] memory=new byte[256];long[] args={0,1},output={0,memory.length};
+            for(int i=0;i<10;i++)loop(core,token,memory,args,output,20_000,readEach);
+            var mx=(com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
+            if(!mx.isThreadAllocatedMemoryEnabled())mx.setThreadAllocatedMemoryEnabled(true);
+            long thread=Thread.currentThread().threadId(),alloc=mx.getThreadAllocatedBytes(thread),start=System.nanoTime();
+            loop(core,token,memory,args,output,500_000,readEach);
+            long elapsed=System.nanoTime()-start,bytes=mx.getThreadAllocatedBytes(thread)-alloc;
+            eq("player_set_game_mode: missing_capability",read(core,token));
+            System.out.printf(java.util.Locale.ROOT,"refusals=500000 read-each=%s allocation=%d elapsed-ms=%.3f checksum=%d%n",readEach,bytes,elapsed/1e6,sink);
+        }
+    }
+    private static void loop(CalciteV1Core core,CalciteV1.ContextToken token,byte[] memory,long[] args,long[] out,int count,boolean readEach){
+        long sum=0;
+        for(int i=0;i<count;i++){
+            int status=core.dispatch(34,token,memory,args);if(status!=CalciteV1.MISSING_CAPABILITY)throw new AssertionError(status);
+            sum+=status;
+            if(readEach){int n=core.dispatch(LAST_ERROR,token,memory,out);sum+=n+memory[0]+memory[n-1];}
+        }
+        sink=sum;
     }
 
     private static String read(CalciteV1Core core,CalciteV1.ContextToken t){

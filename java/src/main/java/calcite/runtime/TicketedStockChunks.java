@@ -984,6 +984,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         return current==null?Optional.empty():Optional.of(current.full.packet());
     }
 
+    /** The actual published image at the same existing FULL permit;
+     * neither storage nor lighting may be driven by a local resend. */
+    Optional<ChunkPacket> publishedResend(ChunkPos position){
+        check();
+        if(stopping||stockReadyTape!=null||!lightWrites.isEmpty()||!lightPublications.isEmpty()
+                ||!lighting.settledForResend(position))return Optional.empty();
+        var current=sendable(position);
+        return current==null||!current.permitted.get()?Optional.empty():Optional.of(current.full.packet());
+    }
+
     private Work sendable(ChunkPos position){
         var current=work.get(position);
         return current!=null&&current.full!=null&&current.demand!=null&&current.readyOrder!=0&&

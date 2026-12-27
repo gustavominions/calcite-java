@@ -88,6 +88,10 @@ public final class CalciteV1Core implements AutoCloseable {
     private int scratchLeft = SCRATCH_BYTES;
     private final List<Log> logs = new ArrayList<>();
     private byte[] error = new byte[0];
+    // Native CAL-2904 keeps the generic function/status pair until asked for
+    // its words. An explicitly supplied host detail remains a byte snapshot.
+    private boolean genericFailure;
+    private int failedFunction,failedStatus;
     private byte[] output = new byte[0];
     private byte[] kept;
     private byte[] connectionWrite;
@@ -454,12 +458,20 @@ public final class CalciteV1Core implements AutoCloseable {
     public void lastError(String message) {
         requireActive();
         error = utf8(message);
+        genericFailure=false;
     }
+
+    private String genericFailureWords(){
+        var function=CalciteV1SyncedCatalog.function(failedFunction);
+        return (function==null?"unknown":function.name())+": "+statusName(failedStatus);
+    }
+
+    private byte[] lastErrorBytes(){return genericFailure?utf8(genericFailureWords()):error;}
 
     /** The owner can report a returned guest failure before revoking its invocation. */
     String lastErrorMessage(){
         requireActive();
-        return new String(error,StandardCharsets.UTF_8);
+        return genericFailure?genericFailureWords():new String(error,StandardCharsets.UTF_8);
     }
 
     static String statusName(int status){
@@ -490,8 +502,7 @@ public final class CalciteV1Core implements AutoCloseable {
         byte[] before=error;
         int status=dispatchChecked(id,token,memory,args);
         if(status<0&&status!=CalciteV1.STALE_CONTEXT&&error==before){
-            var function=CalciteV1SyncedCatalog.function(id);
-            error=utf8((function==null?"unknown":function.name())+": "+statusName(status));
+            genericFailure=true;failedFunction=id;failedStatus=status;
         }
         return status;
     }
@@ -535,7 +546,7 @@ public final class CalciteV1Core implements AutoCloseable {
             case 0 -> version(memory, args[0]);
             case 1 -> maskedBit(invocation.features(), (int) args[0]);
             case 2 -> maskedBit(invocation.granted(), (int) args[0]);
-            case 3 -> give(memory, args[0], args[1], error);
+            case 3 -> give(memory, args[0], args[1], lastErrorBytes());
             case 4 -> log(memory, args[0], args[1], args[2]);
             case 5 -> give(memory, args[0], args[1], pluginId);
             case 6 -> give(memory, args[0], args[1], eventEdits == null ? input : eventEdits.input());
@@ -1742,7 +1753,7 @@ public final class CalciteV1Core implements AutoCloseable {
         connectionPosts = null;
         kept = null;
         output = new byte[0];
-        error = new byte[0];
+        error = new byte[0];genericFailure=false;failedFunction=0;failedStatus=0;
         logs.clear();
         if (scratch != null) scratch.clear();
         Arrays.fill(input, (byte) 0);
