@@ -350,7 +350,13 @@ public final class StockExecuteItemTest {
         owner.put(owner.other.id(),0,stack("stick",2));owner.reset();
         count(owner.run("execute if items entity @a hotbar.* stick",2,true).orElseThrow(),"commands.execute.conditional.pass_count",12);
         assert owner.reads==2;
-        count(owner.run("execute if items entity @a hotbar.* *[count~{min:3}]",2,true).orElseThrow(),"commands.execute.conditional.pass_count",10);
+        String partial="/execute if items entity @a hotbar.* *[count~{min:3}";
+        var suggestion=calcite.command.StockScalarSuggestions.suggestions(new calcite.wire.PlayCommandSuggestions.Request(59,partial),2,
+                List::of,java.util.Set::of,loot::itemTagNames,name->false,
+                name->StockExecuteCommand.completionEnchantmentTagIds(owner,name)).orElseThrow();
+        assert suggestion.start()==partial.length()&&suggestion.length()==0&&suggestion.suggestions().equals(List.of(",","]","|"));
+        String completed=partial.substring(1,suggestion.start())+"]"+partial.substring(suggestion.start()+suggestion.length());
+        count(owner.run(completed,2,true).orElseThrow(),"commands.execute.conditional.pass_count",10);
         count(owner.run("execute if items entity @a hotbar.* *[count=2|count=7]",2,true).orElseThrow(),"commands.execute.conditional.pass_count",9);
         count(owner.run("execute if items entity @a hotbar.* *[!count=3,count]",2,true).orElseThrow(),"commands.execute.conditional.pass_count",9);
         count(owner.run("execute if items entity @s weapon.mainhand stick",2,true).orElseThrow(),"commands.execute.conditional.pass_count",3);

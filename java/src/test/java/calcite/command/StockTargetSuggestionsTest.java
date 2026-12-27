@@ -13,7 +13,7 @@ import java.util.HexFormat;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
 
-/** Exact native #1808 particle, basic item predicate and boolean choices. */
+/** Exact native #1808 particle, projected item predicate and boolean choices. */
 public final class StockTargetSuggestionsTest {
     private static final Set<String> TAGS=Set.of("minecraft:test_sticks","minecraft:test_tools","rig:tools");
     private static final StockGameRules RULES=new StockGameRules(new CompoundTag(Map.of()),false);
@@ -47,6 +47,43 @@ public final class StockTargetSuggestionsTest {
         }
     }
 
+    private static void tail(String input,String... choices)throws Exception {
+        check(input,input.length(),input.length(),choices);
+    }
+    private static void predicateProjection()throws Exception {
+        String prefix="/clear @s *[";
+        var list=reply(prefix,2,prefix.length(),prefix.length());
+        if(list.size()!=123||!list.subList(0,2).equals(List.of("!","]"))||!list.contains("minecraft:count")||
+                list.contains("minecraft:map_post_processing")||list.contains("minecraft:additional_trade_cost")||list.contains("minecraft:creative_slot_lock"))
+            throw new AssertionError("121 actual saved presence types and two marks");
+        var names=list.subList(2,list.size());
+        for(String token:List.of("count=3,","count=3|")){
+            String start=prefix+token;
+            var next=reply(start,2,start.length(),start.length());
+            if(!next.getFirst().equals("!")||!next.subList(1,next.size()).equals(names))throw new AssertionError("next condition names");
+            String negated=start+"!";
+            if(!reply(negated,2,negated.length(),negated.length()).equals(names))throw new AssertionError("negated condition names");
+        }
+        var lookups=new java.util.concurrent.atomic.AtomicInteger();
+        var resolver=(java.util.function.Function<String,Set<Integer>>)name->{
+            lookups.incrementAndGet();if(!name.equals("minecraft:treasure"))throw new IllegalArgumentException(name);
+            return Set.of(calcite.wire.StockEnchantmentRegistry.builtin().index("minecraft:mending"));
+        };
+        String tagged=prefix+"enchantments~[{enchantments:'#treasure'}]";
+        var response=StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(59,tagged),2,
+                List::of,Set::of,()->TAGS,name->false,resolver).orElseThrow();
+        if(response.start()!=tagged.length()||response.length()!=0||!response.suggestions().equals(List.of(",","]","|"))||lookups.get()!=1)
+            throw new AssertionError("existing owner nested tag receipt");
+        String unknown=prefix+"enchantments~[{enchantments:'#missing'}]";
+        var denied=StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(59,unknown),2,
+                List::of,Set::of,()->TAGS,name->false,resolver).orElseThrow();
+        if(!denied.suggestions().isEmpty()||lookups.get()!=2)throw new AssertionError("unknown tag did not stay refused");
+        String direct=prefix+"enchantments~[{enchantments:mending}]";
+        var named=StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(59,direct),2,
+                List::of,Set::of,()->TAGS,name->false,resolver).orElseThrow();
+        if(!named.suggestions().equals(List.of(",","]","|"))||lookups.get()!=2)throw new AssertionError("unneeded tag lookup");
+    }
+
     public static void main(String[] args)throws Exception {
         large("/particle ",10,10,128,"8b21816f57a37e1defa4aa60d519d053a40ea385fae77a8a443015949d808416");
         check("/particle flame",10,15,"minecraft:copper_fire_flame", "minecraft:flame", "minecraft:small_flame", "minecraft:soul_fire_flame");
@@ -64,6 +101,39 @@ public final class StockTargetSuggestionsTest {
         check("/clear @s diamond",17,17,"[");
         check("/clear @s minecraft:diamond",27,27,"[");
         check("/clear @s *",11,11,"[");
+        // LongestOnly native parser: deepest failed alternatives contribute
+        // their marks at the same cursor, never after a malformed value.
+        check("/clear @s *[cou",12,15,"minecraft:count");
+        tail("/clear @s *[count",",","=","]","|","~");
+        tail("/clear @s *[damage",",","=","]","|","~");
+        tail("/clear @s *[max_damage",",","=","]","|");
+        tail("/clear @s *[enchantments",",","]","|","~");
+        tail("/clear @s *[trim",",","]","|");
+        tail("/clear @s *[count=3",",","]","|");
+        tail("/clear @s *[count~{min:3}",",","]","|");
+        tail("/clear @s *[!count=3",",","]","|");
+        tail("/clear @s *[count=3|count=5",",","]","|");
+        tail("/clear @s *[count=3,!count=5",",","]","|");
+        check("/clear @s *[count=3|!dam",21,24,"minecraft:damage","minecraft:damage_resistant","minecraft:damage_type","minecraft:max_damage");
+        tail("/clear @s *[damage~{durability:{min:1}}",",","]","|");
+        tail("/clear @s *[custom_data~{a:1}",",","]","|");
+        tail("/clear @s *[container~{items:{size:1}}",",","]","|");
+        tail("/clear @s *[enchantments~[{enchantments:mending}]",",","]","|");
+        tail("/clear @s *[potion_contents~{potions:swiftness}",",","]","|");
+        tail("/clear @s *[fireworks~{flight_duration:2}",",","]","|");
+        tail("/execute if items entity @s weapon.mainhand *[count~{min:3}",",","]","|");
+        tail("/execute unless items entity @s weapon.mainhand #test_tools[count=2",",","]","|");
+        tail("/execute run execute if items entity @s hotbar.0 *[count=3",",","]","|");
+        tail("/execute as \"あ\" run clear @s *[count=3",",","]","|");
+        check("/clear @s *[count=",0,0);
+        check("/clear @s *[count~{min:5,max:3}",0,0);
+        check("/clear @s *[!count=3]",0,0);
+        check("/clear @s *[count=3|]",0,0);
+        check("/clear @s *[count=3, ]",0,0);
+        check("/clear @s *[max_damage~{}",0,0);
+        check("/clear @s *[enchantments~[{enchantments:'#missing'}]",0,0);
+        predicateProjection();
+
         check("/clear @s #",11,11,"minecraft:test_sticks", "minecraft:test_tools", "rig:tools");
         check("/clear @s #test",11,15,"minecraft:test_sticks", "minecraft:test_tools");
         check("/clear @s #tools",11,16,"minecraft:test_tools", "rig:tools");
@@ -89,7 +159,7 @@ public final class StockTargetSuggestionsTest {
         check("/gamerule minecraft:advance_time x",0,0);
         check("/execute run gamerule minecraft:pvp F",36,37,"false");
         for(int permission:new int[]{0,1,5})for(String input:List.of(
-                "/particle ","/clear @s #","/execute if items entity @s weapon.mainhand *","/gamerule minecraft:pvp "))
+                "/particle ","/clear @s #","/clear @s *[count","/execute if items entity @s weapon.mainhand *","/gamerule minecraft:pvp "))
             if(suggest(input,permission).isPresent())throw new AssertionError("unexpected permission");
 
         var deniedTagLookup=(java.util.function.Supplier<Set<String>>)()->{throw new AssertionError("unneeded tag lookup");};
@@ -98,7 +168,7 @@ public final class StockTargetSuggestionsTest {
             if(StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(1,input),2,
                     List::of,Set::of,deniedTagLookup,deniedRuleLookup).isEmpty())
                 throw new AssertionError("missing independent route: "+input);
-        for(String input:List.of("/execute if items block 1 2 3 container.0 #","/clear @s diamond[","/clear @s # test",
+        for(String input:List.of("/execute if items block 1 2 3 container.0 #","/clear @s diamond [count","/clear @s # test",
                 "/particle smoke 1 2 3 ","/summon ","/locate ","/effect give @s ","/enchant @s ",
                 "/gamerule minecraft:random_tick_speed ","/gamerule minecraft:max_minecart_speed "))
             if(suggest(input,2).isPresent())throw new AssertionError("unsupported route: "+input);
@@ -122,6 +192,6 @@ public final class StockTargetSuggestionsTest {
         var value=RULES.parse("pvp",selectedRule.suggestions().getFirst());
         if(value==null||value!=0||!RULES.set("pvp",value)||RULES.flag("pvp"))
             throw new AssertionError("selected boolean rule not accepted by owner codec");
-        System.out.println("40 native target fixtures, caps, packets, refusals, executable tag/rule choices passed");
+        System.out.println("native target fixtures, projected LongestOnly item predicates, packets, owner tag receipts and refusal checks passed");
     }
 }

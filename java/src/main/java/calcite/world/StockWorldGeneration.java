@@ -244,7 +244,7 @@ public final class StockWorldGeneration implements TicketedStockChunks.Generate 
 
     /** Only the actual stock structure-enabled owner may prove a zero
      * saved/fresh influence receipt; never delegate to a foreign generator. */
-    public Cohort resumeZeroStructureRetrogen(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException{
+    @Override public Cohort resumeZeroStructureRetrogen(ChunkPos pos,List<ChunkNbtDocument> neighbors)throws IOException{
         if(kind!=Kind.NOISE||!dimension.equals("minecraft:overworld")||!dimensionType.equals("minecraft:overworld")
                 ||!sky||!structures||structureAssets==null||!noise.equals("minecraft:overworld"))
             throw new UnsupportedOperationException("zero-structure retrogen requires matching stock structure owner");

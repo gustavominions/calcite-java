@@ -508,7 +508,7 @@ final class OnlineServer {
                                     if(world==null)return false;
                                     var rules=world.stockGameRules();
                                     return rules.known(name)&&!rules.number(name);
-                                });
+                                },name->calcite.runtime.StockExecuteCommand.completionEnchantmentTagIds(world,name));
                         if(scalar.isPresent())return scalar.orElseThrow();
                         return java.util.Objects.requireNonNull(scoreboard.get()).suggestions(player,request,operatorLevel(player.id()),roster);
                     }

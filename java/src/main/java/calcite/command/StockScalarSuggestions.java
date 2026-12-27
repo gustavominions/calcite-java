@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.Predicate;
+import java.util.function.Function;
 
 /** Stock scalar, named resource and color argument completions (not execution). */
 public final class StockScalarSuggestions {
@@ -46,6 +47,14 @@ public final class StockScalarSuggestions {
             PlayCommandSuggestions.Request request,int permission,
             Supplier<List<String>> dimensions,Supplier<Set<String>> clocks,
             Supplier<Set<String>> itemTags,Predicate<String> booleanRule) {
+        return suggestions(request,permission,dimensions,clocks,itemTags,booleanRule,name->{throw new IllegalArgumentException("unowned enchantment tag");});
+    }
+
+    /** Optional existing loot owner resolves only nested enchantment tag operands that are actually typed. */
+    public static Optional<PlayCommandSuggestions.Response> suggestions(
+            PlayCommandSuggestions.Request request,int permission,
+            Supplier<List<String>> dimensions,Supplier<Set<String>> clocks,
+            Supplier<Set<String>> itemTags,Predicate<String> booleanRule,Function<String,Set<Integer>> enchantmentTags) {
         if(permission<2||permission>4||request.command().length()>32500)return Optional.empty();
         String command=request.command();
         String text=command.startsWith("/")?command.substring(1):command;
@@ -59,7 +68,7 @@ public final class StockScalarSuggestions {
         CommandParser.CompletionCursor at;
         try {
             at=CommandParser.completionCursor(command,permission,
-                    registry->registry.equals("minecraft:world_clock")?supportedClocks(clocks.get()):null);
+                    registry->registry.equals("minecraft:world_clock")?supportedClocks(clocks.get()):StockGiveArguments.completionSnapshotNames(registry));
         } catch(CommandParser.UnsupportedArgument unported) {
             return Optional.empty();
         }
@@ -112,7 +121,7 @@ public final class StockScalarSuggestions {
             default -> {
                 var slots=StockSlotSuggestions.suggestions(request,at,tail);
                 if(slots.isPresent())return slots;
-                var target=StockTargetSuggestions.suggestions(request,at,tail,itemTags,booleanRule);
+                var target=StockTargetSuggestions.suggestions(request,at,tail,itemTags,booleanRule,enchantmentTags);
                 return target.isPresent()?target:StockMaterialSuggestions.suggestions(request,at,tail);
             }
         }

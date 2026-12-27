@@ -337,10 +337,10 @@ non-placement generator only when that influence is proven empty;
 its FULL neighbors are strict read-only imposters. Original-mob
 admission remains unchanged. Before save the actual storage owner
 rereads and compares the extended physical closure, including
-all outer-ring bytes. This is a FULL demand source only; it adds
-no start generation, structure tickets, missing neighbor authority,
-structure writes or structured border parking. Existing supported
-structured and unstructured paths remain separate.
+all outer-ring bytes. This first cut is a FULL demand source; the
+explicit existing border owner follows below. Neither adds start
+generation, structure tickets, missing neighbor authority or
+structure writes. Existing ordinary fallback remains separate.
 
 `InterruptedBelowZeroRetrogenTest zero_structures` needs the
 pinned stock structure and server assets in addition to the
@@ -362,3 +362,51 @@ starts/refs; that entire source is refused before any publication.
 No positive below-zero structure placement or saved-structure
 reload/merge is claimed; arbitrary provider or native scheduler
 interactions and mutable live imposters remain distinct work.
+
+### Zero-structure demanded border and cold rehold
+
+The existing level-34 demand can now carry an explicit zero-structure
+TerrainInput mode and a private ResumedTerrain receipt with that
+mode, distinct from ordinary and strict legacy-border receipts.
+Its only extra read is the same physical 17×17 saved starts/ref
+window within the existing world storage owner's region span; it
+does not issue a new ticket or create a missing slot. The worker
+must obtain the same actual empty fresh structure/density proof,
+guarded mob state and read-only FULL halo before retaining a
+decorated body. A changed center, missing/stale outer source or
+positive saved/fresh structure refuses the private result.
+
+On actual withdrawal, the owner revalidates the live permit, raw
+source, whole extended neighborhood, matching generator and
+no sidecar authority. It can park the completed body at
+INITIALIZE_LIGHT, retaining the old marker only below its target
+or dropping it exactly when reached. A held FULL rehold consumes
+only the same zero-mode saved receipt and compares the whole
+17×17 input again; stale input requires a new proof and generation.
+Cold marked parked sources also require the exact zero proof,
+rather than guessing that an empty saved center is sufficient.
+
+The lost-BIOMES marker-free park is native ordinary Saved.Decorated.
+For that exact complete ordinary unlit shape in a structure-enabled
+world, the existing matching generator can optionally use the zero
+receipt and finish saved terrain without repeating decoration. If
+the complete physical/fresh proof cannot be established, the older
+ordinary FULL/light promotion remains available. No still-marked
+zero-retrogen path infers new structure authority from that
+ordinary fallback.
+
+The directed `zero_structures` test now executes three actual parks:
+LIGHT (marker retained), reached TERRAIN (marker retired, old blend)
+and migrated lost BIOMES (marker retired, no blend). All cold
+resumes run zero feature passes and match their independent direct
+disabled controls byte-for-byte. The real held LIGHT and reached
+FEATURES FULL transitions report Promote; a changed outer-ring
+receipt reports Resume and recomputes the proof. Withdrawn/stale
+center/outer, missing/old outer slot, positive saved ref, positive
+fresh stock shipwreck and positive original-mob controls cannot
+park or publish a new retrogen body. A partial outer halo for the
+ordinary marker-free lost cut uses the previous ordinary fallback.
+
+No positive saved/fresh structure placement, live imposter commits,
+custom providers, new tickets or background region scans are
+claimed.

@@ -212,15 +212,25 @@ public final class StockClearCommandTest {
         assert inv.worn(PlayerInventory.Equipment.BODY)==null&&inv.worn(PlayerInventory.Equipment.SADDLE)==null;
     }
 
+    private static String completePredicate(Owner owner,String prefix,String choice){
+        var response=calcite.command.StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(59,prefix),2,
+                List::of,java.util.Set::of,owner.loot::itemTagNames,name->false,
+                name->StockExecuteCommand.completionEnchantmentTagIds(owner,name)).orElseThrow();
+        if(!response.suggestions().contains(choice))throw new AssertionError("missing live predicate choice: "+prefix+" -> "+response);
+        return prefix.substring(0,response.start())+choice+prefix.substring(response.start()+response.length());
+    }
     private static void predicates(StockBlockLoot loot)throws Exception{
         var owner=new Owner(loot);var inv=owner.first().inventory();
         inv.setSlot(0,0,damaged("diamond_sword",4));inv.setSlot(1,0,damaged("iron_sword",9));
         inv.setSlot(3,0,stack("stick",2));owner.seed();
-        count(owner.execute("clear Tester *[damage~{damage:{min:4,max:5}}] 0"),"commands.clear.test.single",1);
+        String partial=completePredicate(owner,"/clear Tester *[dam","minecraft:damage");
+        partial=completePredicate(owner,partial,"~")+"{damage:{min:4,max:5}}";
+        String completed=completePredicate(owner,partial,"]").substring(1);
+        count(owner.execute(completed+" 0"),"commands.clear.test.single",1);
         count(owner.execute("clear Tester *[damage~{durability:{max:250}}] 0"),"commands.clear.test.single",1);
         assert owner.sent.isEmpty();
         owner.reset();
-        count(owner.execute("clear Tester *[damage~{damage:{min:4,max:5}}]"),"commands.clear.success.single",1);
+        count(owner.execute(completed),"commands.clear.success.single",1);
         assert inv.slot(0,0)==null&&inv.slot(1,0).equals(damaged("iron_sword",9));
         owner.reset();
         // Custom data is available to the typed predicate, but arbitrary custom_data is still
@@ -254,7 +264,12 @@ public final class StockClearCommandTest {
                 new EnchantmentValue(mending,1))));
         inv.setSlot(0,0,axe);inv.setSlot(1,0,book);inv.setSlot(2,0,stack("stick",2));owner.seed();
         long epoch=inv.handEpoch();
-        count(owner.execute("clear Tester *[enchantments~[{enchantments:'#treasure'}]] 0"),"commands.clear.test.single",1);
+        String tagged=completePredicate(owner,"/clear Tester *[enchantments~[{enchantments:'#treasure'}]","]").substring(1);
+        count(owner.execute(tagged+" 0"),"commands.clear.test.single",1);
+        var missing=calcite.command.StockScalarSuggestions.suggestions(new PlayCommandSuggestions.Request(59,
+                "/clear Tester *[enchantments~[{enchantments:'#missing'}]"),2,List::of,java.util.Set::of,
+                owner.loot::itemTagNames,name->false,name->StockExecuteCommand.completionEnchantmentTagIds(owner,name)).orElseThrow();
+        assert missing.suggestions().isEmpty()&&owner.sent.isEmpty();
         count(owner.execute("clear Tester *[stored_enchantments~[{enchantments:mending}]] 0"),"commands.clear.test.single",1);
         reply(owner.execute("clear Tester *[enchantments~[{enchantments:'#curse'}]] 0"),"clear.failed.single");
         assert owner.sent.isEmpty()&&inv.handEpoch()==epoch;

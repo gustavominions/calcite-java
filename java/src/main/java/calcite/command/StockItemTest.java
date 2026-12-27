@@ -31,6 +31,25 @@ public final class StockItemTest {
     private static final Map<String,Component> COMPONENTS=java.util.Arrays.stream(Component.values())
             .collect(java.util.stream.Collectors.toUnmodifiableMap(Component::key,c->c));
     private static final String COUNT="minecraft:count";
+    private static final Set<String> PARTIAL=Set.of(COUNT,"minecraft:damage","minecraft:custom_data",
+            "minecraft:written_book_content","minecraft:container","minecraft:enchantments",
+            "minecraft:stored_enchantments","minecraft:potion_contents","minecraft:firework_explosion","minecraft:fireworks");
+    private static final class CompletionTypes {
+        static final List<String> VALUE=java.util.stream.Stream.concat(java.util.stream.Stream.of(COUNT),
+                StockGiveArguments.savedComponentNames().stream().filter(name->{
+                    var type=COMPONENTS.get(name);return type!=null&&!type.wireOnly();
+                })).distinct().sorted().toList();
+    }
+    static List<String> completionTypes(){return CompletionTypes.VALUE;}
+    static boolean completionExact(String name){var component=COMPONENTS.get(name);return name.equals(COUNT)||component!=null&&EXACT.contains(component);}
+    static boolean completionPartial(String name){return PARTIAL.contains(name);}
+    /** Use the existing live predicate compiler, not an independent permissive
+     * validator. Nested enchantment tags require the real loot owner's lookup. */
+    static boolean completionValue(String name,Tag value,boolean partial,Function<String,Set<Integer>> enchantmentTags){
+        try{valueTest(name,value,partial,enchantmentTags);return true;}
+        catch(IllegalArgumentException|UnsupportedOperationException invalid){return false;}
+    }
+
     private static final StockEnchantmentRegistry ENCHANTMENTS=StockEnchantmentRegistry.builtin();
     private StockItemTest(){}
     public static Predicate<Stack> compile(String text,Function<String,Set<Integer>> itemTags){
@@ -79,25 +98,9 @@ public final class StockItemTest {
         String name=identifier(reader);
         Predicate<Stack> test;
         if(take(reader,'=')){
-            space(reader);Tag value=reader.snbt(false);
-            if(name.equals(COUNT)){validateRange(value);test=lock(Map.of("count",value));}
-            else{
-                validateExact(name,value);
-                test=lock(Map.of("components",new CompoundTag(Map.of(name,value))));
-            }
+            space(reader);test=valueTest(name,reader.snbt(false),false,enchantmentTags);
         }else if(take(reader,'~')){
-            space(reader);Tag value=reader.snbt(false);
-            if(name.equals(COUNT)){validateRange(value);test=lock(Map.of("count",value));}
-            else if(name.equals("minecraft:enchantments")||name.equals("minecraft:stored_enchantments"))
-                test=enchantmentTest(COMPONENTS.get(name),value,enchantmentTags);
-            else if(name.equals("minecraft:potion_contents"))test=potionTest(value);
-            else if(name.equals("minecraft:firework_explosion"))test=explosionTest(value);
-            else if(name.equals("minecraft:fireworks"))test=fireworksTest(value);
-            else{
-                if(name.equals("minecraft:custom_data"))value=customData(value);
-                validatePartial(name,value,0);
-                test=lock(Map.of("predicates",new CompoundTag(Map.of(name,value))));
-            }
+            space(reader);test=valueTest(name,reader.snbt(false),true,enchantmentTags);
         }else if(name.equals(COUNT))test=stack->true;
         else{
             var c=COMPONENTS.get(name);
@@ -105,6 +108,18 @@ public final class StockItemTest {
             test=stack->ITEMS.effective(stack,c)!=null;
         }
         return negate?test.negate():test;
+    }
+    private static Predicate<Stack> valueTest(String name,Tag value,boolean partial,Function<String,Set<Integer>> enchantmentTags){
+        if(name.equals(COUNT)){validateRange(value);return lock(Map.of("count",value));}
+        if(!partial){validateExact(name,value);return lock(Map.of("components",new CompoundTag(Map.of(name,value))));}
+        if(name.equals("minecraft:enchantments")||name.equals("minecraft:stored_enchantments"))
+            return enchantmentTest(COMPONENTS.get(name),value,enchantmentTags);
+        if(name.equals("minecraft:potion_contents"))return potionTest(value);
+        if(name.equals("minecraft:firework_explosion"))return explosionTest(value);
+        if(name.equals("minecraft:fireworks"))return fireworksTest(value);
+        if(name.equals("minecraft:custom_data"))value=customData(value);
+        validatePartial(name,value,0);
+        return lock(Map.of("predicates",new CompoundTag(Map.of(name,value))));
     }
     /** EnchantmentPredicate.containedIn. Each row independently needs a matching
      * enchantment; an empty predicate list still needs the component to be present.

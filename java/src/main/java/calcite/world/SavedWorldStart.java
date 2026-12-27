@@ -1410,6 +1410,16 @@ public final class SavedWorldStart implements AutoCloseable {
             public java.util.List<ChunkNbtDocument> neighbors(ChunkPos center)throws IOException {
                 return neighbors(center,false);
             }
+            @Override public List<ChunkNbtDocument> neighborsForZeroStructureBorder(ChunkPos position)throws IOException{
+                synchronized(SavedWorldStart.this){
+                    check();
+                    var bytes=VoidChunkFrontier.read(region,position);
+                    if(bytes.isEmpty())return List.of();
+                    var doc=ChunkNbtDocument.read(bytes.orElseThrow());
+                    if(!doc.position().equals(position)||!resumableZeroStructureRetrogen(doc))return List.of();
+                }
+                return neighbors(position,true);
+            }
             // The strict native reference proof uses the same physical
             // region span/lane; never generate or ticket missing slots.
             private java.util.List<ChunkNbtDocument> neighbors(ChunkPos center,boolean structureReceipt)throws IOException {
@@ -1500,10 +1510,19 @@ public final class SavedWorldStart implements AutoCloseable {
                         &&unkeyed&&!savedStructures&&guardedRetrogenOwner()
                         &&(!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)||emptySpawn.test(doc.position()));
             }
+            private boolean zeroStructureOwner(){
+                return unkeyed&&savedStructures&&guardedRetrogenOwner()&&realm.bounds().hasSky();
+            }
+            private boolean zeroOrdinaryDecoration(ChunkNbtDocument doc){
+                return zeroStructureOwner()&&emptySpawn.test(doc.position())
+                        &&LegacyProtoCompletion.ordinaryDecoratedDependency(doc,realm.bounds().minY(),realm.bounds().sections());
+            }
             private boolean resumableZeroStructureRetrogen(ChunkNbtDocument doc){
-                return unkeyed&&savedStructures&&guardedRetrogenOwner()&&realm.bounds().hasSky()
+                return zeroStructureOwner()
+                        &&!LegacyProtoCompletion.ordinaryDecoratedDependency(doc,realm.bounds().minY(),realm.bounds().sections())
                         &&LegacyProtoCompletion.zeroStructureRetrogenSource(doc,realm.bounds().minY(),realm.bounds().sections())
-                        &&(LegacyProtoCompletion.guardedPreTerrainInput(doc,realm.bounds().minY(),realm.bounds().sections())
+                        &&((LegacyProtoCompletion.guardedPreTerrainInput(doc,realm.bounds().minY(),realm.bounds().sections())
+                        ||LegacyProtoCompletion.parkedRetrogen(doc,realm.bounds().minY(),realm.bounds().sections()))
                         &&!LegacyProtoCompletion.parkedNeedsSpawnProof(doc)||emptySpawn.test(doc.position()));
             }
             private boolean resumableStrictLegacyBorder(ChunkNbtDocument doc){
@@ -1551,15 +1570,18 @@ public final class SavedWorldStart implements AutoCloseable {
                             ||!expectedSettings.equals(stock.settings())||pendingPois.containsKey(at))return false;
                     var original=held.document();var body=held.columns().get(at);
                     if(body==null||!original.position().equals(at))return false;
-                    if(LegacyProtoCompletion.guardedPreTerrainInput(original,realm.bounds().minY(),realm.bounds().sections())
+                    boolean zero=held.zeroStructureBorder();
+                    if(zero){
+                        if(!resumableZeroStructureRetrogen(original))return false;
+                    }else if(LegacyProtoCompletion.guardedPreTerrainInput(original,realm.bounds().minY(),realm.bounds().sections())
                             &&!resumableGuardedPreTerrain(original)
                             ||LegacyProtoCompletion.reachedLegacyTerrain(original,realm.bounds().minY(),realm.bounds().sections())
                             &&!guardedReachedLegacyOwner(at))return false;
                     if(held.strictLegacyBorder()&&!resumableStrictLegacyBorder(original))return false;
                     var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at),held.strictLegacyBorder());
-                    if(parked.isEmpty()||savedStructures&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
+                    if(parked.isEmpty()||savedStructures&&!zero&&!parked.orElseThrow().tag().children().containsKey("retrogen"))return false;
                     // No authority to update a neighboring proto, POI file or later source image.
-                    if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at)))return false;
+                    if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at,zero)))return false;
                     byte[] before=original.bytes(),encoded=AnvilCompression.DEFLATE.compress(parked.orElseThrow().bytes());
                     boolean writing=false;
                     try(var file=AnvilRegionFile.open(region,at.regionX(),at.regionZ(),true)){
@@ -1588,6 +1610,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                 if(bytes.isEmpty())return TicketedStockChunks.BorderSlot.MISSING;
                                 var doc=ChunkNbtDocument.read(bytes.orElseThrow());
                                 if(!doc.position().equals(at))throw new IOException("stock chunk position differs from its slot");
+                                if(resumableZeroStructureRetrogen(doc))return new TicketedStockChunks.TerrainInput(doc,false,true);
                                 if(resumableTerrain(doc)||resumableGuardedPreTerrain(doc))return new TicketedStockChunks.TerrainInput(doc);
                                 if(resumableStrictLegacyBorder(doc)){
                                     try{if(completePlainFullHalo(at,neighbors(at)))return new TicketedStockChunks.TerrainInput(doc,true);}
@@ -1758,11 +1781,16 @@ public final class SavedWorldStart implements AutoCloseable {
             }
             public SavedRead readForTicket(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
                     TicketedStockChunks.Generate generator,TicketedStockChunks.SavedBorder held)throws IOException {
+                return readForTicket(at,permitted,generator,held,true);
+            }
+
+            private SavedRead readForTicket(ChunkPos at,java.util.concurrent.atomic.AtomicBoolean permitted,
+                    TicketedStockChunks.Generate generator,TicketedStockChunks.SavedBorder held,boolean tryZeroOrdinary)throws IOException {
                 var ordinary=readOrdinaryTicketSlot(at,permitted);
                 if(ordinary!=null)return ordinary;
                 ChunkNbtDocument original,normalized;
                 java.util.List<ChunkNbtDocument> neighborhood;
-                boolean fromTerrain,guardedPreTerrain,strictLegacyHeld,zeroStructureRetrogen;
+                boolean fromTerrain,guardedPreTerrain,strictLegacyHeld,zeroStructureRetrogen,ordinaryZero;
                 synchronized(SavedWorldStart.this) {
                     check();
                     var bytes=VoidChunkFrontier.read(region,at);
@@ -1791,7 +1819,16 @@ public final class SavedWorldStart implements AutoCloseable {
                         }catch(IOException|IllegalArgumentException unavailable){/* retain the previous ordinary promotion's own storage checks */}
                     }
                     boolean ordinaryDecorated=ordinaryInputs!=null;
-                    var promotion=ordinaryDecorated?Optional.<ChunkNbtDocument>empty():LegacyProtoCompletion.promote(normalized,
+                    List<ChunkNbtDocument> ordinaryZeroInputs=null;
+                    if(tryZeroOrdinary&&version==ChunkNbtDocument.DATA_VERSION_26_4_1&&generator instanceof StockWorldGeneration stock
+                            &&dimension.equals(stock.dimension())&&expectedSettings.equals(stock.settings())&&zeroOrdinaryDecoration(normalized)){
+                        try{
+                            var inputs=neighbors(at,true);
+                            if(completePlainFullHalo(at,inputs))ordinaryZeroInputs=inputs;
+                        }catch(IOException|IllegalArgumentException unavailable){/* keep the previous ordinary promotion */}
+                    }
+                    ordinaryZero=ordinaryZeroInputs!=null;
+                    var promotion=ordinaryDecorated||ordinaryZero?Optional.<ChunkNbtDocument>empty():LegacyProtoCompletion.promote(normalized,
                             version==ChunkNbtDocument.DATA_VERSION_26_4_1&&emptySpawn.test(at),!named.isEmpty(),realm.bounds());
                     if(promotion.isEmpty()&&(normalized.tag().children().containsKey("retrogen")
                             ||normalized.status().filter(s->s.equals("minecraft:light")||s.equals("light")).isPresent())&&guardedRetrogenOwner()){
@@ -1831,7 +1868,7 @@ public final class SavedWorldStart implements AutoCloseable {
                     }
                     fromTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&(ordinaryDecorated||resumableTerrain(normalized));
                     guardedPreTerrain=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableGuardedPreTerrain(normalized);
-                    zeroStructureRetrogen=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&resumableZeroStructureRetrogen(normalized);
+                    zeroStructureRetrogen=version==ChunkNbtDocument.DATA_VERSION_26_4_1&&(ordinaryZero||resumableZeroStructureRetrogen(normalized));
                     if((zeroStructureRetrogen||guardedPreTerrain||fromTerrain&&(savedStructures||LegacyProtoCompletion.parkedRetrogen(normalized,realm.bounds().minY(),realm.bounds().sections())
                             ||LegacyProtoCompletion.reachedLegacyTerrain(normalized,realm.bounds().minY(),realm.bounds().sections())
                             ||LegacyProtoCompletion.reachedLegacyDecoration(normalized,realm.bounds().minY(),realm.bounds().sections())
@@ -1840,7 +1877,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             ||!dimension.equals(stock.dimension())||!expectedSettings.equals(stock.settings())))
                         throw new IOException("saved terrain requires its stock generation owner");
                     if(!fromTerrain&&!guardedPreTerrain&&!zeroStructureRetrogen&&!LegacyProtoCompletion.supported(normalized))return new SavedRead.Loaded(load(at,permitted));
-                    neighborhood=ordinaryDecorated?ordinaryInputs:neighbors(at,zeroStructureRetrogen);
+                    neighborhood=ordinaryZero?ordinaryZeroInputs:ordinaryDecorated?ordinaryInputs:neighbors(at,zeroStructureRetrogen);
                     var center=neighborhood.stream().filter(d->d.position().equals(at)).findFirst()
                             .orElseThrow(()->new IOException("legacy protochunk missing from its neighborhood"));
                     if(!java.util.Arrays.equals(normalized.bytes(),center.bytes()))
@@ -1869,10 +1906,20 @@ public final class SavedWorldStart implements AutoCloseable {
                         return loaded(at);
                     }
                 };
-                if((fromTerrain||guardedPreTerrain||strictLegacyHeld)&&held instanceof TicketedStockChunks.ResumedTerrain prior&&prior.matches(neighborhood))
-                    return new SavedRead.Promote(prior,finish);
-                return new SavedRead.Resume(zeroStructureRetrogen
-                        ?((StockWorldGeneration)generator).resumeZeroStructureRetrogen(at,neighborhood):generator.resume(at,neighborhood),finish);
+                if(held instanceof TicketedStockChunks.ResumedTerrain prior
+                        &&(zeroStructureRetrogen?prior.zeroStructureBorder():!prior.zeroStructureBorder()&&(fromTerrain||guardedPreTerrain||strictLegacyHeld))
+                        &&prior.matches(neighborhood))return new SavedRead.Promote(prior,finish);
+                try{
+                    return new SavedRead.Resume(zeroStructureRetrogen
+                            ?((StockWorldGeneration)generator).resumeZeroStructureRetrogen(at,neighborhood):generator.resume(at,neighborhood),finish);
+                }catch(IOException|UnsupportedOperationException|IllegalArgumentException unavailable){
+                    // The ordinary marker-free source has always had its
+                    // previous FULL/light fallback. Only the new complete
+                    // zero-proof path is optional; a still-marked retrogen
+                    // or reached old-blend source never takes this fallback.
+                    if(ordinaryZero)return readForTicket(at,permitted,generator,held,false);
+                    throw unavailable;
+                }
             }
             public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos at,FreshStockLighting.Generated generated,
                     java.util.concurrent.atomic.AtomicBoolean permitted)throws IOException {

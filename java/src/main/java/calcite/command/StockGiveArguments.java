@@ -50,6 +50,10 @@ public final class StockGiveArguments {
     /** Saved component IDs known both to the live item representation and the
      * existing argument value readers, not a new registry or execution capability. */
     static List<String> completionComponentNames(){return CompletionComponents.VALUE;}
+    static Set<String> savedComponentNames(){return Data.GRAMMAR.registries.get("minecraft:data_component_type");}
+    static Set<String> completionSnapshotNames(String registry){
+        return registry.equals("minecraft:enchantment")?Data.ENCHANTMENTS:null;
+    }
     static void completionComponentValue(CommandReader reader,String component,Tag value,int start){
         CommandItemArgument.validate(reader,component,value,start,Data.GRAMMAR,Data::registry);
     }

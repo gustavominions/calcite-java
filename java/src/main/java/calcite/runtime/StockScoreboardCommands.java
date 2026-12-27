@@ -402,6 +402,18 @@ public final class StockScoreboardCommands {
         suggestionNames=committedSuggestionNames;
         holderNames=committedHolderNames;
     }
+    private static int operated(String op,int a,int b){
+        return switch(op){case "=","><" -> b;case "+=" -> a+b;case "-=" -> a-b;case "*=" -> a*b;
+            case "/=" -> Math.floorDiv(a,b);case "%=" -> Math.floorMod(a,b);case "<" -> Math.min(a,b);default -> Math.max(a,b);};
+    }
+    private static void stageOperationScore(Map<ScoreKey,CompoundTag> edits,ScoreKey key,CompoundTag score,
+            int after,boolean tracked,List<byte[]> packets)throws IOException{
+        if(value(score)==after)return;
+        var changed=with(score,"Score",new IntTag(after));
+        edits.put(key,changed);
+        if(tracked)packets.add(new SetScore(key.holder,key.objective,after,Optional.ofNullable(changed.children().get("display")),
+                formatOnWire(changed.children().get("format"))).encode());
+    }
     private static CompoundTag newScore(String holder,String objective) {
         return new CompoundTag(Map.of("Name",new StringTag(holder),"Objective",new StringTag(objective),
                 "Locked",new ByteTag((byte)1)));
@@ -905,21 +917,57 @@ public final class StockScoreboardCommands {
                     return reply(true,true,"commands.scoreboard.objectives.modify.readonly",text(name));
                 if(!List.of("=","+=","-=","*=","/=","%=","<",">","><").contains(op))return Optional.empty();
                 int total=0;
-                for(String h:who)for(String s:sources) {
-                    var targetKey=new ScoreKey(h,name);var sourceKey=new ScoreKey(s,fromName);
-                    var targetScore=scores.getOrDefault(targetKey,newScore(h,name));
-                    var sourceScore=scores.getOrDefault(sourceKey,newScore(s,fromName));
-                    int a=value(targetScore),b=value(sourceScore);
-                    if((op.equals("/=")||op.equals("%="))&&b==0){
-                        restoreCommitted();
-                        return reply(true,true,"arguments.operation.div0");
+                // Both score keys must already exist for the native
+                // changed-only path. The missing-source touch/lifetime
+                // and display-auto-update cases keep their older behavior.
+                boolean delta=!autoUpdate(obj)&&!autoUpdate(fromObj)
+                        &&who.stream().allMatch(h->scores.containsKey(new ScoreKey(h,name)))
+                        &&sources.stream().allMatch(h->scores.containsKey(new ScoreKey(h,fromName)));
+                if(delta){
+                    var edits=new LinkedHashMap<ScoreKey,CompoundTag>();
+                    var packets=new ArrayList<byte[]>();
+                    boolean targetTracked=previous.contains(name),sourceTracked=previous.contains(fromName);
+                    boolean swap=op.equals("><");
+                    for(String h:who){
+                        var targetKey=new ScoreKey(h,name);
+                        for(String s:sources){
+                            var sourceKey=new ScoreKey(s,fromName);
+                            var targetScore=edits.getOrDefault(targetKey,scores.get(targetKey));
+                            var sourceScore=edits.getOrDefault(sourceKey,scores.get(sourceKey));
+                            int a=value(targetScore),b=value(sourceScore);
+                            // Native detects a failed division here. The
+                            // existing Java durable rollback fence is
+                            // stronger: no staged score or packet escapes.
+                            if((op.equals("/=")||op.equals("%="))&&b==0)return reply(true,true,"arguments.operation.div0");
+                            int after=operated(op,a,b);
+                            // Native swaps target first, then source; every
+                            // changed, shown result is delivered in that
+                            // iteration order, even for repeated holders.
+                            stageOperationScore(edits,targetKey,targetScore,after,targetTracked,packets);
+                            if(swap)stageOperationScore(edits,sourceKey,sourceScore,a,sourceTracked,packets);
+                        }
+                        // The native tracked total adds each target's final
+                        // value, not every intermediate source operation.
+                        total+=value(edits.getOrDefault(targetKey,scores.get(targetKey)));
                     }
-                    int after=switch(op){case "=" , "><" -> b;case "+=" -> a+b;case "-=" -> a-b;case "*=" -> a*b;
-                        case "/=" -> Math.floorDiv(a,b);case "%=" -> Math.floorMod(a,b);case "<" -> Math.min(a,b);default -> Math.max(a,b);};
-                    if(op.equals("><"))putScore(sourceKey,with(sourceScore,"Score",new IntTag(a)));
-                    putScore(targetKey,with(targetScore,"Score",new IntTag(after)));total+=after;
+                    if(!edits.isEmpty()){edits.forEach(this::putScore);save();}
+                    if(!packets.isEmpty())access.broadcast(List.copyOf(packets));
+                }else{
+                    for(String h:who)for(String s:sources) {
+                        var targetKey=new ScoreKey(h,name);var sourceKey=new ScoreKey(s,fromName);
+                        var targetScore=scores.getOrDefault(targetKey,newScore(h,name));
+                        var sourceScore=scores.getOrDefault(sourceKey,newScore(s,fromName));
+                        int a=value(targetScore),b=value(sourceScore);
+                        if((op.equals("/=")||op.equals("%="))&&b==0){
+                            restoreCommitted();
+                            return reply(true,true,"arguments.operation.div0");
+                        }
+                        int after=operated(op,a,b);
+                        if(op.equals("><"))putScore(sourceKey,with(sourceScore,"Score",new IntTag(a)));
+                        putScore(targetKey,with(targetScore,"Score",new IntTag(after)));total+=after;
+                    }
+                    publish(previous,access);
                 }
-                publish(previous,access);
                 return who.size()==1?reply(feedback,false,"commands.scoreboard.players.operation.success.single",new TranslatableText.Text(shown),text(who.getFirst()),number(total)):
                         reply(feedback,false,"commands.scoreboard.players.operation.success.multiple",new TranslatableText.Text(shown),number(who.size()));
             }

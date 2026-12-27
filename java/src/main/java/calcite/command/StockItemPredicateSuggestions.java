@@ -1,0 +1,108 @@
+package calcite.command;
+
+// Native MIT Calcite command/item_test.calx LongestOnly suggestion collector,
+// within the existing live StockItemTest codec projection (#1808, CAL-255).
+// Copyright (c) 2026 Aaen Studios. See META-INF/LICENSE-CALCITE.txt.
+
+import calcite.wire.PlayCommandSuggestions;
+import calcite.wire.NbtCodec.Tag;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Function;
+
+/** The native longest-error cursor, not an executable predicate or new command path. */
+final class StockItemPredicateSuggestions {
+    private final CommandReader r;
+    private final List<String> names=StockItemTest.completionTypes();
+    private int longest=-1;
+    private boolean namesWanted;
+    private final Set<Character> marks=new TreeSet<>();
+    private final Function<String,Set<Integer>> enchantmentTags;
+    private StockItemPredicateSuggestions(CommandReader reader,Function<String,Set<Integer>> enchantmentTags){
+        r=reader;this.enchantmentTags=enchantmentTags;
+    }
+
+    static Optional<PlayCommandSuggestions.Response> conditions(PlayCommandSuggestions.Request request,CommandReader reader,
+            int operandStart,Function<String,Set<Integer>> enchantmentTags){
+        // The actual command predicate has this existing input budget. Do not
+        // advertise a longer operand or add recursive grammar expansion.
+        if(request.command().length()-operandStart>4096)return Optional.empty();
+        var visit=new StockItemPredicateSuggestions(reader,enchantmentTags);
+        int start=reader.at;
+        if(!visit.list(','))reader.at=start;
+        visit.character(']',true);
+        visit.reach(reader.at);
+        String typed=request.command().substring(visit.longest);
+        var choices=new ArrayList<String>();
+        for(char c:visit.marks){
+            String mark=Character.toString(c);
+            if(!mark.equals(typed)&&mark.startsWith(typed))choices.add(mark);
+        }
+        if(visit.namesWanted)choices.addAll(StockMaterialSuggestions.resources(typed,visit.names,
+                StockMaterialSuggestions.LIMIT-choices.size()));
+        choices.sort(String.CASE_INSENSITIVE_ORDER);
+        return StockMaterialSuggestions.reply(request,visit.longest,List.copyOf(choices));
+    }
+    private void reach(int cursor){
+        if(cursor>longest){longest=cursor;namesWanted=false;marks.clear();}
+    }
+    private void wantNames(int cursor){reach(cursor);if(cursor==longest)namesWanted=true;}
+    private void wantMark(int cursor,char mark,boolean admitted){reach(cursor);if(admitted&&cursor==longest)marks.add(mark);}
+    private void space(){while(r.more()&&Character.isWhitespace(r.peek()))r.at++;}
+    private boolean character(char c,boolean admitted){
+        space();if(r.peek()==c){r.at++;return true;}
+        wantMark(r.at,c,admitted);return false;
+    }
+    /** Native ordered alternatives and conditions, flattened to bounded loops. */
+    private boolean list(char separator){
+        if(!(separator==','?list('|'):term()))return false;
+        while(true){
+            int mark=r.at;
+            if(!character(separator,true)||!(separator==','?list('|'):term())){r.at=mark;return true;}
+        }
+    }
+    private boolean term(){
+        int mark=r.at;
+        if(test())return true;
+        r.at=mark;
+        if(character('!',true)&&test())return true;
+        r.at=mark;return false;
+    }
+    private String type(){
+        space();int start=r.at;
+        try{
+            String id=r.identifier();
+            if(r.at>start&&java.util.Collections.binarySearch(names,id)>=0)return id;
+        }catch(CommandReader.Syntax invalid){r.at=start;}
+        wantNames(start);return null;
+    }
+    private boolean test(){
+        int mark=r.at;
+        String name=type();
+        if(name!=null){
+            boolean admitted=StockItemTest.completionExact(name);
+            if(character('=',admitted))return value(name,false,admitted);
+        }
+        r.at=mark;
+        name=type();
+        if(name!=null){
+            boolean admitted=StockItemTest.completionPartial(name);
+            if(character('~',admitted))return value(name,true,admitted);
+        }
+        r.at=mark;
+        return type()!=null;
+    }
+    private boolean value(String name,boolean partial,boolean admitted){
+        space();int start=r.at;
+        final Tag value;
+        try{value=r.snbt(false);}
+        catch(CommandReader.Syntax invalid){reach(start);return false;}
+        // The actual live owner, including its stricter typed bounds/codec
+        // subset, must accept this complete value before suggesting delimiters.
+        if(!admitted||!StockItemTest.completionValue(name,value,partial,enchantmentTags)){reach(r.at);return false;}
+        return true;
+    }
+}

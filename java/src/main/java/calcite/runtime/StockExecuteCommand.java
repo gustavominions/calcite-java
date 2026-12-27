@@ -37,6 +37,13 @@ public final class StockExecuteCommand {
         return List.copyOf(names);
     }
 
+    /** Existing read-only loot resolver. Missing/unknown tags are refused, never empty matches. */
+    public static Set<Integer> completionEnchantmentTagIds(PreparedCohortService.TicketedWorld world,String name){
+        if(world==null)throw new IllegalArgumentException("unowned enchantment tag");
+        try{return world.blockLoot().orElseThrow(IllegalArgumentException::new).enchantmentTagIds(name);}
+        catch(StockBlockLoot.UnsupportedLoot unavailable){throw new IllegalArgumentException(unavailable);}
+    }
+
     @FunctionalInterface public interface Dispatcher {
         Optional<List<byte[]>> run(String command,PreparedCohortService.Player source,
                 List<PreparedCohortService.Player> players)throws IOException;
