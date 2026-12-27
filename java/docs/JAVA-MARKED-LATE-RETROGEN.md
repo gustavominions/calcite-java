@@ -144,3 +144,55 @@ All lengths are 2048. Native row output SHA-256
 (compiler available for this exact extraction:
 `34c6db6258fa`). The earlier independent native plain feature
 witness and actual Java physical save controls remain unchanged.
+
+## Initial retained light and native all-or-none fallback
+
+The bounded marked no-blending late owner now also recognizes the
+initial physically saved light shape. Native `RegionChunk.saved`
+stores those layers as `saved_light`, not the region's live
+`light` used by brightness queries. The stock detached feature
+pass still reads only its actual saved terrain/biomes/queues;
+the validated initial arrays remain opaque section metadata.
+The original independent plain feature result, 39 above-zero
+changes and all 181 pending marks, is therefore unchanged by
+their presence, including in changed block-state sections.
+
+Native `late_data` selects the entire latest saved-light cut if
+any valid layer exists, **including an explicit all-zero array**.
+If no latest layer exists, it selects the entire previously
+retained cut. It never merges the two per section. The Java
+physical rebase now implements that exact rule for the marked
+no-blending owner. Latest-only, initial-only, and initial-to-latest
+updates have the same exact raw source/metadata/receipt/CAS
+constraints as above. In the fallback case, the only additional
+fields restored to the latest source are the initial raw
+2,048-byte arrays and their light-only boundary rows. The block
+delta is applied only to actually changed block-state containers.
+No retained layer is interpreted, sent, propagated, or used to
+admit the marked neighbor's own FULL processing.
+
+The existing native source-extraction script's optional
+`fallback` argument also compiles the exact latest-selection
+expression from native `late_data`; it retains the original
+default output/hash unchanged. With the prior five known layers,
+the native latest-no-array case returns the same five hashes.
+A latest source containing only explicit zero block light at
+section 1 retains only that row (2048 bytes, FNV64
+`2937223237197546277`), discarding every previous boundary and
+interior layer. Combined native fixture row output SHA-256:
+`4e747ee6e43f1dab73f162246ce1e224e580341d839f4038de9de78322809e0b`.
+
+`MarkedLateLightFallbackTest` runs three complete actual
+physical fixture pairs with initial five light layers:
+unchanged initial direct publication, replacement with the one
+latest explicit-zero array, and a latest save with no arrays
+falling back to all five initial arrays. Each has the same
+34,953-byte fresh center and independently exact native dense
+terrain/marks/final heights; all 223 other FULL slots are
+unchanged and cold reopens retain the entire raw border. The
+direct FEATURES border is 34,782 bytes, replacement newer
+INITIALIZE_LIGHT is 26,522 bytes, and newer fallback is 34,790
+bytes. Forged/withdrawn/stale-marker/existing sidecar and own
+promotion refusals still hold. This closes only the
+shape-validated no-blending marked late-light family, not
+general late light processing or arbitrary old blending areas.

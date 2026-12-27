@@ -5,10 +5,11 @@ set -euo pipefail
 repo=$(realpath "$1"); compiler=$(realpath "$2")
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work"/{src,cache,tmp}
-python3 - "$repo" "$work" <<'PY'
+python3 - "$repo" "$work" "${3:-}" <<'PY'
 import hashlib, re, sys
 from pathlib import Path
-repo,work=map(Path,sys.argv[1:])
+repo,work=map(Path,sys.argv[1:3])
+fallback=sys.argv[3]=="fallback"
 def pinned(path,sha):
     raw=(repo/path).read_bytes()
     if hashlib.sha256(raw).hexdigest()!=sha:
@@ -72,6 +73,42 @@ pub fn main(){
         }
         if s.y>=-4 and s.y<=19 { assert(s.blocks==some([3u8]) and s.biomes==some([4u8])) }
         else {assert(s.blocks==none and s.biomes==none)}
+    }
+}
+'''
+if fallback:
+    selector=re.search(r'^    let kept: Shared<SavedLight>\? = if let l = light .*$',gen,re.M).group(0)
+    source=source.rstrip()
+    source=source[:source.rfind("}")]+'''    fixture_fallback(kept.copy())
+}
+struct FixtureMade { saved_light:Shared<SavedLight>? }
+struct FixtureParked { made:FixtureMade }
+fn fixture_latest(p:FixtureParked,latest:List<SectionData>)->Shared<SavedLight>?{
+    var sections=latest.copy()
+    let light=SavedLight.taken_from(mut sections,-4,24)
+'''+selector+'''
+    return kept
+}
+fn fixture_fallback(old:SavedLight){
+    let p=FixtureParked{made:FixtureMade{saved_light:some(Shared(old.copy()))}}
+    for some_latest in [false,true] {
+        var current=List<SectionData>()
+        var made=ChunkData{min_section:-4,sections:[]}
+        for y in -4..20 {
+            var section=SectionData{y:y,blocks:some([1u8]),biomes:some([2u8])}
+            if some_latest and y==1 { section.block_light=some([0i8;2048]) }
+            current.push(section)
+            made.sections.push(SectionData{y:y,blocks:some([3u8]),biomes:some([4u8])})
+        }
+        let chosen=fixture_latest(p,current)!
+        chosen.value.add_to(mut made)
+        println(if some_latest {String("latest explicit zero")} else {String("fallback prior")})
+        for s in made.sections {
+            if s.block_light!=none or s.sky_light!=none {
+                println("{s.y}|{hash(s.block_light)}|{hash(s.sky_light)}")
+            }
+        }
+        assert(made.sections.len()==(if some_latest {24usize} else {26usize}))
     }
 }
 '''

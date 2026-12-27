@@ -1,0 +1,17 @@
+pub fn main(){
+    for (x,y,z) in [(5,70,5),(2885,70,1445),(-27,70,-11)]{
+        for (width,height) in [(1,1),(1,2),(2,1),(2,2),(3,3),(3,4),(4,2),(4,3),(4,4)]{
+            for dir in 2..6{
+                var h=Hanging{body:Body(),kind:PAINTING,at:(x,y,z),dir:dir,size:(width,height)}
+                h.recalculate()
+                let (x0,y0,z0,x1,y1,z1)=h.pop_box()
+                let (s0,t0,u0,s1,t1,u1)=h.support_box()
+                let (dx,dy,dz)=h.drop_place()
+                var checks:List<i32>=[]
+                for t in 1..203{if h.tick(-64){checks.push(t)}}
+                assert(not h.body.removed and checks==[101,202] and h.since_check==0,"native old check counter")
+                println("{x} {y} {z} {width} {height} {dir} {h.body.x.to_bits()} {h.body.y.to_bits()} {h.body.z.to_bits()} {x0.to_bits()} {y0.to_bits()} {z0.to_bits()} {x1.to_bits()} {y1.to_bits()} {z1.to_bits()} {s0.to_bits()} {t0.to_bits()} {u0.to_bits()} {s1.to_bits()} {t1.to_bits()} {u1.to_bits()} {dx.to_bits()} {dy.to_bits()} {dz.to_bits()} {checks[0]} {checks[1]}")
+            }
+        }
+    }
+}

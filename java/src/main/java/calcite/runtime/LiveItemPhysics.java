@@ -363,6 +363,31 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
                 key.equals("minecraft:grass_block[snowy=false]"))&&ResidentSpawnPosition.fullCollision(state)&&
                 shapes.byState(state).boxes().equals(java.util.List.of(new Aabb(0,0,0,1,1,1)));
     }
+    @Override public Boolean headlessPaintingSupport(StockHeadlessPainting.Body painting){
+        if(!headlessFrameAudienceFree())return null;
+        var box=painting.popBox();var back=painting.supportBox();var at=painting.anchor();
+        if(box.minY()<minY+1.0||box.maxY()>=maxY-1.0||
+                !available(new ChunkPos(at.x()>>4,at.z()>>4)))return null;
+        boolean colliding=false,supported=true;
+        // Native pop collision and support-box inclusive cell loop.
+        // Only held air/known full stock cubes: no projecting or
+        // context-sensitive shape, custom callback or diode admission.
+        int x0=floor(Math.min(box.minX(),back.minX()))-1,x1=floor(Math.max(box.maxX(),back.maxX()))+1;
+        int y0=floor(Math.min(box.minY(),back.minY()))-1,y1=floor(Math.max(box.maxY(),back.maxY()))+1;
+        int z0=floor(Math.min(box.minZ(),back.minZ()))-1,z1=floor(Math.max(box.maxZ(),back.maxZ()))+1;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++){
+                var state=reads.state(new BlockPos(x,y,z));if(state.isEmpty())return null;
+                boolean air=climbExitAir(state.getAsInt()),cube=ordinaryFrameCube(state.getAsInt());
+                if(!air&&!cube)return null;
+                if(cube&&box.intersects(new Aabb(x,y,z,x+1,y+1,z+1)))colliding=true;
+                if(x>=floor(back.minX())&&x<=floor(back.maxX())&&y>=floor(back.minY())&&y<=floor(back.maxY())&&
+                        z>=floor(back.minZ())&&z<=floor(back.maxZ())&&!cube)supported=false;
+            }
+        }
+        var border=growthBorder.get();if(border==null)return null;
+        return !colliding&&supported&&border.contains(box.minX(),box.minZ())&&border.contains(box.maxX(),box.maxZ());
+    }
     @Override public Boolean headlessFrameSupport(StockHeadlessFrame.Body frame){
         if(!headlessFrameAudienceFree())return null;
         var at=frame.anchor();

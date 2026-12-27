@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# usage: bash reproduce-headless-frame-body.sh <pinned source checkout> <calx executable> [index]
+# usage: bash reproduce-headless-frame-body.sh <pinned source checkout> <calx executable> [index|painting]
 set -euo pipefail
 repo=$(realpath "$1"); compiler=$(realpath "$2"); mode=${3:-body}
-[[ "$mode" == body || "$mode" == index ]]
+[[ "$mode" == body || "$mode" == index || "$mode" == painting ]]
 (cd "$repo";sha256sum -c --status <<'HASHES'
 f35599d7a58e30836e50f324ce17a88f7d25c36b7d0e1efaa911ce556693f321  src/world/hanging.calx
 c8fa131fb9706a16ba07f4daa59a598940a16659c60b8d9724f4fa6f64106be2  src/world/body.calx
@@ -45,9 +45,9 @@ pub struct Hanging {
 }
 impl Hanging {
     // The fixture contains no item and therefore cannot hold any map.
-    fn has_map(self)->bool{assert(self.is_frame(),"fixture frame");return false}
+    fn has_map(self)->bool{assert(self.is_frame() or self.kind==PAINTING,"fixture hanging");return false}
 CALX
-sed -n '/^    pub fn is_frame(/,/^    }$/p; /^    pub fn is_cushion(/,/^    }$/p; /^    pub fn recalculate(/,/^    }$/p; /^    pub fn made_box(/,/^    }$/p; /^    pub fn pop_box(/,/^    }$/p; /^    pub fn tick(/,/^    }$/p; /^    pub fn drop_place(/,/^    }$/p' "$h"
+sed -n '/^    pub fn is_frame(/,/^    }$/p; /^    pub fn is_cushion(/,/^    }$/p; /^    pub fn recalculate(/,/^    }$/p; /^    pub fn made_box(/,/^    }$/p; /^    pub fn pop_box(/,/^    }$/p; /^    pub fn support_box(/,/^    }$/p; /^    pub fn tick(/,/^    }$/p; /^    pub fn drop_place(/,/^    }$/p' "$h"
 echo '}'
 sed -n '/^pub fn step(/,/^}$/p; /^pub fn counter_clockwise(/,/^}$/p' "$h"
 if [[ "$mode" == index ]]; then
@@ -61,6 +61,8 @@ INDEX_HASHES
     sed -n '/^    pub fn of(x0:/,/^    }$/p; /^    pub fn intersects(self, x0:/,/^    }$/p' "$repo/src/world/collision.calx"
     echo '}'
     cat "$repo/java/tools/reference/headless_frame_index_fixture.calx"
+elif [[ "$mode" == painting ]]; then
+    cat "$repo/java/tools/reference/headless_painting_body_fixture.calx"
 else
     cat "$repo/java/tools/reference/headless_frame_body_fixture.calx"
 fi

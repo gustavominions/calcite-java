@@ -106,12 +106,15 @@ public final class CalciteV1Core implements AutoCloseable {
     private boolean readOnlySuggestion;
     private boolean managedCallStarted;
     private long managedCallStartNanos;
+    private long managedCallCpuStartNanos=-1;
 
     // Only the existing owner guard can bind a start; no guest import exposes it.
-    void bindManagedCallStart(long beganNanos){
+    void bindManagedCallStart(long beganNanos){bindManagedCallStart(beganNanos,-1);}
+
+    void bindManagedCallStart(long beganNanos,long cpuNanos){
         requireActive();
         if(managedCallStarted)throw new IllegalStateException("managed call already started");
-        managedCallStartNanos=beganNanos;managedCallStarted=true;
+        managedCallStartNanos=beganNanos;managedCallCpuStartNanos=cpuNanos;managedCallStarted=true;
     }
 
     /** Read-only host backend clock anchor; the anchor is never shared beyond this live invocation. */
@@ -119,6 +122,28 @@ public final class CalciteV1Core implements AutoCloseable {
         requireActive();
         if(!managedCallStarted)throw new IllegalStateException("managed call start absent");
         return managedCallStartNanos;
+    }
+
+    /** Host-only diagnostic CPU anchor; -1 when no reading is available or requested. */
+    public long managedCallCpuStartNanos(){
+        requireActive();
+        if(!managedCallStarted)throw new IllegalStateException("managed call start absent");
+        return managedCallCpuStartNanos;
+    }
+
+    private static final class CpuClock {
+        static final java.lang.management.ThreadMXBean MX=discover();
+        private static java.lang.management.ThreadMXBean discover(){
+            try{return java.lang.management.ManagementFactory.getThreadMXBean();}
+            catch(UnsupportedOperationException|SecurityException unavailable){return null;}
+        }
+    }
+    /** Read this owner thread's measured CPU clock without enabling any VM-wide instrumentation. */
+    public static long currentThreadCpuNanos(){
+        try{
+            var mx=CpuClock.MX;
+            return mx!=null&&mx.isCurrentThreadCpuTimeSupported()&&mx.isThreadCpuTimeEnabled()?mx.getCurrentThreadCpuTime():-1;
+        }catch(UnsupportedOperationException|SecurityException unavailable){return -1;}
     }
 
 
@@ -1745,7 +1770,7 @@ public final class CalciteV1Core implements AutoCloseable {
     public void close() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("invocation is owned by another thread");
         active = false;
-        managedCallStarted=false;managedCallStartNanos=0;
+        managedCallStarted=false;managedCallStartNanos=0;managedCallCpuStartNanos=-1;
         storageHandle = 0;
         connectionWrite = null;
         payloadSends = null;

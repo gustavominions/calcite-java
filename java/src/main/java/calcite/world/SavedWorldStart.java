@@ -3048,6 +3048,14 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.Image image;
         private final SavedRandomSequences values;
         private boolean accessed;
+        private WorldTimeFiles.RandomSequenceReissueWitness reissueWitness;
+        void observeReissue(WorldTimeFiles.RandomSequenceReissueWitness witness)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(reissueWitness!=null||lock.isShared())throw new IOException("random sequences witness is not owned");
+                reissueWitness=Objects.requireNonNull(witness);
+            }
+        }
         private StockRandomSequenceSave(WorldTimeFiles.Image image,SavedRandomSequences values){
             this.image=image;this.values=values;
         }
@@ -3058,10 +3066,20 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(!accessed||!values.dirty())return;
                 var publication=new SavePublication();
                 try {
-                    image=WorldTimeFiles.writeSavedData(image,values.packed(),stages->{
+                    WorldTimeFiles.StagedWitness ordinary=stages->{
                         rescueStages(stages);
                         publication.part=SaveWriteUncertain.Part.WORLD_TIME;
-                    });
+                    };
+                    var journal=rescue;
+                    if(journal!=null&&!lock.isShared()){
+                        WorldTimeFiles.RandomSequenceLease lease=()->{
+                            active();requireKnownSave();
+                            if(lock.isShared()||rescue!=journal)throw new IOException("random sequences rescue lease changed");
+                        };
+                        image=WorldTimeFiles.writeStockRandomSequenceData(root,image,values.packed(),ordinary,
+                                (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);publication.part=SaveWriteUncertain.Part.WORLD_TIME;},
+                                lease,reissueWitness);
+                    }else image=WorldTimeFiles.writeSavedData(image,values.packed(),ordinary);
                     values.checkpointed();
                 } catch(IOException|RuntimeException failure) {
                     if(publication.part==null)throw failure;

@@ -25,6 +25,17 @@ public final class ServerNetworkSettings {
     private ServerNetworkSettings() {}
 
     public static Configuration load(Configuration config,OrderedProperties properties,Path conductDirectory)throws IOException {
+        return load(config,properties,conductDirectory,Optional.empty());
+    }
+
+    /** One explicit local pack may be offered by the existing Configuration owner;
+     * don't replace an operator's configured vanilla URL or silently combine offers. */
+    public static void requireLocalPackCompatible(OrderedProperties properties)throws IOException {
+        if(!setting(properties,"resource-pack").isEmpty())throw new IOException("local plugin pack conflicts with configured resource-pack");
+    }
+    public static Configuration load(Configuration config,OrderedProperties properties,Path conductDirectory,
+            Optional<ConfigurationPackets.ResourcePackOffer> localPack)throws IOException {
+        if(localPack.isPresent())requireLocalPackCompatible(properties);
         var codes=enabled(properties,"enable-code-of-conduct")?conduct(conductDirectory):List.<Conduct>of();
         var links=new ArrayList<ServerLinkPackets.Link>();
         String bug=setting(properties,"bug-report-link");
@@ -34,7 +45,7 @@ public final class ServerNetworkSettings {
                 throw new URISyntaxException(bug,"unsupported protocol");
             links.add(new ServerLinkPackets.Link(new ServerLinkPackets.Known(0),bug));
         }catch(URISyntaxException|IllegalArgumentException invalid){warn("Invalid bug-report-link: "+invalid.getMessage());}
-        return config.withServerOptions(codes,resourcePack(properties),links);
+        return config.withServerOptions(codes,localPack.isPresent()?localPack:resourcePack(properties),links);
     }
 
     private static String setting(OrderedProperties p,String key){String v=p.get(key);return v==null?"":v;}

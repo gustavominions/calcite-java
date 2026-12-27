@@ -145,7 +145,7 @@ final class RescueJournalFile implements AutoCloseable {
         durableEnd+=raw.length;
     }
 
-    private static boolean transientRefusal(IOException failure){
+    static boolean transientRefusal(IOException failure){
         if(failure instanceof ClosedChannelException||failure instanceof InterruptedIOException||Thread.currentThread().isInterrupted())return false;
         String reason=failure instanceof FileSystemException fs?fs.getReason():failure.getMessage();
         return reason!=null&&(reason.equalsIgnoreCase("Resource temporarily unavailable")

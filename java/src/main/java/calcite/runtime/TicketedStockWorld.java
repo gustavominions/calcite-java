@@ -796,6 +796,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 timeline.clockTimelines=environment.clockTimelines();
             }
         }
+        /** Only the existing ordinary unchanged vanilla pack owner may bind
+         * the authenticated local painting-variant geometry table. */
+        public void bindStockPaintings(SavedWorldStart save,calcite.world.EnvironmentOracle environment){
+            check();
+            if(!save.dataPacks().enabled().equals(List.of("vanilla"))||save.dataPacks().hasWorldChanges())return;
+            var sizes=environment.stockPaintingSizes();
+            if(sizes.isEmpty())return;
+            for(var world:dimensions.values())world.items.bindHeadlessPaintings(sizes);
+        }
         public void spawnSky(SavedWorldStart save,calcite.world.EnvironmentOracle environment,StockWeatherCycle weather,
                              StockSpawnSettings biomeWeather){
             check();

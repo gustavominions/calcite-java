@@ -50,6 +50,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
     private final calcite.runtime.StockBlockLoot blockLoot;
     private final calcite.runtime.StockSpawnSettings spawnSettings;
     private final calcite.world.EnvironmentOracle spawnEnvironment;
+    private final boolean stockPaintingGeometryMatchesWire;
     private final calcite.runtime.StockMiningTools miningTools;
     private final BiConsumer<String, LiveChunkEditor.Edit> publish;
     private final calcite.runtime.LiveBlockPublications publications;
@@ -109,6 +110,13 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         blockLoot = calcite.runtime.StockBlockLoot.load(bundle, wireRegistry);
         spawnSettings = calcite.runtime.StockSpawnSettings.load(bundle);
         spawnEnvironment = calcite.world.EnvironmentOracle.open(bundle,loadLanguage);
+        var paintingSizes=spawnEnvironment.stockPaintingSizes();
+        var syncedPaintings=wireRegistry.paintingDimensions();
+        stockPaintingGeometryMatchesWire=paintingSizes.size()==syncedPaintings.size()&&!paintingSizes.isEmpty()&&
+                paintingSizes.entrySet().stream().allMatch(e->{
+                    var synced=syncedPaintings.get(e.getKey());
+                    return synced!=null&&synced.width()==e.getValue().width()&&synced.height()==e.getValue().height();
+                });
         miningTools = calcite.runtime.StockMiningTools.load(wireRegistry);
         structures = new StockWorldGeneration.Structures(StructureAssets.open(assets.resolve("structures.json.gz"),bundle),
                 JigsawPools.openStock(bundle), StockStructureTemplates.open(bundle));
@@ -393,7 +401,10 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             private void finishEntityBinding(){
                 world.bindSheepColors(crafting);
                 world.spawnSettings(spawnSettings);
-                if(replaySeeds==null)world.bindTimeMarkers(save,spawnEnvironment);
+                if(replaySeeds==null){
+                    world.bindTimeMarkers(save,spawnEnvironment);
+                    if(stockPaintingGeometryMatchesWire)world.bindStockPaintings(save,spawnEnvironment);
+                }
                 world.spawnSky(save,spawnEnvironment,weather,spawnSettings);
             }
             public void bindPlayerPushUp(java.util.function.BiConsumer<String,BlockPos> pushUp) {

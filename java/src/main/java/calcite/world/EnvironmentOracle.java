@@ -108,6 +108,14 @@ public final class EnvironmentOracle {
     /** Registry names read from the same checksum-verified local bundle as environment assets. */
     public java.util.Set<String> entryNames(String registry) { return assets.entryNames(registry); }
 
+    /** Verified local stock painting_variant dimensions; no custom registry admission. */
+    public record StockPaintingSize(int width,int height){
+        public StockPaintingSize{
+            if(width<1||height<1||width>16||height>16)throw new IllegalArgumentException("painting size");
+        }
+    }
+    public Map<String,StockPaintingSize> stockPaintingSizes(){return assets.stockPaintingSizes();}
+
     public Integer songTicks(String song) { return assets.songTicks(song); }
 
     /** Metadata only from the pinned stock song registry; no recording/audio lookup. */

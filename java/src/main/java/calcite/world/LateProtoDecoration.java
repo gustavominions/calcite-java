@@ -82,11 +82,12 @@ final class LateProtoDecoration {
             ChunkNbtDocument newest,SavedChunkFeed.Dimension dimension) {
         var before=change.before();var after=change.after();
         boolean marked=before.tag().children().containsKey("retrogen");
-        boolean retainLatestLight=marked&&newest.sections().stream().anyMatch(section->
-                section.tag().children().containsKey("SkyLight")||section.tag().children().containsKey("BlockLight"));
+        boolean initialLight=marked&&LegacyProtoCompletion.hasMarkedLateLight(before);
+        boolean latestLight=marked&&LegacyProtoCompletion.hasMarkedLateLight(newest);
+        boolean rebaseLight=initialLight||latestLight;
         if(!before.position().equals(newest.position())||!retainsMetadata(before,after)
                 ||marked&&change.marked()==null
-                ||!(retainLatestLight?LegacyProtoCompletion.markedLateNewest(newest,dimension)
+                ||!(rebaseLight?LegacyProtoCompletion.markedLateNewest(newest,dimension)
                     :LegacyProtoCompletion.lateWritable(newest,dimension)))return Optional.empty();
         // A later unloaded decorated save can be INITIALIZE_LIGHT, but never
         // move a snapshot backwards or overwrite a lit/full body.
@@ -103,44 +104,67 @@ final class LateProtoDecoration {
         for(String key:List.of("status","LastUpdate","InhabitedTime","isLightOn")){
             original.remove(key);latest.remove(key);
         }
-        if(retainLatestLight){
-            // The latest physical server save owns these opaque light
-            // arrays. No generator input field may otherwise change.
+        if(rebaseLight){
+            // Native SavedLight is retained separately from the actual
+            // region's brightness data. All consumed interior source
+            // fields must match after removing only the opaque light.
             original.remove("sections");latest.remove("sections");
-            for(var old:before.sections()){
-                var found=newest.section(old.y());
-                if(found.isEmpty())return Optional.empty();
-                var withoutLight=new LinkedHashMap<>(found.orElseThrow().tag().children());
-                withoutLight.remove("SkyLight");withoutLight.remove("BlockLight");
-                if(!withoutLight.equals(old.tag().children()))return Optional.empty();
+            for(int y=dimension.minSection();y<dimension.minSection()+dimension.sections();y++){
+                var old=before.section(y);var found=newest.section(y);
+                if(old.isEmpty()||found.isEmpty())return Optional.empty();
+                if(!withoutLight(old.orElseThrow()).equals(withoutLight(found.orElseThrow())))return Optional.empty();
             }
         }
         if(!original.equals(latest))return Optional.empty();
         var fields=new LinkedHashMap<>(newest.tag().children());
-        if(retainLatestLight){
+        if(rebaseLight){
+            // Native late_data chooses the latest SavedLight as an entire
+            // cut if any layer exists; otherwise it falls back to the
+            // initially retained layer set. Never merge by section.
+            var lightSource=latestLight?newest:before;
             var sections=new ArrayList<Tag>();
-            for(var latestSection:newest.sections()){
-                // Never materialize/propagate or replace a saved light
-                // layer, including the two light-only boundary rows.
-                if(latestSection.y()<dimension.minSection()||latestSection.y()>=dimension.minSection()+dimension.sections()){
-                    sections.add(latestSection.tag());continue;
-                }
-                var initial=before.section(latestSection.y()).orElseThrow().tag().children().get("block_states");
-                var replaced=after.section(latestSection.y()).orElseThrow().tag().children().get("block_states");
-                if(java.util.Objects.equals(initial,replaced)){sections.add(latestSection.tag());continue;}
+            lightSource.section(dimension.minSection()-1).ifPresent(s->sections.add(s.tag()));
+            for(int y=dimension.minSection();y<dimension.minSection()+dimension.sections();y++){
+                var latestSection=newest.section(y).orElseThrow();
+                var initial=before.section(y).orElseThrow().tag().children().get("block_states");
+                var replaced=after.section(y).orElseThrow().tag().children().get("block_states");
                 var section=new LinkedHashMap<>(latestSection.tag().children());
-                section.put("block_states",replaced);
-                sections.add(new CompoundTag(section));
+                boolean changed=!java.util.Objects.equals(initial,replaced);
+                if(changed)section.put("block_states",replaced);
+                if(!latestLight){
+                    // No latest layer at any height: the exact native
+                    // fallback restores the prior complete saved-light cut.
+                    var sourceFields=lightSource.section(y).orElseThrow().tag().children();
+                    for(String key:List.of("SkyLight","BlockLight")){
+                        var tag=sourceFields.get(key);
+                        if(tag!=null){section.put(key,tag);changed=true;}
+                    }
+                }
+                sections.add(changed&&!latestLight?new ChunkSectionNbt(new CompoundTag(section)).nativeOrder().tag()
+                        :changed?new CompoundTag(section):latestSection.tag());
             }
+            lightSource.section(dimension.minSection()+dimension.sections()).ifPresent(s->sections.add(s.tag()));
             fields.put("sections",new ListTag(10,sections));
         }
-        for(String key:retainLatestLight?List.of("Heightmaps"):List.of("sections","Heightmaps","PostProcessing","block_ticks","fluid_ticks")){
+        for(String key:rebaseLight?List.of("Heightmaps"):List.of("sections","Heightmaps","PostProcessing","block_ticks","fluid_ticks")){
             var old=before.tag().children().get(key);var replacement=after.tag().children().get(key);
             if(java.util.Objects.equals(old,replacement))continue;
             if(replacement==null)fields.remove(key);else fields.put(key,replacement);
         }
         var rebased=newest.withTag(new CompoundTag(fields));
-        return retainsMetadata(newest,rebased)?Optional.of(rebased):Optional.empty();
+        if(!rebaseLight||latestLight)return retainsMetadata(newest,rebased)?Optional.of(rebased):Optional.empty();
+        // Native fallback adds only the validated prior light tags to the
+        // current server image. Retain all other newest metadata as before.
+        var plain=new ArrayList<Tag>();
+        for(int y=dimension.minSection();y<dimension.minSection()+dimension.sections();y++)
+            plain.add(new CompoundTag(withoutLight(rebased.section(y).orElseThrow())));
+        var validation=new LinkedHashMap<>(rebased.tag().children());validation.put("sections",new ListTag(10,plain));
+        return retainsMetadata(newest,rebased.withTag(new CompoundTag(validation)))?Optional.of(rebased):Optional.empty();
+    }
+
+    private static LinkedHashMap<String,Tag> withoutLight(ChunkSectionNbt section){
+        var fields=new LinkedHashMap<>(section.tag().children());fields.remove("SkyLight");fields.remove("BlockLight");
+        return fields;
     }
 
     private static String stage(ChunkNbtDocument doc) {

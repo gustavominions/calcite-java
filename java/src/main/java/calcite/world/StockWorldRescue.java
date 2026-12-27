@@ -135,6 +135,21 @@ final class StockWorldRescue implements AutoCloseable {
         append(List.of(new RescueJournalFrames.Record(1, tick, key, bytes)));
     }
 
+    /** Exact ordinary random-sequence file already encoded/forced by its
+     * sole stock owner. Force a fresh record, not a checksum-only dedup. */
+    synchronized void randomSequenceFile(WorldTimeFiles.Staged stage,byte[] intended)throws IOException{
+        final String key="data/minecraft/random_sequences.dat";
+        if(!stage.target().equals(world.resolve(key)))throw new IOException("random sequences journal target differs");
+        byte[] actual;
+        try(var input=Files.newInputStream(stage.temporary(),NOFOLLOW_LINKS)){
+            actual=AnvilCompression.readBounded(input,AnvilCompression.MAX_COMPRESSED_BYTES);
+        }
+        if(!java.util.Arrays.equals(actual,intended))throw new IOException("random sequences exact staged journal bytes differ");
+        RescueJournalPlan.validateTimedFile(key,actual);
+        var entry=new RescueJournalRotation.Entry(new RescueJournalFrames.Record(1,tick,key,actual),generation,true);
+        if(!rotation.append(tick,List.of(entry)))throw new IOException("random sequences durable journal receipt missing");
+    }
+
     /** The saver keeps a player's NBT, statistics and advancements together, in this order. */
     synchronized void playerCheckpoint(UUID id,byte[] nbt,byte[] statistics,byte[] advancements,long savedTick)throws IOException{
         var records=new ArrayList<RescueJournalFrames.Record>(3);

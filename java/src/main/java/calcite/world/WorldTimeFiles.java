@@ -559,6 +559,125 @@ final class WorldTimeFiles {
         return writeSingleSavedData(source,data,()->{},observer);
     }
 
+    @FunctionalInterface interface RandomSequenceJournal {void durable(Staged stage,byte[] raw)throws IOException;}
+    @FunctionalInterface interface RandomSequenceLease {void verify()throws IOException;}
+    @FunctionalInterface interface RandomSequenceReissueWitness {void beforeMove(int attempt,Path temporary,Path target,byte[] exactRaw)throws IOException;}
+
+    /** D2576 existing canonical RandomSequences only. Reissue one complete
+     * saved file after its exact journal is durable and a refused move is
+     * proven not to have changed either the old target or staged bytes. */
+    static Image writeStockRandomSequenceData(Path world,Image source,CompoundTag data,StagedWitness ordinary,
+            RandomSequenceJournal journal,RandomSequenceLease lease,RandomSequenceReissueWitness witness)throws IOException{
+        Path target=world.resolve("data/minecraft/random_sequences.dat");
+        byte[] encoded=AnvilCompression.GZIP.compress(savedDataBytes(source,data));
+        if(!source.path().equals(target)||source.bytes()==null||!canonicalRandomSequence(source.bytes())||!canonicalRandomSequence(encoded))
+            return writeSingleSavedData(source,data,()->{},ordinary);
+        source.verifyWritable();
+        if(Arrays.equals(source.bytes(),encoded))return source;
+        var parent=RandomSequenceParents.capture(world);
+        var prior=ExactRandomSequenceFile.capture(target,source.bytes());
+        if(parent==null||prior==null)return writeSingleSavedData(source,data,()->{},ordinary);
+        try(var firstOwner=OwnedRandomSequenceStage.create(target,encoded,parent)){
+            var first=firstOwner.stage();var staged=firstOwner.identity();
+            if(staged==null){
+                // No retry proof on a filesystem without file identity.
+                // Keep the existing ordinary saved-data publication.
+                var expected=first.image();if(!Arrays.equals(encoded,expected.bytes()))throw new IOException("staged random sequences changed");
+                source.verifyWritable();notifyStaged(ordinary,List.of(first));source.verifyWritable();first.publish(ignored->{});return expected;
+            }
+            lease.verify();parent.verify();prior.verify(target,source.bytes());source.verifyWritable();
+            journal.durable(new Staged(target,first.temporary()),encoded);
+            lease.verify();parent.verify();prior.verify(target,source.bytes());staged.verify(first.temporary(),encoded);
+            try{
+                publishRandomSequence(first,staged,prior,source,encoded,parent,lease,witness,1);
+            }catch(IOException refused){
+                if(!RescueJournalFile.transientRefusal(refused))throw refused;
+                try{
+                    // A moved target or lost/changed first temporary is
+                    // an uncertain publication, not a safe file retry.
+                    lease.verify();parent.verify();prior.verify(target,source.bytes());staged.verify(first.temporary(),encoded);
+                    source.verifyWritable();
+                }catch(IOException changed){refused.addSuppressed(changed);throw refused;}
+                try(var retryOwner=OwnedRandomSequenceStage.create(target,encoded,parent)){
+                    var retry=retryOwner.stage();var replacement=retryOwner.identity();
+                    if(replacement==null)throw new IOException("restaged random sequences lack exact file identity");
+                    lease.verify();parent.verify();prior.verify(target,source.bytes());staged.verify(first.temporary(),encoded);
+                    publishRandomSequence(retry,replacement,prior,source,encoded,parent,lease,witness,2);
+                }catch(IOException again){again.addSuppressed(refused);throw again;}
+            }
+            return new Image(target,encoded,SavedWorldWritePlan.digest(encoded));
+        }
+    }
+
+    /** The exact retry's temporary must never remove an unrelated file
+     * substituted at its generated name. Existing ordinary path unchanged. */
+    private record OwnedRandomSequenceStage(Stage stage,ExactRandomSequenceFile identity,RandomSequenceParents parents) implements AutoCloseable {
+        static OwnedRandomSequenceStage create(Path target,byte[] raw,RandomSequenceParents parents)throws IOException{
+            var staged=Stage.copy(target,raw);
+            var identity=ExactRandomSequenceFile.capture(staged.temporary(),raw);
+            return new OwnedRandomSequenceStage(staged,identity,parents);
+        }
+        @Override public void close()throws IOException{
+            if(Files.notExists(stage.temporary(),NOFOLLOW_LINKS))return;
+            if(identity!=null){
+                parents.verify();var attrs=Files.readAttributes(stage.temporary(),BasicFileAttributes.class,NOFOLLOW_LINKS);
+                if(!attrs.isRegularFile()||!identity.key().equals(attrs.fileKey()))
+                    throw new IOException("random sequences staged temporary no longer owned");
+            }
+            stage.close();
+        }
+    }
+
+    private static boolean canonicalRandomSequence(byte[] bytes){
+        try{RescueJournalPlan.validateTimedFile("data/minecraft/random_sequences.dat",bytes);return true;}
+        catch(IOException|RuntimeException invalid){return false;}
+    }
+
+    private record ExactRandomSequenceFile(Object key,long extent,java.nio.file.attribute.FileTime modified) {
+        static ExactRandomSequenceFile capture(Path path,byte[] raw)throws IOException{
+            var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!attrs.isRegularFile()||attrs.size()!=raw.length)throw new IOException("random sequences physical extent differs");
+            var found=Image.capture(path);
+            var after=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+            if(!after.isRegularFile()||after.size()!=attrs.size()||!Objects.equals(after.fileKey(),attrs.fileKey())
+                    ||!after.lastModifiedTime().equals(attrs.lastModifiedTime())||!Arrays.equals(found.bytes(),raw))
+                throw new IOException("random sequences exact physical image differs");
+            return attrs.fileKey()==null?null:new ExactRandomSequenceFile(attrs.fileKey(),attrs.size(),attrs.lastModifiedTime());
+        }
+        void verify(Path path,byte[] raw)throws IOException{
+            if(!equals(capture(path,raw)))throw new IOException("random sequences physical identity changed");
+        }
+    }
+
+    private record RandomSequenceParents(List<Path> paths,List<Object> identities){
+        static RandomSequenceParents capture(Path world)throws IOException{
+            var paths=List.of(world,world.resolve("data"),world.resolve("data/minecraft"));var keys=new ArrayList<Object>(3);
+            for(Path path:paths){
+                var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+                if(!attrs.isDirectory())throw new IOException("random sequences save parent changed");
+                if(attrs.fileKey()==null)return null;keys.add(attrs.fileKey());
+            }
+            return new RandomSequenceParents(paths,List.copyOf(keys));
+        }
+        void verify()throws IOException{
+            for(int i=0;i<paths.size();i++){
+                var attrs=Files.readAttributes(paths.get(i),BasicFileAttributes.class,NOFOLLOW_LINKS);
+                if(!attrs.isDirectory()||!identities.get(i).equals(attrs.fileKey()))throw new IOException("random sequences save parent identity changed");
+            }
+        }
+    }
+
+    private static void publishRandomSequence(Stage stage,ExactRandomSequenceFile intended,ExactRandomSequenceFile prior,
+            Image source,byte[] encoded,RandomSequenceParents parents,RandomSequenceLease lease,
+            RandomSequenceReissueWitness witness,int attempt)throws IOException{
+        lease.verify();parents.verify();prior.verify(stage.target(),source.bytes());source.verifyWritable();intended.verify(stage.temporary(),encoded);
+        if(witness!=null)witness.beforeMove(attempt,stage.temporary(),stage.target(),encoded.clone());
+        lease.verify();parents.verify();prior.verify(stage.target(),source.bytes());intended.verify(stage.temporary(),encoded);
+        stage.publish(ignored->{});
+        lease.verify();parents.verify();intended.verify(stage.target(),encoded);
+        if(!Files.notExists(stage.temporary(),NOFOLLOW_LINKS))throw new IOException("random sequences staged name retained after publication");
+    }
+
     /** Native map index + new map are a single recoverable saved-data family (CAL-1039). */
     static Image writeMapFamily(Image index,CompoundTag indexData,Image map,CompoundTag mapData,
             Runnable begins,StagedWitness observer)throws IOException{

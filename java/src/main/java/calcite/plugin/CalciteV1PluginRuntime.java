@@ -24,6 +24,8 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
         int abiVersion() throws Exception;
         /** Bind the native host table when applicable. Wasm backends can use the default. */
         default boolean bind() throws Exception { return true; }
+        /** Trusted host backend requests diagnostic CPU samples, never a guest grant or budget change. */
+        default boolean measureCallThreadCpu(){return false;}
         int onLoad(CalciteV1.ContextToken token, CalciteV1Core core) throws Exception;
         int onCall(CalciteV1.ContextToken token, int kind, long target, int inputLength,
                    CalciteV1Core core) throws Exception;
@@ -55,6 +57,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
         final Module module;
         final ArrayDeque<Long> faults = new ArrayDeque<>();
         final long features;
+        final boolean measureCallThreadCpu;
         long granted;
         byte[] targets = new byte[0];
         CalciteV1EventRegistration.Plan events;
@@ -66,6 +69,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
             this.module = module;
             this.granted = granted;
             this.features = features;
+            this.measureCallThreadCpu=module.measureCallThreadCpu();
         }
         String id() { return candidate.descriptor().id(); }
     }
@@ -226,6 +230,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
                               CalciteV1EventRegistration.Stage registration, CalciteV1Core.EventState event,
                               CalciteV1CustomEvents.Stage definitions, Entry entry) {
         long beganNanos=System.nanoTime();
+        long cpuBegan=p.measureCallThreadCpu?CalciteV1Core.currentThreadCpuNanos():-1;
         calling = true;
         try (var permissionLoan = permissions.begin(invocation, p.id());
              var taskLoan = tasks.begin(invocation, p.id(), Math.max(0, tick), input);
@@ -233,7 +238,7 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
              var core = CalciteV1Core.serviceLoan(invocation, p.id(), input, p.targets, registration,
                      permissionLoan.records(), dataLoan.records(), taskLoan.records(),
                      null, null, null, false, event)) {
-            core.bindManagedCallStart(beganNanos);
+            core.bindManagedCallStart(beganNanos,cpuBegan);
             if (p.registry != null) core.bindRegistry(p.registry);
             core.bindCustomEvents(definitions, null);
             int status = entry.run(invocation.token(), core);

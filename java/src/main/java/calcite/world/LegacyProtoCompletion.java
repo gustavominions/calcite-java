@@ -526,12 +526,16 @@ final class LegacyProtoCompletion {
      * This is only a physical shape for adjacent late writes, never an
      * admission of its own feature or initial-mob step. */
     static boolean markedLateWritable(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
-        return markedLateShape(doc,dim,false);
+        return doc.tag().children().containsKey("retrogen")&&markedLateShape(doc,dim,hasMarkedLateLight(doc));
     }
-    /** Only the newest server save may supply opaque retained light; the
-     * original detached feature input stays the checked unlit/no-layer shape. */
+    static boolean hasMarkedLateLight(ChunkNbtDocument doc){
+        return doc.sections().stream().anyMatch(section->section.tag().children().containsKey("SkyLight")
+                ||section.tag().children().containsKey("BlockLight"));
+    }
+    /** The server's newer body has the same strict opaque-light shape.
+     * Neither the old nor latest saved layers are read by a feature pass. */
     static boolean markedLateNewest(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
-        return markedLateShape(doc,dim,true);
+        return markedLateWritable(doc,dim);
     }
     private static boolean markedLateShape(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean retainedLight){
         if(dim.minY()!=-64||dim.sections()!=24)return false;
@@ -599,15 +603,18 @@ final class LegacyProtoCompletion {
         var fields=doc.tag().children();
         String stage=path(fields.get("status"));
         if(!("features".equals(stage)||"initialize_light".equals(stage))
-                ||!emptyList(fields.get("block_entities"))||!emptyStructures(fields.get("structures"))
-                ||!(readyToPromote(doc,true,false,dim)||markedLateWritable(doc,dim)))return false;
-        if(doc.sections().size()!=dim.sections())return false;
-        var registry=VanillaWorldRegistries.v26_4_1();
-        for(int y=dim.minY()>>4;y<dim.maxY()>>4;y++){
-            var section=doc.section(y);
-            if(section.isEmpty()||section.orElseThrow().palette(RuntimePalette.Kind.NOISE_BIOMES,registry.biomes()).isEmpty())return false;
-            section.orElseThrow().validatePalette(RuntimePalette.Kind.BLOCK_STATES,registry.blockStates());
-            section.orElseThrow().validatePalette(RuntimePalette.Kind.BIOMES,registry.biomes());
+                ||!emptyList(fields.get("block_entities"))||!emptyStructures(fields.get("structures")))return false;
+        if(fields.containsKey("retrogen")){
+            if(!markedLateWritable(doc,dim))return false;
+        }else{
+            if(!readyToPromote(doc,true,false,dim)||doc.sections().size()!=dim.sections())return false;
+            var registry=VanillaWorldRegistries.v26_4_1();
+            for(int y=dim.minY()>>4;y<dim.maxY()>>4;y++){
+                var section=doc.section(y);
+                if(section.isEmpty()||section.orElseThrow().palette(RuntimePalette.Kind.NOISE_BIOMES,registry.biomes()).isEmpty())return false;
+                section.orElseThrow().validatePalette(RuntimePalette.Kind.BLOCK_STATES,registry.blockStates());
+                section.orElseThrow().validatePalette(RuntimePalette.Kind.BIOMES,registry.biomes());
+            }
         }
         // Proto chunks scheduled work without delays. Do not normalize an unknown saved delay here.
         for(String key:List.of("block_ticks","fluid_ticks"))if(fields.get(key) instanceof ListTag rows)

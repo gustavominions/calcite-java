@@ -25,7 +25,7 @@ import java.util.concurrent.locks.LockSupport;
 public final class ChicoryCallStartFixture {
     private static final String ID="call-start";
     private static final long DELAY=100_000_000L;
-    private record Seen(long began,long entry,long beforeGuest,byte[] output,int logs,String failure){}
+    private record Seen(long began,long entry,long beforeGuest,long cpuStart,long cpuBefore,byte[] output,int logs,String failure){}
     private static void check(boolean ok,String detail){if(!ok)throw new AssertionError(detail);}
 
     public static void main(String[] args)throws Exception {
@@ -34,25 +34,53 @@ public final class ChicoryCallStartFixture {
     public static void run(byte[] module)throws Exception {
         check(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(module))
                 .equals("9d5344fd6ac9436267ad209a3047139baec0372c72d14df665e7ef5b1b8fc5b4"),"trusted fixture bytes");
-        var baseline=exercise(module,false);
-        var candidate=exercise(module,true);
-        check(baseline.size()==3&&candidate.size()==3,"three ordinary turns per backend");
+        var baseline=exercise(module,false,false);
+        var candidate=exercise(module,true,true);
+        var unmeasured=exercise(module,true,false);
+        check(baseline.size()==3&&candidate.size()==3&&unmeasured.size()==3,"three ordinary turns per backend");
         for(int i:new int[]{0,2}){
             check(Arrays.equals(candidate.get(i).output,baseline.get(i).output)&&candidate.get(i).logs==baseline.get(i).logs
                     &&candidate.get(i).failure==null,"fresh real return");
+            check(Arrays.equals(unmeasured.get(i).output,baseline.get(i).output)&&unmeasured.get(i).logs==baseline.get(i).logs
+                    &&unmeasured.get(i).failure==null,"fresh unmeasured return");
         }
         var old=baseline.get(1);var timed=candidate.get(1);
         check(old.beforeGuest-old.began>=DELAY&&timed.beforeGuest-timed.began>=DELAY,"same pre-store delay");
         check(old.output.length>0&&old.logs==1&&old.failure==null,"fuel-only default unchanged");
-        check(timed.output.length==0&&timed.logs==0&&timed.failure!=null
-                &&timed.failure.contains("plugin call wall budget exceeded"),"aged guard fault before guest");
+        check(timed.output.length==0&&timed.logs==0&&timed.failure!=null,"aged guard fault before guest");
+        check(old.cpuStart==-1&&old.cpuBefore==-1,"default did not request CPU sampling");
+        checkDiagnostic(timed);
+        var unavailable=unmeasured.get(1);
+        check(unavailable.cpuStart==-1&&unavailable.cpuBefore==-1&&unavailable.output.length==0&&unavailable.logs==0
+                &&"plugin call wall budget exceeded".equals(unavailable.failure),"unavailable CPU fallback, same wall gate");
+        check(ChicoryEndpoint.rawStoppedWords(11_500_000,10_000_000,11_500_000,50_000_000)
+                .equals("ran past its 10 ms budget: 11.500000 ms on the CPU, 11.500000 ms on the wall clock"),"source CPU words");
+        check(ChicoryEndpoint.rawStoppedWords(100_000,10_000_000,62_000_000,50_000_000)
+                .equals("62.000000 ms on the wall clock / 50 ms, 0.100000 ms on the CPU"),"source wall words");
+        check(ChicoryEndpoint.rawStoppedWords(7_000_000,10_000_000,50_000_000,50_000_000)
+                .equals("ran past its 10 ms budget: 7.000000 ms on the CPU, 50.000000 ms on the wall clock"),"source boundary words");
         check(candidate.get(2).began>timed.beforeGuest,"new invocation start after fault");
         System.out.println("CAL-3233 raw clock: 2/2 fresh candidate echo results exact, delayed default returned, "
-                +"aged candidate stopped before guest, anchor retired and next call fresh; ordinary fuel unchanged");
+                +"aged candidate stopped before guest, anchor retired and next call fresh; unmeasured CPU uses generic wall reason; ordinary fuel unchanged. Actual diagnostic: "+timed.failure);
+    }
+
+    private static void checkDiagnostic(Seen row){
+        if(row.cpuStart<0||row.cpuBefore<0){
+            check(row.failure.equals("plugin call wall budget exceeded"),"unavailable CPU must not invent times");
+            return;
+        }
+        var wall=java.util.regex.Pattern.compile("([0-9]+\\.[0-9]{6}) ms on the wall clock / 50 ms, ([0-9]+\\.[0-9]{6}) ms on the CPU").matcher(row.failure);
+        var cpu=java.util.regex.Pattern.compile("ran past its 10 ms budget: ([0-9]+\\.[0-9]{6}) ms on the CPU, ([0-9]+\\.[0-9]{6}) ms on the wall clock").matcher(row.failure);
+        double wallMs,cpuMs;
+        if(wall.matches()){wallMs=Double.parseDouble(wall.group(1));cpuMs=Double.parseDouble(wall.group(2));check(cpuMs<=10,"wall branch spent CPU");}
+        else if(cpu.matches()){cpuMs=Double.parseDouble(cpu.group(1));wallMs=Double.parseDouble(cpu.group(2));check(cpuMs>10||wallMs<=50,"CPU words branch");}
+        else throw new AssertionError("measured diagnostic missing: "+row.failure);
+        check(wallMs>=100&&(long)Math.rint(wallMs*1e6)>=row.beforeGuest-row.began-1,"actual wall clock, same guard start");
+        check(cpuMs>=0&&(long)Math.rint(cpuMs*1e6)>=row.cpuBefore-row.cpuStart-1,"actual CPU clock, same guard start");
     }
 
     @SuppressWarnings("try")
-    private static List<Seen> exercise(byte[] wasm,boolean timed)throws Exception {
+    private static List<Seen> exercise(byte[] wasm,boolean timed,boolean measureCpu)throws Exception {
         var data=Files.createTempDirectory("calcite-call-start");
         var seen=new ArrayList<Seen>();var errors=new ArrayList<String>();
         var retained=new ArrayList<CalciteV1Core>();
@@ -62,21 +90,22 @@ public final class ChicoryCallStartFixture {
             return new CalciteV1PluginRuntime.Module(){
                 @Override public int abiVersion()throws Exception{return backend.abiVersion();}
                 @Override public boolean bind()throws Exception{return backend.bind();}
+                @Override public boolean measureCallThreadCpu(){return measureCpu&&backend.measureCallThreadCpu();}
                 @Override public int onLoad(CalciteV1.ContextToken token,CalciteV1Core core)throws Exception{
                     check(System.nanoTime()-core.managedCallStartNanos()>=0,"real load anchor");
                     return backend.onLoad(token,core);
                 }
                 @Override public int onCall(CalciteV1.ContextToken token,int kind,long target,int count,CalciteV1Core core)throws Exception{
-                    long began=core.managedCallStartNanos(),entry=System.nanoTime();
+                    long began=core.managedCallStartNanos(),cpuStart=core.managedCallCpuStartNanos(),entry=System.nanoTime();
                     check(entry-began>=0,"guard starts before store");
                     if(target==2)while(System.nanoTime()-entry<DELAY){
                         LockSupport.parkNanos(DELAY-(System.nanoTime()-entry));
                     }
-                    long before=System.nanoTime();String failure=null;
+                    long before=System.nanoTime(),cpuBefore=cpuStart<0?-1:CalciteV1Core.currentThreadCpuNanos();String failure=null;
                     try{return backend.onCall(token,kind,target,count,core);}
                     catch(RuntimeException e){failure=e.getMessage();throw e;}
                     finally{
-                        if(target!=0)seen.add(new Seen(began,entry,before,core.output(),core.logs().size(),failure));
+                        if(target!=0)seen.add(new Seen(began,entry,before,cpuStart,cpuBefore,core.output(),core.logs().size(),failure));
                         retained.add(core);
                     }
                 }
@@ -105,9 +134,12 @@ public final class ChicoryCallStartFixture {
             for(var core:retained){
                 try{core.managedCallStartNanos();throw new AssertionError("retired clock anchor exposed");}
                 catch(IllegalStateException expected){check(expected.getMessage().contains("not live"),"retired anchor");}
+                try{core.managedCallCpuStartNanos();throw new AssertionError("retired CPU anchor exposed");}
+                catch(IllegalStateException expected){check(expected.getMessage().contains("not live"),"retired CPU anchor");}
             }
             check(host.plugins().getFirst().enabled(),"one candidate fault follows same fault policy");
-            check(errors.stream().anyMatch(s->s.contains("plugin call wall budget exceeded"))==timed,"same owner fault report");
+            check(errors.stream().anyMatch(s->s.contains("callback failed"))==timed,"same owner fault report");
+            if(timed)check(errors.stream().anyMatch(s->s.endsWith(seen.get(1).failure)),"actual diagnostic reaches owner fault log");
         }finally{try(var paths=Files.walk(data)){for(var path:paths.sorted(java.util.Comparator.reverseOrder()).toList())Files.delete(path);}}
         return seen;
     }

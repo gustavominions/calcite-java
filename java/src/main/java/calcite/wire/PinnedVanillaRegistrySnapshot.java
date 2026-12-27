@@ -100,6 +100,25 @@ public final class PinnedVanillaRegistrySnapshot {
         return Map.copyOf(result);
     }
     public boolean verifiedExport(){return verified;}
+    /** Narrow typed metadata from the actual verified synchronized table.
+     * The ordinary simulation also compares it with the official local
+     * bundle before it admits any stock painting geometry. */
+    public record PaintingDimensions(int width,int height){}
+    public Map<String,PaintingDimensions> paintingDimensions()throws IOException{
+        if(!verified)return Map.of();
+        int slot=REGISTRY_ORDER.indexOf("minecraft:painting_variant");
+        var data=ConfigurationPackets.readRegistry(complete.get(slot));
+        if(!data.id().equals("minecraft:painting_variant"))return Map.of();
+        var out=new LinkedHashMap<String,PaintingDimensions>();
+        for(var entry:data.entries()){
+            if(!(entry.data() instanceof NbtCodec.CompoundTag row)||
+                    !(row.children().get("width") instanceof NbtCodec.IntTag width)||
+                    !(row.children().get("height") instanceof NbtCodec.IntTag height)||
+                    width.value()<1||height.value()<1||width.value()>16||height.value()>16)return Map.of();
+            if(out.put(entry.id(),new PaintingDimensions(width.value(),height.value()))!=null)return Map.of();
+        }
+        return Map.copyOf(out);
+    }
     List<ConfigurationPackets.KnownPack> knownPacks() { return CORE; }
     byte[] offerPacket() { return offer.clone(); }
     public byte[] tagPacket() { return tags.clone(); }

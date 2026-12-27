@@ -32,6 +32,7 @@ final class EnvironmentAssets {
     record Dimension(Map<?,?> attributes, List<Map<?,?>> timelines) {}
 
     private final Map<String,Map<?,?>> songs = new HashMap<>();
+    private final Map<String,Map<?,?>> paintings = new HashMap<>();
     private final Map<String,Map<?,?>> dimensions = new HashMap<>();
     private final Map<String,Map<?,?>> timelines = new HashMap<>();
     private final Map<String,Map<?,?>> tags = new HashMap<>();
@@ -84,6 +85,7 @@ final class EnvironmentAssets {
                 else if (name.startsWith("timeline/")) result.read(result.timelines,name,"timeline/",zip);
                 else if (name.startsWith("tags/timeline/")) result.read(result.tags,name,"tags/timeline/",zip);
                 else if (name.startsWith("jukebox_song/")) result.read(result.songs,name,"jukebox_song/",zip);
+                else if (name.startsWith("painting_variant/")) result.read(result.paintings,name,"painting_variant/",zip);
                 else if (name.startsWith("dimension_type/")) result.read(result.dimensions,name,"dimension_type/",zip);
             }
         }
@@ -162,6 +164,19 @@ final class EnvironmentAssets {
         if (COMMAND_REGISTRIES.contains(registry))
             commandNames.computeIfAbsent("minecraft:"+registry,key -> new HashSet<>())
                     .add("minecraft:"+entry.substring(at+1));
+    }
+
+    Map<String,EnvironmentOracle.StockPaintingSize> stockPaintingSizes(){
+        var out=new HashMap<String,EnvironmentOracle.StockPaintingSize>();
+        for(var entry:paintings.entrySet()){
+            var fields=entry.getValue();
+            if(!(fields.get("width") instanceof JsonReader.NumberToken w)||
+                    !(fields.get("height") instanceof JsonReader.NumberToken h))
+                throw new IllegalStateException("missing verified painting dimensions: "+entry.getKey());
+            out.put(entry.getKey(),new EnvironmentOracle.StockPaintingSize(Integer.parseInt(w.text()),Integer.parseInt(h.text())));
+        }
+        if(!out.keySet().equals(entryNames("minecraft:painting_variant")))throw new IllegalStateException("incomplete verified stock painting table");
+        return Map.copyOf(out);
     }
 
     Integer songTicks(String song) {

@@ -47,7 +47,8 @@ public final class ChicoryEndpoint implements AutoCloseable {
     private long fuel;
     // Only the explicit internal ordinary host profile uses a raw monotonic
     // backstop. It is invocation-owned, not an ABI value or an instance floor.
-    private long rawStartedNanos,rawLimitNanos;
+    private long rawStartedNanos,rawLimitNanos,rawBudgetNanos;
+    private long rawCpuStartedNanos=-1;
     private CalciteV1Core active;
     private CalciteV1.ContextToken token;
     private long serial;
@@ -167,6 +168,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         private State state = State.NEW;
         Backend(ChicoryEndpoint endpoint) { this.endpoint = endpoint; }
         @Override public int abiVersion() { return endpoint.abi; }
+        @Override public boolean measureCallThreadCpu(){return endpoint.rawTimed;}
         @Override public int onLoad(CalciteV1.ContextToken token, CalciteV1Core core) {
             if (state != State.NEW) throw new IllegalStateException("module already loaded");
             int status = endpoint.guest(StraightLineProfile.LOAD,
@@ -431,8 +433,9 @@ public final class ChicoryEndpoint implements AutoCloseable {
                 // CAL-3233: do not reread the start when the store arms. The
                 // ordinary native 10ms budget has a 50ms minimum backstop;
                 // load/unload 5000ms have 4x room. Existing fuel is untouched.
-                rawStartedNanos=core.managedCallStartNanos();
-                rawLimitNanos=call.phase()==CalciteV1EndpointSession.Phase.CALL?50_000_000L:20_000_000_000L;
+                rawStartedNanos=core.managedCallStartNanos();rawCpuStartedNanos=core.managedCallCpuStartNanos();
+                rawBudgetNanos=call.phase()==CalciteV1EndpointSession.Phase.CALL?10_000_000L:5_000_000_000L;
+                rawLimitNanos=Math.max(4*rawBudgetNanos,50_000_000L);
                 checkRawDeadline();
             }
             long[] args = export.equals(StraightLineProfile.CALL)
@@ -441,12 +444,27 @@ public final class ChicoryEndpoint implements AutoCloseable {
             int status=(int)instance.export(export).apply(args)[0];
             checkRawDeadline();
             return status;
-        } finally { rawLimitNanos=0;rawStartedNanos=0;active = null; token = null; }
+        } finally { rawLimitNanos=0;rawStartedNanos=0;rawBudgetNanos=0;rawCpuStartedNanos=-1;active = null; token = null; }
     }
 
     private void checkRawDeadline(){
-        if(rawLimitNanos!=0&&System.nanoTime()-rawStartedNanos>=rawLimitNanos)
-            throw new IllegalStateException("plugin call wall budget exceeded");
+        if(rawLimitNanos==0)return;
+        long elapsed=System.nanoTime()-rawStartedNanos;
+        if(elapsed<rawLimitNanos)return;
+        long cpu=rawCpuStartedNanos<0?-1:CalciteV1Core.currentThreadCpuNanos();
+        String words=cpu<0||cpu<rawCpuStartedNanos?"plugin call wall budget exceeded":
+                rawStoppedWords(cpu-rawCpuStartedNanos,rawBudgetNanos,elapsed,rawLimitNanos);
+        throw new IllegalStateException(words);
+    }
+
+    // Native Guard.stopped_words for ordinary raw-clock measurements only.
+    // No CPU deadline or CPU fuel ratio is inferred from this diagnostic.
+    static String rawStoppedWords(long spent,long budget,long wall,long backstop){
+        var locale=java.util.Locale.ROOT;
+        double used=spent/1e6,passed=wall/1e6;
+        if(spent>budget||wall<=backstop)
+            return String.format(locale,"ran past its %d ms budget: %.6f ms on the CPU, %.6f ms on the wall clock",budget/1_000_000,used,passed);
+        return String.format(locale,"%.6f ms on the wall clock / %d ms, %.6f ms on the CPU",passed,backstop/1_000_000,used);
     }
 
     private int imported(Instance caller, int fid, long[] args) {

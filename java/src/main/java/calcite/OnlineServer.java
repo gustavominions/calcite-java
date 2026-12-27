@@ -68,6 +68,7 @@ final class OnlineServer {
           [--record-replay NEW_FILE]
           [--rescue-journal DIR] [--rescue-journal-max-mb MIB]
           [--chat-keys PEM_FILE]
+          [--local-plugin-pack ZIP --local-plugin-pack-sha1 SHA1]
         Assets directory must contain registry-wire-779.bin, surface.json.gz, carvers.json.gz,
         features.gz, structures.json.gz, server-26.4.1.jar, recipe-properties.tsv,
         stonecutter.tsv and recipe-book.tsv. The world must already exist unless
@@ -75,6 +76,9 @@ final class OnlineServer {
         --create-flat-seed creates a classic flat world without structures. Both require a new path.
         --bonus-chest adds the initial bonus chest when creating a world.
         Online authentication requires access to the Mojang session service.
+        An explicit local plugin pack is optional: its pinned lowercase SHA-1 and local ZIP must
+        match on every start, using numeric loopback with a fixed port. It cannot be combined with
+        a configured resource-pack URL or recording. No remote pack is uploaded or downloaded.
         --chat-keys enables secure chat using operator-supplied PEM RSA service public keys.
         Recording creates a new file containing Play input, including player chat.
         The recording covers owner events and is not a complete online replay.
@@ -96,10 +100,11 @@ final class OnlineServer {
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
-                           Map<UUID,Integer> operators) {}
+                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1) {}
 
     private static Options options(String[] args) {
-        Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null;
+        Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null, localPluginPack = null;
+        String localPluginPackSha1 = null;
         long rescueMiB = 256;
         Long createSeed = null, createFlatSeed = null;
         String host = "127.0.0.1";
@@ -126,6 +131,8 @@ final class OnlineServer {
                 case "--assets" -> assets = Path.of(value);
                 case "--record-replay" -> recordReplay = Path.of(value);
                 case "--chat-keys" -> chatKeys = Path.of(value);
+                case "--local-plugin-pack" -> localPluginPack = Path.of(value);
+                case "--local-plugin-pack-sha1" -> localPluginPackSha1 = value;
                 case "--rescue-journal" -> rescueJournal = Path.of(value);
                 case "--rescue-journal-max-mb" -> rescueMiB = Long.parseLong(value);
                 case "--create-seed" -> createSeed = Long.parseLong(value);
@@ -161,6 +168,10 @@ final class OnlineServer {
         }
         if (world == null || assets == null || port < 0 || port > 65535 || players < 2 || players > 64 || ticks < 1)
             throw new IllegalArgumentException("world, assets or limits invalid");
+        if((localPluginPack==null)!=(localPluginPackSha1==null)
+                ||localPluginPack!=null&&(!localPluginPackSha1.matches("[a-f0-9]{40}")||port==0
+                ||!Set.of("127.0.0.1","::1").contains(host)||recordReplay!=null))
+            throw new IllegalArgumentException("local plugin pack requires both ZIP and lowercase SHA-1, numeric loopback/fixed port and no recording");
         if(createSeed!=null&&createFlatSeed!=null)throw new IllegalArgumentException("choose one world creation seed");
         if(seen.contains("--bonus-chest")&&createSeed==null&&createFlatSeed==null)
             throw new IllegalArgumentException("bonus chest requires a world creation seed");
@@ -176,7 +187,7 @@ final class OnlineServer {
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
-                Map.copyOf(operators));
+                Map.copyOf(operators),localPluginPack,localPluginPackSha1);
     }
 
     static int run(String[] args) {return run(args,null);}
@@ -206,7 +217,11 @@ final class OnlineServer {
                 holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&options.recordReplay==null);
                 if(holder.shouldStop())return 0;
             }
-            serve(options, stopping,status,holder);
+            try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
+                    options.localPluginPack,options.localPluginPackSha1,
+                    new InetSocketAddress(InetAddress.getByName(options.host),options.port))){
+                serve(options, stopping,status,holder,localPack);
+            }
             return 0;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt(); System.err.println("Online server interrupted"); return 1;
@@ -263,7 +278,7 @@ final class OnlineServer {
     }
 
     private static void serve(Options opts, AtomicBoolean stopping,PreparedCohortService.ShutdownStatus shutdown,
-                              LocalServerHolder.ChildControl holder)
+                              LocalServerHolder.ChildControl holder,calcite.wire.LocalPluginPack localPack)
             throws IOException, InterruptedException {
         if (opts.createSeed == null && opts.createFlatSeed == null && !Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
         var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
@@ -275,6 +290,7 @@ final class OnlineServer {
         var publications = new LiveBlockPublications();
         var rate = new TickRate();
         var properties=settings(Path.of("server.properties"));
+        if(localPack!=null)calcite.wire.ServerNetworkSettings.requireLocalPackCompatible(properties);
         var calciteProperties=settings(Path.of("calcite.properties"));
         calcite.config.GpuWorldgenSettings.load(calciteProperties).cpuFallbackNotice().ifPresent(System.err::println);
         int perAddress=pendingConnections(calciteProperties.get("pending-connections-per-address"));
@@ -332,6 +348,7 @@ final class OnlineServer {
             var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.port);
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
                     roster,listing,perAddress,logIps)) {
+                if(localPack!=null)localPack.bind(listener);
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 var observer = new PreparedCohortService.AfterTick() {
                     private final calcite.runtime.StockFunctionCommands functionCommands =
@@ -408,7 +425,8 @@ final class OnlineServer {
                     public int operatorLevel(UUID id) { return opts.operators.getOrDefault(id,0); }
                     @Override public calcite.wire.LoginConfigurationSession.Configuration networkConfiguration(
                             calcite.wire.LoginConfigurationSession.Configuration config)throws IOException {
-                        return calcite.wire.ServerNetworkSettings.load(config,properties,Path.of("codeofconduct"));
+                        return calcite.wire.ServerNetworkSettings.load(config,properties,Path.of("codeofconduct"),
+                                localPack==null?Optional.empty():Optional.of(localPack.offer()));
                     }
                     public Optional<calcite.runtime.PlaySignedChatAudience.Moderation> moderateChat(
                             calcite.wire.AuthenticatedPlayChat.MessageAccepted message) throws IOException {
