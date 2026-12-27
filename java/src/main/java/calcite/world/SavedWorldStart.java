@@ -548,11 +548,17 @@ public final class SavedWorldStart implements AutoCloseable {
             @Override public boolean replaceRaster(int id,calcite.runtime.StockMapScaling.MapData before,
                                                    calcite.runtime.StockMapScaling.MapData after){
                 synchronized(SavedWorldStart.this){
-                    return replaceRaster(id,before,after,java.util.Set.of());
+                    return replaceRaster(id,before,after,java.util.List.of());
                 }
             }
             @Override public boolean replaceRaster(int id,calcite.runtime.StockMapScaling.MapData before,
                     calcite.runtime.StockMapScaling.MapData after,java.util.Set<String> removed){
+                synchronized(SavedWorldStart.this){
+                    return rasterWritable(id,before)&&before.validDryRasterReplacement(after,removed)&&publishFrame(id,after);
+                }
+            }
+            @Override public boolean replaceRaster(int id,calcite.runtime.StockMapScaling.MapData before,
+                    calcite.runtime.StockMapScaling.MapData after,java.util.List<String> removed){
                 synchronized(SavedWorldStart.this){
                     return rasterWritable(id,before)&&before.validDryRasterReplacement(after,removed)&&publishFrame(id,after);
                 }
@@ -673,16 +679,26 @@ public final class SavedWorldStart implements AutoCloseable {
      * handed to the loot condition and no namespace is read at binding. */
     @FunctionalInterface public interface CommandStorageReader {
         CompoundTag read(String namespace,String path)throws IOException;
+        /** Native namespace stamp; -1 for detached/unversioned readers.
+         * A real reader must check its world lease even on a cache hit. */
+        default long namespaceStamp(String namespace,String path)throws IOException{return -1;}
     }
     public synchronized CommandStorageReader commandStorageReader()throws IOException {
         var storage=stockCommandStorage(root);
-        return storage::read;
+        return new CommandStorageReader(){
+            public CompoundTag read(String namespace,String path)throws IOException{return storage.read(namespace,path);}
+            public long namespaceStamp(String namespace,String path)throws IOException{return storage.namespaceStamp(namespace,path);}
+        };
     }
 
     public final class StockCommandStorage {
-        private record Namespace(WorldTimeFiles.Image source,CompoundTag payload,CompoundTag contents) {}
+        private record Namespace(WorldTimeFiles.Image source,CompoundTag payload,CompoundTag contents,long stamp) {
+            Namespace stamped(long next){return new Namespace(source,payload,contents,next);}
+        }
+        private static final CompoundTag EMPTY=new CompoundTag(Map.of());
         private final Thread owner=Thread.currentThread();
         private final Map<String,Namespace> namespaces=new HashMap<>();
+        private long stamps;
         private StockCommandStorage(){}
 
         private void check(String namespace,String path)throws IOException{
@@ -699,55 +715,102 @@ public final class SavedWorldStart implements AutoCloseable {
             if(prior!=null)return prior;
             var file=directory("data/"+namespace,false).resolve("command_storage.dat");
             var image=WorldTimeFiles.Image.capture(file);
-            CompoundTag payload=image.bytes()==null?new CompoundTag(Map.of()):readData(file,true,"command_storage");
+            CompoundTag payload=image.bytes()==null?EMPTY:readData(file,true,"command_storage");
             Tag raw=payload.children().get("contents");
             if(raw==null&&image.bytes()!=null)throw new IOException("saved command storage lacks contents");
             if(raw!=null&&!(raw instanceof CompoundTag))throw new IOException("invalid saved command storage contents");
-            var contents=raw instanceof CompoundTag rows?rows:new CompoundTag(Map.of());
+            var contents=raw instanceof CompoundTag rows?rows:EMPTY;
             // Preserve unfamiliar or malformed files rather than saving a partial
             // interpretation of a namespace over its original data.
             for(var entry:contents.children().entrySet())
                 if(!entry.getKey().matches("[a-z0-9/_.-]+")||!(entry.getValue() instanceof CompoundTag))
                     throw new IOException("unsupported saved command storage entry");
             image.verify();
-            var found=new Namespace(image,payload,contents);
+            // Native read() stamps a present namespace, but not a missing
+            // file that was merely looked for. Keep its absent-cache stamp 0.
+            long stamp=image.bytes()==null?0:(stamps=Math.addExact(stamps,1));
+            var found=new Namespace(image,payload,contents,stamp);
             namespaces.put(namespace,found);
             return found;
         }
-
+        private CompoundTag value(Namespace state,String path){
+            return state.contents().children().get(path) instanceof CompoundTag tag?tag:EMPTY;
+        }
         public CompoundTag read(String namespace,String path)throws IOException{
-            synchronized(SavedWorldStart.this){
-                check(namespace,path);
-                var rows=load(namespace).contents();
-                return rows.children().get(path) instanceof CompoundTag value?value:new CompoundTag(Map.of());
-            }
+            synchronized(SavedWorldStart.this){check(namespace,path);return value(load(namespace),path);}
+        }
+        private long namespaceStamp(String namespace,String path)throws IOException{
+            synchronized(SavedWorldStart.this){check(namespace,path);return load(namespace).stamp();}
         }
 
-        public void write(String namespace,String path,CompoundTag value)throws IOException{
+        /** One owned path-edit cut; the immutable before-image is never lent
+         * as mutable data. Native change() bumps its held namespace even on
+         * an unsuccessful or no-op attempt. The durable Java edit remains staged. */
+        public final class Change {
+            private final StockCommandStorage storage=StockCommandStorage.this;
+            private final String namespace,path;
+            private final Namespace before;
+            private final boolean held;
+            private boolean consumed;
+            private Change(String namespace,String path,Namespace before,boolean held){
+                this.namespace=namespace;this.path=path;this.before=before;this.held=held;
+            }
+            public CompoundTag before(){return value(before,path);}
+        }
+        public Change beginChange(String namespace,String path)throws IOException{
             synchronized(SavedWorldStart.this){
-                check(namespace,path);
-                var prior=load(namespace);
-                var rows=new LinkedHashMap<>(prior.contents().children());
-                if(value.children().isEmpty())rows.remove(path);
-                else rows.put(path,value);
-                var contents=new CompoundTag(rows);
-                if(contents.equals(prior.contents()))return;
-                var fields=new LinkedHashMap<>(prior.payload().children());
-                fields.put("contents",contents);
-                var next=new CompoundTag(fields);
-                var publication=new SavePublication();
-                try{
-                    var image=WorldTimeFiles.writeSavedData(prior.source(),next,stages->{
-                        publication.part=SaveWriteUncertain.Part.COMMAND_STORAGE;
-                        rescueStages(stages);
-                    });
-                    namespaces.put(namespace,new Namespace(image,next,contents));
-                }catch(IOException|RuntimeException failure){
-                    if(publication.part==null)throw failure;
-                    var uncertain=new SaveWriteUncertain(publication.part,failure);
-                    uncertainSave=uncertain;
-                    throw uncertain;
-                }
+                check(namespace,path);var prior=load(namespace);
+                boolean held=prior.contents().children().containsKey(path);
+                if(held){prior=prior.stamped(stamps=Math.addExact(stamps,1));namespaces.put(namespace,prior);}
+                return new Change(namespace,path,prior,held);
+            }
+        }
+        public void finishChange(Change cut,CompoundTag value,int count,boolean always)throws IOException{
+            synchronized(SavedWorldStart.this){
+                check(cut.namespace,cut.path);
+                if(cut.storage!=this||cut.consumed||namespaces.get(cut.namespace)!=cut.before||count<0)
+                    throw new IOException("stale command storage change cut");
+                cut.consumed=true;
+                if(count==0&&!always)return;
+                // Native held change increments once at begin; a missing
+                // target calls set() only for a change or always=true.
+                publish(cut.namespace,cut.path,value,cut.before,!cut.held);
+            }
+        }
+        /** Native root set() at this existing physical owner. Even an identical
+         * accepted value gets a local stamp; no new disk write is necessary. */
+        public void write(String namespace,String path,CompoundTag value)throws IOException{
+            synchronized(SavedWorldStart.this){check(namespace,path);publish(namespace,path,value,load(namespace),true);}
+        }
+        private void publish(String namespace,String path,CompoundTag value,Namespace prior,boolean stampOnAccept)throws IOException{
+            // Calculate before publishing; a failed durable set never advances
+            // its committed image or the new set stamp. A path-attempt stamp
+            // already taken at begin remains conservative and invalidates loans.
+            long stamp=stampOnAccept?Math.addExact(stamps,1):prior.stamp();
+            var rows=new LinkedHashMap<>(prior.contents().children());
+            if(value.children().isEmpty())rows.remove(path);
+            else rows.put(path,value);
+            var contents=new CompoundTag(rows);
+            if(contents.equals(prior.contents())){
+                if(stampOnAccept){stamps=stamp;namespaces.put(namespace,prior.stamped(stamp));}
+                return;
+            }
+            var fields=new LinkedHashMap<>(prior.payload().children());
+            fields.put("contents",contents);
+            var next=new CompoundTag(fields);
+            var publication=new SavePublication();
+            try{
+                var image=WorldTimeFiles.writeSavedData(prior.source(),next,stages->{
+                    publication.part=SaveWriteUncertain.Part.COMMAND_STORAGE;
+                    rescueStages(stages);
+                });
+                if(stampOnAccept)stamps=stamp;
+                namespaces.put(namespace,new Namespace(image,next,contents,stamp));
+            }catch(IOException|RuntimeException failure){
+                if(publication.part==null)throw failure;
+                var uncertain=new SaveWriteUncertain(publication.part,failure);
+                uncertainSave=uncertain;
+                throw uncertain;
             }
         }
     }

@@ -26,6 +26,7 @@ import static calcite.wire.NbtCodec.*;
 final class RescueJournalPlan {
     private static final int VERSION = MinecraftProtocol.DATA_VERSION;
     static final String CLOCK_LEVEL="level.dat", CLOCK_BACKUP="level.dat_old", CLOCK_BANK="data/minecraft/world_clocks.dat";
+    static final String TIMED_OVERSIZED_COMMAND="data/minecraft/command_storage.dat";
     static final String WEATHER_BANK="data/minecraft/weather.dat", RULES_BANK="data/minecraft/game_rules.dat";
     private static final Set<String> CLOCK_PAIR=Set.of(CLOCK_LEVEL,CLOCK_BANK),WEATHER_PAIR=Set.of(CLOCK_LEVEL,WEATHER_BANK),RULES_PAIR=Set.of(CLOCK_LEVEL,RULES_BANK);
     private static boolean pairedMetadata(Set<String> keys){return keys.equals(CLOCK_PAIR)||keys.equals(WEATHER_PAIR)||keys.equals(RULES_PAIR)
@@ -292,7 +293,9 @@ final class RescueJournalPlan {
         }
         if(timedPastMark!=null&&!timedOversizedSeen.isEmpty()&&(!timedOversizedSeen.equals(oversized.keySet())
                 ||!latest.keySet().containsAll(oversized.keySet())
-                ||latest.values().stream().anyMatch(row->row.target.kind!=Kind.TERRAIN||!ordinaryTimedOversizedFolder(row.target.folder))))
+                ||latest.entrySet().stream().anyMatch(row->!(row.getValue().target.kind==Kind.TERRAIN
+                        &&ordinaryTimedOversizedFolder(row.getValue().target.folder))
+                        &&!row.getKey().equals(TIMED_OVERSIZED_COMMAND))))
             throw unsupportedMark(previous.name,timedPastMark);
         if(timedPastMark!=null&&latest.keySet().stream().anyMatch(RescueJournalPlan::pairedMetadataKey)
                 &&(!pairedMetadata(latest.keySet())||timedClockBackupDigest==null))

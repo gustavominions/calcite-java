@@ -83,7 +83,22 @@ static const char* ref(Node* nodes,cx_i32 n){return n<0?"~":nodes[n].key+7;}
 int main(void){
     char op,at[64],key[64];cx_jtable m={0};
     for(int step=1;scanf(" %c %63s",&op,at)==2;step++){
+        char checked[257][64];int nchecked=0;
         if(op=='R')reload(&m);
+        else if(op=='C'){
+            // Native check_banners first gathers every key of this
+            // physical column in *current* JavaHashMap iteration order.
+            int x,z;assert(sscanf(at,"%d,%d",&x,&z)==2);
+            Node* nodes=m.nodes;
+            for(cx_u32 b=0;b<m.cap;b++)
+                for(cx_i32 i=cx_jt_first(m.heads[b]);i>=0;i=nodes[i].next){
+                    int bx,by,bz;assert(sscanf(nodes[i].key+7,"%d,%d,%d",&bx,&by,&bz)==3);
+                    if(bx==x&&bz==z)strcpy(checked[nchecked++],nodes[i].key);
+                }
+            // Only after the complete group has been observed do
+            // removals occur; another column sees the updated tree.
+            for(int i=0;i<nchecked;i++)remove_key(&m,checked[i]);
+        }
         else{
             int n=snprintf(key,sizeof key,"banner-%s",at);assert(n>0&&n<(int)sizeof(key));
             if(op=='+')put(&m,key);
@@ -102,6 +117,9 @@ int main(void){
                 printf(" %s:%s:%s:%s:%d",ref(nodes,i),ref(nodes,t[i].parent),ref(nodes,t[i].left),
                         ref(nodes,t[i].right),(int)t[i].red);
             }
+        }
+        if(op=='C'){
+            printf(" @");for(int i=0;i<nchecked;i++)printf(" %s",checked[i]+7);
         }
         puts("");
     }

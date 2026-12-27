@@ -175,7 +175,25 @@ public final class StockStorageLootLensOwnerTest {
                     checkDrop(mining,world,items,pos,ANDESITE,"apple");expected.add("apple");
                     checkDrop(mining,world,items,pos,STONE,"stick");expected.add("stick");
                     eq(Files.exists(root.resolve("data/lent/command_storage.dat")),false);
+                    // Compile the real selected block table with a counted view
+                    // of the same actual stamped saved namespace reader. Stable
+                    // repeats keep the native lent value, not a detached fixture.
+                    var actualReader=save.commandStorageReader();var lensReads=new java.util.concurrent.atomic.AtomicInteger();
+                    var counted=new SavedWorldStart.CommandStorageReader(){
+                        public CompoundTag read(String namespace,String path)throws java.io.IOException{lensReads.incrementAndGet();return actualReader.read(namespace,path);}
+                        public long namespaceStamp(String namespace,String path)throws java.io.IOException{return actualReader.namespaceStamp(namespace,path);}
+                    };
+                    var lentLoot=loot.withSelectedStorageBlockLoot(save.dataPacks(),counted,save.scoreReader());
+                    var noLoanDraw=new java.util.Random(1){@Override protected int next(int bits){throw new AssertionError("selected storage value drew RNG");}};
+                    eq(StockItemData.name(lentLoot.drops(STONE,pick,noLoanDraw).getFirst().item()),"minecraft:stick");
+                    int firstLoan=lensReads.get();if(firstLoan<=0)throw new AssertionError("no actual first lens read");
+                    for(int i=0;i<32;i++)eq(StockItemData.name(lentLoot.drops(STONE,pick,noLoanDraw).getFirst().item()),"minecraft:stick");
+                    eq(lensReads.get(),firstLoan);
                     save.rescueTick(1);set(storage,"data modify storage lent:box v set value 1");
+                    eq(StockItemData.name(lentLoot.drops(STONE,pick,noLoanDraw).getFirst().item()),"minecraft:emerald");
+                    int nextLoan=lensReads.get();if(nextLoan<=firstLoan)throw new AssertionError("namespace stamp failed to refresh lens");
+                    for(int i=0;i<32;i++)eq(StockItemData.name(lentLoot.drops(STONE,pick,noLoanDraw).getFirst().item()),"minecraft:emerald");
+                    eq(lensReads.get(),nextLoan);
                     checkDrop(mining,world,items,pos,STONE,"emerald");expected.add("emerald");
                     save.rescueTick(2);set(storage,"data modify storage lent:box v set value 2");
                     checkDrop(mining,world,items,pos,STONE,"diamond");expected.add("diamond");

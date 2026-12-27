@@ -252,10 +252,35 @@ final class StockLockedMapDelivery {
         }
     }
     private boolean dryEligible(MapStack row,StockMapScaling.MapData map,Carrier carrier){
+        var index=map.contents().bannerIndex();
         return carrier.dry!=null&&map.dryRasterSource()&&row.target()==null&&!row.unsupportedNamed()&&
+                (index==null||index.listOnly()||treeDrawOwner(row.id(),map,carrier))&&
                 (!observedPhysicalFrameMaps.contains(row.id())||
                         managedFrameHistory.contains(row.id())&&!pendingFrameObservations.containsKey(row.id())&&
                                 managedDrawOwners(row.id(),map));
+    }
+    /** New tree-backed live drawing is limited to the already
+     * registered ordinary carrier and matching physical draw guard,
+     * with the exact existing local banner-check capability. */
+    private boolean treeDrawOwner(int id,StockMapScaling.MapData data,Carrier carrier){
+        if(!compatibleDrawingCarrier(id,data,carrier)||!ordinaryDrawOwners(id,data))return false;
+        if(!treeGuard(data,carrier)||!literalBoundaryCarrier(carrier,id))return false;
+        var held=state.get(id);
+        if(held!=null&&(held.partialSavedProjection||held.decorations.containsKey("+")))return false;
+        for(var candidate:carriers){
+            if(candidate.inventory==null||!candidate.inPlay.getAsBoolean())continue;
+            for(var row:ordinary(candidate.inventory.inventory(),TICK,candidate.inventory.selected()))
+                if(row.id()==id&&(row.item()!=FILLED_MAP||row.target()!=null||row.unsupportedNamed()))return false;
+            if(possibleHandDraw(id,data,candidate.inventory,candidate.inPlay,candidate::pose)&&!treeGuard(data,candidate))return false;
+        }
+        return true;
+    }
+    private boolean treeGuard(StockMapScaling.MapData data,Carrier carrier){
+        if(carrier.dry==null||!data.dimension().equals("minecraft:the_nether")&&!carrier.dry.bannerChecks())return false;
+        var pose=carrier.pose();if(pose==null)return false;
+        for(var guard:frameDrawGuards)
+            if(guard.inventory==carrier.inventory&&guard.active.getAsBoolean()&&pose.equals(validPose(guard.pose.get())))return true;
+        return false;
     }
     private boolean draw(MapState held,Carrier carrier,MapStack row){
         if(held.data.locked()||!row.hand())return true;
@@ -268,7 +293,7 @@ final class StockLockedMapDelivery {
         var cut=StockDryMapRaster.draw(held.data,held.colors,pose,step,carrier.dry);
         if(cut==null)return false;
         if(!cut.dirty())return true;
-        var removed=Set.copyOf(cut.removed());
+        var removed=cut.removed(); // source column order is significant for native tree bins
         var before=held.data;var after=before.withDryRaster(cut.colors(),removed);
         if(after==null||!maps.replaceRaster(held.id,before,after,removed))return false;
         held.data=after;held.colors=cut.colors();
@@ -370,6 +395,8 @@ final class StockLockedMapDelivery {
         }
         for(var c:carriers){
             if(c.inventory!=actor||held.find(c)==null||!compatibleDrawingCarrier(id,before,c))continue;
+            var index=after.contents().bannerIndex();
+            if(index!=null&&!index.listOnly()&&!treeDrawOwner(id,after,c))continue;
             var pose=c.pose();boolean matched=false;
             for(var guard:frameDrawGuards)if(guard.inventory==actor&&guard.active.getAsBoolean()&&
                     pose.equals(validPose(guard.pose.get()))){matched=true;break;}

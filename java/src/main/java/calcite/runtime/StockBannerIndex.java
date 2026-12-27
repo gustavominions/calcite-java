@@ -71,9 +71,14 @@ record StockBannerIndex(int capacity,List<CompoundTag> rows,List<TreeBin> trees)
     }
     StockBannerIndex remove(Set<String> keys){
         if(keys.isEmpty())return this;
-        // The current tree owner is an actual locked single-banner
-        // mutation; raster's multi-removal order has not been widened.
+        // An unordered multi-key request cannot prove tree history.
         if(!listOnly()&&keys.size()!=1)return null;
+        return removeOrdered(List.copyOf(keys));
+    }
+    /** Native check_banners collects one physical column's keys in
+     * current bin-chain order, then removes them in that exact order. */
+    StockBannerIndex removeOrdered(List<String> keys){
+        if(keys.isEmpty())return this;
         var table=new StockBannerTreeTable(this);
         for(var key:keys)if(!table.remove(key))return null;
         return table.freeze();

@@ -193,6 +193,15 @@ final class StockRescueReplay implements AutoCloseable {
                     if(row.beforeDigest()==null||!row.beforeDigest().equals(SavedWorldWritePlan.digest(read(row.path))))
                         throw new IOException("native timed metadata bank changed after its before-image: "+row.path);
                 }
+                if(ready.plan.timedOversized()){
+                    // The one admitted saved-data target is the existing
+                    // minecraft command-storage file. Before its first
+                    // publication, every inline terrain endpoint still
+                    // has the exact prepared raw body and stock pin.
+                    verifyPendingTimedOversized(ready);
+                    if(row.beforeDigest()==null||!row.beforeDigest().equals(SavedWorldWritePlan.digest(read(row.path))))
+                        throw new IOException("native mixed timed oversized command storage changed after its before-image: "+row.path);
+                }
                 replace(row.path, row.bytes);
                 fileWrites++;
                 witness.applied(world.relativize(row.path).toString().replace('\\','/'));
@@ -215,8 +224,8 @@ final class StockRescueReplay implements AutoCloseable {
                 for(var edit:planned.chunks)if(edit.changed())before.keep(key.folder.resolve(edit.position.externalFilename()));
             }
             if(ready.plan.timedOversized()){
-                StorageProviderPin.requireAnvil(world);
-                requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),new java.util.HashSet<>());
+                verifyTimedOversizedPins(ready);
+                verifyTimedOversizedFiles(ready);
             }
             recordWrites += publishRegion(key,planned,timestamp,witness);
 
@@ -259,12 +268,37 @@ final class StockRescueReplay implements AutoCloseable {
         return new Report(new Applied(fileWrites,recordWrites),ready.oversized,ready.plan.older());
     }
 
-    private void verifyCompletedTimedOversized(Prepared ready)throws IOException{
+    private void verifyTimedOversizedPins(Prepared ready)throws IOException{
         StorageProviderPin.requireAnvil(world);
         var checked=new java.util.HashSet<Path>();
+        for(var key:ready.regions.keySet())
+            requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),checked);
+    }
+
+    private void verifyTimedOversizedFiles(Prepared ready)throws IOException{
+        for(var row:ready.files)if(!Arrays.equals(row.bytes(),read(row.path())))
+            throw new IOException("native mixed timed oversized command storage changed: "+row.path());
+    }
+
+    private void verifyPendingTimedOversized(Prepared ready)throws IOException{
+        verifyTimedOversizedPins(ready);
         for(var entry:ready.regions.entrySet()){
             var key=entry.getKey();
-            requireAnvilFolder(world,world.relativize(key.folder()).toString().replace('\\','/'),key.folder(),checked);
+            requireDirectories(world,key.folder());requireRegular(key.path());requireUnshared(key.path());
+            try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){
+                if(!region.diagnostics().isEmpty())throw new IOException("native mixed timed oversized region header changed");
+                for(var edit:entry.getValue().chunks())
+                    if(region.isExternal(edit.position())||!Arrays.equals(edit.beforeDigest(),slotDigest(region.readJournalRecord(edit.position()).orElse(null))))
+                        throw new IOException("native mixed timed oversized terrain changed before first file: "+edit.position());
+            }
+        }
+    }
+
+    private void verifyCompletedTimedOversized(Prepared ready)throws IOException{
+        verifyTimedOversizedPins(ready);
+        verifyTimedOversizedFiles(ready);
+        for(var entry:ready.regions.entrySet()){
+            var key=entry.getKey();
             requireDirectories(world,key.folder());
             requireRegular(key.path());requireUnshared(key.path());
             try(var region=AnvilRegionFile.openReadOnly(key.folder(),key.x(),key.z())){

@@ -25,6 +25,9 @@ superseded oversized history, external or missing current
 body, non-terrain or unknown/custom paths, provider pin,
 multi-journal timed cut or -all oversized mark is admitted.
 Earlier ordinary unmarked oversized recovery is unchanged.
+The separately documented mixed command-storage slice now
+admits exactly the existing minecraft command-storage file
+alongside this terrain, with additional cross-file fences.
 
 Initial native header-kept slots suppress the newest oversized
 notice. Earlier headers with strictly newer LastUpdate keep

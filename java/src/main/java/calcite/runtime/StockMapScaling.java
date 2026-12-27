@@ -33,6 +33,13 @@ public final class StockMapScaling implements IntFunction<Integer> {
         default boolean replaceRaster(int id,MapData before,MapData after,Set<String> removed){
             return removed.isEmpty()&&replaceRaster(id,before,after);
         }
+        default boolean replaceRaster(int id,MapData before,MapData after,List<String> removed){
+            // Legacy list-only stores may retain their unordered
+            // interface. A tree update needs its actual ordered CAS.
+            var index=before.contents().bannerIndex();
+            return (index==null||index.listOnly()||removed.size()<=1)&&
+                    replaceRaster(id,before,after,Set.copyOf(removed));
+        }
         default boolean replaceBanner(int id,MapData before,MapData after,calcite.game.BlockPos at,int color,Tag name){return false;}
         default void checkpointFrames()throws java.io.IOException{}
     }
@@ -455,14 +462,18 @@ public final class StockMapScaling implements IntFunction<Integer> {
         }
 
         /** The bounded stock drawing shape. Banner-only stock maps
-         * preserve the exact live native table capacity and list order.
+         * preserve the exact live native table capacity and chain/tree order.
          * A physically framed map retains its separate prior bounds. */
         public boolean dryRasterSource(){
             if(locked||!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
                     contents.marks()!=null)return false;
-            if(contents.frames()==null)return (literalBoundarySource()||canonicalBannerRows())&&
-                    (contents.bannerIndex()!=null&&contents.bannerIndex().listOnly()||
-                    dimension.equals("minecraft:the_nether")&&canonicalFrameBanners());
+            if(contents.frames()==null){
+                if(contents.bannerIndex()!=null&&!contents.bannerIndex().listOnly())
+                    return canonicalLiteralBannerRows(); // canonical <=256, existing raster owner only
+                return (literalBoundarySource()||canonicalBannerRows())&&
+                        (contents.bannerIndex()!=null&&contents.bannerIndex().listOnly()||
+                        dimension.equals("minecraft:the_nether")&&canonicalFrameBanners());
+            }
             if(!tracking||!replaceableFrameSource())return false;
             return contents.banners()==null||dimension.equals("minecraft:the_nether")||bannerCount()<=DEFAULT_BANNER_LIMIT;
         }
@@ -477,26 +488,26 @@ public final class StockMapScaling implements IntFunction<Integer> {
             if(contents.banners()==null||dimension.equals("minecraft:the_nether"))return List.of();
             var rows=(ListTag)packedFrameBanners();
             var out=new ArrayList<StockDryMapRaster.Banner>();
-            for(var raw:rows.elements()){
-                var m=((CompoundTag)raw).children();int[] at=((IntArrayTag)m.get("pos")).value();
-                int color=m.get("color") instanceof StringTag dye?
-                        calcite.wire.ScalarItemStacks.DyeColor.fromSaved(dye.value()).ordinal():0;
-                out.add(new StockDryMapRaster.Banner(bannerKey(at),at[0],at[1],at[2],color,m.get("name")));
-            }
+            for(var raw:rows.elements())out.add(rasterBanner((CompoundTag)raw));
             // Native checks each sampled block dx outer/dz inner,
             // then the matching banner keys in native index order.
             out.sort(java.util.Comparator.comparingInt(StockDryMapRaster.Banner::x)
                     .thenComparingInt(StockDryMapRaster.Banner::z));
             return List.copyOf(out);
         }
-        private StockBannerIndex removedBannerIndex(Set<String> removed){
+        static StockDryMapRaster.Banner rasterBanner(CompoundTag row){
+            var m=row.children();int[] at=((IntArrayTag)m.get("pos")).value();
+            int color=m.get("color") instanceof StringTag dye?
+                    calcite.wire.ScalarItemStacks.DyeColor.fromSaved(dye.value()).ordinal():0;
+            return new StockDryMapRaster.Banner(bannerKey(at),at[0],at[1],at[2],color,m.get("name"));
+        }
+        private StockBannerIndex removedBannerIndex(List<String> removed){
             var index=contents.bannerIndex();
             if(index==null)return removed.isEmpty()?StockBannerIndex.read(packedFrameBanners()):null;
-            return index.remove(removed);
+            return index.removeOrdered(removed);
         }
-        private Tag packedRasterBanners(Set<String> removed){
-            var index=removedBannerIndex(removed);
-            return index==null?packedFrameBanners():index.pack();
+        private boolean unorderedRasterRemovals(Set<String> removed){
+            return contents.bannerIndex()==null||contents.bannerIndex().listOnly()||removed.size()<=1;
         }
         private Tag packedRasterFrames(){
             if(contents.frames()==null)return null;
@@ -507,27 +518,37 @@ public final class StockMapScaling implements IntFunction<Integer> {
             }
             return new ListTag(10,List.copyOf(index.values()));
         }
-        MapData withDryRaster(byte[] pixels){return withDryRaster(pixels,Set.of());}
+        MapData withDryRaster(byte[] pixels){return withDryRaster(pixels,List.of());}
         MapData withDryRaster(byte[] pixels,Set<String> removed){
+            return unorderedRasterRemovals(removed)?withDryRaster(pixels,List.copyOf(removed)):null;
+        }
+        MapData withDryRaster(byte[] pixels,List<String> removed){
             if(!dryRasterSource()||pixels.length!=16384||!validRasterRemovals(removed))return null;
+            var index=removedBannerIndex(removed);if(index==null)return null;
             // The dirty raster or banner removal causes native MapData.pack
             // to enumerate both saved indexes; its separate live decorations
             // are not sorted/deduplicated by this durable transformation.
             return new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,locked,
-                    new SavedContents(new ByteArrayTag(pixels),packedRasterBanners(removed),packedRasterFrames(),null,removedBannerIndex(removed)));
+                    new SavedContents(new ByteArrayTag(pixels),index.pack(),packedRasterFrames(),null,index));
         }
-        private boolean validRasterRemovals(Set<String> removed){
+        private boolean validRasterRemovals(List<String> removed){
             if(removed.isEmpty())return true;
+            if(new HashSet<>(removed).size()!=removed.size())return false;
             var banners=rasterBanners();
             return banners.stream().map(StockDryMapRaster.Banner::key).collect(java.util.stream.Collectors.toSet()).containsAll(removed);
         }
-        public boolean validDryRasterReplacement(MapData next){return validDryRasterReplacement(next,Set.of());}
+        public boolean validDryRasterReplacement(MapData next){return validDryRasterReplacement(next,List.of());}
         public boolean validDryRasterReplacement(MapData next,Set<String> removed){
-            return dryRasterSource()&&next!=null&&next.dryRasterSource()&&validRasterRemovals(removed)&&
+            return unorderedRasterRemovals(removed)&&validDryRasterReplacement(next,List.copyOf(removed));
+        }
+        public boolean validDryRasterReplacement(MapData next,List<String> removed){
+            if(!dryRasterSource()||next==null||!next.dryRasterSource()||!validRasterRemovals(removed))return false;
+            var index=removedBannerIndex(removed);
+            return index!=null&&
                     dimension.equals(next.dimension)&&centerX==next.centerX&&centerZ==next.centerZ&&scale==next.scale&&
                     tracking==next.tracking&&unlimited==next.unlimited&&locked==next.locked&&
-                    Objects.equals(next.contents.banners(),packedRasterBanners(removed))&&
-                    Objects.equals(next.contents.bannerIndex(),removedBannerIndex(removed))&&
+                    Objects.equals(next.contents.banners(),index.pack())&&
+                    Objects.equals(next.contents.bannerIndex(),index)&&
                     Objects.equals(next.contents.frames(),packedRasterFrames());
         }
 
@@ -535,9 +556,12 @@ public final class StockMapScaling implements IntFunction<Integer> {
          * frame/guest rows. Every row has the actual retained native
          * table receipt; no unproved tree or collision-triggered resize. */
         public boolean literalBannerToggleSource(){
-            if(!locked&&!dryRasterSource()||contents.frames()!=null||contents.marks()!=null||
-                    !Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)||
-                    (!canonicalBannerRows()&&!literalBoundarySource())||contents.bannerIndex()==null)return false;
+            return (locked||dryRasterSource())&&contents.frames()==null&&contents.marks()==null&&
+                    Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(dimension)&&
+                    contents.bannerIndex()!=null&&(canonicalLiteralBannerRows()||literalBoundarySource());
+        }
+        private boolean canonicalLiteralBannerRows(){
+            if(!canonicalBannerRows())return false;
             if(contents.banners()!=null)for(var raw:((ListTag)contents.banners()).elements()){
                 var m=((CompoundTag)raw).children();
                 if(m.get("name")!=null&&StockSavedMapDecorations.plainLiteralName(m.get("name"))==null)return false;
@@ -582,9 +606,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
             // A mutation into the 257-row boundary must itself
             // prove the strict source/label/projection shape.
             if(result.bannerCount()>MAX_FRAME_ROWS&&!result.literalBoundarySource())return null;
-            // A tree transition does not widen the established actual
-            // unlocked raster/guard source; multi-removal scan order
-            // is a separate native owner concern.
+            // An unlocked transition retains the same actual raster
+            // shape and registered carrier/guard proof in its owner.
             return !locked&&!result.dryRasterSource()?null:result;
         }
 
@@ -640,7 +663,7 @@ public final class StockMapScaling implements IntFunction<Integer> {
         return store.insertFrame(id,before,after,receipt.anchor(),receipt.entity(),receipt.rotation());
     }
     boolean rasterWritable(int id,MapData data){return store.rasterWritable(id,data);}
-    boolean replaceRaster(int id,MapData before,MapData after,Set<String> removed){return store.replaceRaster(id,before,after,removed);}
+    boolean replaceRaster(int id,MapData before,MapData after,List<String> removed){return store.replaceRaster(id,before,after,removed);}
     boolean frameWritable(int id,MapData data){return store.frameWritable(id,data);}
     boolean replaceFrame(int id,MapData before,MapData after){return store.replaceFrame(id,before,after);}
     public void checkpointFrames()throws java.io.IOException{store.checkpointFrames();}

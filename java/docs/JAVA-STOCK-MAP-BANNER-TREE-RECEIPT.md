@@ -23,9 +23,10 @@ No receipt field is serialized.
 The newly admitted mutation path is the existing actual **locked**
 canonical literal banner-only item-on owner within the existing 256-row
 family. The prior 257th tracked-count boundary remains list-only.
-Current unlocked raster drawing and its multi-banner removal ordering
-stay list-only; the existing managed physical frame source proof does
-not admit a tree. Existing ordinary literal and strict display/copy
+A subsequent bounded unlocked source slice (below) admits exact native
+ordered raster removals and the same existing guarded item-on turn.
+The existing managed physical frame source proof still does not admit
+a tree. Existing ordinary literal and strict display/copy
 source gates, actor inventory, held banner proof, active recipients,
 physical save CAS and checkpoint/rescue remain unchanged. No new read,
 ticket, recipient, frame/guest authority or arbitrary key domain is
@@ -64,3 +65,56 @@ Across four locked physical worlds and the prior cold boundary removal,
 43 actual ITEM_USED. Previous unlocked raster, counted 257th boundary,
 near-limit list-only growth, other marker sources and ordinary gate
 controls remain unchanged.
+
+## native unlocked tree raster and item-on continuation
+
+The same canonical literal banner-only family (at most 256 rows) now
+has native `check_banners` during an actual admitted non-ceiling raster
+turn. The saved index and live decoration order remain independent.
+Native first collects the gone keys of one sampled X/Z column in its
+*current* JavaHashMap iteration order; it then removes those keys in
+that order. A removal may move the root to front or untreeify before
+the next column. The Java staged raster keeps that current immutable
+receipt through each group, then gives the ordered removal sequence
+to the physical map CAS, which applies it again against the exact
+cached before-image and compares both packed rows and tree links.
+Unordered multi-key tree replacement and duplicate keys are refused.
+
+No new recipient or terrain authority is introduced. A tree raster
+requires an existing registered ordinary actual drawing carrier,
+matching active physical draw guard, and the established local
+banner-check capability for non-ceiling terrain. Every potential
+ordinary hand drawer must retain that proof. Guest/explorer/alternate
+map sources, physical frames, rich/dynamic labels, unknown reads and
+the distinct 257-row boundary remain excluded from this extension.
+Any unknown sampled state aborts the complete staged cut; no partial
+marker or raster write reaches the saved map. Existing ceiling raster
+does not check banners, and the receipt remains unchanged on its
+already-supported stock pixel path.
+
+`StockBannerTreeIndexTest --native-raster` uses the same pinned C
+witness. It emits actual current group traversal and every retained
+node's parent/left/right/color before and after native grouped
+removals, exact cold boundaries, and the physical unlocked click
+prefixes (list→tree and tree→tree). Native and Java match **116
+operations, 40,188 bytes**, SHA-256
+`4bb34afe4d8cd247aaf0bfea1ff88b58c4e0f2b0f669d24e0c4a8ae855a6c563`.
+
+Actual End worlds in `StockRasterBannerCheckOwnerTest` sample six
+same-X/Z groups with 26 absent keys and a provably different order
+from filtering the initial tree. One final tree is retained, one is
+untreeified, and both exact two-holder raster and marker deltas,
+ordered CAS, checkpoint and cold rescue are checked. A reversed
+order with distinct resulting receipt, an unordered multi-removal,
+and a duplicate removal are rejected. An actual out-of-height late
+group read aborts without publishing prior group removals; an absent
+guard causes no pixel or banner reads or recipient update.
+
+`StockUnlockedMapBannerRasterUseTest` adds two actual physical
+selected-map clicks into the preexisting guarded owner, creating a
+tree from a ten-collider list and inserting into an existing
+eleven-collider tree. Both keep the exact native receipt through
+drawing, existing two-holder cadence, checkpoint and cold rescue.
+The five physical worlds together execute 25 prior gate refusal
+controls, 120 existing FULL samples, and 90 changed pixels; no new
+authority, tickets, readers or recipients are created.

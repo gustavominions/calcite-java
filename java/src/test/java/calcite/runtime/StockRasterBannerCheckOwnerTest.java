@@ -313,6 +313,115 @@ public final class StockRasterBannerCheckOwnerTest {
             eq(Arrays.equals(cold.contents().colors().value(),expected),true);
         }
     }
+    private static void physicalTree(Path root,boolean keepTree,boolean unknown,boolean noGuard)throws Exception{
+        Files.createDirectories(root);SavedWorldStartTest.setUp(root);StockEndMapRasterOwnerTest.seedEnd(root);
+        var fixture=StockBannerTreeIndexTest.rasterFixture(keepTree);
+        var raw=fixture.raw();
+        if(unknown){
+            // A saved anchor outside the actual held End's legal Y
+            // range is unknown, not evidence of a missing banner.
+            var rows=new ArrayList<>(raw.elements());
+            rows.add(banner(16,300,-14,"red","unknown third column"));
+            raw=new ListTag(10,rows);
+        }
+        var initial=map(BLANK,raw,null);
+        eq(initial.dryRasterSource(),true);eq(initial.managedFrameRasterSource(),false);
+        eq(initial.contents().bannerIndex().listOnly(),false);
+        var expected=BLANK.clone();
+        if(!unknown&&!noGuard){expected[126+127*128]=9;expected[127+126*128]=9;}
+        var file=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
+        Files.write(file,AnvilCompression.GZIP.compress(NbtCodec.writeNamed(new Named("",new CompoundTag(Map.of(
+                "DataVersion",new IntTag(MinecraftProtocol.DATA_VERSION),"data",initial.packedData()))))));
+        byte[] before=Files.readAllBytes(file),after;
+        var journal=Files.createDirectory(root.resolveSibling(root.getFileName()+"-rescue"));
+        try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20);
+            var world=new TicketedStockWorld.MultiDimension(saved,List.of(StockEndMapRasterOwnerTest.spec(root,OVER),
+                    StockEndMapRasterOwnerTest.spec(root,END)))){
+            var level=world.level(END);var tickets=new ArrayList<TicketSavedData.Restored>();
+            for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)tickets.add(new TicketSavedData.Restored(new ChunkPos(x,z),
+                    new ChunkTickets.Ticket(ChunkTickets.Type.PREGEN,33)));
+            level.restoreTickets(tickets);for(var p:level.fullDemand())StockLocalBlockCommandOwnerTest.load(level,p);
+            var demand=Set.copyOf(level.fullDemand());var maps=saved.stockMapScaling();
+            var observed=new ArrayList<String>();var pixels=new ArrayList<String>();
+            StockDryMapRaster.Read read=new StockDryMapRaster.Read(){
+                public boolean bannerChecks(){return true;}
+                public Optional<WorldChunk.DryMapPixel> pixel(String d,int x,int z,int scale){
+                    pixels.add(x+","+z);return d.equals(END)?level.stockMapPixel(x,z,scale):Optional.empty();
+                }
+                public StockDryMapRaster.BannerMatch banner(String d,StockDryMapRaster.Banner b){
+                    eq(d,END);var match=level.stockMapBanner(b);
+                    observed.add(b.key()+":"+match);return match;
+                }
+            };
+            var aInv=inv(saved,maps,root,1,0);var bInv=inv(saved,maps,root,2,9);
+            var inRange=new java.util.concurrent.atomic.AtomicBoolean(true);
+            java.util.function.Supplier<StockLockedMapDelivery.Pose> aPose=()->pose("a",inRange.get());
+            var bPose=pose("b",false);
+            var aOut=new ArrayList<byte[]>();var bOut=new ArrayList<byte[]>();
+            var rawNames=raw.elements().stream().map(row->((StringTag)((CompoundTag)row).children().get("name")).value()).toList();
+            var liveNames=rawNames.stream().filter(n->n.startsWith("survivor ")).toList();
+            // An actual existing ordinary holder + guard. No new
+            // holder or terrain acquisition is created by the tree.
+            try(var a=maps.carrier(aInv,()->true,aPose,read);
+                var b=maps.carrier(bInv,()->true,()->bPose,read);
+                var ga=noGuard?null:maps.observeFrameDraw(aInv,()->true,aPose);
+                var gb=maps.observeFrameDraw(bInv,()->true,()->bPose)){
+                for(int step=1;step<=16;step++){
+                    if(step==15)inRange.set(false);
+                    a.tick(g->{aOut.addAll(g);return true;});b.tick(g->{bOut.addAll(g);return true;});
+                    var pa=packet(aOut);var pb=packet(bOut);
+                    if(step==1&&!noGuard){eq(named(pa),rawNames);eq(named(pb),rawNames);}
+                    if(noGuard){eq(pa,null);eq(pb,null);}
+                    if(step<14||unknown||noGuard){
+                        eq(maps.snapshot(7),initial);
+                        if(step>=14){eq(pa,null);eq(pb,null);}
+                    }else{
+                        eq(maps.snapshot(7).contents().bannerIndex(),fixture.after());
+                        eq(maps.snapshot(7).contents().banners(),fixture.after().pack());
+                        if(step==14){
+                            eq(pa.patch(),Optional.of(new PlayMapPackets.ColorPatch(126,126,2,2,new byte[]{0,9,9,0})));
+                            eq(pb.patch(),pa.patch());eq(pa.decorations(),Optional.empty());eq(pb.decorations(),Optional.empty());
+                        }else if(step==16){
+                            eq(named(pa),liveNames);eq(named(pb),liveNames);
+                            eq(pa.patch(),Optional.empty());eq(pb.patch(),Optional.empty());
+                        }else{eq(pa,null);eq(pb,null);}
+                    }
+                    eq(Arrays.equals(before,Files.readAllBytes(file)),true);
+                }
+            }
+            eq(Set.copyOf(level.fullDemand()),demand);
+            if(noGuard){eq(observed,List.of());eq(pixels,List.of());}
+            else if(unknown){
+                eq(observed.getLast(),"banner-16,300,-14:UNKNOWN");
+                // At least the preceding two X/Z groups were
+                // physically checked before the refused third group.
+                eq(observed.stream().filter(o->o.endsWith(":GONE")).count()>=9,true);
+            }else{
+                eq(observed,fixture.checked().stream().map(k->k+":GONE").toList());
+                var afterMap=maps.snapshot(7);
+                eq(initial.validDryRasterReplacement(afterMap,fixture.checked()),true);
+                eq(initial.withDryRaster(expected,Set.copyOf(fixture.checked())),null);
+                eq(initial.validDryRasterReplacement(afterMap,Set.copyOf(fixture.checked())),false);
+                if(keepTree){
+                    var reversed=new ArrayList<>(fixture.checked());Collections.reverse(reversed);
+                    eq(initial.validDryRasterReplacement(afterMap,reversed),false);
+                }
+                var duplicate=new ArrayList<>(fixture.checked());duplicate.add(duplicate.getFirst());
+                eq(initial.withDryRaster(expected,duplicate),null);
+            }
+            eq(Arrays.equals(maps.snapshot(7).contents().colors().value(),expected),true);
+            saved.rescueTick(14);saved.checkpointStockMapFrames();after=Files.readAllBytes(file);
+            eq(Arrays.equals(before,after),unknown||noGuard);
+        }
+        Files.write(file,before);
+        try(var saved=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
+            eq(Arrays.equals(after,Files.readAllBytes(file)),true);
+            var cold=saved.stockMapScaling().snapshot(7);
+            eq(cold.contents().banners(),unknown||noGuard?raw:fixture.after().pack());
+            eq(cold.contents().bannerIndex(),StockBannerIndex.read(cold.contents().banners()));
+            eq(Arrays.equals(cold.contents().colors().value(),expected),true);
+        }
+    }
     public static void main(String[] args)throws Exception{
         var m=map(BLANK,ROWS);
         eq(m.dryRasterSource(),true);
@@ -330,7 +439,11 @@ public final class StockRasterBannerCheckOwnerTest {
             physical(root.resolve("unknown"),false,true,false);
             physical(root.resolve("wide-retained"),false,false,true);
             physicalEarly(root.resolve("early-collision"));
-            System.out.println("native held End check_banners: duplicate and same-x/z index, out-of-radius missing rows, same literal retained, changed name/dye removed, marker-only and combined dirty cuts, ambiguity atomic refusal, nine-long early-split list removal and retained 32/cold0, exact checkpoint/cold rescue");
+            physicalTree(root.resolve("tree-retained"),true,false,false);
+            physicalTree(root.resolve("tree-untreeified"),false,false,false);
+            physicalTree(root.resolve("tree-unknown"),true,true,false);
+            physicalTree(root.resolve("tree-no-guard"),true,false,true);
+            System.out.println("native held End check_banners: duplicate and same-x/z index, out-of-radius missing rows, same literal retained, changed name/dye removed, marker-only and combined dirty cuts, ambiguity atomic refusal, nine-long early-split list removal and retained 32/cold0, exact checkpoint/cold rescue; dynamic native tree root-to-front checks (26 gone keys in six groups), retained and untreeified, unknown and absent-guard atomic refusal");
         }finally{try(var walk=Files.walk(root)){for(var p:walk.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

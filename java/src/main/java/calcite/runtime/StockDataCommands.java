@@ -57,6 +57,26 @@ public final class StockDataCommands {
     static java.util.OptionalInt storageNumber(SavedWorldStart.CommandStorageReader reader,StorageQuery query)throws IOException{
         return query.path.singleNumericInt(reader.read(query.id.namespace,query.id.path));
     }
+    /** A compiled numeric loan of one immutable, stamped namespace. It always
+     * checks the real owner's read receipt before reusing the scalar. Detached
+     * readers without a stamp remain uncached. No data/provider authority. */
+    static final class StorageNumberLens {
+        private final SavedWorldStart.CommandStorageReader reader;
+        private final StorageQuery query;
+        private long stamp=-1;
+        private java.util.OptionalInt cached=java.util.OptionalInt.empty();
+        StorageNumberLens(SavedWorldStart.CommandStorageReader reader,StorageQuery query){this.reader=reader;this.query=query;}
+        java.util.OptionalInt get()throws IOException{
+            long current=reader.namespaceStamp(query.id.namespace,query.id.path);
+            if(current<0){stamp=-1;return storageNumber(reader,query);}
+            if(current!=stamp){
+                var read=storageNumber(reader,query);
+                cached=read;stamp=current;
+            }
+            return cached;
+        }
+    }
+
     // A bounded source-native execute store callback for the same storage
     // accessor, not a result inferred from formatted command feedback.
     record StoreQuery(boolean result,Id id,String path,String type,double scale) {}
@@ -81,13 +101,13 @@ public final class StockDataCommands {
             case "double" -> new DoubleTag(v);
             default -> throw new IllegalArgumentException("invalid stored type");
         };
-        var before=read(query.id);
+        var cut=owner().beginChange(query.id.namespace,query.id.path);
         try{
             // Native change(always=true) submits the staged value even
-            // when setTag reports zero. The physical Java owner still
-            // elides exactly identical images and preserves failure fences.
-            var changed=StockStoragePath.edit(before,query.path,"set",List.of(value),0);
-            write(query.id,(CompoundTag)changed.value());
+            // when setTag reports zero. Identical durable images are still
+            // elided, while the owned namespace stamp follows the attempt.
+            var changed=StockStoragePath.edit(cut.before(),query.path,"set",List.of(value),0);
+            owner().finishChange(cut,(CompoundTag)changed.value(),changed.count(),true);
         }catch(StockStoragePath.Failure ignored){
             // Native store ignores path failures; only the staged path edit
             // is discarded here. A real failed durable write must propagate.
@@ -240,13 +260,15 @@ public final class StockDataCommands {
                 return Optional.of(get(new GetQuery(id,p,scale),feedback).packets());
             }
             StockStoragePath.Changed result;
+            SavedWorldStart.StockCommandStorage.Change cut=null;
             if(verb.equals("merge")) {
                 var data=read(id);
                 if(!(snbt(in.take()) instanceof CompoundTag add))return Optional.empty();
                 var merged=StockStoragePath.merge(data,add);
                 result=new StockStoragePath.Changed(merged,StockStoragePath.logicalEquals(merged,data)?0:1);
             } else if(verb.equals("remove")) {
-                result=StockStoragePath.edit(read(id),in.take(),"remove",List.of(),0);
+                cut=owner().beginChange(id.namespace,id.path);
+                result=StockStoragePath.edit(cut.before(),in.take(),"remove",List.of(),0);
             } else if(verb.equals("modify")) {
                 String path=in.take(),action=in.take();int index=action.equals("insert")?Integer.parseInt(in.take()):0;
                 String provider=in.take();List<Tag> values;
@@ -284,10 +306,12 @@ public final class StockDataCommands {
                 } else return Optional.empty();
                 // Native manipulateData resolves source values first; a
                 // failed source never loads the target's namespace.
-                result=StockStoragePath.edit(read(id),path,action,values,index);
+                cut=owner().beginChange(id.namespace,id.path);
+                result=StockStoragePath.edit(cut.before(),path,action,values,index);
             } else return Optional.empty();
+            if(cut!=null)owner().finishChange(cut,(CompoundTag)result.value(),result.count(),false);
             if(result.count()==0)return reply(true,true,"commands.data.merge.failed");
-            write(id,(CompoundTag)result.value());
+            if(cut==null)write(id,(CompoundTag)result.value());
             return reply(feedback,false,"commands.data.storage.modified",text(id.toString()));
         } catch(StockStoragePath.Failure failed) {
             return failureReply(failed);

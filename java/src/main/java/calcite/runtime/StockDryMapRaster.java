@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.world.WorldChunk;
 import java.util.Optional;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import calcite.wire.NbtCodec.Tag;
@@ -35,6 +36,11 @@ final class StockDryMapRaster {
         int top=(int)Math.max(-1,py-radius-1),bottom=(int)Math.min(128,py+radius);
         byte[] next=before;
         var banners=map.rasterBanners();var removed=new LinkedHashSet<String>();
+        var original=map.contents().bannerIndex();
+        // A tree removal can move its root to the front or untreeify
+        // before the *next* sampled column. Preserve its live receipt,
+        // including that history, rather than filter a static chain.
+        StockBannerIndex working=original!=null&&!original.listOnly()?original:null;
         int minX=128,minY=128,maxX=-1,maxY=-1;
         boolean consecutive=false;
         for(int imgX=first;imgX<last;imgX++){
@@ -53,12 +59,37 @@ final class StockDryMapRaster {
                 // radius/dither mask and for predecessor row -1. Only
                 // existing saved row coordinates in this sampled pixel
                 // can reach the actual held-column capability.
-                for(var banner:banners){
-                    if(banner.x()<ax||banner.x()>=ax+size||banner.z()<az||banner.z()>=az+size||
-                            removed.contains(banner.key()))continue;
-                    var match=read.banner(map.dimension(),banner);
-                    if(match==BannerMatch.UNKNOWN)return null;
-                    if(match==BannerMatch.GONE)removed.add(banner.key());
+                if(working==null){
+                    for(var banner:banners){
+                        if(banner.x()<ax||banner.x()>=ax+size||banner.z()<az||banner.z()>=az+size||
+                                removed.contains(banner.key()))continue;
+                        var match=read.banner(map.dimension(),banner);
+                        if(match==BannerMatch.UNKNOWN)return null;
+                        if(match==BannerMatch.GONE)removed.add(banner.key());
+                    }
+                }else{
+                    // The original sorted coordinates identify native
+                    // dx/dz order. For each matching physical column
+                    // iterate its *current* native table, collect all
+                    // gone keys, then apply them in that order.
+                    int lastX=0,lastZ=0;boolean seen=false;
+                    for(var coordinate:banners){
+                        int x=coordinate.x(),z=coordinate.z();
+                        if(x<ax||x>=ax+size||z<az||z>=az+size||seen&&x==lastX&&z==lastZ)continue;
+                        seen=true;lastX=x;lastZ=z;
+                        var gone=new ArrayList<String>();
+                        for(var row:working.rows()){
+                            var banner=StockMapScaling.MapData.rasterBanner(row);
+                            if(banner.x()!=x||banner.z()!=z)continue;
+                            var match=read.banner(map.dimension(),banner);
+                            if(match==BannerMatch.UNKNOWN)return null;
+                            if(match==BannerMatch.GONE)gone.add(banner.key());
+                        }
+                        if(!gone.isEmpty()){
+                            working=working.removeOrdered(gone);if(working==null)return null;
+                            removed.addAll(gone);
+                        }
+                    }
                 }
                 byte value=cell.shaded(previous,imgX,imgY);
                 previous=cell.height();

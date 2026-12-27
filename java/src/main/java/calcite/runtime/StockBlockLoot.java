@@ -353,7 +353,8 @@ public final class StockBlockLoot {
                 case "minecraft:storage" -> {
                     checkKeys(value,Set.of("type","storage","path","fallback"));
                     var query=StockDataCommands.storageQuery(string(value.get("storage")),string(value.get("path")));
-                    yield ()->StockDataCommands.storageNumber(reader,query).orElse(fallback);
+                    var lend=new StockDataCommands.StorageNumberLens(reader,query);
+                    yield ()->lend.get().orElse(fallback);
                 }
                 case "minecraft:score" -> {
                     checkKeys(value,Set.of("type","target","score","fallback"));

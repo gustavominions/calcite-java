@@ -53,11 +53,18 @@ public final class StockBannerTreeIndexTest {
         void cold(){
             t=StockBannerIndex.read(t.pack());if(t==null)throw new AssertionError("native cold read refused");line("R",null);
         }
+        List<String> check(int x,int z){
+            var keys=t.rows().stream().filter(r->at(r).x()==x&&at(r).z()==z).map(StockBannerIndex::key).toList();
+            t=t.removeOrdered(keys);if(t==null)throw new AssertionError("native group refused");
+            line("C",x+","+z,keys);return keys;
+        }
         void line(String op,BlockPos p){
+            line(op,p==null?"-":p.x()+","+p.y()+","+p.z(),null);
+        }
+        void line(String op,String at,List<String> checked){
             step++;
             if(!emit)return;
-            var line=new StringBuilder("step ").append(step).append(' ').append(op).append(' ');
-            if(p==null)line.append('-');else line.append(p.x()).append(',').append(p.y()).append(',').append(p.z());
+            var line=new StringBuilder("step ").append(step).append(' ').append(op).append(' ').append(at);
             line.append(' ').append(t.capacity());
             for(var row:t.rows())line.append(' ').append(ref(StockBannerIndex.key(row)));
             for(var tree:t.trees()){
@@ -65,8 +72,81 @@ public final class StockBannerTreeIndexTest {
                 for(var n:tree.nodes())line.append(' ').append(ref(n.key())).append(':').append(ref(n.parent()))
                         .append(':').append(ref(n.left())).append(':').append(ref(n.right())).append(':').append(n.red()?1:0);
             }
+            if(checked!=null){
+                line.append(" @");for(var key:checked)line.append(' ').append(ref(key));
+            }
             System.out.println(line);
         }
+    }
+    record RasterFixture(ListTag raw,List<BlockPos> columns,StockBannerIndex before,StockBannerIndex after,List<String> checked) {}
+    static RasterFixture rasterFixture(boolean manySurvivors){
+        // Same-bin canonical actual X/Z groups in the stock End
+        // sampled predecessor and ordinary pixels. Their y values
+        // are all legal and the physical columns have no banners.
+        var gone=new ArrayList<CompoundTag>();var columns=new ArrayList<BlockPos>();
+        int[][] groups={{16,-16,55,160,190,225},{16,-15,20,25,68,98,130},{16,-14,38,123,173,232},
+                };
+        for(int i=0;i<groups.length;i++){
+            int[] g=groups[i];columns.add(new BlockPos(g[0],0,g[1]));
+            for(int k=2;k<g.length;k++)gone.add(row(new BlockPos(g[0],g[k],g[1]),1,"gone "+gone.size()));
+        }
+        var survivors=new ArrayList<CompoundTag>();
+        var rng=new SplittableRandom(719);
+        while(survivors.size()<(manySurvivors?12:3)){
+            var p=new BlockPos(rng.nextInt(-1000,-800),rng.nextInt(0,256),rng.nextInt(-1000,-800));
+            if((spread(p)&63)!=(spread(KEEP)&63)||survivors.stream().anyMatch(r->at(r).equals(p)))continue;
+            survivors.add(row(p,0,"survivor "+survivors.size()));
+        }
+        var candidates=new ArrayList<>(gone);candidates.addAll(survivors);
+        for(int seed=0;seed<256;seed++){
+            var order=new ArrayList<>(candidates);Collections.shuffle(order,new Random(seed));
+            var raw=new ListTag(10,List.copyOf(order));var before=StockBannerIndex.read(raw);
+            if(before==null||before.listOnly())continue;
+            var tr=new Trace(false);tr.t=before;var dynamic=new ArrayList<String>();var staticOrder=new ArrayList<String>();
+            for(var p:columns){
+                staticOrder.addAll(before.rows().stream().filter(r->at(r).x()==p.x()&&at(r).z()==p.z())
+                        .map(StockBannerIndex::key).toList());
+                dynamic.addAll(tr.check(p.x(),p.z()));
+            }
+            // A static projection of the initial table must be
+            // observably wrong. Native removal re-roots a later group.
+            if(dynamic.equals(staticOrder)||tr.t.listOnly()==manySurvivors)continue;
+            if(manySurvivors){
+                var alternate=new ArrayList<>(dynamic);Collections.reverse(alternate);
+                if(before.removeOrdered(alternate).equals(tr.t))continue;
+            }
+            return new RasterFixture(raw,List.copyOf(columns),before,tr.t,List.copyOf(dynamic));
+        }
+        throw new AssertionError("no dynamic native raster group");
+    }
+    static ListTag treeToggleRows(int count){
+        var rows=new ArrayList<Tag>();var rng=new SplittableRandom(137);
+        while(rows.size()<count){
+            var p=new BlockPos(rng.nextInt(-1000,-800),rng.nextInt(0,256),rng.nextInt(-1000,-800));
+            if((spread(p)&63)!=(spread(KEEP)&63)||rows.stream().anyMatch(r->at((CompoundTag)r).equals(p)))continue;
+            rows.add(row(p,0,"remote "+rows.size()));
+        }
+        return new ListTag(10,List.copyOf(rows));
+    }
+    private static void rasterTrace(boolean emit){
+        var tr=new Trace(emit);
+        for(boolean keepTree:List.of(true,false)){
+            var f=rasterFixture(keepTree);
+            for(var raw:f.raw.elements())tr.put((CompoundTag)raw);
+            eq(tr.t,f.before);var checked=new ArrayList<String>();
+            for(var p:f.columns)checked.addAll(tr.check(p.x(),p.z()));
+            eq(checked,f.checked);eq(tr.t,f.after);
+            tr.cold();drainRoots(tr,tr.t.rows().size());tr.cold();
+        }
+        // The actual unlocked item-use tests' remote colliders and
+        // physical clicked anchor: list→tree and tree→tree, followed
+        // by native cold re-read. No secondary recipient admission.
+        for(int count:List.of(10,11)){
+            for(var raw:treeToggleRows(count).elements())tr.put((CompoundTag)raw);
+            eq(tr.t.listOnly(),count==10);tr.put(row(KEEP,11,"keep"));eq(tr.t.listOnly(),false);
+            tr.cold();drainRoots(tr,tr.t.rows().size());tr.cold();
+        }
+        if(!emit)System.out.println("native dynamic tree raster: "+tr.step+" operations, same-X/Z deletion sequences, tree retained and untreeified, unlocked actual click prefixes, exact cold and retained nodes");
     }
     private static void fill(Trace tr,int count,int mask,int target){
         int n=0;
@@ -132,5 +212,8 @@ public final class StockBannerTreeIndexTest {
         eq(tr.t.rows().size(),0);tr.cold();
         if(!emit)System.out.println("native tree receipt: "+tr.step+" operations, early/tree transitions, replacement, signed hash tie, one/two-sided splits, root/tail removals, cold order");
     }
-    public static void main(String[] args){exercise(args.length>0&&args[0].equals("--native-table"));}
+    public static void main(String[] args){
+        if(args.length>0&&args[0].equals("--native-raster"))rasterTrace(true);
+        else{exercise(args.length>0&&args[0].equals("--native-table"));if(args.length==0)rasterTrace(false);}
+    }
 }
