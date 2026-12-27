@@ -122,15 +122,17 @@ final class LegacyProtoCompletion {
         return true;
     }
 
-    /** Native parked_data: decorated but not lit yet. Restrict to targets past spawn,
-     * so that carrying this marker across the INITIALIZE_LIGHT stage cannot change the
-     * initial-mob step. Earlier retrogen targets still take the existing FULL path. */
+    /** Native parked_data: decorated but not lit yet. A LIGHT target is still
+     * ahead of INITIALIZE_LIGHT, but needs the stock empty original-mob proof.
+     * Targets at or before INITIALIZE_LIGHT would retire the retrogen record and
+     * still need a distinct owner for the now marker-free legacy document. */
     static Optional<ChunkNbtDocument> parkAtInitializeLight(ChunkNbtDocument source,
-                    FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim){
+                    FreshStockDecoration.Column body,SavedChunkFeed.Dimension dim,boolean emptySpawnProof){
         var fields=new LinkedHashMap<>(source.tag().children());
         if(!parkedRetrogen(source,dim.minY(),dim.sections())
                 ||!Set.of("features","terrain").contains(path(fields.get("status")))
-                ||!pastSpawnRetrogen((CompoundTag)fields.get("retrogen"))
+                ||!Set.of("light","spawn","full").contains(retrogenTarget((CompoundTag)fields.get("retrogen")))
+                ||parkedNeedsSpawnProof(source)&&!emptySpawnProof
                 ||!body.entities().isEmpty()||!body.blockEntities().isEmpty()||!body.pois().isEmpty()
                 ||!emptyStructures(body.structures())||!source.position().equals(body.terrain().position()))
             return Optional.empty();

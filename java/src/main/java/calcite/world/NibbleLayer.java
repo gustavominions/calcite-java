@@ -9,6 +9,9 @@ public final class NibbleLayer {
     public static final int BYTE_SIZE = SIZE / 2;
     private int fill;
     private byte[] bytes;
+    // CAL-1820: horizontally uniform sections need only one nibble per Y.
+    // A nonuniform voxel edit expands this owner-local image, not its copies.
+    private byte[] slices;
     // An explicitly supplied all-zero array was present on disk/the wire, not absent.
     private boolean explicitZero;
 
@@ -27,7 +30,8 @@ public final class NibbleLayer {
     public int get(int x, int y, int z) { return get(index(x, y, z)); }
     public int get(int index) {
         Objects.checkIndex(index, SIZE);
-        return bytes == null ? fill : (bytes[index >>> 1] >>> ((index & 1) << 2)) & 15;
+        if (bytes != null) return (bytes[index >>> 1] >>> ((index & 1) << 2)) & 15;
+        return slices == null ? fill : slices[index >>> 8];
     }
     public void set(int x, int y, int z, int value) { set(index(x, y, z), value); }
     public void set(int index, int value) {
@@ -39,32 +43,42 @@ public final class NibbleLayer {
     }
     public void setSlice(int y, int value) {
         Objects.checkIndex(y, 16);
+        if (slices != null) { slices[y] = (byte) (value & 15); return; }
         materialize();
         Arrays.fill(bytes, y * 128, (y + 1) * 128, (byte) ((value & 15) * 17));
     }
     public void fillWith(int value) {
         if ((value & ~15) != 0) throw new IllegalArgumentException("light fill must be a nibble");
-        fill = value; bytes = null; explicitZero = false;
+        fill = value; bytes = null; slices = null; explicitZero = false;
     }
-    public boolean isEmpty() { return bytes == null && fill == 0 && !explicitZero; }
+    public boolean isEmpty() { return bytes == null && slices == null && fill == 0 && !explicitZero; }
     public boolean hasLight() {
-        if (bytes == null) return fill != 0;
-        for (byte value : bytes) if (value != 0) return true;
+        if (bytes == null && slices == null) return fill != 0;
+        for (byte value : bytes == null ? slices : bytes) if (value != 0) return true;
         return false;
     }
     public byte[] toBytes() {
         if (bytes != null) return bytes.clone();
         byte[] out = new byte[BYTE_SIZE];
-        if (fill != 0) Arrays.fill(out, (byte) (fill * 17));
+        if (slices != null) {
+            for (int y = 0; y < 16; y++)
+                Arrays.fill(out, y * 128, (y + 1) * 128, (byte) (slices[y] * 17));
+        } else if (fill != 0) Arrays.fill(out, (byte) (fill * 17));
         return out;
     }
     public NibbleLayer copy() {
         NibbleLayer result = new NibbleLayer(fill);
         result.explicitZero = explicitZero;
         result.bytes = bytes == null ? null : bytes.clone();
+        result.slices = slices == null ? null : slices.clone();
         return result;
     }
     public NibbleLayer repeatFirst() {
+        if (slices != null) {
+            var repeated = new NibbleLayer(slices[0]);
+            repeated.explicitZero = slices[0] == 0;
+            return repeated;
+        }
         if (bytes == null) return copy();
         byte[] repeated = new byte[BYTE_SIZE];
         for (int i = 0; i < BYTE_SIZE; i += 128) System.arraycopy(bytes, 0, repeated, i, 128);
@@ -73,12 +87,28 @@ public final class NibbleLayer {
     private void materialize() {
         if (bytes != null) return;
         bytes = toBytes();
+        slices = null;
     }
     private void compact() {
+        // Native even_layer: every 128-byte row must have equal low/high
+        // nibbles and match its own first byte. Nothing requires Y rows
+        // to match each other.
         int first = bytes[0] & 255;
-        int value = first & 15;
-        if (first != value * 17) return;
-        for (byte b : bytes) if ((b & 255) != first) return;
-        bytes = null; fill = value; explicitZero = value == 0;
+        boolean constant = true;
+        for (int start = 0; start < BYTE_SIZE; start += 128) {
+            int row = bytes[start] & 255;
+            if (row != (row & 15) * 17) return;
+            constant &= row == first;
+            for (int i = start + 1; i < start + 128; i++)
+                if ((bytes[i] & 255) != row) return;
+        }
+        if (constant) {
+            fill = first & 15;
+            explicitZero = fill == 0;
+        } else {
+            slices = new byte[16];
+            for (int y = 0; y < 16; y++) slices[y] = (byte) (bytes[y * 128] & 15);
+        }
+        bytes = null;
     }
 }

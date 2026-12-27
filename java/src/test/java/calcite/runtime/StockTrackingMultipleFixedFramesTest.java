@@ -113,8 +113,10 @@ public final class StockTrackingMultipleFixedFramesTest {
         var out=new StringBuilder();Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         var folder=Files.createDirectories(root.resolve("data/minecraft/maps"));
         writeMap(folder.resolve("7.dat"),frameRows(),false);
-        var eight=new ArrayList<Tag>(frameRows().elements());eight.add(savedFrame(8,64,4,600,0));
-        writeMap(folder.resolve("8.dat"),new ListTag(10,eight),false);
+        var collisions=new ArrayList<Tag>(frameRows().elements());
+        collisions.addAll(List.of(savedFrame(3,64,0,601,0),savedFrame(5,64,15,602,90),
+                savedFrame(8,64,13,603,0),savedFrame(8,64,4,604,0)));
+        writeMap(folder.resolve("8.dat"),new ListTag(10,collisions),false);
         var duplicate=new ArrayList<Tag>(frameRows().elements());duplicate.set(0,savedFrame(9,64,4,77,0));duplicate.set(1,savedFrame(9,64,4,78,90));
         writeMap(folder.resolve("9.dat"),new ListTag(10,duplicate),false);
         writeMap(folder.resolve("10.dat"),frameRows(),false); // actual anchor (10,64,4) absent
@@ -199,16 +201,17 @@ public final class StockTrackingMultipleFixedFramesTest {
     private static void growth(Path root)throws Exception{
         Files.createDirectories(root);SavedWorldStartTest.setUp(root);
         var path=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
-        var six=new ArrayList<>(frameRows().elements());six.remove(2);six.set(1,savedFrame(1,64,4,103,0));
-        writeMap(path,new ListTag(10,six),false);var original=Files.readAllBytes(path);
+        var eight=new ArrayList<>(frameRows().elements());eight.remove(2);eight.set(1,savedFrame(1,64,4,103,0));
+        eight.addAll(List.of(savedFrame(3,64,0,601,0),savedFrame(5,64,15,602,90)));
+        writeMap(path,new ListTag(10,eight),false);var original=Files.readAllBytes(path);
         var entities=new ItemEntityAnvil(Files.createDirectories(root.resolve("dimensions/minecraft/overworld/entities")));
         var east=new ChunkPos(1,0);
-        entities.initializeIfAbsent(CENTER,List.of(frame("filled_map",4,7,false),frame("filled_map",6,7,false)),1,()->{});
-        entities.initializeIfAbsent(east,List.of(frame("filled_map",17,7,false)),1,()->{});
+        entities.initializeIfAbsent(CENTER,List.of(frame("filled_map",4,7,false),frameAt(new BlockPos(6,64,1),7,606)),1,()->{});
+        entities.initializeIfAbsent(east,List.of(frame("filled_map",29,7,false)),1,()->{});
         var originalSection=entities.read(CENTER);var eastSection=entities.read(east);
         var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
         var journal=Files.createDirectory(root.resolveSibling("growth-rescue"));byte[] last;
-        String expected="103:0:1,64,4 501:90:2,64,8 502:-90:2,64,13 503:270:4,64,10 504:180:5,64,9 103:90:4,64,4 500:0:12,64,4";
+        String expected="103:0:1,64,4 501:90:2,64,8 502:-90:2,64,13 503:270:4,64,10 504:180:5,64,9 601:0:3,64,0 602:90:5,64,15 103:90:4,64,4 500:0:12,64,4";
         try(var world=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
             var maps=world.stockMapScaling();var allocator=new AtomicInteger(100);
             class FrameSpace implements LiveItemEntities.World,calcite.game.ExperienceOrb.World {
@@ -246,7 +249,7 @@ public final class StockTrackingMultipleFixedFramesTest {
                 eq(maps.snapshot(7)==source,true);b.unload(east);
                 a.tick(List.of(),ticket,4,2);
                 eq(rows(maps),expected);
-                var marks=List.of(icon(-51,-59,0),icon(-59,-59,4),icon(-61,-55,4),icon(-61,-50,12),icon(-59,-53,12),icon(-58,-54,8));
+                var marks=List.of(icon(-51,-59,0),icon(-59,-59,4),icon(-61,-55,4),icon(-61,-50,12),icon(-59,-53,12),icon(-58,-54,8),icon(-60,-63,0),icon(-58,-48,4));
                 var packet=new PlayMapPackets.Update(7,(byte)1,true,Optional.of(marks),
                         Optional.of(new PlayMapPackets.ColorPatch(0,0,128,128,COLORS))).encode();
                 eq(near.output.size(),1);eq(far.output.size(),1);eq(other.output.size(),0);
@@ -263,17 +266,101 @@ public final class StockTrackingMultipleFixedFramesTest {
             eq(Arrays.equals(last,Files.readAllBytes(path)),true);eq(rows(world.stockMapScaling()),expected);
         }
     }
+    private static CompoundTag frameAt(BlockPos at,int map,int serial){
+        var f=new LinkedHashMap<>(frame("filled_map",at.x(),map,false).children());
+        f.put("UUID",LiveItemEntities.uuidTag(new UUID(13581,serial)));
+        f.put("Pos",new ListTag(6,List.of(new DoubleTag(at.x()+.5),new DoubleTag(at.y()+.5),new DoubleTag(at.z()+.5))));
+        f.put("block_pos",new IntArrayTag(new int[]{at.x(),at.y(),at.z()}));
+        return new CompoundTag(f);
+    }
+
+    // Balanced real anchors, many load-driven resizes, no tree bins.
+    private static List<BlockPos> resizeAnchors(){
+        var groups=new ArrayList<List<BlockPos>>();
+        for(int i=0;i<64;i++)groups.add(new ArrayList<>());
+        for(int y=64;y<=100;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+            int h=("frame-"+x+","+y+","+z).hashCode();var group=groups.get((h^(h>>>16))&63);
+            if(group.size()<5)group.add(new BlockPos(x,y,z));
+        }
+        var out=new ArrayList<BlockPos>(320);
+        for(int i=0;i<320;i++)out.add(groups.get(i%64).get(i/64));
+        return out;
+    }
+    private static String resizeRows()throws Exception{
+        var anchors=resizeAnchors();
+        var map=new StockMapScaling.MapData(OVER,64,64,1,true,false,true,
+                new StockMapScaling.SavedContents(new ByteArrayTag(COLORS),null,null,null));
+        var out=new StringBuilder();eq(map.replaceableFrameSource(),true);
+        for(int i=0;i<256;i++){
+            var at=anchors.get(i);var next=map.insertFrame(at,1000+i,90);
+            if(next==null)throw new AssertionError("refused "+i);
+            eq(map.validFrameReplacement(next),false);
+            var rows=((ListTag)next.contents().frames()).elements();
+            eq(rows.size(),i+1);
+            out.append("step ").append(i+1).append(" ").append(at.x()).append(',').append(at.y()).append(',').append(at.z());
+            for(var row:rows){
+                var p=((IntArrayTag)((CompoundTag)row).children().get("pos")).value();
+                out.append(" ").append(p[0]).append(',').append(p[1]).append(',').append(p[2]);
+            }
+            out.append('\n');map=next;
+        }
+        eq(map.insertFrame(anchors.get(256),999,90),null);
+        return out.toString();
+    }
+    private static void emptyPhysical(Path root)throws Exception{
+        Files.createDirectories(root);SavedWorldStartTest.setUp(root);
+        var path=Files.createDirectories(root.resolve("data/minecraft/maps")).resolve("7.dat");
+        writeMap(path,null,false);var before=Files.readAllBytes(path);
+        var entities=new ItemEntityAnvil(Files.createDirectories(root.resolve("dimensions/minecraft/overworld/entities")));
+        var anchors=resizeAnchors().subList(0,13);var rows=new ArrayList<CompoundTag>();
+        for(int i=0;i<anchors.size();i++)rows.add(frameAt(anchors.get(i),7,900+i));
+        entities.initializeIfAbsent(CENTER,rows,1,()->{});
+        var side=entities.read(CENTER);byte[] finalMap;
+        var files=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
+        var journal=Files.createDirectory(root.resolveSibling("empty-rescue"));
+        try(var world=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
+            var maps=world.stockMapScaling();var ids=new AtomicInteger(100);
+            var owner=new LiveItemEntities(new LiveFixedFrameSignalsTest.Space(),entities,ids::incrementAndGet,()->{throw new AssertionError();});
+            maps.bindPhysicalFrames(owner,OVER);
+            owner.activate(CENTER);eq(ids.get(),113);eq(maps.snapshot(7).contents().frames(),null);
+            var listed=Map.of(CENTER,1L);
+            owner.tick(List.of(),listed,0,2);eq(maps.snapshot(7).contents().frames(),null); // still no recipients
+            try(var near=new Peer(world,maps,files,1,OVER,new Vec3(4,64,4),null);
+                var other=new Peer(world,maps,files,3,END,new Vec3(4,64,4),null)){
+                for(int time=1;time<=10;time++)owner.tick(List.of(CENTER),listed,time,2);
+                var first=PlayMapPackets.decode(near.output.getFirst());
+                eq(first.patch().orElseThrow().colors().length,COLORS.length);
+                eq(first.decorations().orElseThrow().size(),1);
+                other.expect(null);
+                var saved=((ListTag)maps.snapshot(7).contents().frames()).elements();
+                eq(saved.size(),13);
+                for(var a:anchors){if(maps.snapshot(7).frameEntity(a)<101)throw new AssertionError("missing "+a);}
+                eq(Arrays.equals(before,Files.readAllBytes(path)),true);
+                world.rescueTick(10);world.checkpointStockMapFrames();finalMap=Files.readAllBytes(path);
+                owner.unload(CENTER);
+            }
+        }
+        eq(entities.read(CENTER).digest(),side.digest());
+        Files.write(path,before);
+        try(var world=SavedWorldStart.openWithRescueJournal(root,journal,"world",16L<<20)){
+            eq(Arrays.equals(finalMap,Files.readAllBytes(path)),true);
+            eq(((ListTag)world.stockMapScaling().snapshot(7).contents().frames()).elements().size(),13);
+        }
+    }
     private static PlayMapPackets.Decoration icon(int x,int z,int dir){
         return new PlayMapPackets.Decoration(1,(byte)x,(byte)z,(byte)dir,Optional.empty());
     }
     public static void main(String[] args)throws Exception{
+        if(args.length>0&&args[0].equals("--resize-table")){System.out.print(resizeRows());return;}
         var root=Files.createTempDirectory("stock-tracking-multiple-frames");
         try{
-            var output=exercise(root.resolve("positive"));growth(root.resolve("new-anchor"));
+            var output=exercise(root.resolve("positive"));growth(root.resolve("new-anchor"));emptyPhysical(root.resolve("empty-name"));
+            eq(digest(resizeRows().getBytes(java.nio.charset.StandardCharsets.US_ASCII)),
+                    "24435fffc01905aff47ffdc4c0fe82c625bc16b1882fc9d096d3cdabe7ba0422");
             if(args.length>0&&args[0].equals("--native-table"))System.out.print(output);
             else{
                 eq(digest(output.getBytes(java.nio.charset.StandardCharsets.US_ASCII)),"45cc21eedbf2d5a0718687eeba1c201c2f0165418d943ffb122dbed4c3236d14");
-                System.out.println("actual tracking fixed frame replacement and growth: shared capacity, six to seven anchors, live entity-key collision, exact recipient packets, physical checkpoint and cold rescue");
+                System.out.println("actual tracking fixed frame replacement and growth: shared collision capacity, empty to 13 physical and 256 index rows, live entity-key collision, exact recipient packets, physical checkpoint and cold rescue");
             }
         }finally{try(var paths=Files.walk(root)){for(var f:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
     }

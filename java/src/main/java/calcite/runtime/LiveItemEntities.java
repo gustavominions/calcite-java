@@ -126,6 +126,8 @@ public final class LiveItemEntities {
         /** Entity section queries require the current published holder,
          * not a stale body retained for save/pin or a draining full() read. */
         default boolean residentSearchAccessible(ChunkPos column){return available(column);}
+        /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
+        default boolean embeddedArrowContact(Vec3 position){return false;}
         Move move(Vec3 position, Vec3 velocity);
         default Move moveItem(Vec3 position,Vec3 velocity,boolean noGravity){return move(position,velocity);}
         /** Witness only a dry, collision-free ordinary vertical travel. */
@@ -136,6 +138,8 @@ public final class LiveItemEntities {
         default Move simpleDryAir(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         default DryInside simpleDryInside(Aabb body,Vec3 feet,float width,float height,Vec3 wanted,double prior,
                                           boolean consumed){return null;}
+        /** Airborne neutral full-cube contact, with native signed restitution. */
+        default Move simpleDryCollision(Vec3 feet,double width,double height,Vec3 wanted){return null;}
         /** Neutral flat support, with dry air above it and no other collision or inside effect. */
         default Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){return null;}
         /** Neutral flat support across the complete horizontal carry and landing sweep. */
@@ -424,6 +428,7 @@ public final class LiveItemEntities {
     private final LiveExperienceOrbs orbs;
     private final LiveFireworks fireworks;
     private final LiveSnowballs snowballs;
+    private final LiveEmbeddedArrows arrows;
     final ResidentProjectilePlayers projectilePlayers=new ResidentProjectilePlayers();
     private final LiveResidentMobs mobs;
     private StockSpawnSettings spawnSettings;
@@ -450,6 +455,7 @@ public final class LiveItemEntities {
         this.fireworks=new LiveFireworks(world,ids,uuids,dirty);
         this.mobs=new LiveResidentMobs(world,ids,uuids,dirty);
         this.snowballs=new LiveSnowballs(world,ids,uuids,dirty,mobs,projectilePlayers);
+        this.arrows=new LiveEmbeddedArrows(world,ids,dirty);
     }
     private void check() {
         if (Thread.currentThread()!=owner || failed) throw new IllegalStateException("item entity owner is unavailable");
@@ -470,13 +476,14 @@ public final class LiveItemEntities {
         check();if(!columns.isEmpty())throw new IllegalStateException("bind body seeds before loading");
         Objects.requireNonNull(seeds);Objects.requireNonNull(now);
         itemBodySeeds=id->seeds.take(id,now.getAsLong());
-        mobs.bindBodySeeds(itemBodySeeds);fireworks.bindBodySeeds(itemBodySeeds);snowballs.bindBodySeeds(itemBodySeeds);orbs.bindBodySeeds(itemBodySeeds);bodySeedCounter=seeds;
+        mobs.bindBodySeeds(itemBodySeeds);fireworks.bindBodySeeds(itemBodySeeds);snowballs.bindBodySeeds(itemBodySeeds);arrows.bindBodySeeds(itemBodySeeds);orbs.bindBodySeeds(itemBodySeeds);bodySeedCounter=seeds;
     }
     Optional<calcite.world.WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
         check();var item=items.get(uuid);
         if(item!=null&&item.bodyRandom!=null)return Optional.of(item.bodyRandom.snapshot());
         var rocket=fireworks.bodyRandomState(uuid);if(rocket.isPresent())return rocket;
         var snowball=snowballs.bodyRandomState(uuid);if(snowball.isPresent())return snowball;
+        var arrow=arrows.bodyRandomState(uuid);if(arrow.isPresent())return arrow;
         var orb=orbs.bodyRandomState(uuid);if(orb.isPresent())return orb;
         return mobs.bodyRandomState(uuid);
     }
@@ -515,6 +522,7 @@ public final class LiveItemEntities {
             if(orbs.load(row,pos))continue;
             if(fireworks.load(row,pos))continue;
             if(snowballs.load(row,pos))continue;
+            if(arrows.load(row,pos))continue;
             if(mobs.load(row,pos))continue;
             var parsed=parse(row, pos);
             if (parsed.isEmpty()) {
@@ -1332,6 +1340,11 @@ public final class LiveItemEntities {
             breedingStatistics.accept(new StockBreedingStatistics.Parents(own,partner));
     }
     List<LiveSnowballs.Burst> snowballBursts(){check();return snowballs.bursts();}
+    List<LiveEmbeddedArrows.View> embeddedArrowViews(){check();return arrows.views();}
+    /** Only the current roster can resolve a retained ordinary saved arrow identity. */
+    List<LiveEmbeddedArrows.ResponsibleSource> responsibleArrowSources(long gameTime,Set<UUID> online){
+        check();return arrows.responsibleSources(gameTime,online);
+    }
     /** Vibration-source ownership only; these facts confer no interaction authority. */
     List<LiveSnowballs.ResponsibleSource> responsibleSnowballSources(long gameTime,Set<UUID> online){
         check();return snowballs.responsibleSources(gameTime,online);
@@ -1598,6 +1611,7 @@ public final class LiveItemEntities {
         if(includeNatural&&spawning!=null)spawning.tick(active,gameTime,difficulty,this::activate,this::untouchedCount);
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this,gameTime);
         snowballs.tick(ticking,relisted,this::activate,this,gameTime);
+        arrows.tick(ticking,relisted,gameTime);
         projectilePlayers.clear();
     }
     private void settleItemFall(Item item,Vec3 old,Vec3 requested,Vec3 feet,boolean grounded){
@@ -1782,6 +1796,7 @@ public final class LiveItemEntities {
             rows.addAll(orbs.save(pos));
             rows.addAll(fireworks.save(pos));
             rows.addAll(snowballs.save(pos));
+            rows.addAll(arrows.save(pos));
             rows.addAll(mobs.save(pos));
             after.put(pos,List.copyOf(rows));
         }
@@ -1815,7 +1830,7 @@ public final class LiveItemEntities {
             }
             var group=itemColumns.remove(pos);
             if(group!=null)for(var item:group.values())items.remove(item.uuid,item);
-            orbs.unload(pos);fireworks.unload(pos);snowballs.unload(pos);mobs.unload(pos);
+            orbs.unload(pos);fireworks.unload(pos);snowballs.unload(pos);arrows.unload(pos);mobs.unload(pos);
         }
     }
     private Optional<Item> parse(CompoundTag root, ChunkPos expected) throws IOException {

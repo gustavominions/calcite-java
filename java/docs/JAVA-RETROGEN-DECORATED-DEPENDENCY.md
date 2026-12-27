@@ -9,14 +9,13 @@ for SAVED_DECORATED and SAVED_FULL. No second own decoration is due.
 The Java existing saved-prefix owner previously required every other
 cohort input to be FULL. For a guarded already-decorated retrogen center,
 admit a matching ordinary stock Overworld unlit FEATURES or
-INITIALIZE_LIGHT neighbor with valid SPAWN/FULL target as a *read-only*
+INITIALIZE_LIGHT neighbor with a valid target still ahead of its stage as a *read-only*
 decorated dependency. Read its existing terrain and retained quart
 biomes directly; never offer its own feature job, late-write it,
 promote it, or publish its queues/entities. Every member of this
 scope is already decorated; a center that still needs its feature
-pass or a dependency still at TERRAIN is refused. Custom generators,
-earlier-target held dependencies, unsupported structures/entities,
-and general writable partial-neighbor/automatic parking/renewal
+pass or a dependency still at TERRAIN is refused. Custom generators, unsupported structures/entities,
+and general writable partial-neighbor/renewal
 remain outside scope.
 
 The native fixture `tools/reference/reproduce-retrogen-decorated-dependency.sh`
@@ -38,3 +37,12 @@ refuse, and even a metadata-only neighboring change after detached
 generation trips the actual pre-publication neighborhood CAS,
 leaving the center and newer dependency intact. All earlier #1821
 physical regressions also pass.
+
+A further physical test admits three already-decorated LIGHT-target
+dependencies, including the mixed-quart inner pair and one outer chunk
+whose stock seed demonstrably has a remaining original-mob step. The
+neighbor's own promotion is refused; reading it as another already-
+decorated center's dependency is allowed because native `saved_of` returns
+Saved.Decorated independently of its later spawn work. All 224 neighbor
+bodies and the exact 50,146-byte center FULL output are preserved. A
+center with a feature pass still due cannot use these dependencies.

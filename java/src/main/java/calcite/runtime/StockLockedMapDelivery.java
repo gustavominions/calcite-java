@@ -290,10 +290,7 @@ final class StockLockedMapDelivery {
         var held=state.get(id);
         if(held!=null&&(held.data!=data||held.partialSavedProjection))return false;
         var pending=pendingAnchors.getOrDefault(id,Set.of());
-        int rows=((calcite.wire.NbtCodec.ListTag)data.contents().frames()).elements().size();
-        if(pending.contains(anchor)||rows>=7)return false;
-        for(var at:pending)if(data.frameEntity(at)<0&&++rows>=7)return false;
-        return maps.frameWritable(id,data);
+        return data.canReserveFrames(pending,anchor)&&maps.frameWritable(id,data);
     }
     void bindPhysicalFrames(LiveItemEntities owner,String dimension){
         check();

@@ -349,6 +349,51 @@ public final class InterruptedBelowZeroRetrogenTest {
                     assert retainedBytes.get(p).equals(ByteBuffer.wrap(actual.bytes()));
                 }
             }
+            // Native saved_of classifies a LIGHT-target decorated dependency as SAVED_DECORATED
+            // without requiring that dependency to have finished its own later mob step.
+            // Two near mixed-quart dependencies plus an outer dependency whose seed requires mobs.
+            var lightTarget=new LinkedHashMap<>(RETRO.children());
+            lightTarget.put("target_status",new StringTag("minecraft:light"));
+            var positiveNeighbor=new ChunkPos(-3,-2);
+            assert required.contains(positiveNeighbor);
+            var positiveOriginal=ChunkNbtDocument.read(read(folder,positiveNeighbor));
+            var positiveParked=with(with(with(positiveOriginal,"status",new StringTag("minecraft:initialize_light")),
+                    "isLightOn",new ByteTag((byte)0)),"retrogen",new CompoundTag(lightTarget));
+            assert LegacyProtoCompletion.parkedRetrogen(positiveParked,-64,24);
+            write(folder,decorated);
+            write(folder,positiveParked);
+            var earlyBytes=new HashMap<ChunkPos,ByteBuffer>();
+            earlyBytes.put(positiveNeighbor,ByteBuffer.wrap(read(folder,positiveNeighbor)));
+            for(var entry:retainedNeighbors.entrySet()){
+                var earlyDecorated=with(entry.getValue(),"retrogen",new CompoundTag(lightTarget));
+                write(folder,earlyDecorated);
+                earlyBytes.put(entry.getKey(),ByteBuffer.wrap(read(folder,entry.getKey())));
+            }
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                assert !LegacyProtoCompletion.initialStockSpawnEmpty(generator.seed(),positiveNeighbor);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                assert disk.borderProbe().orElseThrow().inspect(positiveNeighbor)==TicketedStockChunks.BorderSlot.OCCUPIED;
+                try{generator.resume(positiveNeighbor,disk.neighbors(CENTER));throw new AssertionError("promoted positive mob step");}
+                catch(UnsupportedOperationException refused){assert refused.getMessage().contains("initial-mob");}
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                for(;;){assert resumed.cohort().nextDecoration()==null;if(!resumed.cohort().advance())break;}
+                assert Arrays.equals(full.bytes(),resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow().document().bytes());
+                for(var p:required)if(!p.equals(CENTER))assert earlyBytes.getOrDefault(p,previous.get(p)).equals(ByteBuffer.wrap(read(folder,p))):p;
+            }
+            write(folder,original);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                try{disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);throw new AssertionError("active pass over early target");}
+                catch(UnsupportedOperationException refused){assert refused.getMessage().contains("FULL dependency");}
+                assert Arrays.equals(original.bytes(),read(folder,CENTER));
+                for(var entry:earlyBytes.entrySet())assert entry.getValue().equals(ByteBuffer.wrap(read(folder,entry.getKey())));
+            }
+            write(folder,positiveOriginal);
+            for(var entry:retainedNeighbors.entrySet())write(folder,entry.getValue());
+            System.out.println("read-only retrogen dependencies: three LIGHT-target neighbors, one positive unadmitted mob step, all raw neighbors retained, exact center FULL");
+
             // A changed parked neighbor invalidates the detached cohort before
             // the center can be committed, even if only its metadata changed.
             write(folder,decorated);byte[] staleCenter=read(folder,CENTER);
@@ -464,6 +509,10 @@ public final class InterruptedBelowZeroRetrogenTest {
                 catch(UnsupportedOperationException refused){assert refused.getMessage().contains("initial-mob generation");}
                 assert Arrays.equals(beforeEarly,read(folder,CENTER));
             }
+            earlyTarget.put("target_status",new StringTag("minecraft:light"));
+            var unprovedLight=with(original,"retrogen",new CompoundTag(earlyTarget));
+            assert Arrays.equals(unprovedLight.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,unprovedLight,retainedA,0))
+                    :"unproved original-mob step parked";
             // Same actual saved terrain, new stock settings whose exact first draw is
             // empty. Make a full spawn-target baseline under that seed, then compare
             // each earlier target that is strictly ahead of the interrupted stage.
@@ -479,10 +528,27 @@ public final class InterruptedBelowZeroRetrogenTest {
                 safeDecorated=parkedFeatures(original,columns.get(CENTER));
                 safeFull=resumed.finish().save(columns).orElseThrow().document();
             }
+            // The LIGHT target marker must remain at INITIALIZE_LIGHT, with the
+            // stock seed's original-mob proof. A reached target still refuses.
             var parkTarget=new LinkedHashMap<>(RETRO.children());parkTarget.put("target_status",new StringTag("minecraft:light"));
-            var unsupportedPark=with(original,"retrogen",new CompoundTag(parkTarget));
-            assert Arrays.equals(unsupportedPark.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,unsupportedPark,retainedA,0))
-                    :"early target marker changed while parking";
+            var lightInput=with(original,"retrogen",new CompoundTag(parkTarget));
+            var lightPark=ChunkNbtDocument.read(parkThroughBorder(root,folder,surfaces,carvers,facts,lightInput,retainedA,0));
+            var wantLightPark=with(with(safeDecorated,"status",new StringTag("minecraft:initialize_light")),"retrogen",new CompoundTag(parkTarget));
+            assert lightPark.tag().equals(wantLightPark.tag())&&LegacyProtoCompletion.parkedNeedsSpawnProof(lightPark);
+            try(var owner=SavedWorldStart.open(root)){
+                var generator=owner.stockGeneration(DIM,surfaces,carvers,facts,null);
+                var disk=owner.openStockChunkStorage(DIM,generator.settings(),TICKS,FreshStockLighting::project);
+                var resumed=(TicketedStockChunks.SavedRead.Resume)disk.readForTicket(CENTER,new AtomicBoolean(true),generator,null);
+                for(;;){assert resumed.cohort().nextDecoration()==null;if(!resumed.cohort().advance())break;}
+                assert Arrays.equals(safeFull.bytes(),resumed.finish().save(resumed.cohort().take().orElseThrow()).orElseThrow().document().bytes());
+            }
+            for(String reached:List.of("features","initialize_light")){
+                parkTarget.put("target_status",new StringTag("minecraft:"+reached));
+                var unsupportedPark=with(original,"retrogen",new CompoundTag(parkTarget));
+                assert Arrays.equals(unsupportedPark.bytes(),parkThroughBorder(root,folder,surfaces,carvers,facts,unsupportedPark,retainedA,0))
+                        :"reached target marker changed while parking";
+            }
+            System.out.println("level-34 LIGHT target: "+lightPark.bytes().length+" parked bytes and "+safeFull.bytes().length+" cold FULL bytes, two reached-target refusals");
             var safeInitialized=with(safeDecorated,"status",new StringTag("minecraft:initialize_light"));
             var matrix=List.of(original,safeDecorated,safeInitialized);
             var targets=List.of("features","initialize_light","light");

@@ -34,3 +34,42 @@ and durable orders. It checks unchanged entity sidecars, exact map image
 after cold rescue and refusal of an eighth anchor. The existing 44-row
 native fixture remains a regression for replacement. The added insertion
 expectations are derived from source, not a newly captured native run.
+
+
+## Empty source and larger bounded indexes
+
+The physical owner now admits the first anchor on an exactly canonical
+locked tracking map with no saved frame list. The bound is the existing
+256 saved-marker row limit. Native runtime `calx_jtable.c` at pinned
+compiler `d41d6e119a66983359184bdde464281da7c4debb` uses a default
+16-bin table, a three-quarter load threshold, stable chain splits and
+treeification on appending beyond eight entries (or forced growth
+below 64 bins). With at most eight entries per proof bin, persisted
+order can safely reconstruct the native current table. Below 13 rows
+the proof uses the low four hash bits; below 25 the low five bits;
+otherwise the low six. Thus no tree or collision-driven excess growth
+is possible. Every tentative registration is checked against the
+current proof bins, not a future capacity, so receipt order cannot
+break the proof. Ambiguous collision shapes, tree bins, more than 256
+rows and unsupported map contents remain out.
+
+The physical regression starts from a current-version map without a
+frame list, activates thirteen actual fixed frames and passes through
+a real 16→32 index transition. With no recipients the saved index
+stays absent; on due turns the actual existing same-level sink receives
+the map, while another dimension receives none. The exact checkpoint
+is restored by cold rescue and the entity sidecar is unchanged. The
+pending reservation case also tests a refused ninth colliding bin key,
+including after unloading and reactivating a second physical owner.
+
+`StockTrackingMultipleFixedFramesTest --resize-table` additionally
+emits every complete packed position order after 256 incremental
+inserts (16→32→64→128→256→512). Run
+`python3 java/tools/reference/check_frame_index_resize.py CALX_CHECKOUT JAVA_TABLE`
+to compare that output to a native C harness using the **unmodified**
+SHA-verified native table runtime, with its allocator and list-only
+insertion call sites supplied by the harness. Exactly 256 orders /
+250,264 bytes matched, SHA-256
+`24435fffc01905aff47ffdc4c0fe82c625bc16b1882fc9d096d3cdabe7ba0422`.
+This proves the table resize/order operations, not a new complete Calx
+server packet capture or general entity destruction.

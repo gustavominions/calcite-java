@@ -49,42 +49,126 @@ public final class ScheduledBlockTicks {
     private static final class Container {
         private final PriorityQueue<Tick> queue = new PriorityQueue<>(DRAIN_ORDER);
         private Set<Place> places;
+        private boolean placesIndexed;
+        private DominantPlaces dominant;
         private List<Saved> pending;
 
         private Container(List<Saved> pending) {
             this.pending = List.copyOf(pending);
+            placesIndexed=pending.isEmpty();
         }
 
-        // Saved chunks can stay parked indefinitely. Build membership only when the
-        // queue is mutated, and leave the original saved ordering intact.
-        private Set<Place> indexPlaces() {
-            if (places == null) {
-                places = new HashSet<>();
-                for (Saved saved : pending) places.add(new Place(saved.kind(), saved.position()));
+        // Saved ticks retain full coordinates and kind, including relocated saves.
+        // Do not allocate their membership while a saved body is parked.
+        private void indexPlaces() {
+            if (placesIndexed) return;
+            placesIndexed=true;
+            places=new HashSet<>();
+            for (Saved saved : pending) places.add(new Place(saved.kind(), saved.position()));
+        }
+
+        private boolean addPlace(Tick tick) {
+            indexPlaces();
+            BlockPos p=tick.position();
+            // Native u32.MAX is a sentinel, not a stock registry kind. Keep any
+            // such raw Java fixture kind in ordinary full-position storage.
+            if (dominant==null && tick.kind()!=-1 && (places==null||places.isEmpty()) && pending.isEmpty()) {
+                dominant=new DominantPlaces(tick.kind(),p.x()>>4,p.z()>>4);
             }
-            return places;
+            if(dominant!=null&&dominant.matches(tick.kind(),p))return dominant.insert(p);
+            if(places==null)places=new HashSet<>();
+            return places.add(tick.place());
         }
 
         private boolean has(int kind, BlockPos position) {
-            if (places != null) return places.contains(new Place(kind, position));
-            for (Saved saved : pending) {
+            if(dominant!=null&&dominant.matches(kind,position)) {
+                if(dominant.has(position))return true;
+            } else if(places!=null&&places.contains(new Place(kind,position)))return true;
+            if(!placesIndexed)for (Saved saved : pending) {
                 if (saved.kind() == kind && saved.position().equals(position)) return true;
             }
             return false;
         }
 
+        private void removePlace(Tick tick) {
+            if(dominant!=null&&dominant.matches(tick.kind(),tick.position()))dominant.remove(tick.position());
+            else if(places!=null)places.remove(tick.place());
+        }
+
         private Tick poll() {
             Tick n = queue.poll();
-            if (n != null) places.remove(n.place());
+            if (n != null) {
+                removePlace(n);
+                if(queue.isEmpty()&&pending.isEmpty()) {
+                    if(places!=null&&!places.isEmpty())places=null;
+                    if(dominant!=null&&dominant.sections.size()>16)dominant=null;
+                }
+            }
             return n;
         }
 
         private List<Saved> save(long time) {
             var out = new ArrayList<>(pending);
-            var ticks = new ArrayList<>(queue);
-            ticks.sort(Comparator.comparingLong(Tick::order));
-            for (Tick t : ticks) out.add(t.save(time));
+            int first=out.size();
+            long last=Long.MIN_VALUE;
+            // Native pack skips stable sorting only when heap-array order is
+            // already nondecreasing in subTickOrder (regardless of priority).
+            for(Tick tick:queue) {
+                if(tick.order()<last) {
+                    out.subList(first,out.size()).clear();
+                    break;
+                }
+                out.add(tick.save(time));
+                last=tick.order();
+            }
+            if(out.size()!=first+queue.size()) {
+                var ticks = new ArrayList<>(queue);
+                ticks.sort(Comparator.comparingLong(Tick::order));
+                for (Tick t : ticks) out.add(t.save(time));
+            }
             return List.copyOf(out);
+        }
+    }
+
+    /** Native ChunkTicks dominant block kind: one full 4096-cell bitset
+     * per encountered section; all other kinds/cross-column rows use full keys. */
+    private static final class DominantPlaces {
+        final int kind,cx,cz;
+        final ArrayList<Integer> sections=new ArrayList<>();
+        final ArrayList<long[]> words=new ArrayList<>();
+        int lastY=Integer.MIN_VALUE,lastSlot=-1;
+        DominantPlaces(int kind,int cx,int cz) {this.kind=kind;this.cx=cx;this.cz=cz;}
+
+        boolean matches(int kind,BlockPos p) {return this.kind==kind&&p.x()>>4==cx&&p.z()>>4==cz;}
+        private static int cell(BlockPos p) {return ((p.y()&15)<<8)|((p.z()&15)<<4)|(p.x()&15);}
+        private int find(int sy) {
+            if(sy==lastY&&lastSlot>=0&&lastSlot<sections.size())return lastSlot;
+            for(int i=0;i<sections.size();i++)if(sections.get(i)==sy)return i;
+            return -1;
+        }
+
+        boolean has(BlockPos p) {
+            int slot=find(p.y()>>4);
+            if(slot<0)return false;
+            int i=cell(p);
+            return (words.get(slot)[i>>>6]&(1L<<(i&63)))!=0;
+        }
+
+        boolean insert(BlockPos p) {
+            int sy=p.y()>>4,slot=find(sy);
+            if(slot<0) {slot=sections.size();sections.add(sy);words.add(new long[64]);}
+            lastY=sy;lastSlot=slot;
+            int i=cell(p),w=i>>>6;
+            long[] bits=words.get(slot);long bit=1L<<(i&63),old=bits[w];
+            if((old&bit)!=0)return false;
+            bits[w]=old|bit;return true;
+        }
+
+        void remove(BlockPos p) {
+            int sy=p.y()>>4,slot=find(sy);
+            if(slot<0)return;
+            lastY=sy;lastSlot=slot;
+            int i=cell(p);words.get(slot)[i>>>6]&=~(1L<<(i&63));
         }
     }
 
@@ -211,7 +295,7 @@ public final class ScheduledBlockTicks {
         long key = tick.position().chunk().pack();
         Container c = containers.get(key);
         if (c == null) return false;
-        if (c.indexPlaces().add(tick.place())) {
+        if (c.addPlace(tick)) {
             c.queue.add(tick);
             if (tick.equals(c.queue.peek())) noteNext(key, tick.trigger());
         }
@@ -371,7 +455,7 @@ public final class ScheduledBlockTicks {
             // PriorityQueue.removeIf repairs the heap once, rather than while its iterator advances.
             c.queue.removeIf(t -> {
                 if (!inside(t.position(), min, max)) return false;
-                c.places.remove(t.place());
+                c.removePlace(t);
                 return true;
             });
             Tick after = c.queue.peek();

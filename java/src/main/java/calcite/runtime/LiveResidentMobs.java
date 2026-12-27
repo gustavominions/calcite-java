@@ -1112,6 +1112,7 @@ final class LiveResidentMobs {
             LiveItemEntities.DryFloor nativeFloor=null;
             LiveItemEntities.DryInside nativeInside=null;
             boolean nativeClimbExit=false;
+            boolean nativeCollision=false;
             boolean entryGround=m.ground;
             var plainAsk=new Vec3(snapSmall(v.x())+0.0,snapSmall(v.y())+0.0,snapSmall(v.z())+0.0);
             if(fluid==LiveItemEntities.Fluid.NONE&&!pursuing&&!eating&&m.dx==0&&m.dz==0
@@ -1161,6 +1162,12 @@ final class LiveResidentMobs {
                         if(nativeInside!=null)nativeMove=nativeInside.move();
                     }
                 }
+                if(nativeMove==null&&!entryGround&&m.stuck==LiveItemEntities.ResidentStuck.NONE
+                        &&Double.isFinite(m.fallDistance)&&m.fallDistance>=0&&knownCarryPeer(m)
+                        &&isolatedDryCarry(m,plainAsk)&&owner.simpleCarryResidents(m.box(),plainAsk)){
+                    nativeMove=world.simpleDryCollision(m.pos,m.width(),m.height(),plainAsk);
+                    nativeCollision=nativeMove!=null;
+                }
                 if(nativeMove!=null)ask=plainAsk;
             }
             boolean nativeDryCarry=nativeMove!=null;
@@ -1205,7 +1212,13 @@ final class LiveResidentMobs {
                 // living air drag. All four admitted unmodified adults
                 // have zero movement_efficiency, hence the stock factor.
                 double speed=nativeFloor!=null?(double)nativeFloor.speed():1.0;
-                m.velocity=new Vec3(unstuck?0:(plainAsk.x()*speed)*(double)across,
+                // For the neutral airborne collision lane, the real
+                // collector already resolved Body.restitute, including
+                // the signed zero of a blocked positive component.
+                if(nativeCollision){
+                    m.velocity=new Vec3((mv.x()*speed)*(double)across,
+                            (mv.y()-gravity)*(double)drag,(mv.z()*speed)*(double)across);
+                }else m.velocity=new Vec3(unstuck?0:(plainAsk.x()*speed)*(double)across,
                         ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
                         unstuck?0:(plainAsk.z()*speed)*(double)across);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);

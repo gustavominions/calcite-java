@@ -222,28 +222,59 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return copy==null?null:new MapData(dimension,centerX,centerZ,scale,tracking,unlimited,true,copy);
         }
 
-        /** Bounded canonical saved frame index on a locked ordinary
-         * Overworld map. Seven rows cannot trigger a native hash table
-         * resize/tree bin. Duplicate old entity IDs remain native
-         * decoration keys, not physical entity lookup authority. */
+        // Native JavaHashMap starts at 16 bins, doubles above 3/4
+        // load and splits a chain stably. Keep all possible bins at
+        // at most eight entries: below 64 no earlier collision can
+        // force capacity beyond the count-derived size; at >=64 no
+        // treeification can change chain order. Rebuilding from the
+        // last packed order therefore preserves the exact live table.
+        static final int MAX_FRAME_ROWS=StockSavedMapDecorations.MAX_ROWS;
+        private List<Tag> frameRows(){
+            return contents.frames()==null?List.of():((ListTag)contents.frames()).elements();
+        }
+        private int proofBins(){int n=frameRows().size();return n<=12?16:n<=24?32:64;}
+        private static boolean incrementBin(int[] bins,int[] at){
+            int h=frameKey(at).hashCode();
+            return ++bins[(h^(h>>>16))&(bins.length-1)]<=8;
+        }
+
+        /** Canonical ordinary locked Overworld map, including the
+         * absent frame index. Old duplicate entity keys are allowed
+         * only as decoration keys, never physical lookup authority. */
         public boolean replaceableFrameSource(){
             if(!locked||!tracking||!dimension.equals("minecraft:overworld")||
-                    contents.banners()!=null||contents.marks()!=null||
-                    !(contents.frames() instanceof ListTag rows)||rows.elements().isEmpty()||rows.elements().size()>7)return false;
+                    contents.banners()!=null||contents.marks()!=null)return false;
+            if(contents.frames()==null)return true;
+            if(!(contents.frames() instanceof ListTag rows)||rows.elements().isEmpty()||rows.elements().size()>MAX_FRAME_ROWS)return false;
             var positions=new HashSet<IntArrayTag>();
+            int[] bins=new int[proofBins()];
             for(var raw:rows.elements()){
                 if(!(raw instanceof CompoundTag row))return false;
                 var m=row.children();
                 if(!m.keySet().equals(Set.of("pos","rotation","entity_id"))||
                         !(m.get("pos") instanceof IntArrayTag p)||p.value().length!=3||!positions.add(p)||
                         !(m.get("rotation") instanceof IntTag rotation)||!frameRotation(rotation.value())||
-                        !(m.get("entity_id") instanceof IntTag entity)||entity.value()<0)return false;
+                        !(m.get("entity_id") instanceof IntTag entity)||entity.value()<0||
+                        !incrementBin(bins,p.value()))return false;
             }
             return true;
         }
+        boolean canReserveFrames(Set<calcite.game.BlockPos> pending,calcite.game.BlockPos at){
+            if(!replaceableFrameSource()||frameAt(at)!=null||pending.contains(at))return false;
+            // A later due turn need not run in reservation order.
+            // Count unsaved reservations against the CURRENT proof
+            // bins, so every subset/order still satisfies the proof.
+            int[] bins=new int[proofBins()];
+            int count=frameRows().size()+1;
+            for(var raw:frameRows())incrementBin(bins,((IntArrayTag)((CompoundTag)raw).children().get("pos")).value());
+            for(var p:pending)if(frameAt(p)==null){
+                if(++count>MAX_FRAME_ROWS||!incrementBin(bins,new int[]{p.x(),p.y(),p.z()}))return false;
+            }
+            return count<=MAX_FRAME_ROWS&&incrementBin(bins,new int[]{at.x(),at.y(),at.z()});
+        }
         private CompoundTag frameAt(calcite.game.BlockPos position){
             var target=new int[]{position.x(),position.y(),position.z()};
-            for(var raw:((ListTag)contents.frames()).elements()){
+            for(var raw:frameRows()){
                 var row=(CompoundTag)raw;
                 if(java.util.Arrays.equals(((IntArrayTag)row.children().get("pos")).value(),target))return row;
             }
@@ -267,19 +298,17 @@ public final class StockMapScaling implements IntFunction<Integer> {
             return withFrame(position,entity,rotation);
         }
         public MapData insertFrame(calcite.game.BlockPos at,int entity,int rotation){
-            if(!replaceableFrameSource()||entity<0||!frameRotation(rotation)||frameAt(at)!=null||
-                    ((ListTag)contents.frames()).elements().size()>=7)return null;
+            if(entity<0||!frameRotation(rotation)||!canReserveFrames(Set.of(),at))return null;
             return withFrame(new IntArrayTag(new int[]{at.x(),at.y(),at.z()}),entity,rotation);
         }
         private MapData withFrame(IntArrayTag position,int entity,int rotation){
             var frame=new CompoundTag(Map.of("pos",position,"rotation",new IntTag(rotation),"entity_id",new IntTag(entity)));
             // Native puts the actual frame index key and packs its
             // JavaHashMap order, not the live decoration list order.
-            // At <=7 existing distinct keys no collision can grow a
-            // table/tree. Reinsert the retained packed sequence and
-            // replace only the actual anchor key in that same bucket.
+            // The chain bound proves reconstruction even after
+            // load-driven growth. No unordered resort of live decoration keys.
             var index=new java.util.HashMap<String,Tag>();
-            for(var raw:((ListTag)contents.frames()).elements()){
+            for(var raw:frameRows()){
                 var p=((IntArrayTag)((CompoundTag)raw).children().get("pos")).value();
                 index.put(frameKey(p),raw);
             }
@@ -291,8 +320,8 @@ public final class StockMapScaling implements IntFunction<Integer> {
             if(next==null||!replaceableFrameSource()||!next.replaceableFrameSource()||
                     !dimension.equals(next.dimension)||centerX!=next.centerX||centerZ!=next.centerZ||scale!=next.scale||
                     unlimited!=next.unlimited||!contents.colors().equals(next.contents.colors()))return false;
-            var prior=((ListTag)contents.frames()).elements();
-            var after=((ListTag)next.contents.frames()).elements();
+            var prior=frameRows();
+            var after=next.frameRows();
             if(prior.size()!=after.size())return false;
             MapData expected=null;
             for(var raw:after){

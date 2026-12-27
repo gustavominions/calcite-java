@@ -1396,7 +1396,7 @@ public final class SavedWorldStart implements AutoCloseable {
                             ||!expectedSettings.equals(stock.settings())||pendingPois.containsKey(at))return false;
                     var original=held.document();var body=held.columns().get(at);
                     if(body==null||!original.position().equals(at))return false;
-                    var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds());
+                    var parked=LegacyProtoCompletion.parkAtInitializeLight(original,body,realm.bounds(),emptySpawn.test(at));
                     if(parked.isEmpty())return false;
                     // No authority to update a neighboring proto, POI file or later source image.
                     if(VoidChunkFrontier.read(poi,at).isPresent()||!held.matches(neighbors(at)))return false;

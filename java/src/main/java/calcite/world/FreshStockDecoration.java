@@ -170,10 +170,11 @@ public final class FreshStockDecoration implements StockWorldGeneration.Cohort {
                 if(doc==null||!SavedTerrainColumns.full(doc)){
                     // Native SAVED_DECORATED needs only its saved terrain, not
                     // another feature job. Keep this dependency read-only since
-                    // the current saved center is also already decorated.
+                    // the current saved center is also already decorated. The neighbor's
+                    // own initial-mob step may still be due (e.g. LIGHT target): this
+                    // receipt gives no authority to advance or publish that neighbor.
                     if(doc==null||!savedRetroDecorated||!name.equals("minecraft:overworld")
-                            ||!decoratedStatus(doc)||!LegacyProtoCompletion.parkedRetrogen(doc,level.minY(),level.height()/16)
-                            ||LegacyProtoCompletion.parkedNeedsSpawnProof(doc))
+                            ||!decoratedStatus(doc)||!LegacyProtoCompletion.parkedRetrogen(doc,level.minY(),level.height()/16))
                         throw new UnsupportedOperationException("saved terrain needs FULL dependency at "+pos);
                     retained.add(pos);
                 }

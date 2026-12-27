@@ -121,6 +121,26 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public boolean residentSearchAccessible(ChunkPos column){return level.fullResident(column);}
+    private static final int EMBEDDED_STONE=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
+    @Override public boolean embeddedArrowContact(Vec3 p){
+        if(!Double.isFinite(p.x())||!Double.isFinite(p.y())||!Double.isFinite(p.z())||
+                Math.abs(p.x())>30_000_000||Math.abs(p.z())>30_000_000||p.y()<minY||p.y()>=maxY)return false;
+        // Arrow width/height 0.5f; shouldFall probes a separate ±0.06 cube.
+        // A full stone face may be 0.05f behind the saved point. No arbitrary
+        // dynamic shape, fluid, rail, cactus, sensor or unloaded terrain here.
+        int x0=(int)Math.floor(p.x()-.25),x1=(int)Math.floor(p.x()+.25);
+        int y0=(int)Math.floor(p.y()-.06),y1=(int)Math.floor(p.y()+.5);
+        int z0=(int)Math.floor(p.z()-.25),z1=(int)Math.floor(p.z()+.25);
+        boolean touches=false;
+        for(int x=x0;x<=x1;x++)for(int y=y0;y<=y1;y++)for(int z=z0;z<=z1;z++){
+            if(!level.fullResident(new ChunkPos(x>>4,z>>4)))return false;
+            int s=level.block(new BlockPos(x,y,z)).orElse(-1);
+            if(s!=0&&s!=EMBEDDED_STONE)return false;
+            if(s==EMBEDDED_STONE&&p.x()+.06>x&&p.x()-.06<x+1.&&p.y()+.06>y&&p.y()-.06<y+1.
+                    &&p.z()+.06>z&&p.z()-.06<z+1.)touches=true;
+        }
+        return touches;
+    }
     @Override public int minY(){return minY;}
     private java.util.function.Supplier<calcite.game.BlockRaycast.Border> growthBorder=calcite.game.BlockRaycast.Border::widest;
     void growthBorder(java.util.function.Supplier<calcite.game.BlockRaycast.Border> source){growthBorder=Objects.requireNonNull(source);}
@@ -539,6 +559,41 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // or a real earlier contact's transient multiplier was consumed.
         return consumed||result.stuck()!=LiveItemEntities.ResidentStuck.NONE?new LiveItemEntities.DryInside(moved,result):null;
     }
+    @Override public LiveItemEntities.Move simpleDryCollision(Vec3 feet,double width,double height,Vec3 wanted){
+        var b=simpleDryCover(feet,width,height,wanted);
+        if(b==null||heldAirRows(b))return null;
+        var body=new Aabb(feet.x()-width/2,feet.y(),feet.z()-width/2,feet.x()+width/2,feet.y()+height,feet.z()+width/2);
+        boolean tangent=false;
+        try(var reads=new HeldCollisionReads(level)){
+            for(int z=b.z0;z<=b.z1;z++)for(int y=b.y0;y<=b.y1;y++)for(int x=b.x0;x<=b.x1;x++){
+                var value=reads.state(new BlockPos(x,y,z));
+                if(value.isEmpty())return null;
+                int state=value.getAsInt();
+                if(state<0||state>=shapes.stateCount())return null;
+                if(climbExitAir(state))continue;
+                if(residentFluids.fluid(state).id()!=residentFluids.emptyFluid())return null;
+                String key=registry.commandText(state);
+                if(!(key.equals("minecraft:stone")||key.equals("minecraft:dirt")||key.equals("minecraft:bedrock")
+                        ||key.equals("minecraft:grass_block[snowy=false]"))||!ResidentSpawnPosition.fullCollision(state))return null;
+                if(!shapes.byState(state).boxes().equals(java.util.List.of(new Aabb(0,0,0,1,1,1)))
+                        ||!shapes.factors(registry.blockType(state)).equals(MovementShapeCatalog.BlockFactors.DEFAULT))return null;
+                var cube=new Aabb(x,y,z,x+1.0,y+1.0,z+1.0);
+                // Initial deep overlap would need the native push/escape
+                // owner. A tiny arithmetic overlap at its exact contact
+                // face uses the same 1e-7 collision epsilon.
+                if(body.deflate(ShapeCollision.EPSILON).intersects(cube))return null;
+                if(body.inflate(ShapeCollision.EPSILON,ShapeCollision.EPSILON,ShapeCollision.EPSILON).intersects(cube))tangent=true;
+            }
+        }
+        // This is the existing actual held collision collector and axial
+        // kernel, with only the native airborne living restitution chosen.
+        // No ground/step-up, sticky effect or remote solid-only receipt.
+        var moved=moveBody(feet,wanted,width,height,false,0,true,true);
+        var requestedEnd=new Vec3(feet.x()+wanted.x(),feet.y()+wanted.y(),feet.z()+wanted.z());
+        // Mth.equal can preserve the carried component even though the
+        // position clipped by less than its f32 threshold.
+        return !moved.onGround()&&(tangent||!moved.position().equals(requestedEnd)||!moved.velocity().equals(wanted))?moved:null;
+    }
     @Override public LiveItemEntities.Move simpleDryFloor(Vec3 feet,double width,double height,double dy,boolean entryGround){
         return simpleDryFloor(feet,width,height,new Vec3(0,dy,0),entryGround);
     }
@@ -667,6 +722,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height,boolean item,double gravity,
                                           boolean allowHeldCenterEdge){
+        return moveBody(position,velocity,width,height,item,gravity,allowHeldCenterEdge,false);
+    }
+    private LiveItemEntities.Move moveBody(Vec3 position,Vec3 velocity,double width,double height,boolean item,double gravity,
+                                          boolean allowHeldCenterEdge,boolean nativeResident){
         // CollisionBlocks.swept_state has no collider where the neighboring
         // chunk is not FULL (cal_2849). Use that geometry for ordinary resident
         // bodies whose entire center path remains in one held column.
@@ -687,9 +746,9 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         boolean vertical=velocity.y()!=moved.y(), ground=velocity.y()<0&&vertical;
         boolean hitX=Math.abs(moved.x()-velocity.x())>=1.0e-5F,
                 hitZ=Math.abs(moved.z()-velocity.z())>=1.0e-5F;
-        double vx=hitX?(item?-velocity.x()*0.0:0):velocity.x();
-        double vy=ground?velocity.y():vertical?0:velocity.y();
-        double vz=hitZ?(item?-velocity.z()*0.0:0):velocity.z();
+        double vx=hitX?(item||nativeResident?-velocity.x()*0.0:0):velocity.x();
+        double vy=ground?velocity.y():vertical?(nativeResident?(0.0-velocity.y())*1.0*0.0:0):velocity.y();
+        double vz=hitZ?(item||nativeResident?-velocity.z()*0.0:0):velocity.z();
         double resolved=moved.x()*moved.x()+moved.y()*moved.y()+moved.z()*moved.z();
         double requested=velocity.x()*velocity.x()+velocity.y()*velocity.y()+velocity.z()*velocity.z();
         boolean update=resolved>1.0e-7||requested-resolved<1.0e-7;

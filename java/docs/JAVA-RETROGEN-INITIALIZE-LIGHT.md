@@ -27,7 +27,8 @@ INITIALIZE_LIGHT/FULL-target saves on independent cold opens. It checks
 the real stock disk owner, zero extra own feature passes, preserved
 224 FULL dependencies, all original metadata and byte-identical
 50,146-byte completed center. Unsafe lit INITIALIZE_LIGHT and
-unsupported LIGHT/SPAWN stages remain refused.
+LIGHT/SPAWN inputs remain refused by the unlit prefix path (see the
+separate lit-retrogen completion owner for already lit inputs).
 
 ## Automatic withdrawal of the level-34 owner
 
@@ -35,10 +36,11 @@ The generator's `decorated_parts` and server's `saved_data` distinguish a
 held INITIALIZE_LIGHT body from cold scheduler FEATURES parking. The actual
 Java level-34 ticket now retains this intermediate document on withdrawal
 when it completed an admitted stock Overworld terrain/features retrogen
-for a SPAWN or FULL target. The storage owner is the only writer, requires
+for a SPAWN or FULL target, or a LIGHT target with the pinned stock empty
+original-mob proof. The storage owner is the only writer, requires
 the same generator settings and exact source/neighborhood before-image,
 and declines a job withdrawn before completion, pending FULL work, POI
-changes, rescue/provider inputs, and earlier-target markers. The body,
+changes, rescue/provider inputs, and markers whose targets would already be reached. The body,
 retrogen marker, ticks, six heightmaps and unknown metadata are retained;
 it is not a FULL packet and no initial-mob or lighting work runs while
 parking.
@@ -48,6 +50,9 @@ completed level-34 cohort, compares the 17,047-byte document to the existing
 INITIALIZE_LIGHT fixture, and closes/reopens the region. Completion then
 replays no feature job and returns the same 50,146-byte FULL document, with
 224 unchanged FULL neighbors. Stale center, changed halo, pre-completion
-withdrawal and an early target do not publish an intermediate document.
-This does not port native save retry, initialization lighting ownership,
-or renewals of arbitrary parked generators.
+withdrawal and an unproved early target do not publish an intermediate document.
+The guarded LIGHT case parks 16,942 bytes and cold-resumes to its exact
+50,041-byte FULL baseline; a nonempty/unproved mob step refuses the same
+admission, as do targets FEATURES and INITIALIZE_LIGHT whose marker would
+have to disappear. This still does not port native save retry, a marker-free
+legacy body, initialization lighting ownership or general scheduler renewal.
