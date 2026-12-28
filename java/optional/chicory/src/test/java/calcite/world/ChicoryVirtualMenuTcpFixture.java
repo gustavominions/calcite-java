@@ -16,6 +16,7 @@ import static calcite.world.LocalStockMenuTcpTest.*;
 
 /** Actual encrypted stock peer with an operator-admitted, explicitly granted local Wasm menu. */
 public final class ChicoryVirtualMenuTcpFixture {
+    static final LoginPackets.Profile B=new LoginPackets.Profile(new UUID(1781,3),"Steve",List.of());
     public static void main(String[] args)throws Exception{
         String a=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(a==null)throw new IllegalStateException("stock play assets required");
         Path assets=Path.of(a),tmp=Files.createTempDirectory("chicory-stock-menu");
@@ -30,6 +31,8 @@ public final class ChicoryVirtualMenuTcpFixture {
             var saves=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
             saves.save(A.id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of("playerGameType",new IntTag(1))),OVER,
                     new SavedPlayerPosition.Position(1.5,64,1.5),new SavedPlayerPosition.Rotation(0,0)));
+            saves.save(B.id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of("playerGameType",new IntTag(1))),OVER,
+                    new SavedPlayerPosition.Position(3.5,64,1.5),new SavedPlayerPosition.Rotation(0,0)));
             var bytes=HexFormat.of().parseHex(Files.readString(Path.of("fixtures/stock-virtual-menu.hex")).replaceAll("\\s",""));
             var manifest=new CalciteV1LoaderPreview.Descriptor("menus",1,25,List.of(779L),List.of("events","virtual","world_write"));
             var approved=ChicoryEndpoint.stockMenuModule(manifest,bytes);
@@ -39,8 +42,10 @@ public final class ChicoryVirtualMenuTcpFixture {
             var inv=(ListTag)saves.load(A.id()).orElseThrow().data().children().get("Inventory");
             check(inv!=null&&inv.elements().size()==1,"one cold player slot after guest close");
             check(StockItemData.fromSavedPlay((CompoundTag)inv.elements().getFirst()).stack().equals(stack(3)),"guest close carries three remaining items into physical player");
+            var other=(ListTag)saves.load(B.id()).orElseThrow().data().children().get("Inventory");
+            check(other!=null&&other.elements().size()==1&&StockItemData.fromSavedPlay((CompoundTag)other.elements().getFirst()).stack().equals(stack(4)),"other peer retained exact four carried items; stale click after closure did not deposit");
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
-        System.out.println("ok: actual encrypted Wasm tracked stock menu; native open/track/masks, mask transfer, immutable event snapshot, guest edit/retitle and close; cold player cursor 3");
+        System.out.println("ok: actual two encrypted Wasm menus; distinct simultaneous opens, synchronous guest events, stale handles and failed-draft rollback, combined edit + other-peer close; cold player cursors 3 and 4");
     }
     static void exercise(Path root,Path assets,Path data,CalciteV1PluginRuntime.Factory approved)throws Exception{
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
@@ -52,7 +57,7 @@ public final class ChicoryVirtualMenuTcpFixture {
         var actions=new PreparedCohortService.AfterTick(){
             public void worldOpened(PreparedCohortService.TicketedWorld value)throws java.io.IOException{value.bindFunctionRunner(ignored->{});value.setGameRule("spawn_mobs",0);value.setGameRule("random_tick_speed",0);}
             public boolean continuePlaying(long n,List<PreparedCohortService.Player> players){
-                if(players.stream().anyMatch(p->p.id().equals(A.id())&&p.motion().loaded()&&!p.motion().awaitingTeleport()))ready.set(true);
+                if(players.stream().filter(p->(p.id().equals(A.id())||p.id().equals(B.id()))&&p.motion().loaded()&&!p.motion().awaitingTeleport()).count()==2)ready.set(true);
                 return !stop.get();
             }
         };
@@ -62,31 +67,46 @@ public final class ChicoryVirtualMenuTcpFixture {
         var key=java.security.KeyPairGenerator.getInstance("RSA").generateKeyPair().getPublic();
         try(var listener=PreparedCohortListener.bind(new InetSocketAddress("127.0.0.1",0),200,30000,2);var pool=Executors.newSingleThreadExecutor()){
             var addr=listener.boundAddress();var drive=pool.submit(()->PreparedCohortService.runWithTicketedWorld(listener,root,registry,
-                    (n,h,ip)->n.equals(A.name())?Optional.of(A):Optional.empty(),policy,
+                    (n,h,ip)->n.equals(A.name())?Optional.of(A):n.equals(B.name())?Optional.of(B):Optional.empty(),policy,
                     (ack,placed)->new PreparedJoinPresentation.OwnerView(status,0,2,0,rate.snapshot(),recipes,effects,
                             new PreparedOverworldEnvironment.Levels(0,0,0,0),new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty())),
                     host,factory,pub,new PreparedCohortService.ChatPolicy(List.of(key),100,100)));
-            try(var socket=new Socket()){
-                socket.connect(addr);socket.setSoTimeout(15000);var c=new SavedWorldTcpAdmissionTest.Client(socket);
-                c.configure(A,addr.getPort(),A.id(),SERVER,false);check(Arrays.equals(c.read(),ConfigurationPackets.finish()),"finish");c.send(ConfigurationPackets.acceptedFinish());
-                for(int i=0;i<2048;i++){
-                    var p=c.read();if(name(p).equals("player_position")){SavedWorldTcpAdmissionTest.ack(c,PlayJoinBootstrap.readPosition(p));c.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));break;}
-                }
+            try(var socket=new Socket();var other=new Socket()){
+                var c=connect(socket,addr,A);var d=connect(other,addr,B);
                 SavedWorldTcpAdmissionTest.until(ready::get);
                 c.send(PlayChatPackets.writeInbound(new PlayChatPackets.Command("vault")));
                 var screen=new LocalStockMenuTcpTest.Screen();screen.waitFor(c,()->screen.slots!=null);
-                check(screen.slots.size()==45&&Objects.equals(screen.slots.get(0),stack(7))&&"vault".equals(screen.title),"actual guest initial slots");
+                var second=new LocalStockMenuTcpTest.Screen();second.waitFor(d,()->second.slots!=null);
+                check(screen.slots.size()==45&&Objects.equals(screen.slots.get(0),stack(7))&&"vault".equals(screen.title),"actual guest initial slots A");
+                check(second.slots.size()==45&&Objects.equals(second.slots.get(0),stack(7))&&"vault".equals(second.title),"same call opened actual guest B");
+                second.click(d,second.state,0,1,0,3,0,4,0);
+                int stale=second.state;
                 screen.click(c,screen.state,0,1,0,3,0,4,0);
                 int prior=screen.state;screen.waitFor(c,()->"edited vault".equals(screen.title)&&screen.state!=prior);
-                screen.click(c,screen.state,1,1,0,3,1,3,0);
-                for(int i=0;i<4096;i++){
-                    var p=c.read();if(name(p).equals("container_close"))break;
-                    if(name(p).equals("chunk_batch_finished"))c.send(PlayWorldPackets.writeBatchAcknowledged(64));
-                    if(i==4095)throw new AssertionError("guest did not close actual window");
-                }
-                socket.shutdownOutput();stop.set(true);while(c.next()!=null){}
+                // A's synchronous callback queued A edit and B close; even if B's next
+                // packet arrives before its ordinary broadcast, the close wins first.
+                var h=new PlayContainerPackets.Header(second.id,stale,(short)1,(byte)1,0);
+                d.send(PlayContainerPackets.writeClick(h,new PlayContainerPackets.Predictions(Map.of(),PlayContainerPackets.HashedStack.EMPTY),new PlayContainerPackets.Bounds(codec.itemCount(),codec.componentCount())));
+                waitClose(d,second);
+                check("vault".equals(second.title),"handled failed B draft did not retitle");
+                screen.click(c,screen.state,1,1,0,3,1,3,0);waitClose(c,screen);
+                socket.shutdownOutput();other.shutdownOutput();stop.set(true);while(c.next()!=null){}while(d.next()!=null){}
             }catch(Exception|AssertionError e){stop.set(true);try{var r=drive.get(25,TimeUnit.SECONDS);e.addSuppressed(new IllegalStateException("server exits "+r.exits()));}catch(Exception x){e.addSuppressed(x);}throw e;}finally{stop.set(true);}
-            var r=drive.get(30,TimeUnit.SECONDS);check(r.exits().size()==1&&r.exits().getFirst().saved()&&r.exits().getFirst().failure().isEmpty(),"clean save "+r.exits());
+            var r=drive.get(30,TimeUnit.SECONDS);check(r.exits().size()==2&&r.exits().stream().allMatch(e->e.saved()&&e.failure().isEmpty()),"clean saves "+r.exits());
         }
     }
+    static SavedWorldTcpAdmissionTest.Client connect(Socket socket,InetSocketAddress addr,LoginPackets.Profile profile)throws Exception{
+        socket.connect(addr);socket.setSoTimeout(15000);var client=new SavedWorldTcpAdmissionTest.Client(socket);
+        client.configure(profile,addr.getPort(),profile.id(),SERVER,false);check(Arrays.equals(client.read(),ConfigurationPackets.finish()),"finish");client.send(ConfigurationPackets.acceptedFinish());
+        for(int i=0;i<2048;i++){
+            var p=client.read();if(name(p).equals("player_position")){SavedWorldTcpAdmissionTest.ack(client,PlayJoinBootstrap.readPosition(p));client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));return client;}
+        }throw new AssertionError("no initial position");
+    }
+    static void waitClose(SavedWorldTcpAdmissionTest.Client client,LocalStockMenuTcpTest.Screen screen)throws Exception{
+        for(int i=0;i<4096;i++){
+            var p=client.read();if(name(p).equals("container_close"))return;screen.accept(p);
+            if(name(p).equals("chunk_batch_finished"))client.send(PlayWorldPackets.writeBatchAcknowledged(64));
+        }throw new AssertionError("guest did not close actual window");
+    }
+
 }

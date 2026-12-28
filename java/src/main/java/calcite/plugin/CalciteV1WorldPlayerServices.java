@@ -112,15 +112,15 @@ public final class CalciteV1WorldPlayerServices implements CalciteV1HostServices
                     switch (change.id()) {
                         case 191 -> border.setSize(change.a(), change.ticks());
                         case 192 -> border.setCenter(change.a(), change.b());
-                        case 193 -> border.setPvp(change.a() != 0);
-                        case 194 -> border.setSpawning(change.a() != 0);
-                        case 195 -> world.pluginDifficulty(change.dimension()).ifPresent(policy ->
+                        case 193 -> world.commitPluginWorldStateChange(()->border.setPvp(change.a() != 0));
+                        case 194 -> world.commitPluginWorldStateChange(()->border.setSpawning(change.a() != 0));
+                        case 195 -> world.commitPluginWorldStateChange(()->world.pluginDifficulty(change.dimension()).ifPresent(policy ->
                                 border.setDifficulty(calcite.wire.PlayJoinPackets.Difficulty.values()[(int)change.a()],
-                                        policy.hardcore(), policy.locked()));
-                        case 196 -> {
+                                        policy.hardcore(), policy.locked())));
+                        case 196 -> world.commitPluginWorldStateChange(()->{
                             var clock=world.pluginClock(change.dimension());
                             if(clock.isPresent())clock.orElseThrow().set((int)change.a());
-                        }
+                        });
                         default -> throw new AssertionError();
                     }
                 }

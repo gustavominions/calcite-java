@@ -714,7 +714,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         var event=n.event();var fields=new java.util.LinkedHashMap<String,NbtCodec.Tag>();
         fields.put("uuid",new NbtCodec.StringTag(n.player().id().toString()));fields.put("view",new NbtCodec.LongTag(n.view()));
         fields.put("key",new NbtCodec.LongTag(n.key()));fields.put("phase",new NbtCodec.IntTag(event.phase().ordinal()));
-        fields.put("size",new NbtCodec.IntTag(n.size()));if(subject!=0)fields.put("player",new NbtCodec.LongTag(subject));
+        fields.put("size",new NbtCodec.IntTag(n.size()));
         java.util.List<calcite.wire.ScalarItemStacks.Stack> visible=null;
         if(event.phase()==calcite.runtime.LocalStockMenu.Phase.CLICK){
             var click=event.click();fields.put("slot",new NbtCodec.IntTag(click.slot()));fields.put("button",new NbtCodec.IntTag(click.button()));
@@ -722,10 +722,12 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             if(event.carried()!=null)try{fields.put("carried",NbtCodec.readNetwork(CalciteV1VirtualMenus.item(event.carried())));}
             catch(IOException invalid){throw new UncheckedIOException(invalid);}
         }else if(event.phase()==calcite.runtime.LocalStockMenu.Phase.CLOSED&&n.interactive())visible=event.top();
+        if(subject!=0)fields.put("player",new NbtCodec.LongTag(subject));
         if(visible!=null)fields.put("inventory",new NbtCodec.LongTag(n.snapshot()));
         final long snapshot=visible==null?0:n.snapshot();final java.util.List<calcite.wire.ScalarItemStacks.Stack> slots=visible==null?List.of():visible;
         try{
-            byte[] frame=NbtCodec.writeNetwork(new NbtCodec.CompoundTag(fields));
+            var ordered=new java.util.HashMap<String,NbtCodec.Tag>();fields.forEach(ordered::put);
+            byte[] frame=NbtCodec.writeNetwork(new NbtCodec.CompoundTag(new java.util.LinkedHashMap<>(ordered)));
             var state=new CalciteV1Core.EventInventory(){
                 public byte[] input(){return frame;}public long snapshot(){return snapshot;}public int size(){return slots.size();}
                 public byte[] item(int slot){try{return CalciteV1VirtualMenus.item(slots.get(slot));}catch(IOException invalid){throw new UncheckedIOException(invalid);}}

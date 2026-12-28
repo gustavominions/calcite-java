@@ -941,9 +941,9 @@ public final class StockPlayInventoryOwner {
     public void drained(calcite.world.SavedWorldStart.PlayerSession lease, calcite.wire.LoginConfigurationSession.Result source,
                         BoundedPlayTranscript.CloseInfo close) throws IOException {
         check();
-        if(storage!=null)storage.contents.closed(spectatorMode());
         if (close.failure().isPresent() || (close.reason() != BoundedPlayTranscript.CloseReason.PEER_EOF
                 && close.reason() != BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN)) {
+            if(storage!=null)storage.contents.closed(spectatorMode());
             lease.drainedSelectedStock(source, close, inventory, cursor, selected);
             return;
         }
@@ -957,7 +957,6 @@ public final class StockPlayInventoryOwner {
                  BoundedPlayTranscript.CloseInfo close,StockPlayVitals vitals,
                  PreparedSavedRecipeBook savedBook,PreparedFreshRecipeBook freshBook)throws IOException {
         check();
-        if(storage!=null)storage.contents.closed(spectatorMode());
         if (table != null && !closeTable()) throw new IOException("inventory has no room for the crafting table grid");
         if (storage != null && !closeStorage()) throw new IOException("cannot return storage cursor");
         if (station != null && !closeStation()) throw new IOException("cannot return station cursor");
@@ -1076,7 +1075,7 @@ public final class StockPlayInventoryOwner {
         storage=new Storage(next,view,valid);
         send.accept(body);
         storage.withOutput(send,storage.menu::initialize);
-        view.opened();return true;
+        view.opened();if(storage!=null&&storage.contents==view&&view.synchronous())settleLocalMenu(storage,send);return true;
     }
 
     boolean openStorage(LivePlayWorld world,List<calcite.game.BlockPos> parts,StockStorageMenu.Kind kind,
@@ -1574,13 +1573,15 @@ public final class StockPlayInventoryOwner {
         if(id==PlayContainerPackets.CLICK_ID&&storage!=null&&storage.contents instanceof LocalStockMenu){
             var incoming=PlayContainerPackets.readHeader(body);
             var predictions=PlayContainerPackets.readPredictions(incoming.payload(),new PlayContainerPackets.Bounds(items.itemCount(),items.componentCount()));
-            var window=storage;
+            var window=storage;var view=(LocalStockMenu)window.contents;
+            if(view.synchronous())settleLocalMenu(window,output);
+            if(storage!=window)return;
             if(!window.live()){closeStorageAndNotify(output);return;}
             if(!window.accepts(incoming.header())||spectatorMode()||!ready.getAsBoolean()){
                 window.withOutput(output,window.menu::cancelledClick);return;
             }
             if(interceptClick(body,output))return;
-            if(storage==window)window.localClick(incoming.header(),predictions,output);
+            if(storage==window){window.localClick(incoming.header(),predictions,output);if(storage==window&&view.synchronous())settleLocalMenu(window,output);}
             return;
         }
         if(id==PlayContainerPackets.CLICK_ID&&interceptClick(body,output))return;
@@ -1624,14 +1625,8 @@ public final class StockPlayInventoryOwner {
         }
         if(storage!=null) {
             if(!storage.live()) { closeStorageAndNotify(send);return; }
-            if(storage.contents instanceof LocalStockMenu view){
-                var change=view.takeChange();
-                if(change!=null){
-                    if(change.close()){closeStorageAndNotify(send);return;}
-                    if(view.publish(change.slots())&&view.edited(change.title()))send.accept(view.open(storage.id));
-                    storage.withOutput(send,storage.menu::cancelledClick);
-                }
-            }
+            var window=storage;if(window.contents instanceof LocalStockMenu)settleLocalMenu(window,send);
+            if(storage!=window)return;
             boolean still=storage.contents.stillSaved();
             if(!still)storage.contents.refresh();
             storage.withOutput(send,()->{if(!still||!storage.menu.broadcastIfStill())storage.menu.broadcast();});
@@ -1640,6 +1635,15 @@ public final class StockPlayInventoryOwner {
         if (table == null) return;
         if (!table.valid.getAsBoolean()) { closeInvalidTable(send); return; }
         table.withOutput(send, table.menu::broadcast);
+    }
+
+    /** Apply a guest's committed menu operation before another gesture reads the window. */
+    private void settleLocalMenu(Storage window,Consumer<byte[]> send)throws ProtocolException{
+        if(storage!=window||!(window.contents instanceof LocalStockMenu view))return;
+        var change=view.takeChange();if(change==null)return;
+        if(change.close()){closeStorageAndNotify(send);return;}
+        if(view.publish(change.slots())&&view.edited(change.title()))send.accept(view.open(window.id));
+        window.withOutput(send,window.menu::cancelledClick);
     }
 
     private void closeInvalidTable(Consumer<byte[]> send) throws ProtocolException {
@@ -1673,7 +1677,7 @@ public final class StockPlayInventoryOwner {
         if(cursor!=null&&!returnStacks(List.of(cursor)))return false;
         cursor=null;var closing=storage;menu.takeSharedInventoryView(closing.menu,closing.contents.size());storage=null;
         if(notify)send.accept(PlayContainerPackets.writeClientboundClose(closing.id));
-        ingress.repair(send);closing.contents.closed(spectatorMode());return true;
+        ingress.repair(send);((LocalStockMenu)closing.contents).closed(spectatorMode(),ready.getAsBoolean()&&closing.valid.getAsBoolean());return true;
     }
     private void closeStorageAndNotify(Consumer<byte[]> send)throws ProtocolException {
         if(storage.contents instanceof LocalStockMenu){if(!closeLocalStorage(send,true))storage.withOutput(send,storage.menu::sendAll);return;}

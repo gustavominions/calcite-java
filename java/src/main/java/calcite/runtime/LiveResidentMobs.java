@@ -2055,16 +2055,31 @@ final class LiveResidentMobs {
     private boolean tickActiveSlime(Mob m,LiveItemEntities owner,boolean dying){
         var turn=m.slime.ai.step(m.id,m.age+1,m.slime.size,m.yaw,m.pos,m.velocity,m.ground,
                 m.fallDistance,m.presentation.silent(),m.aiRandom,world,owner,players,
-                id->mayTarget(m,id,players.get(id)),m.followRange,to->isolatedSlimePursuit(m,to),dying);
+                id->mayTarget(m,id,players.get(id)),m.followRange,to->isolatedSlimePursuit(m,to)&&slimeDestination(m,to,owner),dying);
         if(turn==null)return false;
         if(turn.jump()!=null)ambientSounds.accept(turn.jump());
         if(!dying)m.noAction++;
-        m.target=turn.target();m.yaw=turn.yaw();if(!dying)m.pitch=0;relocate(m,turn.at());m.velocity=turn.velocity();
+        m.target=turn.target();m.yaw=turn.yaw();if(!dying)m.pitch=0;
+        var from=m.column();relocate(m,turn.at());m.velocity=turn.velocity();
+        if(!from.equals(m.column())){owner.commitSlimeSeam(from,m.column());dirty.add(m.column());}
         m.ground=turn.ground();m.fallDistance=turn.fall();
         if(turn.step()!=null)ambientSounds.accept(turn.step());
         var squash=m.slime.finish(m.ground,m.presentation.silent(),m.pos,m.aiRandom);
         if(squash!=null)ambientSounds.accept(squash);
         return true;
+    }
+    /** A fast flat movement at a seam is still a real body transfer, not a
+     * new column admission. Refuse before committing AI or body random if
+     * the destination's held, listed, same-region owner is not exact. */
+    private boolean slimeDestination(Mob mob,Vec3 to,LiveItemEntities owner){
+        var from=mob.column();var at=ChunkPos.containing(to.x(),to.z());
+        if(from.equals(at))return true;
+        if(mobs.size()!=1||from.regionX()!=at.regionX()||from.regionZ()!=at.regionZ()
+                ||Math.abs(from.x()-at.x())>1||Math.abs(from.z()-at.z())>1
+                ||!world.stockSlimeContactListed(from)||!world.stockSlimeContactListed(at)
+                ||!owner.noSlimeReceivers(to)||!world.noSlimeReceivers(to))return false;
+        var delta=new Vec3(to.x()-mob.pos.x(),to.y()-mob.pos.y(),to.z()-mob.pos.z());
+        return owner.simpleCarryResidents(mob.box(),delta);
     }
     private void pushActiveSlime(Mob mob){
         if(mobs.size()<=1||mob.health<=0)return;

@@ -178,7 +178,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                 openedWorld == null ? null : new CalciteV1WorldPlayerServices(openedWorld,
                         new CalciteV1PlayerMessages(() -> messages, new CalciteV1PlayerControls(() -> playerControls))),language);
         host = new CalciteV1CohortHost(services,payloadSink);
-        virtualMenus=new CalciteV1VirtualMenus(online::get);host.bindVirtualMenus(virtualMenus);
+        virtualMenus=new CalciteV1VirtualMenus(online::get,this::deliverVirtualMenuNotice);host.bindVirtualMenus(virtualMenus);
         for (var module : modules) {
             try {
                 var result = host.loadTrusted(module.id(), module.granted(), module.features(), module.factory(), tick);
@@ -295,7 +295,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         if(attacker==null||!attacker.snapshot().uuid().equals(hit.attacker()))return baseline;
         var current=new PreparedCohortService.Player(p.id(),p.name(),p.entity(),p.dimension(),hit.motion(),
                 hit.level(),hit.food(),hit.saturation(),hit.selected(),hit.health(),p.connection());
-        online.put(current.id(),current);
+        remember(current);
         long victim=CalciteV1AdmissionView.kindOf(handle(current.id()),2);
         var loan=entityLoan(victim);
         if(loan==null)return baseline;
@@ -340,7 +340,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         if(host!=null&&host.listensForEntityHeal()&&ownsSession(player)){
             var previous=online.get(player.id());
             if(previous.dimension().equals(player.dimension())){
-                online.put(player.id(),player);
+                remember(player);
                 long raw=CalciteV1AdmissionView.kindOf(handle(player.id()),2);
                 var loan=entityLoan(raw);
                 if(loan!=null){
@@ -490,7 +490,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         for (var old : List.copyOf(online.values())) {
             if(sameSession(old,current.get(old.id())))continue;
             // A reconnect may replace an entity before there is an empty owner tick.
-            try{presence(old,true);}
+            try{if(virtualMenus!=null)virtualMenus.departing(old);presence(old,true);}
             finally{
                 online.remove(old.id());
                 Long h=handles.remove(old.id());
@@ -499,11 +499,10 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             }
         }
         for (var p : current.values()) {
-            boolean joined = online.put(p.id(), p) == null;
+            boolean joined = remember(p) == null;
             if (joined) presence(p, false);
         }
         if(host.hasRegionalMessages())host.regionalMessages(view(Set.of()),tick);
-        drainVirtualMenus(tick);
         host.endTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
         return next.continuePlaying(tick, players);
     }
@@ -513,13 +512,17 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         if(virtualMenus!=null){var offer=virtualMenus.offer(player);if(offer.isPresent())return offer;}
         return next.localStockMenu(tick,player);
     }
-    private void drainVirtualMenus(long tick){
-        if(virtualMenus==null||host==null)return;
-        for(var notice:virtualMenus.drain()){
-            var p=notice.player();var live=online.get(p.id());
-            long subject=sameSession(p,live)&&p.selectorEntered()==live.selectorEntered()&&p.dimension().equals(live.dimension())?handle(p.id()):0;
-            host.virtualMenuNotice(notice,CalciteV1AdmissionView.Region.forOwner(0,world(p.dimension())),view(Set.of()),subject,tick);
-        }
+    private PreparedCohortService.Player remember(PreparedCohortService.Player p){
+        var prior=online.get(p.id());
+        if(p.selectorEntered()==0&&sameSession(prior,p)&&prior.selectorEntered()>0)
+            p=p.withSelectorOrder(prior.selectorJoined(),prior.selectorEntered());
+        return online.put(p.id(),p);
+    }
+    private void deliverVirtualMenuNotice(CalciteV1VirtualMenus.Notice notice){
+        if(host==null)return;var p=notice.player();var live=online.get(p.id());
+        long subject=notice.event().playerPresent()&&sameSession(p,live)&&p.selectorEntered()==live.selectorEntered()&&p.dimension().equals(live.dimension())?handle(p.id()):0;
+        if(subject==0&&notice.event().phase()==calcite.runtime.LocalStockMenu.Phase.CLICK)return;
+        host.virtualMenuNotice(notice,CalciteV1AdmissionView.Region.forOwner(0,world(p.dimension())),view(Set.of()),subject,tick);
     }
 
     @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {
@@ -527,8 +530,8 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             var source = interaction.source();
             var target = interaction.target();
             if (ownsSession(source)&&ownsSession(target)&&source.dimension().equals(target.dimension())) {
-                online.put(source.id(),source);
-                online.put(target.id(),target);
+                remember(source);
+                remember(target);
                 var region = CalciteV1AdmissionView.Region.forOwner(0, world(source.dimension()));
                 if (host.interactEntity(region, view(Set.of()), handle(source.id()), handle(target.id()),
                         interaction.request().hand(), tick)) return;
@@ -542,7 +545,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         var request = interaction.request();
         if (host != null && host.listensForInteraction() && request.kind() == calcite.wire.PlayPeerInteraction.Kind.INTERACT
                 && ownsSession(source)) {
-            online.put(source.id(), source);
+            remember(source);
             long raw = entityHandle(source.dimension(), request.entity());
             var loan = residentLoan(source.dimension(), request.entity(), raw);
             if (loan == null || !loan.snapshot().uuid().equals(interaction.target())
@@ -559,8 +562,8 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             var source = interaction.source();
             var target = interaction.target();
             if (ownsSession(source)&&ownsSession(target)&&source.dimension().equals(target.dimension())) {
-                online.put(source.id(),source);
-                online.put(target.id(),target);
+                remember(source);
+                remember(target);
                 var region = CalciteV1AdmissionView.Region.forOwner(0, world(source.dimension()));
                 if (host.interactEntity(region, view(Set.of()), handle(source.id()), handle(target.id()),
                         interaction.request().hand(), tick)) return false;
@@ -572,7 +575,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public PreparedCohortService.PlacementDecision blockPlacement(PreparedCohortService.BlockPlacement event)
             throws IOException {
         if(host==null||!ownsSession(event.player()))return next.blockPlacement(event);
-        var player=event.player();online.put(player.id(),player);
+        var player=event.player();remember(player);
         var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
         var pos=event.pos();var against=event.against();
         var decision=host.blockPlacement(region,view(Set.of()),handle(player.id()),
@@ -588,7 +591,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public boolean inventoryClick(PreparedCohortService.InventoryClick event)throws IOException{
         boolean cancelled=event.cancelled();
         if(host!=null&&host.listensForInventoryClick()&&ownsSession(event.player())){
-            var player=event.player();online.put(player.id(),player);
+            var player=event.player();remember(player);
             CalciteV1InventoryClick.Input input=null;
             try{
                 var slots=new ArrayList<Optional<CalciteV1InventoryClick.Stack>>(event.visible().size());
@@ -617,7 +620,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     }
     @Override public PreparedCohortService.BreakDecision blockBreak(PreparedCohortService.BlockBreak event)throws IOException {
         if(host==null||!ownsSession(event.player()))return next.blockBreak(event);
-        var player=event.player();online.put(player.id(),player);
+        var player=event.player();remember(player);
         var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
         var pos=event.pos();
         var drops=new ArrayList<NbtCodec.CompoundTag>();
@@ -649,7 +652,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         if(host!=null&&host.listensForConsumption()&&ownsSession(player)){
             var saved=calcite.world.StockItemData.toSavedPlay(item);
             if(saved!=null){
-                online.put(player.id(),player);
+                remember(player);
                 var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
                 if(host.cancelConsumption(region,view(Set.of()),handle(player.id()),saved,tick))return false;
             }
@@ -696,7 +699,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public void resourcePackStatus(PreparedCohortService.Player player,
             calcite.wire.ConfigurationPackets.ResourcePackReply reply) throws IOException {
         if (host != null && ownsSession(player)) {
-            online.put(player.id(), player);
+            remember(player);
             var region = CalciteV1AdmissionView.Region.forOwner(0, world(player.dimension()));
             host.resourcePackStatus(region, view(Set.of()), handle(player.id()), reply, tick);
         }
@@ -710,7 +713,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public calcite.game.AuthoritativeMovement.Cancel cancelMovement(PreparedCohortService.Player player,
             calcite.game.AuthoritativeMovement.Proposed move) throws IOException {
         if (host != null && ownsSession(player)) {
-            online.put(player.id(), player);
+            remember(player);
             var region = CalciteV1AdmissionView.Region.forOwner(0, world(player.dimension()));
             var decision = host.cancelMovement(region, view(Set.of()), handle(player.id()), move, tick);
             if (decision != calcite.game.AuthoritativeMovement.Cancel.NONE) return decision;
@@ -721,7 +724,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public boolean allowHeldSelection(PreparedCohortService.Player player,int previous,int requested)
             throws IOException {
         if(host!=null&&host.listensForHeldSelection()&&ownsSession(player)){
-            online.put(player.id(),player);
+            remember(player);
             var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
             if(host.cancelHeldSelection(region,view(Set.of()),handle(player.id()),previous,requested,tick))return false;
         }
@@ -751,7 +754,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
 
     @Override public void changedWorld(PreparedCohortService.Player player,String from)throws IOException {
         if(host!=null&&ownsSession(player)&&!from.equals(player.dimension())){
-            online.put(player.id(),player);
+            remember(player);
             var previous=worlds.get(from);var destination=worlds.get(player.dimension());
             if(previous!=null&&destination!=null&&host.listensForWorldChange()){
                 var region=CalciteV1AdmissionView.Region.forOwner(0,destination);
@@ -768,7 +771,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             calcite.wire.PlayCommandSuggestions.Request request,
             java.util.function.Supplier<List<PreparedCohortService.Player>> roster)throws IOException {
         if(host!=null&&ownsSession(player)){
-            online.put(player.id(),player);
+            remember(player);
             var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
             var answer=host.suggestions(request,CalciteV1Commands.Source.player(handle(player.id())),stockRoots,region,view(Set.of()),tick);
             if(answer.isPresent())return answer.orElseThrow();
@@ -780,7 +783,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             // A command just before the plugin's first owner snapshot must not bypass
             // a registered veto, or borrow an old reconnect generation.
             if(!ownsSession(player))return Optional.empty();
-            online.put(player.id(),player);
+            remember(player);
             var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
             var edited=host.preprocessPlayerCommand(command,handle(player.id()),stockRoots,region,view(Set.of()),tick);
             if(edited.isEmpty())return Optional.empty();
@@ -799,7 +802,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     @Override public Optional<List<byte[]>> command(PreparedCohortService.Player player, String command,
             List<PreparedCohortService.Player> players,PreparedCohortService.CommandAccess access) throws IOException {
         if (host != null && ownsSession(player)) {
-            online.put(player.id(),player);
+            remember(player);
             long h=handle(player.id());
             var region=CalciteV1AdmissionView.Region.forOwner(0,world(player.dimension()));
             var delivery = host.command(command, CalciteV1Commands.Source.player(h), stockRoots, region, view(Set.of()), tick);
@@ -847,7 +850,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         try {
             // Server stop unloads plugins before the cohort removes its remaining peers.
             // Ordinary departures have already been delivered by continuePlaying.
-            if(host!=null){if(virtualMenus!=null){virtualMenus.retire();drainVirtualMenus(tick);}host.stop(tick);}
+            if(host!=null){if(virtualMenus!=null){virtualMenus.retire();}host.stop(tick);}
         } finally {
             chunkListeners.forEach(Runnable::run);chunkListeners.clear();
             host=null;

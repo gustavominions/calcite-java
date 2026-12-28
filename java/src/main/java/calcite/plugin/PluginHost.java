@@ -164,6 +164,11 @@ public final class PluginHost implements AutoCloseable {
         return plugins.values().stream().map(p -> p.descriptor.info(p.enabled)).toList();
     }
 
+    private calcite.runtime.PreparedCohortService.TicketedWorld stockWorldStateOwner;
+    synchronized void bindStockWorldState(calcite.runtime.PreparedCohortService.TicketedWorld owner){
+        requireOpen();stockWorldStateOwner=owner;
+    }
+
     /** Whether an enabled plugin has registered this event. */
     public synchronized boolean listens(String name) {
         requireOpen();
@@ -877,6 +882,20 @@ public final class PluginHost implements AutoCloseable {
         @Override public PluginEvent.Scope scope() { check(); return scope; }
         @Override public long tick() { check(); return tick; }
 
+        @Override public Optional<StockWorldState> readWorldState(String dimension){
+            check();require("events");
+            if(stockWorldStateOwner==null||phase==Phase.LOAD||phase==Phase.UNLOAD||
+                    (scope!=PluginEvent.Scope.GLOBAL&&scope!=PluginEvent.Scope.REGION))return Optional.empty();
+            return stockWorldStateOwner.readStockWorldState(dimension);
+        }
+
+        @Override public Optional<String> readWorldGameRule(String dimension,String rule){
+            check();require("events");
+            if(stockWorldStateOwner==null||phase==Phase.LOAD||phase==Phase.UNLOAD||
+                    (scope!=PluginEvent.Scope.GLOBAL&&scope!=PluginEvent.Scope.REGION))return Optional.empty();
+            return stockWorldStateOwner.readStockWorldGameRule(dimension,rule);
+        }
+
         @Override
         public void log(String message) {
             check();
@@ -1121,7 +1140,7 @@ public final class PluginHost implements AutoCloseable {
     }
 
     private static final class ApiParent extends ClassLoader {
-        private static final Class<?>[] API = {CalcitePlugin.class, PluginContext.class, PluginEvent.class,
+        private static final Class<?>[] API = {CalcitePlugin.class, PluginContext.class, PluginEvent.class, StockWorldState.class,
                 PluginDataKey.class,LocalStorageProvider.class};
 
         ApiParent() { super(ClassLoader.getPlatformClassLoader()); }

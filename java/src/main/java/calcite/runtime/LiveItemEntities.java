@@ -3149,6 +3149,15 @@ public final class LiveItemEntities {
     boolean isolatedSavedSlime(Aabb body){
         return simpleCarryResidents(body,SavedBodyMotion.REST)&&(slimeDeathLoot!=null||items.isEmpty()&&orbs.views().isEmpty())&&mobs.fireballViews().isEmpty()&&fireworks.views().isEmpty()&&snowballs.views().isEmpty()&&arrows.count()==0;
     }
+    /** Both owners were checked while the source turn was still speculative.
+     * The same body is now indexed at its new location. Queue the ordinary
+     * atomic entity-row transfer; never construct or read another column. */
+    void commitSlimeSeam(ChunkPos source,ChunkPos destination){
+        check();
+        if(source.equals(destination)||!columns.containsKey(source)||!columns.containsKey(destination))
+            throw new IllegalStateException("stock slime transfer owner changed");
+        dirty.add(source);dirty.add(destination);pendingTransfers=true;
+    }
     void returnSavedSlime(ChunkPos at,CompoundTag row){
         check();var column=Objects.requireNonNull(columns.get(at));
         column.untouched.add(row);dirty.add(at);

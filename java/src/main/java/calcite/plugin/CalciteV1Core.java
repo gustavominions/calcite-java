@@ -607,7 +607,8 @@ public final class CalciteV1Core implements AutoCloseable {
             if(memory==null||args==null||args.length!=expected)return BAD_ARGUMENT;
             return virtualMenus.call(this,id,memory,args);
         }
-        if(virtualMenus!=null&&id>=68&&id<=70&&args!=null&&args.length>0&&virtualMenus.owns(args[0])){
+        if(virtualMenus!=null&&id>=68&&id<=70&&args!=null&&args.length>0&&CalciteV1VirtualMenus.namespace(args[0])
+                &&!(eventEdits instanceof EventInventory snapshot&&args[0]==snapshot.snapshot())){
             int expected=CalciteV1WasmImportContract.stockMenuImport(id).arity();
             if(memory==null||args.length!=expected)return BAD_ARGUMENT;return virtualMenus.call(this,id,memory,args);
         }

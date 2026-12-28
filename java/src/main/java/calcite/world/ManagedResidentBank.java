@@ -129,6 +129,45 @@ final class ManagedResidentBank {
             var local=new HashMap<>(((CompoundTag)fields.get("calcite:world_settings")).children());
             local.remove("clocks");fields.put("calcite:world_settings",new CompoundTag(local));return new CompoundTag(fields);
         }
+        private static final List<String> MOTION=List.of("size","lerp_time");
+        CompoundTag stableBorder(){
+            var fields=new HashMap<>(stable().children());for(String key:MOTION)fields.remove(key);
+            return new CompoundTag(fields); // target and every local rule remain invariant
+        }
+        PreparedWorldBorder border()throws IOException{
+            var border=SavedWorldStart.readBorder(data);
+            var settings=((CompoundTag)data.children().get("calcite:world_settings")).children();
+            var pvp=ChunkSidecarNbt.number(settings.get("pvp"));
+            var spawning=ChunkSidecarNbt.number(settings.get("spawning"));
+            var difficulty=ChunkSidecarNbt.number(settings.get("difficulty"));
+            if(pvp!=null)border.setPvp(pvp.doubleValue()!=0);
+            if(spawning!=null)border.setSpawning(spawning.doubleValue()!=0);
+            if(difficulty!=null&&difficulty.intValue()>=0&&difficulty.intValue()<=3)
+                border.restoreDifficulty(calcite.wire.PlayJoinPackets.Difficulty.values()[difficulty.intValue()]);
+            return border;
+        }
+        /** Native moving border receipt is typed and complete. Do not silently
+         * normalize malformed geometry or an already-collapsed lerp. */
+        PreparedWorldBorder canonicalBorder()throws IOException{
+            var border=border();
+            for(var entry:border.pack().children().entrySet())if(!entry.getValue().equals(data.children().get(entry.getKey())))
+                throw new IOException("noncanonical private moving border field "+entry.getKey());
+            return border;
+        }
+        boolean movingBorder()throws IOException{return canonicalBorder().lerpTime()>0;}
+        CompoundTag with(SavedWorldClocks next,PreparedWorldBorder border,int turns)throws IOException{
+            if(turns<0||turns>120)throw new IOException("private moving border turn count outside bound");
+            var expected=canonicalBorder();for(int i=0;i<turns;i++)expected.tick();
+            if(!expected.settings().equals(border.settings()))throw new IOException("private moving border turn differs from native owner");
+            var fields=new HashMap<>(with(next).children());
+            for(String key:MOTION)fields.put(key,border.pack().children().get(key));
+            return new CompoundTag(fields);
+        }
+        boolean motionEquals(PreparedWorldBorder border){
+            var packed=border.pack().children();
+            for(String key:MOTION)if(!packed.get(key).equals(data.children().get(key)))return false;
+            return true;
+        }
         CompoundTag with(SavedWorldClocks next){
             var fields=new HashMap<>(data.children());
             var local=new HashMap<>(((CompoundTag)fields.get("calcite:world_settings")).children());
@@ -146,6 +185,18 @@ final class ManagedResidentBank {
             throw new IOException("private native local clock requires current explicit clock bank");
         try{return new LocalClock(data,SavedWorldClocks.load(Optional.of(clocks)));}
         catch(IllegalArgumentException bad){throw new IOException("invalid private local clocks",bad);}
+    }
+    static void forward(LocalClock before,LocalClock after,boolean borderMode)throws IOException{
+        if(!borderMode){forward(before,after);return;}
+        if(before==null||after==null||!before.stableBorder().equals(after.stableBorder()))
+            throw new IOException("foreign private moving border settings");
+        var border=before.canonicalBorder();after.canonicalBorder();
+        var clocks=before.clocks;
+        for(int i=0;i<=120;i++){
+            if(after.motionEquals(border)&&(clocks.clocks().equals(after.clocks.clocks())||before.clocks.clocks().equals(after.clocks.clocks())))return;
+            border.tick();clocks=clocks.tick(true,true);
+        }
+        throw new IOException("private moving border/clock advance differs from same native turn");
     }
     static void forward(LocalClock before,LocalClock after)throws IOException{
         if(before==null||after==null||!before.stable().equals(after.stable()))

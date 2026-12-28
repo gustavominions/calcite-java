@@ -87,6 +87,10 @@ public final class EnvironmentOracle {
 
     /** Stock dimension moon phase from its effective overworld clock. */
     public float moonBrightness(String type,long overworldTicks){
+        return calcite.game.LocalDifficulty.moonBrightness(moonPhase(type,overworldTicks));
+    }
+    /** Native phase number, with the same authenticated stock environment sampler. */
+    public int moonPhase(String type,long overworldTicks){
         var sampler=moonSamplers.computeIfAbsent(type,key->{
             var dimension=assets.dimension(key);
             for(var timeline:dimension.timelines())
@@ -96,7 +100,7 @@ public final class EnvironmentOracle {
                     throw new IllegalArgumentException("unsupported stock moon clock");
             return EnvironmentAttributes.compile("minecraft:visual/moon_phase",dimension.attributes(),dimension.timelines(),true,assets::validClock);
         });
-        return calcite.game.LocalDifficulty.moonBrightness((int)sampler.at(overworldTicks,0,0).number());
+        return (int)sampler.at(overworldTicks,0,0).number();
     }
 
     public BundledJsonTree componentJson() { return assets.componentJson(); }

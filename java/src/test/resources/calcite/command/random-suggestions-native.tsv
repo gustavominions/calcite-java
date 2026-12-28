@@ -1,0 +1,84 @@
+/random value 1..3 	19	19	fixture:alpha|fixture:beta_data|minecraft:quest|mod.extra:sub_name|other:branch/path
+/random value 1..3 A	0	0	
+/random value 1..3 alpha	0	0	
+/random value 1..3 fixture	19	26	fixture:alpha|fixture:beta_data
+/random value 1..3 fixture:a	19	28	fixture:alpha
+/random value 1..3 DATA	19	23	fixture:beta_data
+/random value 1..3 path	19	23	other:branch/path
+/random value 1..3 quest	0	0	
+/random value 1..3 minecraft:q	19	30	minecraft:quest
+/random value 1..3 EXTRA	19	24	mod.extra:sub_name
+/random value 1..3 NAME	19	23	mod.extra:sub_name
+/random value 1..3 unknown	0	0	
+/random value 1..3 fixture:alpha	0	0	
+/random value 1..3 *	0	0	
+/random roll ..5 	17	17	fixture:alpha|fixture:beta_data|minecraft:quest|mod.extra:sub_name|other:branch/path
+/random roll ..5 A	0	0	
+/random roll ..5 alpha	0	0	
+/random roll ..5 fixture	17	24	fixture:alpha|fixture:beta_data
+/random roll ..5 fixture:a	17	26	fixture:alpha
+/random roll ..5 DATA	17	21	fixture:beta_data
+/random roll ..5 path	17	21	other:branch/path
+/random roll ..5 quest	0	0	
+/random roll ..5 minecraft:q	17	28	minecraft:quest
+/random roll ..5 EXTRA	17	22	mod.extra:sub_name
+/random roll ..5 NAME	17	21	mod.extra:sub_name
+/random roll ..5 unknown	0	0	
+/random roll ..5 fixture:alpha	0	0	
+/random roll ..5 *	0	0	
+/random reset 	14	14	*|fixture:alpha|fixture:beta_data|minecraft:quest|mod.extra:sub_name|other:branch/path
+/random reset A	0	0	
+/random reset alpha	0	0	
+/random reset fixture	14	21	fixture:alpha|fixture:beta_data
+/random reset fixture:a	14	23	fixture:alpha
+/random reset DATA	14	18	fixture:beta_data
+/random reset path	14	18	other:branch/path
+/random reset quest	0	0	
+/random reset minecraft:q	14	25	minecraft:quest
+/random reset EXTRA	14	19	mod.extra:sub_name
+/random reset NAME	14	18	mod.extra:sub_name
+/random reset unknown	0	0	
+/random reset fixture:alpha	0	0	
+/random reset *	0	0	
+/execute as "あ" run random reset 	33	33	*|fixture:alpha|fixture:beta_data|minecraft:quest|mod.extra:sub_name|other:branch/path
+/execute as "あ" run random reset A	0	0	
+/execute as "あ" run random reset alpha	0	0	
+/execute as "あ" run random reset fixture	33	40	fixture:alpha|fixture:beta_data
+/execute as "あ" run random reset fixture:a	33	42	fixture:alpha
+/execute as "あ" run random reset DATA	33	37	fixture:beta_data
+/execute as "あ" run random reset path	33	37	other:branch/path
+/execute as "あ" run random reset quest	0	0	
+/execute as "あ" run random reset minecraft:q	33	44	minecraft:quest
+/execute as "あ" run random reset EXTRA	33	38	mod.extra:sub_name
+/execute as "あ" run random reset NAME	33	37	mod.extra:sub_name
+/execute as "あ" run random reset unknown	0	0	
+/execute as "あ" run random reset fixture:alpha	0	0	
+/execute as "あ" run random reset *	0	0	
+/random reset * 5 	18	18	false|true
+/random reset * 5 t	18	19	true
+/random reset * 5 F	18	19	false
+/random reset * 5 true	0	0	
+/random reset * 5 false	0	0	
+/random reset * 5 FALSE	18	23	false
+/random reset * 5 x	0	0	
+/random reset fixture:alpha -5 false 	37	37	false|true
+/random reset fixture:alpha -5 false t	37	38	true
+/random reset fixture:alpha -5 false F	37	38	false
+/random reset fixture:alpha -5 false true	0	0	
+/random reset fixture:alpha -5 false false	0	0	
+/random reset fixture:alpha -5 false FALSE	37	42	false
+/random reset fixture:alpha -5 false x	0	0	
+/execute run random reset fixture:alpha 6 	42	42	false|true
+/execute run random reset fixture:alpha 6 t	42	43	true
+/execute run random reset fixture:alpha 6 F	42	43	false
+/execute run random reset fixture:alpha 6 true	0	0	
+/execute run random reset fixture:alpha 6 false	0	0	
+/execute run random reset fixture:alpha 6 FALSE	42	47	false
+/execute run random reset fixture:alpha 6 x	0	0	
+/random reset * 4 true 	23	23	false|true
+/random reset * 4 true t	23	24	true
+/random reset * 4 true F	23	24	false
+/random reset * 4 true true	0	0	
+/random reset * 4 true false	0	0	
+/random reset * 4 true FALSE	23	28	false
+/random reset * 4 true x	0	0	

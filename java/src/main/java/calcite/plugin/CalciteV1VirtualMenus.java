@@ -21,9 +21,9 @@ final class CalciteV1VirtualMenus {
     private final Function<UUID,PreparedCohortService.Player> players;
     private final Set<String> enabled=new HashSet<>();
     private final Map<UUID,View> active=new LinkedHashMap<>();
-    private final ArrayDeque<Notice> notices=new ArrayDeque<>();
+    private final java.util.function.Consumer<Notice> notify;
     private long sequence,handles;
-    CalciteV1VirtualMenus(Function<UUID,PreparedCohortService.Player> players){this.players=Objects.requireNonNull(players);}
+    CalciteV1VirtualMenus(Function<UUID,PreparedCohortService.Player> players,java.util.function.Consumer<Notice> notify){this.players=Objects.requireNonNull(players);this.notify=Objects.requireNonNull(notify);}
     void enable(String plugin){check();enabled.add(plugin);}
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("foreign menu owner");}
     boolean hasOffers(){check();return !active.isEmpty();}
@@ -33,19 +33,19 @@ final class CalciteV1VirtualMenus {
     record Notice(String plugin,PreparedCohortService.Player player,long view,long key,int size,boolean interactive,LocalStockMenu.Event event,long snapshot){}
     private final class View implements LocalStockMenu.HeldOwner {
         final String plugin;final PreparedCohortService.Player p;final long view,key;final int size;final boolean interactive;
-        List<Stack> image;LocalStockMenu menu;LocalStockMenu.Close retirement;boolean offered,opened;
+        List<Stack> image;LocalStockMenu menu;LocalStockMenu.Close retirement;boolean offered,opened;final boolean failed;
         View(String plugin,Draft d)throws IOException{
-            this.plugin=plugin;p=d.player;view=d.view;key=d.key;size=d.slots.size();interactive=(d.put|d.take)!=0;image=copy(d.slots);
+            this.plugin=plugin;p=d.player;failed=d.failed;view=d.view;key=d.key;size=d.slots.size();interactive=(d.put|d.take)!=0;image=copy(d.slots);
             menu=new LocalStockMenu(p.id(),p.selectorEntered(),d.title,image,d.put,d.take,(prior,next)->{
-                if(!getAsBoolean()||!image.equals(prior)||notices.size()>=4096)return false;image=copy(next);return true;
+                if(!getAsBoolean()||!image.equals(prior))return false;image=copy(next);return true;
             },event->{
                 if(event.phase()==LocalStockMenu.Phase.OPENED)opened=true;
                 if(event.phase()==LocalStockMenu.Phase.CLOSED||event.phase()==LocalStockMenu.Phase.REJECTED)active.remove(p.id(),this);
-                if(notices.size()>=4096)throw new IllegalStateException("virtual menu notification limit");
-                notices.addLast(new Notice(plugin,p,view,key,size,interactive,event,handle()));
+                notify.accept(new Notice(plugin,p,view,key,size,interactive,event,handle()));
             },this);
         }
         @Override public boolean getAsBoolean(){return enabled.contains(plugin);}
+        @Override public boolean synchronous(){return true;}
         @Override public LocalStockMenu.Lease hold(LocalStockMenu exact,LocalStockMenu.Close close)throws IOException{
             check();if(exact!=menu||active.get(p.id())!=this||retirement!=null||!getAsBoolean())throw new IOException("stale guest menu owner");
             retirement=close;return ()->{check();retirement=null;};
@@ -54,11 +54,15 @@ final class CalciteV1VirtualMenus {
     Optional<LocalStockMenu> offer(PreparedCohortService.Player p){
         check();var v=active.get(p.id());if(v==null||v.offered)return Optional.empty();
         if(!current(v.p)||p.entity()!=v.p.entity()||p.selectorEntered()!=v.p.selectorEntered()||!p.dimension().equals(v.p.dimension())||!v.getAsBoolean()){
-            active.remove(p.id(),v);return Optional.empty();
+            v.menu.rejectBeforeOpen(false);active.remove(p.id(),v);return Optional.empty();
         }
-        v.offered=true;return Optional.of(v.menu);
+        v.offered=true;if(v.failed){v.menu.rejectBeforeOpen(true);return Optional.empty();}return Optional.of(v.menu);
     }
-    List<Notice> drain(){check();var out=List.copyOf(notices);notices.clear();return out;}
+    void departing(PreparedCohortService.Player p){
+        check();var v=active.get(p.id());
+        // An open that never reached the physical owner still gets its gone/REJECTED receipt.
+        if(v!=null&&!v.offered&&v.p.entity()==p.entity()&&v.p.selectorEntered()==p.selectorEntered())v.menu.rejectBeforeOpen(false);
+    }
     void retire()throws IOException{
         check();for(var v:List.copyOf(active.values()))if(v.retirement!=null&&!v.retirement.close())throw new IOException("guest menu cursor return refused");
     }
@@ -67,13 +71,16 @@ final class CalciteV1VirtualMenus {
     private static List<Stack> copy(List<Stack> slots){return Collections.unmodifiableList(new ArrayList<>(slots));}
     private static final class Draft {
         PreparedCohortService.Player player;long handle,view,key,put,take,revision;String title;
-        List<Stack> slots;View editing;boolean closing;
+        List<Stack> slots;View editing;boolean closing,failed;
     }
     final class Stage {
         final String plugin;final CalciteV1PlayerView playerView;final CalciteV1AdmissionView admission;
-        Draft draft;boolean ended;
+        final LinkedHashMap<UUID,Draft> drafts=new LinkedHashMap<>();
+        final HashMap<Long,Draft> handlesById=new HashMap<>();boolean ended;int budget=8*1_048_576;
+        private boolean reserve(long bytes){if(bytes<0||bytes>budget)return false;budget-=(int)bytes;return true;}
+        private void add(Draft d){drafts.put(d.player.id(),d);if(d.handle!=0)handlesById.put(d.handle,d);}
+        private int failWrite(Draft d,int status){d.failed=true;return status;}
         Stage(String plugin,CalciteV1PlayerView players,CalciteV1AdmissionView admission){this.plugin=plugin;this.playerView=players;this.admission=admission;}
-        boolean owns(long raw){return draft!=null&&draft.handle==raw&&!draft.closing;}
         private PreparedCohortService.Player player(long h){
             if(playerView==null||admission==null||!enabled(plugin))return null;
             var p=playerView.session(CalciteV1.Scope.REGION.code(),h);
@@ -85,27 +92,28 @@ final class CalciteV1VirtualMenus {
             if(ended)return CalciteV1.STALE_CONTEXT;
             try{
                 if(id==71){
-                    if(draft!=null)return CONFLICT;
                     if(!new CalciteV1.Handle(a[0]).isKind(1))return BAD_HANDLE;
-                    var p=player(a[0]);if(p==null)return STALE;if(active.containsKey(p.id()))return CONFLICT;
+                    var p=player(a[0]);if(p==null)return STALE;if(active.containsKey(p.id())||drafts.containsKey(p.id()))return CONFLICT;
+                    if(drafts.size()>=64)return BUDGET;
                     var menu=new CalciteV1.Handle(a[1]);if(!menu.isKind(6)||menu.generation()!=13||menu.index()>Integer.MAX_VALUE)return BAD_HANDLE;
                     var table=CalciteV1StockRegistries.table(12);String name=table==null?null:table.name((int)menu.index());
                     int n=size(name);if(n==0)return CalciteV1.UNSUPPORTED;
                     if(!fits(memory,a[2],a[3])||!fits(memory,a[4],8))return BAD_ARGUMENT;
-                    String t=title(memory,a[2],a[3]);if(t==null)return CalciteV1.UNSUPPORTED;
-                    var d=new Draft();d.player=p;d.handle=handle();d.title=t;d.slots=new ArrayList<>(Collections.nCopies(n,null));draft=d;word(memory,a[4],d.handle);return 0;
+                    String t=title(memory,a[2],a[3]);if(t==null)return CalciteV1.UNSUPPORTED;if(!reserve(a[3]))return BUDGET;
+                    var d=new Draft();d.player=p;d.handle=handle();d.title=t;d.slots=new ArrayList<>(Collections.nCopies(n,null));add(d);word(memory,a[4],d.handle);return 0;
                 }
                 if(id==222||id==223){
-                    if(draft!=null)return CONFLICT;if(!new CalciteV1.Handle(a[0]).isKind(1))return BAD_HANDLE;
+                    if(a[1]<=0)return BAD_ARGUMENT;if(!new CalciteV1.Handle(a[0]).isKind(1))return BAD_HANDLE;
                     var p=player(a[0]);if(p==null)return STALE;
+                    if(drafts.containsKey(p.id()))return CONFLICT;if(drafts.size()>=64)return BUDGET;
                     var v=active.get(p.id());if(v==null||v.view!=a[1]||v.menu.isClosed()||!v.opened)return STALE;
-                    if(!v.plugin.equals(plugin))return DENIED;
+                    if(!v.plugin.equals(plugin))return DENIED;if(!v.menu.canChange(v.menu.revision()))return CONFLICT;
                     if(id==222&&!fits(memory,a[2],8))return BAD_ARGUMENT;
                     var d=new Draft();d.player=p;d.editing=v;d.view=v.view;d.revision=v.menu.revision();d.slots=new ArrayList<>(v.menu.snapshot());d.closing=id==223;
-                    if(!d.closing){d.handle=handle();word(memory,a[2],d.handle);}draft=d;return 0;
+                    if(!d.closing){long bytes=0;for(var stack:d.slots)bytes+=item(stack).length;if(!reserve(bytes))return BUDGET;d.handle=handle();word(memory,a[2],d.handle);}add(d);return 0;
                 }
                 if(!new CalciteV1.Handle(a[0]).isKind(5))return BAD_HANDLE;
-                if(!owns(a[0]))return STALE;var d=draft;
+                var d=handlesById.get(a[0]);if(d==null)return STALE;
                 if(id==221){
                     if(d.editing!=null)return DENIED;if(d.view!=0)return CONFLICT;if(a[1]<0||!fits(memory,a[2],8))return BAD_ARGUMENT;
                     if(sequence==Long.MAX_VALUE)return BUDGET;d.view=++sequence;d.key=a[1];word(memory,a[2],d.view);return 0;
@@ -115,35 +123,49 @@ final class CalciteV1VirtualMenus {
                     if((a[1]|a[2])>>>d.slots.size()!=0)return BAD_ARGUMENT;d.put=a[1];d.take=a[2];return 0;
                 }
                 if(id==231){
-                    if(d.editing==null)return DENIED;if(d.slots.size()==5)return CalciteV1.UNSUPPORTED;
-                    if(!fits(memory,a[1],a[2]))return BAD_ARGUMENT;
-                    String t=title(memory,a[1],a[2]);if(t==null)return CalciteV1.UNSUPPORTED;d.title=t;return 0;
+                    if(d.editing==null)return DENIED;if(d.slots.size()==5)return failWrite(d,CalciteV1.UNSUPPORTED);
+                    if(!fits(memory,a[1],a[2]))return failWrite(d,BAD_ARGUMENT);
+                    try{String t=title(memory,a[1],a[2]);if(t==null)return failWrite(d,CalciteV1.UNSUPPORTED);if(!reserve(a[2]))return failWrite(d,BUDGET);d.title=t;return 0;}
+                    catch(IOException|IllegalArgumentException invalid){return failWrite(d,LAYOUT);}
                 }
                 if(id==68)return d.slots.size();
-                if(a[1]<0||a[1]>=d.slots.size())return BAD_ARGUMENT;
+                if(a[1]<0||a[1]>=d.slots.size())return id==70?failWrite(d,BAD_ARGUMENT):BAD_ARGUMENT;
                 if(id==69){if(!fits(memory,a[2],a[3]))return BAD_ARGUMENT;return core.give(memory,a[2],a[3],item(d.slots.get((int)a[1])));}
                 if(id==70){
-                    if(!fits(memory,a[2],a[3])||a[3]>65536)return BAD_ARGUMENT;
-                    Stack stack=null;if(a[3]!=0){var tag=readNetwork(Arrays.copyOfRange(memory,(int)a[2],(int)(a[2]+a[3])));
-                        if(!(tag instanceof CompoundTag compound))return BAD_ARGUMENT;var read=StockItemData.fromSavedPlay(compound);
-                        if(read.partial()||read.stack()==null||StockItemData.encodingError(read.stack())!=null||calcite.wire.ScalarItemStacks.builtin().scalarLimitError(read.stack())!=null)return BAD_ARGUMENT;stack=read.stack();
-                        if(!StockItemData.toSavedPlay(stack).equals(compound))return CalciteV1.UNSUPPORTED;
-                    }d.slots.set((int)a[1],stack);return 0;
+                    if(!fits(memory,a[2],a[3])||a[3]>65536)return failWrite(d,BAD_ARGUMENT);
+                    try{Stack stack=null;if(a[3]!=0){var tag=readNetwork(Arrays.copyOfRange(memory,(int)a[2],(int)(a[2]+a[3])));
+                        if(!(tag instanceof CompoundTag compound))return failWrite(d,BAD_ARGUMENT);var read=StockItemData.fromSavedPlay(compound);
+                        if(read.partial()||read.stack()==null||StockItemData.encodingError(read.stack())!=null||calcite.wire.ScalarItemStacks.builtin().scalarLimitError(read.stack())!=null)return failWrite(d,BAD_ARGUMENT);stack=read.stack();
+                        if(!StockItemData.toSavedPlay(stack).equals(compound))return failWrite(d,CalciteV1.UNSUPPORTED);
+                    }if(!reserve(a[3]))return failWrite(d,BUDGET);d.slots.set((int)a[1],stack);return 0;}
+                    catch(IOException|IllegalArgumentException invalid){return failWrite(d,LAYOUT);}
                 }
                 return CalciteV1.UNSUPPORTED;
             }catch(IOException|IllegalArgumentException invalid){return LAYOUT;}
         }
         boolean finish(boolean accept){
-            if(ended)throw new IllegalStateException("menu stage retired");ended=true;var d=draft;
-            if(!accept||d==null)return true;
-            if(!enabled(plugin)||!current(d.player))return false;
+            if(ended)throw new IllegalStateException("menu stage retired");ended=true;
+            if(!accept||drafts.isEmpty())return true;
+            if(!enabled(plugin))return false;
+            var opened=new LinkedHashMap<UUID,View>();var queued=new ArrayList<Draft>();
             try{
-                if(d.editing!=null)return d.closing?d.editing.menu.close(d.revision):d.editing.menu.edit(d.revision,d.slots,d.title);
-                if(d.view==0||active.containsKey(d.player.id())||active.size()>=1024)return false;
-                var v=new View(plugin,d);active.put(d.player.id(),v);return true;
-            }catch(IOException|IllegalArgumentException invalid){return false;}
+                // Prepare all distinct held owners before any queue is changed. Failed writes
+                // poison only their native draft (tracked failed opens still report REJECTED).
+                for(var d:drafts.values()){
+                    if(!current(d.player))return false;
+                    if(d.editing!=null){if(!d.failed&&(!d.editing.menu.canChange(d.revision)||active.get(d.player.id())!=d.editing))return false;continue;}
+                    if(d.view==0||active.containsKey(d.player.id())||active.size()+opened.size()>=1024)return false;
+                    opened.put(d.player.id(),new View(plugin,d));
+                }
+                for(var d:drafts.values())if(d.editing!=null&&!d.failed){
+                    boolean ok=d.closing?d.editing.menu.close(d.revision):d.editing.menu.edit(d.revision,d.slots,d.title);
+                    if(!ok){for(var prior:queued)prior.editing.menu.cancelQueued(prior.revision);return false;}queued.add(d);
+                }
+                active.putAll(opened);return true;
+            }catch(IOException|IllegalArgumentException invalid){for(var prior:queued)prior.editing.menu.cancelQueued(prior.revision);return false;}
         }
     }
+    static boolean namespace(long raw){var handle=new CalciteV1.Handle(raw);return handle.isKind(5)&&handle.generation()==0x400000;}
     static byte[] item(Stack s)throws IOException{return s==null?EMPTY:writeNetwork(StockItemData.toSavedPlay(s));}
     private static int size(String name){if(name==null)return 0;if(name.equals("minecraft:hopper"))return 5;
         for(int i=1;i<=6;i++)if(name.equals("minecraft:generic_9x"+i))return i*9;return 0;}

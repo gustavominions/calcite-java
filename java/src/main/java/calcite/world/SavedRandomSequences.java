@@ -190,6 +190,8 @@ public final class SavedRandomSequences {
         this.salt=salt;includeWorldSeed=world;includeSequenceId=named;
     }
     public int clear(){int size=values.size();values=new HashMap<>();return size;}
+    /** Read-only names from the currently admitted level-owned RNG store; no draw or ensure. */
+    public List<String> completionNames(){return List.copyOf(values.keySet());}
     public boolean dirty(){return dirty;}
     public void checkpointed(){dirty=false;}
     public CompoundTag packed(){

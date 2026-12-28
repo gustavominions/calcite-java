@@ -767,6 +767,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                     world.level.settleBetweenTicks();world.timeline.advance(true,time->{});
                     lease.acceptResidentClock(world.timeline.gameTime,world.timeline.clocks.effective(lease.generator().dimension()),world.timeline.advanceTime());
                     world.tickAt(true);
+                    lease.acceptResidentBorder(world.border.settings());
                 }catch(IOException|RuntimeException failure){
                     // An incomplete owner turn cannot later be presented as
                     // an exact entity/clock checkpoint at shutdown.

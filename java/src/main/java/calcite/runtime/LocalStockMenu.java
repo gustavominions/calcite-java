@@ -21,11 +21,11 @@ public final class LocalStockMenu extends StockMenuContents {
     /** Existing owner-confined retirement binding shared by the trusted SPI and guest adapter. */
     @FunctionalInterface public interface Close {boolean close()throws IOException;}
     @FunctionalInterface public interface Lease {void release();}
-    public interface HeldOwner extends java.util.function.BooleanSupplier {Lease hold(LocalStockMenu exact,Close close)throws IOException;}
+    public interface HeldOwner extends java.util.function.BooleanSupplier {Lease hold(LocalStockMenu exact,Close close)throws IOException;default boolean synchronous(){return false;}}
     public enum Phase { OPENED, CLICK, CLOSED, REJECTED }
     /** The callback receives the committed read-only view, not a live inventory handle. */
     public record Event(Phase phase,long revision,List<Stack> top,List<Stack> visible,Stack carried,
-                        PlayContainerPackets.Header click) {}
+                        PlayContainerPackets.Header click,boolean playerPresent) {}
     @FunctionalInterface public interface Observer { void receive(Event event); }
     record Change(long revision,List<Stack> slots,String title,boolean close) {}
     private final Observer observer;
@@ -93,24 +93,29 @@ public final class LocalStockMenu extends StockMenuContents {
         if(!sameOwner()||expected!=revision||pending!=null)return false;
         pending=new Change(expected,List.of(),null,true);return true;
     }
+    public synchronized boolean canChange(long expected){return sameOwner()&&expected==revision&&pending==null;}
+    /** Only the already admitted owner can withdraw its exact unapplied batch. */
+    public synchronized void cancelQueued(long expected){if(pending!=null&&pending.revision()==expected)pending=null;}
+    boolean synchronous(){return ownerLive instanceof HeldOwner held&&held.synchronous();}
     synchronized Change takeChange(){
         var next=pending;pending=null;return next!=null&&sameOwner()&&next.revision()==revision?next:null;
     }
-    private void event(Phase phase,List<Stack> visible,Stack carried,PlayContainerPackets.Header click){
+    private void event(Phase phase,List<Stack> visible,Stack carried,PlayContainerPackets.Header click,boolean playerPresent){
         if(!ownerLive.getAsBoolean())return;
-        try{observer.receive(new Event(phase,revision(),snapshot(),copy(visible),carried,click));}
+        try{observer.receive(new Event(phase,revision(),snapshot(),copy(visible),carried,click,playerPresent));}
         catch(RuntimeException fault){System.getLogger(LocalStockMenu.class.getName()).log(System.Logger.Level.WARNING,"local menu observer failed",fault);}
     }
-    void opened(){event(Phase.OPENED,List.of(),null,null);}
+    void opened(){event(Phase.OPENED,List.of(),null,null,true);}
     void clicked(List<Stack> visible,Stack carried,PlayContainerPackets.Header click){
-        synchronized(this){revision++;}event(Phase.CLICK,visible,carried,click);
+        synchronized(this){revision++;}event(Phase.CLICK,visible,carried,click,true);
     }
     synchronized boolean edited(String nextTitle){
         revision++;
         if(nextTitle==null||title.equals(nextTitle))return false;
         title=nextTitle;return true;
     }
-    void rejected(){if(!used&&!closed){closed=true;event(Phase.REJECTED,List.of(),null,null);}}
+    void rejected(){rejectBeforeOpen(false);}
+    public void rejectBeforeOpen(boolean playerPresent){if(!used&&!closed){closed=true;event(Phase.REJECTED,List.of(),null,null,playerPresent);}}
 
     boolean interactive(){return (put|take)!=0;}
     synchronized boolean claim(UUID id,long incarnation,calcite.plugin.PluginHost.LocalMenuClose close) {
@@ -142,11 +147,12 @@ public final class LocalStockMenu extends StockMenuContents {
     boolean stillSaved(){return true;}
     boolean readable(){return sameOwner();}
     void refresh(){}
-    void closed(boolean spectator){
+    void closed(boolean spectator){closed(spectator,false);}
+    void closed(boolean spectator,boolean playerPresent){
         Lease retired;
         synchronized(this){if(closed)return;closed=true;pending=null;retired=retirement;retirement=null;}
         if(retired!=null)retired.release();
-        event(Phase.CLOSED,List.of(),null,null);
+        event(Phase.CLOSED,List.of(),null,null,playerPresent);
     }
     void save(){} // publish() accepted the top before any player mutation
 }

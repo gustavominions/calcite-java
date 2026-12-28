@@ -173,7 +173,8 @@ public final class StockCommandTree {
         // enable-objective arguments. Keep the ordinary generic objective
         // and criteria argument parsers' absence of an explicit override.
         if((original==2097||original==2099||original==2103||original==2106||original==2110||original==2114||
-                original==2117||original==2118||original==2121||original==2125||original==2133||original==2136)
+                original==2117||original==2118||original==2121||original==2125||original==2133||original==2136
+                ||original==2011||original==2014||original==2020)
                 &&kind instanceof CommandTreePacket.Argument a)
             kind=new CommandTreePacket.Argument(a.name(),a.parser(),a.properties(),
                     Optional.of(new CommandTreePacket.Suggestion(0,List.of())));

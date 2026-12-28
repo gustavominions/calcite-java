@@ -21,6 +21,7 @@ final class ManagedOrdinaryLedger {
     private record Intent(Map<String,String> before,Map<String,String> after,Set<String> emitted){}
     private Intent intent;
     private boolean begun;
+    private final boolean borderMode;
     private static final Set<String> ANIMALS=Set.of("minecraft:cow","minecraft:pig","minecraft:sheep","minecraft:mooshroom","minecraft:chicken");
     static String label(ChunkPos at){return at.x()+","+at.z();}
     static String digest(byte[] raw){return raw==null?"-":SavedWorldWritePlan.digest(raw);}
@@ -88,9 +89,9 @@ final class ManagedOrdinaryLedger {
             }else throw new IOException("unsupported ordinary managed resident "+kind);
         }
     }
-    static ManagedOrdinaryLedger open(Path receipt,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed,boolean known)throws IOException{
+    static ManagedOrdinaryLedger open(Path receipt,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed,boolean known,boolean borderMode)throws IOException{
         Path current=receipt.resolveSibling(receipt.getFileName()+".ordinary"),pending=current.resolveSibling(current.getFileName()+".pending");
-        var ledger=new ManagedOrdinaryLedger(current,pending,entities,clock,center,allowed);
+        var ledger=new ManagedOrdinaryLedger(current,pending,entities,clock,center,allowed,borderMode);
         var physical=ledger.physical();
         if(!Files.exists(current,NOFOLLOW_LINKS)){
             if(known||Files.exists(pending,NOFOLLOW_LINKS))throw new IOException("missing ordinary managed committed identity");
@@ -108,8 +109,8 @@ final class ManagedOrdinaryLedger {
         }
         return ledger;
     }
-    private ManagedOrdinaryLedger(Path current,Path pending,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed){
-        this.current=current;this.pending=pending;this.entities=entities;this.clock=clock;this.center=center;this.allowed=allowed;
+    private ManagedOrdinaryLedger(Path current,Path pending,Path entities,Path clock,ChunkPos center,Set<ChunkPos> allowed,boolean borderMode){
+        this.current=current;this.pending=pending;this.entities=entities;this.clock=clock;this.center=center;this.allowed=allowed;this.borderMode=borderMode;
         var keys=new TreeSet<String>();for(var at:allowed)keys.add(label(at));keys.add("clock");
         this.labels=Collections.unmodifiableSet(keys);
     }
@@ -191,7 +192,7 @@ final class ManagedOrdinaryLedger {
             else images.put(row.getKey(),AnvilCompression.DEFLATE.decompress(row.getValue()));
             emitted.add(label(row.getKey()));
         }
-        if(clockImage!=null){ManagedResidentBank.forward(ManagedResidentBank.local(oldClock),ManagedResidentBank.local(clockImage));emitted.add("clock");}
+        if(clockImage!=null){ManagedResidentBank.forward(ManagedResidentBank.local(oldClock),ManagedResidentBank.local(clockImage),borderMode);emitted.add("clock");}
         if(emitted.isEmpty())throw new IOException("empty ordinary managed checkpoint");
         validateRoster(images);var after=state(images,clockImage==null?oldClock:clockImage);
         Intent next=new Intent(before,after,Set.copyOf(emitted));

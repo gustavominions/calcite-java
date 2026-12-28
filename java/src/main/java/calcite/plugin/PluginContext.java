@@ -33,6 +33,11 @@ public interface PluginContext {
     /** Resolves the player's operator level and provider answer from the host. */
     boolean hasPermission(UUID player, String node);
 
+    /** Current admitted stock world, available to trusted event/task callbacks on its owner. */
+    default Optional<StockWorldState> readWorldState(String dimension){return Optional.empty();}
+    /** Native rule naming/effective per-world overrides; no mutable settings are exposed. */
+    default Optional<String> readWorldGameRule(String dimension,String rule){return Optional.empty();}
+
     PluginEvent currentEvent();
     void setCancelled(boolean cancelled);
     void replaceField(String name, byte[] bytes);

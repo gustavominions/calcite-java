@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
 import calcite.wire.PlaySoundPackets;
-import calcite.world.ChunkPos;
 import calcite.world.WorldgenRandom.Legacy;
 
 /** The unmodified stock cube goals and move control; a held neutral floor, ordinary player pursuit without contact, fluid or riders. */
@@ -110,7 +109,7 @@ final class StockSlimeAi {
         if(move==null&&!ground)move=world.simpleDryAir(at,.52F*size,.52F*size,want);
         if(move==null)return null;
         var to=move.position();
-        if(!ChunkPos.containing(at.x(),at.z()).equals(ChunkPos.containing(to.x(),to.z()))||!isolated.test(to))return null;
+        if(!isolated.test(to))return null;
         boolean on=move.onGround();double actual=to.y()-at.y();
         double down=fall+(actual<0?-actual:0);
         if(down>2.75)return null; // unusual damaging descent needs the full hurt owner

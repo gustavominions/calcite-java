@@ -322,6 +322,43 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             private void noteRows(Map<String,calcite.runtime.StockStateNotices.Row> before,int cause,int mask){
                 if(stateNotices!=null)stateNotices.changed(before,noticeRows(),cause,mask);
             }
+            @Override public Optional<calcite.plugin.StockWorldState> readStockWorldState(String dimension){
+                if(!stockSelectorOwner||dimension==null)return Optional.empty();
+                var realm=save.realms().stream().filter(r->r.name().equals(dimension)).findFirst().orElse(null);
+                if(realm==null)return Optional.empty();
+                // Only pinned stock dimension types have these fixed-time and day-length facts.
+                if(!List.of("minecraft:overworld","minecraft:overworld_caves","minecraft:the_nether","minecraft:the_end").contains(realm.type()))
+                    return Optional.empty();
+                var clock=commandClock(dimension);
+                long time=clock.map(calcite.world.SavedWorldClocks.Clock::totalTicks).orElse(0L);
+                int dayLength=clock.filter(c->c.name().equals("minecraft:overworld")).isPresent()?24000:0;
+                var weatherBank=weather.snapshot();
+                var wet=weatherBank.overrides().getOrDefault(dimension,weatherBank.shared());
+                int flags=0;
+                if(weatherStart.weathered().contains(dimension))flags=4|(wet.raining()?1:0)|(wet.thundering()?2:0);
+                if(clock.isPresent())flags|=8|(!clock.get().paused()&&rules.flag("advance_time")?32:0);
+                if(realm.type().equals("minecraft:the_nether")||realm.type().equals("minecraft:the_end"))flags|=16;
+                if(world.pluginDifficulty(dimension).orElseThrow().hardcore())flags|=64;
+                var border=world.border(dimension);
+                if(border.pvp(rules.flag("pvp")))flags|=128;
+                if(border.spawning(rules.flag("spawn_mobs")))flags|=256;
+                long overworld=commandClock(dimension,"minecraft:overworld",false).map(calcite.world.SavedWorldClocks.Clock::totalTicks).orElse(0L);
+                int moon=spawnEnvironment.moonPhase(realm.type(),overworld);
+                return Optional.of(new calcite.plugin.StockWorldState(time,dayLength==0?0:Math.floorDiv(time,dayLength),realm.type(),dayLength,
+                        moon,world.difficulty(dimension).orElseThrow().difficulty().ordinal(),flags));
+            }
+            @Override public Optional<String> readStockWorldGameRule(String dimension,String rule){
+                var row=readStockWorldState(dimension).orElse(null);
+                if(row==null||rule==null)return Optional.empty();
+                String name=rule.startsWith("minecraft:")?rule.substring(10):rule;
+                if(!rules.known(name))return Optional.empty();
+                if(name.equals("pvp"))return Optional.of(Boolean.toString(row.has(calcite.plugin.StockWorldState.PVP)));
+                if(name.equals("spawn_mobs"))return Optional.of(Boolean.toString(row.has(calcite.plugin.StockWorldState.SPAWNING)));
+                return Optional.of(rules.shown(name));
+            }
+            @Override public void commitPluginWorldStateChange(PluginWorldStateMutation mutation)throws IOException{
+                var before=noticeRows();mutation.apply();noteRows(before,3,0x3f);
+            }
             private boolean functionRecoveryDrained;
             @Override public Optional<calcite.runtime.StockFunctionCommands.FunctionSite> functionRecovery(Throwable failure){
                 if(!recoverFunctionFaults||replaySeeds!=null)return Optional.empty();

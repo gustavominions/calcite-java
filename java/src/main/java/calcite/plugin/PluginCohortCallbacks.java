@@ -35,6 +35,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public void bindPluginPayloads(CalciteV1ConnectionPosts.Sink sink){next.bindPluginPayloads(sink);}
     @Override public void worldOpened(PreparedCohortService.TicketedWorld world) throws IOException {
         noticeWorld=world;
+        plugins.bindStockWorldState(world);
         world.stockStateNotices(plugins.listens("world_state_change")||plugins.listens("game_rule_change"));
         next.worldOpened(world);
     }
@@ -252,6 +253,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
 
     @Override public void stopped() throws IOException {
         noticeWorld=null;
+        plugins.bindStockWorldState(null);
         presence.update(List.of());
         next.stopped();
     }

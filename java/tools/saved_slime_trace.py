@@ -1,11 +1,13 @@
 """Build the scoped Calx control/travel witness from the checked-out native sources.
 Usage: python saved_slime_trace.py /path/to/upstream /path/to/calx /tmp/empty-work
 The probe stores no represented entity or terrain outside the stated level plane.
-Pass --pursuit for the isolated player-goal control/travel case."""
+Pass --pursuit for the isolated player-goal control/travel case.
+Pass --seams for horizontal held-flat-border movement in all four directions."""
 import pathlib, sys, subprocess
 src=pathlib.Path(sys.argv[1]).resolve()/'src'
 work=pathlib.Path(sys.argv[3]).resolve()
 pursuit='--pursuit' in sys.argv[4:]
+seams='--seams' in sys.argv[4:]
 work.mkdir(parents=True,exist_ok=True)
 (work/'src').mkdir(exist_ok=True)
 for module in ['math','java','random']:
@@ -104,6 +106,12 @@ pub fn main(){
  }
 }
 '''
+if seams:
+    if pursuit: raise ValueError("seams are without pursuit")
+    c=c.replace("for base in [155i64,901i64]", "for base in [155i64,901i64,1098i64,1234i64]")
+    c=c.replace("var l=Living {body: Body { random:r }}", '''let (x,z,vx,vz)=if base==155i64 { (15.875,8.5,0.45,0.0) } else if base==901i64 { (16.125,8.5,-0.45,0.0) } else if base==1098i64 { (8.5,15.875,0.0,0.45) } else { (8.5,16.125,0.0,-0.45) }
+    var l=Living {body: Body { random:r,x:x,z:z,xo:x,zo:z,vx:vx,vz:vz }}''')
+    c=c.replace("for t in 1..=48 {","for t in 1..=16 {")
 if pursuit:
     c=c.replace("for t in 1..=48 {", "var target=false\n    var attack=0\n    for t in 1..=24 {")
     c=c.replace("        if t<=1 or (t+id)%2==0 {", """        let present=t<=12 or t>=20
@@ -139,5 +147,6 @@ if pursuit:
         let speed=f64""")
     c=c.replace(" {l.body.random.raw_seed()}", " {l.body.random.raw_seed()} {target}")
     c+='\n'+native('world/mob','fn mob_rotlerp(')+'\n'
+if not pursuit: c=c.replace(',table_atan2,RAD_TO_DEG','')
 (work/'src/probe.calx').write_text(c)
 subprocess.run([sys.argv[2],'run','src/probe.calx'],cwd=work,check=True)

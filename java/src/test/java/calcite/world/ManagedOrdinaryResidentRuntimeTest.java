@@ -14,6 +14,7 @@ public final class ManagedOrdinaryResidentRuntimeTest {
     private static final String NAME="local:ordinary",TYPE="minecraft:the_end",GEN="minecraft:end";
     private static final ChunkPos A=new ChunkPos(100,100),B=new ChunkPos(101,100);
     private static final Set<ChunkPos> CENTERS=Set.of(A,B);
+    private static boolean movingBorder=true;
     private static final CompoundTag DESCRIPTOR=new CompoundTag(Map.of("seed",new LongTag(5),"dimension_type",new StringTag(TYPE),"generator",new StringTag(GEN)));
     private static final IntArrayTag MOVING=new IntArrayTag(new int[]{1,2,3,1}),EXPIRES=new IntArrayTag(new int[]{1,2,3,2}),COW=new IntArrayTag(new int[]{1,2,3,3});
     private static final CompoundTag STACK=new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),"count",new IntTag(3)));
@@ -37,8 +38,9 @@ public final class ManagedOrdinaryResidentRuntimeTest {
                 new CompoundTag(Map.of("total_ticks",new LongTag(300),"rate",new FloatTag(1.5f)))))));
     }
     private static void clockFixture(Path root)throws Exception{
-        var fields=new LinkedHashMap<>(PreparedWorldBorder.pack(PreparedWorldBorder.Settings.defaults()).children());
-        fields.put("calcite:world_settings",new CompoundTag(Map.of("clocks",initial().pack())));
+        var shape=movingBorder?new PreparedWorldBorder.Settings(1620,1610,.2,5,5,300,1000,7,800):PreparedWorldBorder.Settings.defaults();
+        var fields=new LinkedHashMap<>(PreparedWorldBorder.pack(shape).children());
+        fields.put("calcite:world_settings",new CompoundTag(Map.of("clocks",initial().pack(),"pvp",new ByteTag((byte)0),"spawning",new ByteTag((byte)0),"difficulty",new ByteTag((byte)1))));
         WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(clock(root)),new CompoundTag(fields),unused->{});
     }
     private static void state(Path root,int ticks)throws IOException{
@@ -56,9 +58,17 @@ public final class ManagedOrdinaryResidentRuntimeTest {
             check(new IntTag(-300+ticks).equals(cow.get("Age")),"passive body growth");
             check(new FloatTag(10).equals(cow.get("Health")),"passive body health changed");
         }
-        var actual=ManagedResidentBank.local(Files.readAllBytes(clock(root))).clocks();
+        var local=ManagedResidentBank.local(Files.readAllBytes(clock(root)));var actual=local.clocks();
         var expected=initial();for(int i=0;i<ticks;i++)expected=expected.tick(true,true);
         check(actual.clocks().equals(expected.clocks()),"ordinary managed local clock differs");
+        var border=local.border();
+        check(!border.pvp(true)&&!border.spawning(true)&&border.settings().difficulty()==calcite.wire.PlayJoinPackets.Difficulty.EASY,"native private local rule overrides lost");
+        if(movingBorder){
+            int left=Math.max(0,7-ticks);double size=left==0?800:1000+((7.0-left)/7.0)*(800-1000);
+            check(border.lerpTime()==left&&Double.doubleToRawLongBits(border.size())==Double.doubleToRawLongBits(size)&&border.target()==800,
+                    "private moving border differs at turn "+ticks+": "+border.settings());
+            check(border.settings().x()==1620&&border.settings().z()==1610&&border.settings().damagePerBlock()==.2&&border.settings().safeZone()==5&&border.settings().warningBlocks()==5&&border.settings().warningTime()==300,"native static border changed");
+        }
     }
     private static TicketedStockWorld.MultiDimension world(SavedWorldStart save,Path assets)throws IOException{
         var generator=save.stockGeneration("minecraft:overworld",SurfaceAssets.open(assets.resolve("surface.json.gz")),
@@ -71,6 +81,7 @@ public final class ManagedOrdinaryResidentRuntimeTest {
         while(!handle.ready()){check(System.nanoTime()-deadline<0,"ordinary entity holder wait exceeded");world.tick();Thread.sleep(2);}
     }
     public static void main(String[] args)throws Exception{
+        movingBorder=args.length==0||!args[0].equals("static-border");
         Path assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         Path tmp=Files.createTempDirectory("managed-ordinary-runtime"),root=tmp.resolve("world"),journal=tmp.resolve("journal");
         try{
@@ -84,7 +95,7 @@ public final class ManagedOrdinaryResidentRuntimeTest {
             try(var save=SavedWorldStart.open(root);
                 var lease=save.openManagedRuntime("local",NAME,DESCRIPTOR,assets,A,journal,true,CENTERS);
                 var world=world(save,assets);var handle=world.openManaged(lease)){
-                await(world,handle);
+                await(world,handle);state(root,0); // paused FULL settlement never advances local geometry/time
                 for(int i=0;i<5;i++)handle.residentTick();
                 lease.residentWitness(()->{throw new IOException("controlled ordinary clear+move journal cut");});
             }catch(IOException expected){check(expected.toString().contains("controlled ordinary")||expected.toString().contains("retained"),expected.toString());}
@@ -137,8 +148,20 @@ public final class ManagedOrdinaryResidentRuntimeTest {
             for(var name:logs.keySet())Files.delete(journal.resolve(name)); // disposable fixture removes stale copies
             check(ServerMain.run(new String[]{"--run-managed-world",root.toString(),NAME,TYPE,GEN,"5",assets.toString(),"100","100",journal.toString(),"1","ordinary=0:0,1:0"})==0,"ordinary actual CLI reopen");
             state(root,9);
+            if(movingBorder){
+                var file=clock(root);byte[] exact=Files.readAllBytes(file);
+                var local=ManagedResidentBank.local(exact);var changed=new LinkedHashMap<>(local.data().children());
+                changed.put("lerp_target",new DoubleTag(799));
+                WorldTimeFiles.writeSavedData(WorldTimeFiles.Image.capture(file),new CompoundTag(changed),unused->{});
+                try(var save=SavedWorldStart.open(root)){
+                    try(var ignored=save.openManagedRuntime("local",NAME,DESCRIPTOR,assets,A,journal,true,CENTERS)){
+                        throw new AssertionError("changed native moving target admitted");
+                    }catch(IOException expected){check(expected.getMessage().contains("identity")||expected.getMessage().contains("differs")||expected.getMessage().contains("noncanonical"),expected.toString());}
+                }
+                Files.write(file,exact);state(root,9);
+            }
             try(var save=SavedWorldStart.open(root)){check(save.commandSeed()==77&&save.metadata().time()==0,"root changed");}
-            System.out.println("ordinary managed residents: two actual entity holders / 30 FULL halo; moving item crossed sidecar, second item naturally expired and cleared original slot, passive cow growth, 9 turns, 3-record atomic journal cut, cold recover and stale replay refusal");
+            System.out.println("ordinary managed residents: two actual entity holders / 30 FULL halo; moving item crossed sidecar, second item naturally expired and cleared original slot, passive cow growth, 9 turns, 3-record atomic journal cut, cold recover and stale replay refusal; "+(movingBorder?"native moving border 1000→800 and local difficulty/pvp/spawn restored":"static local border"));
         }finally{try(var paths=Files.walk(tmp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

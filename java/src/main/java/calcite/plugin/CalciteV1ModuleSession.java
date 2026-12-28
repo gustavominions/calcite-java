@@ -29,7 +29,7 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
             module = Objects.requireNonNull(factory.open());
             if ((module.abiVersion() >>> 16) != CalciteV1Catalog.ABI_MAJOR || !module.bind())
                 throw new IOException("incompatible or unbound plugin: " + id);
-            if(module.stockMenuProfile()&&(!id.equals(module.stockMenuOwnerId())||(granted&65)!=65||(features&33)!=33||(granted&~module.stockMenuRequestedGrants())!=0))
+            if(module.stockMenuProfile()&&(!id.equals(module.stockMenuOwnerId())||(granted&65)!=65||features!=33||(granted&~module.stockMenuRequestedGrants())!=0))
                 throw new IOException("stock menu profile requires explicit existing virtual/events grants and features");
             var backend = module;
             var faults = new ArrayDeque<Long>();

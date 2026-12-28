@@ -739,6 +739,11 @@ final class OnlineServer {
                                 ()->world==null?List.of():world.blockLoot().map(calcite.runtime.StockBlockLoot::selectedItemModifierNames).orElse(List.of()));
                         if(itemModifier.isPresent())return itemModifier.orElseThrow();
                         if(world!=null){
+                            var random=calcite.command.StockRandomSuggestions.suggestions(request,operatorLevel(player.id()),
+                                    ()->world.randomSequences().map(calcite.world.SavedRandomSequences::completionNames).orElse(List.of()));
+                            if(random.isPresent())return random.orElseThrow();
+                        }
+                        if(world!=null){
                             var watch=calcite.runtime.StockStopwatchCommand.suggestions(request,operatorLevel(player.id()),world.stopwatches());
                             if(watch.isPresent())return watch.orElseThrow();
                         }

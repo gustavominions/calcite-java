@@ -26,12 +26,35 @@ public final class OnlineStockStateNoticesTest {
               public void onLoad(PluginContext c){
                 c.subscribe("world_state_change",PluginContext.Priority.NORMAL,this::event);
                 c.subscribe("game_rule_change",PluginContext.Priority.NORMAL,this::event);
+                c.subscribe("tick_start",PluginContext.Priority.NORMAL,this::read);
               }
               private String text(byte[] b){return new String(b,StandardCharsets.UTF_8);}
               private long val(byte[] b){var w=ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);return b.length==4?w.getInt():w.getLong();}
+              private void read(PluginContext c){
+                var s=c.readWorldState("minecraft:overworld").orElseThrow();
+                var n=c.readWorldState("minecraft:the_nether").orElseThrow();
+                if(n.time()!=0||n.dayLength()!=0||n.has(StockWorldState.HAS_CLOCK)||!n.has(StockWorldState.FIXED_TIME))throw new AssertionError("clockless Nether");
+                if(s.dayLength()!=24000||s.day()!=Math.floorDiv(s.time(),24000)||!s.has(StockWorldState.HAS_CLOCK)
+                      ||!s.has(StockWorldState.HAS_WEATHER)||s.has(StockWorldState.FIXED_TIME))throw new AssertionError("overworld flags");
+                var flag=c.readWorldGameRule("minecraft:overworld","minecraft:pvp").orElseThrow();
+                if(!flag.equals(Boolean.toString(s.has(StockWorldState.PVP)))||
+                   !c.readWorldGameRule("minecraft:overworld","pvp").orElseThrow().equals(flag)||
+                   c.readWorldGameRule("minecraft:overworld","almanac:pvp").isPresent()||
+                   c.readWorldGameRule("minecraft:overworld","keepInventory").isPresent()||
+                   c.readWorldState("fixture:absent").isPresent())throw new AssertionError("rule view");
+                c.log("read "+s.time()+" "+s.day()+" "+s.moonPhase()+" "+s.difficulty()+" "+s.flags()+" "+flag);
+              }
               private void event(PluginContext c){
                 var e=c.currentEvent();if(e.cancellable()||e.scope()!=PluginEvent.Scope.GLOBAL)throw new AssertionError();
                 var f=e.fields();boolean rule=e.name().equals("game_rule_change");
+                if(!rule&&val(f.get("cause"))==3){
+                  var now=c.readWorldState(text(f.get("world"))).orElseThrow();
+                  long what=val(f.get("what")), after=val(f.get("after"));
+                  long read=what==0?now.time():what==1?(now.flags()&3):what==2?now.difficulty():
+                        what==3?(now.has(StockWorldState.PVP)?1:0):what==4?(now.has(StockWorldState.SPAWNING)?1:0):
+                        (now.has(StockWorldState.TIME_RUNNING)?1:0);
+                  if(read!=after)throw new AssertionError("committed plugin read "+read+" != "+after);
+                }
                 c.log(rule?"rule "+text(f.get("rule"))+" "+val(f.get("cause"))+" "+text(f.get("before"))+" "+text(f.get("after")):
                   "world "+text(f.get("world"))+" "+val(f.get("what"))+" "+val(f.get("cause"))+" "+val(f.get("before"))+" "+val(f.get("after")));
               }
@@ -50,7 +73,7 @@ public final class OnlineStockStateNoticesTest {
         }
         return path;
     }
-    private static List<String> rows(List<String> log){return log.stream().filter(s->s.startsWith("plugin state-probe: ")).map(s->s.substring(20)).toList();}
+    private static List<String> rows(List<String> log){return log.stream().filter(s->s.startsWith("plugin state-probe: ")).map(s->s.substring(20)).filter(s->!s.startsWith("read ")).toList();}
     public static void main(String[] args)throws Exception{
         var assets=Path.of(Objects.requireNonNull(System.getenv("CALCITE_TEST_PLAY_ASSETS")));
         var tmp=Files.createTempDirectory("stock-state-notices");var root=tmp.resolve("world");var log=new ArrayList<String>();
@@ -88,10 +111,53 @@ public final class OnlineStockStateNoticesTest {
                     check(world.skipNight(OVER)==false,"sleep refused");
                     world.setGameRule("advance_time",1);world.skipNight(OVER);
                     callbacks.continuePlaying(2,List.of());
-                    check(rows(log).stream().anyMatch(s->s.equals("world "+OVER+" 0 1 13001 24000")),"sleep retained latest cause "+rows(log));
+                    check(rows(log).stream().anyMatch(s->s.equals("world "+OVER+" 0 1 13001 24000")),"sleep retained latest cause "+log);
+                    var settings=new CalciteV1WorldPlayerServices(world,null);
+                    var handle=CalciteV1.Handle.make(3,0,1).raw();
+                    var directory=new CalciteV1WorldView(List.of(new CalciteV1WorldView.Entry(0,handle,OVER)),Map.of(),null);
+                    var invocation=new CalciteV1.Invocation(CalciteV1.ContextToken.make(CalciteV1.Scope.GLOBAL,false,1,1),5,1);
+                    var beforePlugin=world.readStockWorldState(OVER).orElseThrow();
+                    int at=rows(log).size();
+                    for(boolean commit:List.of(false,true)){
+                      try(var loan=settings.begin("state-probe",invocation,directory,null,null)){
+                        for(int[] edit:new int[][]{{196,42000},{196,48000},{193,0},{194,1},{195,1}}){
+                          var args2=List.of(new CalciteV1HostServices.Argument("handle:world",handle,new byte[0]),
+                            new CalciteV1HostServices.Argument(edit[0]==193||edit[0]==194?"u32":"i32",edit[1],new byte[0]));
+                          check(loan.invoke(edit[0],args2).status()==0,"existing plugin setter "+edit[0]);
+                        }
+                        check(world.readStockWorldState(OVER).orElseThrow().equals(beforePlugin),"uncommitted rows unchanged");
+                        loan.finish(commit);
+                      }
+                      if(!commit){
+                        check(world.readStockWorldState(OVER).orElseThrow().equals(beforePlugin),"rolled back state");
+                        callbacks.continuePlaying(2,List.of());
+                        check(rows(log).size()==at,"rolled-back guest mutation silent");
+                      }
+                    }
+                    var afterPlugin=world.readStockWorldState(OVER).orElseThrow();
+                    check(afterPlugin.time()==48000&&afterPlugin.day()==2&&afterPlugin.moonPhase()==2&&afterPlugin.difficulty()==1&&
+                         !afterPlugin.has(StockWorldState.PVP)&&afterPlugin.has(StockWorldState.SPAWNING),"exact committed local row "+afterPlugin);
+                    check(world.readStockWorldGameRule(OVER,"pvp").orElseThrow().equals("false")&&
+                          world.readStockWorldGameRule("minecraft:the_nether","pvp").orElseThrow().equals("true"),
+                          "effective per-world pvp differs from global");
+                    callbacks.continuePlaying(2,List.of());
+                    var got=rows(log).subList(at,rows(log).size());
+                    check(got.equals(List.of("world "+OVER+" 0 3 24000 48000",
+                      "world "+OVER+" 3 3 1 0","world "+OVER+" 4 3 0 1","world "+OVER+" 2 3 3 1")),"native plugin cause and order "+got);
+                    callbacks.beforeTick(3);
+                    check(log.stream().anyMatch(x->x.contains("read 48000 2 2 1")),"live trusted callback reads committed native current state");
                 }
             }
-            System.out.println("trusted SPI actual owner notice delivery, coalescing and silent ticking passed");
+            try(var reopened=SavedWorldStart.open(root)){
+                var clocks=reopened.stockClockStart().clocks();
+                long local=clocks.effective(OVER).clocks().stream().filter(c->c.name().equals(OVER)).findFirst().orElseThrow().totalTicks();
+                long shared=clocks.global().clocks().stream().filter(c->c.name().equals(OVER)).findFirst().orElseThrow().totalTicks();
+                var border=reopened.borderSettings().get(OVER);
+                check(local==48000&&shared==24000&&Boolean.FALSE.equals(border.pvp())&&
+                      Boolean.TRUE.equals(border.spawning())&&border.difficulty()==PlayJoinPackets.Difficulty.EASY,
+                      "cold exact plugin world state "+local+" "+shared+" "+border);
+            }
+            System.out.println("trusted SPI actual owner read rows and native cause3 plugin mutation notices; rollback silent, coalesced, physical cold state exact");
         }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }
