@@ -233,6 +233,16 @@ public final class SavedMapRenderer {
         return draw(folder,dimension,view,requested,scale,null);
     }
     public static Drawn draw(Path folder,String dimension,View view,Area requested,int scale,RenderBlockFilter filter)throws IOException{
+        int workers=(int)Math.max(1,Math.min(4,Math.min(Runtime.getRuntime().availableProcessors(),
+                Runtime.getRuntime().maxMemory()/(96L<<20))));
+        return draw(folder,dimension,view,requested,scale,filter,workers);
+    }
+    /** Native map Plan.tiles: detached parallel receipts, ordered paint.
+     * Keep just the current region's primitive top grid, not decoded NBT,
+     * and only one decoded tile per worker. */
+    static Drawn draw(Path folder,String dimension,View view,Area requested,int scale,RenderBlockFilter filter,
+            int workers)throws IOException{
+        if(workers<1||workers>4)throw new IllegalArgumentException("map workers must be 1..4");
         if(scale<1||scale>1024)throw new IllegalArgumentException("scale must be 1..1024");
         var regions=regions(folder);Area saved=bounds(regions),area=requested==null?saved:requested;
         int w=area.width(scale),h=area.height(scale);
@@ -241,67 +251,137 @@ public final class SavedMapRenderer {
         int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData();
         Map<Integer,int[]> north=Map.of(),south=new HashMap<>();int regionRow=Integer.MIN_VALUE;
         int drawn=0,unreadable=0,newer=0;
-        for(Region r:regions){
-            if(first(r.x*512,area.x1,scale,w)>=first(r.x*512+512,area.x1,scale,w)
-                    ||first(r.z*512,area.z1,scale,h)>=first(r.z*512+513,area.z1,scale,h))continue;
-            if(r.z!=regionRow){
-                north=regionRow+1==r.z?south:Map.of();south=new HashMap<>();regionRow=r.z;
-            }
-            int[] edge=view==View.BLOCKS?north.get(r.x):null;
-            if(view==View.BLOCKS&&edge==null)edge=heights();
-            SavedMapRegionReader opened=null;boolean vanished=false;
-            try{opened=SavedMapRegionReader.open(folder,r.x,r.z);}
-            catch(java.nio.file.NoSuchFileException e){vanished=true;}
-            catch(IOException ignored){}
-            try(var disk=opened){
-                for(int i=0;i<1024;i++){
-                    ChunkPos pos=new ChunkPos(r.x*32+(i&31),r.z*32+(i>>5));
-                    int x=pos.x()*16,z=pos.z()*16,x0=first(x,area.x1,scale,w),x1=first(x+16,area.x1,scale,w);
-                    if(x0>=x1)continue;
-                    boolean shows=first(z,area.z1,scale,h)<first(z+16,area.z1,scale,h);
-                    boolean adjacent=view==View.BLOCKS&&first(z+16,area.z1,scale,h)<first(z+17,area.z1,scale,h);
-                    Cells tile=null;
-                    if(shows||adjacent){
-                        try{
-                            if(disk==null&&!vanished)throw new IOException("region unreadable");
-                            var loaded=disk==null?Optional.<ChunkNbtDocument>empty():disk.read(pos);
-                            if(loaded.isPresent()){
-                                var doc=loaded.get();
-                                Integer source=intValue(doc.tag().children().get("DataVersion"));int version=source==null?-1:source;
-                                if(version>VERSION){if(shows)newer++;}
-                                else {
-                                    if(version<VERSION)doc=SavedMapHistory.upgrade(doc,version,dimension);
-                                    if(!Objects.equals(intValue(doc.tag().children().get("xPos")),pos.x())||
-                                            !Objects.equals(intValue(doc.tag().children().get("zPos")),pos.z()))
-                                        throw new IOException("chunk position differs from slot");
-                                    if(finished(doc,version)){tile=cells(doc,false,filter);if(tile!=null&&shows)drawn++;}
-                                }
-                            }
-                        }catch(IOException|RuntimeException e){if(shows)unreadable++;}
-                    }
-                    for(int px=x0;px<x1;px++){
-                        int bx=area.x1+px*scale,lx=bx&15;
-                        int prev=edge==null?NOTHING:edge[bx&511];
-                        if(tile!=null)for(int lz=0;lz<16;lz++){
-                            int dz=z+lz-area.z1;
-                            boolean sample=dz>=0&&dz%scale==0&&dz/scale<h;
-                            boolean before=edge!=null&&dz+1>=0&&(dz+1)%scale==0&&(dz+1)/scale<h;
-                            Top top=sample||before?tile.top(view,lx,lz):null;
-                            if(sample&&top!=null){
-                                int rgb=top.color;
-                                if(edge!=null)rgb=top.depth>0?SavedMapColors.water(rgb,top.depth):
-                                        prev==NOTHING?rgb:SavedMapColors.slope(rgb,top.y-prev);
-                                pixels[(dz/scale)*w+px]=0xff000000|rgb;
-                            }
-                            prev=top==null?NOTHING:top.y;
-                        }else prev=NOTHING;
-                        if(edge!=null)edge[bx&511]=prev;
+        try(var pool=workers==1?null:java.util.concurrent.Executors.newFixedThreadPool(workers)){
+            for(Region r:regions){
+                if(first(r.x*512,area.x1,scale,w)>=first(r.x*512+512,area.x1,scale,w)
+                        ||first(r.z*512,area.z1,scale,h)>=first(r.z*512+513,area.z1,scale,h))continue;
+                if(r.z!=regionRow){
+                    north=regionRow+1==r.z?south:Map.of();south=new HashMap<>();regionRow=r.z;
+                }
+                int[] northEdge=view==View.BLOCKS?north.get(r.x):null;
+                int[] southEdge=view==View.BLOCKS?heights():null;
+                var plan=new MapRegionPlan(r,area,view,scale,w,h);
+                SavedMapRegionReader opened=null;boolean vanished=false;
+                try{opened=SavedMapRegionReader.open(folder,r.x,r.z);}
+                catch(java.nio.file.NoSuchFileException e){vanished=true;}
+                catch(IOException|RuntimeException ignored){}
+                MapTile[] tiles=new MapTile[1024];
+                try(var disk=opened){
+                    if(disk==null){
+                        var status=vanished?MapTile.MISSING:MapTile.UNREADABLE;
+                        for(int i=0;i<1024;i++)if(plan.reads(i))tiles[i]=status;
+                    }else if(pool==null){
+                        for(int i=0;i<1024;i++)if(plan.reads(i))tiles[i]=mapTile(disk,dimension,filter,plan,i);
+                    }else{
+                        // Bounded work-sharing: exactly workers tasks, disjoint
+                        // slots, positional MCA shared with immutable header.
+                        var next=new java.util.concurrent.atomic.AtomicInteger();
+                        var jobs=new ArrayList<java.util.concurrent.Future<?>>(workers);
+                        for(int lane=0;lane<workers;lane++)jobs.add(pool.submit(()->{
+                            for(int i;(i=next.getAndIncrement())<1024;)if(plan.reads(i))
+                                tiles[i]=mapTile(disk,dimension,filter,plan,i);
+                        }));
+                        drainMapWorkers(jobs);
                     }
                 }
+                // As native map.draw, rows and slots are published in order,
+                // north-only tiles influence the slope but not shown counts.
+                for(int i=0;i<1024;i++){
+                    var tile=tiles[i];if(tile==null)continue;
+                    if(plan.shows(i)){
+                        if(tile.tops!=null){drawn++;paintMapTile(plan,tiles,i,northEdge,pixels);}
+                        else{unreadable+=tile.unreadable;newer+=tile.newer;}
+                    }
+                    if(southEdge!=null&&i>=992&&tile.tops!=null){
+                        for(int px=plan.x0[i&31];px<plan.x1[i&31];px++){
+                            int x=plan.x(px)&15;southEdge[plan.x(px)&511]=topHeight(tile.tops[240+x]);
+                        }
+                    }
+                }
+                if(southEdge!=null)south.put(r.x,southEdge);
             }
-            if(edge!=null)south.put(r.x,edge);
         }
         return new Drawn(image,area,drawn,unreadable,newer);
+    }
+    private static void drainMapWorkers(List<java.util.concurrent.Future<?>> jobs)throws IOException{
+        boolean interrupted=false;Throwable failure=null;
+        // Interrupting a positional FileChannel worker would close the
+        // region for its peers. Drain all receipts before close or refusal.
+        for(var job:jobs)for(;;)try{job.get();break;}
+        catch(InterruptedException stopped){interrupted=true;}
+        catch(java.util.concurrent.ExecutionException failed){if(failure==null)failure=failed.getCause();break;}
+        if(interrupted){Thread.currentThread().interrupt();throw new java.io.InterruptedIOException("map drawing interrupted");}
+        if(failure instanceof Error fatal)throw fatal;
+        if(failure!=null)throw new IOException("map tile worker failed",failure);
+    }
+    private static final class MapRegionPlan{
+        final Region region;final Area area;final View view;final int scale,w,h;
+        final int[] x0=new int[32],x1=new int[32],z0=new int[32],z1=new int[32];
+        final boolean[] northOnly=new boolean[32];
+        MapRegionPlan(Region region,Area area,View view,int scale,int w,int h){
+            this.region=region;this.area=area;this.view=view;this.scale=scale;this.w=w;this.h=h;
+            for(int i=0;i<32;i++){
+                int x=region.x*512+i*16,z=region.z*512+i*16;
+                x0[i]=first(x,area.x1,scale,w);x1[i]=first(x+16,area.x1,scale,w);
+                z0[i]=first(z,area.z1,scale,h);z1[i]=first(z+16,area.z1,scale,h);
+                northOnly[i]=view==View.BLOCKS&&first(z+16,area.z1,scale,h)<first(z+17,area.z1,scale,h);
+            }
+        }
+        ChunkPos pos(int i){return new ChunkPos(region.x*32+(i&31),region.z*32+(i>>5));}
+        int x(int px){return area.x1+px*scale;}
+        int z(int pz){return area.z1+pz*scale;}
+        boolean shows(int i){return x0[i&31]<x1[i&31]&&z0[i>>5]<z1[i>>5];}
+        boolean reads(int i){return x0[i&31]<x1[i&31]&&(z0[i>>5]<z1[i>>5]||northOnly[i>>5]);}
+        boolean sampledRow(int row){
+            int start=first(row,area.z1,scale,h),past=first(row+(view==View.BLOCKS?2:1),area.z1,scale,h);
+            return start<past;
+        }
+    }
+    /** Packed native Top: signed section-derived height (short), water depth
+     * (unsigned short), RGB24, present bit. A zero word is transparent. */
+    private static long packedTop(Top top){
+        if(top==null)return 0;
+        return Long.MIN_VALUE|((long)(top.y&0xffff)<<40)|((long)top.depth<<24)|(top.color&0xffffffL);
+    }
+    private static int topHeight(long top){return top==0?NOTHING:(short)(top>>>40);}
+    private static int topDepth(long top){return (int)(top>>>24)&0xffff;}
+    private record MapTile(long[] tops,int unreadable,int newer){
+        static final MapTile MISSING=new MapTile(null,0,0),UNREADABLE=new MapTile(null,1,0),NEWER=new MapTile(null,0,1);
+    }
+    private static MapTile mapTile(SavedMapRegionReader disk,String dimension,RenderBlockFilter filter,MapRegionPlan plan,int i){
+        var pos=plan.pos(i);var tile=readSliceTile(disk,pos,dimension,filter,false,false);
+        if(tile.cells==null)return tile.unreadable!=0?MapTile.UNREADABLE:tile.newer!=0?MapTile.NEWER:MapTile.MISSING;
+        try{
+            long[] tops=new long[256];int base=pos.z()*16;
+            for(int z=0;z<16;z++){
+                if(!plan.sampledRow(base+z))continue;
+                for(int px=plan.x0[i&31];px<plan.x1[i&31];px++){
+                    int x=plan.x(px)&15;tops[z*16+x]=packedTop(tile.cells.top(plan.view,x,z));
+                }
+            }
+            return new MapTile(tops,0,0);
+        }catch(RuntimeException invalid){return MapTile.UNREADABLE;}
+    }
+    private static void paintMapTile(MapRegionPlan plan,MapTile[] tiles,int i,int[] north,int[] pixels){
+        var tops=tiles[i].tops;
+        for(int pz=plan.z0[i>>5];pz<plan.z1[i>>5];pz++){
+            int z=plan.z(pz)&15;
+            for(int px=plan.x0[i&31];px<plan.x1[i&31];px++){
+                int x=plan.x(px)&15;long top=tops[z*16+x];if(top==0)continue;
+                int rgb=(int)top&0xffffff;
+                if(plan.view==View.BLOCKS){
+                    int depth=topDepth(top),from=NOTHING;
+                    if(depth>0)rgb=SavedMapColors.water(rgb,depth);
+                    else{
+                        if(z>0)from=topHeight(tops[(z-1)*16+x]);
+                        else if(i<32){if(north!=null)from=north[plan.x(px)&511];}
+                        else if(tiles[i-32]!=null&&tiles[i-32].tops!=null)from=topHeight(tiles[i-32].tops[240+x]);
+                        if(from!=NOTHING)rgb=SavedMapColors.slope(rgb,topHeight(top)-from);
+                    }
+                }
+                pixels[pz*plan.w+px]=0xff000000|rgb;
+            }
+        }
     }
 
     // Only the sampled runs of the line, in its original direction. Hold one

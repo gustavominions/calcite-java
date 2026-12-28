@@ -60,6 +60,13 @@ final class LiveResidentMobTracker {
                 out.add(metadata(mob,true));
                 if(!mob.equipment().isEmpty())out.add(calcite.wire.PlayEquipmentPackets.write(mob.entity(),mob.equipment()));
             }else{
+                boolean drowned=old.drownSequence()!=mob.drownSequence();
+                boolean drownDamage=old.drownDamageSequence()!=mob.drownDamageSequence();
+                if(drowned)out.add(PlayJoinBootstrap.writeEntityEvent(new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)67)));
+                if(drownDamage){
+                    int damageType=registry.networkId("minecraft:damage_type","minecraft:drown").orElseThrow();
+                    out.add(new calcite.wire.PlayCombatPackets.Damage(mob.entity(),damageType,OptionalInt.empty(),OptionalInt.empty(),Optional.empty()).encode());
+                }
                 if(sendVelocity(sentVelocity,mob.velocity())){
                     sentVelocity=mob.velocity();
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Velocity(mob.entity(),false,vec(sentVelocity))));
@@ -70,19 +77,27 @@ final class LiveResidentMobTracker {
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Sync(mob.entity(),
                             new PlayEntityPackets.LinearPosition(vec(p)),
                             new PlayEntityPackets.Angles(mob.yaw(),mob.pitch(),mob.headYaw()),mob.ground())));
-                if(old.baby()!=mob.baby()||old.health()!=mob.health()||old.ageLocked()!=mob.ageLocked()
+                boolean ordinaryMeta=old.baby()!=mob.baby()||old.ageLocked()!=mob.ageLocked()
                         ||old.charged()!=mob.charged()||old.mushroomType()!=mob.mushroomType()
                         ||old.sheared()!=mob.sheared()||old.color()!=mob.color()
-                        ||!Objects.equals(old.appearance(),mob.appearance())){
-                    out.add(metadata(mob,false));
-                }
+                        ||!Objects.equals(old.appearance(),mob.appearance());
+                boolean airChanged=old.air()!=mob.air();
+                if(drownDamage&&!ordinaryMeta&&old.health()!=mob.health()){
+                    // The native dirty slots for this admitted baseTick
+                    // are the changed air and health, after its damage packet.
+                    var fields=new ArrayList<PlayEntityMetadata.Field>(2);
+                    if(airChanged){fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,mob.air())));airChanged=false;}
+                    fields.add(new PlayEntityMetadata.Field(9,new PlayEntityMetadata.Decimal(mob.health())));
+                    out.add(PlayEntityMetadata.write(new PlayEntityMetadata.Update(mob.entity(),fields)));
+                }else if(ordinaryMeta||old.health()!=mob.health())out.add(metadata(mob,false));
                 boolean flagsChanged=old.sharedFlags()!=mob.sharedFlags();
                 boolean nameChanged=!Objects.equals(old.presentation().name(),mob.presentation().name());
                 boolean particlesChanged=!old.effects().particles().equals(mob.effects().particles());
                 boolean ambienceChanged=old.effects().ambient()!=mob.effects().ambient();
-                if(flagsChanged||nameChanged||particlesChanged||ambienceChanged){
+                if(flagsChanged||airChanged||nameChanged||particlesChanged||ambienceChanged){
                     var fields=new ArrayList<PlayEntityMetadata.Field>(4);
                     if(flagsChanged)fields.add(sharedFlags(mob));
+                    if(airChanged)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,mob.air())));
                     if(nameChanged)fields.add(name(mob));
                     if(particlesChanged)fields.add(effectParticles(mob));
                     if(ambienceChanged)fields.add(effectAmbience(mob));
@@ -92,7 +107,7 @@ final class LiveResidentMobTracker {
                     out.add(PlayEntityPackets.write(new PlayEntityPackets.Head(mob.entity(),angle(mob.headYaw()))));
                 if(old.health()>0&&mob.health()<=0)out.add(PlayJoinBootstrap.writeEntityEvent(
                         new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)3)));
-                else if(mob.health()>0&&old.hurtSequence()!=mob.hurtSequence())
+                else if(mob.health()>0&&old.hurtSequence()!=mob.hurtSequence()&&!drownDamage)
                     out.add(PlayJoinBootstrap.writeEntityEvent(
                             new PlayJoinBootstrap.EntityEvent(mob.entity(),(byte)2)));
                 // Wear is settled after detectEquipmentUpdates. Existing viewers see the
@@ -151,6 +166,7 @@ final class LiveResidentMobTracker {
         if(pairing){
             var presentation=mob.presentation();
             if(mob.sharedFlags()!=0)fields.add(sharedFlags(mob));
+            if(mob.air()!=300)fields.add(new PlayEntityMetadata.Field(1,new PlayEntityMetadata.IntegerField(1,mob.air())));
             if(presentation.name()!=null)fields.add(name(mob));
             if(presentation.visible())fields.add(new PlayEntityMetadata.Field(3,new PlayEntityMetadata.Flag(true)));
             if(presentation.silent())fields.add(new PlayEntityMetadata.Field(4,new PlayEntityMetadata.Flag(true)));

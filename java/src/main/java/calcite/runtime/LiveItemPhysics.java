@@ -100,17 +100,44 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
      * before the splash dispatcher asks the surrounding FULL chunks. */
     @Override public LiveItemEntities.NativeProjectileFluid nativeProjectileFluid(java.util.UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,
             boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random){
+        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,false,true);
+    }
+    @Override public LiveItemEntities.NativeProjectileFluid nativeNoAiBreathingFluid(java.util.UUID source,Vec3 at,Vec3 velocity,
+            float width,float height,float eyes,boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean mayDrown){
+        return ordinaryStockFluid(source,at,velocity,width,height,eyes,wasWet,first,silent,random,true,mayDrown);
+    }
+    private LiveItemEntities.NativeProjectileFluid ordinaryStockFluid(java.util.UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,
+            boolean wasWet,boolean first,boolean silent,calcite.world.WorldgenRandom.Legacy random,boolean living,boolean mayDrown){
         if(random==null||groundPost==null||projectileSplashSound==null||!headlessFrameAudienceFree()
                 ||!(residentFluids instanceof LiveFluidCurrents delegate))return null;
         var half=width/2F;var body=new Aabb(at.x()-half,at.y(),at.z()-half,at.x()+half,at.y()+height,at.z()+half);var plan=residentReadPlan();
         var reads=new OrdinaryStockFluidReads(delegate,plan);
         var fluid=calcite.game.FluidCurrents.at(reads,body,false,new calcite.game.FluidCurrents.Eyes(floor(at.x()),at.y()+(double)eyes,floor(at.z())));
         if(!reads.valid||fluid.lavaDepth()>0)return null;
+        if(living){
+            if(fluid.waterEyes()&&!mayDrown)return null;
+            var shell=LiveItemEntities.dryCarryShell(body);
+            if((floor(shell.minX())>>4)!=(floor(shell.maxX())>>4)||(floor(shell.minZ())>>4)!=(floor(shell.maxZ())>>4)
+                    ||shell.minY()<minY||shell.maxY()>=maxY)return null;
+            int x0=floor(shell.minX()),x1=floor(shell.maxX()),z0=floor(shell.minZ()),z1=floor(shell.maxZ());
+            try(var terrain=new HeldCollisionReads(level)){
+                for(int y=floor(shell.minY());y<=floor(shell.maxY());y++){
+                    int uniform=terrain.uniformPlane(x0,z0,x1,z1,y);
+                    if(uniform>=0){if(!shallowWaterCell(uniform,y,at.y()))return null;}
+                    else for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++)
+                        if(!shallowWaterCell(terrain.state(new BlockPos(x,y,z)).orElse(-1),y,at.y()))return null;
+                }
+            }
+        }
         boolean wet=fluid.waterDepth()>0,splash=wet&&!wasWet&&!first;
         if(splash){
             if(!noSlimeReceivers(at)&&(slimeEventReceiver==null||!slimeEventReceiver.test(at)))return null;
             eventNowReads(plan,at);
         }
+        // Living.in_wall and Living.breathe's eye block, followed by
+        // the stationary inside walk, read the already checked same key;
+        // these are after the splash, unlike free projectile baseTick.
+        if(living)plan.load(new BlockPos(floor(at.x()),floor(at.y()+(double)eyes),floor(at.z())));
         if(!level.acceptResidentReads(plan))return null;
         if(splash){
             // Body.splash_draws_by: the pitch and client-local splash/bubble
@@ -127,7 +154,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         // Body.update_fluids_pushed sums its actual water impulse after
         // the splash; the projectile owner applies it in its source tick order.
         var pushed=wet?fluid.waterCurrent().push(.014,false,velocity):velocity;
-        return new LiveItemEntities.NativeProjectileFluid(wet,pushed);
+        return new LiveItemEntities.NativeProjectileFluid(wet,fluid.waterEyes(),pushed);
     }
     /** Native rocket_move reads its effect/standing and speed after the
      * entry base event. In the unimpeded one-column shell all these real

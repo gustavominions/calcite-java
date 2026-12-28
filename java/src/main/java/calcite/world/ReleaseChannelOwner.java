@@ -40,9 +40,15 @@ public final class ReleaseChannelOwner implements AutoCloseable {
         String end=text.contains("\r\n")?"\r\n":"\n",gap=text.isEmpty()||text.endsWith("\n")?"":end;
         return text+gap+(open?end:"")+KEY+"="+value+end;
     }
+    private final java.util.concurrent.atomic.AtomicInteger outstanding=new java.util.concurrent.atomic.AtomicInteger();
+    /** Do not sleep over an accepted local settings operation, including its
+     * unpublished write or read-only response on the existing worker. */
+    public boolean pending(){return outstanding.get()!=0;}
     public void submit(String command){
         if(!Set.of("update channel","update channel release","update channel nightly").contains(command))return;
-        try{worker.execute(()->follow(command));}catch(RejectedExecutionException refused){System.err.println("Local release channel request refused: worker busy or stopped.");}
+        outstanding.incrementAndGet();
+        try{worker.execute(()->{try{follow(command);}finally{outstanding.decrementAndGet();}});}
+        catch(RejectedExecutionException refused){outstanding.decrementAndGet();System.err.println("Local release channel request refused: worker busy or stopped.");}
     }
     private void follow(String command){
         if(command.equals("update channel")){

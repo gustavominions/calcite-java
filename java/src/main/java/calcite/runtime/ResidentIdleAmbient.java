@@ -31,6 +31,14 @@ final class ResidentIdleAmbient {
         if(ScalarItemStacks.builtin().stockSoundId(sound)<0)return null;
         return new Kind(sound,hostile?PlaySoundPackets.Source.HOSTILE:PlaySoundPackets.Source.NEUTRAL,volume,hostile?80:120);
     }
+    /** Native Mob's full nonlethal hurt resets the same ambient clock
+     * and draws voice_pitch even where the body is silent. */
+    Sound hurt(Kind kind,Vec3 at,WorldgenRandom.Legacy random,boolean silent){
+        quiet=-kind.interval();
+        float pitch=(random.nextFloat()-random.nextFloat())*.2F+1F;
+        var hurt=new Kind(kind.name().substring(0,kind.name().length()-"ambient".length())+"hurt",kind.source(),kind.volume(),kind.interval());
+        return silent?null:new Sound(hurt,at,pitch);
+    }
     Sound tick(Kind kind,Vec3 at,WorldgenRandom.Legacy random,boolean silent){
         int drawn=random.nextInt(1000);
         boolean due=drawn<quiet;

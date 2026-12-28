@@ -51,7 +51,7 @@ final class LiveResidentMobs {
                 long eggSequence,LiveItemEntities.ResidentSound eggSound,long hurtSequence,
                 Appearance appearance,Presentation presentation,boolean charged,int mushroomType,int slimeSize,List<calcite.wire.PlayEquipmentPackets.Slot> equipment,
                 ResidentDamageEffects.EffectView effects,long sunWearSequence,long sunBreakSequence,
-                List<PlayEquipmentPackets.Slot> beforeSunWear) {}
+                List<PlayEquipmentPackets.Slot> beforeSunWear,int air,long drownSequence,long drownDamageSequence) {}
     record Presentation(Tag name,boolean visible,boolean silent,boolean glowing,boolean visualFire) {
         static Presentation load(Map<String,Tag> fields) {
             return new Presentation(savedName(fields.get("CustomName")),EntityNumbers.byteOr(fields.get("CustomNameVisible"),0)!=0,
@@ -198,6 +198,12 @@ final class LiveResidentMobs {
         float moveEmissionDistance,nextEmissionStep=1F;
         boolean movementEmissionLost;
         boolean nativeShallowWater;float shallowWaterDistance;
+        int air=300;boolean airObserved;
+        long drownSequence,drownDamageSequence;
+        WorldgenRandom.Legacy breathingRandom;
+        ResidentIdleAmbient breathingAmbient;ResidentIdleAmbient.Kind breathingKind;
+        boolean breathingWet,breathingTurn,breathingStriking;
+        void retireBreathing(){breathingRandom=null;breathingTurn=false;}
         long pushAdmission;
         Vec3 pendingLid=new Vec3(0,0,0);
         boolean pendingLidMove;
@@ -255,6 +261,7 @@ final class LiveResidentMobs {
         Mob(int id,UUID uuid,String name,Type type,CompoundTag original,Vec3 pos,Vec3 velocity,float health,int color,ResidentBodyRandom birth){
             this.id=id;this.uuid=uuid;this.name=name;this.type=type;this.original=original;
             this.pos=pos;this.velocity=velocity;this.color=color;
+            if(original.children().get("Air") instanceof ShortTag a&&a.value()>=-19&&a.value()<=300)air=a.value();
             home=hostile()?calcite.world.StockMobHome.read(original):null;
             growth=AnimalGrowth.readFields(original).orElse(null);
             tempt=growth==null?null:new ResidentTemptGoal(name.equals("minecraft:pig"));
@@ -377,7 +384,7 @@ final class LiveResidentMobs {
         View view(){return new View(id,uuid,name,pos,velocity,yaw,pitch,look==null?yaw:look.head(),ground,health,noGravity,flags,
                 (byte)((presentation.glowing()?64:0)|(effects.invisible()?32:0)|(visualFireShown||fireTicks>0?1:0)),color,sheared,
                 growth!=null&&growth.locked(),baby(),hearts,grazes,growthSequence,growthParticles,eggSequence,eggSound,
-                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear);}
+                hurtSequence,appearance,presentation,blaze!=null&&blaze.charged(),mushroomType,slime==null?0:slime.size,equipment,effects,sunWearSequence,sunBreakSequence,beforeSunWear,air,drownSequence,drownDamageSequence);}
         CompoundTag save(){
             var f=new LinkedHashMap<String,Tag>(original.children());
             if(sunHeadChanged)writeHead(f,sunHeadSaved);
@@ -390,6 +397,7 @@ final class LiveResidentMobs {
             if(impulse!=null&&impulse.at!=null)f.put("current_explosion_impact_pos",vector(impulse.at));else f.remove("current_explosion_impact_pos");
             f.put("current_impulse_context_reset_grace_time",new IntTag(impulse==null?0:impulse.grace));
             f.put("Rotation",new ResidentRotation(yaw,pitch).save());
+            if(airObserved)f.put("Air",new ShortTag((short)air));
             f.put("Health",new FloatTag(health));f.put("OnGround",new ByteTag((byte)(ground?1:0)));
             f.put("DeathTime",new ShortTag((short)death));f.put("HurtTime",new ShortTag((short)hurtTime));
             if(wards!=null)wards.save(f);
@@ -506,7 +514,8 @@ final class LiveResidentMobs {
         var mob=mobs.get(target.uuid());if(mob!=null&&mob.id==target.entity())mob.retireSavedAmbient();
     }
     Optional<WorldgenRandom.Legacy.State> bodyRandomState(UUID uuid){
-        var mob=mobs.get(uuid);if(mob!=null&&mob.nativeBodyRandom)return Optional.of(mob.aiRandom.snapshot());
+        var mob=mobs.get(uuid);if(mob!=null&&mob.breathingRandom!=null)return Optional.of(mob.breathingRandom.snapshot());
+        if(mob!=null&&mob.nativeBodyRandom)return Optional.of(mob.aiRandom.snapshot());
         return fireballs.bodyRandomState(uuid);
     }
     private long localPushAdmission;
@@ -901,7 +910,15 @@ final class LiveResidentMobs {
         mob.rotation(rotation.yaw(),rotation.pitch());
         mob.ground=f.get("OnGround") instanceof ByteTag g&&g.value()!=0;
         mob.death=EntityNumbers.shortOr(f.get("DeathTime"),0);
-        if(savedAmbientSeeds!=null&&canonicalSavedAmbient(mob)){
+        boolean breathing=canonicalSavedBreathing(mob)&&(mob.air<300||world.residentInWater(mob.box()));
+        if(savedAmbientSeeds!=null&&breathing){
+            var seed=savedAmbientSeeds.apply(id);
+            if(seed.isPresent()){
+                mob.breathingRandom=WorldgenRandom.Legacy.fromState(ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong()).state());
+                mob.breathingKind=ResidentIdleAmbient.stock(mob.name,mob.appearance==null?"minecraft:classic":mob.appearance.sound());
+                mob.breathingAmbient=new ResidentIdleAmbient();
+            }
+        }else if(savedAmbientSeeds!=null&&canonicalSavedAmbient(mob)){
             var seed=savedAmbientSeeds.apply(id);
             if(seed.isPresent()){
                 var nativeBirth=ResidentBodyRandom.fromSeed(mob.name,seed.getAsLong());
@@ -922,6 +939,38 @@ final class LiveResidentMobs {
             "NoAI","NoGravity","PersistenceRequired","OnGround","Silent","variant","sound_variant","Type","Color","Sheared",
             "Age","ForcedAge","InLove","AgeLocked","DeathTime","HurtTime","Fire","Invulnerable","fall_distance",
             "current_impulse_context_reset_grace_time","Air","PortalCooldown","EggLayTime","IsChickenJockey");
+    private static boolean canonicalSavedBreathing(Mob mob){
+        if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||mob.name.equals("minecraft:pig")||mob.name.equals("minecraft:sheep"))
+                ||!mob.noAi()||!mob.noGravity||mob.growth==null||!mob.growth.persistent()||mob.growth.age()!=0||mob.growth.locked()
+                ||mob.ground||mob.health<=2||mob.health>mob.type.health()||!knownCarryPeer(mob))return false;
+        var f=mob.original.children();
+        if(!SAVED_AMBIENT_FIELDS.containsAll(f.keySet())||!(f.get("Air") instanceof ShortTag air)||air.value()<-19||air.value()>300
+                ||!(f.get("Health") instanceof FloatTag)||LiveItemEntities.strictSavedVector(f.get("Pos"))==null
+                ||LiveItemEntities.strictSavedVector(f.get("Motion"))==null||!LiveItemEntities.boundedDryCarry(mob.velocity)
+                ||!(f.get("Rotation") instanceof ListTag r)||r.elementType()!=5||r.elements().size()!=2
+                ||!new ByteTag((byte)1).equals(f.get("NoAI"))||!new ByteTag((byte)1).equals(f.get("NoGravity"))
+                ||!new ByteTag((byte)1).equals(f.get("PersistenceRequired")))return false;
+        for(String key:List.of("Age","ForcedAge","InLove","current_impulse_context_reset_grace_time","PortalCooldown"))
+            if(!savedAmbientDefault(f.get(key),new IntTag(0)))return false;
+        for(String key:List.of("AgeLocked","OnGround"))if(!savedAmbientDefault(f.get(key),new ByteTag((byte)0)))return false;
+        for(String key:List.of("DeathTime","Fire"))if(!savedAmbientDefault(f.get(key),new ShortTag((short)0)))return false;
+        if(f.containsKey("HurtTime")&&(!(f.get("HurtTime") instanceof ShortTag h)||h.value()<0||h.value()>10))return false;
+        if(!savedAmbientBoolean(f.get("Silent"))||!savedAmbientBoolean(f.get("Invulnerable")))return false;
+        if(!(f.get("fall_distance") instanceof DoubleTag fall)||!Double.isFinite(fall.value())||fall.value()<0)return false;
+        if(f.containsKey("EggLayTime")||f.containsKey("IsChickenJockey"))return false;
+        if(mob.appearance!=null){
+            if(f.containsKey("variant")&&!(f.get("variant") instanceof StringTag t&&Set.of("minecraft:temperate","minecraft:warm","minecraft:cold").contains(t.value())))return false;
+            if(f.containsKey("sound_variant")&&!(f.get("sound_variant") instanceof StringTag t&&t.value().equals(mob.appearance.sound())))return false;
+        }else if(f.containsKey("variant")||f.containsKey("sound_variant"))return false;
+        if(mob.name.equals("minecraft:sheep")){
+            if(f.containsKey("Color")&&!(f.get("Color") instanceof ByteTag t&&t.value()>=0&&t.value()<16))return false;
+            if(!savedAmbientBoolean(f.get("Sheared")))return false;
+        }else if(f.containsKey("Color")||f.containsKey("Sheared"))return false;
+        if(mob.name.equals("minecraft:mooshroom")){
+            if(f.containsKey("Type")&&!(f.get("Type") instanceof StringTag t&&Set.of("red","brown").contains(t.value())))return false;
+        }else if(f.containsKey("Type"))return false;
+        return ResidentIdleAmbient.stock(mob.name,mob.appearance==null?"minecraft:classic":mob.appearance.sound())!=null;
+    }
     private static boolean canonicalSavedAmbient(Mob mob){
         if(!(mob.name.equals("minecraft:cow")||mob.name.equals("minecraft:mooshroom")||
                 mob.name.equals("minecraft:pig")||mob.name.equals("minecraft:sheep")||mob.name.equals("minecraft:chicken")))return false;
@@ -1188,6 +1237,7 @@ final class LiveResidentMobs {
                     if(pulse&&m.health>0&&!world.residentInLava(m.box()))owner.mobBurned(targetRow(m));
                 }
             }
+            tickNativeBreathingBase(m,owner);
             if(m.hurtTime>0)m.hurtTime--;
             if(m.damageCooldown>0)m.damageCooldown--;
             // baseTick forgets the player on the turn after the counter reaches zero.
@@ -1281,7 +1331,10 @@ final class LiveResidentMobs {
             // later burn roll. Only the continuously witnessed seeded idle
             // body subset opts in; legacy and unsupported turns keep their
             // previous random streams.
-            if(m.slime!=null)m.slime.ambient(m.aiRandom);else tickIdleAmbient(m,owner,sunDue);
+            if(m.breathingTurn){
+                var sound=m.breathingAmbient.tick(m.breathingKind,m.pos,m.breathingRandom,m.presentation.silent());
+                if(sound!=null)ambientSounds.accept(sound);
+            }else if(m.slime!=null)m.slime.ambient(m.aiRandom);else tickIdleAmbient(m,owner,sunDue);
             // Monster.updateNoActionTime runs before the NoAI/immobile thinking gate.
             boolean pursuing=false,eating=false;
             if(!m.noAi()){
@@ -1327,6 +1380,8 @@ final class LiveResidentMobs {
                 world.beginNativeResidentReads(m.pos,(float)m.width(),(float)m.height(),m.eyeHeight(),true,m.ground,false);
                 boolean lid=m.pendingLidMove;
                 if(lid)inside=world.residentLivingEffectsWithLid(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,m.ground,m.pendingLid.y());
+                if(inside==null&&m.breathingTurn&&m.breathingWet)
+                    inside=world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),still,still,m.fallDistance,false);
                 if(inside==null&&(!m.ground||m.fallDistance>0)&&simpleStillLivingBody(m,owner,still)){
                     inside=m.ground
                             ?world.stillDrySupportedReset(m.box(),m.pos,(float)m.width(),(float)m.height(),m.fallDistance)
@@ -1747,6 +1802,35 @@ final class LiveResidentMobs {
                 !m.appearance.sound().equals(Appearance.key(m.original.children().get("sound_variant"),"")))return null;
         return new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind("minecraft:"+sound,
                 calcite.wire.PlaySoundPackets.Source.NEUTRAL,.15F,0),at,1F);
+    }
+    /** NoAI ordinary saved adult's actual base fluid, oxygen and ambient
+     * owner. Oxygen bonus is zero and no effects/riders/equipment are
+     * admitted; actual nonlethal environmental damage reuses combat. */
+    private void tickNativeBreathingBase(Mob m,LiveItemEntities owner)throws IOException{
+        m.breathingTurn=false;
+        if(m.breathingRandom==null)return;
+        var still=new Vec3(0,0,0);
+        if(!m.noAi()||m.health<=0||m.fireTicks!=0||m.wards!=null||m.protection!=null||m.impulse!=null
+                ||!m.equipment.isEmpty()||m.pendingLidMove||!knownCarryPeer(m)||ambientSounds==null
+                ||!isolatedDryCarry(m,still)||!owner.simpleCarryResidents(m.box(),still)){m.retireBreathing();return;}
+        boolean mayDrown=m.air>-19||m.health>2||m.invulnerable;
+        var fluid=world.nativeNoAiBreathingFluid(m.uuid,m.pos,m.velocity,(float)m.width(),(float)m.height(),m.eyeHeight(),
+                m.breathingWet,m.age==0,m.presentation.silent(),m.breathingRandom,mayDrown);
+        if(fluid==null){m.retireBreathing();return;}
+        m.breathingTurn=true;m.breathingWet=fluid.wet();m.velocity=fluid.velocity();m.airObserved=true;
+        if(fluid.waterEyes()){
+            if(--m.air<=-20){
+                m.air=0;m.drownSequence++;
+                long before=m.hurtSequence;
+                m.breathingStriking=true;
+                try{owner.mobAirDrowned(targetRow(m));}finally{m.breathingStriking=false;}
+                if(m.hurtSequence!=before){
+                    m.drownDamageSequence++;
+                    var sound=m.breathingAmbient.hurt(m.breathingKind,m.pos,m.breathingRandom,m.presentation.silent());
+                    if(sound!=null)ambientSounds.accept(sound);
+                }
+            }
+        }else if(m.air<300)m.air=Math.min(300,m.air+4);
     }
     private void finishLivingLanding(Mob m,LiveItemEntities owner,calcite.game.BodyKinematics.Fall fall,Vec3 delta)throws IOException{
         finishLivingLanding(m,owner,fall,delta,false);
@@ -3140,6 +3224,7 @@ final class LiveResidentMobs {
     }
     private static void recordDamage(Mob mob,float incoming,float dealt,CombatRules.HitResult timing,boolean panics){
         mob.ambientUnproved=true;mob.retireSavedAmbient();
+        if(!mob.breathingStriking)mob.retireBreathing();
         mob.health=Math.max(0,mob.health-dealt);
         mob.lastHurt=incoming;
         if(panics&&mob.growth!=null&&dealt>0){

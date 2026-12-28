@@ -291,7 +291,10 @@ final class OnlineServer {
                 throw new IOException("local pack refresh requires the trusted local holder console");
             if(holder!=null){
                 if(options.localHangSeconds>0)holder.enableHangGuard();
-                holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&(options.recordReplay==null||recordingRestart(options)),
+                // No JVM buffered-ahead bytes may be stranded in a sleeping
+                // child; only the opt-in network gate uses this raw descriptor.
+                var consoleInput=options.localNetworkSleep?new java.io.FileInputStream(java.io.FileDescriptor.in):System.in;
+                holder.openConsole(consoleInput,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&(options.recordReplay==null||recordingRestart(options)),
                         localRegistryRefresh(options)||options.nextPluginPack!=null||options.removePluginPack,localPluginReload(options),
                         releaseChannel==null?null:releaseChannel::submit,localHangingMove(options),options.localNetworkSleep);
                 if(holder.shouldStop())return 0;
@@ -299,7 +302,7 @@ final class OnlineServer {
             try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
                     options.localPluginPack,options.localPluginPackSha1,
                     new InetSocketAddress(InetAddress.getByName(options.host),options.port))){
-                serve(options, stopping,status,holder,localPack);
+                serve(options, stopping,status,holder,localPack,releaseChannel);
             }
             return 0;
         } catch (InterruptedException interrupted) {
@@ -411,7 +414,8 @@ final class OnlineServer {
                 &&InetAddress.getByName(opts.host).isLoopbackAddress();
     }
     private static void serve(Options opts, AtomicBoolean stopping,PreparedCohortService.ShutdownStatus shutdown,
-                              LocalServerHolder.ChildControl holder,calcite.wire.LocalPluginPack localPack)
+                              LocalServerHolder.ChildControl holder,calcite.wire.LocalPluginPack localPack,
+                              calcite.world.ReleaseChannelOwner releaseChannel)
             throws IOException, InterruptedException {
         if (opts.createSeed == null && opts.createFlatSeed == null && !opts.createFromProperties && !Files.isDirectory(opts.world)) throw new IOException("world directory does not exist: " + opts.world);
         var registry = PinnedVanillaRegistrySnapshot.load(opts.assets.resolve("registry-wire-779.bin"));
@@ -695,12 +699,21 @@ final class OnlineServer {
                             holder.beat(false);
                         }
                         if(opts.localIdleSeconds>0){
-                            if(registryPending||!players.isEmpty()||!listener.idle(false))idleCounting=false;
+                            // Native EmptyClock counts absence of players and
+                            // pregen/sprint work, NOT status/unknown sockets.
+                            // The separate actual cut still waits for every
+                            // tracked connection and accepted local command.
+                            var currentWorld=java.util.Objects.requireNonNull(liveWorld.get());
+                            boolean busy=registryPending||!players.isEmpty()||rate.sprinting()||currentWorld.stockPregenPending()
+                                    ||(opts.localNetworkSleep?listener.hasActiveLogin():!listener.idle(false));
+                            if(busy)idleCounting=false;
                             else{
                                 long now=System.nanoTime();
                                 if(!idleCounting){idleCounting=true;idleSince=now;}
-                                if(now-idleSince>=TimeUnit.SECONDS.toNanos(opts.localIdleSeconds)&&listener.idle(true)){
-                                    holder.requestLocalSleep();return false;
+                                if(now-idleSince>=TimeUnit.SECONDS.toNanos(opts.localIdleSeconds)
+                                        &&holder.requestLocalSleep(listener,()->releaseChannel!=null&&releaseChannel.pending())){
+                                    System.out.println("Local server going to sleep after empty "+opts.localIdleSeconds+" seconds.");
+                                    return false;
                                 }
                             }
                         }

@@ -132,6 +132,10 @@ public final class PreparedCohortListener implements AutoCloseable {
      * A socket accepted concurrently with this cut is refused before login; any
      * connection already tracked (including a handshake/status ping) blocks sleep. */
     public synchronized boolean idleAdmissionClosed(){return idleAdmissionClosed;}
+    /** Native empty-world clock: admitted login/Play counts as a player;
+     * a status probe or an unclassified transport does not reset that clock.
+     * All transports still block the separate atomic idle admission cut below. */
+    public synchronized boolean hasActiveLogin(){return admitted!=0;}
 
     public synchronized boolean idle(boolean stop)throws IOException {
         if(closed||idleAdmissionClosed||!listener.getInetAddress().isLoopbackAddress()||!connections.isEmpty())return false;

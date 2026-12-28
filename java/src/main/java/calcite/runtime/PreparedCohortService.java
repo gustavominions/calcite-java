@@ -523,6 +523,7 @@ public final class PreparedCohortService {
         /** Explicit trusted local synchronous stock checkpoint, no guest or network command. */
         default void checkpointLocalWorld()throws IOException {throw new IOException("local world checkpoint unavailable");}
         default List<String> localStockPregen(String command)throws IOException{return List.of("Local stock pregen unavailable");}
+        default boolean stockPregenPending(){return false;}
         default List<DimensionShutdownWait> shutdownWaits(){return List.of();}
         @FunctionalInterface interface FunctionRunner {
             void run(calcite.world.SavedScheduledFunctions.Callback callback)throws IOException;

@@ -39,6 +39,8 @@ final class LocalServerHolder {
         private volatile boolean localSleep;
         private boolean confirmedSleep,confirmedFunctionRecovery;
         private Thread console;
+        private InputStream networkConsoleInput;
+        private boolean consoleLinePending;
         private boolean hangGuardEnabled;
         private long heartbeatSequence,lastBeat;
         private boolean beatSent,saveBusy;
@@ -113,6 +115,7 @@ final class LocalServerHolder {
                 java.util.function.Consumer<String> releaseChannel,boolean canHangingMove,boolean networkWake){
             if(console!=null||closed.get())throw new IllegalStateException("local console already opened");
             Objects.requireNonNull(input);
+            if(networkWake)networkConsoleInput=input;
             console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh,canReload,releaseChannel,canHangingMove,networkWake));
         }
         private void readConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,
@@ -121,9 +124,21 @@ final class LocalServerHolder {
             int length=0;
             boolean over=false;
             try{
-                for(int b;!closed.get()&&(b=input.read())>=0;){
-                    if(closed.get())return;
+                while(!closed.get()){
+                    int b;
+                    if(networkWake){
+                        // This is the real unbuffered inherited descriptor. Never
+                        // take a byte after the owner has committed its idle cut.
+                        synchronized(this){
+                            if(closed.get()||localSleep)return;
+                            if(input.available()==0)b=-2;
+                            else{b=input.read();if(b>=0)consoleLinePending=true;}
+                        }
+                        if(b==-2){Thread.sleep(10);continue;}
+                    }else b=input.read();
+                    if(b<0||closed.get())return;
                     if(b=='\n'){
+                        try{
                         if(over)System.err.println("Local console line exceeds "+line.length+" bytes and was ignored.");
                         else{
                             String command=new String(line,0,length,StandardCharsets.US_ASCII).strip();
@@ -160,13 +175,15 @@ final class LocalServerHolder {
                             else if(!command.isEmpty())System.err.println(canReload?"Only stop, restart and reload-plugin are supported by the local holder console.":canRefresh?"Only stop, restart and refresh-registry are supported by the local holder console.":"Only stop and restart are supported by the local holder console.");
                         }
                         length=0;over=false;
+                        }finally{if(networkWake)synchronized(this){consoleLinePending=false;}}
                     }else if(length<line.length)line[length++]=(byte)b;
                     else over=true;
                 }
                 // EOF is neither a stop nor an accepted incomplete command.
             }catch(IOException failure){
                 if(!closed.get())System.err.println("Local console unavailable: "+failure.getMessage());
-            }
+            }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+            finally{if(networkWake)synchronized(this){consoleLinePending=false;}}
         }
         private synchronized void stopFromConsole(){
             if(closed.get())return;
@@ -220,9 +237,20 @@ final class LocalServerHolder {
             if(stopped.get()||closed.get())return false;
             restart.set(true);return !stopped.get();
         }
-        /** Owner has atomically closed idle loopback admission; no client wakes this local mode. */
-        boolean requestLocalSleep(){
-            if(stopped.get()||restart.get()||closed.get())return false;
+        /** D2663 may_sleep cut, distinct from the empty-world clock. Any
+         * accepted local work, partial console line or transport must settle
+         * first. With a raw network-sleep console the same monitor protects
+         * the last byte read; late bytes stay on stdin for the next child. */
+        synchronized boolean requestLocalSleep(calcite.wire.PreparedCohortListener listener,
+                java.util.function.BooleanSupplier localWorkerPending)throws IOException{
+            if(stopped.get()||restart.get()||closed.get()||consoleRestart.get()||consoleRegistryRefresh.get()
+                    ||consolePluginReload.get()||consoleCheckpoint.get()||consoleHangingMove.get()!=null
+                    ||!consolePregen.isEmpty()||consoleLinePending||localWorkerPending.getAsBoolean())return false;
+            if(networkConsoleInput!=null){
+                try{if(networkConsoleInput.available()>0)return false;}
+                catch(IOException unavailable){return false;}
+            }
+            if(!listener.idle(true))return false;
             localSleep=true;return true;
         }
         /** Called after the real cohort's world and storage scope has returned.

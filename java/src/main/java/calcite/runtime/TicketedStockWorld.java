@@ -2489,6 +2489,7 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             var spawn=save.metadata().spawn().pos();
             return pregen.local(command,spawn.x(),spawn.z());
         }
+        @Override public boolean stockPregenPending(){check();return pregen!=null&&pregen.pending();}
         public void restoreStockPregen()throws IOException{
             check();var source=save.stockPregenSave();
             if(source.isEmpty())return;

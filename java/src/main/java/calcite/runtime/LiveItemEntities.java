@@ -132,7 +132,7 @@ public final class LiveItemEntities {
         ResidentStuck(double x,double y,double z){this.x=x;this.y=y;this.z=z;}
         Vec3 scale(Vec3 wanted){return new Vec3(wanted.x()*x,wanted.y()*y,wanted.z()*z);}
     }
-    public record NativeProjectileFluid(boolean wet,Vec3 velocity){}
+    public record NativeProjectileFluid(boolean wet,boolean waterEyes,Vec3 velocity){}
     public record NativeLivingWater(Move move,Vec3 wanted,Vec3 velocity,float movedDistance){}
     public record LivingFall(calcite.game.BodyKinematics.Fall fall,ResidentStuck stuck){}
     /** An admitted unblocked dry travel and its ordered sticky contact result. */
@@ -262,6 +262,8 @@ public final class LiveItemEntities {
         default NativeProjectileFluid nativeProjectileFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,boolean wasWet,boolean first,
                                                         boolean silent,WorldgenRandom.Legacy random){return null;}
         default boolean finishNativeRocketTravel(Vec3 from,Vec3 wanted,Move moved){return false;}
+        default NativeProjectileFluid nativeNoAiBreathingFluid(UUID source,Vec3 at,Vec3 velocity,float width,float height,float eyes,
+                boolean wasWet,boolean first,boolean silent,WorldgenRandom.Legacy random,boolean mayDrown){return null;}
         default NativeLivingWater nativeShallowWaterTravel(Vec3 feet,float width,float height,float eyes,Vec3 velocity,
                 boolean noGravity,float movedDistance,java.util.function.Predicate<Vec3> isolated){return null;}
         /** Exact ordinary stock GroundPathNavigation target projection, where owned.
@@ -2360,6 +2362,10 @@ public final class LiveItemEntities {
     }
     void mobDrowned(LiveResidentMobs.Target target)throws IOException{
         var effect=prepareStrike(mobs.planStrike(target,1,LiveResidentMobs.HitKind.DROWN),target.position(),null,false,null);
+        if(effect!=null)effect.run();
+    }
+    void mobAirDrowned(LiveResidentMobs.Target target)throws IOException{
+        var effect=prepareStrike(mobs.planStrike(target,2,LiveResidentMobs.HitKind.DROWN),target.position(),null,false,null);
         if(effect!=null)effect.run();
     }
     ResidentCombatAttributes.Absorption mobAbsorption(int entity){return mobs.absorption(entity);}

@@ -241,6 +241,8 @@ final class StockPregenTasks {
             var task=new Task(row,levels);if(!seen.add(task.dimension))throw new IOException("duplicate pregen dimension");tasks.add(task);
         }
     }
+    /** Paused work remains a native pregen task until cancel or completion. */
+    boolean pending(){return !tasks.isEmpty();}
     void step(long now,boolean giveWay)throws IOException{
         boolean changed=false;for(var task:tasks)changed|=task.step(now,giveWay);
         var finished=tasks.stream().filter(task->task.passed==task.total).toList();
