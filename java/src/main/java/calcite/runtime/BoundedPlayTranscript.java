@@ -849,6 +849,28 @@ public final class BoundedPlayTranscript {
         return e!=null&&e.session.view.sent(chunk);
     }
 
+    /** Commit the same already placed stock peer before its ordinary
+     * tracker publication, without changing its realm/view ticket demand. */
+    boolean localStockRelativeMove(calcite.game.Vec3 by,calcite.game.BlockRaycast.Border border,
+                                   java.util.function.Predicate<calcite.game.Aabb> peers){
+        var e=activePreparedPlay();
+        if(e==null)return false;
+        var s=e.session;
+        if(s.stockOwner==null||!s.sharedChunkBarrier()||!s.openChunkView()||!s.stockOwner.cleanForTransfer()
+                ||s.stockOwner.tableOpen()||s.liveDigging==null||!s.liveDigging.idleForLocalRelativeMove()
+                ||s.itemUse==null||!s.itemUse.idleForLocalRelativeMove())return false;
+        var now=s.motion.snapshot();var placed=s.view.layout().orElse(null);
+        if(placed==null||!s.view.sent(placed.center()))return false;
+        var prepared=StockLocalRelativeMove.prepare(now,by,placed.center(),s.ticketLevel,border,peers);
+        if(prepared.isEmpty())return false;
+        var correction=s.motion.localRelativeGround(prepared.orElseThrow());
+        e.latest=s.motion.snapshot();
+        // Existing same-column player location update; no graph edge moves.
+        s.ticketLevel.moved(s.ticketEntity,e.latest);
+        try{e.emit(List.of(PlayMotionBinding.encodeTeleport(correction)));return true;}
+        catch(IOException failed){e.stopInput(failed);return false;}
+    }
+
     /** Existing stock Play only; the sender retains its real delivery
      * membership and no additional ticket or raw packet may be requested. */
     boolean queueStockChunkResends(List<ChunkPos> keys){

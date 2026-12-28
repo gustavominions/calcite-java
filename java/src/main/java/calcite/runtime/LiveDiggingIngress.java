@@ -83,6 +83,12 @@ final class LiveDiggingIngress {
     void releaseAcknowledgement(){
         check();use.acknowledgeSequence(digging.snapshot().pendingAck());
     }
+    /** A local relative move has no active native mining batch to interrupt. */
+    boolean idleForLocalRelativeMove(){
+        check();var state=digging.snapshot();
+        return !state.destroying()&&!state.delayed()&&!state.stopCancelled()
+                &&state.pendingAck()<0&&state.pendingEntities().isEmpty();
+    }
     private void check(){if(Thread.currentThread()!=owner)throw new IllegalStateException("digging belongs to the world owner");}
     private boolean visible(BlockPos p){return visible!=null&&visible.test(new calcite.world.ChunkPos(p.x()>>4,p.z()>>4));}
     private final class World implements PlayerDigging.World {

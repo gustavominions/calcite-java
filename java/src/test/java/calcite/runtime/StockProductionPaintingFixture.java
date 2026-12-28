@@ -22,7 +22,7 @@ public final class StockProductionPaintingFixture {
             STALE=new ChunkPos(330,90),MIXED=new ChunkPos(340,90);
     private static final VanillaWorldRegistries REG=VanillaWorldRegistries.v26_4_1();
     private static void eq(Object a,Object b,String why){if(!Objects.equals(a,b))throw new AssertionError(why+": "+a+" != "+b);}
-    private static List<Map.Entry<String,StockPaintingSize>> representatives(Map<String,StockPaintingSize> sizes){
+    static List<Map.Entry<String,StockPaintingSize>> representatives(Map<String,StockPaintingSize> sizes){
         var selected=new TreeMap<String,Map.Entry<String,StockPaintingSize>>();
         sizes.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e->selected.putIfAbsent(e.getValue().width()+":"+e.getValue().height(),e));
         eq(selected.size(),9,"nine native size pairs");return List.copyOf(selected.values());
@@ -61,7 +61,7 @@ public final class StockProductionPaintingFixture {
         var frame=new StockHeadlessFrame.Body(new UUID(1793,9990),new BlockPos(MIXED.x()*16+10,70,MIXED.z()*16+10),2,false,true);
         return List.of(row(painting),StockProductionHeadlessFrameFixture.row(frame));
     }
-    private static Map<BlockPos,Integer> supportBlocks(List<StockHeadlessPainting.Body> rows){
+    static Map<BlockPos,Integer> supportBlocks(List<StockHeadlessPainting.Body> rows){
         int stone=REG.blockStates().decode(new StringTag("minecraft:stone"));
         var out=new HashMap<BlockPos,Integer>();
         for(var q:rows){
@@ -82,7 +82,7 @@ public final class StockProductionPaintingFixture {
         var malformed=new LinkedHashMap<>(row(body(UNKNOWN,1,3,e)).children());malformed.put("variant",new StringTag("fixture:unknown"));
         return List.of(row(cross),new CompoundTag(malformed));
     }
-    private static void area(Path root,ChunkPos center,List<CompoundTag> source,Map<BlockPos,Integer> blocks)throws Exception{
+    static void area(Path root,ChunkPos center,List<CompoundTag> source,Map<BlockPos,Integer> blocks)throws Exception{
         for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++){
             var pos=new ChunkPos(center.x()+x,center.z()+z);
             seed(root,pos,pos.equals(center)?source:List.of(),pos.equals(center)?blocks:Map.of());
@@ -151,15 +151,18 @@ public final class StockProductionPaintingFixture {
             turns(items,STALE,101,202);reserved(save,47);
             eq(disk.read(STALE).entities(),List.of(staleRow(true)),"stale physical painting remains exact");
             eq(items.views().size(),0,"no stale painting birth");
+            eq(items.headlessPaintingIndexRows(STALE),0,"stale physical painting loses its spatial index");
         }
         try(var hold=held(owner,MIXED)){
             reserved(save,49);turns(items,MIXED,1,202);reserved(save,49);
             eq(disk.read(MIXED).entities(),mixedRows(),"unknown mixed hanging order retained");
             eq(items.views().size(),0,"no mixed painting/frame birth");
+            eq(items.headlessPaintingIndexRows(MIXED),0,"mixed painting order loses spatial receipt");
         }
         try(var hold=held(owner,UNKNOWN)){
             reserved(save,49);turns(items,UNKNOWN,1,202);reserved(save,49);
             eq(disk.read(UNKNOWN).entities(),refused(sizes),"cross-section and unknown stock variant retained opaque");eq(items.views().size(),0,"no new unsupported birth");
+            eq(items.headlessPaintingIndexRows(UNKNOWN),0,"unknown geometry cannot enter the spatial owner");
         }
         eq(pub.soundSeeds(DIM).getAsLong(),RegionCounters.mix(GOLDEN*3),"native painting no-drop silent; two audible drops");
         eq(pub.drain().size(),0,"no painting audience");
@@ -177,6 +180,7 @@ public final class StockProductionPaintingFixture {
             eq(save.stockConstructorSeeds().snapshot().next(),0L,"no constructor reserved");turns(items,MISMATCH,1,202);eq(save.stockConstructorSeeds().snapshot().next(),0L,"no constructor on altered registry");
             eq(disk.read(MISMATCH).entities(),List.of(mismatchRow()),"altered synchronized variant retained opaque");
             eq(items.views().size(),0,"no changed-registry birth");eq(pub.soundSeeds(DIM).getAsLong(),RegionCounters.mix(GOLDEN),"no changed-registry sound draw");
+            eq(items.headlessPaintingIndexRows(MISMATCH),0,"altered registry cannot enter the spatial owner");
         }
     }
     public static void cold(PreparedCohortService.TicketedWorld owner,SavedWorldStart save,Map<String,StockPaintingSize> sizes)throws Exception{

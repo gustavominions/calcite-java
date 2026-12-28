@@ -159,6 +159,27 @@ final class RescueJournalRetained implements AutoCloseable {
         for(var p:pieces)rewrittenBytes=add(rewrittenBytes,p.bytes());
     }
 
+    /** Compare the exact encoded latest selected record from this owned
+     * extent; no heap materialization of the whole active journal. */
+    void verifyExactPayload(String key,byte[] intended)throws IOException{
+        verifySource();var before=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        var row=indexed.get(key);
+        if(row==null||row.length()!=intended.length)throw new IOException("pending exact journal record differs");
+        byte[] name=key.getBytes(StandardCharsets.UTF_8);
+        byte[] header=ByteBuffer.allocate(RECORD+name.length).order(ByteOrder.LITTLE_ENDIAN).put((byte)row.kind())
+                .putLong(row.tick()).putShort((short)name.length).put(name).putInt(intended.length).array();
+        int[] offset={0};
+        copy(new Piece(List.of(row),FRAME+BATCH+row.bytes()),new CRC32C(),(bytes,count)->{
+            for(int i=0;i<count;i++){
+                int at=offset[0]++;
+                if(at>=header.length+intended.length||bytes[i]!=(at<header.length?header[at]:intended[at-header.length]))
+                    throw new IOException("pending exact journal record bytes differ");
+            }
+        });
+        verifySource();var after=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(offset[0]!=header.length+intended.length||!before.lastModifiedTime().equals(after.lastModifiedTime()))throw new IOException("pending source journal changed during proof");
+    }
+
     /** A staged base may have interleaved latest keys in two checked files.
      * Reframe exactly the requested source run, without retaining its payloads. */
     List<Piece> piecesFor(Iterable<String> keys)throws IOException{

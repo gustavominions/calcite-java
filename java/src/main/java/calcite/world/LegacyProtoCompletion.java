@@ -526,7 +526,8 @@ final class LegacyProtoCompletion {
      * This is only a physical shape for adjacent late writes, never an
      * admission of its own feature or initial-mob step. */
     static boolean markedLateWritable(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
-        return doc.tag().children().containsKey("retrogen")&&markedLateShape(doc,dim,hasMarkedLateLight(doc));
+        return doc.tag().children().get("retrogen") instanceof CompoundTag retro
+                &&markedLateShape(doc,dim,hasMarkedLateLight(doc),retro,false);
     }
     static boolean hasMarkedLateLight(ChunkNbtDocument doc){
         return doc.sections().stream().anyMatch(section->section.tag().children().containsKey("SkyLight")
@@ -537,10 +538,23 @@ final class LegacyProtoCompletion {
     static boolean markedLateNewest(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim){
         return markedLateWritable(doc,dim);
     }
-    private static boolean markedLateShape(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean retainedLight){
+    /** The marked FEATURES source can only lose its marker on the exact
+     * server-owned latest INITIALIZE_LIGHT save whose target is that stage.
+     * This is a late-write receipt, not its own initial-mob admission. */
+    static boolean markedLateReachedNewest(ChunkNbtDocument before,ChunkNbtDocument newest,SavedChunkFeed.Dimension dim){
+        return before.tag().children().get("retrogen") instanceof CompoundTag retro
+                &&retrogenTarget(retro).equals("initialize_light")
+                &&path(before.tag().children().get("status")).equals("features")
+                &&markedLateWritable(before,dim)&&!newest.tag().children().containsKey("retrogen")
+                &&markedLateShape(newest,dim,hasMarkedLateLight(newest),retro,true);
+    }
+    private static boolean markedLateShape(ChunkNbtDocument doc,SavedChunkFeed.Dimension dim,boolean retainedLight,
+                                           CompoundTag retro,boolean reached){
         if(dim.minY()!=-64||dim.sections()!=24)return false;
-        var f=doc.tag().children();
-        if(!(f.get("retrogen") instanceof CompoundTag retro)||!pastSpawnRetrogen(retro)
+        var f=doc.tag().children();String stage=path(f.get("status"));String targetName=retrogenTarget(retro);
+        if(!pastFeaturesRetrogen(retro)
+                ||(reached?!targetName.equals("initialize_light")||!stage.equals(targetName)
+                    :RETRO_STAGE.indexOf(stage)>=RETRO_STAGE.indexOf(targetName))
                 ||!new ByteTag((byte)1).equals(retro.children().get("has_below_zero_retrogen"))
                 ||!Set.of("target_status","statuses_to_rerun","has_below_zero_retrogen","missing_bedrock").containsAll(retro.children().keySet())
                 ||!Set.of("features","initialize_light").contains(path(f.get("status")))
@@ -557,7 +571,7 @@ final class LegacyProtoCompletion {
         if(raw.containsKey("missing_bedrock")&&(!(raw.get("missing_bedrock") instanceof LongArrayTag words)||words.value().length>4))return false;
         if(!(raw.get("statuses_to_rerun") instanceof ListTag stages)||stages.elementType()!=8)return false;
         int target=RETRO_STAGE.indexOf(retrogenTarget(retro));
-        for(var stage:stages.elements())if(RETRO_STAGE.indexOf(path(stage))>target)return false;
+        for(var rerun:stages.elements())if(RETRO_STAGE.indexOf(path(rerun))>target)return false;
         var reg=VanillaWorldRegistries.v26_4_1();
         var shape=new WorldChunk(-64,24,ChunkProperties.vanilla26_4_1());
         try{

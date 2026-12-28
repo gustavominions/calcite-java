@@ -421,6 +421,10 @@ public final class PreparedCohortService {
         default boolean allowProjectileHit(String dimension,LiveItemEntities.ProjectileImpact impact)throws IOException { return true; }
         default boolean allowNaturalSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
         default boolean allowBreedingSpawn(String dimension,LiveItemEntities.NaturalSpawn spawn)throws IOException { return true; }
+        /** Trusted local Java only: an already admitted same-realm peer
+         * may request one ordinary bounded relative displacement. */
+        default boolean listensForStockRelativeMoves(){return false;}
+        default Optional<calcite.game.Vec3> stockRelativeMove(long tick,Player player){return Optional.empty();}
         /** Opt-in for trusted local Java hosts only. The current verified peer
          * is the sole recipient; no guest ABI/translated client is admitted. */
         default boolean listensForStockChunkResends(){return false;}
@@ -1664,6 +1668,14 @@ public final class PreparedCohortService {
                                 new calcite.wire.PlayLevelInfoPackets.TickingState(rate.rate(),rate.frozen())));
                         sendGroup(live,state);
                     }
+                    // Same actual stock peer, in its already-sent held
+                    // column. The move has no new ticket or recording route.
+                    if(worldFactory!=null&&tape==null&&afterTick.listensForStockRelativeMoves())
+                        for(var owner:live)if(afterTick.allowPlayer(owner.peerId())){
+                            var state=owner.peerState();if(state.isEmpty())continue;
+                            var receipt=selectorPlayer(state.orElseThrow(),owner);
+                            afterTick.stockRelativeMove(number,receipt).ifPresent(by->owner.localStockRelativeMove(receipt,by));
+                        }
                     tracking.update(live);
                     if(worldFactory!=null) {
                         boolean enabled;

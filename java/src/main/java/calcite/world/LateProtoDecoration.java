@@ -82,12 +82,13 @@ final class LateProtoDecoration {
             ChunkNbtDocument newest,SavedChunkFeed.Dimension dimension) {
         var before=change.before();var after=change.after();
         boolean marked=before.tag().children().containsKey("retrogen");
+        boolean reached=marked&&LegacyProtoCompletion.markedLateReachedNewest(before,newest,dimension);
         boolean initialLight=marked&&LegacyProtoCompletion.hasMarkedLateLight(before);
         boolean latestLight=marked&&LegacyProtoCompletion.hasMarkedLateLight(newest);
         boolean rebaseLight=initialLight||latestLight;
         if(!before.position().equals(newest.position())||!retainsMetadata(before,after)
                 ||marked&&change.marked()==null
-                ||!(rebaseLight?LegacyProtoCompletion.markedLateNewest(newest,dimension)
+                ||!reached&&!(rebaseLight?LegacyProtoCompletion.markedLateNewest(newest,dimension)
                     :LegacyProtoCompletion.lateWritable(newest,dimension)))return Optional.empty();
         // A later unloaded decorated save can be INITIALIZE_LIGHT, but never
         // move a snapshot backwards or overwrite a lit/full body.
@@ -104,6 +105,7 @@ final class LateProtoDecoration {
         for(String key:List.of("status","LastUpdate","InhabitedTime","isLightOn")){
             original.remove(key);latest.remove(key);
         }
+        if(reached)original.remove("retrogen"); // only the proved reached INIT save owns this removal
         if(rebaseLight){
             // Native SavedLight is retained separately from the actual
             // region's brightness data. All consumed interior source

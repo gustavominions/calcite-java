@@ -150,6 +150,7 @@ public final class SavedWorldStart implements AutoCloseable {
     private calcite.runtime.StockMapScaling stockMapScaling;
     private StockCommandStorage stockCommandStorage;
     private StockScoreboardSave stockScoreboardSave;
+    private StockRandomSequenceSave ordinaryRandomSequenceOwner;
     private volatile StockWorldRescue rescue;
     private FirstLevelOwner firstLevel; // established before this world lease escapes open()
     private record RescueSetup(Path directory,String level,long maxBytes) {}
@@ -368,6 +369,7 @@ public final class SavedWorldStart implements AutoCloseable {
     public synchronized boolean checkpointDrainedRescue()throws IOException {
         active();requireKnownSave();
         if(rescue==null)return false;
+        if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)return false;
         if((stockClockSave!=null&&stockClockSave.inFlight!=null)||!stagedStockRegions.isEmpty()||!awaitingStockRegionResults.isEmpty())return false;
         synchronized(playerSessions){
             if(!playerSessions.isEmpty()||!pendingPlayerSaves.isEmpty()||!failedPlayerSessions.isEmpty()||!failedPlayerMigrations.isEmpty())return false;
@@ -3032,6 +3034,7 @@ public final class SavedWorldStart implements AutoCloseable {
     /** Own the stock unkeyed random-sequence data alongside the other saved world data. */
     public synchronized StockRandomSequenceSave prepareStockRandomSequences()throws IOException {
         active();requireKnownSave();
+        if(ordinaryRandomSequenceOwner!=null)throw new IOException("ordinary random sequence saver already owns this world");
         var path=directory("data/minecraft",true).resolve("random_sequences.dat");
         var image=WorldTimeFiles.Image.capture(path);
         try {
@@ -3048,6 +3051,10 @@ public final class SavedWorldStart implements AutoCloseable {
         private WorldTimeFiles.Image image;
         private final SavedRandomSequences values;
         private boolean accessed;
+        private WorldTimeFiles.PendingRandomSequence pending;
+        private long retryAt;
+        private int retryDelay;
+        private static final long[] RETRY_SECONDS={1,2,4,8,16,30};
         private WorldTimeFiles.RandomSequenceReissueWitness reissueWitness;
         void observeReissue(WorldTimeFiles.RandomSequenceReissueWitness witness)throws IOException{
             synchronized(SavedWorldStart.this){
@@ -3060,9 +3067,72 @@ public final class SavedWorldStart implements AutoCloseable {
             this.image=image;this.values=values;
         }
         public SavedRandomSequences values(){accessed=true;return values;}
+        /** Only the ordinary online tick owner may enable the one-file
+         * pending lane. Recorded/unowned and ordinary direct checkpoints
+         * retain their previous immediate success/failure contract. */
+        public boolean enableOrdinaryPeriodicRetry()throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(rescue==null||lock.isShared()||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla")))return false;
+                if(ordinaryRandomSequenceOwner!=null)throw new IOException("ordinary random sequence retry already bound");
+                ordinaryRandomSequenceOwner=this;return true;
+            }
+        }
+        public void retryDue(long nowNanos)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(ordinaryRandomSequenceOwner!=this)throw new IOException("ordinary random sequence retry not bound");
+                if(pending!=null&&nowNanos-retryAt>=0)tryPending(nowNanos);
+            }
+        }
+        public void checkpointPeriodic(long nowNanos)throws IOException{
+            synchronized(SavedWorldStart.this){
+                active();requireKnownSave();
+                if(ordinaryRandomSequenceOwner!=this)throw new IOException("ordinary random sequence retry not bound");
+                if(pending!=null){if(nowNanos-retryAt>=0)tryPending(nowNanos);return;}
+                checkpointNew(true,nowNanos);
+            }
+        }
         public void checkpoint()throws IOException {
             synchronized(SavedWorldStart.this) {
                 active();requireKnownSave();
+                if(pending!=null){
+                    tryPending(System.nanoTime());
+                    if(pending!=null)throw new IOException("ordinary random sequences save still pending",pending.refusal());
+                    return;
+                }
+                checkpointNew(false,0);
+            }
+        }
+        private WorldTimeFiles.RandomSequenceLease retryLease(StockWorldRescue journal){
+            return ()->{active();requireKnownSave();if(lock.isShared()||rescue!=journal)throw new IOException("random sequences rescue lease changed");};
+        }
+        private void setPending(WorldTimeFiles.PendingRandomSequence next,long nowNanos){
+            if(pending==null){
+                retryDelay=0;
+                System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.WARNING,"Could not write ordinary random sequences; keeping exact durable save for retry: "+next.refusal());
+            }else retryDelay=Math.min(retryDelay+1,RETRY_SECONDS.length-1);
+            pending=next;retryAt=nowNanos+RETRY_SECONDS[retryDelay]*1_000_000_000L;
+        }
+        private void tryPending(long nowNanos)throws IOException{
+            if(ordinaryRandomSequenceOwner!=this||pending==null||rescue==null)throw new IOException("ordinary random sequence pending owner lost");
+            try{
+                var journal=rescue;var lease=retryLease(journal);lease.verify();
+                if(!journal.verifyPendingRandomSequence(pending.intended()))return; // held base, no actual retry yet
+                var result=WorldTimeFiles.retryPendingRandomSequence(pending,values.packed(),
+                        (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);},lease,reissueWitness);
+                if(result.pending()!=null){
+                    if(!journal.verifyPendingRandomSequence(result.pending().intended()))throw new IOException("pending RNG retry receipt cannot cross held base");
+                    setPending(result.pending(),nowNanos);return;
+                }
+                image=result.saved();pending=null;retryDelay=0;values.checkpointed();
+                System.getLogger(SavedWorldStart.class.getName()).log(System.Logger.Level.INFO,"Ordinary random sequences save resumed");
+            }catch(IOException|RuntimeException failure){
+                var uncertain=new SaveWriteUncertain(SaveWriteUncertain.Part.WORLD_TIME,failure);uncertainSave=uncertain;throw uncertain;
+            }
+        }
+        private void checkpointNew(boolean defer,long nowNanos)throws IOException {
+                if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner!=this)throw new IOException("random sequences belong to the bound ordinary owner");
                 if(!accessed||!values.dirty())return;
                 var publication=new SavePublication();
                 try {
@@ -3072,13 +3142,15 @@ public final class SavedWorldStart implements AutoCloseable {
                     };
                     var journal=rescue;
                     if(journal!=null&&!lock.isShared()){
-                        WorldTimeFiles.RandomSequenceLease lease=()->{
-                            active();requireKnownSave();
-                            if(lock.isShared()||rescue!=journal)throw new IOException("random sequences rescue lease changed");
-                        };
-                        image=WorldTimeFiles.writeStockRandomSequenceData(root,image,values.packed(),ordinary,
+                        var lease=retryLease(journal);
+                        var result=WorldTimeFiles.writeStockRandomSequenceData(root,image,values.packed(),ordinary,
                                 (stage,raw)->{lease.verify();journal.randomSequenceFile(stage,raw);publication.part=SaveWriteUncertain.Part.WORLD_TIME;},
-                                lease,reissueWitness);
+                                lease,reissueWitness,defer);
+                        if(result.pending()!=null){
+                            if(!journal.verifyPendingRandomSequence(result.pending().intended()))throw new IOException("initial pending RNG receipt cannot cross held base");
+                            setPending(result.pending(),nowNanos);return;
+                        }
+                        image=result.saved();
                     }else image=WorldTimeFiles.writeSavedData(image,values.packed(),ordinary);
                     values.checkpointed();
                 } catch(IOException|RuntimeException failure) {
@@ -3086,7 +3158,6 @@ public final class SavedWorldStart implements AutoCloseable {
                     var uncertain=new SaveWriteUncertain(publication.part,failure);
                     uncertainSave=uncertain;throw uncertain;
                 }
-            }
         }
     }
 
@@ -5051,6 +5122,8 @@ public final class SavedWorldStart implements AutoCloseable {
                 if(stockClockSave!=null&&stockClockSave.inFlight!=null)stockClockSave.inFlight.close();
                 if(journal!=null&&uncertainSave!=null)
                     throw new IOException("rescue journal retained after a possibly partial "+uncertainSave.part()+" write",uncertainSave);
+                if(ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)
+                    throw new IOException("rescue journal retained with pending ordinary random sequences",ordinaryRandomSequenceOwner.pending.refusal());
                 var journalFailed=rescueFailure();
                 if(journalFailed!=null)
                     throw new IOException("rescue journal retained after a failed journal write",journalFailed);

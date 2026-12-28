@@ -98,6 +98,13 @@ public final class MarkedLateRetrogenTest {
     private static ChunkNbtDocument with(ChunkNbtDocument doc,String key,Tag value){
         var f=new LinkedHashMap<>(doc.tag().children());f.put(key,value);return doc.withTag(new CompoundTag(f));
     }
+    private static ChunkNbtDocument without(ChunkNbtDocument doc,String key){
+        var f=new LinkedHashMap<>(doc.tag().children());f.remove(key);return doc.withTag(new CompoundTag(f));
+    }
+    private static ChunkNbtDocument retarget(ChunkNbtDocument doc,String target){
+        var marker=new LinkedHashMap<>(((CompoundTag)doc.tag().children().get("retrogen")).children());
+        marker.put("target_status",new StringTag("minecraft:"+target));return with(doc,"retrogen",new CompoundTag(marker));
+    }
     private static CompoundTag heights(NativeRow row){
         var out=new LinkedHashMap<String,Tag>();
         out.put("OCEAN_FLOOR_WG",heightWords(row.floor));out.put("WORLD_SURFACE_WG",heightWords(row.surface));
@@ -251,7 +258,8 @@ public final class MarkedLateRetrogenTest {
     public static void main(String... args)throws Exception{
         String mode=args.length==1?args[0]:"plain";
         boolean newestLayer=mode.equals("light");
-        boolean initialLayer=Set.of("replace","fallback","direct").contains(mode);
+        boolean initialLayer=Set.of("replace","fallback","direct","early_reached").contains(mode);
+        boolean early=mode.startsWith("early_");
         String[] keys={"CALCITE_TEST_SURFACE_ASSETS","CALCITE_TEST_CARVER_ASSETS","CALCITE_TEST_FEATURE_FACTS"};
         for(var key:keys)if(System.getenv(key)==null){System.out.println("needs pinned stock assets");System.exit(77);}
         var surfaces=SurfaceAssets.open(Path.of(System.getenv(keys[0])));var carvers=CarverAssets.open(Path.of(System.getenv(keys[1])));
@@ -271,6 +279,12 @@ public final class MarkedLateRetrogenTest {
             check(read(folder,CENTER).isEmpty(),"fresh center fixture absent");
             var old=document(BORDER,beforeNative,true);
             if(initialLayer)old=latestLight(old);
+            if(early){
+                old=retarget(old,mode.equals("early_init")||mode.equals("early_reached")?"initialize_light":"light");
+                if(mode.equals("early_light_init"))old=with(old,"status",new StringTag("minecraft:initialize_light"));
+                check(LegacyProtoCompletion.parkedNeedsSpawnProof(old),"native early target still has original-mob obligation");
+            }
+            var originalMarker=old.tag().children().get("retrogen");
             check(!LegacyProtoCompletion.parkedRetrogen(old,-64,24)&&!SavedPostProcessing.supported(old,-64,24),
                     "late admission must not widen the existing own post-processing/promotion proof");
             check(LegacyProtoCompletion.markedLateWritable(old,BOUNDS),"marked native no-blend physical shape");
@@ -338,7 +352,7 @@ public final class MarkedLateRetrogenTest {
                         "marked late border overwrote existing entity sidecar");
                 try(var file=AnvilRegionFile.open(entities,BORDER.regionX(),BORDER.regionZ(),false)){file.clear(BORDER,71);}
 
-                var newerMarker=new LinkedHashMap<>(MARKER.children());newerMarker.put("target_status",new StringTag("minecraft:spawn"));
+                var newerMarker=new LinkedHashMap<>(((CompoundTag)originalMarker).children());newerMarker.put("target_status",new StringTag("minecraft:spawn"));
                 var stale=with(old,"retrogen",new CompoundTag(newerMarker));write(folder,stale);
                 check(disk.publishForTicket(CENTER,made,new AtomicBoolean(true),ignored->{},late).isEmpty()
                         &&Arrays.equals(read(folder,BORDER).orElseThrow(),stale.bytes())&&read(folder,CENTER).isEmpty(),"changed old marker must win");
@@ -368,9 +382,27 @@ public final class MarkedLateRetrogenTest {
                         case "replace"->{latest=onlyLatestZero(latest);expect=onlyLatestZero(expect);}
                         case "fallback"->latest=noSavedLight(latest);
                         case "direct"->{latest=old;expect=delta.after();}
+                        case "early_reached"->{
+                            // The newer server save has now reached the
+                            // exact INIT target; no latest light means
+                            // the native original complete light fallback.
+                            latest=without(noSavedLight(latest),"retrogen");expect=without(expect,"retrogen");
+                        }
                         default->throw new AssertionError(mode);
                     }
-                    check(LegacyProtoCompletion.markedLateNewest(latest,BOUNDS),"typed initial/latest light fallback shape");
+                    check(mode.equals("early_reached")?LegacyProtoCompletion.markedLateReachedNewest(old,latest,BOUNDS)
+                            :LegacyProtoCompletion.markedLateNewest(latest,BOUNDS),"typed initial/latest light fallback shape");
+                }
+                if(early){
+                    if(mode.equals("early_init")||mode.equals("early_light_features")){
+                        latest=with(latest,"status",new StringTag("minecraft:features"));
+                        expect=with(expect,"status",new StringTag("minecraft:features"));
+                    }
+                    var invalid=mode.equals("early_reached")?with(latest,"retrogen",originalMarker):without(latest,"retrogen");
+                    write(folder,invalid);
+                    check(disk.publishForTicket(CENTER,made,new AtomicBoolean(true),ignored->{},late).isEmpty()
+                            &&Arrays.equals(read(folder,BORDER).orElseThrow(),invalid.bytes())&&read(folder,CENTER).isEmpty(),
+                            "arbitrary marker retention/removal overwrote newest old source");
                 }
                 write(folder,latest);
                 check(Arrays.equals(read(folder,BORDER).orElseThrow(),latest.bytes()),"exact raw latest before publication");
@@ -388,7 +420,7 @@ public final class MarkedLateRetrogenTest {
                     check(Arrays.equals(file.read(BORDER).orElseThrow(),expect.bytes()),"physical marked late raw");
                 }
                 System.out.println("native marked late: "+changed+" exact above-zero neighbor changes, center "+made.document().bytes().length+" and border "+expect.bytes().length+" raw bytes; no own feature or sidecars"+(newestLayer?", 5 exact latest raw light layers incl explicit zero and two boundaries"
-                        :initialLayer?", native retained light "+mode:""));
+                        :initialLayer?", native retained light "+mode:early?", native early target "+mode:""));
             }
             try(var owner=SavedWorldStart.open(root)){
                 var gen=owner.stockGeneration(DIM,surfaces,carvers,facts,null);var disk=owner.openStockChunkStorage(DIM,gen.settings(),TICKS,FreshStockLighting::project);
@@ -397,10 +429,11 @@ public final class MarkedLateRetrogenTest {
                 check(Arrays.equals(border.bytes(),expectedCold),"exact cold raw newest marked body");
                 if(newestLayer||initialLayer&&!mode.equals("replace"))exactLight(border,latestLight(document(BORDER,beforeNative,true)));
                 if(mode.equals("replace"))exactLatestZero(border);
-                check(border.tag().children().get("retrogen").equals(MARKER)
+                check((mode.equals("early_reached")?!border.tag().children().containsKey("retrogen")
+                        :Objects.equals(border.tag().children().get("retrogen"),originalMarker))
                         &&new LongTag(mode.equals("direct")?89:101).equals(border.tag().children().get("LastUpdate"))
                         &&new LongTag(mode.equals("direct")?93:103).equals(border.tag().children().get("InhabitedTime"))
-                        &&border.status().orElseThrow().equals(mode.equals("direct")?"minecraft:features":"minecraft:initialize_light"),"cold marked old metadata");
+                        &&border.status().orElseThrow().equals(Set.of("direct","early_init","early_light_features").contains(mode)?"minecraft:features":"minecraft:initialize_light"),"cold marked old metadata");
                 try{
                     var read=disk.readForTicket(BORDER,new AtomicBoolean(true),gen,null);
                     check(read instanceof TicketedStockChunks.SavedRead.Loaded l&&l.body().isEmpty(),"marked late changed own promotion approval");

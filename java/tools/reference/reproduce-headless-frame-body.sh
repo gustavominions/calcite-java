@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# usage: bash reproduce-headless-frame-body.sh <pinned source checkout> <calx executable> [index|painting]
+# usage: bash reproduce-headless-frame-body.sh <pinned source checkout> <calx executable> [index|painting|painting-index]
 set -euo pipefail
 repo=$(realpath "$1"); compiler=$(realpath "$2"); mode=${3:-body}
-[[ "$mode" == body || "$mode" == index || "$mode" == painting ]]
+[[ "$mode" == body || "$mode" == index || "$mode" == painting || "$mode" == painting-index ]]
 (cd "$repo";sha256sum -c --status <<'HASHES'
 f35599d7a58e30836e50f324ce17a88f7d25c36b7d0e1efaa911ce556693f321  src/world/hanging.calx
 c8fa131fb9706a16ba07f4daa59a598940a16659c60b8d9724f4fa6f64106be2  src/world/body.calx
@@ -50,7 +50,7 @@ CALX
 sed -n '/^    pub fn is_frame(/,/^    }$/p; /^    pub fn is_cushion(/,/^    }$/p; /^    pub fn recalculate(/,/^    }$/p; /^    pub fn made_box(/,/^    }$/p; /^    pub fn pop_box(/,/^    }$/p; /^    pub fn support_box(/,/^    }$/p; /^    pub fn tick(/,/^    }$/p; /^    pub fn drop_place(/,/^    }$/p' "$h"
 echo '}'
 sed -n '/^pub fn step(/,/^}$/p; /^pub fn counter_clockwise(/,/^}$/p' "$h"
-if [[ "$mode" == index ]]; then
+if [[ "$mode" == index || "$mode" == painting-index ]]; then
     (cd "$repo";sha256sum -c --status <<'INDEX_HASHES'
 f0546572c4b93bccad826f07898c7680e622e9239960ef4502eeaabbb695b773  src/world/collision.calx
 4dd82f942b64e4b3f8699b4f7b80ab0de3045f9ecd34eeecfe9c71a16df994dd  src/world/entities.calx
@@ -60,7 +60,11 @@ INDEX_HASHES
     echo 'impl Aabb {'
     sed -n '/^    pub fn of(x0:/,/^    }$/p; /^    pub fn intersects(self, x0:/,/^    }$/p' "$repo/src/world/collision.calx"
     echo '}'
-    cat "$repo/java/tools/reference/headless_frame_index_fixture.calx"
+    if [[ "$mode" == index ]]; then
+        cat "$repo/java/tools/reference/headless_frame_index_fixture.calx"
+    else
+        cat "$repo/java/tools/reference/headless_painting_index_fixture.calx"
+    fi
 elif [[ "$mode" == painting ]]; then
     cat "$repo/java/tools/reference/headless_painting_body_fixture.calx"
 else

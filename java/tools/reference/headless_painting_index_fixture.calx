@@ -1,0 +1,50 @@
+// Native hanging_survives for an admitted painting: an intersecting
+// other painting blocks survival regardless of its facing.
+pub struct PaintingRow {
+    id:i32
+    area:Aabb
+    live:bool=true
+}
+pub fn main(){
+    var rows:List<PaintingRow>=[]
+    var id=1
+    // Nine rounds of nine actual size pairs, four horizontal walls,
+    // two vertical and two across-wall anchors. Every backing wall is
+    // supported and the actual strict pop boxes are in one section.
+    for _ in 0..9{
+        for dir in 2..6{
+            for (width,height) in [(1,1),(1,2),(2,1),(2,2),(3,3),(3,4),(4,2),(4,3),(4,4)]{
+                for y in [68,73]{for across in [6,8]{
+                    let at=match dir{2=>(across,y,11),3=>(across,y,4),4=>(11,y,across),_=>(4,y,across)}
+                    let h=Hanging{body:Body(),kind:PAINTING,at:at,dir:dir,size:(width,height)}
+                    let (x0,y0,z0,x1,y1,z1)=h.pop_box()
+                    rows.push(PaintingRow{id:id,area:Aabb.of(x0,y0,z0,x1,y1,z1)});id+=1
+                }}
+            }
+        }
+    }
+    var visits:i64=0
+    var tests:i64=0
+    var breaks=0
+    for i in 0..rows.len(){
+        let row=rows[i]
+        var blocked=false
+        var queried=0
+        for j in 0..rows.len(){
+            let other=rows[j]
+            if not other.live{continue}
+            queried+=1
+            if i!=j{
+                tests+=1
+                if other.area.intersects(row.area.min_x,row.area.min_y,row.area.min_z,row.area.max_x,row.area.max_y,row.area.max_z){
+                    blocked=true;break
+                }
+            }
+        }
+        visits+=i64(queried)
+        if blocked{rows[i].live=false;breaks+=1}
+        println("check {row.id} {if blocked{1}else{0}} {queried}")
+    }
+    for row in rows{if row.live{println("survive {row.id}")}}
+    println("total {rows.len()} {breaks} {visits} {tests}")
+}

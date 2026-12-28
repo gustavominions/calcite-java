@@ -165,6 +165,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var functions = calcite.pack.ServerFunctions.load(save.dataPacks());
         var scheduleSave = save.prepareStockFunctionSchedule();
         var sequenceSave=save.prepareStockRandomSequences();
+        final boolean deferredSequences=metadataLane!=null&&replaySeeds==null&&sequenceSave.enableOrdinaryPeriodicRetry();
         var stopwatchSave=save.prepareStockStopwatches();
         var selectedLoot=save.dataPacks().hasWorldChanges()
                 ?blockLoot.withSelectedStorageBlockLoot(save.dataPacks(),save.commandStorageReader(),save.scoreReader()):blockLoot;
@@ -469,11 +470,14 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
             public void bringAutosaveForward(int interval) {metadataCheckpoint.bringForward(interval);}
             public boolean completedTick(int nextAutosaveInterval)throws IOException {
                 metadataCheckpoint.poll();
+                long nowNanos=deferredSequences?System.nanoTime():0;
+                if(deferredSequences)sequenceSave.retryDue(nowNanos);
                 boolean due=metadataCheckpoint.due(nextAutosaveInterval);
                 if(due){
                     metadataCheckpoint.drain(); // no overlapping metadata bases
                     scheduleSave.checkpoint();
-                    sequenceSave.checkpoint();
+                    if(deferredSequences)sequenceSave.checkpointPeriodic(nowNanos);
+                    else sequenceSave.checkpoint();
                     stopwatchSave.checkpoint();
                     world.checkpointChunks();
                     world.checkpointEntities();

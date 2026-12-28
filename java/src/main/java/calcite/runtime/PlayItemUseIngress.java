@@ -66,6 +66,7 @@ final class PlayItemUseIngress {
         return true;
     }
 
+    boolean idleForLocalRelativeMove(){check();return !use.active()&&pending<0;}
     void stopUsing() { check(); use.stop(); }
     void stopUsingMainHand() { check(); if(use.hand()==Hand.MAIN)use.stop(); }
 

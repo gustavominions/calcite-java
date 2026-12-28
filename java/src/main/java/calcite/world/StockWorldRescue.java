@@ -152,6 +152,10 @@ final class StockWorldRescue implements AutoCloseable {
         if(!rotation.append(tick,List.of(entry)))throw new IOException("random sequences durable journal receipt missing");
     }
 
+    synchronized boolean verifyPendingRandomSequence(byte[] exact)throws IOException{
+        return rotation.verifyPendingRandomSequence(exact);
+    }
+
     /** The saver keeps a player's NBT, statistics and advancements together, in this order. */
     synchronized void playerCheckpoint(UUID id,byte[] nbt,byte[] statistics,byte[] advancements,long savedTick)throws IOException{
         var records=new ArrayList<RescueJournalFrames.Record>(3);

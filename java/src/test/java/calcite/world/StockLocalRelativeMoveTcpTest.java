@@ -1,0 +1,180 @@
+package calcite.world;
+
+import calcite.LocatorStockWorldFixture;
+import calcite.game.AuthoritativeMovement;
+import calcite.game.Vec3;
+import calcite.runtime.*;
+import calcite.test.StandaloneSkip;
+import calcite.wire.*;
+import calcite.wire.NbtCodec.*;
+import java.net.*;
+import java.nio.file.*;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+/** Two encrypted clients, actual owner motion, native relative wire and absolute ACK/save. */
+public final class StockLocalRelativeMoveTcpTest {
+    private static final UUID SERVER=new UUID(1802,103);
+    private static final LoginPackets.Profile A=new LoginPackets.Profile(new UUID(1802,104),"Alex",List.of()),
+            B=new LoginPackets.Profile(new UUID(1802,105),"Steve",List.of());
+    private static final String OVER="minecraft:overworld";
+    private static final Vec3 WALKED=new Vec3(2.25,64,1.75),BY=new Vec3(.1,0,-.2);
+    private static final List<Vec3> REFUSED=List.of(new Vec3(32,0,0),new Vec3(0,1,0),new Vec3(3.25,0,-.25),
+            new Vec3(6.25,0,-.25),new Vec3(Double.NaN,0,0),new Vec3(0,0,0));
+    private static void check(boolean yes,String why){if(!yes)throw new AssertionError(why);}
+    private static void eq(Object a,Object b,String why){check(Objects.equals(a,b),why+": "+a+" != "+b);}
+    private static void raw(double a,double b,String why){eq(Double.doubleToRawLongBits(a),Double.doubleToRawLongBits(b),why);}
+    private static void vec(Vec3 a,Vec3 b,String why){raw(a.x(),b.x(),why+" X");raw(a.y(),b.y(),why+" Y");raw(a.z(),b.z(),why+" Z");}
+    private static String name(byte[] p)throws Exception{return PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(p).varInt());}
+    private static void prepare(Path root)throws Exception{
+        var dir=Files.createDirectories(root.resolve("dimensions/minecraft/overworld/region"));var states=VanillaWorldRegistries.v26_4_1().blockStates();
+        int stone=states.decode(new StringTag("minecraft:stone"));var floor=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,states.size(),0);
+        for(int x=0;x<16;x++)for(int z=0;z<16;z++)floor.set(x,15,z,stone);
+        var section=ChunkSectionNbt.create(3).withPalette(RuntimePalette.Kind.BLOCK_STATES,states,floor);
+        for(int x=-4;x<=4;x++)for(int z=-4;z<=4;z++){
+            var at=new ChunkPos(x,z);var doc=ChunkNbtDocument.createFull(at,-4).withSection(section);
+            if(at.equals(new ChunkPos(0,0))){
+                var wall=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,states.size(),0);wall.set(5,0,1,stone);
+                doc=doc.withSection(ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,states,wall));
+            }
+            var f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));f.put("block_entities",new ListTag(0,List.of()));
+            try(var file=AnvilRegionFile.open(dir,at.regionX(),at.regionZ(),false)){doc.withTag(new CompoundTag(f)).writeTo(file,AnvilCompression.DEFLATE,1);}
+        }
+        var players=new PlayerSaveFiles(root.resolve("players/data"),Clock.systemUTC());
+        for(var p:List.of(A,B))players.save(p.id(),PlayerSaveFiles.withPose(new CompoundTag(Map.of("playerGameType",new IntTag(1))),OVER,
+                new SavedPlayerPosition.Position(p.equals(A)?1.5:8.5,64,1.5),new SavedPlayerPosition.Rotation(30,12)));
+    }
+    private static final class Capture{
+        final List<byte[]> positions=Collections.synchronizedList(new ArrayList<>());
+        final Set<ChunkPos> chunks=ConcurrentHashMap.newKeySet();
+        int forget,respawn;
+        void observed(byte[] p)throws Exception{
+            switch(name(p)){
+                case "player_position"->positions.add(p);
+                case "level_chunk_with_light"->chunks.add(ChunkPacket.decode(p).position());
+                case "forget_level_chunk"->forget++;
+                case "respawn"->respawn++;
+                default->{}
+            }
+        }
+    }
+    public static void main(String[] args)throws Exception{
+        String path=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(path==null){StandaloneSkip.missing("stock play assets");return;}
+        Path assets=Path.of(path),tmp=Files.createTempDirectory("stock-relative-local-tcp");
+        try{
+            Path world=tmp.resolve("world");StockWorldInitializer.createFlat(world,assets,42);prepare(world);
+            var target=exercise(world,assets,PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin")));
+            var saves=new PlayerSaveFiles(world.resolve("players/data"),Clock.systemUTC());
+            var cold=calcite.runtime.SavedPlayerPosition.read(saves.load(A.id()).orElseThrow().data());
+            eq(cold.dimension().orElseThrow(),OVER,"cold same world");var p=cold.position().orElseThrow();
+            vec(new Vec3(p.x(),p.y(),p.z()),target,"cold absolute player position");
+            eq(cold.rotation().orElseThrow(),new SavedPlayerPosition.Rotation(30,12),"cold unchanged yaw/pitch");
+            var other=SavedPlayerPosition.read(saves.load(B.id()).orElseThrow().data()).position().orElseThrow();
+            eq(other,new SavedPlayerPosition.Position(8.5,64,1.5),"other peer unchanged cold");
+        }finally{try(var files=Files.walk(tmp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
+        System.out.println("actual encrypted stock relative move: flags511/zero rotation+wire delta rounded from current owner, nonzero known horizontal velocity, absolute ACK and cold pose, six dry/held/peer/bounds refusals plus pending ACK, other client isolated, no ticket/realm changes, two healthy saves");
+    }
+    private static Vec3 exercise(Path root,Path assets,PinnedVanillaRegistrySnapshot registry)throws Exception{
+        var rate=new TickRate();rate.setRate(40);
+        var tab=new PlayRecipePackets.BookTab(false,false);var empty=PlayRecipePackets.RegistryEntries.empty();
+        var recipes=new PreparedJoinPresentation.Recipes(new PlayRecipePackets.Update(List.of(),empty),new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
+        var effects=new PlayerEffectPresentation.Snapshot(List.of(),List.of(),new PlayerEffectPresentation.Appearance(false,false,List.of(),null));
+        var policy=new PreparedCohortService.Policy("local-relative-fixture",SERVER,32,true,rate,()->17L,2,1800,Duration.ofSeconds(8));
+        var stop=new AtomicBoolean();var want=new AtomicInteger();var asked=new AtomicInteger();var tick=new AtomicLong();
+        var seen=new AtomicReference<AuthoritativeMovement.Snapshot>();var before=new AtomicReference<AuthoritativeMovement.Snapshot>();
+        var placement=new AtomicReference<RegionScheduler.Placement>();
+        var observer=new PreparedCohortService.AfterTick(){
+            PreparedCohortService.TicketedWorld owner;
+            public void worldOpened(PreparedCohortService.TicketedWorld value)throws java.io.IOException{
+                owner=value;owner.bindFunctionRunner(ignored->{});owner.setGameRule("spawn_mobs",0);owner.setGameRule("random_tick_speed",0);owner.setGameRule("advance_weather",0);
+            }
+            public boolean listensForStockRelativeMoves(){return true;}
+            public Optional<Vec3> stockRelativeMove(long now,PreparedCohortService.Player p){
+                if(!p.id().equals(A.id())||want.get()==asked.get())return Optional.empty();
+                int phase=want.get();check(p.dimension().equals(OVER)&&p.selectorEntered()>0,"current owner receipt");
+                if(phase==REFUSED.size()+1)before.set(p.motion());asked.set(phase);
+                return Optional.of(phase<=REFUSED.size()?REFUSED.get(phase-1):phase==REFUSED.size()+1?BY:new Vec3(.25,0,.25));
+            }
+            public boolean continuePlaying(long now,List<PreparedCohortService.Player> players){
+                if(players.size()==2){
+                    tick.set(now);placement.set(owner.regionPlacement());
+                    seen.set(players.stream().filter(p->p.id().equals(A.id())).findFirst().orElseThrow().motion());
+                }
+                return !stop.get();
+            }
+        };
+        var pub=new LiveBlockPublications();var factory=LocatorStockWorldFixture.factory(assets,registry,pub,rate);
+        var status=new WireServer.Status(2,0,"relative local fixture",List.of(),Optional.empty(),true,"");
+        var authority=java.security.KeyPairGenerator.getInstance("RSA").generateKeyPair().getPublic();var chat=new PreparedCohortService.ChatPolicy(List.of(authority),100,100);
+        Vec3 target;
+        try(var listener=PreparedCohortListener.bind(new InetSocketAddress("127.0.0.1",0),200,30000,2);var service=Executors.newSingleThreadExecutor();var readers=Executors.newFixedThreadPool(2)){
+            var address=listener.boundAddress();
+            var drive=service.submit(()->PreparedCohortService.runWithTicketedWorld(listener,root,registry,
+                    (n,digest,ip)->List.of(A,B).stream().filter(p->p.name().equals(n)).findFirst(),policy,
+                    (ack,placed)->new PreparedJoinPresentation.OwnerView(status,0,2,0,rate.snapshot(),recipes,effects,
+                            new PreparedOverworldEnvironment.Levels(0,0,0,0),new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty())),
+                    observer,factory,pub,chat));
+            try(var sa=new Socket();var sb=new Socket()){
+                var aw=new Capture();var bw=new Capture();var a=join(sa,address,A,aw);var b=join(sb,address,B,bw);
+                var ar=readers.submit(()->{read(a,aw);return null;});var br=readers.submit(()->{read(b,bw);return null;});
+                synchronized(a){SavedWorldTcpAdmissionTest.move(a,WALKED,30,12);}
+                SavedWorldTcpAdmissionTest.until(()->seen.get()!=null&&seen.get().loaded()&&!seen.get().awaitingTeleport()&&
+                        seen.get().position().equals(WALKED)&&seen.get().physics().onGround()&&seen.get().knownMovement().x()!=0);
+                var oldPlacement=placement.get();
+                for(int i=1;i<=REFUSED.size();i++){
+                    int phase=i;long at=tick.get();want.set(i);
+                    SavedWorldTcpAdmissionTest.until(()->asked.get()==phase&&tick.get()>at+1);
+                    eq(aw.positions.size(),1,"no refused wire "+phase);eq(seen.get().position(),WALKED,"refused position "+phase);
+                }
+                int accept=REFUSED.size()+1;want.set(accept);
+                SavedWorldTcpAdmissionTest.until(()->asked.get()==accept&&aw.positions.size()==2&&seen.get().awaitingTeleport());
+                var start=before.get();check(start.knownMovement().x()!=0&&start.knownMovement().y()==0,"actual nonzero horizontal known movement");
+                target=new Vec3(start.position().x()+BY.x(),start.position().y()+BY.y(),start.position().z()+BY.z());
+                var wire=new Vec3(target.x()-start.position().x(),target.y()-start.position().y(),target.z()-start.position().z());
+                var pos=PlayJoinBootstrap.readPosition(aw.positions.get(1));
+                eq(pos.relativeFlags(),511,"all native Relative bits");vec(new Vec3(pos.x(),pos.y(),pos.z()),wire,"native current-minus-destination double");
+                vec(new Vec3(pos.dx(),pos.dy(),pos.dz()),new Vec3(0,0,0),"native zero wire delta velocity");
+                raw(pos.yaw(),0,"native zero wire yaw");raw(pos.pitch(),0,"native zero wire pitch");
+                eq(pos.teleportId(),PlayJoinBootstrap.readPosition(aw.positions.getFirst()).teleportId()+1,"one allocated teleport ID");
+                byte[] expected=PlayJoinBootstrap.writePosition(new PlayJoinBootstrap.PlayerPosition(pos.teleportId(),wire.x(),wire.y(),wire.z(),0,0,0,0,0,511));
+                check(Arrays.equals(aw.positions.get(1),expected),"complete exact native-derived position body");
+                var rotated=AuthoritativeMovement.rotateDelta(start.knownMovement(),start.facing(),start.facing());
+                var velocity=new Vec3(rotated.x()+0, (rotated.y()+0)*0.0, rotated.z()+0);
+                vec(seen.get().physics().velocity(),velocity,"native server retained horizontal velocity");
+                vec(seen.get().position(),target,"native absolute server destination");
+                eq(seen.get().facing(),start.facing(),"native retained face");check(seen.get().physics().onGround(),"native server settle ground");
+                long at=tick.get();want.set(accept+1);
+                SavedWorldTcpAdmissionTest.until(()->asked.get()==accept+1&&tick.get()>at+1);
+                eq(aw.positions.size(),2,"pending teleport refusal");eq(seen.get().position(),target,"no second motion");
+                synchronized(a){a.send(PlayMovementPackets.write(new PlayMovementPackets.TeleportAccepted(pos.teleportId(),target.x(),target.y(),target.z(),30,12)));}
+                SavedWorldTcpAdmissionTest.until(()->!seen.get().awaitingTeleport()&&seen.get().position().equals(target));
+                eq(bw.positions.size(),1,"other peer no self-relative packet");eq(aw.forget,0,"same view");eq(bw.forget,0,"other peer view");
+                eq(aw.respawn,0,"no realm change");eq(bw.respawn,0,"other realm unchanged");eq(aw.chunks.size(),49,"no new FULL view");
+                eq(placement.get().tickets(),oldPlacement.tickets(),"same exact ticket graph");
+                check(!ar.isDone()&&!br.isDone(),"both peers stay active");
+                sa.shutdownOutput();sb.shutdownOutput();stop.set(true);ar.get(10,TimeUnit.SECONDS);br.get(10,TimeUnit.SECONDS);
+            }finally{stop.set(true);var result=drive.get(30,TimeUnit.SECONDS);
+                check(result.exits().size()==2&&result.exits().stream().allMatch(e->e.saved()&&e.failure().isEmpty()),"unhealthy cohort "+result.exits());}
+        }
+        return target;
+    }
+    private static SavedWorldTcpAdmissionTest.Client join(Socket socket,InetSocketAddress address,LoginPackets.Profile profile,Capture out)throws Exception{
+        socket.connect(address);socket.setSoTimeout(20000);var c=new SavedWorldTcpAdmissionTest.Client(socket);
+        c.configure(profile,address.getPort(),profile.id(),SERVER,false);check(Arrays.equals(c.read(),ConfigurationPackets.finish()),"configuration finish");
+        c.send(ConfigurationPackets.acceptedFinish());
+        for(int i=0;i<4096;i++){
+            var p=c.read();out.observed(p);
+            switch(name(p)){
+                case "player_position"->{SavedWorldTcpAdmissionTest.ack(c,PlayJoinBootstrap.readPosition(p));c.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));}
+                case "chunk_batch_finished"->{c.send(PlayWorldPackets.writeBatchAcknowledged(64));if(out.chunks.size()==49)return c;}
+                default->{}
+            }
+        }
+        throw new AssertionError("missing full stock view "+out.chunks.size());
+    }
+    private static void read(SavedWorldTcpAdmissionTest.Client c,Capture out)throws Exception{
+        for(byte[] p;(p=c.next())!=null;){out.observed(p);if(name(p).equals("chunk_batch_finished"))synchronized(c){c.send(PlayWorldPackets.writeBatchAcknowledged(64));}}
+    }
+}

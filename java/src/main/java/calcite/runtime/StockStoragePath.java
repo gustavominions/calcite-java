@@ -17,30 +17,39 @@ final class StockStoragePath {
     private StockStoragePath() {}
     private record Step(String key,Integer index,boolean all,CompoundTag pattern,boolean root,int end) {}
     private record Path(String text,List<Step> steps) {}
+    private enum Keep {COUNT,ALL,ONE}
     private static final class Search {
-        // NbtPath.count_matching uses the same traversal without retaining
-        // or copying any result tag. Only get/find gives callers the values.
+        // All modes traverse the same pattern/depth/match budget. A singular
+        // consumer needs cardinality, not a materialized list of other values.
+        final Keep mode;
         final List<Tag> values;
+        Tag only;
         int reached,count;
-        Search(boolean keeps){values=keeps?new ArrayList<>():null;}
-        boolean keeps(){return values!=null;}
-        void hit(Tag value){count++;if(keeps())values.add(value);}
+        Search(Keep mode){this.mode=mode;values=mode==Keep.ALL?new ArrayList<>():null;}
+        boolean keepsAll(){return mode==Keep.ALL;}
+        boolean wantsOnly(int n){return mode==Keep.ONE&&count==0&&n==1;}
+        void hit(Tag value){if(keepsAll()){count++;values.add(value);}else hits(1,value);}
+        void hits(int n,Tag value){
+            if(n==0)return;
+            if(mode==Keep.ONE)only=wantsOnly(n)?value:null;
+            count+=n;
+        }
     }
     static final class CountQuery {
         private final Path path;
         private CountQuery(Path path){this.path=path;}
         int count(Tag data){
-            var search=new Search(false);
+            var search=new Search(Keep.COUNT);
             find(data,path.steps(),0,search,new Match());
             return search.count;
         }
         java.util.OptionalInt singleNumericInt(Tag data){
-            var search=new Search(true);
+            var search=new Search(Keep.ONE);
             find(data,path.steps(),0,search,new Match());
             if(search.count!=1)return java.util.OptionalInt.empty();
             // Native StoredNumberAccess uses Number.intValue, not the
             // floor conversion of a data-get command result.
-            Tag tag=search.values.getFirst();
+            Tag tag=search.only;
             return switch(tag){
                 case ByteTag b -> java.util.OptionalInt.of(b.value());
                 case ShortTag n -> java.util.OptionalInt.of(n.value());
@@ -169,10 +178,20 @@ final class StockStoragePath {
         }
     }
 
+    record Singular(int count,Tag value){}
+    static Singular single(Tag value,String text){return single(value,text,false);}
+    static Singular singleRequired(Tag value,String text){return single(value,text,true);}
+    private static Singular single(Tag value,String text,boolean required){
+        var path=path(text);var search=new Search(Keep.ONE);
+        find(value,path.steps(),0,search,new Match());
+        if(required&&search.count==0)throw nothing(path,search.reached);
+        return new Singular(search.count,search.count==1?search.only:null);
+    }
+
     static List<Tag> find(Tag value,String text){return find(value,text,false);}
     static List<Tag> findRequired(Tag value,String text){return find(value,text,true);}
     private static List<Tag> find(Tag value,String text,boolean required){
-        var path=path(text);var search=new Search(true);
+        var path=path(text);var search=new Search(Keep.ALL);
         find(value,path.steps(),0,search,new Match());
         if(required&&search.values.isEmpty())throw nothing(path,search.reached);
         return List.copyOf(search.values);
@@ -196,8 +215,9 @@ final class StockStoragePath {
         if(step.pattern()!=null&&!(value instanceof ListTag))return;
         if(value instanceof ListTag list){
             int n=list.elements().size();
-            if(!search.keeps()&&at+1==path.size()&&step.pattern()==null){
-                search.count+=step.all()?n:(index(step.index(),n)>=0?1:0);
+            if(!search.keepsAll()&&at+1==path.size()&&step.pattern()==null){
+                int i=step.all()?0:index(step.index(),n),hits=step.all()?n:i>=0?1:0;
+                search.hits(hits,search.wantsOnly(hits)?logicalItem(list,i):null);
                 return;
             }
             // Native Tag.List is already logical. Java's stored list may
@@ -216,10 +236,12 @@ final class StockStoragePath {
         }
         int arraySize=primitiveSize(value);
         if(arraySize>=0){
-            if(!search.keeps()){
-                if(at+1==path.size())search.count+=step.all()?arraySize:(index(step.index(),arraySize)>=0?1:0);
+            if(!search.keepsAll()&&at+1==path.size()){
+                int i=step.all()?0:index(step.index(),arraySize),hits=step.all()?arraySize:i>=0?1:0;
+                search.hits(hits,search.wantsOnly(hits)?arrayElement(value,i):null);
                 return;
             }
+            if(search.mode==Keep.COUNT)return;
             int i=step.all()?-1:index(step.index(),arraySize);
             if(step.all()?arraySize==0:i<0)return;
             if(at+1!=path.size()){

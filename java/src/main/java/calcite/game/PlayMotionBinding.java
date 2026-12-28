@@ -135,6 +135,22 @@ public final class PlayMotionBinding {
         return encodeTeleport(teleport);
     }
 
+    /** The trusted stock ground owner already proved its held destination.
+     * Native perform_teleport keeps all client Relative bits, then settles
+     * the non-gliding server Y and on-ground state. */
+    public Teleport localRelativeGround(Vec3 wireDelta){
+        var before=controller.snapshot();
+        if(!before.loaded()||before.awaitingTeleport()||!before.physics().onGround()
+                ||before.knownMovement().y()!=0||before.profile().body().gliding()||before.floatingTicks()!=0
+                ||wireDelta.y()!=0||!Double.isFinite(wireDelta.x())||!Double.isFinite(wireDelta.z()))
+            throw new IllegalStateException("local relative ground owner unavailable");
+        var correction=controller.teleportRelative(wireDelta,new Angles(0F,0F),511);
+        var p=controller.snapshot().physics();var v=p.velocity();
+        controller.updatePhysics(new AuthoritativeMovement.Physics(p.position(),new Vec3(v.x(),v.y()*0.0,v.z()),
+                true,p.horizontalCollision(),p.verticalCollision(),p.verticalBelow(),p.supportingBlock(),p.blockless()));
+        return correction;
+    }
+
     public int nextTeleportId() { return controller.nextTeleportId(); }
     public Teleport changeRealm(AuthoritativeMovement.World destination,Vec3 to,Angles look) {
         return controller.changeRealm(destination,to,look);

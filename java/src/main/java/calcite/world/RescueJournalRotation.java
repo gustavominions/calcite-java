@@ -264,6 +264,20 @@ final class RescueJournalRotation implements AutoCloseable {
         }
     }
 
+    /** The one pending ordinary RNG file must still have its exact latest
+     * durable bytes in the owned journal. A held metadata base defers this
+     * read until its normal exact union publication. */
+    synchronized boolean verifyPendingRandomSequence(byte[] exact)throws IOException{
+        requireActive();if(writingBase!=null)return false;
+        final String key="data/minecraft/random_sequences.dat";var meta=metadata.get(key);
+        if(!prefix.equals("journal")||meta==null||activeFileKey==null)
+            throw new IOException("pending random sequences durable record/physical identity missing");
+        checkCheckpointFile();
+        try(var retained=RescueJournalRetained.open(path,size,activeFileKey,activeHeader,Map.of(key,expectation(meta)),
+                file.committedSourceHash(size,activeFileKey))){retained.verifyExactPayload(key,exact);}
+        checkCheckpointFile();return true;
+    }
+
     /** Only the active, completely synced journal is eligible for a clean-stop checkpoint. */
     synchronized Map<String,byte[]> checkpointImage(long budget)throws IOException {
         requireActive();

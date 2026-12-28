@@ -2921,6 +2921,15 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return entry!=null&&play.preparedEntityInLevel();
     }
     boolean requestsTickTime(){bindOwner();return entry!=null&&play.requestsTickTime();}
+    boolean localStockRelativeMove(PreparedCohortService.Player receipt,Vec3 by){
+        bindOwner();
+        if(entry==null||ticketWorld==null||stockInventory==null||!peerId().equals(receipt.id())
+                ||peerEntityId()!=receipt.entity()||!currentDimension(entry.join().dimension()).equals(receipt.dimension())
+                ||!(receipt.dimension().equals("minecraft:overworld")||receipt.dimension().equals("minecraft:the_nether")
+                        ||receipt.dimension().equals("minecraft:the_end"))
+                ||receipt.selectorEntered()<=0||receipt.selectorEntered()!=selectorEntryOrder())return false;
+        return play.localStockRelativeMove(by,world.liveBorder(receipt.dimension()).bounds(),clearOfPlayers);
+    }
     boolean queueStockChunkResends(PreparedCohortService.Player receipt,List<calcite.world.ChunkPos> keys){
         bindOwner();
         if(entry==null||ticketWorld==null||stockInventory==null||!peerId().equals(receipt.id())

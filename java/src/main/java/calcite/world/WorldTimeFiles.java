@@ -566,28 +566,50 @@ final class WorldTimeFiles {
         default void beforeDirectorySync(int attempt,Path formerTemporary,Path target,byte[] exactRaw)throws IOException{}
     }
     private static final class RandomSequenceMove { boolean moved, syncing; }
+    static final class PendingRandomSequence {
+        private final Image before;
+        private final ExactRandomSequenceFile identity;
+        private final RandomSequenceParents parents;
+        private final byte[] intended;
+        private final CompoundTag state;
+        private final IOException refusal;
+        private PendingRandomSequence(Image before,ExactRandomSequenceFile identity,RandomSequenceParents parents,
+                byte[] intended,CompoundTag state,IOException refusal){
+            this.before=before;this.identity=identity;this.parents=parents;this.intended=intended;this.state=state;this.refusal=refusal;
+        }
+        byte[] intended(){return intended.clone();}
+        IOException refusal(){return refusal;}
+    }
+    record RandomSequenceSaveResult(Image saved,PendingRandomSequence pending){
+        static RandomSequenceSaveResult saved(Image image){return new RandomSequenceSaveResult(image,null);}
+        static RandomSequenceSaveResult deferred(PendingRandomSequence pending){return new RandomSequenceSaveResult(null,pending);}
+    }
 
     /** D2576 existing canonical RandomSequences only. Reissue one complete
      * saved file after its exact journal is durable and a refused move is
      * proven not to have changed either the old target or staged bytes. */
     static Image writeStockRandomSequenceData(Path world,Image source,CompoundTag data,StagedWitness ordinary,
             RandomSequenceJournal journal,RandomSequenceLease lease,RandomSequenceReissueWitness witness)throws IOException{
+        return writeStockRandomSequenceData(world,source,data,ordinary,journal,lease,witness,false).saved();
+    }
+    static RandomSequenceSaveResult writeStockRandomSequenceData(Path world,Image source,CompoundTag data,StagedWitness ordinary,
+            RandomSequenceJournal journal,RandomSequenceLease lease,RandomSequenceReissueWitness witness,boolean defer)throws IOException{
         Path target=world.resolve("data/minecraft/random_sequences.dat");
         byte[] encoded=AnvilCompression.GZIP.compress(savedDataBytes(source,data));
         if(!source.path().equals(target)||source.bytes()==null||!canonicalRandomSequence(source.bytes())||!canonicalRandomSequence(encoded))
-            return writeSingleSavedData(source,data,()->{},ordinary);
+            return RandomSequenceSaveResult.saved(writeSingleSavedData(source,data,()->{},ordinary));
         source.verifyWritable();
-        if(Arrays.equals(source.bytes(),encoded))return source;
+        if(Arrays.equals(source.bytes(),encoded))return RandomSequenceSaveResult.saved(source);
         var parent=RandomSequenceParents.capture(world);
         var prior=ExactRandomSequenceFile.capture(target,source.bytes());
-        if(parent==null||prior==null)return writeSingleSavedData(source,data,()->{},ordinary);
+        if(parent==null||prior==null)return RandomSequenceSaveResult.saved(writeSingleSavedData(source,data,()->{},ordinary));
         try(var firstOwner=OwnedRandomSequenceStage.create(target,encoded,parent)){
             var first=firstOwner.stage();var staged=firstOwner.identity();
             if(staged==null){
                 // No retry proof on a filesystem without file identity.
                 // Keep the existing ordinary saved-data publication.
                 var expected=first.image();if(!Arrays.equals(encoded,expected.bytes()))throw new IOException("staged random sequences changed");
-                source.verifyWritable();notifyStaged(ordinary,List.of(first));source.verifyWritable();first.publish(ignored->{});return expected;
+                source.verifyWritable();notifyStaged(ordinary,List.of(first));source.verifyWritable();first.publish(ignored->{});return RandomSequenceSaveResult.saved(expected);
             }
             lease.verify();parent.verify();prior.verify(target,source.bytes());source.verifyWritable();
             journal.durable(new Staged(target,first.temporary()),encoded);
@@ -611,11 +633,49 @@ final class WorldTimeFiles {
                     var retry=retryOwner.stage();var replacement=retryOwner.identity();
                     if(replacement==null)throw new IOException("restaged random sequences lack exact file identity");
                     verifyRandomSequenceRetry(first,staged,beforeIdentity,beforeRetry,encoded,parent,lease,firstMove.moved);
-                    publishRandomSequence(retry,replacement,beforeIdentity,beforeRetry,encoded,parent,lease,witness,retryOwner.move(),2);
+                    try{publishRandomSequence(retry,replacement,beforeIdentity,beforeRetry,encoded,parent,lease,witness,retryOwner.move(),2);}
+                    catch(IOException again){
+                        if(!defer)throw again;
+                        // Both actual owned temporary resources must close
+                        // cleanly before a pending file is admitted.
+                        return RandomSequenceSaveResult.deferred(pendingRandomSequence(retryOwner,beforeRetry,beforeIdentity,parent,encoded,data,lease,again));
+                    }
                 }catch(IOException again){again.addSuppressed(refused);throw again;}
             }
-            return new Image(target,encoded,SavedWorldWritePlan.digest(encoded));
+            return RandomSequenceSaveResult.saved(new Image(target,encoded,SavedWorldWritePlan.digest(encoded)));
         }
+    }
+
+    /** A later ordinary tick may retry only the previously proven single
+     * file. Journal verification is performed by the journal owner before
+     * calling this method; a newer state gets a fresh record before move. */
+    static RandomSequenceSaveResult retryPendingRandomSequence(PendingRandomSequence pending,CompoundTag latest,
+            RandomSequenceJournal journal,RandomSequenceLease lease,RandomSequenceReissueWitness witness)throws IOException{
+        lease.verify();pending.parents.verify();pending.identity.verify(pending.before.path(),pending.before.bytes());pending.before.verifyWritable();
+        var intended=latest.equals(pending.state)?pending.intended:AnvilCompression.GZIP.compress(savedDataBytes(pending.before,latest));
+        if(!canonicalRandomSequence(intended))throw new IOException("newer pending RNG state is not canonical");
+        // A partially created new temporary has no exact moved/staged
+        // proof. Preserve the existing owner fence for that failure.
+        try(var staged=OwnedRandomSequenceStage.create(pending.before.path(),intended,pending.parents)){
+            if(staged.identity()==null)throw new IOException("pending RNG reissue lost temporary identity");
+            lease.verify();pending.parents.verify();pending.identity.verify(pending.before.path(),pending.before.bytes());
+            if(!Arrays.equals(intended,pending.intended))journal.durable(new Staged(pending.before.path(),staged.stage().temporary()),intended);
+            try{publishRandomSequence(staged.stage(),staged.identity(),pending.identity,pending.before,intended,pending.parents,lease,witness,staged.move(),1);}
+            catch(IOException refused){return RandomSequenceSaveResult.deferred(pendingRandomSequence(staged,pending.before,pending.identity,pending.parents,intended,latest,lease,refused));}
+            return RandomSequenceSaveResult.saved(new Image(pending.before.path(),intended,SavedWorldWritePlan.digest(intended)));
+        }
+    }
+
+    private static PendingRandomSequence pendingRandomSequence(OwnedRandomSequenceStage failed,Image before,
+            ExactRandomSequenceFile beforeIdentity,RandomSequenceParents parents,byte[] raw,CompoundTag state,
+            RandomSequenceLease lease,IOException refusal)throws IOException{
+        var move=failed.move();
+        if(!RescueJournalFile.transientRefusal(refusal)||move.moved&&!move.syncing)throw refusal;
+        var current=move.moved?new Image(before.path(),raw,SavedWorldWritePlan.digest(raw)):before;
+        var currentIdentity=move.moved?failed.identity():beforeIdentity;
+        try{verifyRandomSequenceRetry(failed.stage(),failed.identity(),currentIdentity,current,raw,parents,lease,move.moved);}
+        catch(IOException changed){refusal.addSuppressed(changed);throw refusal;}
+        return new PendingRandomSequence(current,currentIdentity,parents,raw,state,refusal);
     }
 
     /** The exact retry's temporary must never remove an unrelated file

@@ -196,3 +196,54 @@ bytes. Forged/withdrawn/stale-marker/existing sidecar and own
 promotion refusals still hold. This closes only the
 shape-validated no-blending marked late-light family, not
 general late light processing or arbitrary old blending areas.
+
+### Earlier reached-target marked stages
+
+The shape-validated marked late owner previously required its retrogen
+marker to name SPAWN or FULL. Native `ChunkFormat.has_features` also
+admits the earlier INIT and LIGHT target, whose already-decorated
+parked data is a valid feature border. The marker remains valid only
+while the physically saved status is strictly below that target. In
+particular a marked FEATURES save cannot itself target FEATURES.
+Neither an earlier target nor a reached marker grants authority over
+the old column's own initial-mob processing (`has_spawned` is false
+for both targets), post-processing, lighting, or promotion.
+
+The native `parked_with` status calculation is
+`max(part_way_status(decorated), saved_status, newest.status)`. It
+writes the retained marker only when that result is strictly below
+its target. The sole newly admitted marker removal in this bounded
+unlit adjacent owner is an initially marked FEATURES source targeting
+INIT whose independently newer physical body is exactly
+INITIALIZE_LIGHT, without the marker. Arbitrary marker alteration,
+premature removal, retention at target, or changed unowned metadata
+still fails the storage CAS. The marker-free latest body must pass the
+same typed terrain, biome, height, queue, light array and empty
+structure/entity checks. No saved neighbor is advanced by this owner.
+
+`java/tools/reference/reproduce-marked-late-stage.sh` extracts the
+pinned native status methods, `parked_with` status and marker branch,
+and exact native builtin stage names; it independently executes five
+transition rows with the native compiler. The row output SHA-256 is
+`01ed05eeb4e43fd5c13389ce4febb08a9aa01acc6f1a808a9f60df5d3474c816`.
+`MarkedLateEarlyRetrogenTest` exercises these same five physical cases:
+
+| Initial | Target | Latest | Marker in latest | Border raw bytes |
+| --- | --- | --- | --- | ---: |
+| FEATURES | LIGHT | INIT | yes | 24,458 |
+| FEATURES | LIGHT | FEATURES | yes | 24,450 |
+| INIT | LIGHT | INIT | yes | 24,458 |
+| FEATURES | INIT | FEATURES | yes | 24,461 |
+| FEATURES | INIT | INIT | no | 34,637 |
+
+The final case starts with the previous independently checked five raw
+saved light arrays and a latest source that contains none; the native
+whole-cut fallback restores those arrays and both boundary rows while
+leaving its exact reached-marker absence unchanged. Every pair uses the
+same 34,953-byte fresh stock center, the independently captured 39
+above-zero native changes, exact native terrain/biome/height/mark rows,
+223 physically unchanged FULL slots, and byte-identical cold reopen.
+No owner mob/feature/lighting processing, sidecar creation or new
+promotion was enabled. Wrong marker transitions and the previous forged
+receipt, withdrawal, stale marker and physical POI/entity sidecar
+refusal controls remain active.

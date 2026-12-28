@@ -1,0 +1,206 @@
+package calcite.world;
+
+// MIT Calcite plugin/directory_inspect.calx end_record/layout/contents.
+// Bounded explicit local artifact checks, not a directory service or upload.
+import calcite.data.JsonReader;
+import calcite.plugin.CalciteV1ResourcePreview;
+import calcite.plugin.LegacyBundle;
+import java.io.*;
+import java.nio.*;
+import java.nio.channels.FileChannel;
+import java.nio.charset.*;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.*;
+import java.util.*;
+import java.util.zip.*;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+public final class LocalDirectoryBundlePreflight {
+    private LocalDirectoryBundlePreflight(){}
+    public static final long UPLOAD_MAX=134217728L;
+    public static final int ENTRIES_MAX=8192,DIRECTORY_MAX=2097152,METADATA_MAX=16384,PROBLEMS_MAX=100;
+    private static final int PIECE=65536;
+    public record Inspection(int files,long packed,long raw,String sha256,List<String> problems,int omittedProblems) {}
+    private record Entry(String name,LocalPluginBundleBuilder.Row row,long data) {}
+    private static final class Problems {
+        final List<String> found=new ArrayList<>();int omitted;
+        void add(String message){if(found.size()<PROBLEMS_MAX)found.add(message);else omitted++;}
+    }
+    private static long u32(ByteBuffer b,int at){return Integer.toUnsignedLong(b.getInt(at));}
+    private static int u16(ByteBuffer b,int at){return Short.toUnsignedInt(b.getShort(at));}
+    private static byte[] bytes(ByteBuffer b){byte[] out=new byte[b.remaining()];b.get(out);return out;}
+    private static void equal(ByteBuffer actual,ByteBuffer expected,String label)throws IOException{
+        if(!actual.equals(expected))throw new IOException("noncanonical "+label);
+    }
+    private static ByteBuffer at(FileChannel in,long position,int length)throws IOException{
+        if(length<0||position<0||position>in.size()||length>in.size()-position)throw new IOException("truncated bundle layout");
+        var b=ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
+        read(in,position,b);return b.flip();
+    }
+    private static void read(FileChannel in,long position,ByteBuffer b)throws IOException{
+        while(b.hasRemaining()){int n=in.read(b,position);if(n<=0)throw new IOException("truncated bundle data");position+=n;}
+    }
+    private static BasicFileAttributes attrs(Path p)throws IOException{return Files.readAttributes(p,BasicFileAttributes.class,NOFOLLOW_LINKS);}
+    private static boolean same(BasicFileAttributes a,BasicFileAttributes b){
+        return b.isRegularFile()&&a.size()==b.size()&&a.lastModifiedTime().equals(b.lastModifiedTime())&&Objects.equals(a.fileKey(),b.fileKey());
+    }
+    private static void parents(Path p)throws IOException{
+        for(;p!=null;p=p.getParent())if(!Files.isDirectory(p,NOFOLLOW_LINKS))throw new IOException("expected a real local directory: "+p);
+    }
+    private static long localEntryMax(String name){
+        return name.equals("plugin.toml")||name.equals("pack.mcmeta")?LegacyBundle.MANIFEST_MAX:LegacyBundle.ENTRY_MAX;
+    }
+    private static void nativeName(String name)throws IOException{
+        if(name.startsWith("native/")&&(name.indexOf('/',7)>=0||!(name.endsWith(".so")||name.endsWith(".dll")||name.endsWith(".dylib"))))
+            throw new IOException("invalid direct native library entry: "+name);
+    }
+    private static boolean listed(String name){
+        return name.equals("plugin.toml")||name.equals("plugin.wasm")||name.equals("pack.mcmeta")
+                ||name.startsWith("native/")||name.startsWith("src/")||name.startsWith("data/")||name.startsWith("assets/");
+    }
+    private static void names(List<Entry> entries)throws IOException{
+        var seen=new HashSet<String>();var dirs=new HashMap<String,String>();
+        for(var e:entries){
+            String n=e.name;
+            if(!seen.add(n.toLowerCase(Locale.ROOT)))throw new IOException("bundle duplicate or case clash: "+n);
+            for(int s=n.indexOf('/');s>=0;s=n.indexOf('/',s+1)){
+                String p=n.substring(0,s);String previous=dirs.putIfAbsent(p.toLowerCase(Locale.ROOT),p);
+                if(previous!=null&&!previous.equals(p))throw new IOException("bundle folder case clash: "+p);
+            }
+        }
+        for(String n:seen)if(dirs.containsKey(n))throw new IOException("bundle file/folder clash: "+n);
+    }
+    private static MessageDigest sha(){
+        try{return MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
+    }
+    private static String utf8(byte[] raw)throws CharacterCodingException{
+        return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(raw)).toString();
+    }
+    private static boolean packMeta(byte[] raw){
+        try{return JsonReader.parseTree(utf8(raw)) instanceof Map<?,?> m&&m.get("pack") instanceof Map<?,?>;}
+        catch(CharacterCodingException|IllegalArgumentException invalid){return false;}
+    }
+
+    private static List<Entry> layout(FileChannel file,ByteBuffer central,int count,long directory,Problems problems)throws IOException{
+        var entries=new ArrayList<Entry>(count);long next=0,raw=0;int p=0;boolean manifest=false;
+        for(int i=0;i<count;i++){
+            if(p>central.limit()-46||u32(central,p)!=0x02014b50L)throw new IOException("central directory has fewer records than declared");
+            int n=u16(central,p+28);
+            if(n==0||n>200||n>central.limit()-p-46)throw new IOException("invalid central entry name length");
+            var nameBytes=bytes(central.slice(p+46,n));
+            String name=utf8(nameBytes);
+            if(name.endsWith("/")||CalciteV1ResourcePreview.nameFault(name).isPresent())throw new IOException("invalid canonical bundle file name: "+name);
+            int method=u16(central,p+10);long crc=u32(central,p+16),packed=u32(central,p+20),size=u32(central,p+24);
+            var row=new LocalPluginBundleBuilder.Row(nameBytes,method,crc,packed,size,next);
+            equal(central.slice(p,46+n),LocalPluginBundleBuilder.central(row),"central record: "+name);
+            if(method==0&&packed!=size||method==8&&(size==0||packed>=size)||method!=0&&method!=8)
+                throw new IOException("unsupported method or noncanonical entry sizes: "+name);
+            if(next>directory||30L+n>directory-next)throw new IOException("local header overlaps central directory");
+            long data=next+30+n;
+            if(packed>directory-data)throw new IOException("entry overlaps central directory: "+name);
+            equal(at(file,next,30+n),LocalPluginBundleBuilder.local(row),"local header: "+name);
+            if(size>localEntryMax(name)||size>UPLOAD_MAX-raw)throw new IOException("directory raw or per-entry size limit: "+name);
+            raw+=size;
+            if(name.equals("plugin.toml")){
+                if(size>METADATA_MAX)throw new IOException("plugin.toml exceeds 16 KiB directory limit");
+                manifest=true;
+            }
+            nativeName(name);
+            if(!listed(name))problems.add("file is not a listed bundle part: "+name);
+            entries.add(new Entry(name,row,data));next=data+packed;p+=46+n;
+        }
+        if(p!=central.limit()||next!=directory)throw new IOException("bytes are not covered by canonical bundle records");
+        if(!manifest)throw new IOException("bundle has no plugin.toml");
+        names(entries);return entries;
+    }
+
+    /** Validate exactly the associated packed extent and inflated count/CRC.
+     * Stream compressed bytes into the same overall checked SHA-256 in
+     * physical file order. No payload is extracted or executed. */
+    private static void contents(FileChannel file,Entry e,MessageDigest archive,byte[] input,byte[] plain,Problems problems)throws IOException{
+        var row=e.row;
+        var local=at(file,row.offset(),30+row.name().length);
+        equal(local,LocalPluginBundleBuilder.local(row),"local header read: "+e.name);
+        archive.update(local);
+        boolean metadata=e.name.equals("plugin.toml")||e.name.equals("pack.mcmeta");
+        var kept=metadata&&row.size()<=METADATA_MAX?new ByteArrayOutputStream((int)row.size()):null;
+        var crc=new CRC32();long consumed=0,inflated=0;
+        if(row.method()==0){
+            while(consumed<row.packed()){
+                int n=(int)Math.min(input.length,row.packed()-consumed);
+                read(file,e.data+consumed,ByteBuffer.wrap(input,0,n));consumed+=n;inflated+=n;
+                archive.update(input,0,n);crc.update(input,0,n);if(kept!=null)kept.write(input,0,n);
+            }
+        }else{
+            var zip=new Inflater(true);
+            try{
+                while(!zip.finished()){
+                    if(zip.needsInput()){
+                        if(consumed==row.packed())throw new IOException("truncated deflate data: "+e.name);
+                        int n=(int)Math.min(input.length,row.packed()-consumed);
+                        read(file,e.data+consumed,ByteBuffer.wrap(input,0,n));consumed+=n;
+                        archive.update(input,0,n);zip.setInput(input,0,n);
+                    }
+                    int n=zip.inflate(plain);
+                    if(n>row.size()-inflated)throw new IOException("entry inflates past declared size: "+e.name);
+                    inflated+=n;crc.update(plain,0,n);if(kept!=null)kept.write(plain,0,n);
+                    if(n==0&&!zip.finished()&&(zip.needsDictionary()||!zip.needsInput()))
+                        throw new IOException("broken deflate stream: "+e.name);
+                }
+                if(consumed!=row.packed()||zip.getRemaining()!=0)throw new IOException("trailing bytes inside compressed extent: "+e.name);
+            }catch(DataFormatException invalid){throw new IOException("broken deflate stream: "+e.name,invalid);}
+            finally{zip.end();}
+        }
+        if(inflated!=row.size()||crc.getValue()!=row.crc())throw new IOException("entry size or CRC differs: "+e.name);
+        if(e.name.equals("plugin.toml"))utf8(kept.toByteArray()); // structural only, not a TOML parser
+        if(e.name.equals("pack.mcmeta")){
+            // Native reports 16 KiB oversize as a problem after the local
+            // 1 MiB file bound. Even with a problem it checks the whole CRC.
+            if(kept==null)problems.add("pack.mcmeta exceeds 16 KiB directory limit");
+            else if(!packMeta(kept.toByteArray()))problems.add("pack.mcmeta is not a JSON object with a pack object");
+        }
+    }
+
+    public static Inspection inspect(Path archive)throws IOException {
+        Path path=Objects.requireNonNull(archive).toAbsolutePath().normalize();
+        if(path.getFileName()==null||!path.getFileName().toString().endsWith(".calcite"))throw new IOException("expected a local .calcite file");
+        parents(path.getParent());var before=attrs(path);
+        if(!before.isRegularFile()||before.size()<22||before.size()>UPLOAD_MAX)throw new IOException("local bundle is not a regular ZIP within 128 MiB");
+        var problems=new Problems();var digest=sha();
+        try(var file=FileChannel.open(path,StandardOpenOption.READ,NOFOLLOW_LINKS)){
+            long size=before.size(),endAt=size-22;
+            if(file.size()!=size||!same(before,attrs(path)))throw new IOException("local bundle changed before inspection");
+            var end=at(file,endAt,22);
+            if(u32(end,0)!=0x06054b50L)throw new IOException("missing canonical ZIP end record");
+            int count=u16(end,10);long directoryBytes=u32(end,12),directory=u32(end,16);
+            equal(end,LocalPluginBundleBuilder.end(count,directoryBytes,directory),"end record");
+            if(count>ENTRIES_MAX||directoryBytes>DIRECTORY_MAX)throw new IOException("directory entry count or central size exceeds native limit");
+            if(directory>endAt||directoryBytes!=endAt-directory)throw new IOException("central directory extent is invalid");
+            var central=at(file,directory,(int)directoryBytes);
+            var entries=layout(file,central,count,directory,problems);
+            byte[] input=new byte[PIECE],plain=new byte[PIECE];long raw=0;
+            for(var entry:entries){contents(file,entry,digest,input,plain,problems);raw+=entry.row.size();}
+            equal(at(file,directory,(int)directoryBytes),central,"central directory reread");
+            equal(at(file,endAt,22),end,"end record reread");
+            digest.update(central);digest.update(end);
+            parents(path.getParent());
+            if(file.size()!=size||!same(before,attrs(path)))throw new IOException("local bundle changed during inspection");
+            return new Inspection(count,size,raw,HexFormat.of().formatHex(digest.digest()),List.copyOf(problems.found),problems.omitted);
+        }
+    }
+    public static int run(String[] args){
+        if(args.length!=2){System.err.println("Usage: --inspect-plugin-upload LOCAL_CALCITE");return 2;}
+        try{
+            var r=inspect(Path.of(args[1]));
+            System.out.printf(Locale.ROOT,"Local directory structural check: %d files / %d raw bytes / %d ZIP bytes / SHA-256 %s%n",
+                    r.files,r.raw,r.packed,r.sha256);
+            for(String p:r.problems)System.out.println("Directory problem: "+p);
+            if(r.omittedProblems>0)System.out.println("More directory problems: "+r.omittedProblems);
+            System.out.println("Structural bytes only; manifest semantics, code safety and directory approval not checked. No upload.");
+            return r.problems.isEmpty()?0:1;
+        }catch(IOException|IllegalArgumentException invalid){System.err.println("Local directory structural check refused: "+invalid.getMessage());return 1;}
+    }
+}

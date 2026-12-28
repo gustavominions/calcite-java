@@ -138,9 +138,9 @@ public final class StockDataCommands {
         try{
             Tag data=read(q.id);Tag result=data;
             if(q.path!=null){
-                var found=StockStoragePath.findRequired(data,q.path);
-                if(found.size()!=1)return outcome(false,0,true,"commands.data.get.multiple");
-                result=found.getFirst();
+                var found=StockStoragePath.singleRequired(data,q.path);
+                if(found.count()!=1)return outcome(false,0,true,"commands.data.get.multiple");
+                result=found.value();
             }
             if(q.scale!=null){
                 Double n=numberValue(result);
@@ -171,7 +171,6 @@ public final class StockDataCommands {
             throw new IllegalArgumentException("invalid SNBT");
         return parsed.orElseThrow().value();
     }
-    private static List<Tag> find(Tag tag,String path) {return StockStoragePath.find(tag,path);}
     private static TranslatableText.Text shown(Tag tag){return text(CommandSnbtPrefix.print(tag));}
     private static TranslatableText.Text pretty(Tag tag){return new TranslatableText.Text(StockNbtPretty.render(tag));}
     private static Double numberValue(Tag tag){
@@ -215,9 +214,9 @@ public final class StockDataCommands {
                 data=playerData(selected.getFirst());
             } else return Optional.empty();
             if(path!=null) {
-                var values=find(data,path);
-                if(values.size()!=1)return Optional.empty();
-                data=values.getFirst();
+                var values=StockStoragePath.single(data,path);
+                if(values.count()!=1)return Optional.empty();
+                data=values.value();
             }
             return data instanceof CompoundTag compound?Optional.of(compound):Optional.empty();
         } catch(IllegalArgumentException | StockPlayerSelectors.UnsupportedOption invalid) {
@@ -237,8 +236,8 @@ public final class StockDataCommands {
             if(!verb.equals("get"))return reply(true,true,"commands.data.entity.invalid");
             Tag data=playerData(target);String path=in.more()?in.take():null;
             if(path!=null) {
-                var found=StockStoragePath.findRequired(data,path);
-                if(found.size()!=1)return reply(true,true,"commands.data.get.multiple");data=found.getFirst();
+                var found=StockStoragePath.singleRequired(data,path);
+                if(found.count()!=1)return reply(true,true,"commands.data.get.multiple");data=found.value();
             }
             if(in.more()) {
                 double scale=Double.parseDouble(in.take());
