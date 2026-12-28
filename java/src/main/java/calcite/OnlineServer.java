@@ -464,25 +464,40 @@ final class OnlineServer {
                     listener.withLocalTransportGate(holder::verifyNetworkGate);
                 }
                 if(localPack!=null)localPack.bind(listener);
-                var replacement=localPack==null?null:opts.nextPluginPack!=null?localPack.prepareReplacement(opts.nextPluginPack,opts.nextPluginPackSha1):
-                        opts.removePluginPack?localPack.prepareRemoval():null;
+                var replacement=localPack==null?null:opts.nextPluginPack!=null?localPack.prepareReplacementAsync(opts.nextPluginPack,opts.nextPluginPackSha1):
+                        opts.removePluginPack?localPack.prepareRemovalAsync():null;
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 boolean localRefresh=holder!=null&&(localRegistryRefresh(opts)||replacement!=null);
                 boolean localReload=holder!=null&&localPluginReload(opts);
                 var observer = new PreparedCohortService.AfterTick() {
-                    private boolean refreshRound,reloadRound,reloadProcessed;
+                    private boolean refreshRound,reloadRound,reloadProcessed,packRefreshRequested,packRefreshFinished;
+                    private calcite.wire.LocalPluginPack.Replacement preparedPack;
                     public boolean enablesSameStockRegistryRefresh(){return localRefresh||localReload;}
                     public void beforeTick(long tick){
-                        refreshRound=localRefresh&&holder.takeRegistryRefresh();
+                        boolean requested=localRefresh&&holder.takeRegistryRefresh();
+                        refreshRound=replacement==null&&requested;
+                        if(replacement!=null&&!packRefreshFinished){
+                            if(requested)System.out.println("Local pack refresh requested; waiting for worker and roster.");
+                            packRefreshRequested|=requested;
+                            if(packRefreshRequested&&replacement.isDone())try{
+                                preparedPack=replacement.join();refreshRound=true;
+                            }catch(java.util.concurrent.CompletionException failed){
+                                packRefreshFinished=true;packRefreshRequested=false;
+                                System.err.println("Local pack refresh refused: "+failed.getCause().getMessage());
+                            }
+                        }
                         reloadRound=localReload&&holder.takePluginReload();reloadProcessed=false;
                     }
                     public boolean requestsSameStockRegistryRefresh(long tick,PreparedCohortService.Player peer){return refreshRound||reloadRound;}
                     public boolean requiresFullStockRegistryRoster(){return reloadRound||refreshRound&&replacement!=null;}
+                    public boolean allowsEmptyStockRegistryRefresh(){return refreshRound&&preparedPack!=null;}
                     public boolean prepareSameStockRegistryRefresh(List<PreparedCohortService.Player> roster){
                         if(!reloadRound){
                             if(replacement==null)return true;
-                            try{return replacement.commit();}
+                            packRefreshRequested=false;packRefreshFinished=true;
+                            try{boolean changed=preparedPack!=null&&preparedPack.commit();if(changed)System.out.println("Local pack refresh applied.");return changed;}
                             catch(IOException failed){System.err.println("Local pack refresh refused: "+failed.getMessage());return false;}
+                            finally{preparedPack=null;}
                         }
                         reloadProcessed=true;
                         String id=opts.plugins.keySet().iterator().next();
@@ -886,6 +901,7 @@ final class OnlineServer {
                                 &&save.coalesceJournaledOrdinaryRegionSync())
                             System.out.println("sync-chunk-writes=false: journaled inline ordinary terrain and stationary stock item region passes use one final sync; other writes remain synchronous");
                         scoreboard.set(StockScoreboardCommands.open(save));
+                        factory.prepareStartupReads(save);
                         dataCommands.bind(save);
                         commandFeedback.set(save.commandFeedback());
                         commandWorld.set(new StockPlayerCommands.World(save.commandSeed(),save.metadata().difficulty().name()));

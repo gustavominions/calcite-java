@@ -47,6 +47,39 @@ final class SceneStructureIndex {
         }
         return new Index(starts,refs);
     }
+    /** Native render.scene's elsewhere.pop: newest encountered region first,
+     * then its last owner, then earlier owners in original order. Grouping
+     * by last encounter avoids a repeated scan of the remaining coordinates. */
+    static List<ChunkPos> outsideOrder(Collection<ChunkPos> encounter){
+        var regions=new LinkedHashMap<ChunkPos,ArrayList<ChunkPos>>();
+        for(var pos:new LinkedHashSet<>(encounter)){
+            var region=new ChunkPos(pos.regionX(),pos.regionZ());
+            var group=regions.remove(region);
+            if(group==null)group=new ArrayList<>();
+            group.add(pos);regions.put(region,group);
+        }
+        var ordered=new ArrayList<ChunkPos>(encounter.size());
+        for(var group:regions.sequencedValues().reversed()){
+            ordered.add(group.getLast());
+            for(int i=0;i<group.size()-1;i++)ordered.add(group.get(i));
+        }
+        return List.copyOf(ordered);
+    }
+    /** Native found(...).pop observes each region's asked positions in
+     * reverse while regions themselves retain north/west ordering. */
+    static List<ChunkPos> referencedOutside(List<ChunkPos> drawing,Map<ChunkPos,List<Reference>> refs){
+        var inside=new HashSet<>(drawing);var reached=new HashSet<Reference>();
+        var encounter=new LinkedHashSet<ChunkPos>();
+        for(int from=0;from<drawing.size();){
+            var first=drawing.get(from);int end=from+1;
+            while(end<drawing.size()&&drawing.get(end).regionX()==first.regionX()
+                    &&drawing.get(end).regionZ()==first.regionZ())end++;
+            for(int i=end-1;i>=from;i--)for(var ref:refs.getOrDefault(drawing.get(i),List.of()))
+                if(reached.add(ref)&&!inside.contains(ref.owner()))encounter.add(ref.owner());
+            from=end;
+        }
+        return outsideOrder(encounter);
+    }
     static List<Start> reaching(Index index,ChunkPos owner,Set<Reference> reached){
         return index.starts.stream().filter(s->reached.contains(new Reference(s.id,owner))).toList();
     }

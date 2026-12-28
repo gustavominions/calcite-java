@@ -57,6 +57,7 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
     private final ManagedProviderRealm.QueueStamp stamp;
     private final ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor(r->Thread.ofPlatform().daemon().name("managed-provider-saver").unstarted(r));
     private final LinkedHashMap<Key,Packed> aside=new LinkedHashMap<>();
+    private final ManagedProviderRealm.BatchPolicy policy=new ManagedProviderRealm.BatchPolicy();
     private long packedBytes,completedPasses,nextDue;
     private int waitSeconds=1,journaled;
     private String refusal;
@@ -69,6 +70,8 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
     }
     String owner(){return owner;}String dimension(){return dimension;}CompoundTag request(){return request;}
     Path journal(){return journal;}PluginHost host(){return host;}ManagedProviderRealm.QueueStamp stamp(){return stamp;}
+    ManagedProviderRealm.BatchPolicy policy(){return policy;}
+    public Map<Kind,Integer> checkpointLimits(){synchronized(save){return policy.snapshot();}}
     void start(){timer.scheduleWithFixedDelay(()->{
         synchronized(save){if(!closed)try{drain(false);}catch(IOException|RuntimeException failure){refused(failure,false);}}
     },1,1,TimeUnit.SECONDS);}
@@ -104,8 +107,17 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
             // Existing journal owner performs one exact preflight, sync and provider batch.
             try{save.queuedProviderWrite(this,requested,false);source(List.of());return new Offer(Stage.PHYSICAL,requested.size(),packedBytes);}
             catch(IOException failure){
-                var after=source(requested.stream().map(ManagedProviderRealm.Edit::key).toList());if(!published(requested,after))throw failure;
-                refusal=failure.getMessage();schedule();return new Offer(Stage.JOURNALED,requested.size(),packedBytes);
+                var after=source(List.of());if(!published(requested,after))throw failure;
+                // A fault can stop a native checkpoint between complete adaptive frames. The
+                // exact journal owns its prefix; keep the remaining offered records packed in
+                // their original revision order, rather than acknowledging an unwritten suffix.
+                var remainder=new LinkedHashMap<Key,Packed>();long charge=0;
+                for(var edit:requested)if(!after.pending().containsKey(edit.key())){
+                    var packed=Packed.of(edit);charge+=packed.charge();if(charge>PACKED_LIMIT)throw new IOException("checkpoint suffix exceeds packed quota",failure);
+                    remainder.put(edit.key(),packed);
+                }
+                aside.putAll(remainder);packedBytes=charge;refusal=failure.getMessage();schedule();
+                return new Offer(aside.isEmpty()?Stage.JOURNALED:Stage.PACKED_ASIDE,requested.size(),packedBytes);
             }
         }
         before=source(keys);
@@ -141,9 +153,6 @@ public final class ManagedProviderSaveQueue implements AutoCloseable {
         var asked=new HashMap<Key,ManagedProviderRealm.Edit>();for(var edit:offered)asked.put(edit.key(),edit);
         for(var row:after.pending().values()){
             var edit=asked.get(row.key());if(edit==null||!edit.payload().equals(row.payload())||!edit.base().equals(after.bases().get(row.key())))return false;
-        }
-        for(var edit:offered)if(!after.pending().containsKey(edit.key())){
-            var physical=after.physical().get(edit.key());if(physical==null||!physical.revision().equals(edit.base())||!physical.payload().equals(edit.payload()))return false;
         }
         return true;
     }

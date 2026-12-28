@@ -29,6 +29,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Objects;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -157,6 +158,23 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         };
     }
 
+    private record StartupReads(SavedWorldStart owner,Map<String,StockWorldGeneration> generators,
+            calcite.pack.ServerFunctions functions) {}
+    private StartupReads startupReads;
+    /** Native D2670: actually perform dependency-independent decode and generator
+     * selection while the accepted first level writer may still be on disk.
+     * The later clock/storage owner must pass the ordinary first-save fence;
+     * these factory inputs convey no file write permission. */
+    void prepareStartupReads(SavedWorldStart save)throws IOException{
+        if(!save.metadata().initialized())return;
+        if(startupReads!=null){
+            if(startupReads.owner()!=save)throw new IOException("startup read plan belongs to another save");
+            return;
+        }
+        var generators=save.prepareStockGenerations(surfaces,carvers,facts,structures);
+        startupReads=new StartupReads(save,generators,calcite.pack.ServerFunctions.load(save.dataPacks()));
+    }
+
     @Override public PreparedCohortService.TicketedWorld open(SavedWorldStart save) throws IOException {
         return open(save,null);
     }
@@ -165,9 +183,12 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         final var metadataLane=replaySeeds==null?storage:null;
         save.bindSavedStructureAssets(structures.assets());
         save.initializeStockSpawn(surfaces,carvers,facts,structures,ticks);
+        prepareStartupReads(save);
+        var reads=java.util.Objects.requireNonNull(startupReads,"initialized stock startup read plan");
+        startupReads=null;
         var clockSave = save.prepareStockClockSave();
         var rules = save.stockGameRules();
-        var functions = save.prepareFunctionHolds(calcite.pack.ServerFunctions.load(save.dataPacks()),selectedFunctionHold,replaySeeds!=null);
+        var functions = save.prepareFunctionHolds(reads.functions(),selectedFunctionHold,replaySeeds!=null);
         var scheduleSave = save.prepareStockFunctionSchedule();
         var sequenceSave=save.prepareStockRandomSequences();
         final boolean deferredSequences=metadataLane!=null&&replaySeeds==null&&sequenceSave.enableOrdinaryPeriodicRetry();
@@ -194,7 +215,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
                     :replaySeeds.levelSeed(dimension,()->levelSeeds.applyAsLong(dimension));
             RandomGenerator levelRandom=new StockLevelRandom(runtimeSeed);
             levelRandoms.put(dimension,levelRandom);
-            var generation = save.stockGeneration(dimension, surfaces, carvers, facts, structures);
+            var generation = Objects.requireNonNull(reads.generators().get(dimension),"stock startup generator");
             specs.add(new TicketedStockWorld.Spec(generation, ticks, owner -> {
                 // Effects with no client transport remain local until an audience is bound.
                 var soundSeeds=publications.soundSeeds(dimension);

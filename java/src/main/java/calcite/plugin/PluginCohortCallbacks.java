@@ -230,6 +230,7 @@ public final class PluginCohortCallbacks implements PreparedCohortService.AfterT
     @Override public boolean enablesSameStockRegistryRefresh(){return next.enablesSameStockRegistryRefresh();}
     @Override public boolean requestsSameStockRegistryRefresh(long tick,PreparedCohortService.Player player){return next.requestsSameStockRegistryRefresh(tick,player);}
     @Override public boolean requiresFullStockRegistryRoster(){return next.requiresFullStockRegistryRoster();}
+    @Override public boolean allowsEmptyStockRegistryRefresh(){return next.allowsEmptyStockRegistryRefresh();}
     @Override public boolean prepareSameStockRegistryRefresh(List<PreparedCohortService.Player> roster){return next.prepareSameStockRegistryRefresh(roster);}
     @Override public boolean continuePlaying(long tick,List<PreparedCohortService.Player> players)throws IOException{
         return continuePlaying(tick,players,false);

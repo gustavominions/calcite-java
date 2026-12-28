@@ -123,8 +123,14 @@ final class SavedMapColors {
         } catch(IOException e){throw new ExceptionInInitializerError(e);}
     }
     static int stateNumber(int state){return STATES[state]&255;}
+    /** Native datafix.namespaced, used by the detached render palette only. */
+    static String namespaced(String name){
+        if(name.equals("DUMMY"))return name;
+        int colon=name.indexOf(':');
+        return colon<0?"minecraft:"+name:colon==0?"minecraft"+name:name;
+    }
     static int biome(String name){
-        String key=name.contains(":")?name:"minecraft:"+name;
+        String key=namespaced(name);
         Integer color=BIOMES.get(key);return color==null?named(key):color;
     }
     static int height(int y){

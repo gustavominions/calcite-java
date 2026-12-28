@@ -100,6 +100,52 @@ public final class StockGeneratorCheckerTest {
         }
         System.out.println("semantic palette layout, first block/biome, sorted full NBT part and ordered entity comparisons");
     }
+    private static ChunkSectionNbt literalSection(int y,Tag before,Tag after,int changedAt,boolean biome){
+        int bits=biome?1:4;var indices=new BitStorage(bits,4096);indices.set(changedAt,1);
+        // Use logical mixed-list encoding, just as real saved palettes may.
+        var container=new CompoundTag(Map.of("palette",ChunkSidecarNbt.mixedList(List.of(before,after)),
+                "data",new LongArrayTag(indices.words())));
+        return new ChunkSectionNbt(new CompoundTag(Map.of("Y",new ByteTag((byte)y),biome?"biomes":"block_states",container)));
+    }
+    private static void rawPaletteDifference()throws IOException{
+        var stone=id("stone");
+        var raw1=new CompoundTag(Map.of("id",stone,"properties",new CompoundTag(Map.of("literal",new StringTag("a")))));
+        var raw2=new CompoundTag(Map.of("properties",new CompoundTag(Map.of("literal",new StringTag("b"))),"id",stone));
+        // Both are detached literal labels, not a request to register or load
+        // a new state. The real native checker compares their SNBT as saved.
+        int at=(7<<8)|(9<<4)|11;
+        var a=doc(List.of(literalSection(-4,stone,raw1,at,false)),Map.of());
+        var b=doc(List.of(literalSection(-4,stone,raw2,at,false)),Map.of());
+        var d=GeneratorChunkDifference.difference(a,b).orElseThrow();
+        check(d.kind()==GeneratorChunkDifference.Kind.BLOCK&&d.at().equals(new BlockPos(P.x()*16+11,-57,P.z()*16+9))
+                &&d.before().equals("{id:\"minecraft:stone\",properties:{literal:\"a\"}}")
+                &&d.after().equals("{id:\"minecraft:stone\",properties:{literal:\"b\"}}"),"native detached literal label diagnostic "+d);
+        // The native literal case also ignores compound field order.
+        var reordered=new LinkedHashMap<String,Tag>();reordered.put("properties",raw1.children().get("properties"));reordered.put("id",stone);
+        var same=doc(List.of(literalSection(-4,stone,new CompoundTag(reordered),at,false)),Map.of());
+        check(GeneratorChunkDifference.difference(a,same).isEmpty(),"compound ordering leaked into raw palette equality");
+        // Keep full current biome coverage: this cell is above the first 64
+        // cells and would be missed by the legacy quart-only view.
+        var plains=id("plains");int high=(14<<8)|(12<<4)|15;
+        var biomeA=doc(List.of(literalSection(-4,plains,id("desert"),high,true)),Map.of());
+        var biomeB=doc(List.of(literalSection(-4,plains,id("forest"),high,true)),Map.of());
+        var biome=GeneratorChunkDifference.difference(biomeA,biomeB).orElseThrow();
+        check(biome.kind()==GeneratorChunkDifference.Kind.BIOME&&biome.at().equals(new BlockPos(P.x()*16+15,-50,P.z()*16+12)),
+                "full modern biome first difference");
+        // Actual physical scratch comparer, same position and native scan order.
+        var root=Files.createTempDirectory("raw-checker-palettes");
+        try{
+            var first=Files.createDirectory(root.resolve("first"));var second=Files.createDirectory(root.resolve("second"));
+            try(var file=AnvilRegionFile.open(first,P.regionX(),P.regionZ(),true)){a.writeTo(file,AnvilCompression.DEFLATE,0);}
+            try(var file=AnvilRegionFile.open(second,P.regionX(),P.regionZ(),true)){b.writeTo(file,AnvilCompression.DEFLATE,0);}
+            var old=new StockGeneratorChecker.SavedRun(first,new StockGeneratorChecker.Done(new StockGeneratorChecker.Run(1,false),1,1),Map.of(),Map.of());
+            var now=new StockGeneratorChecker.SavedRun(second,new StockGeneratorChecker.Done(new StockGeneratorChecker.Run(2,true),1,1),Map.of(),Map.of());
+            var compared=StockGeneratorChecker.compare(old,now,List.of(P));
+            check(compared!=null&&compared.at().equals(d.at())&&compared.before().equals(d.before())&&compared.after().equals(d.after()),"physical native label mismatch");
+        }finally{try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(f);}}
+        System.out.println("raw native saved palette names, first differing compound label, order-independent SNBT, late modern biome, and physical MCA compare");
+    }
+
     private static void physicallySave(Path folder,ChunkPos pos,boolean changed)throws IOException{
         Files.createDirectories(folder);
         var b=ChunkNbtDocument.createFull(pos,-4);
@@ -234,7 +280,7 @@ public final class StockGeneratorCheckerTest {
         if(nativeSource!=null)System.out.println("6/6 independently native-exact saved terrain, biomes, heights, ordered post/ticks, starts and full ordered block entity/entity metadata");
     }
     public static void main(String[] args)throws Exception{
-        planning();scan();
+        planning();scan();rawPaletteDifference();
         String fixtureOut=System.getenv("CALCITE_CHECK_GENERATOR_FIXTURE_OUT"),nativeSource=System.getenv("CALCITE_TEST_NATIVE_STRUCTURE_SCENE_WITNESS");
         differences(fixtureOut==null?null:Path.of(fixtureOut));
         actual(nativeSource==null?null:Path.of(nativeSource));

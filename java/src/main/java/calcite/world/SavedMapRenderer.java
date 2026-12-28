@@ -140,7 +140,7 @@ public final class SavedMapRenderer {
         Tag id=tag instanceof CompoundTag c?c.children().get("id"):tag;
         if(!(id instanceof StringTag name))return Look.CLEAR;
         int number;
-        try{number=SavedMapColors.stateNumber(VanillaWorldRegistries.v26_4_1().blockStates().decode(tag));}
+        try{number=SavedMapColors.stateNumber(VanillaWorldRegistries.v26_4_1().blockStates().decode(ScenePalette.stockLookup(tag)));}
         catch(IllegalArgumentException invalid){return new Look(SavedMapColors.named(name.value()),SOLID);}
         if(number==0)return Look.CLEAR;
         int kind=switch(name.value()){case "bedrock","minecraft:bedrock"->ROOF;default->number==12?WATER:SOLID;};
@@ -517,6 +517,7 @@ public final class SavedMapRenderer {
         if(n>4096)throw new IllegalArgumentException("3D area takes "+n+" chunks; maximum is 4096");
         var chunks=new LinkedHashMap<ChunkPos,Cells>();int unreadable=0,newer=0;
         var starts=new ArrayList<SceneStructureIndex.Start>();
+        var finishedStarts=new ArrayList<List<SceneStructureIndex.Start>>();
         var unfinished=new LinkedHashMap<ChunkPos,SceneStructureIndex.Index>();
         var reached=new LinkedHashSet<SceneStructureIndex.Reference>();
         var outside=new LinkedHashSet<ChunkPos>();
@@ -531,15 +532,18 @@ public final class SavedMapRenderer {
                     if(tile.cells!=null){
                         chunks.put(at,tile.cells);
                         if(structures){
-                            starts.addAll(tile.structures.starts());
+                            finishedStarts.add(tile.structures.starts());
                             for(var ref:tile.structures.refs())if(reached.add(ref)&&!inside(area,ref.owner()))outside.add(ref.owner());
                         }
                     }else if(structures&&tile.unfinished)unfinished.put(at,tile.structures);
                 }
             }
             if(structures&&!chunks.isEmpty()){
+                // Native kept.pop publishes the finished structures in
+                // reverse chunk receipt order, preserving each start list.
+                for(var own:finishedStarts.reversed())starts.addAll(own);
                 for(var e:unfinished.entrySet())starts.addAll(SceneStructureIndex.reaching(e.getValue(),e.getKey(),reached));
-                for(var pos:outside){
+                for(var pos:SceneStructureIndex.outsideOrder(outside)){
                     var tile=disk.read(pos,true,true);
                     if(tile.cells!=null)starts.addAll(tile.structures.starts());
                     else if(tile.unfinished)starts.addAll(SceneStructureIndex.reaching(tile.structures,pos,reached));

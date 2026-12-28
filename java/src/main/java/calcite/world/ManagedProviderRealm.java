@@ -226,6 +226,98 @@ public final class ManagedProviderRealm {
         }
         if(!current.revision().equals(row.base()))throw new IOException("stored revision is not in the journal chain");return true;
     }
+    /** Native ProviderCheckpoint sizing: one until that kind has a measured save; its next
+     * bounded worker call targets one hundredth of the 30s store call bound. */
+    static final class BatchPolicy {
+        private final EnumMap<Kind,Integer> limits=new EnumMap<>(Kind.class);
+        int limit(Kind kind){return limits.getOrDefault(kind,1);}
+        void observed(Kind kind,long each){long fits=300_000_000L/(Math.max(0,each)+1);
+            limits.put(kind,(int)Math.max(1,Math.min(ManagedProviderJournal.MAX_ROWS,fits)));}
+        void fault(Kind kind){limits.put(kind,1);}
+        Map<Kind,Integer> snapshot(){return Map.copyOf(limits);}
+    }
+    private record Prepared(Edit edit,ManagedProviderJournal.Mutation mutation,long nanos,int bytes){}
+    private record GroupResult(int accepted,boolean refused){}
+    /** Ordinary local saver checkpoint: sorted native dimension/kind/spatial order, independent
+     * adaptive homogeneous frames, one real provider worker and one final flush. Journal syncs,
+     * final flush and independent cold confirmation are deliberately outside the timing sample. */
+    static Commit checkpoint(Path root,Path folder,String id,CompoundTag expected,Path journal,FileLock lease,
+                             PluginHost host,List<Edit> edits,long tick,QueueStamp queueStamp,BatchPolicy policy)throws IOException{
+        var binding=bind(root,folder,id,expected,journal,lease,true,false);binding.recoveryClock=false;
+        try{
+            if(!queueStamp.equals(stamp(binding)))throw new IOException("queued checkpoint physical owner changed");
+            var requested=new ArrayList<>(edits);long bytes=0;var keys=new HashSet<Key>();
+            if(requested.isEmpty()||requested.size()>ManagedProviderJournal.MAX_ROWS)throw new IOException("invalid provider checkpoint count");
+            for(var edit:requested){if(!keys.add(edit.key()))throw new IOException("duplicate provider checkpoint key");
+                validatePayload(edit.key(),edit.payload());bytes+=edit.payload().map(v->v.bytes().length).orElse(0);
+                if(bytes>ManagedProviderJournal.MAX_PAYLOAD)throw new IOException("provider checkpoint exceeds 32 MiB");}
+            requested.sort(Comparator.comparing(e->ManagedProviderJournal.key(id,e.key())));
+            var result=host.writeManagedStorage(binding,view->{
+                if(view.takesSections())throw new IOException("provider section checkpoint not admitted");
+                // Preflight all bases before any physical mutation. Every per-record preparation
+                // is measured on the actual provider path, not on journal publication/force.
+                var prepared=new ArrayList<Prepared>(requested.size());var entropy=new java.security.SecureRandom();int unchanged=0;
+                long prepStarted=System.nanoTime();
+                for(var edit:requested){
+                    long began=System.nanoTime();Current present;
+                    try{present=current(view,edit.key());}catch(IOException failure){
+                        try{if(view.faulted())policy.fault(edit.key().kind());}catch(IOException unavailable){failure.addSuppressed(unavailable);}throw failure;
+                    }
+                    if(System.nanoTime()-prepStarted>=30_000_000_000L){policy.fault(edit.key().kind());throw new IOException("provider checkpoint preflight exceeded store call bound");}
+                    if(!edit.base().equals(present.revision()))throw new IOException("provider checkpoint base changed");
+                    ManagedProviderJournal.Mutation mutation=null;
+                    if(edit.payload().equals(present.payload()))unchanged++;
+                    else{Revision next;do{byte[] revision=new byte[16];entropy.nextBytes(revision);next=new Revision(revision);}while(edit.base().isPresent()&&edit.base().get().equals(next));
+                        mutation=new ManagedProviderJournal.Mutation(edit.key(),edit.base(),next,edit.payload());}
+                    prepared.add(new Prepared(edit,mutation,Math.max(0,System.nanoTime()-began),edit.payload().map(v->v.bytes().length).orElse(0)));
+                }
+                int accepted=0;boolean refused=false;int at=0;
+                while(at<prepared.size()){
+                    Kind kind=prepared.get(at).edit.key().kind();int most=policy.limit(kind),end=at;long raw=0,preparing=0;
+                    var group=new ArrayList<ManagedProviderJournal.Mutation>();
+                    while(end<prepared.size()){
+                        var record=prepared.get(end);
+                        if(record.edit.key().kind()!=kind||end>at&&(end-at>=most||raw+record.bytes>ManagedProviderJournal.MAX_PAYLOAD))break;
+                        raw+=record.bytes;preparing+=record.nanos;if(record.mutation!=null)group.add(record.mutation);end++;
+                    }
+                    if(!group.isEmpty()){
+                        long groupStarted=System.nanoTime();
+                        binding.requireCurrent();
+                        if(binding.pending==null)binding.pending=ManagedProviderJournal.publish(binding.journal,root.toString(),binding.levelImage.digest(),tick,binding.world(),id,group);
+                        else binding.pending.append(tick,binding.world(),id,group);
+                        long began=System.nanoTime();
+                        try{
+                            for(var mutation:group){
+                                if(preparing+System.nanoTime()-groupStarted>=30_000_000_000L)throw new IOException("provider checkpoint store call bound exceeded; complete frames retained");
+                                switch(view.write(mutation.write())){
+                                    case CalciteV1StorageSession.Written ignored->accepted++;
+                                    case CalciteV1StorageSession.WriteConflict ignored->refused=true;
+                                    case CalciteV1StorageSession.WriteFailed ignored->refused=true;
+                                }
+                                if(view.faulted())throw new IOException("provider checkpoint instance fault; complete frames retained");
+                                if(preparing+System.nanoTime()-groupStarted>=30_000_000_000L)throw new IOException("provider checkpoint store call bound exceeded; complete frames retained");
+                            }
+                            long each=preparing/(end-at)+Math.max(0,System.nanoTime()-began)/group.size();policy.observed(kind,each);
+                        }catch(IOException|RuntimeException fault){policy.fault(kind);throw fault;}
+                    }
+                    at=end;
+                }
+                if(binding.pending!=null)binding.pending.verifyAll();return new Applied(accepted,0,unchanged,refused);
+            });
+            if(result.refused())throw new IOException("provider checkpoint refused saves; complete synced frames retained");
+            confirmAndRetire(binding,host);
+            return new Commit(result.accepted(),0,result.unchanged(),false);
+        }finally{binding.active=false;if(binding.pending!=null)binding.pending.close();}
+    }
+    private static void confirmAndRetire(Binding binding,PluginHost host)throws IOException{
+        if(binding.pending!=null){
+            host.readManagedStorage(binding,view->{
+                for(var row:binding.pending.rows())if(needsWrite(current(view,row.key()),row))throw new IOException("provider flush did not persist revision");
+                return null;
+            });
+            binding.requireCurrent();binding.pending.retire();binding.pending=null;
+        }
+    }
     private record Applied(int accepted,int skipped,int unchanged,boolean refused){}
     private static Applied apply(Binding binding,PluginHost.ManagedStorageWrite view,int unchanged,boolean recovering)throws IOException{
         if(binding.pending==null)throw new IOException("provider journal missing");
@@ -281,15 +373,8 @@ public final class ManagedProviderRealm {
                 return apply(binding,view,unchanged,false);
             });
             if(applied.refused())throw new IOException("provider refused saves; entire synced batch retained for retry");
-            if(binding.pending!=null){
-                // The writer has actually flushed and closed. A new provider reader must see every
-                // exact durable revision/body (including tombstones) before journal retirement.
-                host.readManagedStorage(binding,view->{
-                    for(var row:binding.pending.rows())if(needsWrite(current(view,row.key()),row))throw new IOException("provider flush did not persist revision");
-                    return null;
-                });
-                binding.requireCurrent();binding.pending.retire();binding.pending=null;
-            }
+            // The writer has actually flushed and closed; fresh provider confirms every row.
+            confirmAndRetire(binding,host);
             return new Commit(applied.accepted(),applied.skipped(),applied.unchanged(),recovering);
         }finally{binding.active=false;if(binding.pending!=null)binding.pending.close();}
     }

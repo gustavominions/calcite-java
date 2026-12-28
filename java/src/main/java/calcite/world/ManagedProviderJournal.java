@@ -22,41 +22,46 @@ final class ManagedProviderJournal implements AutoCloseable {
         Mutation {Objects.requireNonNull(key);Objects.requireNonNull(base);Objects.requireNonNull(next);Objects.requireNonNull(nbt);}
         Write write(){return new Write(key,Optional.of(new Fence(base,next)),nbt,Optional.empty());}
     }
-    private record Row(Mutation mutation,int offset,int length){}
+    private record Frame(int offset,byte[] bytes,List<Mutation> mutations){}
+    private record Row(Mutation mutation,Frame frame,int offset,int length){}
     private final Path file;
     private final Object identity;
     private final FileChannel channel;
-    private final byte[] original;
-    private final List<Mutation> rows;
-    private final Map<Key,Row> index;
-    private boolean closed;
-    private ManagedProviderJournal(Path file,byte[] original,List<Mutation> rows)throws IOException{
-        this.file=file;this.original=original;this.rows=List.copyOf(rows);
-        var indexed=new LinkedHashMap<Key,Row>();
-        // Row lengths depend on the canonical spatial path. Derive them from the checked frame.
-        var in=ByteBuffer.wrap(original).order(ByteOrder.LITTLE_ENDIAN);
-        int at=headerLength(original)+8+20;
-        for(var mutation:rows){
-            int key=Short.toUnsignedInt(in.getShort(at+9));int payload=in.getInt(at+11+key);int size=15+key+payload;
-            indexed.put(mutation.key,new Row(mutation,at,size));at+=size;
-        }
-        if(at!=original.length)throw new IOException("provider journal row framing changed");index=Map.copyOf(indexed);
-        identity=fileIdentity(file);channel=FileChannel.open(file,StandardOpenOption.READ,NOFOLLOW_LINKS);
+    private final byte[] header;
+    private final ArrayList<Frame> frames=new ArrayList<>();
+    private final ArrayList<Mutation> rows=new ArrayList<>();
+    private final Map<Key,Row> index=new HashMap<>();
+    private final boolean writable;
+    private byte[] tail=new byte[0];
+    private int length;
+    private long payloadBytes;
+    private boolean closed,uncertain;
+    private ManagedProviderJournal(Path file,byte[] header,List<Frame> initial,byte[] tail,boolean writable)throws IOException{
+        this.file=file;this.header=header;this.length=header.length;this.writable=writable;
+        for(var frame:initial)admit(frame);
+        this.tail=tail;length=Math.addExact(length,tail.length);
+        identity=fileIdentity(file);channel=writable?FileChannel.open(file,StandardOpenOption.READ,StandardOpenOption.WRITE,NOFOLLOW_LINKS):
+                FileChannel.open(file,StandardOpenOption.READ,NOFOLLOW_LINKS);
         boolean accepted=false;try{verifyAll();accepted=true;}finally{if(!accepted)channel.close();}
     }
-    private static int headerLength(byte[] original)throws IOException{
-        byte[] magic="calcite-rescue\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        if(original.length<magic.length+8)throw new IOException("short provider journal");
-        int size=ByteBuffer.wrap(original).order(ByteOrder.LITTLE_ENDIAN).getInt(magic.length);
-        if(size<20||size>4096||magic.length+8+size>original.length)throw new IOException("invalid provider journal header size");
-        return magic.length+8+size;
+    private void admit(Frame frame)throws IOException{
+        if(frame.offset!=length||frames.size()>=MAX_ROWS||rows.size()+frame.mutations.size()>MAX_ROWS)throw new IOException("provider rescue frame ordinal or count changed");
+        var in=ByteBuffer.wrap(frame.bytes).order(ByteOrder.LITTLE_ENDIAN);int at=8+20;
+        for(var mutation:frame.mutations){
+            int key=Short.toUnsignedInt(in.getShort(at+9));int payload=in.getInt(at+11+key);int size=15+key+payload;
+            if(index.putIfAbsent(mutation.key,new Row(mutation,frame,at,size))!=null)throw new IOException("duplicate provider mutation across frames");
+            payloadBytes+=mutation.nbt.map(v->v.bytes().length).orElse(0);rows.add(mutation);at+=size;
+        }
+        if(at!=frame.bytes.length||payloadBytes>MAX_PAYLOAD)throw new IOException("provider rescue frame body or payload bound changed");
+        frames.add(frame);length=Math.addExact(length,frame.bytes.length);
+        if(length>MAX_FILE)throw new IOException("provider rescue file too large");
     }
     private static Object fileIdentity(Path path)throws IOException{
         var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!attrs.isRegularFile()||attrs.fileKey()==null)throw new IOException("provider journal requires an identified real file");
         return attrs.fileKey();
     }
-    private static String key(String dimension,Key key){
+    static String key(String dimension,Key key){
         String leaf=switch(key.kind()){case CHUNK->"region";case ENTITIES->"entities";case POI->"poi";};
         return RescueJournalPlan.terrainKey("dimensions/"+dimension.replace(':','/')+"/"+leaf,
                 new ChunkPos(key.position().x(),key.position().z()));
@@ -93,7 +98,7 @@ final class ManagedProviderJournal implements AutoCloseable {
         byte[] body=new byte[in.remaining()];in.get(body);
         return new Mutation(parseKey(dimension,record.key()),base,next,body.length==0?Optional.empty():Optional.of(new Value(body)));
     }
-    private static byte[] encode(RescueJournalFrames.Header header,long tick,String world,String dimension,List<Mutation> rows)throws IOException{
+    private static byte[] encodeFrame(long sequence,long tick,String world,String dimension,List<Mutation> rows)throws IOException{
         var records=new ArrayList<RescueJournalFrames.Record>(rows.size());long total=0;var keys=new HashSet<Key>();
         for(var row:rows){
             if(!keys.add(row.key)||row.base.filter(row.next::equals).isPresent())throw new IOException("duplicate provider mutation or revision");
@@ -101,24 +106,41 @@ final class ManagedProviderJournal implements AutoCloseable {
             ManagedProviderRealm.validatePayload(row.key,row.nbt);records.add(new RescueJournalFrames.Record(KIND_PROVIDER,tick,key(dimension,row.key),bytes(world,row)));
         }
         if(records.isEmpty()||records.size()>MAX_ROWS)throw new IOException("invalid provider rescue batch count");
-        byte[] first=RescueJournalFrames.fileStart(header),frame=RescueJournalFrames.frame(new RescueJournalFrames.Batch(1,tick,records));
-        if((long)first.length+frame.length>MAX_FILE)throw new IOException("provider rescue frame too large");
-        return ByteBuffer.allocate(first.length+frame.length).put(first).put(frame).array();
+        return RescueJournalFrames.frame(new RescueJournalFrames.Batch(sequence,tick,records));
+    }
+    private static void writeAt(FileChannel channel,byte[] bytes,long at)throws IOException{
+        var pending=ByteBuffer.wrap(bytes);while(pending.hasRemaining()){
+            int n=channel.write(pending,at);if(n<=0)throw new IOException("provider journal write stalled");at+=n;
+        }
     }
     static ManagedProviderJournal publish(Path directory,String level,String levelHash,long tick,String world,String dimension,
                                           List<Mutation> rows)throws IOException{
         if(level.indexOf('\n')>=0||level.indexOf('\r')>=0)throw new IOException("invalid provider rescue level");
-        var header=new RescueJournalFrames.Header(level,MinecraftProtocol.DATA_VERSION,UUID.randomUUID().toString().replace("-",""),levelHash,System.currentTimeMillis());
-        byte[] data=encode(header,tick,world,dimension,rows);
+        var metadata=new RescueJournalFrames.Header(level,MinecraftProtocol.DATA_VERSION,UUID.randomUUID().toString().replace("-",""),levelHash,System.currentTimeMillis());
+        byte[] header=RescueJournalFrames.fileStart(metadata),frame=encodeFrame(1,tick,world,dimension,rows);
+        if((long)header.length+frame.length>MAX_FILE)throw new IOException("provider rescue file too large");
         try(var paths=Files.list(directory)){if(paths.findAny().isPresent())throw new IOException("provider rescue directory already holds work");}
         Path temporary=Files.createTempFile(directory,".provider-",".tmp"),target=directory.resolve(NAME);
         try{
             try(var channel=FileChannel.open(temporary,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){
-                var pending=ByteBuffer.wrap(data);while(pending.hasRemaining())if(channel.write(pending)<=0)throw new IOException("provider journal write stalled");channel.force(true);
+                writeAt(channel,header,0);writeAt(channel,frame,header.length);channel.force(true);
             }
             Files.createLink(target,temporary);Files.delete(temporary);RescueFilesystem.syncDirectory(directory);
-            return new ManagedProviderJournal(target,data,rows);
+            return new ManagedProviderJournal(target,header,List.of(new Frame(header.length,frame,List.copyOf(rows))),new byte[0],true);
         }finally{Files.deleteIfExists(temporary);}
+    }
+    /** Append exactly one fresh native CRC frame and fsync once, not once per record. The previous
+     * frames remain on the same named descriptor. Uncertain appends fence all further writes. */
+    void append(long tick,String world,String dimension,List<Mutation> fresh)throws IOException{
+        verifyName();if(!writable||tail.length!=0||fresh.isEmpty()||rows.size()+fresh.size()>MAX_ROWS)throw new IOException("provider journal cannot append");
+        long total=payloadBytes;for(var row:fresh){if(index.containsKey(row.key))throw new IOException("duplicate provider mutation across frames");
+            total+=row.nbt.map(v->v.bytes().length).orElse(0);if(total>MAX_PAYLOAD)throw new IOException("provider journal exceeds 32 MiB");}
+        byte[] frame=encodeFrame(frames.size()+1L,tick,world,dimension,fresh);
+        if((long)length+frame.length>MAX_FILE)throw new IOException("provider rescue file too large");
+        // Verify the header and most recent already durable frame before appending. Whole
+        // completed frames are verified together before flush and again before retirement.
+        verifyBytes(0,header,0,header.length);var previous=frames.getLast();verifyBytes(previous.offset,previous.bytes,0,previous.bytes.length);
+        uncertain=true;writeAt(channel,frame,length);channel.force(true);admit(new Frame(length,frame,List.copyOf(fresh)));uncertain=false;
     }
     static ManagedProviderJournal recover(Path directory,String level,String levelHash,String world,String dimension)throws IOException{
         Path target=directory.resolve(NAME);List<Path> paths;try(var files=Files.list(directory)){paths=files.toList();}
@@ -126,32 +148,53 @@ final class ManagedProviderJournal implements AutoCloseable {
         if(!Files.isRegularFile(target,NOFOLLOW_LINKS)||Files.size(target)>MAX_FILE)throw new IOException("invalid provider rescue journal");
         byte[] data;try(var in=Files.newInputStream(target,NOFOLLOW_LINKS)){data=in.readNBytes(MAX_FILE+1);}
         if(data.length>MAX_FILE)throw new IOException("provider rescue journal too large");
-        var read=RescueJournalFrames.read(data);var header=read.header();
-        if(read.problem()!=null||read.torn()!=0||header==null||read.batches().size()!=1||!header.level().equals(level)
-                ||!header.levelHash().equals(levelHash)||header.dataVersion()!=MinecraftProtocol.DATA_VERSION
-                ||!header.id().matches("[0-9a-f]{32}"))throw new IOException("provider rescue header or complete frame mismatch");
-        var batch=read.batches().getFirst();if(batch.sequence()!=1||batch.records().size()>MAX_ROWS)throw new IOException("invalid provider rescue sequence");
-        var rows=new ArrayList<Mutation>();for(var record:batch.records()){
-            if(record.tick()!=batch.tick())throw new IOException("provider rescue tick mismatch");rows.add(mutation(world,dimension,record));
+        var read=RescueJournalFrames.read(data);var metadata=read.header();
+        if(read.problem()!=null||metadata==null||read.batches().isEmpty()||read.batches().size()>MAX_ROWS||!metadata.level().equals(level)
+                ||!metadata.levelHash().equals(levelHash)||metadata.dataVersion()!=MinecraftProtocol.DATA_VERSION
+                ||!metadata.id().matches("[0-9a-f]{32}"))throw new IOException("provider rescue header or complete frame mismatch");
+        byte[] header=RescueJournalFrames.fileStart(metadata);int at=header.length;
+        if(at>data.length||!Arrays.equals(header,0,at,data,0,at))throw new IOException("provider rescue header is not canonical");
+        var frames=new ArrayList<Frame>();long sequence=1;
+        for(var batch:read.batches()){
+            if(batch.sequence()!=sequence||batch.records().size()>MAX_ROWS)throw new IOException("invalid provider rescue sequence");
+            var rows=new ArrayList<Mutation>();for(var record:batch.records()){
+                if(record.tick()!=batch.tick())throw new IOException("provider rescue tick mismatch");rows.add(mutation(world,dimension,record));
+            }
+            byte[] frame=encodeFrame(sequence++,batch.tick(),world,dimension,rows);
+            if((long)at+frame.length>data.length||!Arrays.equals(frame,0,frame.length,data,at,at+frame.length))
+                throw new IOException("provider rescue frame is not canonical or has foreign records");
+            frames.add(new Frame(at,frame,List.copyOf(rows)));at+=frame.length;
         }
-        if(!Arrays.equals(data,encode(header,batch.tick(),world,dimension,rows)))throw new IOException("provider rescue frame is not canonical or has foreign records");
-        return new ManagedProviderJournal(target,data,rows);
+        byte[] tail=Arrays.copyOfRange(data,at,data.length);
+        if(tail.length!=read.torn())throw new IOException("provider rescue tail mismatch");
+        if(tail.length!=0){
+            // Only a strict incomplete final append can follow at least one complete frame. A
+            // full-sized CRC-damaged frame is not an interrupted append and stays refused.
+            if(tail.length>=4){int announced=ByteBuffer.wrap(tail).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                if(announced<20||announced>MAX_FILE||8L+announced<=tail.length)throw new IOException("provider rescue complete frame damaged");}
+        }
+        return new ManagedProviderJournal(target,header,frames,tail,false);
     }
-    List<Mutation> rows(){return rows;}
+    List<Mutation> rows(){return List.copyOf(rows);}
     void verifyName()throws IOException{
-        if(closed||!Objects.equals(identity,fileIdentity(file))||channel.size()!=original.length)throw new IOException("provider rescue journal identity changed");
+        if(closed||uncertain||!Objects.equals(identity,fileIdentity(file))||channel.size()!=length)throw new IOException("provider rescue journal identity changed");
         try(var files=Files.list(file.getParent())){if(!files.toList().equals(List.of(file)))throw new IOException("provider rescue directory changed");}
     }
-    private void verifyBytes(int start,int length)throws IOException{
-        ByteBuffer scratch=ByteBuffer.allocate(Math.min(length,65536));int offset=start,end=start+length;
-        while(offset<end){scratch.clear();scratch.limit(Math.min(scratch.capacity(),end-offset));int n=channel.read(scratch,offset);
-            if(n<=0||!Arrays.equals(scratch.array(),0,n,original,offset,offset+n))throw new IOException("provider rescue bytes changed");offset+=n;}
+    private void verifyBytes(int absolute,byte[] expected,int start,int count)throws IOException{
+        if(count==0)return;
+        ByteBuffer scratch=ByteBuffer.allocate(Math.min(count,65536));int at=start,end=start+count;
+        while(at<end){scratch.clear();scratch.limit(Math.min(scratch.capacity(),end-at));int n=channel.read(scratch,absolute+at-start);
+            if(n<=0||!Arrays.equals(scratch.array(),0,n,expected,at,at+n))throw new IOException("provider rescue bytes changed");at+=n;}
     }
-    void verifyAll()throws IOException{verifyName();verifyBytes(0,original.length);}
+    void verifyAll()throws IOException{
+        verifyName();verifyBytes(0,header,0,header.length);for(var frame:frames)verifyBytes(frame.offset,frame.bytes,0,frame.bytes.length);
+        verifyBytes(length-tail.length,tail,0,tail.length);
+    }
     void require(Write write)throws IOException{
         verifyName();var row=index.get(write.key());
         if(row==null||!row.mutation.write().equals(write))throw new IOException("provider write not lent by current durable journal");
-        verifyBytes(0,headerLength(original)+28);verifyBytes(row.offset,row.length);
+        verifyBytes(0,header,0,header.length);verifyBytes(row.frame.offset,row.frame.bytes,0,28);
+        verifyBytes(row.frame.offset+row.offset,row.frame.bytes,row.offset,row.length);
     }
     void retire()throws IOException{
         verifyAll();close();

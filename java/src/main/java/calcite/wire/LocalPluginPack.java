@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.*;
 
 /**
  * An explicit, digest-pinned local stock-pack owner. It can be recreated by a
@@ -23,7 +24,10 @@ public final class LocalPluginPack implements AutoCloseable {
     private final InetSocketAddress address;
     private ConfigurationPackets.ResourcePackOffer offer;
     private final ResourcePackDownloads downloads;
-    private boolean bound,closed;
+    private boolean bound,closed,preparing;
+    private Replacement pending;
+    private CompletableFuture<Replacement> job;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"local-pack-publication");t.setDaemon(true);return t;});
 
     private LocalPluginPack(InetSocketAddress address,ConfigurationPackets.ResourcePackOffer offer,
                             ResourcePackDownloads downloads) {
@@ -68,26 +72,44 @@ public final class LocalPluginPack implements AutoCloseable {
         }
         public boolean commit()throws IOException{return owner.commit(this);}
     }
-    public Replacement prepareReplacement(Path zip,String expectedSha1)throws IOException{
-        final ConfigurationPackets.ResourcePackOffer before;
-        synchronized(this){if(closed)throw new IOException("local pack closed");before=offer;}
-        if(before!=null)downloads.verifyPublishedPin(before.hash());
-        var checked=downloads.inspectPinned(zip,expectedSha1);
-        return new Replacement(this,before,offer(address,expectedSha1),checked);
+    private synchronized ConfigurationPackets.ResourcePackOffer reserve()throws IOException{
+        if(closed||preparing||pending!=null)throw new IOException("local pack publication already pending or closed");
+        preparing=true;return offer;
     }
-    public Replacement prepareRemoval()throws IOException{
-        final ConfigurationPackets.ResourcePackOffer before;
-        synchronized(this){if(closed)throw new IOException("local pack closed");before=offer;}
-        if(before!=null)downloads.verifyPublishedPin(before.hash());
-        return new Replacement(this,before,null,null);
+    private Replacement prepare(ConfigurationPackets.ResourcePackOffer before,Path zip,String expectedSha1)throws IOException{
+        ResourcePackDownloads.CheckedPack checked=null;
+        try{
+            if(before!=null)downloads.verifyPublishedPin(before.hash());
+            if(zip!=null)checked=downloads.inspectPinned(zip,expectedSha1);
+            var receipt=new Replacement(this,before,zip==null?null:offer(address,expectedSha1),checked);
+            synchronized(this){
+                if(closed||offer!=before)throw new IOException("stale local pack preparation");
+                pending=receipt;checked=null;return receipt;
+            }
+        }finally{downloads.discard(checked);synchronized(this){preparing=false;}}
     }
+    public Replacement prepareReplacement(Path zip,String expectedSha1)throws IOException{Objects.requireNonNull(zip);return prepare(reserve(),zip,expectedSha1);}
+    public Replacement prepareRemoval()throws IOException{return prepare(reserve(),null,null);}
+    public CompletableFuture<Replacement> prepareReplacementAsync(Path zip,String expectedSha1)throws IOException{return submit(Objects.requireNonNull(zip),expectedSha1);}
+    public CompletableFuture<Replacement> prepareRemovalAsync()throws IOException{return submit(null,null);}
+    private synchronized CompletableFuture<Replacement> submit(Path zip,String expectedSha1)throws IOException{
+        var before=reserve();var result=new CompletableFuture<Replacement>();job=result;
+        try{worker.execute(()->{
+            try{var receipt=prepare(before,zip,expectedSha1);if(!result.complete(receipt))abandon(receipt);}
+            catch(Throwable failure){result.completeExceptionally(failure);if(failure instanceof Error error)throw error;}
+        });}catch(RejectedExecutionException rejected){preparing=false;job=null;throw new IOException("local pack worker unavailable",rejected);}
+        return result;
+    }
+    private synchronized void abandon(Replacement receipt){if(pending==receipt){pending=null;downloads.discard(receipt.candidate);}}
     private synchronized boolean commit(Replacement change)throws IOException{
-        if(closed||!bound||change.used||change.previous!=offer)throw new IOException("stale local pack receipt");
-        change.used=true;
-        if(offer!=null&&!downloads.stillPublished(offer.hash()))throw new IOException("old pinned pack changed");
-        if(Objects.equals(offer,change.next))return false;
-        downloads.replaceNamed(SLOT,offer==null?null:offer.hash(),change.candidate);
-        offer=change.next;return true;
+        if(closed||!bound||change.used||change.previous!=offer||pending!=change)throw new IOException("stale local pack receipt");
+        change.used=true;pending=null;
+        try{
+            if(Objects.equals(offer,change.next)){
+                if(offer!=null&&!downloads.stillPublished(offer.hash()))throw new IOException("old pinned pack changed");return false;
+            }
+            downloads.replaceNamed(SLOT,offer==null?null:offer.hash(),change.candidate);offer=change.next;return true;
+        }finally{downloads.discard(change.candidate);}
     }
     public synchronized Optional<ConfigurationPackets.ResourcePackOffer> currentOffer(){
         if(closed||!bound)throw new IllegalStateException("local plugin pack is not bound");
@@ -114,8 +136,11 @@ public final class LocalPluginPack implements AutoCloseable {
     public synchronized ConfigurationPackets.ResourcePackOffer offer() {
         return currentOffer().orElseThrow(()->new IllegalStateException("no current local pack offer"));
     }
-    @Override public synchronized void close() {
-        if(closed)return;
-        closed=true;downloads.close();
+    @Override public void close() {
+        CompletableFuture<Replacement> inFlight;
+        synchronized(this){if(closed)return;closed=true;inFlight=job;if(pending!=null){downloads.discard(pending.candidate);pending=null;}}
+        if(inFlight!=null)inFlight.completeExceptionally(new IOException("local pack owner closed"));
+        worker.shutdownNow();downloads.close();
+        try{worker.awaitTermination(5,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
     }
 }

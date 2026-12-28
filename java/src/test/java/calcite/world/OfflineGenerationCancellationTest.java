@@ -100,7 +100,7 @@ public final class OfflineGenerationCancellationTest {
                     "process leaked PNG staging file");}
             check(Arrays.equals(Files.readAllBytes(out),previous),"cancellation changed user output");
             String stdout=Files.readString(log);
-            check(!stdout.contains(" are the same with ")&&!stdout.contains(" pixels)"),"canceled child reported completed output: "+stdout);
+            check(!stdout.contains(" are the same with ")&&!stdout.contains("The same with --workers ")&&!stdout.contains(" pixels)"),"canceled child reported completed output: "+stdout);
             System.out.println("Linux "+(renderer?"render SIGINT":"check SIGTERM")+" child terminated after first region, scratch gone, prior user output preserved");
         }finally{
             if(child!=null&&child.isAlive()){child.destroyForcibly();child.waitFor();}

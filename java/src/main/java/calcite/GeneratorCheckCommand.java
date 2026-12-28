@@ -44,6 +44,15 @@ final class GeneratorCheckCommand {
         StockGeneratorChecker.runs(widths);
         return new Job(assets,seed,dimension,area,widths);
     }
+    static String mismatchText(StockGeneratorChecker.Mismatch m){
+        String header="Chunk "+m.chunk().x()+", "+m.chunk().z()+" isn't the same with --workers "+m.compared().workers()
+                +(m.compared().reversed()?" in reverse order":"")+" as with --workers "+m.baseline().workers();
+        String detail=m.at()!=null?"The "+m.kind()+" at "+m.at().x()+", "+m.at().y()+", "+m.at().z()
+                +" was "+calcite.wire.ClientDebugDiagnostics.escape(m.before())
+                +" and is now "+calcite.wire.ClientDebugDiagnostics.escape(m.after()):
+                "Its blocks and biomes are the same. What isn't, by its name in the saved chunk: "+String.join(", ",m.parts());
+        return header+"\n"+detail;
+    }
     static int run(String[] args){
         Job job;
         try{job=parse(args);}catch(IllegalArgumentException invalid){System.err.println("Invalid generator check options: "+invalid.getMessage());return 2;}
@@ -51,18 +60,15 @@ final class GeneratorCheckCommand {
             var result=StockGeneratorChecker.check(StockGeneratorRenderer.Inputs.in(job.assets),job.seed,job.dimension,job.area,job.widths,System.err::println);
             if(!result.equal()){
                 var m=result.mismatch();
-                System.err.printf("Chunk %d, %d differs between %d worker(s) and %d worker(s)%s.%n",
-                        m.chunk().x(),m.chunk().z(),m.baseline().workers(),m.compared().workers(),
-                        m.compared().reversed()?" in reverse order":"");
-                if(m.at()!=null)System.err.printf("First different %s at %d, %d, %d: %s versus %s%n",m.kind(),m.at().x(),m.at().y(),m.at().z(),m.before(),m.after());
-                else System.err.println("Different saved parts: "+String.join(", ",m.parts()));
+                System.err.println(mismatchText(m));
                 return 1;
             }
             for(var run:result.runs())System.out.printf("%d chunks, %d worker(s)%s, peak %d active%n",
                     run.chunks(),run.run().workers(),run.run().reversed()?" reversed":"",run.peakActive());
             int x1=(job.area.x1()>>4)*16,x2=(job.area.x2()>>4)*16+15,z1=(job.area.z1()>>4)*16,z2=(job.area.z2()>>4)*16+15;
-            System.out.printf("%d chunks of %s are the same with %s worker(s) and the last count in reverse, from %d, %d to %d, %d.%n",
-                    result.chunks(),job.dimension,String.join(",",job.widths.stream().map(String::valueOf).toList()),x1,z1,x2,z2);
+            System.out.printf("The same with --workers %s, and with --workers %d in reverse order. Chunks: %d of %s, from %d, %d to %d, %d%n",
+                    String.join(",",job.widths.stream().map(String::valueOf).toList()),job.widths.getLast(),
+                    result.chunks(),job.dimension,x1,z1,x2,z2);
             return 0;
         }catch(IOException|RuntimeException failure){System.err.println("Generator check failed: "+failure.getMessage());return 1;}
     }

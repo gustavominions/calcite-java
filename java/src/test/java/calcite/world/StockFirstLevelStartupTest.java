@@ -68,6 +68,7 @@ public final class StockFirstLevelStartupTest {
             assert owner.metadata().initialized();unchanged(f);noJournal(f);
             refused(()->owner.reservePlayer(VERIFIED));
             refused(()->owner.stockCommandStorage(f.root));
+            refused(()->owner.stockScoreboard());
             try(var refusedLane=Executors.newSingleThreadExecutor()){
                 refusedLane.shutdown();
                 refused(()->owner.enqueueStockFirstLevel(refusedLane));
@@ -78,6 +79,10 @@ public final class StockFirstLevelStartupTest {
             try{
                 assert owner.enqueueStockFirstLevel(lane);
                 refused(()->owner.enqueueStockFirstLevel(lane));
+                // The first-level executor is held; scoreboard NBT capture
+                // cannot depend on level.dat's refresh. No new saved bytes yet.
+                assert owner.stockScoreboard().data()!=null;
+                unchanged(f);noJournal(f);
                 var waiting=new CountDownLatch(1);
                 var command=other.submit(()->{
                     waiting.countDown();
@@ -153,6 +158,7 @@ public final class StockFirstLevelStartupTest {
             Files.write(f.root.resolve(BACKUP),outside);
             assert owner.enqueueStockFirstLevel(lane);
             refused(()->owner.stockCommandStorage(f.root));
+            refused(()->owner.stockScoreboard());
             refused(()->owner.reservePlayer(VERIFIED));
             noJournal(f);assert Arrays.equals(f.oldLevel,Files.readAllBytes(f.root.resolve(LEVEL)));
             assert Arrays.equals(outside,Files.readAllBytes(f.root.resolve(BACKUP)));

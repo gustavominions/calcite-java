@@ -56,10 +56,33 @@ public final class StockProductionPaintingFixture {
     private static CompoundTag staleRow(boolean silent){
         return row(new StockHeadlessPainting.Body(new UUID(1793,9988),new BlockPos(STALE.x()*16+5,70,STALE.z()*16+5),2,"minecraft:alban",1,1,silent));
     }
+    private static StockHeadlessPainting.Body mixedPainting(int i){
+        return new StockHeadlessPainting.Body(new UUID(1793,9989+i*2),
+                new BlockPos(MIXED.x()*16+(i==0?5:10),70,MIXED.z()*16+(i==0?5:10)),2,"minecraft:alban",1,1,true);
+    }
+    private static StockHeadlessFrame.Body mixedFrame(int i){
+        return new StockHeadlessFrame.Body(new UUID(1793,9990+i*2),mixedPainting(i).anchor(),2,false,true);
+    }
     private static List<CompoundTag> mixedRows(){
-        var painting=new StockHeadlessPainting.Body(new UUID(1793,9989),new BlockPos(MIXED.x()*16+5,70,MIXED.z()*16+5),2,"minecraft:alban",1,1,true);
-        var frame=new StockHeadlessFrame.Body(new UUID(1793,9990),new BlockPos(MIXED.x()*16+10,70,MIXED.z()*16+10),2,false,true);
-        return List.of(row(painting),StockProductionHeadlessFrameFixture.row(frame));
+        // Native section visits rows in this order: the earlier member
+        // of either same-facing pair breaks; its later neighbor survives.
+        return List.of(row(mixedPainting(0)),StockProductionHeadlessFrameFixture.row(mixedFrame(0)),
+                StockProductionHeadlessFrameFixture.row(mixedFrame(1)),row(mixedPainting(1)));
+    }
+    private static void mixedPhysical(List<CompoundTag> rows)throws Exception{
+        eq(rows.size(),4,"two remaining hangings and two native births");
+        eq(rows.subList(0,2),List.of(StockProductionHeadlessFrameFixture.row(mixedFrame(0)),row(mixedPainting(1))),"same-section mixed row order");
+        for(int i=0;i<2;i++){
+            var b=birth(52+i);var f=rows.get(i+2).children();
+            eq(LiveItemEntities.uuid(f.get("UUID")),b.uuid,"mixed native constructor UUID");
+            eq(f.get("id"),new StringTag("minecraft:item"),"mixed native item entity");
+            eq(f.get("Pos"),vec(i==0?mixedPainting(0).dropPosition():mixedFrame(1).dropPosition()),"mixed native drop position");
+            eq(f.get("Motion"),vec(b.motion),"mixed native item velocity");
+            eq(f.get("Rotation"),new ListTag(5,List.of(new FloatTag(b.yaw),new FloatTag(0))),"mixed native item yaw");
+            eq(f.get("Item"),StockItemData.toSavedPlay(new Stack(StockItemData.id(i==0?"minecraft:painting":"minecraft:item_frame"),1,List.of())),"mixed native own item");
+            eq(f.get("Age"),new ShortTag((short)0),"no same-turn mixed item tick");
+            eq(f.get("PickupDelay"),new ShortTag((short)10),"mixed native pickup delay");
+        }
     }
     static Map<BlockPos,Integer> supportBlocks(List<StockHeadlessPainting.Body> rows){
         int stone=REG.blockStates().decode(new StringTag("minecraft:stone"));
@@ -97,7 +120,7 @@ public final class StockProductionPaintingFixture {
         area(root,DROP,drops(sizes).stream().map(StockHeadlessPaintingBodyTest::row).toList(),Map.of());
         area(root,UNKNOWN,refused(sizes),Map.of());
         area(root,STALE,List.of(staleRow(false)),Map.of());
-        area(root,MIXED,mixedRows(),Map.of());
+        area(root,MIXED,mixedRows(),supportBlocks(List.of(mixedPainting(0),mixedPainting(1))));
     }
     private record Birth(UUID uuid,float yaw,Vec3 motion,long random){}
     private static Birth birth(int id){
@@ -154,13 +177,19 @@ public final class StockProductionPaintingFixture {
             eq(items.headlessPaintingIndexRows(STALE),0,"stale physical painting loses its spatial index");
         }
         try(var hold=held(owner,MIXED)){
-            reserved(save,49);turns(items,MIXED,1,202);reserved(save,49);
-            eq(disk.read(MIXED).entities(),mixedRows(),"unknown mixed hanging order retained");
-            eq(items.views().size(),0,"no mixed painting/frame birth");
-            eq(items.headlessPaintingIndexRows(MIXED),0,"mixed painting order loses spatial receipt");
+            reserved(save,51);turns(items,MIXED,1,100);reserved(save,51);
+            eq(disk.read(MIXED).entities(),mixedRows(),"mixed supports retained before check");
+            turns(items,MIXED,101,101);reserved(save,53);
+            mixedPhysical(disk.read(MIXED).entities());
+            eq(items.views().size(),2,"mixed actual item births");
+            for(int i=0;i<2;i++){
+                var b=birth(52+i);var live=items.views().stream().filter(v->v.uuid().equals(b.uuid)).findFirst().orElseThrow();
+                eq(live.entity(),52+i,"mixed native constructor ID");eq(items.bodyRandomState(b.uuid).orElseThrow().seed(),b.random,"mixed private stream");
+            }
+            items.unload(MIXED);
         }
         try(var hold=held(owner,UNKNOWN)){
-            reserved(save,49);turns(items,UNKNOWN,1,202);reserved(save,49);
+            reserved(save,53);turns(items,UNKNOWN,1,202);reserved(save,53);
             eq(disk.read(UNKNOWN).entities(),refused(sizes),"cross-section and unknown stock variant retained opaque");eq(items.views().size(),0,"no new unsupported birth");
             eq(items.headlessPaintingIndexRows(UNKNOWN),0,"unknown geometry cannot enter the spatial owner");
         }
@@ -188,8 +217,8 @@ public final class StockProductionPaintingFixture {
         for(int i=0;i<9;i++)eq(disk.read(source(i)).entities(),List.of(),"cold no-drop painting owner");
         physical(disk.read(DROP).entities(),sizes);eq(disk.read(UNKNOWN).entities(),refused(sizes),"cold unknown/cross-section rows");
         eq(disk.read(STALE).entities(),List.of(staleRow(true)),"cold stale preserved");
-        eq(disk.read(MIXED).entities(),mixedRows(),"cold mixed hanging owner preserved");
+        mixedPhysical(disk.read(MIXED).entities());
         try(var hold=held(owner,DROP)){eq(owner.liveItems(DIM).orElseThrow().views().size(),4,"cold ordinary painting drops");}
-        System.out.println("actual headless painting owner: 38 no-drop physical roots, all nine stock sizes/four directions, perpendicular overlap/collision, native 101/202 support checks, four exact seeded item births, two actual audible drops only, cold physical/refusal");
+        System.out.println("actual headless painting owner: 38 no-drop physical roots, all nine stock sizes/four directions, perpendicular overlap/collision, native 101/202 support checks, six exact seeded item births (two mixed-order), two actual audible drops only, cold physical/refusal");
     }
 }

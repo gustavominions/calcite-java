@@ -450,6 +450,8 @@ public final class PreparedCohortService {
         default boolean requestsSameStockRegistryRefresh(long tick,Player current){return false;}
         /** Local plugin replacement must preflight the entire admitted roster before disposing its old owner. */
         default boolean requiresFullStockRegistryRoster(){return false;}
+        /** Only the explicit local stock pack owner may commit an offer with no peers. */
+        default boolean allowsEmptyStockRegistryRefresh(){return false;}
         default boolean prepareSameStockRegistryRefresh(List<Player> roster){return true;}
         default boolean listensForStockRelativeMoves(){return false;}
         default Optional<calcite.game.Vec3> stockRelativeMove(long tick,Player player){return Optional.empty();}
@@ -765,6 +767,13 @@ public final class PreparedCohortService {
                     registryRefresh.add(owner);
             }
         }
+        synchronized void publishEmptyLocalPack(AfterTick actions){
+            if(stopping||!registryRefresh.isEmpty()||!actions.allowsEmptyStockRegistryRefresh())return;
+            // Same admission lock as first-time verified sessions. No registry
+            // transition exists in this path; a new session observes the new local offer.
+            for(var slot:slots.values())if(!slot.finished&&!slot.closed)return;
+            actions.prepareSameStockRegistryRefresh(List.of());
+        }
         synchronized void settleRegistry(){
             if(!registryRefresh.isEmpty()){
                 registryRefresh.removeIf(peer->!peer.refreshingStockRegistry());
@@ -934,6 +943,8 @@ public final class PreparedCohortService {
             var config=Objects.requireNonNull(afterTick.networkConfiguration(world.configuration(registries,policy.brand())));
             boolean sameStockRefresh=afterTick.enablesSameStockRegistryRefresh()&&worldFactory!=null&&tape==null&&chat==null
                     &&listener.boundAddress().getAddress().isLoopbackAddress()&&config.supportsSameStockReload()&&!world.dataPacks().hasWorldChanges();
+            boolean emptyLocalPack=worldFactory!=null&&tape==null&&chat==null&&listener.boundAddress().getAddress().isLoopbackAddress()
+                    &&config.supportsEmptyLocalPackPublication()&&!world.dataPacks().hasWorldChanges();
             // Native direct registered-channel owner: stable Play only.
             // A recording or registry-switching socket retains its current phase driver.
             boolean globalGameplay=worldFactory!=null&&tape==null&&!sameStockRefresh&&chat==null&&afterTick.hasPlayChannels();
@@ -1846,6 +1857,7 @@ public final class PreparedCohortService {
                             var offer=afterTick.localStockMenu(number,receipt);
                             if(offer.isPresent()&&!owner.openLocalStockMenu(receipt,offer.get(),()->afterTick.allowPlayer(owner.peerId())))offer.get().rejected();
                         }
+                    if(emptyLocalPack)gates.publishEmptyLocalPack(afterTick);
                     if(sameStockRefresh){
                         gates.settleRegistry();
                         if(!gates.registryPending()){

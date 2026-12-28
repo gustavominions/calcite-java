@@ -1004,7 +1004,7 @@ public final class SavedWorldStart implements AutoCloseable {
 
     /** Native scoreboard save data belongs to the same exclusive world as its commands (CAL-164). */
     public synchronized StockScoreboardSave stockScoreboard()throws IOException{
-        active();requireUnfencedSave();
+        active();requireStartupReadableSave();
         if(lock.isShared())throw new IOException("scoreboard requires its exclusive world owner");
         if(stockScoreboardSave==null){
             var image=WorldTimeFiles.Image.capture(directory("data/minecraft",true).resolve("scoreboard.dat"));
@@ -1045,7 +1045,11 @@ public final class SavedWorldStart implements AutoCloseable {
                 throw new IOException("scoreboard requires its world owner");
         }
         public CompoundTag data()throws IOException{
-            synchronized(SavedWorldStart.this){check();return data;}
+            synchronized(SavedWorldStart.this){
+                active();requireStartupReadableSave();
+                if(lock.isShared()||Thread.currentThread()!=owner)throw new IOException("scoreboard requires its world owner");
+                return data;
+            }
         }
         private java.util.OptionalInt score(String holder,String objective)throws IOException{
             synchronized(SavedWorldStart.this){
@@ -1223,15 +1227,16 @@ public final class SavedWorldStart implements AutoCloseable {
     }
     synchronized ManagedProviderRealm.Commit queuedProviderWrite(ManagedProviderSaveQueue queue,List<ManagedProviderRealm.Edit> edits,boolean recovery)throws IOException{
         if(managedProviderQueue!=queue)throw new IOException("queued provider lease ended");
-        return ManagedProviderRealm.write(root,queuedProviderFolder(queue.owner(),queue.dimension()),queue.dimension(),queue.request(),
-                queue.journal(),lock,queue.host(),edits,metadata().time(),recovery,queue.stamp());
+        var folder=queuedProviderFolder(queue.owner(),queue.dimension());
+        if(recovery)return ManagedProviderRealm.write(root,folder,queue.dimension(),queue.request(),queue.journal(),lock,queue.host(),edits,metadata().time(),true,queue.stamp());
+        return ManagedProviderRealm.checkpoint(root,folder,queue.dimension(),queue.request(),queue.journal(),lock,queue.host(),edits,metadata().time(),queue.stamp(),queue.policy());
     }
     synchronized void releaseManagedProviderQueue(ManagedProviderSaveQueue queue){if(managedProviderQueue==queue)managedProviderQueue=null;}
 
     /** Select generation from the current saved settings for a later ticketed storage lease. */
     public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException {
-        active();requireKnownSave();
+        active();requireKnownStartupRead();
         if(dataPacks.hasWorldChanges()&&(biomeBindings==null||!biomeBindings.stockMapping()))
             throw new IOException("stock generation requires the stock biome ID mapping");
         if(realms.stream().noneMatch(r->r.name().equals(dimension)))throw new IOException("unknown generation dimension");
@@ -1239,6 +1244,21 @@ public final class SavedWorldStart implements AutoCloseable {
         var realm=realm(dimension).orElseThrow(()->new IOException("unknown generation dimension"));
         return StockWorldGeneration.open(readData(settings,true,"world_gen_settings"),dimension,surfaces,carvers,featureFacts,structures,
                 realm.bounds());
+    }
+
+    /** Capture the configured generator catalogue in one exact saved-data
+     * read. This is detached preparation only; every storage binding still
+     * verifies its expected settings and the first save barrier. */
+    public synchronized Map<String,StockWorldGeneration> prepareStockGenerations(SurfaceAssets surfaces,
+            CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException{
+        active();requireKnownStartupRead();
+        if(dataPacks.hasWorldChanges()&&(biomeBindings==null||!biomeBindings.stockMapping()))
+            throw new IOException("stock generation requires the stock biome ID mapping");
+        var settings=readData(directory("data/minecraft",true).resolve("world_gen_settings.dat"),true,"world_gen_settings");
+        var prepared=new LinkedHashMap<String,StockWorldGeneration>();
+        for(var realm:realms)prepared.put(realm.name(),StockWorldGeneration.open(settings,realm.name(),surfaces,
+                carvers,featureFacts,structures,realm.bounds()));
+        return Map.copyOf(prepared);
     }
 
     /** Native managed Anvil stage_new -> descriptor -> publish, only under
@@ -5447,8 +5467,29 @@ public final class SavedWorldStart implements AutoCloseable {
         var journal=rescue;
         return journal==null?null:journal.failure();
     }
+    /** Existing level metadata refresh is the only outstanding first writer.
+     * The journal recovery is already over. Immutable independent file reads
+     * may finish without waiting for that writer; no subsequent write, live
+     * handoff or admission uses this guard. If it has failed, report failure
+     * rather than lending new read state from a fenced save. */
+    private void requireStartupReadableSave()throws IOException{
+        var first=firstLevel;
+        if(first!=null&&!first.ready){
+            var task=first.task;
+            if(task==null||task.isDone()){requireUnfencedSave();return;}
+            requireHealthySave();
+            return;
+        }
+        requireUnfencedSave();
+    }
+    private void requireKnownStartupRead()throws IOException{
+        requireStartupReadableSave();
+        if(!level.initialized()&&!initializingStockSpawn)throw new IOException("world requires stock spawn initialization");
+    }
     private void requireUnfencedSave()throws IOException{
-        awaitStockFirstLevel();
+        awaitStockFirstLevel();requireHealthySave();
+    }
+    private void requireHealthySave()throws IOException{
         var failed=uncertainSave;
         if(failed!=null)throw new IOException("saved world is fenced after a possibly partial write",failed);
         var journalFailed=rescueFailure();

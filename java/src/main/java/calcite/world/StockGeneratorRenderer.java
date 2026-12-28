@@ -357,9 +357,10 @@ public final class StockGeneratorRenderer {
             // then opens outside owners. It does not visit the owners' references
             // recursively or draw their outside terrain. SceneStructureIndex has
             // already discarded self and references more than 8 chunks away.
-            var outside=new LinkedHashSet<ChunkPos>();
-            for(var pos:drawing)for(var ref:refs.get(pos))if(!made.contains(ref.owner()))outside.add(ref.owner());
-            make(outside);
+            // A previously made outside owner still participates in
+            // native grouping; make() skips its work without reordering
+            // the other genuinely requested outside bodies.
+            make(SceneStructureIndex.referencedOutside(drawing,refs));
         }
     }
 

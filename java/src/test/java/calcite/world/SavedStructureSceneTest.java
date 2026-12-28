@@ -143,10 +143,89 @@ public final class SavedStructureSceneTest {
         check(capture(world).equals(saved)&&!Files.exists(world.resolve("session.lock")),"source world unchanged");
         System.out.println("real Anvil: deterministic overlay PNG, nearest/unfinished structure CLI, output and terrain preserved on refusals");
     }
+    private static Tag refer(ChunkPos pos){return new LongArrayTag(new long[]{pos.pack()});}
+    private static void orderedOutside(Path region)throws Exception{
+        var northWest=new ChunkPos(31,31);var northEast=new ChunkPos(32,31);
+        var southWest=new ChunkPos(31,32);var southEast=new ChunkPos(32,32);
+        var a=new ChunkPos(30,31);var b=new ChunkPos(33,31);var c=new ChunkPos(30,32);
+        var d=new ChunkPos(33,32);var e=new ChunkPos(30,30);var f=new ChunkPos(34,31);
+        var drawn=List.of(northWest,northEast,southWest,southEast);
+        var encounter=List.of(a,b,c,e,d,f);
+        var expected=List.of(f,b,d,e,a,c);
+        check(SceneStructureIndex.outsideOrder(encounter).equals(expected),"native elsewhere.pop group order");
+        var refs=new LinkedHashMap<ChunkPos,List<SceneStructureIndex.Reference>>();
+        var sources=List.of(List.of(a,b),List.of(c,a),List.of(e,d),List.of(f,b));
+        for(int i=0;i<drawn.size();i++){
+            var from=drawn.get(i);String inside="test:inside"+i;
+            var own=new LinkedHashMap<String,Tag>();own.put(inside,start(inside,b(498+i,5,500,508+i,9,510)));
+            var each=new LinkedHashMap<String,Tag>();var observed=new ArrayList<SceneStructureIndex.Reference>();
+            for(var owner:sources.get(i)){
+                String id="test:outside"+encounter.indexOf(owner);
+                each.put(id,refer(owner));observed.add(new SceneStructureIndex.Reference(id,owner));
+            }
+            refs.put(from,observed);save(region,saved(from,own,each,"full",VERSION));
+        }
+        check(SceneStructureIndex.referencedOutside(drawn,refs).equals(expected),"real generated outside request order");
+        for(int i=0;i<encounter.size();i++){
+            var owner=encounter.get(i);String id="test:outside"+i;
+            var own=new LinkedHashMap<String,Tag>();
+            own.put(id,start(id,b(500+i,3,504,514+i,12,517)));
+            // A finished outside chunk contributes every actual start;
+            // an unfinished one contributes only the exact referring ID.
+            if(i==1||i==2)own.put("test:extra"+i,start("test:extra"+i,b(516,4+i,508,520,11+i,520)));
+            save(region,saved(owner,own,Map.of(),i==2?"structure_starts":"full",VERSION));
+        }
+        var area=new Area(496,496,527,527);
+        var scene=SavedSceneRenderer.read(region,OVERWORLD,View.BLOCKS,area,null,null,true);
+        var ordered=scene.structureBoxes().stream().map(SceneStructureIndex.Start::id).toList();
+        check(ordered.equals(List.of("test:inside3","test:inside2","test:inside1","test:inside0",
+                "test:outside5","test:outside1","test:extra1","test:outside4","test:outside3","test:outside0","test:outside2")),
+                "native kept.pop + outside group source geometry "+ordered);
+        var lens=scene.lens(flat(180,90),128,128);
+        var actual=scene.draw(lens,128,128);
+        var independent=SceneStrokes.draw(scene,lens,128,128,scene.structureBoxes(),1);
+        check(Arrays.equals(actual.getRGB(0,0,128,128,null,0,128),independent.getRGB(0,0,128,128,null,0,128)),"ordered native scene pixels");
+        var left=new java.io.ByteArrayOutputStream();var right=new java.io.ByteArrayOutputStream();
+        ImageIO.write(actual,"png",left);ImageIO.write(independent,"png",right);
+        check(Arrays.equals(left.toByteArray(),right.toByteArray()),"ordered scene PNG bytes");
+        System.out.println("native four-region draw order, six outside requests grouped LIFO and finished/unfinished geometry, 16384 exact PNG pixels");
+    }
+    private static void materialAliases(Path region)throws Exception{
+        var pos=new ChunkPos(0,0);
+        var slab=new CompoundTag(Map.of("id",new StringTag(":oak_slab"),"properties",new CompoundTag(Map.of("type",new StringTag("bottom")))));
+        var packed=new BitStorage(4,4096);
+        for(int i=0;i<4096;i++)packed.set(i,i&3);
+        var blocks=new CompoundTag(Map.of("palette",ChunkSidecarNbt.mixedList(List.of(new StringTag(":stone"),slab,
+                new StringTag(":unknown"),new StringTag("DUMMY"))),"data",new LongArrayTag(packed.words())));
+        var biomes=grid(List.of(new StringTag(":plains"),new StringTag("DUMMY"),new StringTag("probe:custom"),new StringTag(":unknown")),1,1,
+                (x,y,z)->x&3);
+        save(region,doc(pos,List.of(layer(0,blocks,biomes)),"minecraft:full",VERSION));
+        var line=new Line(0,0,3,0);var range=new HeightRange(0,0);
+        var blockSlice=SavedMapRenderer.drawSlice(region,View.BLOCKS,line,range,1).image();
+        var biomeSlice=SavedMapRenderer.drawSlice(region,View.BIOMES,line,range,1).image();
+        int[] blockColors={0x7c7e80,0x9a7b4b,0xd3983f,0x74f46e};
+        int[] biomeColors={0x90b65a,0x74f46e,0x3fd355,0x1a66b2};
+        for(int i=0;i<4;i++){
+            check(blockSlice.getRGB(i,0)==(0xff000000|blockColors[i]),"native block alias/raw fallback "+i);
+            check(biomeSlice.getRGB(i,0)==(0xff000000|biomeColors[i]),"native biome alias/namespaced fallback "+i);
+        }
+        var alias=ScenePalette.block(slab);
+        var canonical=ScenePalette.block(new CompoundTag(Map.of("id",id("oak_slab"),"properties",new CompoundTag(Map.of("type",new StringTag("bottom"))))));
+        check(alias.equals(canonical)&&alias.shape()!=SceneOutline.WHOLE,"aliased native outline shape");
+        var scene=SavedSceneRenderer.read(region,OVERWORLD,View.BLOCKS,new Area(0,0,3,0),range,null,false);
+        for(int x=0;x<4;x++){
+            var ray=new Ray(new Point(x+.5,2,.5),new Point(0,-1,0));
+            check(scene.look(ray).color()==(0xff000000|blockColors[x]),"native scene alias top color "+x);
+        }
+        System.out.println("native material aliases and raw custom/DUMMY FNV colors, actual slice and outline scene samples");
+    }
     public static void main(String[] args)throws Exception{
         rawIndex();
         var root=Files.createTempDirectory("structure-scene");Path world=root.resolve("world"),region=world.resolve("region");
-        try{world(region);sourceGeometry(region);marks(region);cli(world,root);}
+        try{world(region);sourceGeometry(region);marks(region);cli(world,root);
+            orderedOutside(root.resolve("ordered"));
+            materialAliases(root.resolve("aliases"));
+        }
         finally{try(var paths=Files.walk(root)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

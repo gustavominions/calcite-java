@@ -33,16 +33,27 @@ final class ScenePalette {
         for(String last:THROUGH)if(name.equals(last)||(last.startsWith("glass")&&name.endsWith("_"+last)))return true;
         return false;
     }
+    /** Native StateCodec resolves :name as minecraft:name. Preserve the
+     * original literal for an unknown block's color, and normalize only the
+     * detached stock lookup, not saved or live NBT. */
+    static Tag stockLookup(Tag tag){
+        if(tag instanceof StringTag id&&id.value().startsWith(":"))return new StringTag("minecraft"+id.value());
+        if(tag instanceof CompoundTag fields&&fields.children().get("id") instanceof StringTag id&&id.value().startsWith(":")){
+            var copy=new java.util.LinkedHashMap<>(fields.children());
+            copy.put("id",new StringTag("minecraft"+id.value()));return new CompoundTag(copy);
+        }
+        return tag;
+    }
     static Look block(Tag tag){return block(tag,null);}
     static Look block(Tag tag,RenderBlockFilter filter){
         Tag id=tag instanceof CompoundTag c?c.children().get("id"):tag;
         if(!(id instanceof StringTag given))return Look.CLEAR;
         String raw=given.value();
-        String qualified=raw.equals("DUMMY")?raw:raw.startsWith(":")?"minecraft"+raw:raw.contains(":")?raw:"minecraft:"+raw;
+        String qualified=SavedMapColors.namespaced(raw);
         boolean shown=filter==null||filter.shows(qualified);
         int state;
         var registry=VanillaWorldRegistries.v26_4_1();
-        try{state=registry.blockStates().decode(tag);}
+        try{state=registry.blockStates().decode(stockLookup(tag));}
         catch(IllegalArgumentException invalid){return shown?new Look(SavedMapColors.named(given.value()),SOLID,SceneOutline.WHOLE,false,false):Look.CLEAR;}
         String name=registry.blockAt(state).name().substring(10);
         int number=SavedMapColors.stateNumber(state);

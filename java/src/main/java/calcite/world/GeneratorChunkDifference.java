@@ -26,25 +26,33 @@ final class GeneratorChunkDifference {
     static Optional<Difference> difference(ChunkNbtDocument first,ChunkNbtDocument now){
         if(!first.position().equals(now.position()))throw new IllegalArgumentException("different comparison positions");
         var was=layers(first);var is=layers(now);
-        var registry=VanillaWorldRegistries.v26_4_1();
-        // The stock 26.4.1 Java save has per-block biomes (not just the old
-        // 4x4x4 noise palette). Check every actual saved cell in Y/Z/X order.
+        // Native compare.container compares the literal saved names, not
+        // a decoded server registry state. Keep the entire current 16³
+        // biome palette as well as the block palette; the old 4³ checker
+        // must not mask disagreements in 26.4.1 per-block biomes.
+        boolean damagedPalette=false;
         for(var kind:List.of(RuntimePalette.Kind.BLOCK_STATES,RuntimePalette.Kind.BIOMES)){
-            var names=kind==RuntimePalette.Kind.BLOCK_STATES?registry.blockStates():registry.biomes();
+            String key=kind==RuntimePalette.Kind.BLOCK_STATES?"block_states":"biomes";
             for(var e:was.entrySet()){
                 var that=is.get(e.getKey());if(that==null)continue;
-                var a=e.getValue().palette(kind,names).orElse(null);
-                var b=that.palette(kind,names).orElse(null);
-                if(a==null&&b==null)continue;
+                Tag before=e.getValue().tag().children().get(key),after=that.tag().children().get(key);
+                if(same(before,after))continue;
+                var a=SavedPalette.read(before,kind);var b=SavedPalette.read(after,kind);
                 for(int i=0;i<kind.entries();i++){
-                    int x=a==null?-1:a.get(i),y=b==null?-1:b.get(i);if(x==y)continue;
+                    String x=a.name(i),y=b.name(i);
+                    if(x.equals(y))continue;
                     return Optional.of(Difference.cell(kind==RuntimePalette.Kind.BLOCK_STATES?Kind.BLOCK:Kind.BIOME,
-                            first.position(),e.getKey(),i,name(registry,kind,x),name(registry,kind,y)));
+                            first.position(),e.getKey(),i,x,y));
                 }
+                // Unlike a corrupt raw palette whose effective cells are
+                // identical by fallback, a valid remapped layout compares
+                // equal. Do not certify damaged generated data as a match.
+                if(!a.complete||!b.complete)damagedPalette=true;
             }
         }
         var left=first.tag().children();var right=now.tag().children();
         var changed=new TreeSet<String>();var keys=new TreeSet<String>(left.keySet());keys.addAll(right.keySet());
+        if(damagedPalette)changed.add("sections");
         for(var key:keys){
             if(key.equals("sections")){
                 if(!alike(was,is))changed.add(key);
@@ -52,8 +60,34 @@ final class GeneratorChunkDifference {
         }
         return changed.isEmpty()?Optional.empty():Optional.of(Difference.parts(changed));
     }
-    private static String name(VanillaWorldRegistries reg,RuntimePalette.Kind kind,int id){
-        return id<0?"?":kind==RuntimePalette.Kind.BLOCK_STATES?reg.commandText(id):((StringTag)reg.biomes().encode(id)).value();
+    /** Logical palette labels as native Tag.Str or Tag.to_snbt. Decode
+     * only a local palette index, never resolve it through the live registry. */
+    private record SavedPalette(List<String> labels,BitStorage bits,boolean complete){
+        static SavedPalette read(Tag raw,RuntimePalette.Kind kind){
+            if(raw==null)return new SavedPalette(List.of(),null,true);
+            if(!(raw instanceof CompoundTag fields)||!(fields.children().get("palette") instanceof ListTag palette))
+                return new SavedPalette(List.of(),null,false);
+            var names=new ArrayList<String>(palette.elements().size());
+            for(int i=0;i<palette.elements().size();i++){
+                Tag label=ChunkSidecarNbt.item(palette,i);
+                names.add(label instanceof StringTag text?text.value():CommandSnbtPrefix.print(label));
+            }
+            if(names.size()<2)return new SavedPalette(List.copyOf(names),null,names.size()==1);
+            int width=Math.max(kind==RuntimePalette.Kind.BLOCK_STATES?4:1,
+                    Integer.SIZE-Integer.numberOfLeadingZeros(names.size()-1));
+            if(!(fields.children().get("data") instanceof LongArrayTag words))
+                return new SavedPalette(List.copyOf(names),null,false);
+            try{
+                var packed=new BitStorage(width,kind.entries(),words.value());
+                for(int i=0;i<kind.entries();i++)if(packed.get(i)<0||packed.get(i)>=names.size())
+                    return new SavedPalette(List.copyOf(names),packed,false);
+                return new SavedPalette(List.copyOf(names),packed,true);
+            }catch(IllegalArgumentException invalid){return new SavedPalette(List.copyOf(names),null,false);}
+        }
+        String name(int i){
+            int n=bits==null?0:bits.get(i);
+            return n>=0&&n<labels.size()?labels.get(n):"?";
+        }
     }
     /** Compare every other section field, including actual light and the
      * retained noise-biome data, while ignoring the physical block/biome palettes. */

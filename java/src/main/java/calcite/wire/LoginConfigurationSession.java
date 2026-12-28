@@ -398,6 +398,8 @@ public final class LoginConfigurationSession {
             return new LocalPackAdvance(new Configuration(this,localPack,transition.current()),transition.packets());
         }
         private PlayIds playIds(){return dimensionIds==null&&damageIds==null?null:new PlayIds(dimensionIds,damageIds);}
+        /** Empty local asset offers change no registry or admitted session. */
+        public boolean supportsEmptyLocalPackPublication(){return localPack!=null;}
         public boolean supportsSameStockReload(){return checkedVanilla!=null&&!biomeIdsBound&&!blockTagsBound&&damageIds==null
                 &&dimensionIds==null&&(resourcePack==null||localPack!=null)&&conduct.isEmpty();}
         public boolean resourcePackRequired(){return resourcePackRequired;}

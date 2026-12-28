@@ -61,7 +61,9 @@ public final class ResourcePackDownloads implements AutoCloseable {
         for(int i=0;i<v.length();i++)if(v.charAt(i)<'0'||v.charAt(i)>'9')throw new NumberFormatException("not unsigned");
         return Long.parseUnsignedLong(v);
     }
-    private record Pack(Path path,String name,long size,BasicFileAttributes published) {}
+    private record Pack(Path path,String name,long size,BasicFileAttributes published,Path source,BasicFileAttributes sourcePin) {
+        boolean copied(){return !path.equals(source);}
+    }
     private final String path;
     // One instance is the existing explicit local publication owner. Named
     // slots count separately even when their ZIP hashes are identical.
@@ -69,6 +71,9 @@ public final class ResourcePackDownloads implements AutoCloseable {
     private final Map<String,Pack> packs=new HashMap<>();
     private long publishedBytes,inspectionBytes;
     private int inspections;
+    private Path copyDirectory;
+    private final Set<Path> ownedCopies=new HashSet<>(),retiringCopies=new HashSet<>();
+    private final Map<Path,Integer> copyReaders=new HashMap<>();
     private final ScheduledExecutorService watcher=Executors.newSingleThreadScheduledExecutor(r->{
         var t=new Thread(r,"resource-pack-download-watch");t.setDaemon(true);return t;
     });
@@ -88,22 +93,20 @@ public final class ResourcePackDownloads implements AutoCloseable {
     record CheckedPack(String hash,Pack pack){}
     CheckedPack inspectPinned(Path zip,String expected)throws IOException{
         if(!HASH.matcher(expected).matches())throw new IllegalArgumentException("invalid pinned pack hash");
-        var checked=inspect(zip,"plugin-assets.zip");
-        if(!checked.hash.equals(expected))throw new IOException("local plugin pack SHA-1 differs from pinned identity");
-        return checked;
+        return inspect(zip,"plugin-assets.zip",expected);
     }
     void verifyPublishedPin(String hash)throws IOException{
         final Pack before;
         synchronized(this){before=packs.get(hash);}
-        if(before==null||!same(before.published,attributes(before.path)))throw new IOException("old pinned pack changed");
-        var checked=inspectPinned(before.path,hash);
+        if(before==null||!intact(before))throw new IOException("old pinned pack changed");
+        var checked=inspect(before.source,before.name);
         synchronized(this){
-            if(packs.get(hash)!=before||!same(before.published,checked.pack.published))
+            if(packs.get(hash)!=before||!hash.equals(checked.hash)||!same(before.sourcePin,checked.pack.published)||!intact(before))
                 throw new IOException("old pinned pack changed during validation");
         }
     }
     synchronized boolean stillPublished(String hash)throws IOException{
-        var pack=packs.get(hash);return pack!=null&&same(pack.published(),attributes(pack.path()));
+        var pack=packs.get(hash);return pack!=null&&intact(pack);
     }
     /** The original digest-keyed owner remains a distinct compatibility slot.
      * Native named local publications share its bounded owner catalog. */
@@ -133,21 +136,21 @@ public final class ResourcePackDownloads implements AutoCloseable {
     synchronized void replaceNamed(String name,String previousHash,CheckedPack next)throws IOException{
         var slot=namedSlot(name);var prior=slots.get(slot);
         if(!Objects.equals(previousHash,prior==null?null:prior.hash()))throw new IOException("stale local pack receipt");
-        if(prior!=null&&!same(prior.pack.published,attributes(prior.pack.path)))throw new IOException("old pinned pack changed");
+        if(prior!=null&&!intact(prior.pack))throw new IOException("old pinned pack changed");
         if(next==null){if(closed)throw new IOException("pack downloads closed");removeSlot(slot);return;}
         putSlot(slot,next);
     }
     private void putSlot(String slot,CheckedPack checked)throws IOException{
         if(closed)throw new IOException("pack downloads closed");
-        var pack=checked.pack();if(!same(pack.published(),attributes(pack.path())))throw new IOException("pack changed before publication");
+        var pack=checked.pack();if(!intact(pack))throw new IOException("pack changed before publication");
         var prior=slots.get(slot);int count=slots.size()+(prior==null?1:0);
         long total=publishedBytes-(prior==null?0:prior.pack.size)+pack.size;
         if(count>MAX_PUBLISHED)throw new IOException("a local owner can have "+MAX_PUBLISHED+" packs published");
         if(total>MAX_PUBLISHED_BYTES)throw new IOException("a local owner's published packs can hold "+MAX_PUBLISHED_BYTES+" bytes together");
-        slots.put(slot,checked);publishedBytes=total;rebuildHashes();
+        slots.put(slot,checked);publishedBytes=total;rebuildHashes();if(prior!=null)discard(prior);
     }
     private boolean removeSlot(String slot){
-        var old=slots.remove(slot);if(old==null)return false;publishedBytes-=old.pack.size;rebuildHashes();return true;
+        var old=slots.remove(slot);if(old==null)return false;publishedBytes-=old.pack.size;rebuildHashes();discard(old);return true;
     }
     private void rebuildHashes(){packs.clear();for(var entry:slots.values())packs.putIfAbsent(entry.hash,entry.pack);}
     private synchronized void reserveInspection(long bytes)throws IOException{
@@ -156,39 +159,82 @@ public final class ResourcePackDownloads implements AutoCloseable {
             throw new IOException("local owner's packs waiting to be inspected hold over "+MAX_PACK_BYTES+" bytes or too many operations");
         inspections++;inspectionBytes+=bytes;
     }
-    private synchronized void releaseInspection(long bytes){inspections--;inspectionBytes-=bytes;}
+    private synchronized void releaseInspection(long bytes){inspections--;inspectionBytes-=bytes;cleanupDirectory();}
     synchronized long waitingBytes(){return inspectionBytes;}
-    private CheckedPack inspect(Path immutableZip,String fileName)throws IOException{
+    private static boolean intact(Pack p)throws IOException{
+        return same(p.published,attributes(p.path))&&(!p.copied()||same(p.sourcePin,attributes(p.source)));
+    }
+    private synchronized Path ownedPart()throws IOException{
+        if(closed)throw new IOException("pack downloads closed");
+        if(copyDirectory==null)copyDirectory=Files.createTempDirectory("calcite-pack-owner-");
+        return Files.createTempFile(copyDirectory,"pack-",".part");
+    }
+    private synchronized void ownCopy(Path copy)throws IOException{
+        if(closed)throw new IOException("pack downloads closed");ownedCopies.add(copy);
+    }
+    synchronized void discard(CheckedPack checked){
+        if(checked==null||!checked.pack.copied()||!ownedCopies.contains(checked.pack.path))return;
+        for(var slot:slots.values())if(slot.pack.path.equals(checked.pack.path))return;
+        retiringCopies.add(checked.pack.path);cleanupCopy(checked.pack.path);
+    }
+    private void cleanupCopy(Path copy){
+        if(!retiringCopies.contains(copy)||copyReaders.containsKey(copy))return;
+        try{Files.deleteIfExists(copy);ownedCopies.remove(copy);retiringCopies.remove(copy);}
+        catch(IOException failure){System.err.println("Local pack cache copy could not yet be retired.");}
+        cleanupDirectory();
+    }
+    private void cleanupDirectory(){
+        if(copyDirectory==null||!closed||inspections!=0||!ownedCopies.isEmpty())return;
+        try{Files.deleteIfExists(copyDirectory);copyDirectory=null;}
+        catch(IOException failure){System.err.println("Local pack cache directory could not yet be retired.");}
+    }
+    private synchronized void releaseCopy(Pack pack){
+        if(!pack.copied())return;
+        copyReaders.computeIfPresent(pack.path,(p,n)->n==1?null:n-1);cleanupCopy(pack.path);
+    }
+    private CheckedPack inspect(Path zip,String fileName)throws IOException{return inspect(zip,fileName,null);}
+    /** The local pinned asset is copied once, on the same exact hash pass,
+     * to a private owner-only temporary file. Nothing partial is published. */
+    private CheckedPack inspect(Path immutableZip,String fileName,String expectedCopyHash)throws IOException{
         if(!fileName.matches("[A-Za-z0-9_ .()+-]+\\.zip")||fileName.length()>255)
             throw new IllegalArgumentException("invalid download filename");
-        Path absolute=immutableZip.toAbsolutePath().normalize();
-        var before=attributes(absolute);
+        Path absolute=immutableZip.toAbsolutePath().normalize();var before=attributes(absolute);
         if(!before.isRegularFile())throw new IOException("pack is not a regular file");
         if(before.size()>MAX_PACK_BYTES)throw new IOException("pack is "+before.size()+" bytes, and the most is "+MAX_PACK_BYTES);
-        reserveInspection(before.size());
+        reserveInspection(before.size());Path part=null,copy=null;boolean owned=false;
         try{
-        final MessageDigest sha;
-        try{sha=MessageDigest.getInstance("SHA-1");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
-        long count=0;
-        try(var file=FileChannel.open(absolute,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
-            // D2661 actual local owner must admit the same kind of archive
-            // native make_pack opens. Do not publish a hash of a malformed
-            // ZIP or a ZIP without its root pack.mcmeta.
-            validateZipDirectory(file,before.size());
-            if(!same(before,attributes(absolute)))throw new IOException("pack changed before ZIP inspection");
-            validatePackRoot(absolute);
-            if(file.size()!=before.size()||!same(before,attributes(absolute)))throw new IOException("pack changed while inspecting ZIP");
-            var buffer=ByteBuffer.allocate(PIECE);
-            while(file.read(buffer)>0){
-                count+=buffer.position();
-                if(count>MAX_PACK_BYTES)throw new IOException("pack grew beyond "+MAX_PACK_BYTES+" bytes while hashing");
-                buffer.flip();sha.update(buffer);buffer.clear();
+            final MessageDigest sha;
+            try{sha=MessageDigest.getInstance("SHA-1");}catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
+            long count=0;
+            try(var file=FileChannel.open(absolute,StandardOpenOption.READ,LinkOption.NOFOLLOW_LINKS)){
+                validateZipDirectory(file,before.size());
+                if(!same(before,attributes(absolute)))throw new IOException("pack changed before ZIP inspection");
+                validatePackRoot(absolute);
+                if(file.size()!=before.size()||!same(before,attributes(absolute)))throw new IOException("pack changed while inspecting ZIP");
+                if(expectedCopyHash!=null)part=ownedPart();
+                try(var output=part==null?null:FileChannel.open(part,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS)){
+                    var buffer=ByteBuffer.allocate(PIECE);
+                    while(file.read(buffer)>0){
+                        if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("local pack inspection interrupted");
+                        count+=buffer.position();if(count>MAX_PACK_BYTES)throw new IOException("pack grew beyond "+MAX_PACK_BYTES+" bytes while hashing");
+                        buffer.flip();sha.update(buffer.array(),0,buffer.limit());
+                        if(output!=null)while(buffer.hasRemaining())output.write(buffer);buffer.clear();
+                    }
+                    if(output!=null){if(output.size()!=count)throw new IOException("short local pack copy");output.force(false);}
+                }
             }
+            if(count!=before.size()||!same(before,attributes(absolute)))throw new IOException("pack changed while hashing");
+            String hash=HexFormat.of().formatHex(sha.digest());
+            if(expectedCopyHash==null)return new CheckedPack(hash,new Pack(absolute,fileName,count,before,absolute,before));
+            if(!hash.equals(expectedCopyHash))throw new IOException("local plugin pack SHA-1 differs from pinned identity");
+            copy=part.resolveSibling(part.getFileName().toString()+".zip");Files.move(part,copy,StandardCopyOption.ATOMIC_MOVE);part=null;
+            var copied=attributes(copy);if(!copied.isRegularFile()||copied.size()!=count)throw new IOException("invalid complete local pack copy");
+            ownCopy(copy);owned=true;return new CheckedPack(hash,new Pack(copy,fileName,count,copied,absolute,before));
+        }finally{
+            try{if(part!=null)Files.deleteIfExists(part);if(copy!=null&&!owned)Files.deleteIfExists(copy);}
+            catch(IOException cleanup){System.err.println("Local unpublished pack cache cleanup deferred.");}
+            finally{releaseInspection(before.size());}
         }
-        if(count!=before.size()||!same(before,attributes(absolute)))throw new IOException("pack changed while hashing");
-        String hash=HexFormat.of().formatHex(sha.digest());
-        return new CheckedPack(hash,new Pack(absolute,fileName,count,before));
-        }finally{releaseInspection(before.size());}
     }
     /** Verify the bounded ordinary ZIP32 directory extent on the same
      * open file later hashed. Multi-disk/ZIP64/oversized-directory prebuilt
@@ -372,8 +418,11 @@ public final class ResourcePackDownloads implements AutoCloseable {
         var request=readHead(socket,input,prefix,deadline);var out=socket.getOutputStream();
         if(request.error()!=0){refuse(out,request.error(),0);return;}
         Pack pack;
-        synchronized(this){pack=closed?null:packs.get(request.hash());}
+        synchronized(this){pack=closed?null:packs.get(request.hash());if(pack!=null&&pack.copied())copyReaders.merge(pack.path,1,Integer::sum);}
         if(pack==null){refuse(out,404,0);return;}
+        try{servePack(socket,out,request,pack);}finally{releaseCopy(pack);}
+    }
+    private void servePack(Socket socket,OutputStream out,Request request,Pack pack)throws IOException{
         Range range=request.get()?byteRange(request.range(),pack.size()):Range.ALL;
         if(range.kind()==Kind.UNSATISFIABLE){refuse(out,416,pack.size());return;}
         if(!request.get()){out.write(answer(pack,Range.ALL));out.flush();return;}
@@ -421,5 +470,6 @@ public final class ResourcePackDownloads implements AutoCloseable {
         if(closed)return;closed=true;
         for(var socket:active)try{socket.close();}catch(IOException ignored){}
         active.clear();packs.clear();slots.clear();publishedBytes=0;watcher.shutdownNow();
+        for(var copy:List.copyOf(ownedCopies)){retiringCopies.add(copy);cleanupCopy(copy);}cleanupDirectory();
     }
 }

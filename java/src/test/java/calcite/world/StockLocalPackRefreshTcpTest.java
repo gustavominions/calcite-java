@@ -75,7 +75,7 @@ public final class StockLocalPackRefreshTcpTest {
             var effects=new PlayerEffectPresentation.Snapshot(List.of(),List.of(),new PlayerEffectPresentation.Appearance(false,false,List.of(),null));
             var stop=new AtomicBoolean();var want=new AtomicInteger();var committed=new AtomicInteger();var ready=ConcurrentHashMap.<UUID>newKeySet();var present=new AtomicReference<Set<UUID>>(Set.of());
             var reports=new ConcurrentLinkedQueue<ConfigurationPackets.ResourcePackReply>();
-            var joiningB=new CountDownLatch(1);var configuredB=new AtomicBoolean();
+            var joiningB=new CountDownLatch(1);var worldReady=new CountDownLatch(1);var configuredB=new AtomicBoolean();
             try(var listener=PreparedCohortListener.bind(new InetSocketAddress("127.0.0.1",0),200,22000,3);
                 var pack=LocalPluginPack.open(old.archive(),old.sha1(),listener.boundAddress());
                 var worker=Executors.newSingleThreadExecutor();var arrivals=Executors.newSingleThreadExecutor()){
@@ -106,7 +106,7 @@ public final class StockLocalPackRefreshTcpTest {
                         return cfg.withLocalPluginPack(pack);
                     }
                     public void worldOpened(PreparedCohortService.TicketedWorld w)throws IOException{
-                        w.bindFunctionRunner(s->{});w.setGameRule("spawn_mobs",0);w.setGameRule("random_tick_speed",0);w.setGameRule("advance_weather",0);
+                        w.bindFunctionRunner(s->{});w.setGameRule("spawn_mobs",0);w.setGameRule("random_tick_speed",0);w.setGameRule("advance_weather",0);worldReady.countDown();
                     }
                     public void resourcePackStatus(PreparedCohortService.Player who,ConfigurationPackets.ResourcePackReply reply){reports.add(reply);}
                     public boolean continuePlaying(long tick,List<PreparedCohortService.Player> peers){
@@ -120,6 +120,7 @@ public final class StockLocalPackRefreshTcpTest {
                                 new PreparedOverworldEnvironment.Levels(0,0,0,0),new PlayLevelInfoPackets.Content(0,0,Collections.nCopies(46,PlayLevelInfoPackets.Stack.empty()),PlayLevelInfoPackets.Stack.empty())),
                         actions,LocatorStockWorldFixture.factory(assets,registry,pub,rate),pub));
                 try(var sa=new Socket();var sb=new Socket()){
+                    check(worldReady.await(25,TimeUnit.SECONDS),"actual world did not open");
                     check(Arrays.equals(download(address,old.sha1(),200),Files.readAllBytes(old.archive())),"old GET");
                     download(address,invalid.sha1(),404);download(address,next.sha1(),404);
                     var a=joinPack(sa,listener,A,Optional.of(original));var initial=readView(a);

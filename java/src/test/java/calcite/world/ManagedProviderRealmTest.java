@@ -67,8 +67,17 @@ public final class ManagedProviderRealmTest {
                             verify(Arrays.equals(base,old==null?null:Arrays.copyOf(old,16)),"fixture physical source revision");
                             Path journal=Path.of(System.getProperty("calcite.test.provider.journal")).resolve("journal-1.bin");
                             verify(Files.isRegularFile(journal)&&Files.size(journal)>100,"provider received write without named complete journal");
+                            if(Boolean.getBoolean("calcite.test.provider.traceFrames")){
+                                byte[] framed=Files.readAllBytes(journal);int at="calcite-rescue\n".length(),count=0;
+                                var wire=ByteBuffer.wrap(framed).order(ByteOrder.LITTLE_ENDIAN);
+                                while(at+8<=framed.length){int size=wire.getInt(at);if(size<20||at+8L+size>framed.length)break;count++;at+=8+size;}
+                                verify(count>=2,"provider write missing complete frame");trace("frame "+(count-1)+" key "+x);
+                            }
+                            long delay=Long.getLong("calcite.test.provider.slowWrite",0L);
+                            if(delay>0)try{Thread.sleep(delay);}catch(InterruptedException cancelled){throw new InterruptedIOException("fixture write interrupted");}
                             trace("write "+k+" "+nextSequence);
-                            if(Boolean.getBoolean("calcite.test.provider.refuse")&&k==1){answer=new byte[]{3,0,0,0,0,0};break;}
+                            if(Integer.getInteger("calcite.test.provider.faultX",Integer.MIN_VALUE)==x)throw new IOException("fixture checkpoint instance fault");
+                            if(Boolean.getBoolean("calcite.test.provider.refuse")&&k==1||Integer.getInteger("calcite.test.provider.refuseX",Integer.MIN_VALUE)==x){answer=new byte[]{3,0,0,0,0,0};break;}
                             trace("take "+k+" "+sha(payload));
                             pending.put(path,ByteBuffer.allocate(16+payload.length).put(next).put(payload).array());sequence=nextSequence;
                             answer=ByteBuffer.allocate(17).put((byte)0).put(next).array();
@@ -280,6 +289,64 @@ public final class ManagedProviderRealmTest {
                     check(drained.contains("take 1 "+latestDigest)&&!drained.contains("take 1 "+oldDigest),"only newest packed save was lent");
                     System.out.println("provider queued retry: "+status.journaled()+" journaled + "+status.aside()+" newest aside, "+status.packedBytes()+" packed bytes for "+newest.length+"+"+queuedPoi.length+" raw bytes; automatic physical drain, no old-aside write");
                 }
+                // Native adaptive checkpoint: per-kind starts at one, then real measured preparation
+                // and provider give determine the next batch independently of journal force/flush.
+                System.setProperty("calcite.test.provider.traceFrames","true");
+                try(var save=SavedWorldStart.open(root);var queue=save.openManagedProviderQueue("local",ID,descriptor(TARGET),journal,host)){
+                    var batch=new ArrayList<ManagedProviderRealm.Edit>();
+                    for(int x=10;x<16;x++)batch.add(new ManagedProviderRealm.Edit(new Key(Kind.POI,new Position(x,-2)),Optional.empty(),Optional.of(new CalciteV1StorageSections.Value(
+                            ChunkSidecarNbt.write(new CompoundTag(Map.of("Sections",new CompoundTag(Map.of()),"marker",new IntTag(x))))))));
+                    int before=Files.readAllLines(trace).size();System.setProperty("calcite.test.provider.slowWrite","105");
+                    check(queue.offer(batch).stage()==ManagedProviderSaveQueue.Stage.PHYSICAL,"ordinary adaptive checkpoint durably accepted");
+                    System.clearProperty("calcite.test.provider.slowWrite");var logs=Files.readAllLines(trace);var pass=logs.subList(before,logs.size());
+                    var frames=pass.stream().filter(l->l.startsWith("frame ")).toList();
+                    check(frames.size()==6&&frames.getFirst().equals("frame 1 key 10")&&frames.stream().map(l->l.split(" ")[1]).distinct().count()<6
+                            &&pass.stream().filter(l->l.equals("flush 6")).count()==1&&Files.notExists(journalFile),"adaptive native group frames with one final physical flush");
+                    check(queue.checkpointLimits().get(Kind.POI)==2&&!queue.checkpointLimits().containsKey(Kind.CHUNK),"measured slow provider group next limit 2, independent kind");
+                    System.out.println("adaptive slow checkpoint frames: "+frames+"; one Flush(6), next="+queue.checkpointLimits());
+                    var fast=new ArrayList<ManagedProviderRealm.Edit>();for(int x=16;x<22;x++)fast.add(new ManagedProviderRealm.Edit(new Key(Kind.POI,new Position(x,-2)),Optional.empty(),batch.getFirst().payload()));
+                    before=logs.size();check(queue.offer(fast).stage()==ManagedProviderSaveQueue.Stage.PHYSICAL,"fast checkpoint accepted");
+                    logs=Files.readAllLines(trace);pass=logs.subList(before,logs.size());frames=pass.stream().filter(l->l.startsWith("frame ")).toList();
+                    check(frames.size()==6&&frames.get(0).startsWith("frame 1 ")&&frames.get(1).startsWith("frame 1 ")
+                            &&frames.get(2).startsWith("frame 2 ")&&frames.getLast().startsWith("frame 2 ")&&pass.stream().filter(l->l.equals("flush 6")).count()==1,
+                            "adaptive fast checkpoint grew next group and no per-record flush");
+                    System.out.println("adaptive fast checkpoint frames: "+frames+"; one Flush(6), next="+queue.checkpointLimits());
+                }
+                // One refused record across several native frames, then cold retry. A complete
+                // corrupted later frame is refused, a strict incomplete append after all complete
+                // durable frames is retained and ignored by recovery (no unjournaled provider call).
+                try(var save=SavedWorldStart.open(root);var queue=save.openManagedProviderQueue("local",ID,descriptor(TARGET),journal,host)){
+                    var edits=new ArrayList<ManagedProviderRealm.Edit>();for(int x=22;x<28;x++)edits.add(new ManagedProviderRealm.Edit(new Key(Kind.POI,new Position(x,-2)),Optional.empty(),Optional.of(new CalciteV1StorageSections.Value(
+                            ChunkSidecarNbt.write(new CompoundTag(Map.of("Sections",new CompoundTag(Map.of()),"marker",new IntTag(x))))))));
+                    System.setProperty("calcite.test.provider.slowWrite","105");System.setProperty("calcite.test.provider.refuseX","23");
+                    check(queue.offer(edits).stage()==ManagedProviderSaveQueue.Stage.JOURNALED,"normal refusal keeps complete adaptive frames");
+                    System.clearProperty("calcite.test.provider.slowWrite");byte[] complete=Files.readAllBytes(journalFile);var read=RescueJournalFrames.read(complete);
+                    check(read.problem()==null&&read.torn()==0&&read.batches().size()>1&&read.batches().stream().mapToInt(b->b.records().size()).sum()==6,"native shared checkpoint journal has multiple complete frames");
+                    byte[] damagedTail=complete.clone();damagedTail[damagedTail.length-1]^=7;Files.write(journalFile,damagedTail);refused(()->queue.flush());Files.write(journalFile,complete);
+                    byte[] incomplete=Arrays.copyOf(RescueJournalFrames.frame(new RescueJournalFrames.Batch(read.batches().size()+1L,0,
+                            List.of(new RescueJournalFrames.Record(5,0,"dimensions/local/realm/poi/c.99.-2.chunk",new byte[100])))),12);
+                    Files.write(journalFile,incomplete,StandardOpenOption.APPEND);System.clearProperty("calcite.test.provider.refuseX");
+                    queue.flush();check(queue.status().journaled()==0&&Files.notExists(journalFile),"strict torn append recovered all complete frames only");
+                    for(var edit:edits)check(queue.read(edit.key()).row().payload().equals(edit.payload()),"exact multi-frame provider recovery row");
+                    check(queue.read(new Key(Kind.POI,new Position(99,-2))).row().revision().isEmpty(),"incomplete append did not create a record");
+                    System.out.println("adaptive multi-frame recovery: "+read.batches().size()+" complete frames, 6 exact records, one incomplete tail refused as mutation");
+                }
+                // A provider instance fault between frames retains only the exact synced prefix;
+                // the still-unwritten suffix stays packed on the same actual local queue, and
+                // the next ordinary retry begins sizing from one again.
+                try(var save=SavedWorldStart.open(root);var queue=save.openManagedProviderQueue("local",ID,descriptor(TARGET),journal,host)){
+                    var edits=new ArrayList<ManagedProviderRealm.Edit>();for(int x=28;x<34;x++)edits.add(new ManagedProviderRealm.Edit(new Key(Kind.POI,new Position(x,-2)),Optional.empty(),Optional.of(new CalciteV1StorageSections.Value(
+                            ChunkSidecarNbt.write(new CompoundTag(Map.of("Sections",new CompoundTag(Map.of()),"marker",new IntTag(x))))))));
+                    System.setProperty("calcite.test.provider.slowWrite","105");System.setProperty("calcite.test.provider.faultX","29");
+                    check(queue.offer(edits).stage()==ManagedProviderSaveQueue.Stage.PACKED_ASIDE,"checkpoint instance fault retained unsynced suffix");
+                    var status=queue.status();check(status.journaled()==3&&status.aside()==3&&queue.checkpointLimits().get(Kind.POI)==1,"exact two frames plus packed suffix and fault resets batch");
+                    System.clearProperty("calcite.test.provider.slowWrite");System.clearProperty("calcite.test.provider.faultX");
+                    long deadline=System.nanoTime()+6_000_000_000L;
+                    while(queue.status().journaled()!=0||queue.status().aside()!=0){if(System.nanoTime()-deadline>=0)throw new AssertionError("checkpoint suffix recovery failed: "+queue.status());Thread.sleep(50);}
+                    for(var edit:edits)check(queue.read(edit.key()).row().payload().equals(edit.payload()),"faulted checkpoint complete cold row");
+                    System.out.println("adaptive instance fault: 3 exact rows in 2 synced frames, 3 latest packed suffix, reset to 1, all 6 durable after automatic retry");
+                }
+                System.clearProperty("calcite.test.provider.traceFrames");
                 host.unload("local",false);
                 try(var save=SavedWorldStart.open(root)){refused(()->save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,keys));}
             }
