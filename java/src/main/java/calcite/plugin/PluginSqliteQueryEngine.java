@@ -39,4 +39,15 @@ public interface PluginSqliteQueryEngine {
         public BooleanSupplier cancelled(){return cancelled;}
     }
     Result query(Request request)throws IOException;
+    /** Only the local SQL worker owns a session; callers never receive database connections. */
+    interface Session extends AutoCloseable {
+        Result query(Request request)throws IOException;
+        @Override void close()throws IOException;
+    }
+    default Session openSession(Request first)throws IOException {
+        return new Session(){
+            public Result query(Request request)throws IOException{return PluginSqliteQueryEngine.this.query(request);}
+            public void close(){}
+        };
+    }
 }

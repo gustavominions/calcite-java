@@ -457,7 +457,7 @@ public final class PluginHost implements AutoCloseable {
             lane=databaseQueries;
         }
         // Bound the request and copy data outside the tick/callback monitor.
-        return lane.query(dataRoot.resolve(id),sql,params,maxBytes,engine,()->{
+        return lane.query(dataRoot.resolve(id),admitted,sql,params,maxBytes,engine,()->{
             synchronized(this){return closed||plugins.get(id)!=admitted||!admitted.enabled;}
         });
     }
@@ -526,6 +526,7 @@ public final class PluginHost implements AutoCloseable {
         if (p.enabled && p.entry != null)
             invoke(p, PluginContext.Phase.UNLOAD, PluginEvent.Scope.GLOBAL, null, null, p.entry::onUnload);
         p.enabled = false;
+        if(databaseQueries!=null)databaseQueries.retire();
         forgetLocalMail(p);
         for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);
         for (Task task : List.copyOf(tasks.values())) if (task.owner == p) dropTask(task);
@@ -600,6 +601,7 @@ public final class PluginHost implements AutoCloseable {
 
     private void disable(Loaded p, String reason) {
         p.enabled = false;
+        if(databaseQueries!=null)databaseQueries.retire();
         forgetLocalMail(p);
         permissions.removeOwner(p.descriptor.id);
         for (List<Subscription> subs : listeners.values()) subs.removeIf(s -> s.owner == p);

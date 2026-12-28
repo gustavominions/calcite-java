@@ -91,6 +91,11 @@ public final class SavedWorldStart implements AutoCloseable {
     private final boolean reducedDebug, immediateRespawn, limitedCrafting, keepInventory;
     private volatile boolean closed;
     private volatile SaveWriteUncertain uncertainSave;
+    // Exact ordinary journal-before-terrain failure. The global world fence
+    // remains in place; only previously queued independent player families
+    // may drain against this same still-healthy rescue lease.
+    private record IsolatedTerrainFailure(SaveWriteUncertain fence,StockWorldRescue journal,StockWorldRescue.TerrainBatchReceipt receipt) {}
+    private IsolatedTerrainFailure isolatedTerrainFailure;
     private boolean coalesceOrdinaryRegionSync;
     enum OrdinaryRegionFencePhase { JOURNALED, WRITTEN, SYNCED }
     @FunctionalInterface interface OrdinaryRegionFenceWitness {
@@ -2663,6 +2668,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         var key=new StockRegionInbox.Region(dimension,rx,rz);
                         if(retired||stagedStockRegions.get(key)!=this)throw new IOException("stock region pass already retired");
                         boolean writing=false;
+                        StockWorldRescue.TerrainBatchReceipt receipt=null;
                         try{
                             check();
                             if(epoch!=regionWriteEpoch||journal!=rescue
@@ -2684,7 +2690,7 @@ public final class SavedWorldStart implements AutoCloseable {
                                     file.checkEncodedReplacePreflight(at,row.encoded.packed().length,AnvilCompression.DEFLATE);
                                 }
                                 permits();
-                                if(journal!=null)journal.terrainBatch(folder+"/region",rows.stream().map(row->
+                                if(journal!=null)receipt=journal.terrainBatch(folder+"/region",rows.stream().map(row->
                                         new StockWorldRescue.TerrainImage(row.request.position(),row.request.updated().tag(),row.encoded.packed())).toList(),
                                         savedTick,generation);
                                 writing=true;
@@ -2711,7 +2717,12 @@ public final class SavedWorldStart implements AutoCloseable {
                         }catch(IOException|RuntimeException failure){
                             if(writing){
                                 logChunkSaveFailure(rows.getFirst().request.position(),failure);
-                                throw fenceVoidFrontier(failure);
+                                var fenced=fenceVoidFrontier(failure);
+                                // writing was set only AFTER this exact ordinary
+                                // batch's journal returned successfully.
+                                if(journal!=null&&journal==rescue&&journal.failure()==null&&receipt!=null)
+                                    isolatedTerrainFailure=new IsolatedTerrainFailure(fenced,journal,receipt);
+                                throw fenced;
                             }
                             throw failure;
                         }finally{close();}
@@ -3604,11 +3615,14 @@ public final class SavedWorldStart implements AutoCloseable {
         private final String statistics;
         private final byte[] advancements;
         private final long sequence,tick;
+        private final StockWorldRescue acceptedJournal;
         private boolean writing,durable; // playerSessions monitor; durable only after exact terminal write
         private PendingPlayerSave(PlayerSession owner,java.util.concurrent.ExecutorService lane,
                 PlayerCheckpoint checkpoint,PlayerPoseWrite departure,String statistics,byte[] advancements,long sequence){
             this.owner=owner;this.lane=lane;this.checkpoint=checkpoint;this.departure=departure;
             this.statistics=statistics;this.advancements=advancements;this.sequence=sequence;
+            var journal=rescue;
+            acceptedJournal=uncertainSave==null&&journal!=null&&journal.failure()==null?journal:null;
             tick=departure==null?checkpoint.savedTick:departure.savedTick;
         }
         private boolean has(PendingPlayerFile file){
@@ -3985,7 +3999,7 @@ public final class SavedWorldStart implements AutoCloseable {
             var write=new java.util.concurrent.FutureTask<Void>(()->{
                 try{
                     beginPendingPlayer(family);
-                    writeCheckpoint(family.checkpoint.data,family.statistics,family.advancements,family.tick);
+                    writeCheckpoint(family.checkpoint.data,family.statistics,family.advancements,family.tick,family);
                     return null;
                 }
                 catch(IOException|RuntimeException failed){
@@ -4018,10 +4032,13 @@ public final class SavedWorldStart implements AutoCloseable {
         }
 
         private void writeCheckpoint(CompoundTag snapshot,String statistics,byte[] advancements,long savedTick)throws IOException {
+            writeCheckpoint(snapshot,statistics,advancements,savedTick,null);
+        }
+        private void writeCheckpoint(CompoundTag snapshot,String statistics,byte[] advancements,long savedTick,PendingPlayerSave family)throws IOException {
             if(prepared!=null&&prepared.coordinator.get()==Thread.currentThread())throw new IOException("resident checkpoint requires the storage lane");
             synchronized(SavedWorldStart.this){
                 try{
-                    active();requireKnownSave();
+                    active();requirePendingPlayerWrite(family);
                     var state=phase.get();
                     if(editing||checkpointFailed||(state!=PlayerSessionPhase.LIVE&&state!=PlayerSessionPhase.DRAINED
                             &&state!=PlayerSessionPhase.QUEUED))
@@ -4138,7 +4155,7 @@ public final class SavedWorldStart implements AutoCloseable {
                         throw new IOException("stale player save handoff");
                     if(prepared.coordinator.get()==Thread.currentThread())throw new IOException("player pose flush requires the storage lane");
                     active();
-                    family.departure.write(family.statistics,family.advancements);
+                    family.departure.write(family.statistics,family.advancements,family);
                     saved=true;
                     return true;
                 }catch(IOException|RuntimeException failure){
@@ -5182,10 +5199,13 @@ public final class SavedWorldStart implements AutoCloseable {
         public void write()throws IOException{write(null,null);}
 
         private void write(String statistics,byte[] advancements)throws IOException{
+            write(statistics,advancements,null);
+        }
+        private void write(String statistics,byte[] advancements,PendingPlayerSave family)throws IOException{
             synchronized(SavedWorldStart.this){
                 if(closed||!lock.isValid())throw new IOException("world lease ended before player pose write");
                 if(used)throw new IOException("player pose write already used");
-                requireKnownSave();
+                requirePendingPlayerWrite(family);
                 used=true;
                 if(session!=null&&session.checkpointFailed)
                     throw new IOException("resident player checkpoint failed; inspect this player before saving");
@@ -5260,6 +5280,32 @@ public final class SavedWorldStart implements AutoCloseable {
     private void requireKnownSave()throws IOException{
         requireUnfencedSave();
         if(!level.initialized()&&!initializingStockSpawn)throw new IOException("world requires stock spawn initialization");
+    }
+
+    /** CAL-2892 scoped local prerequisite: do not extend a terrain failure
+     * into an independent already admitted player writer. No new reservation,
+     * world action, handoff, coupled save or ordinary direct write is admitted. */
+    private void requirePendingPlayerWrite(PendingPlayerSave family)throws IOException{
+        try{requireKnownSave();return;}
+        catch(IOException fenced){
+            var cut=isolatedTerrainFailure;
+            if(family==null||cut==null||uncertainSave!=cut.fence()||rescue!=cut.journal()
+                    ||family.acceptedJournal!=cut.journal()||rescueFailure()!=null||closed||!lock.isValid()
+                    ||lock.isShared()||!level.initialized()||family.owner.editing||family.owner.orbSection!=null
+                    ||family.departure!=null&&(family.departure.terrain!=null||family.departure.entities!=null)
+                    ||stockClockSave!=null&&stockClockSave.inFlight!=null
+                    ||ordinaryRandomSequenceOwner!=null&&ordinaryRandomSequenceOwner.pending!=null)throw fenced;
+            synchronized(playerSessions){
+                UUID id=family.owner.verified.profile().id();
+                var queued=pendingPlayerSaves.get(id);
+                if(!family.writing||queued==null||queued.isEmpty()||queued.getFirst()!=family
+                        ||playerSessions.get(id)!=family.owner||failedPlayerSessions.contains(id)
+                        ||failedPlayerMigrations.contains(id))throw fenced;
+            }
+            // A failure/partial append or changed descriptor must retain every
+            // previous record, not allow a new player to mask that failure.
+            if(!cut.journal().verifyIsolatedPlayerDrain(cut.receipt()))throw fenced;
+        }
     }
 
     private void writeEditedTerrain(String realm,SavedWorldWritePlan plan,Runnable beginWrite)throws IOException{

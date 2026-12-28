@@ -219,12 +219,17 @@ final class StockWorldRescue implements AutoCloseable {
 
     /** The exact already encoded ordinary region batch, before its actual
      * header/body commit. A held worker cannot cross a newer journal base. */
-    synchronized void terrainBatch(String folder,List<TerrainImage> images,long savedTick,long acceptedGeneration)throws IOException{
+    record TerrainBatchReceipt(long generation,List<RescueJournalFrames.Record> records){
+        TerrainBatchReceipt{records=List.copyOf(records);}
+    }
+
+    synchronized TerrainBatchReceipt terrainBatch(String folder,List<TerrainImage> images,long savedTick,long acceptedGeneration)throws IOException{
         if(generation!=acceptedGeneration)throw new IOException("staged terrain region crossed a rescue base");
         var records=new ArrayList<RescueJournalFrames.Record>(images.size());
         for(var image:images)records.add(new RescueJournalFrames.Record(1,RescueJournalPlan.terrainTime(image.position,image.root.children()),
                 spatial(folder,image.position),compressed(image.deflate)));
         append(savedTick,records);
+        return new TerrainBatchReceipt(acceptedGeneration,records);
     }
 
     synchronized void generated(String folder, ChunkPos pos, ChunkNbtDocument document, byte[] bytes,
@@ -275,6 +280,10 @@ final class StockWorldRescue implements AutoCloseable {
 
     private void append(long savedTick,List<RescueJournalFrames.Record> records)throws IOException{
         rotation.append(savedTick,records.stream().map(r->new RescueJournalRotation.Entry(r,generation,false)).toList());
+    }
+
+    synchronized boolean verifyIsolatedPlayerDrain(TerrainBatchReceipt receipt)throws IOException{
+        return receipt.generation()==generation&&rotation.verifyOrdinaryDrainSource(receipt.records());
     }
 
     synchronized boolean finishFullSave(FileLock lease)throws IOException {

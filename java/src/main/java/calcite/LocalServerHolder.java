@@ -172,6 +172,19 @@ final class LocalServerHolder {
                 System.out.println("Local restart requested; stopping after saves.");
             return shouldStop();
         }
+        void verifyNetworkGate(java.net.Socket socket)throws IOException{
+            LocalDeepSleepGate.authenticateChild(socket,nonce);
+        }
+        void networkReady(java.net.InetSocketAddress backend,Optional<String> status)throws IOException{
+            if(!backend.getAddress().equals(java.net.InetAddress.getByName("127.0.0.1"))||backend.getPort()==0)
+                throw new IOException("invalid local child backend");
+            String json=status.map(value->Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8))).orElse("-");
+            if(json.length()>200000)throw new IOException("local gate status too large");
+            Path staged=dir.resolve("network-ready-next");
+            Files.writeString(staged,nonce+"\n"+backend.getPort()+"\n"+json,StandardCharsets.US_ASCII,
+                    StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+            Files.move(staged,dir.resolve("network-ready"),StandardCopyOption.ATOMIC_MOVE);
+        }
         /** Only the trusted owner can call this, after preparing an ordinary stop. */
         boolean requestRestart(){
             if(stopped.get()||closed.get())return false;
@@ -252,6 +265,7 @@ final class LocalServerHolder {
     private final String entryClass;
     private final String[] playArgs;
     private final int hangSeconds;
+    private final int networkSleepPort;
     private Active active;
     private boolean recoveredFunctionOnce;
     private final LocalHolderLifecycle lifecycle=new LocalHolderLifecycle();
@@ -268,14 +282,27 @@ final class LocalServerHolder {
             if(requested<1||requested>3600)throw new IllegalArgumentException("invalid local hang duration");
         }
         hangSeconds=requested;
+        int sleepPort=0;
+        if(Arrays.asList(args).contains("--local-network-sleep")){
+            String host="127.0.0.1";int port=25565;
+            for(int i=0;i<args.length;i++){
+                if(args[i].equals("--host")&&i+1<args.length)host=args[++i];
+                else if(args[i].equals("--port")&&i+1<args.length)port=Integer.parseInt(args[++i]);
+            }
+            if(!host.equals("127.0.0.1")||port<1||port>65535||!Arrays.asList(args).contains("--local-idle-seconds"))
+                throw new IllegalArgumentException("invalid local network sleep gate");
+            sleepPort=port;
+        }
+        networkSleepPort=sleepPort;
     }
 
     int hold(){
         Thread shutdown=Thread.ofPlatform().name("calcite-local-holder-shutdown").unstarted(this::stopAndWait);
         Runtime.getRuntime().addShutdownHook(shutdown);
-        try{
+        try(var gate=networkSleepPort==0?null:new LocalDeepSleepGate(networkSleepPort)){
             while(true){
                 Active now;
+                if(gate!=null)gate.starting();
                 synchronized(lock){
                     var permit=lifecycle.beginStart();
                     if(permit.isEmpty())return 0;
@@ -286,12 +313,16 @@ final class LocalServerHolder {
                     }
                     active=now;
                 }
-                if(hangSeconds==0)now.child().waitFor();
+                if(hangSeconds==0&&gate==null)now.child().waitFor();
                 else{
-                    var guard=new LocalSaveHangGuard(hangSeconds);boolean signalled=false;
-                    while(!now.child().waitFor(200,TimeUnit.MILLISECONDS)){
-                        guard.read(now.directory.resolve(LocalSaveHangGuard.MARKER),now.nonce,System.nanoTime());
-                        if(!signalled&&!lifecycle.stopping()&&!matches(now.directory.resolve("stop"),now.nonce)&&guard.expired(System.nanoTime())){
+                    var guard=hangSeconds==0?null:new LocalSaveHangGuard(hangSeconds);boolean signalled=false,attached=false;
+                    while(!now.child().waitFor(100,TimeUnit.MILLISECONDS)){
+                        if(gate!=null&&!attached){
+                            var ready=readNetworkBackend(now);
+                            if(ready.isPresent()){gate.ready(ready.orElseThrow());attached=true;}
+                        }
+                        if(guard!=null)guard.read(now.directory.resolve(LocalSaveHangGuard.MARKER),now.nonce,System.nanoTime());
+                        if(guard!=null&&!signalled&&!lifecycle.stopping()&&!matches(now.directory.resolve("stop"),now.nonce)&&guard.expired(System.nanoTime())){
                             signalled=true;
                             System.err.println("Local holder hang guard: owned heartbeat expired; requesting graceful stop, never force termination.");
                             stopAndWait();
@@ -334,8 +365,14 @@ final class LocalServerHolder {
                     if(!decision.startAgain()&&lifecycle.phase()!=LocalHolderLifecycle.Phase.PARKED)return decision.status();
                 }
                 if(lifecycle.phase()==LocalHolderLifecycle.Phase.PARKED){
-                    System.out.println("Local server asleep; listener closed. Type wake to start or stop to exit.");
-                    if(!awaitLocalWake(System.in))return 0;
+                    if(gate==null){
+                        System.out.println("Local server asleep; listener closed. Type wake to start or stop to exit.");
+                        if(!awaitLocalWake(System.in))return 0;
+                    }else{
+                        gate.park();
+                        System.out.println("Local server asleep; local gate listening. Connect to play or type wake/stop.");
+                        if(!awaitNetworkWake(gate,System.in))return 0;
+                    }
                 }
             }
         }catch(InterruptedException interrupted){
@@ -344,10 +381,45 @@ final class LocalServerHolder {
             Thread.currentThread().interrupt();
             return 1;
         }catch(IOException|RuntimeException failure){
-            System.err.println("Local holder failed: "+failure.getMessage());return 1;
+            stopAndWait();System.err.println("Local holder failed: "+failure.getMessage());return 1;
         }finally{
             try{Runtime.getRuntime().removeShutdownHook(shutdown);}catch(IllegalStateException shuttingDown){}
         }
+    }
+
+    private Optional<LocalDeepSleepGate.Backend> readNetworkBackend(Active child)throws IOException{
+        Path file=child.directory.resolve("network-ready");
+        if(Files.notExists(file,LinkOption.NOFOLLOW_LINKS))return Optional.empty();
+        if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)>210000)throw new IOException("invalid network gate receipt");
+        String[] fields;
+        try(var in=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)){
+            fields=new String(in.readNBytes(210001),StandardCharsets.US_ASCII).split("\n",-1);
+        }
+        if(fields.length!=3||!fields[0].equals(child.nonce))throw new IOException("invalid local child gate nonce");
+        int port=Integer.parseInt(fields[1]);if(port<1||port>65535||port==networkSleepPort)throw new IOException("invalid gate backend port");
+        Optional<String> status=fields[2].equals("-")?Optional.empty():Optional.of(new String(Base64.getDecoder().decode(fields[2]),StandardCharsets.UTF_8));
+        if(status.isPresent()&&status.orElseThrow().length()>32767)throw new IOException("gate status exceeds string bound");
+        return Optional.of(new LocalDeepSleepGate.Backend(port,child.nonce,status));
+    }
+
+    private boolean awaitNetworkWake(LocalDeepSleepGate gate,InputStream input)throws IOException,InterruptedException{
+        byte[] line=new byte[64];int length=0;boolean over=false;
+        while(!lifecycle.stopping()&&!gate.closed()){
+            while(input.available()>0){
+                int b=input.read();if(b<0){lifecycle.requestStop();return false;}
+                if(b=='\n'){
+                    if(!over){
+                        String command=new String(line,0,length,StandardCharsets.US_ASCII).strip();
+                        if(command.equals("stop")){lifecycle.requestStop();return false;}
+                        if(command.equals("wake")||command.equals("restart"))return lifecycle.wakeLocal();
+                    }
+                    length=0;over=false;
+                }else if(length<line.length)line[length++]=(byte)b;else over=true;
+            }
+            if(gate.wakeRequested())return lifecycle.wakeLocal();
+            Thread.sleep(25);
+        }
+        lifecycle.requestStop();return false;
     }
 
     private boolean awaitLocalWake(InputStream input)throws IOException {
@@ -418,7 +490,7 @@ final class LocalServerHolder {
         }catch(IOException missing){return false;}
     }
     private static void cleanup(Path dir)throws IOException{
-        for(String name:List.of("owner","stop","restart","sleep","recovered-function",LocalSaveHangGuard.MARKER,"heartbeat-next"))Files.deleteIfExists(dir.resolve(name));
+        for(String name:List.of("owner","stop","restart","sleep","network-ready","network-ready-next","recovered-function",LocalSaveHangGuard.MARKER,"heartbeat-next"))Files.deleteIfExists(dir.resolve(name));
         Files.deleteIfExists(dir);
     }
 }

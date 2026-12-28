@@ -259,6 +259,7 @@ public final class ChunkDistanceManager {
         simulated.enteredBlockTicking=enteredBlockTicking;
     }
 
+    public boolean hasActivePregen(){return tickets.hasActivePregen();}
     public boolean addTicket(long chunk,Ticket ticket) { return tickets.add(chunk,ticket); }
     public boolean removeTicket(long chunk,Type type,int level) { return tickets.remove(chunk,type,level); }
 

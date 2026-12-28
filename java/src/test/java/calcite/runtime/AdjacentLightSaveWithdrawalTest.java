@@ -35,6 +35,12 @@ public final class AdjacentLightSaveWithdrawalTest {
             trial(Files.createDirectory(root.resolve("far-edit")),Mode.FAR_EDIT);
             trial(Files.createDirectory(root.resolve("neighbor-return")),Mode.NEIGHBOR_RETURN);
             trial(Files.createDirectory(root.resolve("ordinary-remove")),Mode.ORDINARY_REMOVE);
+            var quiet=bulkReturn(Files.createDirectory(root.resolve("bulk-return")),true,false);
+            var watched=bulkReturn(Files.createDirectory(root.resolve("watched-return")),false,false);
+            var switched=bulkReturn(Files.createDirectory(root.resolve("switched-return")),true,true);
+            check(layer(switched,false).isEmpty(),"cold switched owner retained bulk light");
+            check(!Arrays.equals(quiet.bytes(),watched.bytes()),"quiet and ordinary restoration unexpectedly identical");
+            System.out.println("ok: real PREGEN quiet return restores save-only block/sky, active-player route does not");
             System.out.println("Adjacent light save: exact "+actual.bytes().length+" reopened roof bytes in both unload orders; 14 seam block light, retained sky only for disk; near sky edit invalidates, distant edit preserves, neighbor return and ordinary block removal clear old layers");
         }finally{
             try(var files=Files.walk(root)){for(var f:files.sorted(Comparator.reverseOrder()).toList())Files.delete(f);}
@@ -134,6 +140,63 @@ public final class AdjacentLightSaveWithdrawalTest {
         }
     }
 
+    /** Real per-position ticket loader, no reflection staging. The old
+     * neighbor leaves and returns saved-lit while a roofed FULL owner stays. */
+    private static ChunkNbtDocument bulkReturn(Path root,boolean quiet,boolean switchRoster)throws Exception{
+        SavedWorldStartTest.setUp(root);
+        var folder=Files.createDirectories(root.resolve("dimensions/minecraft/overworld/region"));
+        for(int dx=-3;dx<=3;dx++)for(int dz=-3;dz<=3;dz++){
+            var at=new ChunkPos(ROOF.x()+dx,ROOF.z()+dz);write(folder,body(at));
+        }
+        var settings=settings(root);ChunkNbtDocument expected;
+        try(var world=SavedWorldStart.open(root)){
+            var storage=world.openStockChunkStorage(DIM,settings,TICKS,FreshStockLighting::project);
+            var graph=new ChunkDistanceManager();
+            for(var at:List.of(ROOF,GLOW))graph.addTicket(at.pack(),new Ticket(Type.PREGEN,33));
+            settle(graph);
+            check(graph.hasActivePregen(),"actual PREGEN counter absent");
+            try(var chunks=new TicketedStockChunks(graph,storage,p->{throw new AssertionError("saved FULL regenerated");},
+                    new Immediate(),true,TICKS,()->0L,BOUNDS,p->{},e->{})){
+                var empty=new java.util.concurrent.atomic.AtomicBoolean(quiet);
+                chunks.bindPregenRoster(empty::get);
+                for(int i=0;i<64&&(chunks.ready(ROOF).isEmpty()||chunks.ready(GLOW).isEmpty());i++){
+                    chunks.advance(ROOF,true);chunks.advance(GLOW,true);
+                }
+                check(chunks.ready(ROOF).isPresent()&&chunks.ready(GLOW).isPresent(),"real ticketed light not ready");
+                var before=storage.load(ROOF).orElseThrow().document();
+                var block=layer(before,false).orElseThrow();var sky=layer(before,true).orElseThrow();
+                check(block.get(15,GLOW_Y&15,8)==14,"actual PREGEN seam fixture");
+                depart(chunks,graph,GLOW);
+                check(layer(storage.load(ROOF).orElseThrow().document(),false).isPresent(),"departed retained layer lost on disk");
+                check(!mask(chunks.lighting().packet(ROOF).orElseThrow().light().blockMask(),INDEX),"saved-only layer leaked before return");
+                graph.addTicket(GLOW.pack(),new Ticket(Type.PREGEN,33));settle(graph);
+                for(int i=0;i<64&&chunks.ready(GLOW).isEmpty();i++)chunks.advance(GLOW,true);
+                check(chunks.ready(GLOW).isPresent(),"real returning neighbor not ready");
+                var returned=storage.load(ROOF).orElseThrow().document();var packet=chunks.lighting().packet(ROOF).orElseThrow().light();
+                if(quiet){
+                    check(Arrays.equals(block.toBytes(),layer(returned,false).orElseThrow().toBytes()),"quiet PREGEN never reused block light");
+                    check(Arrays.equals(sky.toBytes(),layer(returned,true).orElseThrow().toBytes()),"quiet PREGEN never reused sky");
+                    check(mask(packet.blockMask(),INDEX)&&mask(packet.skyMask(),INDEX),"restored active light hidden");
+                    if(switchRoster){
+                        // A real roster change disables reuse before the next return.
+                        depart(chunks,graph,GLOW);empty.set(false);
+                        graph.addTicket(GLOW.pack(),new Ticket(Type.PREGEN,33));settle(graph);
+                        for(int i=0;i<64&&chunks.ready(GLOW).isEmpty();i++)chunks.advance(GLOW,true);
+                        returned=storage.load(ROOF).orElseThrow().document();
+                        check(layer(returned,false).isEmpty(),"player admission kept bulk reuse");
+                    }
+                }else check(layer(returned,false).isEmpty(),"ordinary watched path resurrected saved-only layer");
+                depart(chunks,graph,GLOW);depart(chunks,graph,ROOF);
+                check(!graph.hasActivePregen(),"withdrawal leaked PREGEN count");expected=returned;
+            }
+        }
+        try(var reopened=SavedWorldStart.open(root)){
+            var storage=reopened.openStockChunkStorage(DIM,settings,TICKS,FreshStockLighting::project);
+            var cold=storage.load(ROOF).orElseThrow().document();
+            check(Arrays.equals(cold.bytes(),expected.bytes()),"quiet/ordinary returned light differed after physical reopen");
+            return cold;
+        }
+    }
     private static void depart(TicketedStockChunks chunks,ChunkDistanceManager graph,ChunkPos p)throws IOException{
         graph.removeTicket(p.pack(),Type.PREGEN,33);settle(graph);
         chunks.advance(p,false);

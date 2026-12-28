@@ -35,11 +35,118 @@ public final class OrdinarySavePreflightIsolationTest {
 
     public static void main(String[] args)throws Exception {
         Path root=Files.createTempDirectory("ordinary-save-isolation-");
-        try{exercise(root);}
+        try{exercise(root);failedTerrainDrain(Files.createDirectory(root.resolve("failed-terrain")));}
         finally{try(var paths=Files.walk(root)){
             for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
         }}
         System.out.println("OrdinarySavePreflightIsolationTest: rejected terrain preflight, per-player refusal, healthy peer/world/terrain save and exact cold recovery");
+    }
+
+    /** Actual ordinary region has a durable journal, but its original file
+     * descriptor fails its force. Only already enqueued independent player
+     * families can persist, not a newly captured generation or world action. */
+    private static void failedTerrainDrain(Path root)throws Exception{
+        UUID lateId=new UUID(506,184403);
+        var late=verified(lateId,"LateSave");
+        Path world=Files.createDirectory(root.resolve("world")),rescue=Files.createDirectory(root.resolve("journal"));
+        SavedWorldStartTest.setUp(world);setupPlayer(world,A,8.5);setupPlayer(world,B,8.75);setupPlayer(world,lateId,9);
+        var before=new LinkedHashMap<String,byte[]>();
+        for(var id:List.of(A,B,lateId))for(var key:List.of(nbt(id),stats(id),adv(id)))before.put(key,Files.readAllBytes(world.resolve(key)));
+        Path mca=world.resolve(REGION).resolve(AT.regionFilename()),held=root.resolve("failed-region.mca");
+        byte[] originalRegion=Files.readAllBytes(mca);
+        var expected=new LinkedHashMap<ChunkPos,byte[]>();var accepted=new LinkedHashMap<String,byte[]>();
+        var owner=SavedWorldStart.openWithRescueJournal(world,rescue,"world",16L<<20);
+        try(var storage=Executors.newSingleThreadExecutor();
+            var alpha=owner.reservePlayer(ALPHA);var beta=owner.reservePlayer(BETA);var third=owner.reservePlayer(late)){
+            check(owner.coalesceJournaledOrdinaryRegionSync(),"failed region did not enable actual journaled descriptor");
+            owner.observeOrdinaryRegionFence((phase,file)->{
+                if(phase==SavedWorldStart.OrdinaryRegionFencePhase.WRITTEN){
+                    check(file.late(),"failed ordinary descriptor not late");
+                    try{
+                        var field=AnvilRegionFile.class.getDeclaredField("file");field.setAccessible(true);
+                        ((java.nio.channels.FileChannel)field.get(file)).close(); // next production force must fail
+                    }catch(ReflectiveOperationException failed){throw new AssertionError(failed);}
+                    Files.move(mca,held); // physical region unavailable while independent files drain
+                }
+            });
+            var ap=storage.submit(alpha::prepare).get();var bp=storage.submit(beta::prepare).get();var cp=storage.submit(third::prepare).get();
+            var a=joined(ap,ALPHA,481);var b=joined(bp,BETA,482);var c=joined(cp,late,483);
+            var aa=ap.realmAnchor(ALPHA,a);var ba=bp.realmAnchor(BETA,b);var ca=cp.realmAnchor(late,c);
+            var settings=(CompoundTag)WorldTimeFiles.document(WorldTimeFiles.Image.capture(world.resolve("data/minecraft/world_gen_settings.dat"))).tag();
+            var disk=owner.openStockChunkStorage(DIM,(CompoundTag)settings.children().get("data"),TICKS,FreshStockLighting::project);
+            var requests=new ArrayList<TicketedStockChunks.Storage.SaveRequest>();
+            for(var at:List.of(AT,NEIGHBOR)){
+                var old=disk.load(at).orElseThrow().document();var fields=new LinkedHashMap<>(old.tag().children());
+                fields.put("LastUpdate",new LongTag(12013));fields.put("InhabitedTime",new LongTag(14000));
+                var updated=old.withTag(new CompoundTag(fields));expected.put(at,updated.bytes());
+                requests.add(new TicketedStockChunks.Storage.SaveRequest(at,old,updated,new AtomicBoolean(true)));
+            }
+            var gate=new java.util.concurrent.CountDownLatch(1);
+            storage.submit(()->{gate.await();return null;});
+            Path bad=world.resolve(stats(A));
+            try{
+                owner.rescueTick(12011);
+                var snapshot=alpha.checkpointLiveStockSnapshot(ALPHA,close(a,aa,8.625),new PlayerInventory<>(),0,
+                        new StockPlayVitals(a.savedData()),null,null,statistics(4).saveJson(),
+                        advancement("2026-12-23 11:00:01 +0000"));
+                var failedAlpha=alpha.queueCheckpoint(snapshot,storage);
+                Files.delete(bad);Files.createDirectory(bad);
+                owner.rescueTick(12012);
+                beta.drainedLiveStock(BETA,close(b,ba,8.875),new PlayerInventory<>(),null,0,new StockPlayVitals(b.savedData()));
+                beta.stageStatistics(BETA,statistics(9).saveJson());
+                beta.stageAdvancements(BETA,advancement("2026-12-23 11:00:02 +0000"));
+                var healthy=beta.queueOrdinaryDeparture(storage).orElseThrow();
+                owner.rescueTick(12013);
+                try{disk.beginOrdinaryRegion(requests).orElseThrow().await();throw new AssertionError("failed descriptor accepted");}
+                catch(SavedWorldStart.SaveWriteUncertain e){check(e.part()==SavedWorldStart.SaveWriteUncertain.Part.TERRAIN,"wrong world fence");}
+                check(!Files.exists(mca)&&Files.exists(held)&&read(rescue).batches().size()==1,"physical terrain/journal failure cut differs");
+                // Neither late captured player family nor fresh admission can
+                // use the older accepted drain authority.
+                third.drainedLiveStock(late,close(c,ca,9.125),new PlayerInventory<>(),null,0,new StockPlayVitals(c.savedData()));
+                third.stageStatistics(late,statistics(11).saveJson());
+                third.stageAdvancements(late,advancement("2026-12-23 11:00:03 +0000"));
+                var lateWrite=third.queueOrdinaryDeparture(storage).orElseThrow();
+                gate.countDown();
+                refuses(failedAlpha::get,null);
+                check(healthy.get(),"previously queued healthy player did not drain");
+                refuses(lateWrite::get,"fenced");
+                for(var key:List.of(nbt(B),stats(B),adv(B))){
+                    var got=Files.readAllBytes(world.resolve(key));check(!Arrays.equals(before.get(key),got),"healthy player file unchanged");
+                    accepted.put(key,got);
+                }
+                check(!Files.exists(mca),"independent save touched failed region");
+                try{owner.reservePlayer(BETA).close();throw new AssertionError("world admitted new session after terrain failure");}
+                catch(IOException fenced){check(fenced.getMessage().contains("fenced"),"wrong world refusal");}
+                try{owner.checkpointDrainedRescue();throw new AssertionError("uncertain world journal retired");}
+                catch(IOException fenced){}
+                var batches=read(rescue).batches();check(batches.size()==2,"unexpected journal groups");
+                check(batches.get(1).records().stream().map(RescueJournalFrames.Record::key).toList()
+                        .equals(List.of(nbt(B),stats(B),adv(B))),"unexpected independent journal family");
+                for(var row:batches.get(1).records())check(Arrays.equals(row.payload(),accepted.get(row.key())),"physical player file differs");
+            }finally{
+                gate.countDown();
+                if(Files.isDirectory(bad)){Files.delete(bad);Files.write(bad,before.get(stats(A)));}
+            }
+        }finally{
+            try{owner.close();throw new AssertionError("uncertain world closed healthy");}catch(IOException expectedClose){}
+            if(Files.exists(held)){Files.move(held,mca);Files.write(mca,originalRegion);}
+        }
+        for(var id:List.of(A,lateId))for(var key:List.of(nbt(id),stats(id),adv(id)))
+            check(Arrays.equals(before.get(key),Files.readAllBytes(world.resolve(key))),"ineligible player changed");
+        byte[] journal=Files.readAllBytes(rescue.resolve(LOG));
+        // Both a failed terrain body and the earlier player family can be
+        // reissued by actual cold recovery, never by the fenced live owner.
+        for(var key:accepted.keySet())Files.write(world.resolve(key),before.get(key));
+        try(var reopened=SavedWorldStart.openWithRescueJournal(world,rescue,"world",16L<<20)){
+            for(var row:expected.entrySet())check(Arrays.equals(row.getValue(),record(world,row.getKey())),"cold failed-region recovery differs");
+            for(var row:accepted.entrySet())check(Arrays.equals(row.getValue(),Files.readAllBytes(world.resolve(row.getKey()))),"cold queued player differs");
+            try(var next=reopened.reservePlayer(BETA)){}
+        }
+        try(var files=Files.list(rescue)){
+            var archive=files.filter(p->p.getFileName().toString().startsWith("applied-")).findFirst().orElseThrow();
+            check(Arrays.equals(journal,Files.readAllBytes(archive.resolve(LOG))),"cold journal archive differs");
+        }
+        System.out.println("ordinary failed terrain descriptor: prequeued healthy player drains, late/invalid player refused, exact cold recovery");
     }
 
     private static LoginConfigurationSession.Result verified(UUID id,String name){

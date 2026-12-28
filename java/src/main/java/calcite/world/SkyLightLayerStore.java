@@ -72,6 +72,7 @@ public final class SkyLightLayerStore {
 
     public void updateSectionStatus(Section section, boolean empty) { layers.updateSectionStatus(section, empty); }
     void updateSectionStatus(Section section,boolean empty,boolean leaving){layers.updateSectionStatus(section,empty,leaving);}
+    void setGoesOn(boolean enabled){layers.setGoesOn(enabled);}
     void setHere(ChunkPos chunk,boolean present){layers.setHere(chunk,present);}
     Optional<NibbleLayer> dataForSave(Section section){return layers.dataForSave(section);}
     boolean hasSaveOnly(){return layers.hasSaveOnly();}

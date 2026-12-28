@@ -60,6 +60,9 @@ public final class LiveChunkLighting {
         batch = new LightUpdateBatch(lighting, this::published);
     }
 
+    /** Only the ticketed server owner determines quiet bulk eligibility. */
+    public void quietPregen(boolean enabled){check();lighting.setGoesOn(enabled);}
+
     /** Admit a full, saved-lit column. The caller transfers ownership of its mutable body. */
     public void arrive(LoadedChunk column) {
         arriveAll(List.of(column));

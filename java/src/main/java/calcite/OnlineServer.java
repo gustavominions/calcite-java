@@ -82,7 +82,8 @@ final class OnlineServer {
         An explicit local plugin pack is optional: its pinned lowercase SHA-1 and local ZIP must
         match on every start, using numeric loopback with a fixed port. It cannot be combined with
         a configured resource-pack URL or recording. No remote pack is uploaded or downloaded.
-        --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts. No sleeping network facade.
+        --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts.
+        --local-network-sleep: explicit IPv4 loopback gate retains port, answers status and wakes on a modern login handshake.
         --hold-failed-function ID=SHA256: select an exact logged function crash context on a local existing world; hold applies only to that source revision.
         --recover-function-crashes: supervised loopback with no clients; recover one exact terminal function fault after a clean save drain, never generic I/O.
         --local-hang-seconds N: supervised loopback heartbeat guard; local checkpoint-world gets a bounded 150s disk grace, never force-kills.
@@ -107,7 +108,7 @@ final class OnlineServer {
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean createFromProperties, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
-                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes,int localHangSeconds) {}
+                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction,Path nextPluginPack,String nextPluginPackSha1,boolean removePluginPack,boolean recoverFunctionCrashes,int localHangSeconds,boolean localNetworkSleep) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null, localPluginPack = null;
@@ -130,7 +131,7 @@ final class OnlineServer {
             if (!key.equals("--trusted-plugin")&&!key.equals("--wasm-plugin")&&!key.equals("--wasm-world-write")
                     &&!key.equals("--native-plugin")&&!key.equals("--native-world-write")&&!key.equals("--operator")
                     && !seen.add(key)) throw new IllegalArgumentException("duplicate " + key);
-            if(key.equals("--recover-function-crashes")||key.equals("--bonus-chest")||key.equals("--create-from-properties")||key.equals("--remove-local-plugin-pack"))continue;
+            if(key.equals("--recover-function-crashes")||key.equals("--bonus-chest")||key.equals("--create-from-properties")||key.equals("--remove-local-plugin-pack")||key.equals("--local-network-sleep"))continue;
             if (++i >= args.length || args[i].isBlank() || args[i].startsWith("--"))
                 throw new IllegalArgumentException("missing value for " + key);
             String value = args[i];
@@ -217,10 +218,14 @@ final class OnlineServer {
                 !Set.of("127.0.0.1","::1").contains(host)||createSeed!=null||createFlatSeed!=null||
                 seen.contains("--create-from-properties")||recordReplay!=null))
             throw new IllegalArgumentException("local hang guard requires an existing numeric loopback supervised world");
+        boolean localNetworkSleep=seen.contains("--local-network-sleep");
+        if(localNetworkSleep&&(localIdleSeconds<=0||!"127.0.0.1".equals(host)||port==0||!plugins.isEmpty()||!wasm.isEmpty()||!nativePlugins.isEmpty()
+                ||chatKeys!=null||localPluginPack!=null||recordReplay!=null))
+            throw new IllegalArgumentException("local network sleep requires existing supervised IPv4 loopback stock server and idle seconds");
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--create-from-properties"), seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
-                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"),localHangSeconds);
+                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction,nextPluginPack,nextPluginPackSha1,removePluginPack,seen.contains("--recover-function-crashes"),localHangSeconds,localNetworkSleep);
     }
 
     static int run(String[] args) {return run(args,null);}
@@ -415,9 +420,12 @@ final class OnlineServer {
             }
             var loaded = plugins.loadTrusted(candidates);
             loaded.rejected().forEach((id, reason) -> System.err.println("Plugin " + id + " rejected: " + reason));
-            var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.port);
+            var address = new InetSocketAddress(InetAddress.getByName(opts.host), opts.localNetworkSleep?0:opts.port);
             try (var listener = PreparedCohortListener.bind(address, 200, 30000, opts.players,
                     roster,listing,perAddress,logIps)) {
+                if(opts.localNetworkSleep){
+                    listener.withLocalTransportGate(holder::verifyNetworkGate);
+                }
                 if(localPack!=null)localPack.bind(listener);
                 var replacement=localPack==null?null:opts.nextPluginPack!=null?localPack.prepareReplacement(opts.nextPluginPack,opts.nextPluginPackSha1):
                         opts.removePluginPack?localPack.prepareRemoval():null;
@@ -449,7 +457,8 @@ final class OnlineServer {
                     private final calcite.runtime.StockFunctionCommands functionCommands =
                             functionsForDiagnostics;
                     public Optional<ReplayInputTape> inputTape(){return Optional.ofNullable(tape);}
-                    public void worldOpened(PreparedCohortService.TicketedWorld world) {
+                    public void worldOpened(PreparedCohortService.TicketedWorld world)throws IOException {
+                        if(opts.localNetworkSleep)holder.networkReady(listener.boundAddress(),listing.enabled()?Optional.of(listing.initial().json()):Optional.empty());
                         liveWorld.set(world);
                         world.bindFunctionRunner(callback->functionCommands.scheduled(callback,
                                 world.functions().orElseThrow(),this::consoleCommand));
@@ -814,7 +823,7 @@ final class OnlineServer {
                 PreparedJoinPresentation.OwnerSource presentation = (ack, placed) -> view(roster.get(), rate, update,
                         catalog, placed,opts.operators.getOrDefault(ack.profile().id(),0),
                         List.of());
-                System.out.println("Online server listening on " + listener.boundAddress());
+                System.out.println("Online server listening on " +(opts.localNetworkSleep?new InetSocketAddress("127.0.0.1",opts.port):listener.boundAddress()));
                 var startupFactory=new PreparedCohortService.TicketedWorldFactory(){
                     @Override public Optional<StockScoreboardCommands> passiveScoreboard(){
                         // Only the ordinary live stock path. Recording,

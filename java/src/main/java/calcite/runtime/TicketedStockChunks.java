@@ -317,6 +317,12 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     }
     private final java.util.function.Consumer<LiveChunkEditor.Edit> lightPublished;
     private final LiveChunkLighting lighting;
+    private java.util.function.BooleanSupplier emptyPregenRoster=()->false;
+    void bindPregenRoster(java.util.function.BooleanSupplier empty){check();emptyPregenRoster=Objects.requireNonNull(empty);}
+    private void refreshPregenLight(){
+        lighting.quietPregen(stockReadyTape==null&&tickets.hasActivePregen()&&emptyPregenRoster.getAsBoolean());
+    }
+
     private final Map<ChunkPos,FreshStockLighting.Full> lightWrites=new java.util.LinkedHashMap<>();
     private final java.util.ArrayDeque<LiveChunkEditor.Edit> lightPublications=new java.util.ArrayDeque<>();
     private final Map<ChunkPos,Work> work=new HashMap<>();
@@ -550,7 +556,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     /** Advance completions even when the caller's new-work budget is exhausted. */
     boolean advance(ChunkPos position,boolean canStart)throws IOException {
-        check();
+        check();refreshPregenLight();
         flushLighting();
         if(stopping)return false;
         var demand=tickets.fullDemand(position.pack()).orElse(null);
@@ -951,7 +957,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
 
     /** Retire stale generations after the shared ticket graph has settled. */
     public void reap() {
-        check();
+        check();refreshPregenLight();
         deferredBorders.entrySet().removeIf(e->!tickets.borderDemand(e.getKey().pack()).filter(e.getValue()::equals).isPresent());
         for(var e:List.copyOf(borders.entrySet()))
             if(tickets.borderDemand(e.getKey().pack()).filter(e.getValue().demand::equals).isEmpty())
@@ -1330,10 +1336,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         check();lighting.publishSourceOwners(layout.playersApart(dimension)?at->layout.owner(dimension,at.x(),at.z()):null,
                 java.util.concurrent.ForkJoinPool.commonPool());
     }
-    LiveChunkLighting lighting(){check();drainInhabitedUnchecked();return lighting;}
+    LiveChunkLighting lighting(){check();refreshPregenLight();drainInhabitedUnchecked();return lighting;}
 
     private void collectLighting() throws IOException {
-        finishInhabited();var step=lighting.finishStep();
+        refreshPregenLight();finishInhabited();var step=lighting.finishStep();
         for(var change:step.changes()){
             var current=work.get(change.position());
             if(current==null||current.full==null)throw new IOException("light changed an unowned column");

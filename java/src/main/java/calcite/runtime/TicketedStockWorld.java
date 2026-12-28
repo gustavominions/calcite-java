@@ -720,6 +720,15 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
                 throw failure;
             }
             shutdownOwners=List.copyOf(dimensions.values());
+            // Bulk reuse is allowed only when the whole actual server has
+            // no admitted players, including spectators in another realm.
+            for(var world:dimensions.values())world.level.bindPregenRoster(this::emptyPregenRoster);
+        }
+
+        private boolean emptyPregenRoster(){
+            if(closed)return false;
+            for(var world:dimensions.values())if(!world.closed&&world.level.hasRegisteredPlayers())return false;
+            return true;
         }
 
         @Override public List<PreparedCohortService.DimensionShutdownWait> shutdownWaits(){

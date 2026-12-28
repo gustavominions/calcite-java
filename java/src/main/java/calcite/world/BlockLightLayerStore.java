@@ -42,6 +42,8 @@ public final class BlockLightLayerStore {
     private final Set<ChunkPos> here = new HashSet<>();
     private final Set<Section> departed = new HashSet<>();
     private final Map<ChunkPos,Map<Integer,NibbleLayer>> saveOnly = new HashMap<>();
+    private boolean goesOn;
+    void setGoesOn(boolean enabled){goesOn=enabled;}
     private final Set<Section> saveChanges = new HashSet<>();
     private final Set<Section> initialized = new HashSet<>();
     private final Set<Section> payloadChanged = new HashSet<>();
@@ -70,16 +72,21 @@ public final class BlockLightLayerStore {
         // A removal cancelled by new occupancy is not a departure.
         if(!departed.isEmpty()&&topology.stateBits(section)!=0)departed.remove(section);
         if (!topology.stores(section) || updating.containsKey(section)) return;
+        NibbleLayer retained=null;
         if(!saveOnly.isEmpty()){
             var column=new ChunkPos(section.x(),section.z());
             var savedOnlyColumn=saveOnly.get(column);
             if(savedOnlyColumn!=null){
-                savedOnlyColumn.remove(section.y());
+                var old=savedOnlyColumn.remove(section.y());
+                if(goesOn&&old!=null&&!queued.containsKey(section))retained=old.copy();
                 if(savedOnlyColumn.isEmpty())saveOnly.remove(column);
             }
         }
         NibbleLayer saved = queued.get(section);
-        updating.put(section, saved != null ? saved : rules == null ? new NibbleLayer(0) : rules.create(section));
+        // A freshly queued actual layer wins over the previous save-only
+        // image. Outside trusted empty-server pregen, vanilla starts anew.
+        updating.put(section, saved != null ? saved : retained != null ? retained :
+                rules == null ? new NibbleLayer(0) : rules.create(section));
         initialized.add(section);
         if (rules != null) rules.added(section);
     }

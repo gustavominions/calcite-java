@@ -404,6 +404,7 @@ public final class TicketedStockLevel implements AutoCloseable {
         graph.viewDistance(view);graph.simulationDistance(simulation);
         chunks=new TicketedStockChunks(graph,storage,generation,workers,sky,ticks,gameTime,bounds,this::becameFull,
                 edit->lightPublished.accept(edit));
+        chunks.bindPregenRoster(players::isEmpty);
         chunks.onStartsChanged(at->{
             locateEpoch++;locatedStarts.remove(at);
             if(chunks.startsStage(at).isPresent()){
@@ -419,6 +420,7 @@ public final class TicketedStockLevel implements AutoCloseable {
 
     void bindStockCompletionAudit(){check();chunks.bindStockCompletionAudit();}
 
+    void bindPregenRoster(java.util.function.BooleanSupplier empty){check();chunks.bindPregenRoster(empty);}
     boolean hasRegisteredPlayers(){check();return !players.isEmpty();}
 
     /** Capture the ticket owner's current player and non-player simulation anchors. */

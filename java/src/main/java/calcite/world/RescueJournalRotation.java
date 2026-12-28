@@ -278,6 +278,31 @@ final class RescueJournalRotation implements AutoCloseable {
         checkCheckpointFile();return true;
     }
 
+    /** Emergency ordinary player drain after a different physical store
+     * failed: prove this exact journal is still present, not the world. */
+    synchronized boolean verifyOrdinaryDrainSource(List<RescueJournalFrames.Record> durableTerrain)throws IOException{
+        requireActive();
+        if(writingBase!=null||metadata.isEmpty()||!prefix.equals("journal"))return false;
+        checkCheckpointFile();
+        var exact=file.committedSourceHash(size,activeFileKey);
+        if(exact==null)return false;
+        var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
+        metadata.forEach((key,meta)->expected.put(key,expectation(meta)));
+        try(var retained=RescueJournalRetained.open(path,size,activeFileKey,activeHeader,expected,exact)){
+            // A deduplication decision alone is not evidence for a potentially
+            // lost terrain write. Verify the failed batch's exact compressed
+            // row bytes and tick against this still committed source.
+            if(durableTerrain.isEmpty())return false;
+            for(var row:durableTerrain){
+                var meta=metadata.get(row.key());
+                if(meta==null||meta.tick()!=row.tick()||!spatial(row.key()))return false;
+                retained.verifyExactPayload(row.key(),row.payload());
+            }
+            retained.verifySource();
+        }
+        checkCheckpointFile();return true;
+    }
+
     /** Only the active, completely synced journal is eligible for a clean-stop checkpoint. */
     synchronized Map<String,byte[]> checkpointImage(long budget)throws IOException {
         requireActive();

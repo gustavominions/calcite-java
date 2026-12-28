@@ -214,6 +214,11 @@ public final class WorldLighting {
         if (sky != null) sky.setLightEnabled(position, enabled);
     }
 
+    /** Native Light.set_goes_on, restricted by the server's bulk pregen owner. */
+    void setGoesOn(boolean enabled){
+        block.setGoesOn(enabled);if(sky!=null)sky.setGoesOn(enabled);
+    }
+
     public void retainData(ChunkPos chunk, boolean retain) {
         block.retainData(chunk, retain);
         if (sky != null) sky.retainData(chunk, retain);

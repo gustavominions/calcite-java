@@ -37,6 +37,51 @@ public final class NativeSqliteQueryTest {
                 check(row.get(0).equals(new PluginSqliteQueryEngine.Int(7))&&row.get(1).equals(new PluginSqliteQueryEngine.Text("sample"))
                         &&Arrays.equals(((PluginSqliteQueryEngine.Blob)row.get(2)).value(),new byte[]{0,-1})
                         &&row.get(3).equals(new PluginSqliteQueryEngine.Real(2.5))&&row.get(4).equals(new PluginSqliteQueryEngine.Null()),"typed exact read");
+                // Native's result accounting is 64 envelope + 5/row + 20/cell + MUTF8/blob.
+                var nul=host.queryDatabase("reader","SELECT char(0)",List.of(),91,regular).get().rows().getFirst().getFirst();
+                check(nul.equals(new PluginSqliteQueryEngine.Text("\0")),"MUTF8 NUL");
+                failed(host.queryDatabase("reader","SELECT char(0)",List.of(),90,regular),"result byte limit");
+                check(host.queryDatabase("reader","SELECT cast(x'ff' AS TEXT),char(65533),char(128578)",List.of(),140,regular)
+                        .get().rows().getFirst().equals(List.of(new PluginSqliteQueryEngine.Text(""),
+                                new PluginSqliteQueryEngine.Text("\ufffd"),new PluginSqliteQueryEngine.Text("\ud83d\ude42"))),"malformed UTF8 differs from genuine replacement");
+                failed(host.queryDatabase("reader","SELECT replace(hex(zeroblob(22000)),'00',char(128578))",List.of(),200000,regular),"SQL text too long for NBT");
+                failed(host.queryDatabase("reader","WITH RECURSIVE n(i) AS(VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<32769) SELECT i,i FROM n",List.of(),4000000,regular),"result cell limit");
+                // The actual cached connection opens once for repeated query operations and closes on
+                // the old source's unload, on the same worker. Future continuations cannot stall it.
+                var opens=new java.util.concurrent.atomic.AtomicInteger();var closes=new java.util.concurrent.atomic.AtomicInteger();
+                var closedConnection=new CountDownLatch(1);var firstStep=new CountDownLatch(1);
+                PluginSqliteQueryEngine tracked=new PluginSqliteQueryEngine(){
+                    public Result query(Request request)throws IOException{throw new AssertionError("not a worker session");}
+                    public Session openSession(Request first)throws IOException{
+                        var thread=Thread.currentThread();var connection=regular.openSession(first);opens.incrementAndGet();
+                        return new Session(){
+                            public Result query(Request request)throws IOException{
+                                check(Thread.currentThread()==thread,"same worker");
+                                if(request.statement().equals("SELECT 1"))try{check(firstStep.await(2,TimeUnit.SECONDS),"first step release");}
+                                catch(InterruptedException stop){throw new InterruptedIOException("first step interrupted");}
+                                return connection.query(request);
+                            }
+                            public void close()throws IOException{check(Thread.currentThread()==thread,"worker-only close");connection.close();closes.incrementAndGet();closedConnection.countDown();}
+                        };
+                    }
+                };
+                var futureGate=new CountDownLatch(1);var futureEntered=new CountDownLatch(1);
+                var first=host.queryDatabase("reader","SELECT 1",List.of(),4096,tracked);
+                var continuation=first.thenRunAsync(()->{
+                    futureEntered.countDown();try{check(futureGate.await(3,TimeUnit.SECONDS),"future not released");}
+                    catch(InterruptedException stop){throw new AssertionError(stop);}
+                },Runnable::run);
+                firstStep.countDown();
+                check(futureEntered.await(2,TimeUnit.SECONDS),"future continuation entered");
+                check(host.queryDatabase("reader","SELECT 2",List.of(),4096,tracked).get(2,TimeUnit.SECONDS).rows().getFirst().getFirst()
+                        .equals(new PluginSqliteQueryEngine.Int(2)),"continuation did not stall shared SQL lane");
+                futureGate.countDown();continuation.get(2,TimeUnit.SECONDS);
+                check(opens.get()==1&&closes.get()==0,"one physical connection per owner");
+                host.unload("reader",false);
+                check(closedConnection.await(2,TimeUnit.SECONDS)&&closes.get()==1,"idle native session retires on unload");
+                host.loadTrusted(jar);
+                check(host.queryDatabase("reader","SELECT count(*) FROM sample",List.of(),4096,tracked).get().rows().getFirst().getFirst()
+                        .equals(new PluginSqliteQueryEngine.Int(2))&&opens.get()==2,"new incarnation opens its own exact database");
                 // Stall the actual worker for >500ms before its first SQLite VM step;
                 // a busy machine is not a CPU budget violation, and owner tick is independent.
                 var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
@@ -76,7 +121,7 @@ public final class NativeSqliteQueryTest {
                 failed(stale,"cancelled");
                 check(host.queryDatabase("reader","SELECT count(*) FROM sample",List.of(),4096,regular).get(5,TimeUnit.SECONDS)
                         .rows().getFirst().getFirst().equals(new PluginSqliteQueryEngine.Int(2)),"new owner and source unchanged");
-                System.out.println("ok: actual SQLite CPU cutoff, held worker "+elapsed[0]/1_000_000+"ms survives, wall cutoff, trusted reload, typed confined reads");
+                System.out.println("ok: actual persistent SQLite owner, native result bounds, CPU cutoff, held worker "+elapsed[0]/1_000_000+"ms survives, wall cutoff, trusted reload, typed confined reads");
             }finally{sqlite.sqlite3_close_v2(db);}
         }finally{try(var files=Files.walk(root)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

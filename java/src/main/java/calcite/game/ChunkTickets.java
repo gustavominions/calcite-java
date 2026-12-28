@@ -35,6 +35,8 @@ public final class ChunkTickets {
     private final Table active=new Table(8), inactive=new Table(32);
     private ChunkTickTable forced=new ChunkTickTable();
     private boolean dirty;
+    private int activePregen;
+    public boolean hasActivePregen(){return activePregen!=0;}
     private final Listener listener;
     public ChunkTickets(Listener listener){this.listener=Objects.requireNonNull(listener);}
     public boolean dirty(){return dirty;}
@@ -65,6 +67,7 @@ public final class ChunkTickets {
             list.set(i,new Ticket(t.type,t.level));dirty=true;return false;
         }}
         list.add(ticket);
+        if(ticket.type==Type.PREGEN)activePregen++;
         if(ticket.type.flag(SIM)&&ticket.level<prevSim)listener.changed(true,key,ticket.level,true);
         if(ticket.type.flag(LOAD)&&ticket.level<prevLoad)listener.changed(false,key,ticket.level,true);
         if(ticket.type==Type.FORCED)forced.put(key,0L);
@@ -74,7 +77,7 @@ public final class ChunkTickets {
         var list=active.values.get(key);if(list==null)return false;
         int i=0;for(;i<list.size();i++)if(list.get(i).type==type && list.get(i).level==level)break;
         if(i==list.size())return false;
-        list.remove(i);if(list.isEmpty())active.remove(key);
+        list.remove(i);if(type==Type.PREGEN)activePregen--;if(list.isEmpty())active.remove(key);
         if(type.flag(SIM))listener.changed(true,key,level(key,true),false);
         if(type.flag(LOAD))listener.changed(false,key,level(key,false),false);
         if(type==Type.FORCED)refreshForced();
@@ -107,7 +110,7 @@ public final class ChunkTickets {
                     if(t.type==Type.UNKNOWN)continue;
                     inactive.ensure(key).add(t);
                 }
-                it.remove();lost|=t.type.flags;if(t.type==Type.FORCED)refresh=true;
+                it.remove();if(t.type==Type.PREGEN)activePregen--;lost|=t.type.flags;if(t.type==Type.FORCED)refresh=true;
             }
             if(list.isEmpty()){entries.remove();active.values.remove(key);}
             if((lost&LOAD)!=0)listener.changed(false,key,level(key,false),false);

@@ -30,6 +30,7 @@ public final class PersistentBlockLight {
 
     public void updateSectionStatus(Section section, boolean empty) { store.updateSectionStatus(section, empty); }
     void updateSectionStatus(Section section,boolean empty,boolean leaving){store.updateSectionStatus(section,empty,leaving);}
+    void setGoesOn(boolean enabled){store.setGoesOn(enabled);}
     void setHere(ChunkPos chunk,boolean present){store.setHere(chunk,present);}
     Optional<NibbleLayer> dataForSave(Section section){return store.dataForSave(section);}
     public void queueSectionData(Section section, NibbleLayer data) { store.queueSectionData(section, data); }

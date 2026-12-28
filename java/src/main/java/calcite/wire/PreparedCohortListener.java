@@ -29,6 +29,8 @@ public final class PreparedCohortListener implements AutoCloseable {
     private final PendingConnectionLimit pending;
     private final boolean loopbackOnly,acceptsTransfers,legacyStatus;
     private final Optional<Supplier<WireServer.Status>> status;
+    @FunctionalInterface public interface LocalTransportGate {void verify(Socket connection)throws IOException;}
+    private volatile LocalTransportGate localTransportGate;
     private volatile ResourcePackDownloads downloads;
     private int admitted;
     private boolean closed,idleAdmissionClosed;
@@ -114,6 +116,13 @@ public final class PreparedCohortListener implements AutoCloseable {
         downloads=Objects.requireNonNull(responder);
     }
 
+    /** Local holder transport proof precedes the existing Minecraft handshake,
+     * but never substitutes the online verifier. Static loopback owner only. */
+    public synchronized void withLocalTransportGate(LocalTransportGate gate){
+        if(closed||!connections.isEmpty()||localTransportGate!=null||downloads!=null||!listener.getInetAddress().isLoopbackAddress())
+            throw new IllegalStateException("local gate binding refused");
+        localTransportGate=Objects.requireNonNull(gate);
+    }
     public InetSocketAddress boundAddress(){return (InetSocketAddress)listener.getLocalSocketAddress();}
 
     /** Stop admission while existing connections finish their Play writers. */
@@ -190,6 +199,7 @@ public final class PreparedCohortListener implements AutoCloseable {
             }
             try(var lifetime=this){
                 if(!session.usesDirectVerifier())throw new IOException("cohort requires a direct verifier");
+                var local=localTransportGate;if(local!=null)local.verify(socket);
                 var handshake=readHandshake();
                 if(handshake==null)return null;
                 handshakeInfo=handshake.info();

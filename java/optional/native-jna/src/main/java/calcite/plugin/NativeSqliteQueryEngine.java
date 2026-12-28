@@ -107,6 +107,9 @@ public final class NativeSqliteQueryEngine implements PluginSqliteQueryEngine {
         }
     }
     @Override public Result query(Request request)throws IOException {
+        try(var session=openSession(request)){return session.query(request);}
+    }
+    @Override public Session openSession(Request request)throws IOException {
         Objects.requireNonNull(request);
         if(request.cancelled().getAsBoolean())throw new InterruptedIOException("plugin SQL cancelled");
         var ref=new PointerByReference();
@@ -116,11 +119,28 @@ public final class NativeSqliteQueryEngine implements PluginSqliteQueryEngine {
             if(db!=null)sql.sqlite3_close_v2(db);
             throw new IOException("cannot open confined read-only SQLite database");
         }
+        boolean accepted=false;
         try{
             ok(sql.sqlite3_busy_timeout(db,100),"SQLite busy limit");
             sql.sqlite3_limit(db,0,16_777_216);sql.sqlite3_limit(db,1,1_048_576);
             sql.sqlite3_limit(db,2,256);sql.sqlite3_limit(db,5,100_000);sql.sqlite3_limit(db,9,1024);
             ok(sql.sqlite3_enable_load_extension(db,0),"disable SQLite extensions");
+            var session=new Connection(db,request.database());accepted=true;return session;
+        }finally{if(!accepted)sql.sqlite3_close_v2(db);}
+    }
+    private final class Connection implements Session {
+        private final Pointer db;
+        private final java.nio.file.Path path;
+        private final Thread owner=Thread.currentThread();
+        private boolean closed;
+        Connection(Pointer db,java.nio.file.Path path){this.db=db;this.path=path;}
+        private void owner()throws IOException{
+            if(owner!=Thread.currentThread()||closed)throw new IOException("invalid local SQLite worker owner");
+        }
+        @Override public Result query(Request request)throws IOException{
+            owner();
+            if(!path.equals(request.database()))throw new IOException("plugin SQL connection owner changed");
+            if(request.cancelled().getAsBoolean())throw new InterruptedIOException("plugin SQL cancelled");
             try(var budget=new Budget(db,request)){
                 var tables=ordinaryTables(db,budget);
                 Authorizer authorizer=(opaque,action,a,b,database,trigger)->switch(action){
@@ -133,7 +153,8 @@ public final class NativeSqliteQueryEngine implements PluginSqliteQueryEngine {
                 try{return read(db,request,budget);}
                 finally{sql.sqlite3_set_authorizer(db,null,null);java.lang.ref.Reference.reachabilityFence(authorizer);}
             }
-        }finally{sql.sqlite3_close_v2(db);}
+        }
+        @Override public void close()throws IOException{owner();closed=true;ok(sql.sqlite3_close_v2(db),"close SQLite worker connection");}
     }
     /** Ordinary physical tables only. Virtual/shadow tables and attached databases are never lent. */
     private Set<String> ordinaryTables(Pointer db,Budget budget)throws IOException{
@@ -158,33 +179,45 @@ public final class NativeSqliteQueryEngine implements PluginSqliteQueryEngine {
             for(int n=0;n<request.params().size();n++)bind(s,n+1,request.params().get(n));
             int cols=sql.sqlite3_column_count(s);
             if(cols<1||cols>256)throw new IOException("expected one result-producing SQL statement");
-            int remaining=request.maxBytes();
+            int remaining=charge(request.maxBytes(),64),cells=0;
             var columns=new ArrayList<String>(cols);
-            for(int n=0;n<cols;n++){
-                String name=sql.sqlite3_column_name(s,n);if(name==null)throw new IOException("missing SQL result column");
-                remaining=charge(remaining,4+name.getBytes(StandardCharsets.UTF_8).length);columns.add(name);
-            }
             beforeStep.run();budget.check();
             var rows=new ArrayList<List<Value>>();
             for(;;){
                 int rc=sql.sqlite3_step(s);budget.check();
+                if(rc!=ROW&&rc!=DONE)throw new IOException("local SQLite query failed ("+rc+")");
+                // SQLite can recompile SELECT * on the first step after a schema change.
+                int count=sql.sqlite3_column_count(s);
+                if(count<1||count>256)throw new IOException("invalid local SQLite result shape");
+                if(columns.isEmpty()){
+                    for(int n=0;n<count;n++){
+                        String name=sql.sqlite3_column_name(s,n);if(name==null)throw new IOException("missing SQL result column");
+                        columns.add(name);
+                    }
+                }else if(count!=columns.size())throw new IOException("local SQLite result shape changed during read");
                 if(rc==DONE)break;
-                if(rc!=ROW)throw new IOException("local SQLite query failed ("+rc+")");
-                if(rows.size()>=65536)throw new IOException("local SQLite result row limit");
-                remaining=charge(remaining,4);
-                var row=new ArrayList<Value>(cols);
-                for(int n=0;n<cols;n++){
-                    int type=sql.sqlite3_column_type(s,n);
-                    remaining=charge(remaining,1);
-                    switch(type){
-                        case 1->{remaining=charge(remaining,8);row.add(new Int(sql.sqlite3_column_int64(s,n)));}
-                        case 2->{remaining=charge(remaining,8);row.add(new Real(sql.sqlite3_column_double(s,n)));}
+                cells+=count;if(cells>65536)throw new IOException("local SQLite result cell limit");
+                remaining=charge(remaining,5+20*count);
+                var row=new ArrayList<Value>(count);
+                for(int n=0;n<count;n++){
+                    switch(sql.sqlite3_column_type(s,n)){
+                        case 1->row.add(new Int(sql.sqlite3_column_int64(s,n)));
+                        case 2->row.add(new Real(sql.sqlite3_column_double(s,n)));
                         case 3,4->{
-                            Pointer bytes=type==3?sql.sqlite3_column_text(s,n):sql.sqlite3_column_blob(s,n);
+                            boolean text=sql.sqlite3_column_type(s,n)==3;
+                            Pointer bytes=text?sql.sqlite3_column_text(s,n):sql.sqlite3_column_blob(s,n);
                             int length=sql.sqlite3_column_bytes(s,n);
-                            remaining=charge(remaining,4);remaining=charge(remaining,length);
+                            // Native checks raw/UTF8 first before MUTF8, and malformed UTF8
+                            // returns empty text without charging a fabricated replacement string.
+                            if(length<0||length>remaining)throw new IOException("local SQLite result byte limit");
                             byte[] raw=length==0?new byte[0]:Objects.requireNonNull(bytes).getByteArray(0,length);
-                            row.add(type==3?new Text(decode(raw)):new Blob(raw));
+                            if(text){
+                                String value;
+                                try{value=decode(raw);}catch(CharacterCodingException malformed){row.add(new Text(""));continue;}
+                                int size=modifiedUtf8Length(value);
+                                if(size>65535)throw new IOException("SQL text too long for NBT");
+                                remaining=charge(remaining,size);row.add(new Text(value));
+                            }else{remaining=charge(remaining,length);row.add(new Blob(raw));}
                         }
                         case 5->row.add(new Null());
                         default->throw new IOException("unknown SQLite result type");
@@ -238,8 +271,15 @@ public final class NativeSqliteQueryEngine implements PluginSqliteQueryEngine {
         if(bytes<0||bytes>max||p==null)throw new IOException("invalid SQLite table metadata");
         return decode(p.getByteArray(0,bytes));
     }
-    private static String decode(byte[] bytes)throws IOException{
+    private static String decode(byte[] bytes)throws CharacterCodingException{
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    }
+    private static int modifiedUtf8Length(String value){
+        int size=0;
+        for(int i=0;i<value.length();i++){
+            char c=value.charAt(i);size+=c>=1&&c<=127?1:c<=2047?2:3;
+        }
+        return size;
     }
     private static int charge(int remaining,int bytes)throws IOException{
         if(bytes<0||bytes>remaining)throw new IOException("local SQLite result byte limit");
