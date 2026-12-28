@@ -120,6 +120,16 @@ public final class CalciteV1WasmImportContract {
         throw new IllegalArgumentException("unsupported Wasm import");
     }
 
+    /** Operator-only experimental tracked stock menu subset, not an ABI ceiling. */
+    public static boolean stockMenuExtension(int id){return id==221||id==222||id==223||id==231||id==425;}
+    public static Entry requireStockMenuImport(CalciteV1WasmImports.Import request){
+        if(request.kind()==CalciteV1WasmImports.Kind.FUNCTION&&MODULE.equals(request.module())){
+            var f=NAMES.get(request.name());if(f!=null&&stockMenuExtension(f.id()))return f;
+        }
+        return requireHostImport(request);
+    }
+    public static Entry stockMenuImport(int id){return stockMenuExtension(id)?PUBLISHED.get(id):byId(id).orElseThrow();}
+
     private static Map<String, Entry> index() {
         var table = new HashMap<String, Entry>();
         for (var entry : PUBLISHED)

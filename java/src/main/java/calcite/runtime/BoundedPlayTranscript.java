@@ -98,6 +98,7 @@ public final class BoundedPlayTranscript {
             for(byte[] body:packets)send(body);
         }
         default boolean resourcePackRequired(){return false;}
+        default void localPackAnswered(calcite.wire.ConfigurationPackets.ResourcePackReply reply){}
         default LoginConfigurationSession.ModListReceiver modList(){return LoginConfigurationSession.ModListReceiver.fresh();}
         /** Must unblock receive, without closing the writer unless the transport itself failed. */
         void stopReading() throws IOException;
@@ -169,6 +170,7 @@ public final class BoundedPlayTranscript {
         @FunctionalInterface interface Appearance { byte[] update(ClientInformation options)throws IOException; }
         Appearance appearance;
         private java.util.function.Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
+        private LoginConfigurationSession.ResourcePackObserver registryPackStatus;
         private PreparedWorldPlay.PeerCommand peerCommand;
         private PlayItemUseIngress itemUse;
         private LiveGliding gliding;
@@ -391,6 +393,10 @@ public final class BoundedPlayTranscript {
             return this;
         }
 
+        Session withRegistryPackStatus(LoginConfigurationSession.ResourcePackObserver listener){
+            if(registryPackStatus!=null)throw new IllegalStateException("registry pack status already bound");
+            registryPackStatus=Objects.requireNonNull(listener);return this;
+        }
         Session withPreparedPeerInput(PeerInput input)throws ProtocolException{
             if(view.layout().isPresent()||realm==null||peerInput!=null||localEdit!=null)
                 throw new ProtocolException("peer input requires the prepared pose owner");
@@ -1585,6 +1591,7 @@ public final class BoundedPlayTranscript {
                     }
                 }else if(id==RESOURCE_PACK){
                     var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(PLAY,packet);
+                    e.channel.localPackAnswered(reply);
                     if(s.resourcePackStatus!=null)s.resourcePackStatus.accept(reply);
                     if(reply.action()==calcite.wire.ConfigurationPackets.ResourcePackAction.DECLINED&&e.channel.resourcePackRequired()){
                         endWithTranslation(e,outputs.bodies,"multiplayer.requiredTexturePrompt.disconnect",CloseReason.REJECTED_PACKET);
@@ -1712,13 +1719,29 @@ public final class BoundedPlayTranscript {
         if(!s.openChunkView())return;
         if(s.sharedChunkBarrier())s.saved.pumpStock(s.view,s.readBudget);
         else s.saved.pump(s.view,s.readBudget);
+        if(s.sharedChunkBarrier()&&!e.canTrack())return;
         if(s.orb!=null)e.emit(s.orb.observe(snapshot,s.view));
-        if(s.sharedChunkBarrier())s.view.sendNext(chunk(snapshot),false,batch->{
-            if(!e.canTrack())throw new IOException("chunk batch recipient is no longer active");
+        if(s.sharedChunkBarrier())sendStockChunkBatches(s.view,chunk(snapshot),e::canTrack,batch->{
             e.emit(batch.packets());
             s.saved.acceptedBatch(batch.chunks());
         });
         else for(var batch:s.view.next(chunk(snapshot),false))e.emit(batch.packets());
+    }
+
+    private static final class RecipientRetired extends IOException {
+        private static final long serialVersionUID=1L;
+    }
+    /** A socket EOF can withdraw its recipient while a ready batch is being encoded. The
+     * transport has not accepted that batch, so leave credits and columns pending and let
+     * the normal owner close/detach path capture the player's save. Genuine egress errors
+     * are not mistaken for recipient withdrawal. */
+    static void sendStockChunkBatches(PlayerChunkView view,ChunkPos center,
+            java.util.function.BooleanSupplier active,PlayerChunkView.BatchSink accepted)throws IOException {
+        if(!active.getAsBoolean())return;
+        try{view.sendNext(center,false,batch->{
+            if(!active.getAsBoolean())throw new RecipientRetired();
+            accepted.accept(batch);
+        });}catch(RecipientRetired withdrawn){/* no unaccepted send credit or artificial owner failure */}
     }
 
     private void playbackFailure(Exchange e,Exception failed) {
@@ -1885,13 +1908,24 @@ public final class BoundedPlayTranscript {
     private boolean registryReceive(Exchange e,byte[] packet,long now)throws IOException{
             var plan=e.reload;var machine=plan.machine();
             observePacket(packet);
-            if(machine.phase()!=RegistryReconfiguration.Phase.WAIT_PLAY_ACK){
+            if(machine.phase()==RegistryReconfiguration.Phase.WAIT_PLAY_ACK){
+                // CAL-3091 leaving_pack_answered: only the ordinary old PLAY
+                // resource reply may update the carried optional offer. All
+                // other old bodies are still dropped with the original budget;
+                // no plugin callback or required-pack policy runs here.
+                try{
+                    if(new PacketReader(packet).varInt()==RESOURCE_PACK)
+                        e.channel.localPackAnswered(calcite.wire.ConfigurationPackets.readResourcePackReply(PLAY,packet));
+                }catch(ProtocolException malformed){/* old-state malformed reply is ignored */}
+            }else{
                 int packId=PacketRegistry.id(calcite.wire.MinecraftProtocol.State.CONFIGURATION,
                         PacketRegistry.Direction.SERVERBOUND,"resource_pack");
                 if(new PacketReader(packet).varInt()==packId){
                     var reply=calcite.wire.ConfigurationPackets.readResourcePackReply(
                             calcite.wire.MinecraftProtocol.State.CONFIGURATION,packet);
-                    if(e.session.resourcePackStatus!=null)e.session.resourcePackStatus.accept(reply);
+                    e.channel.localPackAnswered(reply);
+                    if(e.session.registryPackStatus!=null)e.session.registryPackStatus.received(reply);
+                    else if(e.session.resourcePackStatus!=null)e.session.resourcePackStatus.accept(reply);
                     if(e.session.commonEvents!=null)e.session.commonEvents.resourcePack(reply);
                 }
             }

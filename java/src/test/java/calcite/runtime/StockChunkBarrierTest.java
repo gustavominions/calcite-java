@@ -78,6 +78,18 @@ public final class StockChunkBarrierTest {
         PreparedCohortService.finishChunkBarrier(()->trace.add("list while transferring"),peers,Peer::eligible,p->p.publish(trace));
         eq(trace,List.of("first:turn","second:turn","player list","first:write:0","second:write:0",
                 "list then close","first:rejected","list while transferring"));
-        System.out.println("stock chunk barrier: two-peer order, post-write credit, closed/transfer suppression");
+        // Force the recipient to leave during the actual ready-chunk lookup, after the
+        // shared barrier selected it but before its batch sink accepts the bytes.
+        var active=new java.util.concurrent.atomic.AtomicBoolean(true);
+        var late=new PlayerChunkView(pos->{active.set(false);return Optional.of(new ChunkPacket(pos,List.of(),new byte[]{0},List.of(),EMPTY_LIGHT));},
+                PlayerChunkView.Rate.vanilla(),PlayerChunkView.DEFAULT_BYTES_PER_TICK);
+        late.track(new PlayerChunkView.View(FIRST,2),true);late.readyAgain(FIRST);
+        BoundedPlayTranscript.sendStockChunkBatches(late,FIRST,active::get,batch->{throw new AssertionError("withdrawn recipient accepted a batch");});
+        eq(active.get(),false);eq(late.sent(FIRST),false);eq(late.pending(FIRST),true);eq(late.unacknowledged(),0);
+        var genuine=new Peer("genuine");genuine.ready(FIRST);
+        try{BoundedPlayTranscript.sendStockChunkBatches(genuine.view,FIRST,()->true,batch->{throw new IOException("real egress failure");});throw new AssertionError("egress failure swallowed");}
+        catch(IOException expected){eq(expected.getMessage(),"real egress failure");}
+        eq(genuine.view.sent(FIRST),false);eq(genuine.view.unacknowledged(),0);
+        System.out.println("stock chunk barrier: two-peer order, post-write credit, closed/transfer suppression; late withdrawal clean, genuine egress failure preserved");
     }
 }

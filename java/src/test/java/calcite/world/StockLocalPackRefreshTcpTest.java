@@ -61,6 +61,12 @@ public final class StockLocalPackRefreshTcpTest {
         eq(resumed.entity,initial.entity);eq(resumed.warp,initial.warp+1);eq(resumed.chunks,initial.chunks);check(Arrays.equals(resumed.inventory,initial.inventory),"inventory");
         return resumed;
     }
+    static Optional<LocalPluginPack.PackState> peerPack(LocalPluginPack pack,UUID player){
+        return pack.peerSnapshots().stream().filter(peer->peer.verifiedPlayer().equals(player)).findFirst().orElseThrow().pack();
+    }
+    static void leavingReply(SavedWorldTcpAdmissionTest.Client player,UUID id,ConfigurationPackets.ResourcePackAction action)throws Exception{
+        player.send(ConfigurationPackets.writeResourcePackReply(PLAY,new ConfigurationPackets.ResourcePackReply(id,action)));
+    }
     public static void main(String[] args)throws Exception{
         String supplied=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(supplied==null){StandaloneSkip.missing("stock play assets");return;}
         Path assets=Path.of(supplied),temp=Files.createTempDirectory("pack-registry-refresh-"),world=temp.resolve("world");
@@ -75,6 +81,7 @@ public final class StockLocalPackRefreshTcpTest {
             var effects=new PlayerEffectPresentation.Snapshot(List.of(),List.of(),new PlayerEffectPresentation.Appearance(false,false,List.of(),null));
             var stop=new AtomicBoolean();var want=new AtomicInteger();var committed=new AtomicInteger();var ready=ConcurrentHashMap.<UUID>newKeySet();var present=new AtomicReference<Set<UUID>>(Set.of());
             var reports=new ConcurrentLinkedQueue<ConfigurationPackets.ResourcePackReply>();
+            var configReports=new ConcurrentLinkedQueue<ConfigurationPackets.ResourcePackReply>();
             var joiningB=new CountDownLatch(1);var worldReady=new CountDownLatch(1);var configuredB=new AtomicBoolean();
             try(var listener=PreparedCohortListener.bind(new InetSocketAddress("127.0.0.1",0),200,22000,3);
                 var pack=LocalPluginPack.open(old.archive(),old.sha1(),listener.boundAddress());
@@ -109,6 +116,9 @@ public final class StockLocalPackRefreshTcpTest {
                         w.bindFunctionRunner(s->{});w.setGameRule("spawn_mobs",0);w.setGameRule("random_tick_speed",0);w.setGameRule("advance_weather",0);worldReady.countDown();
                     }
                     public void resourcePackStatus(PreparedCohortService.Player who,ConfigurationPackets.ResourcePackReply reply){reports.add(reply);}
+                    public void configurationResourcePackStatus(calcite.plugin.CalciteV1AdmissionView.Net peer,ConfigurationPackets.ResourcePackReply reply){
+                        eq(peer.protocolState(),MinecraftProtocol.State.CONFIGURATION.ordinal());configReports.add(reply);
+                    }
                     public boolean continuePlaying(long tick,List<PreparedCohortService.Player> peers){
                         present.set(peers.stream().map(PreparedCohortService.Player::id).collect(java.util.stream.Collectors.toSet()));return !stop.get();
                     }
@@ -124,27 +134,58 @@ public final class StockLocalPackRefreshTcpTest {
                     check(Arrays.equals(download(address,old.sha1(),200),Files.readAllBytes(old.archive())),"old GET");
                     download(address,invalid.sha1(),404);download(address,next.sha1(),404);
                     var a=joinPack(sa,listener,A,Optional.of(original));var initial=readView(a);
+                    eq(peerPack(pack,A.id()),Optional.of(new LocalPluginPack.PackState(original.id(),old.sha1(),false)));
                     SavedWorldTcpAdmissionTest.until(()->ready.contains(A.id()));want.set(1);start(a,initial);eq(committed.get(),1);
                     var updated=pack.offer();eq(updated.hash(),next.sha1());eq(updated.id(),original.id());check(!updated.required()&&updated.prompt().isEmpty(),"optional");
                     check(Arrays.equals(download(address,next.sha1(),200),Files.readAllBytes(next.archive())),"new GET");download(address,old.sha1(),404);
                     var waiting=arrivals.submit(()->{var b=joinPack(sb,listener,B,Optional.of(updated));configuredB.set(true);return b;});
-                    check(joiningB.await(5,TimeUnit.SECONDS),"new verification occurred");configureAgain(a);check(!configuredB.get(),"initial configuration held");
+                    check(joiningB.await(5,TimeUnit.SECONDS),"new verification occurred");
+                    int oldCallbacks=reports.size(),oldConfigCallbacks=configReports.size();
+                    // This listener still owns the OLD offer although the global
+                    // publication changed. Wrong UUID, malformed old reply and
+                    // Declined are not a loaded acknowledgement or any callback.
+                    leavingReply(a,new UUID(1752,1),ConfigurationPackets.ResourcePackAction.SUCCESSFULLY_LOADED);
+                    a.send(new PacketWriter().varInt(PacketRegistry.id(PLAY,PacketRegistry.Direction.SERVERBOUND,"resource_pack")).toByteArray());
+                    leavingReply(a,original.id(),ConfigurationPackets.ResourcePackAction.DECLINED);
+                    leavingReply(a,original.id(),ConfigurationPackets.ResourcePackAction.SUCCESSFULLY_LOADED);
+                    configureAgain(a);check(!configuredB.get(),"initial configuration held");
+                    eq(peerPack(pack,A.id()),Optional.of(new LocalPluginPack.PackState(original.id(),old.sha1(),true)));
+                    eq(reports.size(),oldCallbacks);eq(configReports.size(),oldConfigCallbacks); // no callback for old PLAY before ACK
+                    var failure=new ConfigurationPackets.ResourcePackReply(original.id(),ConfigurationPackets.ResourcePackAction.FAILED_RELOAD);
+                    a.send(ConfigurationPackets.writeResourcePackReply(failure));
+                    SavedWorldTcpAdmissionTest.until(()->configReports.contains(failure));
+                    eq(peerPack(pack,A.id()),Optional.empty());
                     sameDebug(a);
                     var resumed=rejoined(a,initial,Optional.of(updated));var b=waiting.get(15,TimeUnit.SECONDS);readView(b);
+                    eq(peerPack(pack,A.id()),Optional.of(new LocalPluginPack.PackState(updated.id(),next.sha1(),false)));
+                    eq(peerPack(pack,B.id()),Optional.of(new LocalPluginPack.PackState(updated.id(),next.sha1(),false)));
+                    // An ordinary actual PLAY success gets its existing callback,
+                    // then status survives the next StartConfiguration.
+                    var loaded=new ConfigurationPackets.ResourcePackReply(updated.id(),ConfigurationPackets.ResourcePackAction.SUCCESSFULLY_LOADED);
+                    a.send(ConfigurationPackets.writeResourcePackReply(PLAY,loaded));
+                    SavedWorldTcpAdmissionTest.until(()->reports.contains(loaded));
+                    eq(peerPack(pack,A.id()),Optional.of(new LocalPluginPack.PackState(updated.id(),next.sha1(),true)));
                     sb.shutdownOutput();SavedWorldTcpAdmissionTest.until(()->present.get().equals(Set.of(A.id())));
+                    SavedWorldTcpAdmissionTest.until(()->pack.peerSnapshots().size()==1);
                     want.set(2);start(a,resumed);eq(committed.get(),2);check(pack.currentOffer().isEmpty(),"removed offer");
-                    configureAgain(a);sameDebug(a);var second=rejoined(a,resumed,Optional.empty());eq(second.entity,initial.entity);eq(second.warp,initial.warp+2);
+                    int beforeRemovalCallbacks=reports.size(),beforeRemovalConfig=configReports.size();
+                    leavingReply(a,new UUID(1752,2),ConfigurationPackets.ResourcePackAction.FAILED_DOWNLOAD);
+                    leavingReply(a,updated.id(),ConfigurationPackets.ResourcePackAction.FAILED_DOWNLOAD);
+                    configureAgain(a);eq(peerPack(pack,A.id()),Optional.empty());eq(reports.size(),beforeRemovalCallbacks);eq(configReports.size(),beforeRemovalConfig);
+                    sameDebug(a);var second=rejoined(a,resumed,Optional.empty());eq(second.entity,initial.entity);eq(second.warp,initial.warp+2);
+                    eq(peerPack(pack,A.id()),Optional.empty());
                     download(address,next.sha1(),404);
                     try(var sc=new Socket()){
-                        var c=joinPack(sc,listener,C,Optional.empty());readView(c);sc.shutdownOutput();
+                        var c=joinPack(sc,listener,C,Optional.empty());readView(c);eq(peerPack(pack,C.id()),Optional.empty());sc.shutdownOutput();
                     }
                     sa.shutdownOutput();
                 }catch(Exception|AssertionError failed){stop.set(true);throw new AssertionError("actual pack refresh failed "+drive.get(30,TimeUnit.SECONDS).exits(),failed);}
                 finally{stop.set(true);}
                 var result=drive.get(30,TimeUnit.SECONDS);
                 check(result.exits().stream().filter(x->x.player().isPresent()).count()==3&&result.exits().stream().allMatch(x->x.failure().isEmpty()&&(x.player().isEmpty()||x.saved())),"healthy saves "+result.exits());
+                check(pack.peerSnapshots().isEmpty(),"all verified pack receipts retired");
             }
-            System.out.println("actual local pinned pack rotation and removal over two legs of SAME verified player + 98 exact chunk frames, specific old UUID pop then optional new SHA/URL push, old URL retired, held fresh login receives new hash, final login no offer; three healthy saves");
+            System.out.println("actual local pinned pack rotation and removal over two legs of SAME verified player + 98 exact chunk frames, specific old UUID pop then optional new SHA/URL push, old URL retired, held fresh login receives new hash, final login no offer; exact per-peer old/new SHA and loaded/cleared states, no callback from leaving replies, ordinary CONFIG/PLAY callbacks intact; three healthy saves");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

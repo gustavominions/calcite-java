@@ -25,6 +25,10 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
         /** Minimum ABI minor of imports actually selected from a validated guest module.
          * Trusted native adapters retain their existing default; this is not the SDK marker. */
         default int requiredImportMinor(){return 0;}
+        /** Explicit trusted local, bounded stock-menu profile, not a full higher ABI. */
+        default boolean stockMenuProfile(){return false;}
+        default String stockMenuOwnerId(){return null;}
+        default long stockMenuRequestedGrants(){return 0;}
         /** Bind the native host table when applicable. Wasm backends can use the default. */
         default boolean bind() throws Exception { return true; }
         /** Trusted host backend requests diagnostic CPU samples, never a guest grant or budget change. */

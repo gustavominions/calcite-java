@@ -401,11 +401,11 @@ public final class LoginConfigurationSession {
                     &&base.knownRegistryPackets==knownRegistryPackets&&base.tags==tags&&base.opening==opening;
         }
         private record LocalPackAdvance(Configuration configuration,List<byte[]> packets){}
-        private LocalPackAdvance advanceLocalPack()throws IOException{
+        private LocalPackAdvance advanceLocalPack(LocalPluginPack.PeerLease peer)throws IOException{
             if(localPack==null)return new LocalPackAdvance(this,List.of());
             var previous=resourcePack==null?Optional.<ConfigurationPackets.ResourcePackOffer>empty():Optional.of(ConfigurationPackets.readResourcePackOffer(resourcePack));
             // Offer bytes and new baseline belong to the same atomic artifact snapshot.
-            var transition=localPack.refreshPackets(previous);
+            var transition=localPack.refreshPackets(previous,peer);
             return new LocalPackAdvance(new Configuration(this,localPack,transition.current()),transition.packets());
         }
         private PlayIds playIds(){return dimensionIds==null&&damageIds==null?null:new PlayIds(dimensionIds,damageIds);}
@@ -641,9 +641,14 @@ public final class LoginConfigurationSession {
             var machine=channel.reload;
             if(machine==null)throw new IllegalStateException("no verified stock registry leg");
             machine.requireCompletedStockOwner();
-            var advance=channel.stockConfiguration.advanceLocalPack();
+            var advance=channel.stockConfiguration.advanceLocalPack(channel.channel.localPackPeer);
             channel.stockConfiguration=advance.configuration();
             return advance.packets();
+        }
+        /** Only this admitted peer's optional local pack receipt can change. */
+        public void localPackAnswered(ConfigurationPackets.ResourcePackReply reply){
+            if(channel.ended)throw new IllegalStateException("verified Play conversation ended");
+            channel.channel.localPackAnswered(reply);
         }
         public byte[] receive() throws IOException { return channel.receive(); }
         public void send(byte[] body) throws IOException { channel.send(body); }
@@ -950,12 +955,13 @@ public final class LoginConfigurationSession {
         try (var prepared = new PreparedScope(preparation)) {
             if(beforeConfiguration!=null)beforeConfiguration.started(profile);
             Configuration admitted=configuration.currentLocalPack();
+            if(admitted.localPack!=null)channel.localPackPeer=admitted.localPack.openPeer(profile.id());
             prepared.admittedConfiguration=admitted;
             Result result = configure(channel, profile, prepared, address,admitted);
             prepared.completePlay(channel,result,source,play,stopReading,forwarding==null,admitted.checkedVanilla!=null,
                     admitted.resourcePackRequired(),admitted.playIds());
             return result;
-        }
+        }finally{if(channel.localPackPeer!=null)channel.localPackPeer.close();}
     }
 
     private LoginPackets.Profile authenticate(Channel channel, String name, InetAddress peer) throws IOException {
@@ -1138,14 +1144,17 @@ public final class LoginConfigurationSession {
                 case "accept_code_of_conduct" -> {
                     ConfigurationPackets.readAcceptedCodeOfConduct(packet);
                     boolean pack=about.task(tasks::conduct);
-                    if(pack)channel.send(configuration.resourcePack);
+                    if(pack)channel.sendResourcePack(configuration);
                     else {about.drain(true);finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),tasks.accepted,address,channel.alive.latencyMillis()));}
                 }
                 case "resource_pack" -> {
                     var reply = ConfigurationPackets.readResourcePackReply(packet);
                     var receipt=debugTurns instanceof OrderedConfigurationDebugTurns?resourcePackObserver.ownerReceipt(reply):null;
-                    if(receipt==null)resourcePackObserver.received(reply);
-                    var decision=about.task(()->{if(receipt!=null)receipt.run();return tasks.pack(reply);});
+                    if(receipt==null){channel.localPackAnswered(reply);resourcePackObserver.received(reply);}
+                    var decision=about.task(()->{
+                        if(receipt!=null){channel.localPackAnswered(reply);receipt.run();}
+                        return tasks.pack(reply);
+                    });
                     flushConfigurationSends(channel);
                     if(decision==ConfigurationTasks.PackDecision.REJECT){
                         disconnect(channel,"multiplayer.requiredTexturePrompt.disconnect");
@@ -1161,7 +1170,7 @@ public final class LoginConfigurationSession {
                     channel.send(configuration.tags);
                     if(decision==ConfigurationTasks.PacksDecision.CONDUCT)
                         channel.send(ConfigurationPackets.writeCodeOfConduct(codeFor(configuration.conduct,information.language())));
-                    else if(decision==ConfigurationTasks.PacksDecision.PACK)channel.send(configuration.resourcePack);
+                    else if(decision==ConfigurationTasks.PacksDecision.PACK)channel.sendResourcePack(configuration);
                     else if(decision==ConfigurationTasks.PacksDecision.FINISH){about.drain(true);
                         finishConfiguration(channel,prepared,new Result(profile,information,brand.value(),tasks.accepted,address,channel.alive.latencyMillis()));}
                 }
@@ -1319,6 +1328,12 @@ public final class LoginConfigurationSession {
     }
     private static final class Channel {
         private final ClientDebugInfo debugInfo=new ClientDebugInfo();
+        private LocalPluginPack.PeerLease localPackPeer;
+        private void localPackAnswered(ConfigurationPackets.ResourcePackReply reply){if(localPackPeer!=null)localPackPeer.answer(reply);}
+        private void sendResourcePack(Configuration configuration)throws IOException{
+            send(configuration.resourcePack);
+            if(localPackPeer!=null)localPackPeer.offered(ConfigurationPackets.readResourcePackOffer(configuration.resourcePack));
+        }
         private ConfigurationAbout about;
         private ConfigurationInbox deferred;
         private ConnectionKeepAlive alive;

@@ -1,0 +1,35 @@
+// Native Hanging.load_onto block_pos distance guard, exact extracted
+// recalculate/body.tick, then source-pinned native section test.
+fn block_pos(h:mut Hanging,at:(i32,i32,i32)) -> bool {
+    let (px,py,pz)=(i32.saturate(h.body.x.floor()),i32.saturate(h.body.y.floor()),i32.saturate(h.body.z.floor()))
+    let (x,y,z)=at
+    let (dx,dy,dz)=(f64(x-px),f64(y-py),f64(z-pz))
+    if dx*dx+dy*dy+dz*dz>=256.0{return false}
+    h.at=at
+    h.recalculate()
+    return true
+}
+pub fn main(){
+    var f=row(1,FRAME,(5935,70,1445),(1,1))
+    for _ in 0..50{assert(not f.h.tick(-64),"pre-due")}
+    assert(not block_pos(mut f.h,(6000,70,1445)),"16-block distance")
+    assert(block_pos(mut f.h,(5935,79,1445)),"vertical")
+    assert(f.h.body.x==5935.5 and f.h.body.y==79.5 and f.h.body.z==1445.96875,"vertical native position")
+    println("vertical {f.h.body.x} {f.h.body.y} {f.h.body.z} {f.h.since_check}")
+    for _ in 50..100{assert(not f.h.tick(-64),"preserved pre-due")}
+    assert(block_pos(mut f.h,(5950,79,1445)),"horizontal")
+    assert(f.h.body.x==5950.5 and f.h.body.y==79.5 and f.h.body.z==1445.96875,"cross native position")
+    println("horizontal {f.h.body.x} {f.h.body.y} {f.h.body.z} {f.h.since_check}")
+    assert(f.h.tick(-64),"actual native due")
+    var rows:List<Row>=[f,row(2,PAINTING,(5952,78,1445),(4,4))]
+    check_rows(mut rows,1)
+    assert(not rows[0].live and rows[1].live,"neighbor sees moved section")
+    for _ in 0..50{assert(not rows[1].h.tick(-64),"painting pre-due")}
+    assert(block_pos(mut rows[1].h,(5953,75,1445)),"painting move")
+    let p=rows[1].h.copy()
+    assert(p.body.x==5953.0 and p.body.y==76.0 and p.body.z==1445.96875,"painting native position")
+    println("painting {p.body.x} {p.body.y} {p.body.z} {p.since_check}")
+    for _ in 50..100{assert(not rows[1].h.tick(-64),"painting preserved pre-due")}
+    assert(rows[1].h.tick(-64),"painting actual due")
+    println("ok")
+}

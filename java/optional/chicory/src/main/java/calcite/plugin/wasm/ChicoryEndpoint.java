@@ -42,7 +42,8 @@ public final class ChicoryEndpoint implements AutoCloseable {
     private final CalciteV1EndpointSession session;
     // Scratch is reused. Only the validated guest range is transferred across the ABI.
     private final byte[] scratch = new byte[StraightLineProfile.PAGE];
-    private final boolean general;
+    private final boolean general,stockMenus;
+    private long stockMenuRequestedGrants;
     private final boolean rawTimed;
     private long fuel;
     // Only the explicit internal ordinary host profile uses a raw monotonic
@@ -79,8 +80,11 @@ public final class ChicoryEndpoint implements AutoCloseable {
     private ChicoryEndpoint(String id,byte[] bytes,long granted,long features,
             CalciteV1EventRegistration.Binding registration,CalciteV1EndpointSession.Services services,
             boolean general,boolean rawTimed){
+        this(id,bytes,granted,features,registration,services,general,rawTimed,false);
+    }
+    private ChicoryEndpoint(String id,byte[] bytes,long granted,long features,CalciteV1EventRegistration.Binding registration,CalciteV1EndpointSession.Services services,boolean general,boolean rawTimed,boolean stockMenus){
         if(rawTimed&&(!general||services!=null))throw new IllegalArgumentException("raw timing requires managed backend");
-        this.general = general;
+        this.general = general;this.stockMenus=stockMenus;
         this.rawTimed=rawTimed;
         this.id = Objects.requireNonNull(id);
         if (id.isEmpty() || id.length() > 64) throw new IllegalArgumentException("plugin identifier limit");
@@ -88,7 +92,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         byte[] module = bytes.clone(); // validation and interpretation operate on the same snapshot
         if ((registration == null) != (services == null))
             throw new IllegalArgumentException("registration and services must be supplied together");
-        var checked = general ? GeneralWasmProfile.check(module) : null;
+        var checked = general ? GeneralWasmProfile.check(module,stockMenus) : null;
         canUnload = checked != null ? checked.unload() : StraightLineProfile.check(module, services != null);
         var imports = ImportValues.builder();
         var linked=checked!=null?checked.imports():StraightLineProfile.HOST;
@@ -152,6 +156,21 @@ public final class ChicoryEndpoint implements AutoCloseable {
         return moduleFactory(id,bytes,false);
     }
 
+    /** Explicit local operator-selected manifest. This does not register any general ABI 1.25 host. */
+    public static CalciteV1PluginRuntime.Factory stockMenuModule(calcite.plugin.CalciteV1LoaderPreview.Descriptor manifest,byte[] bytes){
+        Objects.requireNonNull(manifest);var module=Objects.requireNonNull(bytes).clone();
+        if(module.length>GeneralWasmProfile.MAX_BYTES||manifest.abiMajor()!=1||manifest.abiMinor()<25||manifest.abiMinor()>26
+                ||!manifest.requested().containsAll(List.of("events","virtual")))throw new IllegalArgumentException("stock menu manifest requires declared ABI 1.25 and requested capabilities");
+        var checked=GeneralWasmProfile.check(module,true);
+        if(checked.imports().stream().mapToInt(CalciteV1WasmImportContract.Entry::sinceMinor).max().orElse(0)>manifest.abiMinor())
+            throw new IllegalArgumentException("manifest below selected import version");
+        long mask=0;for(var name:manifest.requested()){
+            Integer bit=CalciteV1Catalog.CAPABILITIES.get(name);
+            if(bit==null||!List.of("events","virtual","world_write").contains(name))throw new IllegalArgumentException("outside stock menu profile capabilities");
+            mask|=1L<<bit;
+        }final long requested=mask;
+        return ()->{var endpoint=new ChicoryEndpoint(manifest.id(),module,0,0,null,null,true,false,true);endpoint.stockMenuRequestedGrants=requested;return new Backend(endpoint);};
+    }
     /** Internal candidate for trusted ordinary calls on the native raw clock fallback.
      * No service/held clock, scheduler-wait or per-module deadline is implied. */
     static CalciteV1PluginRuntime.Factory rawTimedModule(String id,byte[] bytes){
@@ -171,6 +190,9 @@ public final class ChicoryEndpoint implements AutoCloseable {
         Backend(ChicoryEndpoint endpoint) { this.endpoint = endpoint; }
         @Override public int abiVersion() { return endpoint.abi; }
         @Override public int requiredImportMinor(){return endpoint.requiredImportMinor;}
+        @Override public boolean stockMenuProfile(){return endpoint.stockMenus;}
+        @Override public String stockMenuOwnerId(){return endpoint.stockMenus?endpoint.id:null;}
+        @Override public long stockMenuRequestedGrants(){return endpoint.stockMenuRequestedGrants;}
         @Override public boolean measureCallThreadCpu(){return endpoint.rawTimed;}
         @Override public boolean rawTickBudget(){return endpoint.rawTimed;}
         @Override public int onLoad(CalciteV1.ContextToken token, CalciteV1Core core) {
@@ -476,7 +498,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         if (Thread.currentThread() != owner || active == null || caller != instance || args[0] != token.raw())
             return CalciteV1.STALE_CONTEXT;
         if (fid == 1 && !general) return 0; // no complete official feature, including "core", is implemented
-        var signature = CalciteV1WasmImportContract.byId(fid).orElseThrow();
+        var signature = stockMenus?CalciteV1WasmImportContract.stockMenuImport(fid):CalciteV1WasmImportContract.byId(fid).orElseThrow();
         long[] flat = new long[args.length - 1];
         for (int i = 0; i < flat.length; i++) flat[i] = signature.argumentBits(i + 1, args[i + 1]);
 

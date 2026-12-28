@@ -98,6 +98,9 @@ public final class CalciteV1Core implements AutoCloseable {
     private ArrayList<calcite.wire.ConfigurationPackets.CustomPayload> payloadSends;
     private int connectionWriteCost;
     private CalciteV1GuestMailbox.Stage guestMail;
+    private CalciteV1VirtualMenus.Stage virtualMenus;
+    void bindVirtualMenus(CalciteV1VirtualMenus.Stage stage){virtualMenus=stage;}
+    boolean finishVirtualMenus(boolean accept){return virtualMenus==null||virtualMenus.finish(accept);}
     void bindGuestMail(CalciteV1GuestMailbox.Stage stage){guestMail=stage;}
     void finishGuestMail(boolean accept){if(guestMail!=null){guestMail.finish(accept);guestMail=null;}}
     private int guestMessage(int id,byte[] memory,long[] args){
@@ -588,9 +591,26 @@ public final class CalciteV1Core implements AutoCloseable {
     }
 
     private int dispatchChecked(int id,CalciteV1.ContextToken token,byte[] memory,long[] args){
-        int status = CalciteV1.checkCall(id, token, invocation);
+        int status;
+        if(CalciteV1WasmImportContract.stockMenuExtension(id)){
+            if(virtualMenus==null)return CalciteV1.UNSUPPORTED;
+            var f=CalciteV1WasmImportContract.stockMenuImport(id);
+            if((f.scopesMask()&CalciteV1.scopeBit(token.scope()))==0)return CalciteV1.WRONG_SCOPE;
+            if((invocation.features()&(1L<<f.featureBit()))==0)return CalciteV1.UNSUPPORTED;
+            if((invocation.granted()&(1L<<f.capabilityBit()))==0)return CalciteV1.MISSING_CAPABILITY;
+            status=CalciteV1.OK;
+        }else status = CalciteV1.checkCall(id, token, invocation);
         if (status != CalciteV1.OK) return status;
         if(readOnlySuggestion&&!suggestionRead(id))return CalciteV1.UNSUPPORTED;
+        if(CalciteV1WasmImportContract.stockMenuExtension(id)||id==71&&virtualMenus!=null){
+            int expected=CalciteV1WasmImportContract.stockMenuImport(id).arity();
+            if(memory==null||args==null||args.length!=expected)return BAD_ARGUMENT;
+            return virtualMenus.call(this,id,memory,args);
+        }
+        if(virtualMenus!=null&&id>=68&&id<=70&&args!=null&&args.length>0&&virtualMenus.owns(args[0])){
+            int expected=CalciteV1WasmImportContract.stockMenuImport(id).arity();
+            if(memory==null||args.length!=expected)return BAD_ARGUMENT;return virtualMenus.call(this,id,memory,args);
+        }
         if((id==92||id==93)&&guestMail==null)return CalciteV1.UNSUPPORTED;
         if ((id == 10 || id == 11 || id == 16 || id == 17) && clockRandom == null) return CalciteV1.UNSUPPORTED;
         if (id >= 68 && id <= 70 && !(eventEdits instanceof EventInventory) && hostServices == null) return CalciteV1.UNSUPPORTED;
@@ -1005,6 +1025,8 @@ public final class CalciteV1Core implements AutoCloseable {
         if (!CalciteV1EventRegistration.validEvent(event) || priority < 0 || priority > 3) return BAD_ARGUMENT;
         if (!fits(memory, outputPtr, Long.BYTES)) return BAD_ARGUMENT;
         long features = invocation.features();
+        if(event==61){if(virtualMenus==null)return BAD_ARGUMENT;if((features&32)==0)return CalciteV1.UNSUPPORTED;
+            if((invocation.granted()&64)==0)return CalciteV1.MISSING_CAPABILITY;}
         if (registration == null) {
             if (event >= CalciteV1EventRegistration.PLUGIN_EVENT_BASE)
                 return (features & (1L << 10)) == 0 ? CalciteV1.UNSUPPORTED : NOT_FOUND;

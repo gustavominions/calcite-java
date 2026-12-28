@@ -15,12 +15,13 @@ final class GeneralWasmProfile {
 
     record Checked(boolean unload, List<CalciteV1WasmImportContract.Entry> imports) {}
 
-    static Checked check(byte[] bytes) {
+    static Checked check(byte[] bytes){return check(bytes,false);}
+    static Checked check(byte[] bytes,boolean menus) {
         var imports = CalciteV1WasmImports.scan(bytes);
         if (!(imports instanceof CalciteV1WasmImports.Complete complete))
             throw new IllegalArgumentException("invalid Wasm import section");
         var bindings = new LinkedHashSet<CalciteV1WasmImportContract.Entry>();
-        for (var imp : complete.imports()) bindings.add(CalciteV1WasmImportContract.requireHostImport(imp));
+        for (var imp : complete.imports()) bindings.add(menus?CalciteV1WasmImportContract.requireStockMenuImport(imp):CalciteV1WasmImportContract.requireHostImport(imp));
         var file = new Cursor(bytes, 8, bytes.length);
         boolean memory = false, unload = false;
         while (file.left() > 0) {

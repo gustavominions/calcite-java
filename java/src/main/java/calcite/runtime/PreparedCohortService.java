@@ -1094,6 +1094,8 @@ public final class PreparedCohortService {
                                         catch (IOException failure) { throw new java.io.UncheckedIOException(failure); }
                                     }
                                 });
+                                if(sameStockRefresh)owner.withCohortRegistryPack(reply->
+                                        afterTick.configurationResourcePackStatus(slot.directPeer(policy.compressionThreshold()),reply));
                                 owner.withCohortResourcePack(reply -> {
                                     var peer = owner.peerState().orElse(null);
                                     if (peer == null) return;
@@ -1215,7 +1217,7 @@ public final class PreparedCohortService {
                                   @Override public Optional<String> preprocess(String command)throws IOException {
                                     var source=owner.peerState().orElse(null);
                                     if(source==null)return Optional.empty();
-                                    var edited=afterTick.preprocessCommand(player(source),command);
+                                    var edited=afterTick.preprocessCommand(selectorPlayer(source,owner),command);
                                     return owner.peerState().isEmpty()?Optional.empty():edited;
                                   }
                                   @Override public Optional<List<byte[]>> execute(String command)throws IOException {
@@ -1922,7 +1924,7 @@ public final class PreparedCohortService {
                         locator.update(live,enabled);
                     }
                     var players=new ArrayList<Player>();
-                    for(var owner:live)owner.peerState().ifPresent(p->players.add(player(p)));
+                    for(var owner:live)owner.peerState().ifPresent(p->players.add(selectorPlayer(p,owner)));
                     if(worldFactory!=null)plates.update(ticketed.getNow(null),players);
                     var travelRequests=new ArrayList<Transfer>(afterTick.transfers(number,List.copyOf(players)));
                     for(var slot:gates.snapshot())if(slot.owner!=null&&!slot.finished&&!slot.closed&&slot.landing==null) {
@@ -1957,7 +1959,7 @@ public final class PreparedCohortService {
                     tracking.refreshStatus(listener,now);
                     // Configuration replaces a listener, not the plugin-visible player session.
                     if(gates.registryPending())for(var peer:live)if(peer.refreshingStockRegistry())
-                        peer.registryListedPeer().ifPresent(state->players.add(player(state)));
+                        peer.registryListedPeer().ifPresent(state->players.add(selectorPlayer(state,peer)));
                     // Grant the local holder a single-use checkpoint of this settled cut.
                     // No owner or write can be used outside this callback or from another thread.
                     boolean keepPlaying;

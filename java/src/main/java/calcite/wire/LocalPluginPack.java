@@ -29,6 +29,7 @@ public final class LocalPluginPack implements AutoCloseable {
     private final ResourcePackDownloads downloads;
     private boolean bound,closed,preparing;
     private Replacement pending;
+    private final ArrayList<PeerLease> peers=new ArrayList<>();
     private Path activeBuild;
     private CompletableFuture<Replacement> job;
     private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"local-pack-publication");t.setDaemon(true);return t;});
@@ -152,15 +153,62 @@ public final class LocalPluginPack implements AutoCloseable {
         if(closed||!bound)throw new IllegalStateException("local plugin pack is not bound");
         return Optional.ofNullable(offer);
     }
+    /** Native HandedPack state, belonging only to this local owner's exact
+     * verified socket. No file access, renderer grant or external handoff. */
+    public record PackState(UUID id,String hash,boolean loaded){}
+    public record PeerSnapshot(UUID verifiedPlayer,Optional<PackState> pack){}
+    /** Trusted local observation of active leases for future handoff/owner
+     * accounting. Not registered as a plugin, packet or remote query. */
+    public synchronized List<PeerSnapshot> peerSnapshots(){
+        return peers.stream().map(peer->new PeerSnapshot(peer.player,Optional.ofNullable(peer.pack))).toList();
+    }
+    synchronized PeerLease openPeer(UUID verifiedPlayer){
+        if(closed||!bound)throw new IllegalStateException("local pack owner is not bound");
+        var peer=new PeerLease(Objects.requireNonNull(verifiedPlayer));peers.add(peer);return peer;
+    }
+    final class PeerLease implements AutoCloseable {
+        private final UUID player;
+        private PackState pack;
+        private PeerLease(UUID player){this.player=player;}
+        void offered(ConfigurationPackets.ResourcePackOffer sent)throws IOException{
+            synchronized(LocalPluginPack.this){
+                requireActive();
+                if(!Objects.equals(offer,sent))throw new IOException("local offer changed before verified publication");
+                replace(sent);
+            }
+        }
+        private void replace(ConfigurationPackets.ResourcePackOffer sent){
+            pack=sent==null?null:new PackState(sent.id(),sent.hash(),false);
+        }
+        private void requireActive(){
+            if(closed||!peers.contains(this))throw new IllegalStateException("retired local pack receipt");
+        }
+        void answer(ConfigurationPackets.ResourcePackReply reply){
+            synchronized(LocalPluginPack.this){
+                // Native plugin_pack_answered: wrong id, nonterminal or
+                // Declined never changes this optional pack's known receipt.
+                if(closed||!peers.contains(this)||pack==null||!pack.id().equals(reply.id())
+                        ||!reply.action().isTerminal()||reply.action()==ConfigurationPackets.ResourcePackAction.DECLINED)return;
+                pack=reply.action()==ConfigurationPackets.ResourcePackAction.SUCCESSFULLY_LOADED
+                        ?new PackState(pack.id(),pack.hash(),true):null;
+            }
+        }
+        @Override public void close(){synchronized(LocalPluginPack.this){peers.remove(this);pack=null;}}
+    }
     /** Native update_plugin_resource_pack: remove only that offer; push the
      * replacement (optional) after the new Play Login packet. */
     record ListenerTransition(Optional<ConfigurationPackets.ResourcePackOffer> current,List<byte[]> packets){}
-    synchronized ListenerTransition refreshPackets(Optional<ConfigurationPackets.ResourcePackOffer> previous)throws IOException{
+    synchronized ListenerTransition refreshPackets(Optional<ConfigurationPackets.ResourcePackOffer> previous,PeerLease peer)throws IOException{
+        if(peer==null||!peers.contains(peer))throw new IllegalStateException("missing verified local pack receipt");
         var next=currentOffer();
         if(previous.equals(next))return new ListenerTransition(next,List.of());
         var packets=new ArrayList<byte[]>(2);
-        previous.ifPresent(old->packets.add(ConfigurationPackets.writeResourcePackPop(MinecraftProtocol.State.PLAY,Optional.of(old.id()))));
+        // A carried ID is authoritative. If its download failed, retain
+        // native update_plugin_resource_pack's previous-publication fallback.
+        var had=peer.pack==null?previous.map(ConfigurationPackets.ResourcePackOffer::id):Optional.of(peer.pack.id());
+        had.ifPresent(id->packets.add(ConfigurationPackets.writeResourcePackPop(MinecraftProtocol.State.PLAY,Optional.of(id))));
         if(next.isPresent())packets.add(ConfigurationPackets.writeResourcePackOffer(MinecraftProtocol.State.PLAY,next.orElseThrow()));
+        peer.replace(next.orElse(null));
         return new ListenerTransition(next,List.copyOf(packets));
     }
 
@@ -175,7 +223,7 @@ public final class LocalPluginPack implements AutoCloseable {
     }
     @Override public void close() {
         CompletableFuture<Replacement> inFlight;Path retiredBuild;
-        synchronized(this){if(closed)return;closed=true;inFlight=job;retiredBuild=activeBuild;activeBuild=null;if(pending!=null){downloads.discard(pending.candidate);cleanup(pending.privateBuild);pending=null;}}
+        synchronized(this){if(closed)return;closed=true;peers.clear();inFlight=job;retiredBuild=activeBuild;activeBuild=null;if(pending!=null){downloads.discard(pending.candidate);cleanup(pending.privateBuild);pending=null;}}
         if(inFlight!=null)inFlight.completeExceptionally(new IOException("local pack owner closed"));
         worker.shutdownNow();downloads.close();cleanup(retiredBuild);
         try{worker.awaitTermination(5,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}

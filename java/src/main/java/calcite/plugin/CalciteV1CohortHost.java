@@ -84,6 +84,8 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     }
 
     /** Load an admitted backend in caller-supplied order. */
+    private CalciteV1VirtualMenus virtualMenus;
+    void bindVirtualMenus(CalciteV1VirtualMenus menus){idle();if(started||!plugins.isEmpty())throw new IllegalStateException("menu owner already started");virtualMenus=Objects.requireNonNull(menus);}
     public Delivery loadTrusted(String id, long granted, long features,
             CalciteV1PluginRuntime.Factory factory, long tick) throws IOException {
         idle();
@@ -97,6 +99,10 @@ public final class CalciteV1CohortHost implements AutoCloseable {
             module = CalciteV1ModuleSession.open(id, granted, features, factory,
                     new CalciteV1EventRegistration.Binding(nextSubscription, Map.of(),channels), services);
             module.bindOptionalRawTickBudget(id,tickClock,realAnchor);
+            if(module.stockMenuProfile()){
+                if(virtualMenus==null)throw new IOException("no live stock menu owner");
+                module.session().bindVirtualMenus(virtualMenus);
+            }
             module.session().bindConnectionPosts(connectionPosts);
             module.session().bindGuestMail(guestMail);
             var result = module.session().load(tick);
@@ -974,6 +980,20 @@ public final class CalciteV1CohortHost implements AutoCloseable {
             }
             return java.util.Optional.ofNullable(current);
         } finally { busy = false; }
+    }
+
+    void virtualMenuNotice(CalciteV1VirtualMenus.Notice notice,CalciteV1AdmissionView.Region region,
+                           CalciteV1PlayerView directory,long subject,long tick){
+        idle();var loaded=plugins.get(notice.plugin());if(loaded==null||!loaded.module().stockMenuProfile())return;
+        busy=true;
+        try{
+            var mask=loaded.plan().eventMasks().getOrDefault(61L,0);
+            for(var priority:CalciteV1JoinQuit.Priority.values())if((mask&(1<<priority.wire))!=0){
+                long target=CalciteV1EventRegistration.target(61,priority,mask);
+                loaded.endpoint().virtualMenuEvent(region,directory,subject,notice,target,tick);
+            }
+        }catch(RuntimeException failure){plugins.remove(notice.plugin());loaded.close();System.err.println("guest menu owner failed: "+failure);}
+        finally{busy=false;}
     }
 
     private Delivery call(String plugin, int kind, long target, byte[] frame, long tick) {

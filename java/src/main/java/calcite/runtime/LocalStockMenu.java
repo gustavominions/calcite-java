@@ -18,6 +18,10 @@ public final class LocalStockMenu extends StockMenuContents {
          * implementation must leave its prior image intact. No calls back into the server. */
         boolean replace(List<Stack> expected,List<Stack> replacement)throws IOException;
     }
+    /** Existing owner-confined retirement binding shared by the trusted SPI and guest adapter. */
+    @FunctionalInterface public interface Close {boolean close()throws IOException;}
+    @FunctionalInterface public interface Lease {void release();}
+    public interface HeldOwner extends java.util.function.BooleanSupplier {Lease hold(LocalStockMenu exact,Close close)throws IOException;}
     public enum Phase { OPENED, CLICK, CLOSED, REJECTED }
     /** The callback receives the committed read-only view, not a live inventory handle. */
     public record Event(Phase phase,long revision,List<Stack> top,List<Stack> visible,Stack carried,
@@ -34,7 +38,7 @@ public final class LocalStockMenu extends StockMenuContents {
     private volatile String title;
     private final java.util.function.BooleanSupplier ownerLive;
     private final Store store;
-    private calcite.plugin.PluginHost.LocalMenuLease retirement;
+    private Lease retirement;
     private volatile List<Stack> image;
     private volatile boolean used,closed;
 
@@ -113,8 +117,10 @@ public final class LocalStockMenu extends StockMenuContents {
         if(used||closed||!ownerLive.getAsBoolean()||!player.equals(id)||entry!=incarnation)return false;
         // No new guest authority: only the receipt of the already loaded SPI instance can
         // hold this real window until its own owner closes it before retiring that instance.
-        if(interactive()&&ownerLive instanceof calcite.plugin.PluginHost.LocalOwnerReceipt receipt)try{retirement=receipt.holdMenu(this,close);}
-        catch(IOException refused){return false;}
+        if(interactive())try{
+            if(ownerLive instanceof calcite.plugin.PluginHost.LocalOwnerReceipt receipt){var lease=receipt.holdMenu(this,close);retirement=lease::close;}
+            else if(ownerLive instanceof HeldOwner receipt)retirement=receipt.hold(this,close::close);
+        }catch(IOException refused){return false;}
         used=true;return true;
     }
     boolean publish(List<Stack> replacement){
@@ -137,9 +143,9 @@ public final class LocalStockMenu extends StockMenuContents {
     boolean readable(){return sameOwner();}
     void refresh(){}
     void closed(boolean spectator){
-        calcite.plugin.PluginHost.LocalMenuLease retired;
+        Lease retired;
         synchronized(this){if(closed)return;closed=true;pending=null;retired=retirement;retirement=null;}
-        if(retired!=null)retired.close();
+        if(retired!=null)retired.release();
         event(Phase.CLOSED,List.of(),null,null);
     }
     void save(){} // publish() accepted the top before any player mutation

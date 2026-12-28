@@ -34,6 +34,7 @@ final class LocalServerHolder {
         private final ProcessHandle parent;
         private final AtomicBoolean stopped=new AtomicBoolean(),restart=new AtomicBoolean(),closed=new AtomicBoolean();
         private final AtomicBoolean consoleRestart=new AtomicBoolean(),consoleRegistryRefresh=new AtomicBoolean(),consolePluginReload=new AtomicBoolean();
+        private final java.util.concurrent.atomic.AtomicReference<String> consoleHangingMove=new java.util.concurrent.atomic.AtomicReference<>();
         private volatile boolean localSleep;
         private boolean confirmedSleep,confirmedFunctionRecovery;
         private Thread console;
@@ -101,22 +102,31 @@ final class LocalServerHolder {
         void openConsole(InputStream input,boolean canRestart,boolean canRefresh){openConsole(input,canRestart,canRefresh,false);}
         synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload){openConsole(input,canRestart,canRefresh,canReload,null);}
         synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,java.util.function.Consumer<String> releaseChannel){
+            openConsole(input,canRestart,canRefresh,canReload,releaseChannel,false);
+        }
+        synchronized void openConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,
+                java.util.function.Consumer<String> releaseChannel,boolean canHangingMove){
             if(console!=null||closed.get())throw new IllegalStateException("local console already opened");
             Objects.requireNonNull(input);
-            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh,canReload,releaseChannel));
+            console=Thread.ofPlatform().daemon().name("calcite-held-console").start(()->readConsole(input,canRestart,canRefresh,canReload,releaseChannel,canHangingMove));
         }
-        private void readConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,java.util.function.Consumer<String> releaseChannel){
-            byte[] line=new byte[64];
+        private void readConsole(InputStream input,boolean canRestart,boolean canRefresh,boolean canReload,
+                java.util.function.Consumer<String> releaseChannel,boolean canHangingMove){
+            byte[] line=new byte[canHangingMove?160:64];
             int length=0;
             boolean over=false;
             try{
                 for(int b;!closed.get()&&(b=input.read())>=0;){
                     if(closed.get())return;
                     if(b=='\n'){
-                        if(over)System.err.println("Local console line exceeds 64 bytes and was ignored.");
+                        if(over)System.err.println("Local console line exceeds "+line.length+" bytes and was ignored.");
                         else{
                             String command=new String(line,0,length,StandardCharsets.US_ASCII).strip();
-                            if(command.equals("stop")){
+                            if(canHangingMove&&calcite.runtime.StockLocalHangingCommand.accepts(command)){
+                                if(!stopped.get()&&!consoleHangingMove.compareAndSet(null,command))
+                                    System.err.println("One local hanging move is already pending.");
+                            }else if(length>64)System.err.println("Local console line exceeds 64 bytes and was ignored.");
+                            else if(command.equals("stop")){
                                 stopFromConsole();
                                 return;
                             }
@@ -149,7 +159,7 @@ final class LocalServerHolder {
         private synchronized void stopFromConsole(){
             if(closed.get())return;
             stopped.set(true);
-            consoleRestart.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);consoleCheckpoint.set(false);
+            consoleRestart.set(false);consoleRegistryRefresh.set(false);consolePluginReload.set(false);consoleCheckpoint.set(false);consoleHangingMove.set(null);
             // A stop may arrive while the world is saving for a restart.
             // Publish the stop interlock even if the owner already completed.
             try{
@@ -165,6 +175,9 @@ final class LocalServerHolder {
         /** Same-stock refresh is an explicit local console request, never a network command. */
         boolean takePluginReload(){return !stopped.get()&&consolePluginReload.getAndSet(false);}
         boolean takeRegistryRefresh(){return !stopped.get()&&consoleRegistryRefresh.getAndSet(false);}
+        /** Queued only by exact opt-in local stdin; the game owner still
+         * checks its active verified stock realm and physical source. */
+        String takeHangingMove(){return stopped.get()?null:consoleHangingMove.getAndSet(null);}
         /** Called only by the actual owner at an accepted tick boundary. */
         boolean acceptConsole(){return acceptConsole(false);}
         boolean acceptConsole(boolean registryPending){

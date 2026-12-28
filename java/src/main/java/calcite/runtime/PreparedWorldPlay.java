@@ -102,6 +102,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         configurationChannels=Objects.requireNonNull(listener);
     }
     private Consumer<calcite.wire.ConfigurationPackets.ResourcePackReply> resourcePackStatus;
+    private LoginConfigurationSession.ResourcePackObserver registryPackStatus;
     private AuthoritativeMovement.MoveGate cohortMovement;
     private calcite.plugin.CalciteV1AdmissionView.Net cohortConnection;
 
@@ -955,6 +956,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                 session.appearance=this::updateAppearance;
             }
             if (resourcePackStatus != null) session.withResourcePackStatus(resourcePackStatus);
+            if(registryPackStatus!=null)session.withRegistryPackStatus(registryPackStatus);
             if (ticketLevel != null) {
                 if(stockViewAudit!=null){
                     chunks.audit(new StockViewReceipt.Writer(stockViewAudit,stockViewConnection,joined.dimension()));
@@ -1221,6 +1223,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                     @Override public void sendShared(SharedPlayPackets packets) throws IOException { peer.sendShared(packets); }
                     @Override public void stopReading() throws IOException { peer.stopReading(); }
                     @Override public boolean resourcePackRequired(){return peer.resourcePackRequired();}
+                    @Override public void localPackAnswered(calcite.wire.ConfigurationPackets.ResourcePackReply reply){peer.localPackAnswered(reply);}
                     @Override public LoginConfigurationSession.ModListReceiver modList(){return peer.modList();}
                 };
                 if(sameStockRegistry!=null) {
@@ -1775,6 +1778,10 @@ public final class PreparedWorldPlay implements AutoCloseable {
         resourcePackStatus = Objects.requireNonNull(listener);
     }
 
+    void withCohortRegistryPack(LoginConfigurationSession.ResourcePackObserver listener){
+        if(peerUsed.get()||registryPackStatus!=null||sameStockRegistry==null)throw new IllegalStateException("registry pack hook not bound to stock owner");
+        registryPackStatus=Objects.requireNonNull(listener);
+    }
     void withCohortMovement(AuthoritativeMovement.MoveGate gate) {
         if (peerUsed.get() || entry != null || cohortMovement != null)
             throw new IllegalStateException("cohort movement already bound or started");

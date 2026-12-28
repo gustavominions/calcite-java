@@ -33,7 +33,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
     private final Map<UUID, PreparedCohortService.Player> online = new LinkedHashMap<>();
     private long nextPlayer = 1;
     private volatile boolean configurationStart,configurationChannels,playChannels;
-    private CalciteV1CohortHost host;
+    private CalciteV1CohortHost host;private CalciteV1VirtualMenus virtualMenus;
     private CalciteV1DataService data;
     private CalciteV1StockChunkRecords chunkRecords;
     private final java.util.List<Runnable> chunkListeners = new java.util.ArrayList<>();
@@ -178,6 +178,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
                 openedWorld == null ? null : new CalciteV1WorldPlayerServices(openedWorld,
                         new CalciteV1PlayerMessages(() -> messages, new CalciteV1PlayerControls(() -> playerControls))),language);
         host = new CalciteV1CohortHost(services,payloadSink);
+        virtualMenus=new CalciteV1VirtualMenus(online::get);host.bindVirtualMenus(virtualMenus);
         for (var module : modules) {
             try {
                 var result = host.loadTrusted(module.id(), module.granted(), module.features(), module.factory(), tick);
@@ -502,8 +503,23 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
             if (joined) presence(p, false);
         }
         if(host.hasRegionalMessages())host.regionalMessages(view(Set.of()),tick);
+        drainVirtualMenus(tick);
         host.endTick(tick, openedWorld != null && openedWorld.gameTime() >= 0 ? openedWorld.gameTime() : tick);
         return next.continuePlaying(tick, players);
+    }
+
+    @Override public boolean offersLocalStockMenus(){return virtualMenus!=null&&virtualMenus.hasOffers()||next.offersLocalStockMenus();}
+    @Override public Optional<calcite.runtime.LocalStockMenu> localStockMenu(long tick,PreparedCohortService.Player player){
+        if(virtualMenus!=null){var offer=virtualMenus.offer(player);if(offer.isPresent())return offer;}
+        return next.localStockMenu(tick,player);
+    }
+    private void drainVirtualMenus(long tick){
+        if(virtualMenus==null||host==null)return;
+        for(var notice:virtualMenus.drain()){
+            var p=notice.player();var live=online.get(p.id());
+            long subject=sameSession(p,live)&&p.selectorEntered()==live.selectorEntered()&&p.dimension().equals(live.dimension())?handle(p.id()):0;
+            host.virtualMenuNotice(notice,CalciteV1AdmissionView.Region.forOwner(0,world(p.dimension())),view(Set.of()),subject,tick);
+        }
     }
 
     @Override public void interacted(PreparedCohortService.Interaction interaction) throws IOException {
@@ -831,7 +847,7 @@ public final class CalciteV1CohortRuntime implements PreparedCohortService.After
         try {
             // Server stop unloads plugins before the cohort removes its remaining peers.
             // Ordinary departures have already been delivered by continuePlaying.
-            if(host!=null)host.stop(tick);
+            if(host!=null){if(virtualMenus!=null){virtualMenus.retire();drainVirtualMenus(tick);}host.stop(tick);}
         } finally {
             chunkListeners.forEach(Runnable::run);chunkListeners.clear();
             host=null;

@@ -123,6 +123,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     @Override public boolean available(ChunkPos column){return level.full(column).isPresent();}
     @Override public boolean residentSearchAccessible(ChunkPos column){return level.fullResident(column);}
+    @Override public boolean residentSearchKnownClosed(ChunkPos column){return level.fullResidencyOrder(column)==0;}
     private static final int EMBEDDED_STONE=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:stone"));
     private static final int EMBEDDED_TARGET=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:target");
     private boolean targetState(int state){return state>=0&&registry.blockType(state)==EMBEDDED_TARGET;}

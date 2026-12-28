@@ -29,6 +29,8 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
             module = Objects.requireNonNull(factory.open());
             if ((module.abiVersion() >>> 16) != CalciteV1Catalog.ABI_MAJOR || !module.bind())
                 throw new IOException("incompatible or unbound plugin: " + id);
+            if(module.stockMenuProfile()&&(!id.equals(module.stockMenuOwnerId())||(granted&65)!=65||(features&33)!=33||(granted&~module.stockMenuRequestedGrants())!=0))
+                throw new IOException("stock menu profile requires explicit existing virtual/events grants and features");
             var backend = module;
             var faults = new ArrayDeque<Long>();
             var hooks = new CalciteV1EndpointSession.Hooks(
@@ -106,6 +108,8 @@ public final class CalciteV1ModuleSession implements AutoCloseable {
         if (Thread.currentThread() != owner) throw new IllegalStateException("foreign plugin session owner");
         return faults.size() >= 5;
     }
+
+    boolean stockMenuProfile(){return module.stockMenuProfile();}
 
     public CalciteV1EndpointSession session() {
         if (Thread.currentThread() != owner || closed) throw new IllegalStateException("plugin session unavailable");

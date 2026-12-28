@@ -145,6 +145,9 @@ public final class LiveItemEntities {
         default boolean stockSlimeContactListed(ChunkPos column){return false;}
         default int stockSlimeCramming(){return -1;}
         default boolean residentSearchAccessible(ChunkPos column){return available(column);}
+        /** An authoritative entity-search withdrawal, not a missing
+         * admission or an instruction to load/advance a column. */
+        default boolean residentSearchKnownClosed(ChunkPos column){return false;}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
         default boolean embeddedArrowContact(Vec3 position){return false;}
         default boolean embeddedArrowContact(Vec3 position,Tag state){
@@ -462,6 +465,16 @@ public final class LiveItemEntities {
                 ResidentBodyRandom.uuid(itemChanceRandom);
             }
         }
+        // Reindexing a loaded body must neither reserve a constructor
+        // nor reset its check interval/private stream.
+        HeadlessFrame relocated(CompoundTag nextRow,StockHeadlessFrame.Body nextBody,StockHeadlessFrameIndex.Key nextKey){
+            return new HeadlessFrame(nextRow,nextBody,noDropOnly,itemChanceRandom,sinceCheck,nextKey);
+        }
+        private HeadlessFrame(CompoundTag row,StockHeadlessFrame.Body body,boolean noDropOnly,
+                calcite.world.WorldgenRandom.Legacy itemChanceRandom,int sinceCheck,StockHeadlessFrameIndex.Key spatialKey){
+            this.row=row;this.body=body;this.noDropOnly=noDropOnly;this.spatialKey=spatialKey;
+            this.itemChanceRandom=itemChanceRandom;this.sinceCheck=sinceCheck;
+        }
     }
     private final Set<ChunkPos> headlessFrameColumns=new LinkedHashSet<>();
     private static final class HeadlessPainting {
@@ -471,7 +484,11 @@ public final class LiveItemEntities {
             this.row=row;this.body=body;this.noDropOnly=noDropOnly;this.spatial=spatial;
         }
     }
-    private record MixedHanging(HeadlessFrame frame,HeadlessPainting painting,StockMixedHangingIndex.Entry entry){}
+    private record MixedHanging(HeadlessFrame frame,HeadlessPainting painting,StockMixedHangingIndex.Entry entry){
+        UUID uuid(){return frame!=null?frame.body.uuid():painting.body.uuid();}
+        CompoundTag row(){return frame!=null?frame.row:painting.row;}
+        Vec3 position(){return frame!=null?frame.body.position():painting.body.position();}
+    }
     private static final class MixedHeadlessHangings {
         final StockMixedHangingIndex index=new StockMixedHangingIndex();
         final LinkedHashMap<UUID,MixedHanging> order=new LinkedHashMap<>();
@@ -526,6 +543,112 @@ public final class LiveItemEntities {
             if(painting==null||!seen.add(painting.uuid()))return false;
         }
         return !seen.isEmpty();
+    }
+    /** Native Hanging.load_onto/block_pos + Entities.give_back_hanging.
+     * Only the isolated local stock command owner may call this. A held
+     * canonical empty ordinary frame or painting is moved in its actual
+     * physical source; there is no entity/terrain load, guest or listener
+     * grant and no new constructor. Native section order remains unchanged.
+     */
+    boolean moveHeldStockHanging(UUID uuid,BlockPos destination)throws IOException{
+        check();Objects.requireNonNull(uuid);Objects.requireNonNull(destination);
+        if(preparedResidents!=null||!dirty.isEmpty()||pendingTransfers||!world.headlessFrameAudienceFree()||
+                !nativeSavedRootSource()||!items.isEmpty()||!mobs.views().isEmpty()||!orbs.views().isEmpty()||
+                !fireworks.views().isEmpty()||!snowballs.views().isEmpty()||!arrows.views().isEmpty())return false;
+        ChunkPos from=null;Column source=null;MixedHanging old=null;
+        for(var e:columns.entrySet()){
+            var col=e.getValue();if(col.headlessFrames.isEmpty()&&col.headlessPaintings.isEmpty())continue;
+            // A UUID must resolve in the existing canonical source, never
+            // in unrelated physical files or a guessed selector.
+            var roster=hangingRoster(col);var found=roster.order.get(uuid);
+            if(found==null)continue;
+            if(old!=null)return false;from=e.getKey();source=col;old=found;
+        }
+        if(old==null||!completeMoveColumn(source)||!opaqueStockIdentityAvailable(uuid,from)||
+                !StockBelowWorldCushion.uniqueRoot(uuid,source.saved.entities())||
+                !world.available(from)||!world.residentSearchAccessible(from))return false;
+        if(old.frame!=null&&old.frame.body.contained()!=null)return false; // native item re-read sound not this cut
+        var current=old.frame!=null?old.frame.body.anchor():old.painting.body.anchor();
+        if(current.equals(destination))return false;
+        var position=old.position();
+        // Entity.load uses the old saved Pos's floored block for the
+        // strictly less-than-16 native block_pos distance test.
+        double dx=destination.x()-Math.floor(position.x()),dy=destination.y()-Math.floor(position.y()),dz=destination.z()-Math.floor(position.z());
+        if(dx*dx+dy*dy+dz*dz>=256.0)return false;
+        var to=new ChunkPos(destination.x()>>4,destination.z()>>4);var target=columns.get(to);
+        if(target==null||!world.available(to)||!world.residentSearchAccessible(to))return false;
+        boolean same=from.equals(to);
+        // A moved body crossing between equally listed accessible
+        // columns leaves native global tick order unchanged. Cross-
+        // column competing roots are not an established Java order.
+        if(!same&&(source.untouched.size()!=1||!target.untouched.isEmpty()||!completeMoveColumn(target)||
+                previousListing.containsKey(from)!=previousListing.containsKey(to)))return false;
+        if(!storage.read(from).digest().equals(source.saved.digest())||
+                !same&&!storage.read(to).digest().equals(target.saved.digest()))return false;
+        var fields=new LinkedHashMap<>(old.row().children());
+        fields.put("block_pos",new IntArrayTag(new int[]{destination.x(),destination.y(),destination.z()}));
+        MixedHanging changed;
+        if(old.frame!=null){
+            var b=old.frame.body;var moved=new StockHeadlessFrame.Body(uuid,destination,b.direction(),b.glow(),b.silent(),null,b.dropChance());
+            fields.put("Pos",hangingPosition(moved.position()));var row=new CompoundTag(fields);
+            if(!moved.equals(StockHeadlessFrame.read(row,to,world.minY(),true))||world.headlessFrameSupport(moved)==null)return false;
+            changed=new MixedHanging(old.frame.relocated(row,moved,null),null,null);
+        }else{
+            var b=old.painting.body;var moved=new StockHeadlessPainting.Body(uuid,destination,b.direction(),b.variant(),b.width(),b.height(),b.silent());
+            fields.put("Pos",hangingPosition(moved.position()));var row=new CompoundTag(fields);
+            if(!moved.equals(StockHeadlessPainting.read(row,to,world.minY(),stockPaintingSizes,true))||
+                    world.headlessPaintingSupport(moved)==null)return false;
+            var run=new HeadlessPainting(row,moved,old.painting.noDropOnly,null);run.sinceCheck=old.painting.sinceCheck;
+            changed=new MixedHanging(null,run,null);
+        }
+        // Stage all replacement index memberships before publishing
+        // either physical source. In-column replacement preserves row
+        // order and the already elapsed 101-turn check interval.
+        var runs=new ArrayList<MixedHanging>();
+        for(var run:hangingRoster(source).order.values()){
+            if(run.uuid().equals(uuid)){if(same)runs.add(changed);}
+            else runs.add(run);
+        }
+        var movedSource=stageHangingColumn(from,source,runs);
+        var movedTarget=same?null:stageHangingColumn(to,target,List.of(changed));
+        publishHangingColumn(from,movedSource);
+        if(!same)publishHangingColumn(to,movedTarget);
+        pendingTransfers=true;
+        return true;
+    }
+    private static ListTag hangingPosition(Vec3 p){return new ListTag(6,List.of(new DoubleTag(p.x()),new DoubleTag(p.y()),new DoubleTag(p.z())));}
+    private static boolean completeMoveColumn(Column col){
+        if(col.frameIndex!=null||!col.fixedMaps.isEmpty()||!col.belowWorldCushions.isEmpty()||!col.headlessCushions.isEmpty()||
+                !col.creakingRoots.isEmpty()||!col.keptLocal.isEmpty())return false;
+        if(col.untouched.isEmpty())return col.headlessFrames.isEmpty()&&col.headlessPaintings.isEmpty()&&col.saved.entities().isEmpty();
+        var roster=hangingRoster(col);
+        return roster!=null&&roster.complete(col)&&col.untouched.equals(col.saved.entities());
+    }
+    private static Column stageHangingColumn(ChunkPos pos,Column original,List<MixedHanging> runs){
+        var out=new Column(original.saved);
+        for(var run:runs){
+            out.untouched.add(run.row());
+            if(run.frame!=null){
+                if(out.headlessFrameIndex==null)out.headlessFrameIndex=new StockHeadlessFrameIndex();
+                var key=out.headlessFrameIndex.admit(run.frame.body);
+                out.headlessFrames.add(run.frame.relocated(run.frame.row,run.frame.body,key));
+            }else{
+                if(out.headlessPaintingIndex==null)out.headlessPaintingIndex=new StockHeadlessPaintingIndex();
+                var entry=out.headlessPaintingIndex.admit(run.painting.body);
+                var copy=new HeadlessPainting(run.painting.row,run.painting.body,run.painting.noDropOnly,entry);
+                copy.sinceCheck=run.painting.sinceCheck;out.headlessPaintings.add(copy);
+            }
+        }
+        if(needsSectionHangingRoster(pos,out))out.mixedHangings=hangingRoster(out);
+        else if(original.hangingRoster!=null)hangingRoster(out);
+        out.frames=FixedFrameSignals.read(pos,out.untouched);return out;
+    }
+    private void publishHangingColumn(ChunkPos pos,Column next){
+        columns.put(pos,next);emptySelectorReads.remove(pos);
+        if(next.headlessFrames.isEmpty())headlessFrameColumns.remove(pos);else headlessFrameColumns.add(pos);
+        if(next.headlessPaintings.isEmpty())headlessPaintingColumns.remove(pos);else headlessPaintingColumns.add(pos);
+        if(next.mixedHangings==null)mixedHangingColumns.remove(pos);else mixedHangingColumns.add(pos);
+        dirty.add(pos);
     }
     private final Set<ChunkPos> headlessPaintingColumns=new LinkedHashSet<>();
     private final Set<ChunkPos> mixedHangingColumns=new LinkedHashSet<>();
@@ -2654,8 +2777,16 @@ public final class LiveItemEntities {
         // the query. Every external source must already be physically
         // accessible, admitted and unchanged; no missing ticket is asked.
         for(int x=x0;x<=x1;x++)for(int z=z0;z<=z1;z++){
-            var near=new ChunkPos(x,z);var col=columns.get(near);
-            if(col==null||!world.residentSearchAccessible(near))return null;
+            var near=new ChunkPos(x,z);
+            if(!world.residentSearchAccessible(near)){
+                // Native found_over visits only accessible entity
+                // sections. A known withdrawn publication is not an
+                // unknown open source: it is deliberately omitted.
+                if(!near.equals(pos)&&world.residentSearchKnownClosed(near))continue;
+                return null;
+            }
+            var col=columns.get(near);
+            if(col==null)return null; // open but not admitted cannot be guessed empty
             if(near.equals(pos)){
                 if(col!=source||source.mixedHangings==null||!source.mixedHangings.complete(source))return null;
                 if(!blocked){var index=source.mixedHangings.index;blocked=index.overlaps(own);tests+=index.lastTests();}
@@ -2677,8 +2808,7 @@ public final class LiveItemEntities {
         run.sinceCheck=0;
         var support=world.headlessFrameSupport(body);
         if(support==null||!opaqueStockIdentityAvailable(body.uuid(),pos)||
-                !StockBelowWorldCushion.uniqueRoot(body.uuid(),col.saved.entities())||
-                !headlessFrameDispatchEmpty(body,pos,physical)){return true;}
+                !StockBelowWorldCushion.uniqueRoot(body.uuid(),col.saved.entities())){return true;}
         // Native hanging_in searches intersecting rows of its
         // section and excludes this ID. For the admitted non-map
         // frame boxes/facing this is the exact one-key count.
@@ -2687,7 +2817,9 @@ public final class LiveItemEntities {
         if(mixed==null)overlapping=col.headlessFrameIndex.overlaps(run.spatialKey);
         else {var shared=sharedHangingOverlap(pos,col,mixed,physical);if(shared==null)return true;overlapping=shared.blocked;}
         if(support&&!overlapping)return false;
-        if(!physical.valid())return true;
+        // Native hanging_survives never posts an event. Only its actual
+        // broken-frame branch requires the complete local dispatch owner.
+        if(!headlessFrameDispatchEmpty(body,pos,physical)||!physical.valid())return true;
         Item ownDrop=null,containedDrop=null;
         if(cushionDrops.getAsBoolean()){
             // Native hanging_loot builds the whole-frame stack,

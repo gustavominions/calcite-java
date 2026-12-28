@@ -88,6 +88,8 @@ final class OnlineServer {
         --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts.
         --local-network-sleep: explicit IPv4 loopback gate retains port, answers status and wakes on a modern login handshake.
         Local supervised loopback console: update channel [release|nightly]; changes only local release selection.
+        Local supervised numeric loopback stock console: data modify entity <uuid> block_pos set value [I;x,y,z]
+        moves an already-held empty ordinary frame or painting; existing world, no clients, plugins or recording.
         calcite.properties deep-sleep=true enables the same supported supervised stock loopback gate; deep-sleep-after-seconds defaults to 60.
         --hold-failed-function ID=SHA256: select an exact logged function crash context on a local existing world; hold applies only to that source revision.
         --recover-function-crashes: supervised loopback with no clients; recover one exact terminal function fault after a clean save drain, never generic I/O.
@@ -276,7 +278,7 @@ final class OnlineServer {
                 if(options.localHangSeconds>0)holder.enableHangGuard();
                 holder.openConsole(System.in,options.createSeed==null&&options.createFlatSeed==null&&!options.createFromProperties&&options.recordReplay==null,
                         localRegistryRefresh(options)||options.nextPluginPack!=null||options.removePluginPack,localPluginReload(options),
-                        releaseChannel==null?null:releaseChannel::submit);
+                        releaseChannel==null?null:releaseChannel::submit,localHangingMove(options));
                 if(holder.shouldStop())return 0;
             }
             try(var localPack=options.localPluginPack==null?null:calcite.wire.LocalPluginPack.open(
@@ -384,6 +386,10 @@ final class OnlineServer {
     private static boolean localRegistryRefresh(Options opts)throws IOException{
         return opts.plugins.isEmpty()&&localRegistryBase(opts);
     }
+    private static boolean localHangingMove(Options opts)throws IOException{
+        return localRegistryRefresh(opts)&&Set.of("127.0.0.1","::1").contains(opts.host)
+                &&opts.nextPluginPack==null&&!opts.removePluginPack;
+    }
     private static boolean localRegistryBase(Options opts)throws IOException{
         return opts.createSeed==null&&opts.createFlatSeed==null&&!opts.createFromProperties&&opts.recordReplay==null
                 &&opts.chatKeys==null&&opts.localPluginPack==null&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty()
@@ -480,6 +486,7 @@ final class OnlineServer {
                 var lifecycle = new OnlinePluginLifecycle(plugins::dispatch);
                 boolean localRefresh=holder!=null&&(localRegistryRefresh(opts)||replacement!=null);
                 boolean localReload=holder!=null&&localPluginReload(opts);
+                boolean localMove=holder!=null&&localHangingMove(opts);
                 var observer = new PreparedCohortService.AfterTick() {
                     private boolean refreshRound,reloadRound,reloadProcessed,packRefreshRequested,packRefreshFinished;
                     private calcite.wire.LocalPluginPack.Replacement preparedPack;
@@ -629,6 +636,15 @@ final class OnlineServer {
                         }
                         if(reloadRound&&!reloadProcessed)System.err.println("Local plugin reload refused: the complete verified stock roster is not ready.");
                         if(stopping.get()||(holder!=null&&holder.acceptConsole(registryPending))||tick>=opts.ticks)return false;
+                        if(localMove){
+                            var move=holder.takeHangingMove();
+                            if(move!=null){
+                                if(registryPending||!players.isEmpty()||!listener.idle(false)||
+                                        !calcite.runtime.StockLocalHangingCommand.execute(move,java.util.Objects.requireNonNull(liveWorld.get())))
+                                    System.err.println("Local hanging move refused: no isolated held stock source and target.");
+                                else System.out.println("Local stock hanging moved and saved.");
+                            }
+                        }
                         if(opts.localHangSeconds>0){
                             if(holder.takeCheckpoint()){
                                 if(registryPending||!checkpoint.save(holder::waitingForDisk))
