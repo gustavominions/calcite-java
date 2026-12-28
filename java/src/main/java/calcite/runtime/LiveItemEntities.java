@@ -10,6 +10,7 @@ import calcite.game.MobEffects.Kind;
 import calcite.game.PlayerInventory;
 import calcite.game.SheepGrazing;
 import calcite.game.Vec3;
+import calcite.wire.NbtCodec;
 import calcite.wire.NbtCodec.*;
 import calcite.wire.PackedVelocity.Vec;
 import calcite.wire.PlayEntityPackets;
@@ -321,6 +322,7 @@ public final class LiveItemEntities {
         default boolean itemLanded(Vec3 feet,Vec3 moved,boolean silent){return false;}
         default void askNativeHitGround(UUID source,Aabb body,Vec3 feet,Vec3 moved,float height,boolean rainAfter){}
         default void askNativeProjectileShoot(UUID owner,Vec3 feet,float width,float height){}
+        default void askNativeItemBounce(UUID source,Vec3 old,Vec3 asked,Move moved,boolean noGravity){}
         default void finishNativeHitGround(){}
         default void mobFarmlandLanded(Aabb body,Vec3 feet,Vec3 moved,double distance,float width,float height)throws IOException{}
         // Free rocket landings use the projectile's own presentation, not the
@@ -3343,8 +3345,12 @@ public final class LiveItemEntities {
                 if (!finite(moved.position()) || !finite(moved.velocity())) throw new IOException("invalid item motion");
                 destination=columnOf(moved.position());
                 if (!world.available(destination)) { moved=new Move(old,new Vec3(0,0,0),i.ground); destination=from;nativeAccepted=false; }
-                else if(escape==null&&(i.fallDistance!=0||moved.position().y()<old.y()||i.pendingLidMove)){
-                    settleItemFall(i,old,v,moved.position(),moved.onGround(),true);
+                else if(escape==null){
+                    // Native emit_moved's restitution event precedes
+                    // speed_factor_at and Body.land's paired event.
+                    if(i.nativeLidCandidate&&fluid==Fluid.NONE)world.askNativeItemBounce(i.uuid,old,v,moved,i.noGravity);
+                    if(i.fallDistance!=0||moved.position().y()<old.y()||i.pendingLidMove)
+                        settleItemFall(i,old,v,moved.position(),moved.onGround(),true);
                 }
                 if (!destination.equals(from)) activate(destination);
                 nativeMove=moved;
@@ -3602,13 +3608,45 @@ public final class LiveItemEntities {
         }
         return total;
     }
+    /** Reserve the actual ready ordinary item on this one loaded column.
+     * No normal item removal/inventory write occurs before coupled durable
+     * storage; the private owner can subsequently emit the genuine pickup. */
+    final class CoupledPickup {
+        private final Item item;
+        private final Column column;
+        private final ItemEntityAnvil.CoupledPickup images;
+        private boolean used;
+        private CoupledPickup(Item item,Column column,ItemEntityAnvil.CoupledPickup images){this.item=item;this.column=column;this.images=images;}
+        ItemEntityAnvil.CoupledPickup images(){return images;}
+        Pickup admitAfterDurable(int collector)throws IOException{
+            check();
+            if(used||items.get(item.uuid)!=item||columns.get(item.column())!=column||!item.save().equals(
+                    NbtCodec.readNamed(images.live(),NbtCodec.DEFAULT_LIMITS).tag()))throw new IOException("coupled pickup lost live body");
+            var absent=storage.verifyCoupledPickupAfter(images);
+            if(absent.digest().isPresent()||!absent.entities().isEmpty())throw new IOException("coupled pickup sidecar not cleared");
+            used=true;item.data.discard();remove(item);column.saved=absent;dirty.remove(images.at());pendingTransfers=false;
+            var pickup=new Pickup(++pickupSerial,item.uuid,item.entity,collector,1,StockItemData.id("minecraft:dirt"));
+            pickups.addLast(pickup);return pickup;
+        }
+    }
+    Optional<CoupledPickup> prepareCoupledDirtPickup(UUID player,Vec3 feet,Aabb contact,int timestamp)throws IOException{
+        check();
+        if(items.size()!=1||columns.size()!=1||pendingTransfers||dirty.size()>1)return Optional.empty();
+        var item=items.values().iterator().next();var column=columns.get(item.column());
+        if(column==null||!world.available(item.column())||column.saved.entities().size()!=1||!column.untouched.isEmpty()
+                ||!item.data.canPlayerPickUp(player)||!contact.intersects(box(item.position)))return Optional.empty();
+        var stack=view(item).stack();
+        if(stack==null||stack.item()!=StockItemData.id("minecraft:dirt")||stack.count()!=1||!stack.patch().isEmpty())return Optional.empty();
+        var images=storage.prepareCoupledPickup(column.saved,item.save(),feet,timestamp);
+        return Optional.of(new CoupledPickup(item,column,images));
+    }
     private static boolean sameStackKind(Stack a,Stack b) {
         if (a.item()!=b.item()) return false;
         var left=a.patch(); var right=b.patch();
         return left.size()==right.size() && (left.equals(right) || new HashSet<>(left).equals(new HashSet<>(right)));
     }
 
-    private static int insertPickup(PlayerInventory<Stack> inventory,int selected,Stack stack) {
+    static int insertPickup(PlayerInventory<Stack> inventory,int selected,Stack stack) {
         int left=stack.count(),max=Math.min(99,maximum(stack));
         if (selected>=0 && selected<PlayerInventory.HOTBAR_SLOTS)
             left=mergePickup(inventory,selected,selected,stack,left,max);

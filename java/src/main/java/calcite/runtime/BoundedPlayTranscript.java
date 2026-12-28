@@ -2005,7 +2005,7 @@ public final class BoundedPlayTranscript {
             if(e.chat!=null)e.chat.close();
             if(e.session!=null){
                 if(reason==CloseReason.REJECTED_PACKET)calcite.wire.ClientDebugDiagnostics.lost(e.authenticated.profile().name(),e.reported.get());
-                if(reason==CloseReason.PEER_EOF&&e.reported.get()==null&&!e.reconfiguring)
+                if((reason==CloseReason.PEER_EOF||reason==CloseReason.OWNER_SHUTDOWN&&farewell!=null)&&e.reported.get()==null&&!e.reconfiguring)
                     try{host.closing(e.authenticated,new CloseInfo(reason,e.latest,Optional.empty(),Optional.ofNullable(e.session.realm)),
                             e.session.selectorEntryOrder(),e.session.ticketPlaced);}
                     catch(IOException|RuntimeException failure){e.reported.compareAndSet(null,failure instanceof IOException io?io:new IOException("Play owner pre-detach callback failed",failure));}

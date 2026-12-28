@@ -352,6 +352,30 @@ public final class PlayerSaveFiles {
                 !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
             throw new IOException("coupled bare-hand break player differs from native exhaustion");
     }
+    private CompoundTag coupledDirtPickup(CompoundTag old,int defaultMode)throws IOException{
+        var mode=SavedPlayerPosition.number(old.children().get("playerGameType"));
+        var slot=SavedPlayerPosition.number(old.children().get("SelectedItemSlot"));
+        int selected=slot==null?0:slot.intValue();
+        if((mode==null?defaultMode:mode.intValue())!=0||selected<0||selected>8)
+            throw new IOException("coupled dirt pickup requires current Survival mode");
+        var inventory=new StockPlayInventoryOwner(old,selected,()->true);
+        var dirt=new calcite.wire.ScalarItemStacks.Stack(calcite.world.StockItemData.id("minecraft:dirt"),1,List.of());
+        if(LiveItemEntities.insertPickup(inventory.inventory(),selected,dirt)!=0)
+            throw new IOException("coupled dirt pickup has no destination");
+        return stockInventory.write(old,inventory.inventory(),selected);
+    }
+    public synchronized CoupledImages prepareCoupledDirtPickup(CheckpointSource source,CompoundTag old,int defaultMode)throws IOException{
+        return prepareCoupledImages(source,coupledDirtPickup(old,defaultMode));
+    }
+    public synchronized void validateCoupledDirtPickup(CoupledImages images,int defaultMode)throws IOException{
+        var old=decodeNamed(images.primary());var next=decodeNamed(images.next());
+        var before=(CompoundTag)old.tag();var after=(CompoundTag)next.tag();
+        requireVersion(before);requireVersion(after);requireCheckpointUuid(images.player,before);requireCheckpointUuid(images.player,after);
+        var expected=coupledDirtPickup(before,defaultMode);
+        if(!old.name().equals(next.name())||!expected.equals(after)||
+                !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
+            throw new IOException("coupled player pickup differs from exact ordinary insertion");
+    }
     /** Replay only the remaining exact player pair publication. The caller
      * owns the terrain journal and must retain it until all readbacks pass. */
     public synchronized void rollForwardCoupled(CoupledImages images)throws IOException{

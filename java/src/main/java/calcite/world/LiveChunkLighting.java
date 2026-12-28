@@ -201,7 +201,7 @@ public final class LiveChunkLighting {
 
     /** Queue an ordinary block edit. Call finishStep to collect all resulting publications. */
     public int editBlock(BlockPos pos, int state) {
-        return editBlock(pos, state, false, false);
+        return editBlock(pos, state, false, false,null);
     }
 
     private static boolean movingPiston(int state) {
@@ -209,7 +209,7 @@ public final class LiveChunkLighting {
         return text.equals("minecraft:moving_piston") || text.startsWith("minecraft:moving_piston[");
     }
 
-    private int editBlock(BlockPos pos, int state, boolean moving, boolean banner) {
+    private int editBlock(BlockPos pos, int state, boolean moving, boolean banner,calcite.wire.NbtCodec.CompoundTag cloneContainer) {
         check();
         Objects.requireNonNull(pos);
         if (!pos.equals(BlockPos.unpack(pos.pack())) || !columns.containsKey(pos.chunk())
@@ -224,6 +224,9 @@ public final class LiveChunkLighting {
             if ((!wasMoving && !nowMoving) || !wasMoving && (BlockEntityStates.hasBlockEntity(old) || c.entityPositions().contains(pos))
                     || !nowMoving && BlockEntityStates.hasBlockEntity(state))
                 throw new IllegalArgumentException("invalid moving piston transition");
+        } else if(cloneContainer!=null){
+            if(!LiveChunkEditor.canCommandContainerReplace(c,pos,state,cloneContainer))
+                throw new IllegalArgumentException("unowned command container retirement");
         } else if (banner ? state!=0 || !LiveChunkEditor.canRemoveBanner(c,pos)&&!LiveChunkEditor.canRemoveBell(c,pos) :
                 !LiveChunkEditor.canReplace(c, pos, state)) {
             throw new IllegalArgumentException("block entity edits require the gameplay owner");
@@ -337,26 +340,30 @@ public final class LiveChunkLighting {
 
     /** Single edit convenience for the gameplay owner. */
     public Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state) {
-        return replace(pos, state, false, false);
+        return replace(pos, state, false, false,null);
     }
 
     /** The gameplay owner must supply the moving piston entity in the same save. */
     public Optional<LiveChunkEditor.Edit> replaceMoving(BlockPos pos, int state) {
-        return replace(pos, state, true, false);
+        return replace(pos, state, true, false,null);
     }
 
     public Optional<LiveChunkEditor.Edit> removeBanner(BlockPos pos) {
         if(!LiveChunkEditor.canRemoveBanner(columns.get(pos.chunk()),pos))return Optional.empty();
-        return replace(pos, 0, false, true);
+        return replace(pos, 0, false, true,null);
     }
     public Optional<LiveChunkEditor.Edit> removeBell(BlockPos pos){
         if(!LiveChunkEditor.canRemoveBell(columns.get(pos.chunk()),pos))return Optional.empty();
-        return replace(pos,0,false,true);
+        return replace(pos,0,false,true,null);
     }
 
-    private Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, boolean moving, boolean banner) {
+    /** Only the checked ordinary stock skip-drop command transition. */
+    public Optional<LiveChunkEditor.Edit> replaceCommandContainer(BlockPos pos,int state,calcite.wire.NbtCodec.CompoundTag expected){
+        return replace(pos,state,false,false,Objects.requireNonNull(expected));
+    }
+    private Optional<LiveChunkEditor.Edit> replace(BlockPos pos, int state, boolean moving, boolean banner,calcite.wire.NbtCodec.CompoundTag cloneContainer) {
         var prior = columns.get(pos.chunk());
-        int old = editBlock(pos, state, moving, banner);
+        int old = editBlock(pos, state, moving, banner,cloneContainer);
         if (old < 0) return Optional.empty();
         var step = finishStep();
         var changes = moving ? step.changes() : step.changes().stream()

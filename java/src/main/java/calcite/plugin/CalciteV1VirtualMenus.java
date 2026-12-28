@@ -83,7 +83,13 @@ final class CalciteV1VirtualMenus {
         var v=active.get(p.id());if(v!=null&&!v.offered&&v.p.entity()==p.entity()&&v.p.selectorEntered()==p.selectorEntered())v.menu.rejectBeforeOpen(false);
     }
     void retire()throws IOException{
-        check();for(var v:List.copyOf(active.values()))if(v.retirement!=null&&!v.retirement.close())throw new IOException("guest menu cursor return refused");
+        check();
+        // Native server stop retires tracking in joining order before the guest
+        // unloads; the real held cursor remains for the ordinary player save.
+        retiring.addAll(enabled.keySet());
+        for(var v:active.values().stream().filter(v->v.retirement!=null)
+                .sorted(Comparator.comparingLong(v->v.p.selectorJoined())).toList())
+            if(v.getAsBoolean()&&!v.menu.sealForShutdown(v))throw new IOException("guest menu stop receipt refused");
     }
     /** All live interactive views close under their old exact instance before the cohort swaps.
      * Pending drafts cannot become visible during this cut; old button screens become stale. */

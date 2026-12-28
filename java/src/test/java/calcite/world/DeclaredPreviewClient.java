@@ -97,6 +97,10 @@ public final class DeclaredPreviewClient {
         void beforeMiningTime()throws Exception;
         void durable(UUID newborn)throws Exception;
     }
+    public interface DirtPickupReceipt extends DirtBreakReceipt {
+        boolean faultExpected();
+        void collected(UUID newborn)throws Exception;
+    }
     public static CompletableFuture<Integer> breakDirt(PreparedCohortListener listener,LoginPackets.Profile profile,
             UUID claimed,UUID session,DirtBreakReceipt receipt){
         return actor(listener,profile,claimed,session,false,false,false,false,null,Objects.requireNonNull(receipt));
@@ -133,7 +137,7 @@ public final class DeclaredPreviewClient {
                         }
                         case "player_position"->{
                             var p=PlayJoinBootstrap.readPosition(body);
-                            if(p.x()!=(area||digging!=null?14.5:1.5)||p.y()!=80||p.z()!=1.5)throw new AssertionError("actual saved pose missing");
+                            if(p.x()!=(area||digging!=null&&!(digging instanceof DirtPickupReceipt)?14.5:1.5)||p.y()!=80||p.z()!=1.5)throw new AssertionError("actual saved pose missing");
                             SavedWorldTcpAdmissionTest.ack(client,p);
                             client.send(PlayMovementPackets.write(new PlayMovementPackets.PlayerLoaded()));
                         }
@@ -145,7 +149,7 @@ public final class DeclaredPreviewClient {
                             if(chunks.size()==25){
                                 if(!login||!permissions||!inventory)throw new AssertionError("incomplete verified actor prelude");
                                 client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
-                                client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(area||digging!=null?15.5:2.5,80,1.5,45f,10f,1)));
+                                client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(area||digging!=null&&!(digging instanceof DirtPickupReceipt)?15.5:2.5,80,1.5,45f,10f,1)));
                                 client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                 if(rejectedAction)client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(
                                         0,new calcite.game.BlockPos(1,79,1).pack(),1,17)));
@@ -172,8 +176,9 @@ public final class DeclaredPreviewClient {
                                     if(!acknowledgements.equals(Set.of(41,42,43,44))||!eastPlaced||!eastBroken||!centerPlaced)
                                         throw new AssertionError("area ordinary placement/digging receipt mismatch "+acknowledgements);
                                 }else if(digging!=null){
-                                    var custom=new calcite.game.BlockPos(15,79,2);
-                                    var dirt=new calcite.game.BlockPos(16,80,2);
+                                    boolean pickup=digging instanceof DirtPickupReceipt;
+                                    var custom=pickup?new calcite.game.BlockPos(1,79,1):new calcite.game.BlockPos(15,79,2);
+                                    var dirt=pickup?new calcite.game.BlockPos(4,80,3):new calcite.game.BlockPos(16,80,2);
                                     client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(0,custom.pack(),1,61)));
                                     client.send(PlayBlockActionPackets.writeAction(new PlayBlockActionPackets.PlayerAction(0,dirt.pack(),1,62)));
                                     var initial=new LinkedHashSet<Integer>();
@@ -217,6 +222,38 @@ public final class DeclaredPreviewClient {
                                         }
                                     }
                                     if(!delta||!metadata||!acknowledged)throw new AssertionError("actual durable dirt break missing packet");
+                                    if(digging instanceof DirtPickupReceipt collection){
+                                        client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(3.5,80,2.5,45f,10f,1)));
+                                        client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                                        client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(4.5,80,3.5,45f,10f,1)));
+                                        client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                                        Thread.sleep(900);client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
+                                        boolean take=false,inventoryAfter=false,removed=false;
+                                        for(int k=0;k<256&&!removed;k++){
+                                            byte[] response=client.next();
+                                            if(response==null){
+                                                if(!collection.faultExpected()||take||inventoryAfter)throw new AssertionError("unexpected pickup EOF/partial packet");
+                                                result.complete(chunks.size());return;
+                                            }
+                                            var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
+                                            if(kind.equals("take_item_entity")){
+                                                var packet=PlayItemEntityPackets.readTake(response);
+                                                if(packet.item()!=entity||packet.collector()!=1||packet.amount()!=1||take)
+                                                    throw new AssertionError("incorrect or repeated native take");
+                                                collection.collected(newborn);take=true;
+                                            }else if(kind.equals("container_set_content")){
+                                                var content=PlayContainerPackets.readContent(response,ScalarItemStacks.builtin().stockMapCodec());
+                                                int dirtCount=content.slots().stream().filter(Objects::nonNull)
+                                                        .filter(stack->stack.item()==StockItemData.id("minecraft:dirt")).mapToInt(ScalarItemStacks.Stack::count).sum();
+                                                if(dirtCount!=1||!take)throw new AssertionError("pickup menu differs or arrived before take");
+                                                inventoryAfter=true;
+                                            }else if(kind.equals("remove_entities")){
+                                                var removal=(PlayEntityPackets.Remove)PlayEntityPackets.read(response);
+                                                if(removal.entities().contains(entity)){if(!take||!inventoryAfter)throw new AssertionError("remove before durable pickup and inventory");removed=true;}
+                                            }
+                                        }
+                                        if(!take||!inventoryAfter||!removed||collection.faultExpected())throw new AssertionError("durable pickup native packets incomplete");
+                                    }
                                 }else if(survival!=null){
                                     var custom=new calcite.game.BlockPos(1,79,1);
                                     var ordinary=new calcite.game.BlockPos(3,79,2);var target=ordinary.offset(0,1,0);

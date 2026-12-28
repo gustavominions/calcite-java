@@ -402,6 +402,10 @@ public final class SavedWorldStart implements AutoCloseable {
                     throw new IOException("coupled dirt break requires the empty selected hand");
                 return world.players.prepareCoupledDirtBreak(before,data,world.level.gameType());
             }
+            public PlayerSaveFiles.CoupledImages stageSurvivalDirtPickup()throws IOException{
+                verify();presentation(false);
+                return world.players.prepareCoupledDirtPickup(before,data,world.level.gameType());
+            }
             /** Actual direct verifier preparation and CONFIG ACK, each used
              * once, with this exact local UUID and retained physical sources. */
             public void bindVerifiedPreparation(LoginConfigurationSession.VerifiedPreparation proof)throws IOException{
@@ -1448,6 +1452,10 @@ public final class SavedWorldStart implements AutoCloseable {
     }
     synchronized calcite.runtime.RegionCounters.Seeds declaredConstructorSeeds(DeclaredBlockStorage storage)throws IOException{
         checkDeclaredStorage(storage);return playerEntitySeeds;
+    }
+    synchronized SaveWriteUncertain declaredPickupUncertain(DeclaredBlockStorage storage,Throwable failure){
+        if(declaredBlockStorage!=storage)throw new IllegalStateException("foreign declared pickup owner");
+        var fence=new SaveWriteUncertain(SaveWriteUncertain.Part.ENTITIES,failure);uncertainSave=fence;return fence;
     }
     synchronized SaveWriteUncertain declaredTerrainUncertain(DeclaredBlockStorage storage,Throwable failure){
         if(declaredBlockStorage!=storage)throw new IllegalStateException("foreign declared-block storage owner");
@@ -5159,7 +5167,8 @@ public final class SavedWorldStart implements AutoCloseable {
                 PreparedSavedRecipeBook savedBook,calcite.runtime.PreparedFreshRecipeBook freshBook,
                 calcite.runtime.LiveItemEntities.GuestDepartureDrop drop)throws IOException{
             synchronized(SavedWorldStart.this){
-                if(!canCoupleGuestDeparture(admission)||close.reason()!=BoundedPlayTranscript.CloseReason.PEER_EOF
+                if(!canCoupleGuestDeparture(admission)||(close.reason()!=BoundedPlayTranscript.CloseReason.PEER_EOF
+                        &&close.reason()!=BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN)
                         ||close.failure().isPresent()||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS
                         ||(savedBook!=null&&freshBook!=null)||!close.snapshot().profile().body().alive())return false;
                 String dimension=close.savedRealm().map(PlaySavedRealmTransfer.Anchor::dimension).orElse(null);

@@ -899,15 +899,16 @@ public final class StockPlayInventoryOwner {
         private final long revision;private final List<Stack> topBefore;
         private final PlayerInventory.Saved<Stack> playerBefore;private final int selection;
         private boolean retired,used;
-        GuestLeave(Storage window,LocalStockMenu top){
-            this.window=window;this.top=top;stack=cursor;revision=top.revision();topBefore=top.snapshot();
+        private final boolean stopping;
+        GuestLeave(Storage window,LocalStockMenu top,boolean stopping){
+            this.window=window;this.top=top;this.stopping=stopping;stack=cursor;revision=top.revision();topBefore=top.snapshot();
             selection=selected;playerBefore=inventory.snapshot(selected);
         }
         Stack stack(){return stack;}
         boolean current(){
             check();return !used&&guestDeath==null&&table==null&&station==null&&selected==selection
                     &&Objects.equals(cursor,stack)&&playerBefore.equals(inventory.snapshot(selected))
-                    &&(retired?storage==null&&top.isClosed():storage==window&&top.canDropTop()
+                    &&(retired?storage==null&&top.isClosed():storage==window&&(stopping?top.canShutdownDropTop():top.canDropTop())
                         &&top.revision()==revision&&top.snapshot()==topBefore);
         }
         void gone(){
@@ -929,13 +930,13 @@ public final class StockPlayInventoryOwner {
                 &&top.interactive()&&top.canDropTop()&&cursor!=null&&scalarRespawnStack(cursor)
                 &&scalarPhysicalInventory()&&ready.getAsBoolean()&&!spectatorMode();
     }
-    GuestLeave prepareGuestLeave(java.util.UUID player,long entry){
+    GuestLeave prepareGuestLeave(java.util.UUID player,long entry,boolean stopping){
         check();
         if(guestDeath!=null||storage==null||!(storage.contents instanceof LocalStockMenu top)||!top.interactive()
-                ||!top.canDropTop()||cursor==null||!scalarRespawnStack(cursor)||!scalarPhysicalInventory()
+                ||!(stopping?top.canShutdownDropTop():top.canDropTop())||cursor==null||!scalarRespawnStack(cursor)||!scalarPhysicalInventory()
                 ||storage.localAdmission==null||!player.equals(storage.localAdmission.id())||entry<=0
                 ||entry!=storage.localAdmission.entry()||!ready.getAsBoolean()||spectatorMode())return null;
-        return new GuestLeave(storage,top);
+        return new GuestLeave(storage,top,stopping);
     }
 
     /** One exact dead body's pending virtual-menu removal, independent of live cursor

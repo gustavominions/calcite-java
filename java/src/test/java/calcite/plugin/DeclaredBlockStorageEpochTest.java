@@ -671,6 +671,109 @@ public final class DeclaredBlockStorageEpochTest {
 
     }
 
+    private static void pickupWorld(Path temp,Path assets,boolean fault)throws Exception{
+        var world=temp.resolve("pickup-world-"+fault);StockWorldInitializer.createFlat(world,assets,42);
+        var region=Files.createDirectories(world.resolve("dimensions/minecraft/overworld/region"));
+        var entityFolder=Files.createDirectories(region.getParent().resolve("entities"));
+        var columns=new ArrayList<ChunkPos>();
+        for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++){var at=new ChunkPos(x,z);columns.add(at);seed(region,at);}
+        try(var file=AnvilRegionFile.open(entityFolder,0,0,true)){
+            file.write(CENTER,NbtCodec.writeNamed(new NbtCodec.Named("",EntityChunkData.writeCurrent(CENTER,List.of()))),AnvilCompression.DEFLATE,7);
+        }
+        var player=new UUID(1743,fault?96:97);long hi=player.getMostSignificantBits(),lo=player.getLeastSignificantBits();
+        var data=PlayerSaveFiles.withPose(new CompoundTag(Map.of(
+                "UUID",new IntArrayTag(new int[]{(int)(hi>>>32),(int)hi,(int)(lo>>>32),(int)lo}),
+                "Health",new FloatTag(18),"playerGameType",new IntTag(0),"SelectedItemSlot",new IntTag(3),
+                "Inventory",new ListTag(10,List.of(new CompoundTag(Map.of("Slot",new ByteTag((byte)2),
+                        "id",new StringTag("minecraft:stone"),"count",new IntTag(7))))))),
+                "minecraft:overworld",new SavedPlayerPosition.Position(1.5,80,1.5),new SavedPlayerPosition.Rotation(30,12));
+        var files=new PlayerSaveFiles(world.resolve("players/data"),java.time.Clock.systemUTC());
+        files.save(player,data);files.save(player,data);
+        Path primary=world.resolve("players/data/"+player+".dat"),backup=world.resolve("players/data/"+player+".dat_old");
+        var stats=new calcite.runtime.PlayerStatisticsFiles(world);var initial=new calcite.runtime.PlayerStatistics(false);
+        initial.award("minecraft:mined","minecraft:dirt",9);initial.award("minecraft:picked_up","minecraft:dirt",8);stats.save(player,initial);
+        var intent=world.resolve("calcite-java-declared-survival-intent.bin");
+        var breakPrimary=new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        var pickupPrimary=new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        var newborn=new java.util.concurrent.atomic.AtomicReference<UUID>();
+        var stock=VanillaWorldRegistries.v26_4_1().blockStates();int dirt=stock.decode(new StringTag("minecraft:dirt")),base=stock.size();
+        var target=new BlockPos(4,80,3);
+        try(var runtime=host(temp.resolve("pickup-plugins-"+fault))){
+            runtime.load(candidate("alpha","registries"));
+            var snapshot=runtime.stageTrustedBlockDescriptors("alpha",List.of(marble(false),slate()),false,false);runtime.freezeTrustedBlockDescriptors();
+            try(var saved=SavedWorldStart.open(world);var storage=saved.openDeclaredBlockStorage(runtime.trustedBlockEpoch())){
+                storage.replace(storage.readCell(1,79,1),snapshot.facts().registry().names().encode(base));
+            }
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("pickup FULLs missing");Thread.sleep(1);}
+                live.replaceOrdinary(target,dirt);
+                if(fault)DeclaredCoupledIntentFixture.interruptLivePickupAfterEntity(startup.storage());
+                var pristine=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
+                var profile=new LoginPackets.Profile(player,"Alex",List.of());var sessionId=new UUID(1743,98);
+                var verifier=new LoginConfigurationSession((login,hash,address)->Optional.of(profile),
+                        LoginConfigurationSession.Configuration.fromPinnedVanilla(pristine,"declared survival dirt pickup"),sessionId,32,true);
+                try(var source=startup.capturePoseSource(player,live);
+                        var listener=PreparedCohortListener.bind(PreparedLoopbackLauncher.Family.IPV4,0,5000,5000,2)){
+                    var client=DeclaredPreviewClient.breakDirt(listener,profile,player,sessionId,new DeclaredPreviewClient.DirtPickupReceipt(){
+                        public boolean faultExpected(){return fault;}
+                        public void beforeMiningTime()throws Exception{
+                            check(new ItemEntityAnvil(entityFolder).read(CENTER).entities().isEmpty(),"premature pickup-world break");
+                        }
+                        public void durable(UUID uuid)throws Exception{
+                            newborn.set(uuid);
+                            var bodies=new ItemEntityAnvil(entityFolder).read(CENTER).entities();eq(bodies.size(),1);
+                            eq(calcite.game.EntityUuids.read(bodies.getFirst().children().get("UUID")),uuid);
+                            eq(stats.load(player,false).orElseThrow().value("minecraft:mined","minecraft:dirt"),10);
+                            eq(stats.load(player,false).orElseThrow().value("minecraft:picked_up","minecraft:dirt"),8);
+                            breakPrimary.set(Files.readAllBytes(primary));
+                        }
+                        public void collected(UUID uuid)throws Exception{
+                            check(!fault&&uuid.equals(newborn.get()),"foreign pickup UUID");
+                            check(new ItemEntityAnvil(entityFolder).read(CENTER).digest().isEmpty(),"take before durable native slot clear");
+                            check(Files.notExists(intent)&&Arrays.equals(breakPrimary.get(),Files.readAllBytes(backup)),
+                                    "take before durable receipt retirement or backup");
+                            eq(stats.load(player,false).orElseThrow().value("minecraft:picked_up","minecraft:dirt"),9);
+                            var next=files.load(player).orElseThrow().data();
+                            var inventory=files.stockInventory().restore(next);
+                            int count=inventory.snapshot(3).items().stream().filter(row->row.stack().item()==StockItemData.id("minecraft:dirt"))
+                                    .mapToInt(row->row.stack().count()).sum();eq(count,1);
+                            pickupPrimary.set(Files.readAllBytes(primary));
+                        }
+                    });
+                    if(fault)refuses(()->live.serveVerifiedSurvivalDirtPickup(listener.accept(),verifier,pristine,source,Set.copyOf(columns),
+                            assets.resolve("server-26.4.1.jar"),new java.util.Random(12)),"actual live pickup interrupted after entity clear");
+                    else eq(live.serveVerifiedSurvivalDirtPickup(listener.accept(),verifier,pristine,source,Set.copyOf(columns),
+                            assets.resolve("server-26.4.1.jar"),new java.util.Random(12)).profile(),profile);
+                    eq(client.get(10,TimeUnit.SECONDS),25);
+                }
+            }
+            if(fault){
+                check(Files.isRegularFile(intent)&&Arrays.equals(breakPrimary.get(),Files.readAllBytes(primary)),"pickup fault lost intent or published player early");
+                DeclaredCoupledIntentFixture.assertPickupCleared(world,entityFolder);
+                eq(stats.load(player,false).orElseThrow().value("minecraft:picked_up","minecraft:dirt"),8);
+                refuses(()->DeclaredCoupledIntentFixture.interruptAfterPlayer(world,runtime.trustedBlockEpoch()),"pickup player fault");
+                DeclaredCoupledIntentFixture.assertPlayerAfter(world);
+                refuses(()->DeclaredCoupledIntentFixture.interruptAfterStatistics(world,runtime.trustedBlockEpoch()),"pickup statistics fault");
+                pickupPrimary.set(Files.readAllBytes(primary));
+                SavedWorldStart.recoverDeclaredSurvivalIntent(world,runtime.trustedBlockEpoch());
+                check(Arrays.equals(pickupPrimary.get(),Files.readAllBytes(primary)),"pickup recovery changed already durable player");
+            }else check(Arrays.equals(pickupPrimary.get(),Files.readAllBytes(backup)),"clean departure lost pickup checkpoint rebase");
+            check(Files.notExists(intent)&&new ItemEntityAnvil(entityFolder).read(CENTER).digest().isEmpty(),"cold pickup slot or journal revived");
+            var after=files.load(player).orElseThrow().data();
+            int count=files.stockInventory().restore(after).snapshot(3).items().stream().filter(row->row.stack().item()==StockItemData.id("minecraft:dirt"))
+                    .mapToInt(row->row.stack().count()).sum();eq(count,1);
+            eq(stats.load(player,false).orElseThrow().value("minecraft:picked_up","minecraft:dirt"),9);
+            eq(stats.load(player,false).orElseThrow().value("minecraft:mined","minecraft:dirt"),10);
+            try(var startup=SavedWorldStart.openDeclaredForStockPoseStartup(world,runtime.trustedBlockEpoch());
+                    var live=TicketedStockWorld.openDeclaredTerrain(startup.storage(),CENTER,2)){
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+                while(!live.poll()){if(System.nanoTime()>deadline)throw new AssertionError("cold pickup FULLs missing");Thread.sleep(1);}
+                eq(live.typedState(target),0);eq(live.typedState(new BlockPos(1,79,1)),base);
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         String assets=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(assets==null){calcite.test.StandaloneSkip.missing("stock play assets");return;}
         Path temp=Files.createTempDirectory("declared-block-physical-owner"),world=temp.resolve("world");
@@ -831,6 +934,8 @@ public final class DeclaredBlockStorageEpochTest {
             }
             check(Arrays.equals(after,raw(region,CENTER))&&Arrays.equals(neighbor,raw(region,NEIGHBOR)),"refusals changed saved terrain");
             multiTerrain(temp,Path.of(assets));
+            pickupWorld(temp,Path.of(assets),false);pickupWorld(temp,Path.of(assets),true);
+            System.out.println("native item age/contact pickup, physical clear/player/statistic cuts, exact once in real verified peer");
             System.out.println("actual exclusive SavedWorldStart declared epoch + actual ticketed FULL stock projection, verified loopback TCP and passive replacement: frozen host lease, passive named state physical FULL CAS/force, unchanged light/heightmaps/neighbors, exact cold NBT/inline digest, stale/foreign/changed/revoked/nonpassive and ordinary startup refusals");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }

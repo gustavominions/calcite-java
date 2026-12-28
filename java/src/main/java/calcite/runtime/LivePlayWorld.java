@@ -6,6 +6,7 @@ import calcite.world.ChunkPos;
 import calcite.world.ChunkPacket;
 import calcite.world.FreshStockLighting;
 import calcite.world.LiveChunkEditor;
+import calcite.world.VanillaWorldRegistries;
 import calcite.world.SavedChunkFeed.LoadedChunk;
 import calcite.world.SavedChunkTicks;
 import calcite.world.ChunkPacket;
@@ -164,19 +165,49 @@ public final class LivePlayWorld {
     void cloneBlockTicks(List<Tick> ticks,int dx,int dy,int dz)throws IOException{
         check();simulation().cloneBlockTicks(ticks,dx,dy,dz);
     }
-    /** Native clone barrier/strict flags for preflighted inert states only.
-     * No general new flag or block-entity mutation admission. */
-    boolean clonePlainReplace(BlockPos pos,int expected,int state,int flags)throws IOException{
+    /** A resolved idle stock container, checked against its unique physical
+     * row, can participate in the native temporary barrier transition. */
+    boolean cloneContainerOwned(BlockPos pos,int state,CompoundTag row){
+        check();return row!=null&&containers.cloneIdle(pos)&&uniqueBlockEntity(pos,row)&&
+                LiveChunkEditor.cloneContainerItems(state,position(pos),row).isPresent();
+    }
+    boolean cloneStockReplace(BlockPos pos,int expected,int state,CompoundTag expectedEntity,int flags)throws IOException{
+        return commandStockReplace(pos,expected,state,expectedEntity,flags,false);
+    }
+    boolean directStockReplace(BlockPos pos,int expected,int state,CompoundTag expectedEntity,boolean strict)throws IOException{
+        return commandStockReplace(pos,expected,state,expectedEntity,strict?834:258,true);
+    }
+    private boolean commandStockReplace(BlockPos pos,int expected,int state,CompoundTag expectedEntity,int flags,boolean direct)throws IOException{
         check();flush();
-        if(!StockWorldCommands.cloneInert(expected)||!StockWorldCommands.cloneInert(state)||
-                flags!=2&&flags!=3&&flags!=834||blockEntity(pos).isPresent())throw new IllegalArgumentException("clone plain owner");
+        boolean fromContainer=expectedEntity!=null&&cloneContainerOwned(pos,expected,expectedEntity);
+        boolean toContainer=LiveChunkEditor.cloneContainerState(state);
+        if((!StockWorldCommands.cloneInert(expected)&&!fromContainer)||(!StockWorldCommands.cloneInert(state)&&!toContainer)||
+                (direct?flags!=258&&flags!=834:flags!=2&&flags!=3&&flags!=834)||
+                !direct&&fromContainer&&(flags!=834||!VanillaWorldRegistries.v26_4_1().commandText(state).equals("minecraft:barrier[waterlogged=false]"))||
+                !fromContainer&&blockEntity(pos).isPresent()||
+                !direct&&toContainer&&!VanillaWorldRegistries.v26_4_1().commandText(expected).equals("minecraft:barrier[waterlogged=false]"))
+            throw new IOException("clone stock owner lost preflight");
         var held=level.editable(new ChunkPos(pos.x()>>4,pos.z()>>4));
-        if(held.isEmpty()||this.state(pos).orElse(-1)!=expected||
+        if(held.isEmpty()||this.state(pos).orElse(-1)!=expected||!fromContainer&&
                 !LiveChunkEditor.canReplace(held.orElseThrow(),position(pos),state))throw new IOException("clone lost held before-image");
         if(expected==state)return false;
-        var edit=level.lighting().replace(position(pos),state).orElseThrow(()->new IOException("clone plain edit unavailable"));
+        var lighting=level.lighting();
+        var edit=(fromContainer?lighting.replaceCommandContainer(position(pos),state,expectedEntity):lighting.replace(position(pos),state))
+                .orElseThrow(()->new IOException("clone stock edit unavailable"));
         finishReplacement(edit,expected,flags);
         return true;
+    }
+    /** Native loads copied container input after all final states. The target
+     * is the empty row from the real counted container lifecycle, not a new
+     * generic block-entity insertion API. Only checked canonical Items load. */
+    void cloneLoadContainer(BlockPos target,int state,BlockPos source,CompoundTag copied)throws IOException{
+        check();flush();
+        var items=LiveChunkEditor.cloneContainerItems(state,position(source),copied).orElseThrow(()->new IOException("clone copied row lost preflight"));
+        var row=blockEntity(target).orElseThrow(()->new IOException("clone target container missing"));
+        if(this.state(target).orElse(-1)!=state||!cloneContainerOwned(target,state,row)||
+                !LiveChunkEditor.cloneContainerItems(state,position(target),row).orElseThrow().elements().isEmpty())
+            throw new IOException("clone target is not a fresh empty container");
+        blockEntityField(target,"Items",items);
     }
     boolean cloneSourceTicksAbsent(BlockPos min,BlockPos max)throws IOException {check();return simulation().cloneSourceTicksAbsent(min,max);}
     boolean willBlockTickThisTick(int kind,BlockPos pos){check();return simulation().willBlockTickThisTick(kind,pos);}

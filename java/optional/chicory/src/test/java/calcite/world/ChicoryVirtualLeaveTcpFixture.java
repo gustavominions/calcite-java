@@ -28,7 +28,7 @@ public final class ChicoryVirtualLeaveTcpFixture {
     record Cut(String name,String level,byte[] journal,byte[] levelImage,byte[] candidate,byte[] entity){}
     static Stack dirt(int count){return count==0?null:new Stack(dirt,count,List.of());}
     public static void main(String[] args)throws Exception{
-        boolean stale=Arrays.asList(args).contains("--stale");
+        boolean stale=Arrays.asList(args).contains("--stale"),shutdown=Arrays.asList(args).contains("--shutdown");
         String a=System.getenv("CALCITE_TEST_PLAY_ASSETS");if(a==null)throw new IllegalStateException("stock play assets required");
         Path assets=Path.of(a),tmp=Files.createTempDirectory("chicory-guest-leave");
         try{
@@ -56,7 +56,7 @@ public final class ChicoryVirtualLeaveTcpFixture {
             var logs=new java.io.ByteArrayOutputStream();var priorErr=System.err;
             final Cut cut;
             try(var capture=new java.io.PrintStream(logs,true,java.nio.charset.StandardCharsets.UTF_8)){
-                System.setErr(capture);try{cut=exercise(root,assets,tmp.resolve("plugin-data"),journal,approved,prior,stale);}
+                System.setErr(capture);try{cut=exercise(root,assets,tmp.resolve("plugin-data"),journal,approved,prior,stale,shutdown);}
                 finally{System.setErr(priorErr);priorErr.print(logs.toString(java.nio.charset.StandardCharsets.UTF_8));}
             }
             check(logs.toString(java.nio.charset.StandardCharsets.UTF_8).lines().filter(l->l.equals("plugin menus [2] dirt-gone")).count()==1,
@@ -69,7 +69,12 @@ public final class ChicoryVirtualLeaveTcpFixture {
                 check(disk.read(dropAt).entities().equals(List.of(STALE_ROW)),"external stale before-image unchanged, no physical dirt");
                 System.out.println("ok: stale physical held entity before-image refused before journal; exactly four cold returned dirt and one guest top, no new drop");return;
             }
-            verify(root);check(Arrays.equals(Files.readAllBytes(root.resolve(playerKey)),cut.candidate()),"actual ordinary player writer published same paired bytes");
+            verify(root);
+            if(shutdown){
+                check(Arrays.equals(Files.readAllBytes(root.resolve(playerKey+"_old")),prior),"stop coupled player's prior backup preserved");
+                System.out.println("ok: actual owner shutdown while encrypted guest menu held cursor; CLOSED-gone before guest unload, exact cold one unthrown dirt4, top dirt1, prior player backup preserved");return;
+            }
+            check(Arrays.equals(Files.readAllBytes(root.resolve(playerKey)),cut.candidate()),"actual ordinary player writer published same paired bytes");
             check(Arrays.equals(Files.readAllBytes(root.resolve(playerKey+"_old")),prior),"physical backup is the pre-leave current primary");
             // Reconstruct a crash cut using actual retained before-images and the exact original journal bytes through the paired frame.
             // The world was closed normally before copying; only this private fixture's files are changed.
@@ -127,7 +132,7 @@ public final class ChicoryVirtualLeaveTcpFixture {
             }
         }return null;
     }
-    static Cut exercise(Path root,Path assets,Path data,Path journal,CalciteV1PluginRuntime.Factory approved,byte[] prior,boolean stale)throws Exception{
+    static Cut exercise(Path root,Path assets,Path data,Path journal,CalciteV1PluginRuntime.Factory approved,byte[] prior,boolean stale,boolean shutdown)throws Exception{
         var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
         var rate=new TickRate();rate.setRate(40);var tab=new PlayRecipePackets.BookTab(false,false);var empty=PlayRecipePackets.RegistryEntries.empty();
         var recipes=new PreparedJoinPresentation.Recipes(new PlayRecipePackets.Update(List.of(),empty),new PlayRecipePackets.BookSettings(tab,tab,tab,tab),new PlayRecipePackets.BookAdd(empty,true));
@@ -186,10 +191,16 @@ public final class ChicoryVirtualLeaveTcpFixture {
                     var disk=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities"));
                     check(disk.initializeIfAbsent(dropAt,List.of(STALE_ROW),1,()->{}),"install actual stale physical row");
                 }
+                if(shutdown){
+                    // Both authenticated transports remain open. The ordinary owner
+                    // stop, not client EOF, must drain the sealed menu.
+                    stop.set(true);while(d.next()!=null){}while(c.next()!=null){}
+                }else{
                 other.shutdownOutput();while(d.next()!=null){}
                 SavedWorldTcpAdmissionTest.until(()->stale?fallbackSaved.get():cut.get()!=null);
                 if(!stale)check(!Arrays.equals(prior,cut.get().candidate()),"new actual player image");
                 socket.shutdownOutput();stop.set(true);while(c.next()!=null){}
+                }
             }catch(Exception|AssertionError e){stop.set(true);try{var r=drive.get(25,TimeUnit.SECONDS);e.addSuppressed(new IllegalStateException("server exits "+r.exits()));}catch(Exception x){e.addSuppressed(x);}throw e;}finally{stop.set(true);}
             var r=drive.get(30,TimeUnit.SECONDS);check(r.exits().size()==2&&r.exits().stream().allMatch(e->e.saved()&&e.failure().isEmpty()),"clean saves "+r.exits());
         }

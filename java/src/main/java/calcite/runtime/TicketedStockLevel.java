@@ -1102,6 +1102,15 @@ public final class TicketedStockLevel implements AutoCloseable {
             if(playerLeft!=null)playerLeft.accept(entity);
         }
     }
+    private boolean playerLoadsBound;
+    /** Configure the ordinary stock player's native loading-ticket throttler before admission.
+     * A ticket slot is released at entity readiness, not when a worker returns a body. */
+    public void bindPlayerLoads(int maximum){
+        check();
+        if(playerLoadsBound||nextHold!=-1||!players.isEmpty()||maximum<1||maximum>1024)
+            throw new IllegalStateException("stock player load budget requires pre-admission owner");
+        graph.maxExecuting(maximum);playerLoadsBound=true;
+    }
     /** Bind before any generation jobs are issued. Ordinary owner only. */
     public void bindGenerationCpuRoom(GenerationCpuRoom room){check();chunks.bindGenerationCpuRoom(room);}
 

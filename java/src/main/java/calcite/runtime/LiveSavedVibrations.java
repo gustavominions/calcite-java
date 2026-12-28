@@ -423,6 +423,17 @@ final class LiveSavedVibrations {
             if(!commitArrowLand(candidate))throw new IOException("stock projectile shoot lost its checked listener");
         }catch(IOException e){throw new UncheckedIOException(e);}
     }
+    /** Native movement restitution emitted BOUNCE before the later
+     * equal-frequency HIT_GROUND. Candidate selection itself decides ties. */
+    void postItemBounce(LiveItemPhysics.ItemBounce bounce){
+        if(particle==null)return;
+        var origin=bounce.feet();var from=new BlockPos(floor(origin.x()),floor(origin.y()),floor(origin.z()));
+        var candidate=prepareEvent(from,origin,"minecraft:bounce",bounce.source(),false);
+        if(candidate==null)return;
+        try{
+            if(!commitArrowLand(candidate))throw new IOException("stock item bounce lost its checked listener");
+        }catch(IOException e){throw new UncheckedIOException(e);}
+    }
     /** Actual source-bearing HIT_GROUND. Body already made its cache
      * query. The isolated physical receiver is discovered now, without
      * issuing a second getChunkNow for the post. */

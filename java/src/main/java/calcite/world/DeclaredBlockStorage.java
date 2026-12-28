@@ -34,6 +34,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
     private final byte[] epochMarker;
     private boolean closed;
     private TicketedColumn ticketed;
+    private DeclaredCoupledIntent.RecoveryWitness pickupWitness;
 
     DeclaredBlockStorage(SavedWorldStart world,CalciteV1Registry.BlockLease lease,Path root,Path region,
                          SavedChunkFeed.Dimension bounds)throws IOException{
@@ -209,6 +210,10 @@ public final class DeclaredBlockStorage implements AutoCloseable {
     boolean closed(){return closed;}
     @Override public void close(){if(closed)return;if(ticketed!=null)throw new IllegalStateException("ticketed declared owner still active");lease.close();closed=true;}
 
+    void observeCoupledPickup(DeclaredCoupledIntent.RecoveryWitness witness)throws IOException{
+        active();if(pickupWitness!=null)throw new IOException("coupled pickup witness already set");
+        pickupWitness=Objects.requireNonNull(witness);
+    }
     /** Exclusive lease transfer to the actual stock FULL ticket owner. The
      * worker only reads immutable physical input; all authorization and writes
      * remain on the registry owner thread. The fixed-ID runtime sees precisely
@@ -269,6 +274,38 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         }
         public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledMined(UUID player)throws IOException{
             checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledMined(player);
+        }
+        public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledPickedDirt(UUID player)throws IOException{
+            checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledPickedDirt(player);
+        }
+        /** Actual held sole item removal and player/statistic publication.
+         * No terrain or other entity family is writable by this operation. */
+        public synchronized void publishCoupledPickup(calcite.runtime.PlayerSaveFiles.CoupledImages player,
+                ItemEntityAnvil.CoupledPickup pickup,calcite.runtime.PlayerStatisticsFiles.CoupledMined statistic)throws IOException{
+            checkOwner();DeclaredCoupledIntent.refusePending(root);
+            if(edit!=null||!positions.contains(pickup.at()))throw new IOException("coupled pickup outside held owner");
+            var body=bodies.get(pickup.at());
+            if(body==null)throw new IOException("coupled pickup lost FULL");current(body.shadow);
+            var readers=calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data"));
+            readers.verifyUnpublishedCoupled(player);readers.validateCoupledDirtPickup(player,world.metadata().gameType());
+            ItemEntityAnvil.validateCoupledPickup(pickup);
+            calcite.runtime.PlayerStatisticsFiles.validateCoupledPickedDirt(player.player(),statistic);
+            var entities=new ItemEntityAnvil(region.getParent().resolve("entities"));
+            var stats=new calcite.runtime.PlayerStatisticsFiles(root);
+            if(entities.pickupPhase(pickup)!=ItemEntityAnvil.DropPhase.BEFORE||
+                    stats.coupledMinedPhase(player.player(),statistic)!=calcite.runtime.PlayerStatisticsFiles.MinedPhase.BEFORE)
+                throw new IOException("coupled pickup before-images changed");
+            entities.preflightCoupledPickup(pickup);stats.preflightCoupledMined(player.player(),statistic);
+            var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,
+                    new BlockPos((int)Math.floor(pickup.x()),(int)Math.floor(pickup.y()),(int)Math.floor(pickup.z())),0,
+                    List.of(),null,statistic,pickup);
+            try{
+                DeclaredCoupledIntent.stage(root,receipt);
+                var witness=pickupWitness;pickupWitness=null;
+                DeclaredCoupledIntent.rollForward(root,region,root.resolve("players/data"),epochMarker,snapshot,world.metadata().gameType(),witness==null?ignored->{}:witness);
+            }catch(IOException|RuntimeException failure){
+                throw world.declaredPickupUncertain(DeclaredBlockStorage.this,failure);
+            }
         }
         public record PreviewInfo(LevelData metadata,SavedWorldStart.Realm realm,
                 calcite.wire.PlayLevelInfoPackets.Border border,calcite.wire.PlayLevelInfoPackets.Time time,

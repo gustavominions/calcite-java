@@ -296,6 +296,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         var world = new TicketedStockWorld.MultiDimension(save, List.copyOf(specs));
         final boolean deferredSequences;
         try{
+            if(ordinaryScheduling)for(var spec:specs)world.level(spec.dimension()).bindPlayerLoads(scheduling.playerLoads());
             if(boot!=null){
                 if(bootObserver!=null)bootObserver.accept(world.bootProjection());
                 boot.finish();world.finishBootProjection();

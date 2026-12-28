@@ -162,5 +162,6 @@ final class LiveContainerOpeners {
     private void retire(BlockPos p,Counter c){
         if(c!=null&&c.count==0&&c.menus.isEmpty()&&c.pending==0)counters.remove(p,c);
     }
+    boolean cloneIdle(BlockPos pos){return !counters.containsKey(pos)&&events.stream().noneMatch(event->event.pos.equals(pos));}
     boolean present(){return !counters.isEmpty()||!events.isEmpty();}
 }

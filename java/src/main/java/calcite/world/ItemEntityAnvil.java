@@ -216,6 +216,82 @@ public final class ItemEntityAnvil {
         }
     }
 
+    /** Sole ordinary dirt item picked up by the actual local loaded actor.
+     * The physical before-image remains exact even if its in-memory native
+     * body advanced since the last checkpoint. Native empty save is a clear. */
+    public record CoupledPickup(ChunkPos at,int beforeStamp,int afterStamp,byte[] before,byte[] live,double x,double y,double z){
+        public CoupledPickup{Objects.requireNonNull(at);before=before.clone();live=live.clone();}
+        @Override public byte[] before(){return before.clone();}
+        @Override public byte[] live(){return live.clone();}
+    }
+    public synchronized CoupledPickup prepareCoupledPickup(Snapshot prior,CompoundTag live,calcite.game.Vec3 actor,int timestamp)throws IOException{
+        if(!coupledOnly||prior.digest().isEmpty()||prior.entities().size()!=1)throw new IOException("coupled pickup lacks sole physical item");
+        var at=prior.position();
+        try(var file=AnvilRegionFile.openExistingDurable(directory,at.regionX(),at.regionZ())){
+            if(!Files.notExists(directory.resolve(at.externalFilename()),LinkOption.NOFOLLOW_LINKS)||!read(at).equals(prior))
+                throw new IOException("coupled pickup physical source changed");
+            byte[] before=file.readInlineRecord(at).orElseThrow(()->new IOException("coupled pickup inline slot missing"));
+            var receipt=new CoupledPickup(at,file.timestamp(at),timestamp,before,NbtCodec.writeNamed(new Named("",live)),actor.x(),actor.y(),actor.z());
+            validateCoupledPickup(receipt);file.checkReplacePreflight(at);return receipt;
+        }
+    }
+    static void validateCoupledPickup(CoupledPickup pickup)throws IOException{
+        var prior=inlineDropSnapshot(pickup.at(),pickup.before());
+        if(prior.entities().size()!=1)throw new IOException("coupled pickup source contains other entities");
+        var old=prior.entities().getFirst();
+        var named=NbtCodec.readNamed(pickup.live(),NbtCodec.DEFAULT_LIMITS);
+        if(!named.name().isEmpty()||!(named.tag() instanceof CompoundTag live))throw new IOException("invalid coupled live pickup body");
+        var item=StockItemData.toSavedPlay(new calcite.wire.ScalarItemStacks.Stack(StockItemData.id("minecraft:dirt"),1,List.of()));
+        var a=old.children();var b=live.children();var uuid=calcite.game.EntityUuids.read(a.get("UUID"));
+        if(uuid==null||!uuid.equals(calcite.game.EntityUuids.read(b.get("UUID")))||
+                !new StringTag("minecraft:item").equals(a.get("id"))||!a.get("id").equals(b.get("id"))||
+                !item.equals(a.get("Item"))||!item.equals(b.get("Item"))||a.containsKey("Owner")||a.containsKey("Thrower")||
+                b.containsKey("Owner")||b.containsKey("Thrower")||a.containsKey("NoGravity")||b.containsKey("NoGravity"))
+            throw new IOException("coupled pickup changed item identity/stack/owner");
+        var oldAge=BlockEntitySaveOracle.number(a.get("Age"));var nextAge=BlockEntitySaveOracle.number(b.get("Age"));
+        if(oldAge==null||nextAge==null||oldAge.intValue()<0||nextAge.intValue()<oldAge.intValue()||nextAge.intValue()>80||
+                !new ShortTag((short)0).equals(b.get("PickupDelay"))||!new ShortTag((short)5).equals(b.get("Health")))
+            throw new IOException("coupled pickup not exact bounded ready item age");
+        var from=dropVector(a.get("Pos"),3,6);var pos=dropVector(b.get("Pos"),3,6);dropVector(b.get("Motion"),3,6);
+        if(!ChunkPos.containing(from[0],from[2]).equals(pickup.at())||!ChunkPos.containing(pos[0],pos[2]).equals(pickup.at())||
+                !ChunkPos.containing(pickup.x(),pickup.z()).equals(pickup.at())||!Double.isFinite(pickup.x())||!Double.isFinite(pickup.y())||!Double.isFinite(pickup.z())||
+                Math.abs(pos[0]-from[0])>4||Math.abs(pos[1]-from[1])>4||Math.abs(pos[2]-from[2])>4||
+                !calcite.game.PlayerPose.STANDING.box(new calcite.game.Vec3(pickup.x(),pickup.y(),pickup.z()),1).inflate(1,.5,1)
+                        .intersects(new calcite.game.Aabb(pos[0]-.125,pos[1],pos[2]-.125,pos[0]+.125,pos[1]+.25,pos[2]+.125)))
+            throw new IOException("coupled live item not in actual bounded pickup contact");
+    }
+    private static DropPhase pickupPhase(AnvilRegionFile file,CoupledPickup pickup)throws IOException{
+        var raw=file.readInlineRecord(pickup.at());int stamp=file.timestamp(pickup.at());
+        if(raw.isEmpty()&&stamp==pickup.afterStamp())return DropPhase.AFTER;
+        if(raw.isPresent()&&stamp==pickup.beforeStamp()&&Arrays.equals(raw.get(),pickup.before()))return DropPhase.BEFORE;
+        throw new IOException("coupled pickup source is neither exact inline before nor known clear");
+    }
+    synchronized DropPhase pickupPhase(CoupledPickup pickup)throws IOException{
+        if(!Files.notExists(directory.resolve(pickup.at().externalFilename()),LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("coupled pickup external sidecar");
+        try(var file=AnvilRegionFile.openReadOnly(directory,pickup.at().regionX(),pickup.at().regionZ())){return pickupPhase(file,pickup);}
+    }
+    synchronized void preflightCoupledPickup(CoupledPickup pickup)throws IOException{
+        if(pickupPhase(pickup)==DropPhase.AFTER)return;
+        try(var file=AnvilRegionFile.openExistingDurable(directory,pickup.at().regionX(),pickup.at().regionZ())){
+            if(pickupPhase(file,pickup)!=DropPhase.BEFORE)throw new IOException("coupled pickup preflight source changed");
+            file.checkReplacePreflight(pickup.at());
+        }
+    }
+    synchronized void rollForwardCoupledPickup(CoupledPickup pickup,DropPhase phase)throws IOException{
+        if(pickupPhase(pickup)!=phase)throw new IOException("coupled pickup phase changed");
+        if(phase==DropPhase.AFTER)return;
+        try(var file=AnvilRegionFile.openExistingDurable(directory,pickup.at().regionX(),pickup.at().regionZ())){
+            if(pickupPhase(file,pickup)!=phase)throw new IOException("coupled pickup changed before clear");
+            file.clearInlinePreflight(pickup.at(),pickup.before(),pickup.afterStamp());file.force();
+            if(pickupPhase(file,pickup)!=DropPhase.AFTER)throw new IOException("coupled pickup clear readback differs");
+        }
+    }
+    public synchronized Snapshot verifyCoupledPickupAfter(CoupledPickup pickup)throws IOException{
+        if(!coupledOnly||pickupPhase(pickup)!=DropPhase.AFTER)throw new IOException("coupled pickup lacks durable clear");
+        return read(pickup.at());
+    }
+
     /** Read-only evidence that the actual saved entity slot contains no
      * rows. Absent slot is native empty storage. Keep external streams
      * (even a decoded empty one) outside this narrow inline/absent proof;

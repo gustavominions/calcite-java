@@ -72,21 +72,28 @@ public final class PlayerStatisticsFiles {
         if(!directory(players)||!directory(stats))throw new IOException("coupled mined statistics require existing owned folder");
         return PlayerProgressFiles.readJson(file(player)).orElseThrow(()->new IOException("coupled mined statistic primary missing")).bytes();
     }
-    private static byte[] nextMined(UUID player,byte[] before)throws IOException{
+    private static byte[] nextDirtStatistic(UUID player,byte[] before,String type)throws IOException{
         String json=new String(before,StandardCharsets.UTF_8);
         checkedSnapshot(player,json);
         var loaded=PlayerStatistics.decode(json,player+".json",false).stats();
-        int old=loaded.value("minecraft:mined","minecraft:dirt");
+        int old=loaded.value(type,"minecraft:dirt");
         if(old==Integer.MAX_VALUE)throw new IOException("coupled mined statistic already saturated");
-        loaded.award("minecraft:mined","minecraft:dirt",1);
+        loaded.award(type,"minecraft:dirt",1);
         return checkedSnapshot(player,loaded.saveJson()).bytes();
     }
     public synchronized CoupledMined prepareCoupledMined(UUID player)throws IOException{
-        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextMined(player,before));
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextDirtStatistic(player,before,"minecraft:mined"));
     }
     public static void validateCoupledMined(UUID player,CoupledMined mined)throws IOException{
-        if(!java.util.Arrays.equals(mined.after(),nextMined(player,mined.before())))
+        if(!java.util.Arrays.equals(mined.after(),nextDirtStatistic(player,mined.before(),"minecraft:mined")))
             throw new IOException("coupled mined statistic is not one exact ordinary dirt harvest");
+    }
+    public synchronized CoupledMined prepareCoupledPickedDirt(UUID player)throws IOException{
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextDirtStatistic(player,before,"minecraft:picked_up"));
+    }
+    public static void validateCoupledPickedDirt(UUID player,CoupledMined picked)throws IOException{
+        if(!java.util.Arrays.equals(picked.after(),nextDirtStatistic(player,picked.before(),"minecraft:picked_up")))
+            throw new IOException("coupled pickup statistic is not one exact ordinary dirt pickup");
     }
     public enum MinedPhase { BEFORE, AFTER }
     public synchronized MinedPhase coupledMinedPhase(UUID player,CoupledMined mined)throws IOException{

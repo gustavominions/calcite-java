@@ -54,6 +54,15 @@ public final class DeclaredCoupledIntentFixture {
         if(new ItemEntityAnvil(folder).coupledPhase(row)!=(after?ItemEntityAnvil.DropPhase.AFTER:ItemEntityAnvil.DropPhase.BEFORE))
             throw new AssertionError("coupled entity phase differs");
     }
+    public static void interruptLivePickupAfterEntity(DeclaredBlockStorage storage)throws Exception{
+        storage.observeCoupledPickup(cut->{if(cut==DeclaredCoupledIntent.Cut.AFTER_ENTITY)
+            throw new java.io.IOException("fixture actual live pickup cut after entity clear");});
+    }
+    public static void assertPickupCleared(Path root,Path folder)throws Exception{
+        var receipt=DeclaredCoupledIntent.inspect(root);
+        if(receipt.pickup()==null||new ItemEntityAnvil(folder).pickupPhase(receipt.pickup())!=ItemEntityAnvil.DropPhase.AFTER)
+            throw new AssertionError("physical pickup clear missing");
+    }
     public static void assertTerrainAfter(Path root,Path region)throws Exception{
         var receipt=DeclaredCoupledIntent.inspect(root);
         for(var row:receipt.terrain())try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){

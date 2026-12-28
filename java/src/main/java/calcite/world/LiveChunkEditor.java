@@ -156,6 +156,66 @@ public final class LiveChunkEditor {
             default->null;
         };
     }
+    private static final Set<String> COMMAND_INERT_EXTRA=Set.of("minecraft:barrier","minecraft:sandstone",
+            "minecraft:mossy_cobblestone","minecraft:oak_planks");
+    /** Explicit ordinary non-fluid inert stock states for native command edits. */
+    public static boolean commandInertState(int state){
+        var r=VanillaWorldRegistries.v26_4_1();
+        if(state<0||state>=r.blockStates().size())return false;
+        return StockTemplatePlacement.inert(state)||COMMAND_INERT_EXTRA.contains(r.blockName(r.blockType(state)))&&
+                !r.commandText(state).contains("waterlogged=true");
+    }
+    /** Single ordinary closed stock chest/barrel, never a paired/trapped
+     * chest or open barrel. Native clone can retire its resolved inventory
+     * with UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS. */
+    public static boolean cloneContainerState(int state){
+        String kind=countedId(state);
+        if(kind==null)return false;
+        String text=VanillaWorldRegistries.v26_4_1().commandText(state);
+        return kind.equals("minecraft:chest")&&text.contains("type=single")&&!text.contains("waterlogged=true")
+                ||kind.equals("minecraft:barrel")&&text.contains("open=false");
+    }
+    /** Canonical scalar stock Items only; unknown data/loot/name/lock,
+     * duplicate slots and nested/custom item payloads stay outside the owner. */
+    public static Optional<ListTag> cloneContainerItems(int state,BlockPos pos,CompoundTag row){
+        if(!cloneContainerState(state)||row==null||!at(row,pos)||
+                !new StringTag(countedId(state)).equals(row.children().get("id"))||
+                !Set.of("id","x","y","z","Items").containsAll(row.children().keySet()))return Optional.empty();
+        Tag raw=row.children().get("Items");
+        if(raw==null)return Optional.of(new ListTag(0,List.of()));
+        if(!(raw instanceof ListTag list)||!list.elements().isEmpty()&&list.elementType()!=10)return Optional.empty();
+        var ordered=new TreeMap<Integer,Tag>();
+        for(var value:list.elements()){
+            if(!(value instanceof CompoundTag item)||!(item.children().get("Slot") instanceof calcite.wire.NbtCodec.ByteTag slot))return Optional.empty();
+            int n=Byte.toUnsignedInt(slot.value());
+            if(n>=27||ordered.containsKey(n))return Optional.empty();
+            var decoded=StockItemData.fromSavedPlay(item);
+            if(decoded.status()!=StockItemData.Read.DecodedStatus.OK||decoded.stack()==null||!decoded.stack().patch().isEmpty())return Optional.empty();
+            try{
+                var encoded=StockItemData.toSavedPlay(decoded.stack());if(encoded==null)return Optional.empty();
+                var fields=new LinkedHashMap<>(encoded.children());fields.put("Slot",slot);
+                var canonical=new CompoundTag(fields);
+                if(!canonical.equals(item))return Optional.empty();
+                ordered.put(n,canonical);
+            }catch(calcite.wire.ProtocolException invalid){return Optional.empty();}
+        }
+        return Optional.of(new ListTag(ordered.isEmpty()?0:10,new ArrayList<>(ordered.values())));
+    }
+    /** Checked native command skip-drop transition. The next block is an
+     * admitted inert state or an ordinary closed container, never arbitrary
+     * block-entity destruction or custom data. */
+    static boolean canCommandContainerReplace(LoadedChunk middle,BlockPos pos,int state,CompoundTag expected){
+        if(middle==null||!middle.position().equals(pos.chunk())||pos.y()<middle.world().minY()||pos.y()>=middle.world().maxYExclusive()||
+                (!commandInertState(state)&&!cloneContainerState(state))||
+                !middle.entityPositions().contains(pos)||!(middle.originalDocument().tag().children().get("block_entities") instanceof ListTag rows))return false;
+        int old=middle.world().block(pos.x()&15,pos.y(),pos.z()&15);
+        if(cloneContainerItems(old,pos,expected).isEmpty())return false;
+        int matches=0;
+        for(var raw:rows.elements())if(raw instanceof CompoundTag row&&at(row,pos)){
+            if(++matches!=1||!row.equals(expected))return false;
+        }
+        return matches==1;
+    }
     /** Only an empty, validated container can enter the ordinary edit's destructive transition. */
     private static boolean emptyCounted(LoadedChunk middle,BlockPos pos,String kind){
         if(!middle.entityPositions().contains(pos)

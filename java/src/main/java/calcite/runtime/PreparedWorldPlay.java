@@ -625,7 +625,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         ||!entry.motion().snapshot().equals(close.snapshot()))return;
                 var saveOwner=sameStockRegistry==null?source:finalized.get().result();
                 if(!lease.canCoupleGuestDeparture(admitted))return;
-                var leave=stockInventory.prepareGuestLeave(peerId(),selector);if(leave==null)return;
+                var leave=stockInventory.prepareGuestLeave(peerId(),selector,close.reason()==BoundedPlayTranscript.CloseReason.OWNER_SHUTDOWN);if(leave==null)return;
                 String dimension=currentDimension(entry.join().dimension());
                 // Native tracked_menu_gone precedes its player's save. A
                 // refused journal preflight still leaves the cursor returnable.

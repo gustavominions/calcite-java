@@ -55,14 +55,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
     }
     private static final int HONEY=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:honey_block"));
     private static final int FARMLAND=VanillaWorldRegistries.v26_4_1().blockTypeId("minecraft:farmland");
-    private sealed interface BodyPost permits GroundLanding,ProjectileShoot {}
+    private sealed interface BodyPost permits GroundLanding,ProjectileShoot,ItemBounce {}
     record GroundLanding(java.util.UUID source,Vec3 feet,int supportState,float height) implements BodyPost {}
     record ProjectileShoot(java.util.UUID owner,Vec3 feet) implements BodyPost {}
+    record ItemBounce(java.util.UUID source,Vec3 feet) implements BodyPost {}
     private java.util.function.Consumer<GroundLanding> groundPost;
     private java.util.function.Consumer<ProjectileShoot> projectilePost;
+    private java.util.function.Consumer<ItemBounce> bouncePost;
     private final java.util.ArrayDeque<BodyPost> bodyReceipts=new java.util.ArrayDeque<>();
     void nativeGroundPosts(java.util.function.Consumer<GroundLanding> sink){groundPost=Objects.requireNonNull(sink);}
     void nativeProjectilePosts(java.util.function.Consumer<ProjectileShoot> sink){projectilePost=Objects.requireNonNull(sink);}
+    void nativeBouncePosts(java.util.function.Consumer<ItemBounce> sink){bouncePost=Objects.requireNonNull(sink);}
     private void eventNowReads(NativeResidentChunkReads.Plan plan,Vec3 feet){
         int x=floor(feet.x()),z=floor(feet.z());
         // Native post_chunk_reads x then z, getChunkNow: a missing FULL
@@ -85,6 +88,36 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         plan.append(fluids);
         if(level.acceptResidentReads(plan))bodyReceipts.addLast(new ProjectileShoot(owner,feet));
     }
+    /** This is a genuine small-item restitution result, not a guessed
+     * bounce from a positive later velocity. Native Body.emit_moved
+     * asks BOUNCE before slow_by_block and before its own fall effects. */
+    @Override public void askNativeItemBounce(java.util.UUID source,Vec3 old,Vec3 asked,LiveItemEntities.Move moved,boolean noGravity){
+        if(bouncePost==null||source==null||!headlessFrameAudienceFree()||residentFluids==null
+                ||!moved.onGround()||!moved.supportKnown()||moved.support()==null
+                ||asked.y()>=0||moved.velocity().y()<=0||moved.position().y()>=old.y()
+                ||asked.x()!=0||asked.z()!=0)return;
+        var feet=moved.position();var support=moved.support();
+        var effect=StockLanding.onBlock(level,feet,support);
+        int state=level.block(effect).orElse(-1);
+        if(state<0||!registry.commandText(state).equals("minecraft:slime_block"))return;
+        // Verify the exact existing Body.restitute output and held dry
+        // support before exposing an actual native movement emission.
+        var factor=shapes.factors(registry.blockType(state));
+        double restitution=(double)(factor.bounceRestitution()*.8F);
+        double gravity=noGravity?0:.04;
+        if(!(restitution>0)||-asked.y()<=gravity)return;
+        double actual=feet.y()-old.y(),portion=actual/asked.y();
+        double expected=(portion*gravity-asked.y())*(1+portion*((double).98F-1))*restitution;
+        if(Double.doubleToRawLongBits(expected)!=Double.doubleToRawLongBits(moved.velocity().y()))return;
+        var plan=residentReadPlan();plan.load(effect);eventNowReads(plan,feet);
+        if(!level.acceptResidentReads(plan))return;
+        bodyReceipts.addLast(new ItemBounce(source,feet));
+        // Native slow_by_block really reads these exact lower/feet
+        // keys before its inside walk and later Body.land.
+        var speed=residentReadPlan();
+        speed.load(readBlock(feet,0));speed.load(StockLanding.onBlock(level,feet,support,SMALL_BODY_BELOW));
+        level.acceptResidentReads(speed);
+    }
     @Override public void askNativeHitGround(java.util.UUID source,Aabb body,Vec3 feet,Vec3 moved,float height,boolean rainAfter){
         if(groundPost==null||source==null||!shapes.pinnedStock()||grazingEdits==null||!grazingEdits.stablePassiveSupport())return;
         var column=ChunkPos.containing(feet.x(),feet.z());
@@ -94,7 +127,10 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var landedOn=support==null?effect:support;
         int state=level.block(landedOn).orElse(-1);
         // Current source-backed ordinary dry non-dampening support only.
-        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND)return;
+        boolean pairedBounce=bodyReceipts.peekLast() instanceof ItemBounce bounce
+                &&bounce.source().equals(source)&&bounce.feet().equals(feet)
+                &&state>=0&&registry.commandText(state).equals("minecraft:slime_block");
+        if(state<0||!inertEscapeCube(state)&&registry.blockType(state)!=FARMLAND&&!pairedBounce)return;
         var plan=residentReadPlan();
         plan.load(effect);
         if(support!=null)plan.load(support);
@@ -112,6 +148,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         while(!bodyReceipts.isEmpty()){
             var post=bodyReceipts.removeFirst();
             if(post instanceof GroundLanding ground)groundPost.accept(ground);
+            else if(post instanceof ItemBounce bounce)bouncePost.accept(bounce);
             else projectilePost.accept((ProjectileShoot)post);
         }
     }

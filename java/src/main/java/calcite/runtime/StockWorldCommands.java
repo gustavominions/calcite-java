@@ -60,8 +60,9 @@ public final class StockWorldCommands {
                 if(old.isEmpty())return outcome(false,0,true,"argument.pos.unloaded");
                 if(mode.equals("keep")&&!air(old.getAsInt())||old.getAsInt()==state)
                     return outcome(false,0,true,"commands.setblock.failed");
-                if(live.replace(pos,state,mode.equals("strict")?2:3).isEmpty())
-                    return outcome(false,0,true,"commands.setblock.failed");
+                var count=directApply(live,hooks.orElseThrow().blocks(),List.of(new Change(pos,state)),mode.equals("strict"));
+                if(count.isEmpty())return Optional.empty();
+                if(count.getAsInt()==0)return outcome(false,0,true,"commands.setblock.failed");
                 return outcome(true,1,feedback,"commands.setblock.success",number(pos.x()),number(pos.y()),number(pos.z()));
             }
             var a=in.position(source);var b=in.position(source);
@@ -89,7 +90,9 @@ public final class StockWorldCommands {
                 int next=mode.equals("hollow")&&!edge?state("minecraft:air"):state;
                 if(old.getAsInt()!=next)changes.add(new Change(pos,next));
             }
-            int count=apply(live,changes,mode.equals("strict")?2:3);
+            var result=directApply(live,hooks.orElseThrow().blocks(),changes,mode.equals("strict"));
+            if(result.isEmpty())return Optional.empty();
+            int count=result.getAsInt();
             return count==0?outcome(false,0,true,"commands.fill.failed"):outcome(true,count,feedback,"commands.fill.success",number(count));
         } catch(IllegalArgumentException invalid) {return Optional.empty();}
     }
@@ -107,18 +110,52 @@ public final class StockWorldCommands {
         for(var change:changes)if(live.replace(change.pos,change.state,flags).isPresent())count++;
         return count;
     }
-    // Stock solid cubes with no block entity, dynamic shape, fluid,
-    // placement/removal action, or neighborChanged behavior.
-    private static final java.util.Set<String> CLONE_EXTRA=java.util.Set.of("minecraft:barrier","minecraft:sandstone",
-            "minecraft:mossy_cobblestone","minecraft:oak_planks");
-    static boolean cloneInert(int state){
-        return calcite.world.StockTemplatePlacement.inert(state)||CLONE_EXTRA.contains(BLOCKS.blockName(BLOCKS.blockType(state)));
+    static boolean cloneInert(int state){return calcite.world.LiveChunkEditor.commandInertState(state);}
+    private record DirectCell(BlockPos pos,int previous,int state,CompoundTag data){}
+    /** Native place_input, then block_set(old) for normal mode. For an
+     * admitted container the skip-drop lifecycle is real, not an empty
+     * inventory mutation before the editor writes the new state. */
+    private static java.util.OptionalInt directApply(LivePlayWorld live,LiveBlockUpdates updates,List<Change> changes,boolean strict)throws IOException{
+        live.flush();
+        var cells=new ArrayList<DirectCell>(changes.size());
+        var planned=new java.util.HashMap<BlockPos,Integer>();
+        boolean owned=true,container=false;
+        for(var change:changes){
+            var old=live.state(change.pos);if(old.isEmpty())return java.util.OptionalInt.empty();
+            int previous=old.getAsInt();var row=live.blockEntity(change.pos).orElse(null);
+            boolean oldContainer=calcite.world.LiveChunkEditor.cloneContainerState(previous);
+            boolean newContainer=calcite.world.LiveChunkEditor.cloneContainerState(change.state);
+            container|=oldContainer||newContainer;
+            owned&=cloneOwned(live,change.pos,previous,row)&&(cloneInert(change.state)||newContainer)&&cloneHalo(live,change.pos,change.state);
+            cells.add(new DirectCell(change.pos,previous,change.state,row));
+            planned.put(change.pos,change.state);
+        }
+        if(owned&&container)for(var cell:cells)if(chest(cell.state)){
+            for(var direction:calcite.game.FlowingFluid.Direction.values()){
+                var adjacent=direction.move(cell.pos);
+                if(adjacent.y()==cell.pos.y()&&chest(planned.getOrDefault(adjacent,live.state(adjacent).orElse(-1))))owned=false;
+            }
+        }
+        if(!owned){
+            if(container)return java.util.OptionalInt.empty();
+            // Leave other pre-existing stock direct command owners alone.
+            return java.util.OptionalInt.of(apply(live,changes,strict?2:3));
+        }
+        int count=0;
+        for(var cell:cells)if(live.directStockReplace(cell.pos,cell.previous,cell.state,cell.data,strict))count++;
+        if(!strict)for(var cell:cells)updates.cloneNeighborUpdate(cell.pos,cell.previous);
+        return java.util.OptionalInt.of(count);
     }
-    private record CloneCell(BlockPos source,BlockPos target,int state,int previous){}
-    private static boolean cloneHalo(LivePlayWorld live,BlockPos p){
+    private record CloneCell(BlockPos source,BlockPos target,int state,int previous,CompoundTag data,CompoundTag previousData){}
+    private static boolean chest(int state){return "minecraft:chest".equals(calcite.world.LiveChunkEditor.countedId(state));}
+    private static boolean cloneOwned(LivePlayWorld live,BlockPos p,int state,CompoundTag row){
+        return cloneInert(state)&&row==null||live.cloneContainerOwned(p,state,row);
+    }
+    private static boolean cloneHalo(LivePlayWorld live,BlockPos p,int center){
         for(var direction:calcite.game.FlowingFluid.Direction.values()){
             var neighbor=direction.move(p);var next=live.state(neighbor);
-            if(next.isEmpty()||!cloneInert(next.getAsInt())||live.blockEntity(neighbor).isPresent())return false;
+            if(next.isEmpty()||!cloneOwned(live,neighbor,next.getAsInt(),live.blockEntity(neighbor).orElse(null)))return false;
+            if(chest(center)&&chest(next.getAsInt())&&p.y()==neighbor.y())return false;
         }
         return true;
     }
@@ -140,7 +177,7 @@ public final class StockWorldCommands {
             return outcome(false,0,true,"commands.clone.overlap");
         int dx=dst.x()-x0,dy=dst.y()-y0,dz=dst.z()-z0;
         int barrier=state("minecraft:barrier"),air=state("minecraft:air");
-        var changes=new ArrayList<Change>();var solids=new ArrayList<CloneCell>();var others=new ArrayList<CloneCell>();
+        var changes=new ArrayList<Change>();var solids=new ArrayList<CloneCell>();var entities=new ArrayList<CloneCell>();var others=new ArrayList<CloneCell>();
         boolean plain=true,move=mode.equals("move"),strict=mode.equals("strict");
         live.flush();
         for(int z=z0;;z++) {
@@ -151,11 +188,12 @@ public final class StockWorldCommands {
                     if(from.isEmpty()||old.isEmpty())return outcome(false,0,true,"argument.pos.unloaded");
                     int state=from.getAsInt();
                     if((!mask.equals("masked")||!air(state))&&(filterType<0||BLOCKS.blockType(state)==filterType)){
-                        boolean inert=cloneInert(state)&&cloneInert(old.getAsInt())&&live.blockEntity(at).isEmpty()&&live.blockEntity(to).isEmpty()
-                                &&cloneHalo(live,to)&&(!move||cloneHalo(live,at));
-                        plain&=inert;
-                        var cell=new CloneCell(at,to,state,old.getAsInt());
-                        if(air(state))others.add(cell);else solids.add(cell);
+                        var data=live.blockEntity(at).orElse(null);var previousData=live.blockEntity(to).orElse(null);
+                        boolean owned=cloneOwned(live,at,state,data)&&cloneOwned(live,to,old.getAsInt(),previousData)
+                                &&cloneHalo(live,to,state)&&(!move&&data==null||cloneHalo(live,at,state));
+                        plain&=owned;
+                        var cell=new CloneCell(at,to,state,old.getAsInt(),data,previousData);
+                        if(data!=null)entities.add(cell);else if(air(state))others.add(cell);else solids.add(cell);
                         changes.add(new Change(to,state));
                     }
                     if(x==x1)break;
@@ -164,28 +202,44 @@ public final class StockWorldCommands {
             }
             if(z==z1)break;
         }
+        if(plain&&!entities.isEmpty()){
+            var targetStates=new java.util.HashMap<BlockPos,Integer>();
+            for(var cell:changes)targetStates.put(cell.pos,cell.state);
+            for(var cell:entities)if(chest(cell.state))for(var direction:calcite.game.FlowingFluid.Direction.values()){
+                var adjacent=direction.move(cell.target);if(adjacent.y()!=cell.target.y())continue;
+                if(chest(targetStates.getOrDefault(adjacent,live.state(adjacent).orElse(-1))))plain=false;
+            }
+        }
         var min=new BlockPos(x0,y0,z0);var max=new BlockPos(x1,y1,z1);
         var ticks=plain?live.cloneBlockTickCut(min,max,dx,dy,dz):Optional.<List<calcite.game.ScheduledBlockTicks.Tick>>empty();
         if(!plain){
             // Preserve the pre-existing non-result direct route for states
             // without native clone lifecycle ownership; don't fake a result.
-            if(exactStore||move)return Optional.empty();
+            if(exactStore||move||!entities.isEmpty()||changes.stream().anyMatch(c->live.blockEntity(c.pos).isPresent()))return Optional.empty();
             int count=apply(live,changes,strict?2:3);
             return count==0?outcome(false,0,true,"commands.clone.failed"):outcome(true,count,feedback,"commands.clone.success",number(count));
         }
         if(ticks.isEmpty())return Optional.empty();
         // Native source clear: non-solid reversed, then solid forward.
+        var cleared=new java.util.HashSet<BlockPos>();
         if(move){
-            var clear=new ArrayList<CloneCell>(others.reversed());clear.addAll(solids);
-            for(var c:clear)live.clonePlainReplace(c.source,c.state,barrier,834);
-            for(var c:clear){live.clonePlainReplace(c.source,barrier,air,3);}
+            // Native clear deque: non-solid reversed, all solid/entity
+            // entries in original scan order, not the later grouped order.
+            var clear=new ArrayList<CloneCell>(others.reversed());
+            var rest=new ArrayList<CloneCell>(solids);rest.addAll(entities);
+            rest.sort(java.util.Comparator.comparingInt((CloneCell c)->c.source.z()).thenComparingInt(c->c.source.y()).thenComparingInt(c->c.source.x()));
+            clear.addAll(rest);
+            for(var c:clear){live.cloneStockReplace(c.source,c.state,barrier,c.data,834);cleared.add(c.source);}
+            for(var c:clear)live.cloneStockReplace(c.source,barrier,air,null,3);
         }
-        var all=new ArrayList<CloneCell>(solids);all.addAll(others);
+        var all=new ArrayList<CloneCell>(solids);all.addAll(entities);all.addAll(others);
         // Native destination barriers in reverse list order, then final state
         // in forward order. The snapshot survives overlapping force/move.
-        for(var c:all.reversed())live.clonePlainReplace(c.target,live.state(c.target).orElseThrow(),barrier,834);
+        for(var c:all.reversed())live.cloneStockReplace(c.target,cleared.contains(c.target)?air:c.previous,barrier,
+                cleared.contains(c.target)?null:c.previousData,834);
         int count=0;
-        for(var c:all)if(live.clonePlainReplace(c.target,barrier,c.state,strict?834:2))count++;
+        for(var c:all)if(live.cloneStockReplace(c.target,barrier,c.state,null,strict?834:2))count++;
+        for(var c:entities)live.cloneLoadContainer(c.target,c.state,c.source,c.data);
         if(!strict)for(var c:all.reversed())updates.cloneNeighborUpdate(c.target,c.previous);
         live.cloneBlockTicks(ticks.orElseThrow(),dx,dy,dz);
         return count==0?outcome(false,0,true,"commands.clone.failed"):outcome(true,count,feedback,"commands.clone.success",number(count));

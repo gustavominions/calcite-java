@@ -140,6 +140,7 @@ public final class LiveSimulationHooks implements TicketedStockSimulation.Hooks 
     boolean ordinaryArrowLandBound(){return savedVibrationFeedback;}
     void postBodyGround(LiveItemPhysics.GroundLanding event){vibrations.postBodyGround(event);}
     void postProjectileShoot(LiveItemPhysics.ProjectileShoot event){vibrations.postProjectileShoot(event);}
+    void postItemBounce(LiveItemPhysics.ItemBounce event){vibrations.postItemBounce(event);}
     LiveSavedVibrations.Candidate prepareOrdinaryArrowLand(BlockPos at,java.util.UUID source,java.util.UUID owner,long time){
         return vibrations.prepareArrowLand(at,source,owner,time);
     }

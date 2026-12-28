@@ -49,6 +49,7 @@ public final class LocalStockMenu extends StockMenuContents {
     private Lease retirement;
     private volatile List<Stack> image;
     private volatile boolean used,closed;
+    private boolean shutdownSealed,shutdownReported;
 
     public LocalStockMenu(UUID player,long entry,String title,List<Stack> slots,long put,long take,Store store)
             throws ProtocolException {
@@ -161,6 +162,18 @@ public final class LocalStockMenu extends StockMenuContents {
         image=next;return true;
     }
     private boolean onMemoryOwner(){return !memoryOwned||memoryThread==Thread.currentThread();}
+    /** Stop retires guest tracking, not the physical held cursor. Only the exact
+     * admitted memory owner can seal it, while its final snapshot is still live.
+     * A sealed window cannot accept more guest or player edits. */
+    public synchronized boolean sealForShutdown(HeldOwner exact){
+        if(ownerLive!=exact||!memoryOwned||!onMemoryOwner()||claimedOwner!=Thread.currentThread()
+                ||!used||closed||shutdownSealed||!interactive()||!ownerLive.getAsBoolean())return false;
+        shutdownSealed=true;pending=null;
+        event(Phase.CLOSED,List.of(),null,null,false);
+        shutdownReported=true;return true;
+    }
+    boolean canShutdownDropTop(){return memoryOwned&&onMemoryOwner()&&claimedOwner==Thread.currentThread()
+            &&shutdownSealed&&shutdownReported&&!closed;}
     boolean canDropTop(){return memoryOwned&&onMemoryOwner()&&claimedOwner==Thread.currentThread()&&sameOwner();}
     /** Pure, exact one-slot withdrawal receipt. Arbitrary local stores cannot acquire one. */
     static final class PreparedTopDrop {
@@ -188,7 +201,7 @@ public final class LocalStockMenu extends StockMenuContents {
     void set(int n,Stack s){throw new IllegalStateException("local menu writes require a staged click");}
     byte[] open(int id)throws ProtocolException{return PlayContainerPackets.writeOpenScreen(
             new PlayContainerPackets.OpenScreen(id,kind,new PlayContainerPackets.LiteralTitle(title)));}
-    boolean sameOwner(){return used&&!closed&&ownerLive.getAsBoolean();}
+    boolean sameOwner(){return used&&!closed&&!shutdownSealed&&ownerLive.getAsBoolean();}
     boolean stillSaved(){return true;}
     boolean readable(){return sameOwner();}
     void refresh(){}
@@ -197,7 +210,7 @@ public final class LocalStockMenu extends StockMenuContents {
         Lease retired;
         synchronized(this){if(closed)return;closed=true;pending=null;retired=retirement;retirement=null;}
         if(retired!=null)retired.release();
-        event(Phase.CLOSED,List.of(),null,null,playerPresent);
+        if(!shutdownReported)event(Phase.CLOSED,List.of(),null,null,playerPresent);
     }
     void save(){} // publish() accepted the top before any player mutation
 }
