@@ -968,11 +968,11 @@ public final class PreparedCohortService {
                                 var snapshot=slot.directPeer(policy.compressionThreshold());
                                 configurationTurn(configurationEvents,()->afterTick.configurationResourcePackStatus(snapshot,reply));
                             });
-                            var factory=PreparedWorldPlay.verifiedPreparation(receipt->{
-                                // Run this verified read handoff on the peer's configuration
-                                // thread, not behind the serial departing writer.
-                                try(var handoff=tape==null?world.capturePendingReconnect(receipt).orElse(null):null){
-                                return storageResult(storage.submit(()->{
+                            @FunctionalInterface interface PreparePeer {
+                                PreparedWorldPlay prepare(LoginConfigurationSession.VerifiedPreparation receipt,
+                                        SavedWorldStart.PendingReconnect handoff)throws IOException;
+                            }
+                            PreparePeer preparePeer=(receipt,handoff)->storageResult(storage.submit(()->{
                                 if(worldFactory!=null)storageResult(ticketed);
                                 var owner=handoff==null?PreparedWorldPlay.prepare(world,receipt.result(),tape==null?policy.spawnRandom():tape::randomLong,
                                         ids,packets):PreparedWorldPlay.preparePendingReconnect(world,receipt,handoff,policy.spawnRandom(),ids,packets);
@@ -1382,8 +1382,12 @@ public final class PreparedCohortService {
                                 });
                                 owner.withCohortCommandTree(afterTick::commandTree);
                                 return owner;
-                                }));
-                                }
+                            }));
+                            var factory=PreparedWorldPlay.verifiedPreparationWithBarrier(
+                                    receipt->preparePeer.prepare(receipt,null),receipt->{
+                                var handoff=tape==null?world.capturePendingReconnect(receipt).orElse(null):null;
+                                return handoff==null?Optional.empty():Optional.of(new PreparedWorldPlay.DeferredVerifiedOwner(
+                                        verified->preparePeer.prepare(verified,handoff),handoff::close));
                             },owner->gates.publish(slot,owner));
                             connection.run(session,factory,()->{
                                 if(gates.stopping()||!permits.tryAcquire())return false;

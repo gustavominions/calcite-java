@@ -1,11 +1,16 @@
 # local ABI 1.1 guest messages
 
 The existing operator-admitted cohort guest owner now routes `message_send` (92,
-global instance, key/flags zero) and `message_send_plugin` (93, existing messaging
+global instance, key/flags zero, or current player from an admitted region callback) and `message_send_plugin` (93, existing messaging
 grant bit 5 only). The native ABI version and feature mask remain unchanged.
-Neither networking nor a new default grant is introduced. A recipient's ordinary
+Neither external networking nor a new default grant is introduced. The already
+admitted local NET callback can stage a self-global post using its existing scope. A recipient's ordinary
 global `on_call` receives kind 3, the unsigned channel as target and the exact
-payload as input. The dispatch gate still checks scope and grant before copying.
+payload as input. For player messages the existing cohort directory must know
+the source handle during the REGION callback. Its same incarnation is resolved
+again at the end-of-peer-turn barrier after departures/reconnections and world
+changes, and the ordinary current world/region loan is lent to `on_call`.
+Unknown, wrong-kind, departing and retired player handles do not route. The dispatch gate still checks scope and grant before copying.
 A failed or trapped call cannot publish a queued post. Unknown recipients are
 refused, retired senders and recipients are skipped, and callback-generated mail
 is not reentrant.
@@ -18,7 +23,8 @@ posts follow in stable admitted-plugin order, then send order. The recipient's
 mail-phase wall time is observed at a 9 ms soft cutoff; ordinary runtime per-call
 fuel and all existing fault behavior remain unchanged. This is a bounded
 mail-phase analogue, not native whole-tick CPU/held-time accounting, crowded
-backpressure fault escalation, regional/offline mail, or load/unload delivery.
+backpressure fault escalation, arbitrary regional/offline mail, global-to-player
+lookup without a current source loan, or load/unload delivery.
 
 The optional `calcite.plugin.ChicoryGlobalGuestPostFixture` uses actual local
 Chicory guests. One has the explicit messaging grant and emits 300 distinct
@@ -28,3 +34,12 @@ recipient receives precise raw channel and copied payload in sender order.
 Native controlled 130 µs mail costs split deliveries 70/70/70/70/20, with all
 300 messages delivered exactly once. The controlled clock applies only to the
 mail cutoff, never the guest runtime's own fuel or authorization.
+
+The optional `calcite.plugin.ChicoryPlayerGuestPostFixture` drives two real
+encrypted TCP peers through the existing cohort. Actual guest joins queue the
+current Alex and Steve handles; each later regional callback resolves its own
+name and live location. Wrong-kind/stale handles and offline retention flags are
+refused. It separately runs the existing operator-granted local configuration
+channel owner: a successful NET callback emits exactly its copied payload on
+the following global callback, while a negative return discards its proposal.
+Neither fixture adds a production capability or permits a new channel.

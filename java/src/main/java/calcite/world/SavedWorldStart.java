@@ -1120,6 +1120,16 @@ public final class SavedWorldStart implements AutoCloseable {
         savedTemplateGeometry=new SavedTemplateGeometry(Objects.requireNonNull(assets),dataPacks,root.resolve("generated"));
     }
 
+    /** Read or publish precise local function holds before any simulation/storage owner opens.
+     * Only an explicitly selected current source digest may create a hold. */
+    public synchronized calcite.pack.ServerFunctions prepareFunctionHolds(calcite.pack.ServerFunctions catalog,
+            String selected,boolean replay)throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty())
+            throw new IOException("function holds need the exclusive cold save owner");
+        return StockFunctionHolds.open(root,catalog,selected,replay);
+    }
+
     /** Select generation from the current saved settings for a later ticketed storage lease. */
     public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException {

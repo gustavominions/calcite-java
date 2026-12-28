@@ -472,7 +472,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return prepare(world, admitted, random, entityIds, packets, null, false, false);
     }
 
-    static PreparedWorldPlay preparePendingReconnect(SavedWorldStart world,
+    public static PreparedWorldPlay preparePendingReconnect(SavedWorldStart world,
             LoginConfigurationSession.VerifiedPreparation verified,SavedWorldStart.PendingReconnect handoff,
             LongSupplier random,IntSupplier entityIds,JoinPackets packets)throws IOException{
         Objects.requireNonNull(random);Objects.requireNonNull(entityIds);Objects.requireNonNull(packets);
@@ -1089,33 +1089,91 @@ public final class PreparedWorldPlay implements AutoCloseable {
         return verifiedPreparation(factory, publishOwner, VerifiedInput.ORDINARY_HELP);
     }
 
+    /** An admission barrier selected only after verification. The caller owns
+     * its immutable pending receipt until either ACK or cancellation. */
+    public record DeferredVerifiedOwner(VerifiedOwner owner,Runnable dispose) {
+        public DeferredVerifiedOwner { Objects.requireNonNull(owner);Objects.requireNonNull(dispose); }
+    }
+    @FunctionalInterface public interface VerifiedBarrier {
+        Optional<DeferredVerifiedOwner> stage(VerifiedPreparation verified)throws IOException;
+    }
+
+    public static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparationWithBarrier(
+            VerifiedOwner immediate,VerifiedBarrier barrier,Consumer<PreparedWorldPlay> publishOwner){
+        return verifiedPreparation(immediate,publishOwner,VerifiedInput.NONE,Objects.requireNonNull(barrier));
+    }
+
     private static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparation(
             VerifiedOwner factory, Consumer<PreparedWorldPlay> publishOwner, VerifiedInput input) {
-        Objects.requireNonNull(factory); Objects.requireNonNull(publishOwner);
-        return new LoginConfigurationSession.VerifiedSpawnPreparation() {
-            private final AtomicBoolean used = new AtomicBoolean();
+        return verifiedPreparation(factory,publishOwner,input,null);
+    }
+
+    private static LoginConfigurationSession.VerifiedSpawnPreparation verifiedPreparation(
+            VerifiedOwner factory,Consumer<PreparedWorldPlay> publishOwner,VerifiedInput input,VerifiedBarrier barrier){
+        Objects.requireNonNull(factory);Objects.requireNonNull(publishOwner);
+        return new LoginConfigurationSession.VerifiedSpawnPreparation(){
+            private final AtomicBoolean used=new AtomicBoolean();
             @Override public boolean prepareOffThread(){return true;}
-            @Override protected LoginConfigurationSession.VerifiedPreparedSpawn prepareVerified(VerifiedPreparation verified)
-                    throws IOException {
-                if (!used.compareAndSet(false, true)) throw new IOException("verified preparation already used");
-                var play = Objects.requireNonNull(factory.prepare(verified));
-                if (play.admitted != verified.result()) throw new IOException("prepared owner did not use the verified admission");
-                if (play.editable != null && play.editable.localSlotEnabled()) {
-                    play.lease.close();
-                    throw new IOException("prepared selected slot requires a local peer");
+            @Override protected LoginConfigurationSession.VerifiedPreparedSpawn prepareVerified(VerifiedPreparation verified)throws IOException{
+                if(!used.compareAndSet(false,true))throw new IOException("verified preparation already used");
+                if(barrier!=null){
+                    var staged=barrier.stage(verified);
+                    if(staged.isPresent())return deferredAdmission(verified,staged.orElseThrow(),publishOwner,input);
                 }
-                if (play.localPresence != null) {
-                    play.lease.close();
-                    throw new IOException("prepared player presence requires a local peer");
-                }
-                play.claimPeer();
-                try {
-                    publishOwner.accept(play);
-                    return play.joinHandle(verified, play.spawn.prepare(play.admitted), input);
-                } catch (IOException | RuntimeException failure) {
-                    play.lease.close();
-                    throw failure;
-                }
+                return openVerified(verified,factory,publishOwner,input);
+            }
+        };
+    }
+
+    private static LoginConfigurationSession.VerifiedPreparedSpawn openVerified(VerifiedPreparation verified,
+            VerifiedOwner factory,Consumer<PreparedWorldPlay> publishOwner,VerifiedInput input)throws IOException{
+        var play=Objects.requireNonNull(factory.prepare(verified));
+        try{
+            if(play.admitted!=verified.result())throw new IOException("prepared owner did not use the verified admission");
+            if(play.editable!=null&&play.editable.localSlotEnabled())throw new IOException("prepared selected slot requires a local peer");
+            if(play.localPresence!=null)throw new IOException("prepared player presence requires a local peer");
+            play.claimPeer();
+            publishOwner.accept(play);
+            return play.joinHandle(verified,play.spawn.prepare(play.admitted),input);
+        }catch(IOException|RuntimeException failure){
+            play.lease.close();
+            throw failure;
+        }
+    }
+
+    // Finish Configuration can be sent while no fresh player reservation,
+    // world read or entity exists. Only the exact real ACK opens the owner;
+    // close before that ACK disposes the receipt without starting a save.
+    private static LoginConfigurationSession.VerifiedPreparedSpawn deferredAdmission(VerifiedPreparation verified,
+            DeferredVerifiedOwner staged,Consumer<PreparedWorldPlay> publishOwner,VerifiedInput input){
+        return new LoginConfigurationSession.VerifiedPreparedSpawn(){
+            private LoginConfigurationSession.VerifiedPreparedSpawn ready;
+            private boolean acknowledged,closed,disposed;
+            private void dispose(){
+                if(!disposed){disposed=true;staged.dispose().run();}
+            }
+            @Override public PlayJoinBootstrap.Bootstrap admit(VerifiedFinish finish)throws IOException{
+                if(closed||acknowledged||finish.preparation()!=verified)throw new IOException("wrong or repeated verified finish");
+                acknowledged=true;
+                try{
+                    ready=openVerified(verified,staged.owner(),publishOwner,input);
+                    return ready.admit(finish);
+                }finally{dispose();}
+            }
+            private LoginConfigurationSession.VerifiedPreparedSpawn requireReady()throws IOException{
+                if(closed||ready==null)throw new IOException("verified pending reconnect is not admitted");
+                return ready;
+            }
+            @Override public Optional<PlayPreChunkJoin> preChunkTail(VerifiedFinish finish)throws IOException{
+                return requireReady().preChunkTail(finish);
+            }
+            @Override public Optional<PlayContainerPackets.ContentUpdate<Stack>> preChunkStockInventory(VerifiedFinish finish)throws IOException{
+                return requireReady().preChunkStockInventory(finish);
+            }
+            @Override public void runPlay(VerifiedPlay peer)throws IOException{requireReady().runPlay(peer);}
+            @Override public void close()throws IOException{
+                if(closed)return;closed=true;
+                try{if(ready!=null)ready.close();}finally{dispose();}
             }
         };
     }

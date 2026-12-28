@@ -135,6 +135,9 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
 
     /** Bind the existing owner recording before any world opens. Replay takes runtime seeds
      * from this tape, not from the saved generation seed or new system entropy. */
+    private String selectedFunctionHold;
+    void holdFailedFunction(String selection){selectedFunctionHold=selection;}
+
     void withReplaySeeds(calcite.runtime.ReplayInputTape tape){
         if(replaySeeds!=null||runtimeSeedsIssued||tape==null)throw new IllegalStateException("invalid level seed tape binding");
         replaySeeds=tape;
@@ -162,7 +165,7 @@ final class OnlineWorldFactory implements PreparedCohortService.TicketedWorldFac
         save.initializeStockSpawn(surfaces,carvers,facts,structures,ticks);
         var clockSave = save.prepareStockClockSave();
         var rules = save.stockGameRules();
-        var functions = calcite.pack.ServerFunctions.load(save.dataPacks());
+        var functions = save.prepareFunctionHolds(calcite.pack.ServerFunctions.load(save.dataPacks()),selectedFunctionHold,replaySeeds!=null);
         var scheduleSave = save.prepareStockFunctionSchedule();
         var sequenceSave=save.prepareStockRandomSequences();
         final boolean deferredSequences=metadataLane!=null&&replaySeeds==null&&sequenceSave.enableOrdinaryPeriodicRetry();

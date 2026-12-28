@@ -1877,13 +1877,47 @@ final class LiveResidentMobs {
                 &&!f.containsKey("NoPhysics")&&!f.containsKey("FallFlying")
                 &&EntityNumbers.byteOr(f.get("IsChickenJockey"),0)==0;
     }
+    /** Stock cube playerTouch; not a mob-AI attack and not a synthetic reach check.
+     * Admission requires this actual listed/held entity and the current player
+     * observation, and refuses actual push overlap until that owner is ported. */
+    Attack slimeContact(UUID player,int entity,calcite.game.AuthoritativeMovement.Snapshot motion,LiveItemEntities owner){
+        if(mobs.size()!=1)return null;
+        var observed=players.get(player);
+        if(observed==null||observed.entity()!=entity||!observed.position().equals(motion.position())
+                ||!observed.box().equals(motion.box()))return null;
+        var mob=mobs.values().iterator().next();
+        if(mob.slime==null||mob.slime.ai==null||mob.slime.size<=1||mob.health<=0
+                ||!world.stockSlimeContactListed(mob.column())||!mob.slime.held(world,mob.pos,mob.ground)
+                ||!owner.isolatedSavedSlime(mob.box())||!owner.noSlimeReceivers(mob.pos)
+                ||!isolatedSlimePursuit(mob,mob.pos)||!mayTarget(mob,player,observed))return null;
+        if(!motion.box().inflate(1,.5,1).intersects(mob.box())||!mob.meleeReach.meets(mob.box(),motion.box()))return null;
+        var eye=new Vec3(mob.pos.x(),mob.pos.y()+mob.eyeHeight(),mob.pos.z());
+        var at=motion.position();
+        if(!Boolean.TRUE.equals(world.stockSlimeSight(eye,new Vec3(at.x(),at.y()+observed.eyes(),at.z()))))return null;
+        // Mob.set_slime_size sets the plain attack-damage base to the size.
+        // A transient touch offer has no shared attack serial and no RNG draw.
+        return new Attack(0,mob.id,player,mob.pos,(float)mob.slime.size,0,mob.id,mob.uuid,null);
+    }
+    void slimeContactAccepted(Attack receipt){
+        var m=byId.get(receipt.attacker());
+        if(receipt.serial()!=0||m==null||!m.uuid.equals(receipt.residentAttacker())||m.slime==null
+                ||m.slime.ai==null||!m.pos.equals(receipt.position()))throw new IllegalStateException("slime contact owner changed");
+        // Native cube_attacked draws both floats only after hurt_player_by
+        // accepts. Silence suppresses publication, not the body RNG draws.
+        float pitch=(m.aiRandom.nextFloat()-m.aiRandom.nextFloat())*.2F+1F;
+        if(!m.presentation.silent())ambientSounds.accept(new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind(
+                "minecraft:entity.slime.attack",calcite.wire.PlaySoundPackets.Source.HOSTILE,1F,0),m.pos,pitch));
+        dirty.add(m.column());
+    }
     private boolean isolatedSlimePursuit(Mob mob,Vec3 to){
         if(mobs.size()!=1)return false;
         var delta=new Vec3(to.x()-mob.pos.x(),to.y()-mob.pos.y(),to.z()-mob.pos.z());
         if(!LiveItemEntities.boundedDryCarry(delta))return false;
-        var shell=LiveItemEntities.dryCarryShell(mob.box().sweep(delta.x(),delta.y(),delta.z())).inflate(0,1,0);
-        // Until the real cube touch damage/push owner exists, decline BEFORE
-        // an admitted body enters a potential interaction envelope.
+        // Native push_entities_from takes the body's actual bounds, never the
+        // playerTouch acquisition envelope. Contact without physical overlap
+        // has its own owner in the player's pickup/hurt turn. Keep the swept
+        // body isolated from actual overlapping push candidates.
+        var shell=mob.box().sweep(delta.x(),delta.y(),delta.z()).inflate(1e-7,1e-7,1e-7);
         for(var p:nearbyPlayers.values())if(shell.intersects(p.box()))return false;
         for(var p:naturalPlayers.values())if(shell.intersects(p.box()))return false;
         return true;

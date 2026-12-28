@@ -20,12 +20,25 @@ final class LiveMobDamage {
         if(source!=items){
             source=items;last=0;
             for(var e:items.mobAttacks())last=Math.max(last,e.serial());
-            return List.of();
         }
         var out=new ArrayList<byte[]>();
-        for(var e:items.mobAttacks()){
-            if(e.serial()<=last)continue;
-            last=e.serial();
+        var before=motion.snapshot();
+        // Native pickup's cube contact is on the PLAYER turn, not a periodic
+        // goal attack queued during the mob's tick. The isolated stock cut
+        // has no item/orb/projectile or unrelated mob post-attack effects.
+        LiveResidentMobs.Attack contact=null;
+        if(difficulty!=0&&canDie&&before.loaded()&&!before.awaitingTeleport()&&before.profile().body().alive()
+                &&vitals.health()>0&&!before.profile().posture().sleeping()&&!before.profile().posture().riding()
+                &&!items.listensForPlayerDamage()&&!blockingItem(inventory)&&plainVictim(inventory))
+            contact=items.stockSlimeContact(playerId,entity,before);
+        var events=items.mobAttacks();
+        if(contact!=null){
+            var together=new ArrayList<LiveResidentMobs.Attack>(events.size()+1);
+            together.addAll(events);together.add(contact);events=together;
+        }
+        for(var e:events){
+            boolean touch=e==contact;
+            if(!touch){if(e.serial()<=last)continue;last=e.serial();}
             var p=motion.snapshot();var mode=p.profile().mode();
             if(!e.target().equals(playerId)||difficulty==0||!p.loaded()||p.awaitingTeleport()
                     ||!p.profile().body().alive()||vitals.health()<=0
@@ -65,6 +78,7 @@ final class LiveMobDamage {
                 if(burns)vitals.restoreFire(previousFire);
                 continue;
             }
+            if(touch)items.stockSlimeContactAccepted(e);
             int type=registry.networkId("minecraft:damage_type",damageType)
                     .orElseThrow(()->new IOException("missing mob damage type"));
             var damage=new PlayCombatPackets.Damage(entity,type,OptionalInt.of(e.attacker()),OptionalInt.of(e.directEntity()),
@@ -95,6 +109,12 @@ final class LiveMobDamage {
             out.add(vitals.healthPacket());
         }
         return List.copyOf(out);
+    }
+    private static boolean plainVictim(StockPlayInventoryOwner inventory){
+        // Native victim_post_attack owns enchanted retaliation; do not claim
+        // that behavior until its player-to-resident settlement is ported.
+        for(var worn:inventory.equipment().values())if(StockEquipmentSlots.enchanted(worn))return false;
+        return true;
     }
     private static boolean blockingItem(StockPlayInventoryOwner inventory){
         return blocking(inventory.held())||blocking(inventory.inventory().slot(99,inventory.selected()));

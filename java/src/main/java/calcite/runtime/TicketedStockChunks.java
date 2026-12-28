@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.OptionalLong;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -258,7 +259,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         FreshStockLighting.Full full;
         Map<ChunkPos,FreshStockLighting.Full> halo=Map.of();
         long haloRevision;
-        boolean haloPreparing;
+        boolean haloPreparing,haloNeedsRead;
+        ChunkDistanceManager.Demand haloJobDemand;
+        Set<ChunkPos> missingHalo=Set.of();
+        int haloRetryWait,haloBackoff=1;
         long readyOrder;
         long inhabitedDelta;
         boolean beenFull;
@@ -550,14 +554,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             if(demand==null)return false;
             if(lighting.isAwaitingLight(position)&&current.halo.isEmpty()&&!current.haloPreparing) {
                 if(!canStart||inFlight()>=flightLimit())return false;
-                var auxiliary=current;
-                var body=current.full;
-                var receipt=issueJob(StockWorkReceipt.JobKind.READ_HALO,position,demand);
-                current.haloPreparing=true;
-                current.job=ownJob(receipt,workers.submit(()->prepareHalo(position,Optional.of(body),auxiliary)));
+                beginHaloRead(position,current,demand);
                 startedHalo=true;
             }
-            current.demand=demand;
+            current.demand=demand;current.haloBackoff=1;current.haloRetryWait=0;
         }
         if(current!=null&&!Objects.equals(current.demand,demand)){
             if(current.pinned)return false;
@@ -574,9 +574,21 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         if(current!=null)awaitAuditReady(position,current);
         if(current!=null&&current.haloPreparing) {
             if(!observedDone(current.job))return startedHalo;
+            if(!Objects.equals(current.haloJobDemand,current.demand)){
+                // An auxiliary FULL can remain installed for its neighbor while
+                // its own demand is withdrawn and reacquired. Its old worker
+                // is no longer a receipt for the successor's lighting turn.
+                current.halo=Map.of();current.missingHalo=Set.of();
+                current.haloPreparing=false;current.haloJobDemand=null;current.haloNeedsRead=true;
+                current.haloBackoff=1;current.haloRetryWait=0;
+                if(lighting.isAwaitingLight(position)&&canStart&&inFlight()<flightLimit()){
+                    beginHaloRead(position,current,demand);return true;
+                }
+                return startedHalo;
+            }
             try {
                 if(current.job.get().isEmpty())throw new IOException("lighting halo load was withdrawn");
-                current.haloPreparing=false;
+                current.haloPreparing=false;current.haloJobDemand=null;
             } catch(InterruptedException interrupted) {
                 Thread.currentThread().interrupt();throw new IOException("lighting halo load interrupted",interrupted);
             } catch(ExecutionException failed) {
@@ -605,6 +617,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             var prior=cached;
             var created=new Work(demand);
+            boolean mayAwaitHalo=localPregen(position);
             long time=gameTime.getAsLong();
             var receipt=issueJob(StockWorkReceipt.JobKind.FULL,position,demand);
             created.job=ownJob(receipt,decorations.submit(()->{
@@ -614,16 +627,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 if(read instanceof SavedRead.Promote promoted){
                     created.generated=true;
                     return CompletableFuture.completedFuture(prepareHalo(position,
-                            promoted.finish().save(promoted.held().columns()),created));
+                            promoted.finish().save(promoted.held().columns()),created,mayAwaitHalo));
                 }
                 if(read instanceof SavedRead.Resume resume){
                     created.generated=true; // Calx generated() owns a generator-finished proto, not a loaded FULL.
                     var staged=decorations.advance(resume.cohort(),created.permitted);
                     return LiveDecorationJobs.then(staged,columns->columns==null||!created.permitted.get()?Optional.empty():
-                            prepareHalo(position,resume.finish().save(columns),created));
+                            prepareHalo(position,resume.finish().save(columns),created,mayAwaitHalo));
                 }
                 var existing=((SavedRead.Loaded)read).body();
-                if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,created));
+                if(existing.isPresent())return CompletableFuture.completedFuture(prepareHalo(position,existing,created,mayAwaitHalo));
                 var neighbors=storage.neighbors(position);
                 if(!created.permitted.get())return CompletableFuture.completedFuture(Optional.empty());
                 var reused=prior instanceof Decorated fresh && sameInputs(fresh.inputs,neighbors)?fresh:null;
@@ -635,7 +648,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                     if(!created.permitted.get())return Optional.empty();
                     created.generated=null;
                     return prepareHalo(position,storage.publishForTicket(position,full,created.permitted,
-                            won -> created.generated=won,reused!=null?reused.late:cohort.lateDecorations()),created);
+                            won -> created.generated=won,reused!=null?reused.late:cohort.lateDecorations()),created,mayAwaitHalo);
                 });
             }));
             work.put(position,created);
@@ -668,6 +681,16 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         } else if(current.full!=null&&lighting.isAwaitingLight(position)) {
             installHalo(position,current);
             flushLighting();
+            if(current.readyOrder==0&&!current.haloPreparing&&(current.haloNeedsRead||!current.missingHalo.isEmpty())){
+                // A bounded owner-poll backoff, not a fabricated ready event or
+                // an unbounded launch loop. A different holder resets this state.
+                if(current.haloRetryWait>0)current.haloRetryWait--;
+                else if(canStart&&inFlight()<flightLimit()){
+                    current.haloRetryWait=current.haloBackoff;
+                    current.haloBackoff=Math.min(64,current.haloBackoff*2);
+                    beginHaloRead(position,current,demand);return true;
+                }
+            }
         } else if(current.full!=null&&current.readyOrder==0)flushLighting();
         return startedHalo;
     }
@@ -792,22 +815,39 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                 &&b.value()!=0;
     }
 
+    /** A direct local PREGEN ticket, not a propagated player or plugin hold.
+     * Recording/replay keep their existing exact completion protocol. */
+    private boolean localPregen(ChunkPos at){
+        return stockReadyTape==null&&tickets.ticketsAt(at.pack()).stream().anyMatch(t->
+                t.type()==calcite.game.ChunkTickets.Type.PREGEN&&t.level()<=ChunkDistanceManager.FULL_LEVEL);
+    }
+
+    private void beginHaloRead(ChunkPos at,Work current,ChunkDistanceManager.Demand demand){
+        var body=current.full;boolean mayAwait=localPregen(at);
+        var receipt=issueJob(StockWorkReceipt.JobKind.READ_HALO,at,demand);
+        current.haloPreparing=true;current.haloJobDemand=demand;current.haloNeedsRead=false;
+        current.job=ownJob(receipt,workers.submit(()->prepareHalo(at,Optional.of(body),current,mayAwait)));
+    }
+
     /** Read the existing full halo without acquiring tickets or generating/writing new columns. */
-    private Optional<FreshStockLighting.Full> prepareHalo(ChunkPos at,Optional<FreshStockLighting.Full> result,Work current)
+    private Optional<FreshStockLighting.Full> prepareHalo(ChunkPos at,Optional<FreshStockLighting.Full> result,Work current,boolean mayAwait)
             throws IOException {
         if(result.isEmpty()||result.orElseThrow().document()==null||lit(result.orElseThrow().document()))return result;
         current.haloRevision=readRevision();
         var halo=new java.util.LinkedHashMap<ChunkPos,FreshStockLighting.Full>();
+        var missing=new LinkedHashSet<ChunkPos>();
         for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++) {
             if(dx==0&&dz==0)continue;
             if(!current.permitted.get())return Optional.empty();
             var next=new ChunkPos(Math.addExact(at.x(),dx),Math.addExact(at.z(),dz));
-            var body=storage.load(next).orElseThrow(()->new IOException("unlit chunk requires an existing full neighbor at "+next));
+            var loaded=storage.load(next);
+            if(loaded.isEmpty()&&mayAwait){missing.add(next);continue;}
+            var body=loaded.orElseThrow(()->new IOException("unlit chunk requires an existing full neighbor at "+next));
             if(body.document()==null||!next.equals(body.document().position())||!next.equals(body.packet().position()))
                 throw new IOException("invalid lighting halo at "+next);
             halo.put(next,body);
         }
-        current.halo=Map.copyOf(halo);
+        current.halo=Map.copyOf(halo);current.missingHalo=Set.copyOf(missing);
         return result;
     }
 
@@ -833,11 +873,8 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
     private void installHalo(ChunkPos at,Work current)throws IOException {
         finishInhabited();
         if(staleHalo(current)) {
-            var receipt=issueJob(StockWorkReceipt.JobKind.READ_HALO,at,current.demand);
             current.halo=Map.of();
-            current.haloPreparing=true;
-            var body=current.full;
-            current.job=ownJob(receipt,workers.submit(()->prepareHalo(at,Optional.of(body),current)));
+            beginHaloRead(at,current,current.demand);
             return;
         }
         var arrivals=new java.util.ArrayList<LiveChunkLighting.Admission>();
@@ -1464,7 +1501,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             else stockReadyTape.stockReady(receipt);
         }
         current.readyOrder=++lastReadyOrder;
-        current.halo=Map.of();
+        current.halo=Map.of();current.missingHalo=Set.of();current.haloNeedsRead=false;
         becameFull.accept(at);
         if(!current.beenFull){
             current.beenFull=true;

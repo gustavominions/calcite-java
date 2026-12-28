@@ -15,6 +15,8 @@ import java.time.Clock;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public final class CompletePlayerCheckpointTest {
     private static final UUID ID=new UUID(506,202);
@@ -34,6 +36,8 @@ public final class CompletePlayerCheckpointTest {
             indexedSparseFamily(Files.createDirectory(scratch.resolve("indexed-sparse")));
             outOfOrderFamily(Files.createDirectory(scratch.resolve("out-of-order")));
             malformedPendingRead(Files.createDirectory(scratch.resolve("invalid-pending")));
+            var registryPath=System.getenv("CALCITE_TEST_REGISTRY_SNAPSHOT");
+            if(registryPath!=null)configurationAckBarrier(Files.createDirectory(scratch.resolve("config-ack")),Path.of(registryPath));
             var direct=departing(Files.createDirectory(scratch.resolve("direct")),false);
             var queued=departing(Files.createDirectory(scratch.resolve("queued")),true);
             assert direct.keySet().equals(queued.keySet());
@@ -43,6 +47,107 @@ public final class CompletePlayerCheckpointTest {
             try(var files=Files.walk(scratch)){
                 for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
             }
+        }
+    }
+
+    /** Real encrypted verified connection: finish CONFIG while the serial
+     * predecessor is held, dispose one unacknowledged attempt, then acknowledge
+     * a second attempt and keep PLAY/entity allocation behind the writer. */
+    private static void configurationAckBarrier(Path folder,Path registryFile)throws Exception{
+        var f=setup(folder);
+        var registry=PinnedVanillaRegistrySnapshot.load(registryFile);
+        UUID serverId=new UUID(33,44);
+        var profile=new LoginPackets.Profile(ID,"Resident",List.of());
+        var loopback=java.net.InetAddress.getByName("127.0.0.1");
+        try(var owner=SavedWorldStart.openWithRescueJournal(f.world,f.journals,"world",16<<20);
+            var storage=Executors.newSingleThreadExecutor();
+            var peers=Executors.newVirtualThreadPerTaskExecutor();
+            var listener=new java.net.ServerSocket();
+            var lease=owner.reservePlayer(VERIFIED)){
+            listener.bind(new java.net.InetSocketAddress(loopback,0));
+            var prepared=storage.submit(lease::prepare).get();
+            var joined=joined(prepared);var anchor=prepared.realmAnchor(VERIFIED,joined);
+            var gate=new CountDownLatch(1);
+            storage.submit(()->{gate.await();return null;});
+            java.util.concurrent.atomic.AtomicReference<PreparedWorldPlay> active=new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicInteger allocated=new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger reads=new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger disposed=new java.util.concurrent.atomic.AtomicInteger();
+            var ack=new CountDownLatch(1);
+            try{
+                owner.rescueTick(72);
+                lease.drained(VERIFIED,close(joined,anchor,8.875));
+                lease.stageStatistics(VERIFIED,stats(13).saveJson());
+                lease.stageAdvancements(VERIFIED,adv("2026-12-23 11:00:02 +0000"));
+                var terminal=lease.queueOrdinaryDeparture(storage).orElseThrow();
+                java.util.concurrent.Callable<Void> serve=()->{
+                    try(var accepted=listener.accept()){
+                        accepted.setSoTimeout(8000);
+                        var route=MinecraftProtocol.Handshake.decode(TcpFrameCodec.uncompressed().read(accepted.getInputStream()));
+                        assert route.intent()==MinecraftProtocol.Intent.LOGIN&&route.protocolVersion()==779&&route.port()==listener.getLocalPort();
+                        var session=new LoginConfigurationSession((name,digest,ip)->
+                                profile.name().equals(name)&&ip.isLoopbackAddress()?Optional.of(profile):Optional.empty(),
+                                owner.configuration(registry,"calcite-fixture"),serverId,32,true);
+                        var preparation=PreparedWorldPlay.verifiedPreparationWithBarrier(
+                                receipt->{throw new IOException("unexpected ordinary preparation");},receipt->{
+                                    var receiptOwner=owner.capturePendingReconnect(receipt).orElseThrow(()->new IOException("pending family unavailable"));
+                                    reads.incrementAndGet();
+                                    return Optional.of(new PreparedWorldPlay.DeferredVerifiedOwner(verified->{
+                                        ack.countDown();
+                                        try{return storage.submit(()->PreparedWorldPlay.preparePendingReconnect(owner,verified,receiptOwner,
+                                                ()->17,allocated::incrementAndGet,(connection,saved,join,pos)->
+                                                        PreparedWorldLifecycleTest.presentation(owner,connection,saved,join,pos,registry,false))).get();}
+                                        catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
+                                        catch(ExecutionException e){throw new IOException(e.getCause());}
+                                    },()->{receiptOwner.close();disposed.incrementAndGet();}));
+                                },active::set);
+                        session.runWithPreparedLoopback(accepted,preparation);
+                        return null;
+                    }
+                };
+                // First peer closes without an ACK. The writer remains held
+                // and no successor can claim an entity or reserve an owner.
+                var first=peers.submit(serve);
+                try(var socket=new java.net.Socket(loopback,listener.getLocalPort())){
+                    socket.setSoTimeout(8000);var client=new SavedWorldTcpAdmissionTest.Client(socket);
+                    client.configure(profile,listener.getLocalPort(),profile.id(),serverId,false);
+                    assert Arrays.equals(client.read(),ConfigurationPackets.finish());
+                    assert reads.get()==1&&!terminal.isDone()&&allocated.get()==0&&active.get()==null;
+                }
+                try{first.get(8,TimeUnit.SECONDS);}catch(ExecutionException expected){}
+                assert disposed.get()==1&&ack.getCount()==1&&!terminal.isDone();
+                denied(()->owner.reservePlayer(VERIFIED));
+                // A later independently verified peer receives Finish before
+                // the same physical writer is released and then ACKs.
+                var second=peers.submit(serve);
+                try(var socket=new java.net.Socket(loopback,listener.getLocalPort())){
+                    socket.setSoTimeout(8000);var client=new SavedWorldTcpAdmissionTest.Client(socket);
+                    client.configure(profile,listener.getLocalPort(),profile.id(),serverId,false);
+                    assert Arrays.equals(client.read(),ConfigurationPackets.finish());
+                    client.send(ConfigurationPackets.acceptedFinish());
+                    assert ack.await(5,TimeUnit.SECONDS);
+                    assert reads.get()==2&&active.get()==null&&allocated.get()==0&&!terminal.isDone();
+                    assert Arrays.equals(f.oldNbt,Files.readAllBytes(f.world.resolve(NBT)));
+                    assert read(f).batches().isEmpty();
+                    denied(()->owner.reservePlayer(VERIFIED));
+                    gate.countDown();assert terminal.get(5,TimeUnit.SECONDS);
+                    long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+                    while(allocated.get()==0&&System.nanoTime()<deadline){
+                        var play=active.get();if(play!=null)play.tick(0);
+                        Thread.sleep(1);
+                    }
+                    assert allocated.get()==1;
+                    var body=client.read();
+                    assert PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(body).varInt()).equals("login");
+                    var current=new PlayerSaveFiles(f.world.resolve("players/data"),Clock.systemUTC()).load(ID).orElseThrow().data();
+                    assert SavedPlayerPosition.read(current).position().orElseThrow().x()==8.875;
+                }finally{
+                    var play=active.get();if(play!=null)play.close();
+                    try{second.get(8,TimeUnit.SECONDS);}catch(ExecutionException expected){}
+                }
+                assert disposed.get()==2&&allocated.get()==1&&read(f).batches().size()==1;
+                System.out.println("verified encrypted CONFIG ACK barrier: cancel then rejoin; one physical predecessor journal, one entity after durability");
+            }finally{gate.countDown();}
         }
     }
 

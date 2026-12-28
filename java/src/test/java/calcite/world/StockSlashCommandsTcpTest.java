@@ -42,6 +42,11 @@ public final class StockSlashCommandsTcpTest {
         run(guest,List.of(),false);
     }
 
+    /** Existing encrypted two-player fixture with another operator-admitted module. */
+    public static void runWithExtras(List<CalciteV1CohortRuntime.Module> extras)throws Exception {
+        run(()->new JavaGuest(),extras,false);
+    }
+
     static void runPreprocess(List<CalciteV1CohortRuntime.Module> extras)throws Exception {
         run(()->new JavaGuest(),extras,true);
     }

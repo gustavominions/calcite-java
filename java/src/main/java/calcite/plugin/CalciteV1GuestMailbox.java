@@ -10,12 +10,13 @@ final class CalciteV1GuestMailbox {
     private static final int RETAINED=1024, RETAINED_BYTES=8*1024*1024;
     private static final int FRESH=2*RETAINED, FRESH_BYTES=2*RETAINED_BYTES;
     private static final long SOFT_MAIL_NS=9_000_000;
-    record Message(String sender,String recipient,long channel,byte[] payload){}
+    record Message(String sender,String recipient,long player,long channel,byte[] payload){}
     private final Supplier<List<String>> order;
     private final Predicate<String> live;
     private final LongSupplier clock;
     private final Map<String,ArrayDeque<Message>> fresh=new LinkedHashMap<>();
-    private ArrayDeque<Message> late=new ArrayDeque<>();
+    private ArrayDeque<Message> late=new ArrayDeque<>(),regional=new ArrayDeque<>();
+    private final Map<String,Long> spent=new HashMap<>();
     private int freshCount,freshBytes,lateBytes;
     private boolean warned;
     CalciteV1GuestMailbox(Supplier<List<String>> order,Predicate<String> live,LongSupplier clock){
@@ -26,11 +27,11 @@ final class CalciteV1GuestMailbox {
         private final List<Message> messages=new ArrayList<>();
         private int bytes;
         Stage(String sender){this.sender=sender;}
-        int post(String recipient,long channel,byte[] payload){
+        int post(String recipient,long player,long channel,byte[] payload){
             if(!live.test(sender)||!live.test(recipient))return -9; // not_found
             if(payload.length>MAX_PAYLOAD)return CalciteV1.UNSUPPORTED;
             if(messages.size()>=FRESH-freshCount||payload.length>FRESH_BYTES-freshBytes-bytes)return -15;
-            messages.add(new Message(sender,recipient,channel,payload));bytes+=payload.length;
+            messages.add(new Message(sender,recipient,player,channel,payload));bytes+=payload.length;
             return CalciteV1.OK;
         }
         void finish(boolean accept){
@@ -48,23 +49,34 @@ final class CalciteV1GuestMailbox {
         // Native puts retained messages ahead of newly accepted posts, then sends in owner ID order.
         for(var sender:current){var rows=fresh.get(sender);if(rows!=null)queued.addAll(rows);}
         fresh.clear();freshCount=freshBytes=0;
-        var spent=new HashMap<String,Long>();
+        spent.clear();
         for(var message:queued){
-            if(!live.test(message.sender())||!live.test(message.recipient()))continue;
+            if(message.player()!=0){regional.addLast(message);continue;}
+            deliverOne(message,deliver);
+        }
+        if(late.isEmpty())warned=false;
+    }
+    boolean hasRegional(){return !regional.isEmpty();}
+    void discardRegional(){regional.clear();}
+    void drainRegional(Predicate<Message> current,Consumer<Message> deliver){
+        // The host supplies only its current admitted directory at the completed peer turn.
+        for(Message message;(message=regional.pollFirst())!=null;)if(current.test(message))deliverOne(message,deliver);
+        if(late.isEmpty())warned=false;
+    }
+    private void deliverOne(Message message,Consumer<Message> deliver){
+            if(!live.test(message.sender())||!live.test(message.recipient()))return;
             if(spent.getOrDefault(message.recipient(),0L)>=SOFT_MAIL_NS){
                 if(late.size()<RETAINED&&message.payload().length<=RETAINED_BYTES-lateBytes){
                     late.addLast(message);lateBytes+=message.payload().length;
                 }else if(!warned){
                     warned=true;System.err.println("guest messages dropped: too many wait for the next tick");
                 }
-                continue;
+                return;
             }
             long began=clock.getAsLong();
             deliver.accept(message);
             long delta=Math.max(0,clock.getAsLong()-began);
             spent.merge(message.recipient(),delta,Long::sum);
-        }
-        if(late.isEmpty())warned=false;
     }
-    void clear(){fresh.clear();late.clear();freshCount=freshBytes=lateBytes=0;warned=false;}
+    void clear(){fresh.clear();late.clear();regional.clear();spent.clear();freshCount=freshBytes=lateBytes=0;warned=false;}
 }

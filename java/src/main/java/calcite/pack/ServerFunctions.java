@@ -68,9 +68,12 @@ public final class ServerFunctions {
 
     private final Map<Id, Function> functions;
     private final RegistryTags tags;
+    private final Set<String> held;
     private ServerFunctions(Map<Id, Function> functions, RegistryTags tags) {
-        this.functions = Map.copyOf(functions);
-        this.tags = tags;
+        this(functions,tags,Set.of());
+    }
+    private ServerFunctions(Map<Id,Function> functions,RegistryTags tags,Set<String> held){
+        this.functions=Map.copyOf(functions);this.tags=tags;this.held=Set.copyOf(held);
     }
 
     public static ServerFunctions load(ServerDataPacks packs) {
@@ -89,6 +92,18 @@ public final class ServerFunctions {
         });
         return new ServerFunctions(functions, tags);
     }
+
+    public boolean matches(String name,String digest){
+        if(name.startsWith("#"))return false;
+        return resolve(name).filter(f->f.size()==1&&f.getFirst().id().equals(name)
+                &&f.getFirst().sourceSha256().equals(digest)).isPresent();
+    }
+    public ServerFunctions withExactHolds(Map<String,String> receipts){
+        var matched=new java.util.HashSet<String>();
+        receipts.forEach((name,digest)->{if(matches(name,digest))matched.add(name);});
+        return new ServerFunctions(functions,tags,matched);
+    }
+    public boolean held(Function function){return held.contains(function.id());}
 
     /** Resolve a function or a #tag in declaration order, skipping no required members. */
     public Optional<List<Function>> resolve(String name) {

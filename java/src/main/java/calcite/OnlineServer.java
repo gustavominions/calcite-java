@@ -81,6 +81,7 @@ final class OnlineServer {
         match on every start, using numeric loopback with a fixed port. It cannot be combined with
         a configured resource-pack URL or recording. No remote pack is uploaded or downloaded.
         --local-idle-seconds N: supervised numeric loopback only; clean idle stop releases the port, local console wake restarts. No sleeping network facade.
+        --hold-failed-function ID=SHA256: select an exact logged function crash context on a local existing world; hold applies only to that source revision.
         --chat-keys enables secure chat using operator-supplied PEM RSA service public keys.
         Recording creates a new file containing Play input, including player chat.
         The recording covers owner events and is not a complete online replay.
@@ -102,11 +103,11 @@ final class OnlineServer {
     private record Options(Path world, Path assets, Path recordReplay, Path chatKeys, Path rescueJournal, long rescueBytes, Long createSeed, Long createFlatSeed, boolean createFromProperties, boolean bonusChest, String host, int port, int players, long ticks,
                            Map<String, Path> plugins,Map<String,Path> wasm, Set<String> wasmWorldWrite,
                            Map<String,Path> nativePlugins, Set<String> nativeWorldWrite,
-                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds) {}
+                           Map<UUID,Integer> operators,Path localPluginPack,String localPluginPackSha1,int localIdleSeconds,String holdFailedFunction) {}
 
     private static Options options(String[] args) {
         Path world = null, assets = null, recordReplay = null, chatKeys = null, rescueJournal = null, localPluginPack = null;
-        String localPluginPackSha1 = null;
+        String localPluginPackSha1 = null,holdFailedFunction=null;
         long rescueMiB = 256;
         Long createSeed = null, createFlatSeed = null;
         String host = "127.0.0.1";
@@ -144,6 +145,7 @@ final class OnlineServer {
                 case "--players" -> players = Integer.parseInt(value);
                 case "--ticks" -> ticks = Long.parseLong(value);
                 case "--local-idle-seconds" -> localIdleSeconds=Integer.parseInt(value);
+                case "--hold-failed-function" -> holdFailedFunction=value;
                 case "--operator" -> {
                     int at=value.indexOf('=');
                     if(at<=0||at==value.length()-1)throw new IllegalArgumentException("expected UUID=LEVEL");
@@ -191,10 +193,13 @@ final class OnlineServer {
                 ||createSeed!=null||createFlatSeed!=null||seen.contains("--create-from-properties")||recordReplay!=null
                 ||localPluginPack!=null||ticks!=Long.MAX_VALUE))
             throw new IllegalArgumentException("local idle requires an existing loopback supervised world, fixed port and no recording, pack listener or tick limit");
+        if(holdFailedFunction!=null&&(!Set.of("127.0.0.1","::1").contains(host)||createSeed!=null||createFlatSeed!=null
+                ||seen.contains("--create-from-properties")||recordReplay!=null))
+            throw new IllegalArgumentException("select a failed function only on an existing local non-recorded world");
         return new Options(world, assets, recordReplay, chatKeys, rescueJournal, rescueMiB << 20, createSeed, createFlatSeed, seen.contains("--create-from-properties"), seen.contains("--bonus-chest"), host, port, players, ticks,
                 java.util.Collections.unmodifiableMap(plugins),java.util.Collections.unmodifiableMap(wasm),Set.copyOf(wasmWorldWrite),
                 java.util.Collections.unmodifiableMap(nativePlugins),Set.copyOf(nativeWorldWrite),
-                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds);
+                Map.copyOf(operators),localPluginPack,localPluginPackSha1,localIdleSeconds,holdFailedFunction);
     }
 
     static int run(String[] args) {return run(args,null);}
@@ -337,6 +342,7 @@ final class OnlineServer {
         var bootBundle=calcite.world.VerifiedVanillaBundle.open(opts.assets.resolve("server-26.4.1.jar"));
         var factory = new OnlineWorldFactory(opts.assets, registry, publications, (dimension, edit) -> publications.sink(dimension).accept(edit),
                 rate::runs,broadcast==null||Boolean.parseBoolean(broadcast),!opts.wasm.isEmpty()||!opts.nativePlugins.isEmpty(),bootBundle);
+        factory.holdFailedFunction(opts.holdFailedFunction);
         String cpuRoomSetting=calciteProperties.get("leave-cpu-for-ticks");
         factory.reserveGenerationCpu((cpuRoomSetting==null||Boolean.parseBoolean(cpuRoomSetting))
                 &&opts.recordReplay==null&&opts.plugins.isEmpty()&&opts.wasm.isEmpty()&&opts.nativePlugins.isEmpty());

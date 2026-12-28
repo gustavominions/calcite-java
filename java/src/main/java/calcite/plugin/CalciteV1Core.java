@@ -103,9 +103,18 @@ public final class CalciteV1Core implements AutoCloseable {
     private int guestMessage(int id,byte[] memory,long[] args){
         if(guestMail==null)return CalciteV1.UNSUPPORTED;
         String recipient;
-        long channel,ptr,len;
+        long channel,ptr,len,player=0;
         if(id==92){
-            if(args[0]!=0||args[1]!=0||args[5]!=0)return CalciteV1.UNSUPPORTED; // only the ordinary global instance
+            if(args[5]>3)return BAD_ARGUMENT;
+            if(args[5]!=0)return CalciteV1.UNSUPPORTED;
+            if(args[0]==1){
+                if(invocation.token().scope()!=CalciteV1.Scope.REGION.code()||playerView==null)
+                    return CalciteV1.UNSUPPORTED;
+                if(!new CalciteV1.Handle(args[1]).isKind(CalciteV1PlayerView.PLAYER_KIND))return BAD_HANDLE;
+                var target=playerView.session(invocation.token().scope(),args[1]);
+                if(target==null||target.departing())return STALE_HANDLE;
+                player=target.identity().handle();
+            }else if(args[0]!=0||args[1]!=0)return CalciteV1.UNSUPPORTED;
             recipient=new String(pluginId,StandardCharsets.UTF_8);channel=args[2];ptr=args[3];len=args[4];
         }else{
             if(args[1]>64||!fits(memory,args[0],args[1]))return BAD_ARGUMENT;
@@ -115,7 +124,7 @@ public final class CalciteV1Core implements AutoCloseable {
         }
         if(channel<0||channel>0xffff_ffffL||len>1_048_576||!fits(memory,ptr,len))return BAD_ARGUMENT;
         if(len>CalciteV1GuestMailbox.MAX_PAYLOAD)return CalciteV1.UNSUPPORTED;
-        return guestMail.post(recipient,channel,len==0?new byte[0]:Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+len)));
+        return guestMail.post(recipient,player,channel,len==0?new byte[0]:Arrays.copyOfRange(memory,(int)ptr,(int)(ptr+len)));
     }
     private CalciteV1ConnectionPosts connectionPosts;
     private ArrayList<CalciteV1ConnectionPosts.Post> deferredPosts;

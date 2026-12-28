@@ -40,6 +40,12 @@ public final class ReadyLightWithdrawalSaveTest {
                 var loaded=SavedChunkFeed.decodeStock(result,BOUNDS);
                 check(loaded.block().get(1).get(15,8,8)==15,"saved source light lost");
             }
+            var baseline=retryTrial(Files.createDirectories(root.resolve("pregen-control")),0);
+            var retried=retryTrial(Files.createDirectories(root.resolve("pregen-retry")),1);
+            var reheld=retryTrial(Files.createDirectories(root.resolve("pregen-rehold")),2);
+            check(Arrays.equals(baseline.bytes(),retried.bytes())&&Arrays.equals(baseline.bytes(),reheld.bytes()),
+                    "pregen retries changed persisted light");
+            System.out.println("ok: real PREGEN pending halo retries and canceled-worker rehold preserve physical FULL bytes");
             var incomplete=trial(Files.createDirectories(root.resolve("incomplete")),Mode.INCOMPLETE,false);
             check(!savedLit(incomplete),"incomplete halo was incorrectly made lit");
             System.out.println("ready FULL withdrawal: exact explicit-completion bytes on self/halo removal and durable retry; missing halo remains unlit");
@@ -117,6 +123,77 @@ public final class ReadyLightWithdrawalSaveTest {
             check(result.status().orElseThrow().equals("minecraft:full"),"changed saved stage");
             return result;
         }
+    }
+
+    private static ChunkNbtDocument retryTrial(Path root,int mode)throws Exception{
+        SavedWorldStartTest.setUp(root);
+        var folder=Files.createDirectories(root.resolve("dimensions/fixture/deep/region"));
+        var missing=new ChunkPos(LAST.x()+1,LAST.z()+1);
+        for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
+            var at=new ChunkPos(LAST.x()+dx,LAST.z()+dz);
+            if(mode==0||!at.equals(missing))write(folder,doc(at,!at.equals(LAST)));
+        }
+        var settings=settings(root);
+        var queue=new Queued();var loads=new java.util.concurrent.atomic.AtomicInteger();
+        try(var world=SavedWorldStart.open(root)){
+            var storage=world.openStockChunkStorage(DIM,settings,TICKS,FreshStockLighting::project);
+            var gated=new TicketedStockChunks.Storage(){
+                public Optional<FreshStockLighting.Full> load(ChunkPos p)throws IOException{
+                    if(p.equals(missing))loads.incrementAndGet();
+                    return storage.load(p);
+                }
+                public Optional<FreshStockLighting.Full> publishIfAbsent(ChunkPos p,FreshStockLighting.Generated data,
+                        java.util.concurrent.atomic.AtomicBoolean permit){throw new AssertionError("saved pregen regenerated terrain");}
+                public void save(ChunkPos p,ChunkNbtDocument before,ChunkNbtDocument after,
+                        java.util.concurrent.atomic.AtomicBoolean permit)throws IOException{storage.save(p,before,after,permit);}
+            };
+            var graph=new ChunkDistanceManager();graph.addTicket(LAST.pack(),new Ticket(Type.PREGEN,33));settle(graph);
+            var original=graph.fullDemand(LAST.pack()).orElseThrow();
+            try(var chunks=new TicketedStockChunks(graph,gated,p->{throw new AssertionError("unexpected PREGEN generation");},
+                    queue,false,TICKS,()->0L,BOUNDS,p->{},e->{})){
+                check(chunks.advance(LAST,true),"initial FULL task not launched");queue.runAll();
+                chunks.advance(LAST,false);
+                if(mode!=0){
+                    check(chunks.ready(LAST).isEmpty()&&!savedLit(storage.load(LAST).orElseThrow().document()),"missing halo became READY");
+                    // Sixteen ordinary owner polls must not launch an unbounded
+                    // missing-halo retry on every call.
+                    for(int i=0;i<16;i++){chunks.advance(LAST,true);queue.runAll();}
+                    check(loads.get()<=7&&loads.get()>=2,"no bounded retry backoff: "+loads);
+                    if(mode==2){
+                        for(int i=0;queue.jobs.isEmpty()&&i<128;i++)chunks.advance(LAST,true);
+                        check(!queue.jobs.isEmpty(),"no outstanding halo read to cancel");
+                        graph.removeTicket(LAST.pack(),Type.PREGEN,33);settle(graph);chunks.reap();
+                        graph.addTicket(LAST.pack(),new Ticket(Type.PREGEN,33));settle(graph);
+                        check(!original.equals(graph.fullDemand(LAST.pack()).orElseThrow()),"holder generation reused");
+                        check(!chunks.advance(LAST,true)&&chunks.ready(LAST).isEmpty(),"successor ran before revoked read returned");
+                        // The old worker can see the newly published physical
+                        // neighbor but cannot publish a receipt for this holder.
+                        write(folder,doc(missing,true));queue.runAll();
+                        check(chunks.ready(LAST).isEmpty(),"stale worker marked successor ready");
+                    }else write(folder,doc(missing,true));
+                }
+                for(int i=0;i<256&&chunks.ready(LAST).isEmpty();i++){chunks.advance(LAST,true);queue.runAll();}
+                check(chunks.ready(LAST).isPresent(),"reheld/pending PREGEN never became sendable");
+                check(savedLit(storage.load(LAST).orElseThrow().document()),"ready before durable light save");
+            }
+        }
+        try(var reopened=SavedWorldStart.open(root)){
+            var storage=reopened.openStockChunkStorage(DIM,settings,TICKS,FreshStockLighting::project);
+            var result=storage.load(LAST).orElseThrow().document();
+            check(savedLit(result)&&SavedChunkFeed.decodeStock(result,BOUNDS).block().get(1).get(15,8,8)==15,"cold FULL light invalid");
+            return result;
+        }
+    }
+
+    private static final class Queued extends AbstractExecutorService{
+        final ArrayDeque<Runnable> jobs=new ArrayDeque<>();
+        void runAll(){while(!jobs.isEmpty())jobs.removeFirst().run();}
+        public void execute(Runnable r){jobs.addLast(r);}
+        public void shutdown(){}
+        public List<Runnable> shutdownNow(){return List.of();}
+        public boolean isShutdown(){return false;}
+        public boolean isTerminated(){return false;}
+        public boolean awaitTermination(long time,TimeUnit unit){return false;}
     }
 
     private static void stage(TicketedStockChunks chunks,ChunkDistanceManager graph,TicketedStockChunks.Storage storage,

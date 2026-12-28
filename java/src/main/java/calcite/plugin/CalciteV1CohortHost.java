@@ -146,12 +146,41 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         } finally { busy = false; }
     }
 
+    boolean hasPlayerMessages(){return guestMail.hasRegional();}
+    /** End-of-peer turn, after current departures/reconnections/dimensions have been published. */
+    void playerMessages(CalciteV1PlayerView players,long tick){
+        idle();
+        if(!started||!tickOpen||tick!=lastTick)throw new IllegalStateException("invalid message barrier");
+        busy=true;
+        try{
+            guestMail.drainRegional(message->{
+                var subject=players.session(CalciteV1.Scope.REGION.code(),message.player());
+                return subject!=null&&!subject.departing();
+            },message->{
+                var target=players.session(CalciteV1.Scope.REGION.code(),message.player());
+                if(target==null||target.departing())return;
+                var loaded=plugins.get(message.recipient());
+                if(loaded==null)return;
+                var region=CalciteV1AdmissionView.Region.forOwner(target.region(),target.world());
+                try{
+                    loaded.endpoint().playerMessage(region,players,message.player(),message.channel(),message.payload(),tick);
+                }catch(RuntimeException failure){
+                    if(failure instanceof CalciteV1WorldBlocks.CommitFailure)throw failure;
+                    plugins.remove(message.recipient());
+                    try{loaded.close();}catch(RuntimeException closeFailure){failure.addSuppressed(closeFailure);}
+                    System.err.println("plugin "+message.recipient()+" failed: "+failure);
+                }
+            });
+        }finally{busy=false;}
+    }
+
     /** End after world and player simulation. */
     public List<Delivery> endTick(long tick, long gameTime) {
         idle();
         if (!started || !tickOpen || tick != lastTick || tick < now) throw new IllegalStateException("invalid tick end");
         busy = true;
         try {
+            if(guestMail.hasRegional())guestMail.discardRegional();
             tickOpen = false;
             return dispatch(TICK_END, tickFrame(gameTime), tick);
         } finally { busy = false; }

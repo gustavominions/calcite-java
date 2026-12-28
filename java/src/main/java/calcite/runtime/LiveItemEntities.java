@@ -141,6 +141,7 @@ public final class LiveItemEntities {
         default String stockSlimeStep(Vec3 at){return null;}
         /** Null means this ray cannot be resolved by the held stock cut. */
         default Boolean stockSlimeSight(Vec3 from,Vec3 to){return null;}
+        default boolean stockSlimeContactListed(ChunkPos column){return false;}
         default boolean residentSearchAccessible(ChunkPos column){return available(column);}
         /** Entire ordinary embedded-arrow contact shell is physically held and unchanged. */
         default boolean embeddedArrowContact(Vec3 position){return false;}
@@ -1831,6 +1832,10 @@ public final class LiveItemEntities {
         mobs.forgetPlayer(entity);
     }
     List<LiveResidentMobs.Attack> mobAttacks(){check();return mobs.attacks();}
+    LiveResidentMobs.Attack stockSlimeContact(UUID player,int entity,AuthoritativeMovement.Snapshot motion){
+        check();return mobs.slimeContact(player,entity,motion,this);
+    }
+    void stockSlimeContactAccepted(LiveResidentMobs.Attack receipt){check();mobs.slimeContactAccepted(receipt);}
     int attachedFireworks(int entity){check();return fireworks.attachedCount(entity);}
     List<LiveExperienceOrbs.Pickup> orbCollections(){check();return orbs.collections();}
     void orbViewer(calcite.game.ExperienceOrb.Player player){check();orbs.viewer(player);}

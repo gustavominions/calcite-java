@@ -1210,6 +1210,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(bell&&(!hit.equals(traceProjectile(from,to))||!bellProjectileCandidate(hit)))return;
         blockImpacts.snowballBlockHit(hit,bell);
     }
+    @Override public boolean stockSlimeContactListed(ChunkPos column){return level.entitiesListed(column)&&residentSearchAccessible(column);}
     @Override public Boolean stockSlimeSight(Vec3 from,Vec3 to){
         // Same held collider ray owner. Restrict the witness to actual neutral
         // air/full cubes; no projected custom shapes or unloaded-column clip.

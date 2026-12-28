@@ -159,6 +159,7 @@ public final class StockFunctionCommands {
         depth++;
         try {
             for (var function : functions) {
+                if(catalog.orElseThrow().held(function))continue;
                 Frame frame=new Frame(function,activeFrame);
                 activeFrame=frame;
                 try {

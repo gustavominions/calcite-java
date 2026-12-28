@@ -182,6 +182,17 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         return run(Phase.CALL, kind, target, input, hooks.call(), null, tick);
     }
 
+    /** Consume a queued player message only after the cohort resolves its live incarnation again. */
+    Result playerMessage(CalciteV1AdmissionView.Region region,CalciteV1PlayerView players,long player,
+                         long channel,byte[] input,long tick){
+        require(State.LOADED);
+        var subject=players.session(CalciteV1.Scope.REGION.code(),player);
+        if(subject==null||subject.departing()||!region.owns(subject)||input.length>MAX_INPUT)
+            throw new IllegalArgumentException("message player is outside its current owner");
+        return run(Phase.CALL,3,channel,input,hooks.call(),null,tick,
+                new RegionBinding(players,new CalciteV1AdmissionView(region,null),null));
+    }
+
     /** Only the cohort's committed, read-only global-event route enters here, not generic calls/tasks. */
     Result readOnlyGlobalEvent(long target, byte[] input, long tick) {
         require(State.LOADED);
@@ -724,7 +735,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             core.bindManagedCallStart(beganNanos);
             if (services != null && phase != Phase.LOAD) core.bindLanguage(services.language());
             if (scope!=CalciteV1.Scope.NET && phase==Phase.CALL && connectionPosts!=null)core.bindConnectionPosts(connectionPosts);
-            if(scope!=CalciteV1.Scope.NET&&phase==Phase.CALL&&guestMail!=null)core.bindGuestMail(guestMail.stage(plugin));
+            if(phase==Phase.CALL&&guestMail!=null)core.bindGuestMail(guestMail.stage(plugin));
             if (lifecycle != null) core.bindWorldLifecycle(lifecycle);
             if (hostLoan != null) core.bindHostServices(hostLoan);
             if (commands != null) core.bindCommands(commands);
