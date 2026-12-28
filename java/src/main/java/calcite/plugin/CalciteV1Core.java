@@ -159,6 +159,10 @@ public final class CalciteV1Core implements AutoCloseable {
     private long managedCallStartNanos;
     private long managedCallCpuStartNanos=-1;
 
+    private long rawTickBackstop;
+    void bindRawTickBackstop(long ns){requireActive();rawTickBackstop=ns;}
+    /** Host-only anchor limit for the explicitly selected shared raw profile. Zero elsewhere. */
+    public long rawTickBackstopNanos(){requireActive();return rawTickBackstop;}
     // Only the existing owner guard can bind a start; no guest import exposes it.
     void bindManagedCallStart(long beganNanos){bindManagedCallStart(beganNanos,-1);}
 

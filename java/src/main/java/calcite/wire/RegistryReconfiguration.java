@@ -39,7 +39,7 @@ public final class RegistryReconfiguration {
 
     private final AtomicReference<Thread> owner=new AtomicReference<>();
     private final BooleanSupplier alive;
-    private final LoginConfigurationSession.Result original;
+    private LoginConfigurationSession.Result original;
     private final List<ConfigurationPackets.KnownPack> knownPacks;
     // Private references to immutable, pre-encoded Configuration bodies. Each outbound step copies
     // just the bodies it actually hands to a writer, so a caller cannot corrupt future admissions.
@@ -51,7 +51,8 @@ public final class RegistryReconfiguration {
     private volatile Phase phase=Phase.NEW;
     private Resume committed;
     private ConfigurationPackets.ClientInformation information;
-    private final ClientBrand brand;
+    private ClientBrand brand;
+    private boolean repeatSameStock;
     private ProtocolException debugFailure;
     /** Exact native diagnostic for an About state failure in this leg. */
     public Optional<ProtocolException> debugFailure(){return Optional.ofNullable(debugFailure);}
@@ -86,9 +87,31 @@ public final class RegistryReconfiguration {
     public boolean clientBrandSeen(){return brand.seen();}
     /** Policy to apply once this registry configuration has resumed Play. */
     public boolean resourcePackRequired() { return packRequired; }
+    /** The ordinary ActivePlayChannel binder retains its one-shot machine.
+     * Only VerifiedPlay's unprojected, same-stock binder grants repeated legs. */
+    void allowRepeatSameStock(){
+        if(unchangedVanilla==null||phase!=Phase.NEW||owner.get()!=null)
+            throw new IllegalStateException("not a new verified stock registry machine");
+        repeatSameStock=true;
+    }
+    public boolean canRearmSameStock(LoginConfigurationSession.Result active){
+        return repeatSameStock&&phase==Phase.COMPLETE&&committed!=null
+                &&committed.connection()==active&&alive.getAsBoolean();
+    }
+    public void rearmSameStock(LoginConfigurationSession.Result active){
+        claim();
+        if(!canRearmSameStock(active))throw new IllegalStateException("registry leg does not own the active verified result");
+        original=active;committed=null;information=active.clientInformation();
+        brand=new ClientBrand(Optional.empty(),false);debugFailure=null;accepted=false;seen=0;keepAlive=null;
+        phase=Phase.NEW;
+    }
+    void requireCompletedStockOwner(){
+        claim();
+        if(!repeatSameStock||phase!=Phase.COMPLETE)throw new IllegalStateException("not a completed stock registry leg");
+    }
     /** No registry index changed, and this ticket belongs to this exact active Play admission object. */
     public boolean preservesSavedVanilla(LoginConfigurationSession.Result admitted){
-        return unchangedVanilla!=null&&original==admitted&&alive.getAsBoolean();
+        return unchangedVanilla!=null&&alive.getAsBoolean()&&(original==admitted||canRearmSameStock(admitted));
     }
     public OptionalInt savedVanillaDimensionType(String type){
         return unchangedVanilla==null?OptionalInt.empty():unchangedVanilla.networkId("minecraft:dimension_type",type);

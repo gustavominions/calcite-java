@@ -996,14 +996,16 @@ public final class BoundedPlayTranscript {
         return e!=null&&e.canTrack()?Optional.ofNullable(e.viewer):Optional.empty();
     }
 
-    /** Request the verifier-bound, one-shot reload on the active owner; arbitrary clients cannot initiate it. */
+    /** Request the verifier-bound reload on the active owner; arbitrary clients cannot initiate it. */
     boolean registryInFlight(){var e=lease.get();return e!=null&&!e.finished&&!e.eof&&!e.closing&&(e.reloadRequested||e.reconfiguring);}
     boolean canRequestRegistryReload(){
         if(Thread.currentThread()!=owner.get())throw new IllegalStateException("registry reload is owner only");
         var e=lease.get();
         if(e==null||!e.canTrack()||e.session==null||e.session.awaitingRealmAck>=0||e.session.vitals!=null||
                 e.session.localEdit!=null||e.session.preparedOrdinaryOrb!=null||e.reload==null||
-                e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW)return false;
+                e.reload.machine().phase()!=RegistryReconfiguration.Phase.NEW&&
+                        !(e.session.ticketLevel!=null&&e.reload.world() instanceof PlayRegistryResume.TicketedWorld
+                                &&e.reload.machine().canRearmSameStock(e.authenticated)))return false;
         if(e.session.ticketLevel!=null){
             var s=e.session;var snapshot=s.motion.snapshot();
             if(!(e.reload.world() instanceof PlayRegistryResume.TicketedWorld)||!e.reload.machine().preservesSavedVanilla(e.authenticated)
@@ -1018,7 +1020,9 @@ public final class BoundedPlayTranscript {
     }
     public boolean requestRegistryReload(){
         if(!canRequestRegistryReload())return false;
-        lease.get().reloadRequested=true;return true;
+        var e=lease.get();
+        if(e.reload.machine().phase()==RegistryReconfiguration.Phase.COMPLETE)e.reload.machine().rearmSameStock(e.authenticated);
+        e.reloadRequested=true;return true;
     }
 
     /** Snapshot of the world owner's explicitly selected realm, not a client's reported location. */

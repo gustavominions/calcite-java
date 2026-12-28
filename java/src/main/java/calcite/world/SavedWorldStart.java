@@ -1186,6 +1186,23 @@ public final class SavedWorldStart implements AutoCloseable {
         return ManagedAnvilRealm.load(generator,base,settings,stockClockStart(),stockWeatherStart(),stockGameRules());
     }
 
+    /** Explicit cold local snapshot of one exact host-managed Anvil realm.
+     * The source and any rescue journal stay in place. Never accepts a live owner,
+     * provider pin, nested world, foreign namespace or pending native operation. */
+    public synchronized ManagedRealmSnapshot.Result snapshotManagedRealm(String owner,String dimension,
+            CompoundTag request)throws IOException {
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
+                ||stockClockSave!=null||rescue!=null)
+            throw new IOException("managed realm snapshot requires an idle cold stock save without an attached journal");
+        ManagedAnvilRealm.checkIdentity(owner,dimension);
+        if(realms.stream().anyMatch(r->r.name().equals(dimension)))
+            throw new IOException("managed world collides with a published dimension");
+        var folder=directory(dimensionPath(dimension),true);
+        ManagedAnvilRealm.verify(root,folder,request);
+        return ManagedRealmSnapshot.write(root,folder,dimension,request);
+    }
+
     /** Run once before any stock world, clock owner, or player is installed. */
     public synchronized void initializeStockSpawn(SurfaceAssets surfaces,CarverAssets carvers,Path facts,
             StockWorldGeneration.Structures structures,SavedChunkTicks ticks)throws IOException {

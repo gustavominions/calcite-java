@@ -182,6 +182,17 @@ final class LiveEmbeddedArrows {
         }
     }
     int count(){return rows.size();}
+    java.util.OptionalLong selectorCount(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){
+        long count=0;
+        for(var body:rows.values()){
+            if(!accessible.contains(body.column()))continue;
+            var p=body.pos;
+            var box=new calcite.game.Aabb(p.x()-.25,p.y(),p.z()-.25,p.x()+.25,p.y()+.5,p.z()+.25);
+            if(area!=null&&!area.matches(p,box))continue;
+            int match=tests.match(StockSelectorTags.read(body.original));if(match<0)return java.util.OptionalLong.empty();count+=match;
+        }
+        return java.util.OptionalLong.of(count);
+    }
     List<CompoundTag> save(ChunkPos column){
         return rows.values().stream().filter(a->a.column().equals(column)).map(Arrow::save).toList();
     }

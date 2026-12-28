@@ -42,6 +42,7 @@ final class LiveFireworks {
         final CompoundTag original;
         final Stack stack;
         final Legacy bodyRandom;
+        final StockSelectorTags selectorTags;
         int life, lifetime;
         double fallDistance;
         Integer attached;
@@ -51,6 +52,7 @@ final class LiveFireworks {
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.original=original;this.stack=stack;this.position=position;
             this.owner=calcite.game.EntityUuids.read(original.children().get("Owner"));
             this.velocity=velocity;this.life=life;this.lifetime=lifetime;
+            selectorTags=StockSelectorTags.read(original);
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
@@ -251,6 +253,16 @@ final class LiveFireworks {
     CompoundTag pluginSave(int id,UUID expected)throws IOException{
         var r=rockets.get(expected);
         return r==null||r.id!=id?null:r.save();
+    }
+    java.util.OptionalLong selectorCount(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){
+        long count=0;
+        for(var body:rockets.values()){
+            if(!accessible.contains(body.column()))continue;
+            var p=body.position;
+            if(area!=null&&!area.matches(p,new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125)))continue;
+            int match=tests.match(body.selectorTags);if(match<0)return java.util.OptionalLong.empty();count+=match;
+        }
+        return java.util.OptionalLong.of(count);
     }
     List<View> views(){return rockets.values().stream().map(Rocket::view).toList();}
     List<Event> events(){return List.copyOf(events);}

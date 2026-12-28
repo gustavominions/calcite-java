@@ -287,6 +287,64 @@ final class RescueJournalRotation implements AutoCloseable {
         return Map.of(path.getFileName().toString(),image);
     }
 
+    /**
+     * CAL-3049/CAL-3206: a large ordinary drained journal is checked in bounded
+     * views of its exact latest rows, retaining the same real header and level
+     * witness in each detached frame. No view is published or used for recovery.
+     * Validate the whole historical source first; an omitted, malformed or
+     * oversized record never becomes a clean-stop/prune receipt.
+     */
+    synchronized boolean checkpointStreamed(Path world,java.nio.channels.FileLock lease,String level,
+                                            long budget,long generation)throws IOException{
+        requireActive();
+        if(writingBase!=null||metadata.isEmpty()||size<=budget||budget<64*1024||!prefix.equals("journal"))return false;
+        checkCheckpointFile();
+        var expected=new LinkedHashMap<String,RescueJournalRetained.Expected>();
+        metadata.forEach((key,meta)->expected.put(key,expectation(meta)));
+        byte[] exact=file.committedSourceHash(size,activeFileKey);
+        if(exact==null)return false; // only an authenticated active descriptor may use this barrier
+        int bound=(int)Math.min(budget,8L<<20),individual=bound/2;
+        try(var retained=RescueJournalRetained.openCheckpoint(path,size,activeFileKey,activeHeader,expected,exact,individual)){
+            var levelRow=expected.containsKey("level.dat")?retained.checkpointRecord("level.dat"):null;
+            var rows=new ArrayList<RescueJournalFrames.Record>();
+            if(levelRow!=null)rows.add(levelRow);
+            long base=activeHeader.length+28+(levelRow==null?0:(RescueJournalWriter.frameBytes(List.of(levelRow))-28));
+            long used=base;
+            if(base>bound)return false;
+            for(var key:expected.keySet()){
+                if(key.equals("level.dat"))continue;
+                var row=retained.checkpointRecord(key);
+                long added=(RescueJournalWriter.frameBytes(List.of(row))-28);
+                if(base+added>bound)return false;
+                if(used+added>bound){
+                    if(!checkDetachedCheckpoint(world,lease,level,retained.tick(),rows))return false;
+                    rows.clear();if(levelRow!=null)rows.add(levelRow);
+                    used=base;
+                }
+                rows.add(row);used+=added;
+            }
+            if(!rows.isEmpty()&&!checkDetachedCheckpoint(world,lease,level,retained.tick(),rows))return false;
+            retained.verifySource();
+        }catch(RescueJournalRetained.CheckpointTooLarge|AnvilCompression.SizeLimit unsupported){return false;}
+        checkCheckpointFile();
+        // Exact owner hash, not an extent/CRC-only guess. Physical fences may
+        // take a long time; a replaced same-length source must still refuse.
+        try(var checked=RescueJournalRetained.open(path,size,activeFileKey,activeHeader,expected,exact)){
+            checked.verifySource();
+        }
+        checkCheckpointFile();prune(generation);
+        return true;
+    }
+
+    private boolean checkDetachedCheckpoint(Path world,java.nio.channels.FileLock lease,String level,long tick,
+            List<RescueJournalFrames.Record> rows)throws IOException{
+        byte[] frame=RescueJournalFrames.frame(new RescueJournalFrames.Batch(1,tick,rows));
+        byte[] view=new byte[Math.addExact(activeHeader.length,frame.length)];
+        System.arraycopy(activeHeader,0,view,0,activeHeader.length);
+        System.arraycopy(frame,0,view,activeHeader.length,frame.length);
+        return StockRescueReplay.durableCheckpoint(world,lease,level,Map.of(path.getFileName().toString(),view));
+    }
+
     private byte[] readCheckpointImage()throws IOException {
         checkCheckpointFile();
         try(var in=Files.newInputStream(path,NOFOLLOW_LINKS)){

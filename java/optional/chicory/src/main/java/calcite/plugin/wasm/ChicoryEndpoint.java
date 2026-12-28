@@ -169,6 +169,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         Backend(ChicoryEndpoint endpoint) { this.endpoint = endpoint; }
         @Override public int abiVersion() { return endpoint.abi; }
         @Override public boolean measureCallThreadCpu(){return endpoint.rawTimed;}
+        @Override public boolean rawTickBudget(){return endpoint.rawTimed;}
         @Override public int onLoad(CalciteV1.ContextToken token, CalciteV1Core core) {
             if (state != State.NEW) throw new IllegalStateException("module already loaded");
             int status = endpoint.guest(StraightLineProfile.LOAD,
@@ -427,7 +428,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
         try {
             if(rawTimed){
                 if(call.phase()==CalciteV1EndpointSession.Phase.CALL&&
-                        (call.kind()<0||call.kind()>2||call.token().scope()!=CalciteV1.Scope.GLOBAL.code()
+                        (call.kind()<0||call.kind()>2&&!(call.kind()==3&&core.rawTickBackstopNanos()>0)||call.token().scope()!=CalciteV1.Scope.GLOBAL.code()
                                 &&call.token().scope()!=CalciteV1.Scope.REGION.code()))
                     throw new IllegalStateException("unsupported raw-timed call scope");
                 // CAL-3233: do not reread the start when the store arms. The
@@ -436,6 +437,7 @@ public final class ChicoryEndpoint implements AutoCloseable {
                 rawStartedNanos=core.managedCallStartNanos();rawCpuStartedNanos=core.managedCallCpuStartNanos();
                 rawBudgetNanos=call.phase()==CalciteV1EndpointSession.Phase.CALL?10_000_000L:5_000_000_000L;
                 rawLimitNanos=Math.max(4*rawBudgetNanos,50_000_000L);
+                if(core.rawTickBackstopNanos()>0)rawLimitNanos=Math.min(rawLimitNanos,core.rawTickBackstopNanos());
                 checkRawDeadline();
             }
             long[] args = export.equals(StraightLineProfile.CALL)

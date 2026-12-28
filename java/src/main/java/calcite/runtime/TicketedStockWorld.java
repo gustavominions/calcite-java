@@ -662,6 +662,10 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
         check();
         return items==null?java.util.OptionalLong.empty():items.selectorLivingCount(family,publishedFullEntityCut(level),tags);
     }
+    @Override public java.util.OptionalLong selectorStockCount(String family,List<String> tags){
+        check();
+        return items==null?java.util.OptionalLong.empty():items.selectorStockCount(family,publishedFullEntityCut(level),tags);
+    }
     @Override public java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,StockResidentSelectorArea area){
         check();
         if(!spec.dimension().equals(dimension)||items==null)return java.util.OptionalLong.empty();
@@ -924,6 +928,16 @@ public final class TicketedStockWorld implements PreparedCohortService.TicketedW
             long count=0;
             for(var realm:dimensions.values()){
                 var n=realm.selectorLivingCount(family,tags);
+                if(n.isEmpty())return java.util.OptionalLong.empty();
+                count=Math.addExact(count,n.getAsLong());
+            }
+            return java.util.OptionalLong.of(count);
+        }
+        @Override public java.util.OptionalLong selectorStockCount(String family,List<String> tags){
+            check();if(!LiveItemEntities.stockSelectorFamily(family))return java.util.OptionalLong.empty();
+            long count=0;
+            for(var realm:dimensions.values()){
+                var n=realm.selectorStockCount(family,tags);
                 if(n.isEmpty())return java.util.OptionalLong.empty();
                 count=Math.addExact(count,n.getAsLong());
             }

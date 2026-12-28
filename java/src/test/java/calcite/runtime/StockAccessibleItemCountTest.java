@@ -391,7 +391,110 @@ public final class StockAccessibleItemCountTest {
             }
         }finally{clean(root);}
     }
+    private static CompoundTag nonLiving(String type,int number,double x,String...tags)throws Exception{
+        var id=new UUID(17890,number);var kind="minecraft:"+type;
+        var fields=new LinkedHashMap<String,Tag>(item(id,x,64,1).children());
+        fields.put("id",new StringTag(kind));fields.remove("Item");
+        fields.put("Rotation",new ListTag(5,List.of(new FloatTag(0),new FloatTag(0))));
+        switch(type){
+            case "item"->fields.put("Item",new CompoundTag(Map.of("id",new StringTag("minecraft:stone"),"count",new IntTag(1))));
+            case "experience_orb"->{fields.put("Value",new ShortTag((short)3));fields.put("Count",new IntTag(1));}
+            case "snowball"->fields.put("Item",StockItemData.toSavedPlay(new Stack(StockItemData.id(kind),1,List.of())));
+            case "firework_rocket"->{fields.put("Life",new IntTag(1));fields.put("LifeTime",new IntTag(50));
+                fields.put("FireworksItem",StockItemData.toSavedPlay(new Stack(StockItemData.id(kind),1,List.of())));}
+            default->throw new IllegalArgumentException();
+        }
+        if(tags.length>0)fields.put("Tags",new ListTag(8,Arrays.stream(tags).map(t->(Tag)new StringTag(t)).toList()));
+        return new CompoundTag(fields);
+    }
+    private static void nonlivingConditions()throws Exception{
+        var kinds=List.of("item","experience_orb","snowball","firework_rocket");
+        Path scratch=Files.createTempDirectory("selector-stock-nonliving");
+        try{
+            var root=Files.createDirectory(scratch.resolve("world"));SavedWorldStartTest.setUp(root);seedTerrain(root,OVERWORLD,-64);seedTerrain(root,DEEP,0);
+            var aDisk=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities"));
+            var bDisk=new ItemEntityAnvil(root.resolve("dimensions/fixture/deep/entities"));
+            var west=new ArrayList<CompoundTag>();var east=new ArrayList<CompoundTag>();var deep=new ArrayList<CompoundTag>();
+            for(int i=0;i<kinds.size();i++){
+                var kind=kinds.get(i);
+                west.add(nonLiving(kind,10*i+1,8.5,"every","one","one"));
+                east.add(nonLiving(kind,10*i+2,20.5));
+                deep.add(nonLiving(kind,10*i+3,8.5,"every"));
+            }
+            // Ordinary stationary arrow requires the real held matching stone.
+            for(var dimension:List.of(OVERWORLD,DEEP)){
+                var p=WEST;var doc=ChunkNbtDocument.createFull(p,dimension.equals(OVERWORLD)?-4:0);
+                var f=new LinkedHashMap<>(doc.tag().children());f.put("isLightOn",new ByteTag((byte)1));
+                var registry=VanillaWorldRegistries.v26_4_1();
+                var palette=new RuntimePalette(RuntimePalette.Kind.BLOCK_STATES,registry.blockStates().size(),0);
+                palette.set(8,0,8,registry.blockStates().decode(new StringTag("minecraft:stone")));
+                try(var file=AnvilRegionFile.open(root.resolve("dimensions/"+dimension.replace(':','/')+"/region"),0,0,false)){
+                    doc.withTag(new CompoundTag(f)).withSection(ChunkSectionNbt.create(4).withPalette(RuntimePalette.Kind.BLOCK_STATES,registry.blockStates(),palette))
+                            .writeTo(file,AnvilCompression.DEFLATE,77);
+                }
+            }
+            west.add(StockEmbeddedArrowSourceTest.row(801,null,new Vec3(8.5,64.25,8.5),15,0));
+            deep.add(StockEmbeddedArrowSourceTest.row(802,null,new Vec3(8.5,64.25,8.5),15,0));
+            aDisk.initializeIfAbsent(WEST,west,0,()->{});aDisk.initializeIfAbsent(EAST,east,0,()->{});bDisk.initializeIfAbsent(WEST,deep,0,()->{});
+            var generation=new AtomicInteger();var trace=new ArrayList<String>();int observations=0;
+            for(int cold=0;cold<2;cold++)try(var save=SavedWorldStart.open(root);var world=world(root,save,generation)){
+                world.bindItems(save,new AtomicInteger()::incrementAndGet);
+                var a=world.liveItems(OVERWORLD).orElseThrow();var b=world.liveItems(DEEP).orElseThrow();
+                for(var dim:List.of(OVERWORLD,DEEP))prepare(world.level(dim));
+                for(var at:accessible(world.level(OVERWORLD)))a.activate(at);
+                for(var at:accessible(world.level(DEEP)))b.activate(at);
+                eq(a.embeddedArrowViews().size(),1);eq(b.embeddedArrowViews().size(),1);
+                for(var kind:kinds){
+                    var player=player(OVERWORLD);
+                    for(var test:List.of(new String[]{"","3"},new String[]{",tag=every","2"},new String[]{",tag=!every","1"},
+                            new String[]{",tag=one,tag=every","1"},new String[]{",tag=","1"},new String[]{",tag=!","2"},
+                            new String[]{",sort=nearest,limit=2","2"},new String[]{",sort=furthest,distance=..10","1"},
+                            new String[]{",x=21,dx=-1,y=64,dy=0,z=8,dz=0","1"})){
+                        count(execute(world,player,"execute if entity @e[type="+kind+test[0]+"]",2,trace),"commands.execute.conditional.pass_count",Integer.parseInt(test[1]));
+                        observations++;
+                    }
+                    response(execute(world,player,"execute unless entity @e[type="+kind+",tag=missing]",2,trace),"commands.execute.conditional.pass");
+                    check(execute(world,player,"execute as @e[type="+kind+"] run say no",2,trace).isEmpty(),"new nonliving target authority");
+                    check(execute(world,player,"execute if entity @e[type="+kind+"] run say no",1,trace).isEmpty(),"new nonliving permission");
+                    check(execute(world,player,"execute if entity @e[type="+kind+",sort=random] run say no",2,trace).isEmpty(),"random draw owner");
+                }
+                count(execute(world,player(OVERWORLD),"execute if entity @e[type=arrow,tag=]",2,trace),"commands.execute.conditional.pass_count",2);
+                count(execute(world,player(OVERWORLD),"execute if entity @e[type=arrow,distance=..10]",2,trace),"commands.execute.conditional.pass_count",1);
+                b.unload(WEST);
+                for(var kind:kinds)check(world.selectorStockCount("minecraft:"+kind,List.of()).isEmpty(),"withdrawn nonliving cut");
+                b.activate(WEST);eq(world.selectorStockCount("minecraft:experience_orb",List.of("every")),OptionalLong.of(2));
+                eq(generation.get(),0);eq(trace,List.of());check(!a.pendingTransfers()&&!b.pendingTransfers(),"selector changed storage owner");
+            }
+            eq(aDisk.read(WEST).entities(),west);eq(aDisk.read(EAST).entities(),east);eq(bDisk.read(WEST).entities(),deep);
+            eq(observations,72);
+            System.out.println("ok: 5 admitted nonliving kinds, 14 physical roots, 76 exact bounded/ordered replies, two cold worlds, no target/RNG/ticket/write grants");
+        }finally{clean(scratch);}
+    }
+    private static void nonlivingMalformed()throws Exception{
+        Path root=Files.createTempDirectory("selector-stock-nonliving-malformed");
+        try{
+            var disk=new ItemEntityAnvil(root);var rows=new ArrayList<CompoundTag>();
+            var kinds=List.of("item","experience_orb","snowball","firework_rocket");
+            for(int i=0;i<kinds.size();i++){
+                var fields=new LinkedHashMap<>(nonLiving(kinds.get(i),199+i,8.5).children());
+                fields.put("Tags",new StringTag("wrong type"));rows.add(new CompoundTag(fields));
+            }
+            disk.initializeIfAbsent(WEST,rows,0,()->{});
+            try(var level=ResidentWaterFallTest.level(0);var held=level.holdSpawn(WEST)){
+                level.settleBetweenTicks();level.startWork(WEST,true);level.startWork(WEST,false);
+                var owner=ResidentWaterFallTest.residents(level,disk,true);
+                for(var kind:kinds){
+                    var family="minecraft:"+kind;eq(owner.selectorStockCount(family,Set.of(WEST),List.of()),OptionalLong.of(1));
+                    check(owner.selectorStockCount(family,Set.of(WEST),List.of("!missing")).isEmpty(),"malformed tag became absence "+kind);
+                    var area=StockResidentSelectorArea.resolve(Map.of("distance","..10"),new Vec3(8,64,8));
+                    check(owner.selectorResidentArea(family,Set.of(WEST),List.of(""),area).isEmpty(),"malformed spatial tag accepted "+kind);
+                }
+            }
+            eq(disk.read(WEST).entities(),rows);
+        }finally{clean(root);}
+    }
     public static void main(String[] args)throws Exception{
+        if(args.length==1&&args[0].equals("--nonliving")){nonlivingConditions();nonlivingMalformed();return;}
         if(args.length==1&&args[0].equals("--old-living-probe")){allLivingCounts(true);return;}
         if(args.length==1&&args[0].equals("--all-living")){allLivingCounts(false);uncertainLivingCounts();return;}
         if(args.length==1&&args[0].equals("--benchmark-index")){largeIndex(true);return;}
@@ -473,7 +576,6 @@ public final class StockAccessibleItemCountTest {
                 count(execute(world,player,"execute if entity @e[type=item,distance=..10]",2,trace),"commands.execute.conditional.pass_count",1);
                 count(execute(world,player,"execute if entity @e[type=pig,distance=..10]",2,trace),"commands.execute.conditional.pass_count",1);
                 for(String denied:List.of("execute as @e[type=item,distance=..10] run say no",
-                        "execute if entity @e[type=item,tag=some] run say no",
                         "execute if entity @e[type=item,sort=random] run say no",
                         "execute as @e[type=item] run say no","execute if entity @e[type=falling_block] run say no",
                         "execute as @e[type=pig,distance=..10] run say no",
@@ -517,7 +619,7 @@ public final class StockAccessibleItemCountTest {
                 eq(world.selectorPigCount(List.of()),OptionalLong.of(2));
             }
         }finally{clean(scratch);}
-        opaque();uncertainPigs();largeIndex(false);indexedMovement();allLivingCounts(false);uncertainLivingCounts();
+        opaque();uncertainPigs();largeIndex(false);indexedMovement();allLivingCounts(false);uncertainLivingCounts();nonlivingConditions();nonlivingMalformed();
         System.out.println("StockAccessibleItemCountTest: actual two-level FULL resident cuts, item and pig type/tag count/limit/Alive and redirected conditions, permission/refusals, pickup and pig death before retirement, withdrawal/re-admission, opaque/nested/malformed rows; no selector generation");
     }
 }

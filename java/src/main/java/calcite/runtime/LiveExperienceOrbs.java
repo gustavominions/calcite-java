@@ -18,6 +18,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
@@ -29,12 +30,13 @@ final class LiveExperienceOrbs {
     record Pickup(long serial,UUID uuid,int entity,int collector) {}
     private static final class Resident {
         final ExperienceOrb orb;final CompoundTag original;final float pitch;
+        final StockSelectorTags selectorTags;
         long admission,honeyLandings;
         boolean savedEscapeSeed,savedEscapeRetired;
         void retireSavedEscape(){if(savedEscapeSeed){savedEscapeSeed=false;savedEscapeRetired=true;}}
         double fallDistance;
         Resident(ExperienceOrb orb,CompoundTag original,float pitch){
-            this.orb=orb;this.original=original;this.pitch=pitch;
+            this.orb=orb;this.original=original;this.pitch=pitch;selectorTags=StockSelectorTags.read(original);
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
@@ -297,6 +299,15 @@ final class LiveExperienceOrbs {
     CompoundTag pluginSave(int id,UUID expected){
         var r=orbs.get(expected);
         return r==null||r.orb.id()!=id||r.orb.removed()?null:r.save();
+    }
+    java.util.OptionalLong selectorCount(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){
+        long count=0;
+        var bounds=area==null?null:area.box();
+        for(var r:bounds==null?orbs.values():candidates(bounds)){
+            if(r.orb.removed()||!accessible.contains(r.column())||area!=null&&!area.matches(r.orb.position(),r.orb.box()))continue;
+            int match=tests.match(r.selectorTags);if(match<0)return java.util.OptionalLong.empty();count+=match;
+        }
+        return java.util.OptionalLong.of(count);
     }
     List<View> views(){return orbs.values().stream().filter(r->!r.orb.removed()).map(LiveExperienceOrbs::view).toList();}
     private static View view(Resident resident){

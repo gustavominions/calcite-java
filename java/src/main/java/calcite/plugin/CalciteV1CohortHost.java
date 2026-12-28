@@ -55,6 +55,8 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     private final Map<String, Loaded> plugins = new LinkedHashMap<>();
     private final CalciteV1ConnectionPosts connectionPosts;
     private final CalciteV1GuestMailbox guestMail;
+    private final java.util.function.LongSupplier tickClock;
+    private final boolean realAnchor;
     private final CalciteV1InventoryClick.SnapshotSequence inventorySnapshots=new CalciteV1InventoryClick.SnapshotSequence(0);
     private calcite.plugin.CalciteV1ConfigurationChannels channels=new calcite.plugin.CalciteV1ConfigurationChannels();
     private long nextSubscription, now, lastTick = -1;
@@ -64,12 +66,19 @@ public final class CalciteV1CohortHost implements AutoCloseable {
     /** The caller owns the services and must use them on this thread. */
     public CalciteV1CohortHost(CalciteV1EndpointSession.Services services){this(services,null);}
     public CalciteV1CohortHost(CalciteV1EndpointSession.Services services,calcite.plugin.CalciteV1ConnectionPosts.Sink sink){
-        this(services,sink,System::nanoTime);
+        this(services,sink,System::nanoTime,true);
     }
     /** Existing owner only. Controlled clock for native mailbox fixture, not a guest setting. */
     CalciteV1CohortHost(CalciteV1EndpointSession.Services services,calcite.plugin.CalciteV1ConnectionPosts.Sink sink,
                         java.util.function.LongSupplier clock){
-        guestMail=new CalciteV1GuestMailbox(()->List.copyOf(plugins.keySet()),plugins::containsKey,clock);
+        this(services,sink,clock,false);
+    }
+    private CalciteV1CohortHost(CalciteV1EndpointSession.Services services,calcite.plugin.CalciteV1ConnectionPosts.Sink sink,
+                                java.util.function.LongSupplier clock,boolean realAnchor){
+        this.tickClock=clock;this.realAnchor=realAnchor;
+        guestMail=new CalciteV1GuestMailbox(()->List.copyOf(plugins.keySet()),plugins::containsKey,clock,id->{
+            var loaded=plugins.get(id);return loaded==null?null:loaded.module().session().rawTick();
+        });
         connectionPosts=new calcite.plugin.CalciteV1ConnectionPosts(()->channels,sink);
         this.services = Objects.requireNonNull(services);
     }
@@ -87,6 +96,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         try {
             module = CalciteV1ModuleSession.open(id, granted, features, factory,
                     new CalciteV1EventRegistration.Binding(nextSubscription, Map.of(),channels), services);
+            module.bindOptionalRawTickBudget(id,tickClock,realAnchor);
             module.session().bindConnectionPosts(connectionPosts);
             module.session().bindGuestMail(guestMail);
             var result = module.session().load(tick);
@@ -130,6 +140,7 @@ public final class CalciteV1CohortHost implements AutoCloseable {
         try {
             now = lastTick = tick;
             tickOpen = true;
+            for(var loaded:plugins.values()){var meter=loaded.module().session().rawTick();if(meter!=null)meter.begin(tick);}
             connectionPosts.drain(plugins::containsKey);
             var deliveries = new ArrayList<Delivery>();
             guestMail.drain(message->deliveries.add(call(message.recipient(),3,message.channel(),message.payload(),tick)));
@@ -201,7 +212,10 @@ public final class CalciteV1CohortHost implements AutoCloseable {
             if(guestMail.hasRegional())guestMail.discardRegional();
             tickOpen = false;
             return dispatch(TICK_END, tickFrame(gameTime), tick);
-        } finally { busy = false; }
+        } finally {
+            for(var loaded:plugins.values()){var meter=loaded.module().session().rawTick();if(meter!=null)meter.end();}
+            busy = false;
+        }
     }
 
     /** Dispatch a trusted, pre-encoded NBT frame for a read-only global built-in. */

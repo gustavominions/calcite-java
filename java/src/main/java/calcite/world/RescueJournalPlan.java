@@ -628,6 +628,14 @@ final class RescueJournalPlan {
         throw new IOException("unsupported stock journal key");
     }
 
+    static void validateCheckpointRecord(int kind,String key,byte[] bytes)throws IOException{
+        if(kind!=FILE_RECORD)throw new IOException("non-file record at drained checkpoint");
+        var target=target(key);
+        if(target.kind==Kind.TERRAIN&&bytes.length==0)
+            throw new IOException("ordinary drained checkpoint cannot attest deleted terrain");
+        validate(target,bytes);
+    }
+
     private static void validate(Target target,byte[] bytes)throws IOException{
         validate(target,bytes,null);
     }

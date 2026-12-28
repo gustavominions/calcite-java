@@ -33,11 +33,13 @@ final class LiveSnowballs {
         final boolean noGravity;
         final int frozenTicks;
         final Legacy bodyRandom;
+        final StockSelectorTags selectorTags;
         Vec3 pos,velocity;float yaw,pitch;int age;
         boolean inWater,leftOwner;
         Ball(int id,UUID uuid,UUID owner,CompoundTag original,Stack stack,Vec3 pos,Vec3 velocity,Legacy bodyRandom){
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.owner=owner;this.original=original;this.stack=stack;
             this.pos=pos;this.velocity=velocity;
+            selectorTags=StockSelectorTags.read(original);
             noGravity=EntityNumbers.byteOr(original.children().get("NoGravity"),0)!=0;
             // ThrownItem.load_onto keeps the synced raw int; Body.load_from saves only positives.
             frozenTicks=EntityNumbers.intOr(original.children().get("TicksFrozen"),0);
@@ -275,6 +277,16 @@ final class LiveSnowballs {
     CompoundTag pluginSave(int id,UUID expected)throws IOException{
         var r=balls.get(expected);
         return r==null||r.id!=id?null:r.save();
+    }
+    java.util.OptionalLong selectorCount(Set<ChunkPos> accessible,StockSelectorTags.Tests tests,StockResidentSelectorArea area){
+        long count=0;
+        for(var body:balls.values()){
+            if(!accessible.contains(body.column()))continue;
+            var p=body.pos;
+            if(area!=null&&!area.matches(p,new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125)))continue;
+            int match=tests.match(body.selectorTags);if(match<0)return java.util.OptionalLong.empty();count+=match;
+        }
+        return java.util.OptionalLong.of(count);
     }
     List<View> views(){
         if(cachedViews==null)cachedViews=balls.values().stream().map(Ball::view).toList();

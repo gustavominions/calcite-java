@@ -124,6 +124,14 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
     private CalciteV1GuestMailbox guestMail;
     void bindGuestMail(CalciteV1GuestMailbox mail){require(State.NEW);guestMail=Objects.requireNonNull(mail);}
     public void bindConnectionPosts(CalciteV1ConnectionPosts posts){require(State.NEW);connectionPosts=Objects.requireNonNull(posts);}
+    private boolean measureCpu;
+    private CalciteV1RawTickMeter rawTick;
+    private java.util.function.Consumer<CalciteV1Core> rawFault;
+    void bindMeasuredCpu(boolean enabled){require(State.NEW);measureCpu=enabled;}
+    void bindRawTickMeter(CalciteV1RawTickMeter meter,java.util.function.Consumer<CalciteV1Core> fault){
+        require(State.NEW);rawTick=Objects.requireNonNull(meter);rawFault=Objects.requireNonNull(fault);
+    }
+    CalciteV1RawTickMeter rawTick(){return rawTick;}
     private byte[] targets = EMPTY;
     private CalciteV1EventRegistration.Plan plan;
     private CalciteV1Registry.Stage registryView;
@@ -144,6 +152,15 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         this.registration = Objects.requireNonNull(registration);
         this.hooks = Objects.requireNonNull(hooks);
         this.services = services;
+    }
+
+    private int finishRaw(CalciteV1RawTickMeter meter,long began,int status,CalciteV1Core core){
+        if(meter!=null&&meter.finish(began,System.nanoTime())&&status>=0){
+            // The actual callback used up the shared wall budget. No proposals from it commit.
+            core.lastError(String.format(java.util.Locale.ROOT,"%.6f ms / 10 ms",meter.spent()/1e6));
+            rawFault.accept(core);return -15;
+        }
+        return status;
     }
 
     public State state() { checkOwner(); return state; }
@@ -275,6 +292,8 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 ||!new CalciteV1.Handle(target).isKind(16)||input.length>MAX_INPUT)
             throw new IllegalArgumentException("invalid command suggestion owner");
         if(serial>=0xff_ffffL*0xffff_ffffL){retire();throw new IllegalStateException("plugin context token space exhausted");}
+        var meter=rawTick!=null&&rawTick.active(tick)?rawTick:null;
+        if(meter!=null&&meter.hardSpent())return new Result(-15,EMPTY,List.of());
         long sequence=serial++;
         var token=CalciteV1.ContextToken.make(scope,false,(int)(sequence%0xff_ffffL)+1,sequence/0xff_ffffL+1);
         var invocation=new CalciteV1.Invocation(token,granted,features);
@@ -284,15 +303,19 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                 ?services.worldLifecycle().directory().get():services.worldBlocks()!=null?services.worldBlocks().directory():null;
         var admission=global?null:new CalciteV1AdmissionView(region,null);
         long beganNanos=System.nanoTime();
+        long cpuBegan=measureCpu?CalciteV1Core.currentThreadCpuNanos():-1;
+        long rawBegan=meter==null?0:meter.sample(beganNanos);
         inCall=true;
         try(var permissions=services==null?null:services.permissions().begin(invocation,plugin);
             var core=CalciteV1Core.serviceLoan(invocation,plugin,input,targets,null,
                     permissions==null?null:permissions.records(),null,null,worldView,players,admission,false,null)){
-            core.bindManagedCallStart(beganNanos);
+            core.bindManagedCallStart(beganNanos,cpuBegan);
+            if(meter!=null)core.bindRawTickBackstop(meter.remainingBackstop());
             core.bindReadOnlySuggestion();
             if(services!=null)core.bindLanguage(services.language());
             if(registryView!=null)core.bindRegistry(registryView);
             int status=hooks.call().invoke(new Invocation(Phase.CALL,token,1,target,input.length),core);
+            status=finishRaw(meter,rawBegan,status,core);
             return new Result(status,status>=0?core.output():EMPTY,core.logs());
         }catch(RuntimeException|Error failure){
             retire();releaseServices(true);throw failure;
@@ -719,6 +742,10 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         }
         var scope = region != null && region.admission() != null && region.admission().net() != null
                 ? CalciteV1.Scope.NET : region == null || region.global() ? CalciteV1.Scope.GLOBAL : CalciteV1.Scope.REGION;
+        var meter=phase==Phase.CALL&&kind>=0&&kind<=3&&scope!=CalciteV1.Scope.NET
+                &&rawTick!=null&&rawTick.active(tick)?rawTick:null;
+        // Skipped calls never enter the guest or accrue another fault.
+        if(meter!=null&&meter.hardSpent())return new Result(-15,EMPTY,List.of());
         long sequence = serial++;
         var token = CalciteV1.ContextToken.make(scope, phase == Phase.LOAD,
                 (int)(sequence % 0xff_ffffL) + 1, sequence / 0xff_ffffL + 1);
@@ -732,6 +759,8 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
         if (services != null && services.worldBlocks() != null)
             services.worldBlocks().settleChunkRecords(services.data());
         long beganNanos=System.nanoTime();
+        long cpuBegan=measureCpu?CalciteV1Core.currentThreadCpuNanos():-1;
+        long rawBegan=meter==null?0:meter.sample(beganNanos);
         inCall = true;
         try (var permissions = services == null ? null : services.permissions().begin(invocation, plugin);
              var data = services == null ? null : openData(invocation,input);
@@ -752,7 +781,8 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
                      tasks==null?null:tasks.records(), worldView,
                      region==null?null:region.players(), region==null?null:region.admission(),
                      region!=null && region.edits()!=null, region==null?null:region.edits())) {
-            core.bindManagedCallStart(beganNanos);
+            core.bindManagedCallStart(beganNanos,cpuBegan);
+            if(meter!=null)core.bindRawTickBackstop(meter.remainingBackstop());
             if (services != null && phase != Phase.LOAD) core.bindLanguage(services.language());
             if (scope!=CalciteV1.Scope.NET && phase==Phase.CALL && connectionPosts!=null)core.bindConnectionPosts(connectionPosts);
             if(phase==Phase.CALL&&guestMail!=null)core.bindGuestMail(guestMail.stage(plugin));
@@ -768,6 +798,7 @@ public final class CalciteV1EndpointSession implements AutoCloseable {
             var custom = services == null || services.customEvents() == null ? null : services.customEvents().stage(plugin);
             if (custom != null) core.bindCustomEvents(custom, services.customEvents().fire());
             int status = hook.invoke(new Invocation(phase, token, kind, target, input.length), core);
+            status=finishRaw(meter,rawBegan,status,core);
             if (phase == Phase.UNLOAD && status == CalciteV1.UNSUPPORTED) status = CalciteV1.OK;
             if (lifecycle != null) {
                 var batch = lifecycle.finish(status >= 0);

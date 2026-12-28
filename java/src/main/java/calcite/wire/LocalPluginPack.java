@@ -95,13 +95,14 @@ public final class LocalPluginPack implements AutoCloseable {
     }
     /** Native update_plugin_resource_pack: remove only that offer; push the
      * replacement (optional) after the new Play Login packet. */
-    synchronized List<byte[]> refreshPackets(Optional<ConfigurationPackets.ResourcePackOffer> previous)throws IOException{
+    record ListenerTransition(Optional<ConfigurationPackets.ResourcePackOffer> current,List<byte[]> packets){}
+    synchronized ListenerTransition refreshPackets(Optional<ConfigurationPackets.ResourcePackOffer> previous)throws IOException{
         var next=currentOffer();
-        if(previous.equals(next))return List.of();
+        if(previous.equals(next))return new ListenerTransition(next,List.of());
         var packets=new ArrayList<byte[]>(2);
         previous.ifPresent(old->packets.add(ConfigurationPackets.writeResourcePackPop(MinecraftProtocol.State.PLAY,Optional.of(old.id()))));
         if(next.isPresent())packets.add(ConfigurationPackets.writeResourcePackOffer(MinecraftProtocol.State.PLAY,next.orElseThrow()));
-        return List.copyOf(packets);
+        return new ListenerTransition(next,List.copyOf(packets));
     }
 
     /** Binding precedes any accepts; this object's publication belongs to

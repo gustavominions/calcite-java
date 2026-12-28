@@ -277,7 +277,7 @@ public final class StockExecuteCommand {
     private static Optional<PlainResidentCount> plainResidentCount(String token){
         if(!token.startsWith("@e[")||!token.endsWith("]"))return Optional.empty();
         String family=null;
-        boolean limited=false;
+        boolean limited=false,sorted=false;
         int limit=Integer.MAX_VALUE;
         var tags=new ArrayList<String>();
         var spatial=new LinkedHashMap<String,String>();
@@ -288,17 +288,21 @@ public final class StockExecuteCommand {
             if(key.equals("type")&&family==null){
                 if(value.startsWith(":"))value="minecraft"+value;
                 if(value.startsWith("minecraft:"))value=value.substring("minecraft:".length());
-                if(!value.equals("item")&&LiveResidentMobs.type("minecraft:"+value)==null)return Optional.empty();
+                if(!LiveItemEntities.stockSelectorFamily("minecraft:"+value))return Optional.empty();
                 family=value;
             }else if(key.equals("limit")&&!limited&&value.matches("[0-9]+")){
                 try{limit=Integer.parseInt(value);}catch(NumberFormatException invalid){return Optional.empty();}
                 if(limit<=0)return Optional.empty();
                 limited=true;
+            }else if(key.equals("sort")&&!sorted&&Set.of("arbitrary","nearest","furthest").contains(value)){
+                // This route returns a count, never entity IDs. These three
+                // orderings cannot change count/limit; random is still unowned.
+                sorted=true;
             }else if(key.equals("tag")&&value.matches("!?[a-zA-Z0-9_.+-]*"))tags.add(value);
             else if(RESIDENT_SPATIAL.contains(key)&&spatial.putIfAbsent(key,value)==null){}
             else return Optional.empty();
         }
-        if(family==null||family.equals("item")&&!tags.isEmpty())return Optional.empty();
+        if(family==null)return Optional.empty();
         if(!spatial.isEmpty())StockResidentSelectorArea.resolve(spatial,new Vec3(0,0,0));
         return Optional.of(new PlainResidentCount(family,limit,List.copyOf(tags),Map.copyOf(spatial)));
     }
@@ -488,7 +492,7 @@ public final class StockExecuteCommand {
                                 if(world==null)throw new IllegalArgumentException();
                                 var query=resident.orElseThrow();
                                 var countAll=query.spatial.isEmpty()?
-                                        (query.family.equals("item")?world.selectorItemCount():world.selectorLivingCount("minecraft:"+query.family,query.tags)):
+                                        world.selectorStockCount("minecraft:"+query.family,query.tags):
                                         world.selectorResidentArea(c.dimension,"minecraft:"+query.family,query.tags,
                                                 StockResidentSelectorArea.resolve(query.spatial,c.pos));
                                 if(countAll.isEmpty())throw new IllegalArgumentException("incomplete stock resident selector cut");

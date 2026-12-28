@@ -389,10 +389,13 @@ public final class LoginConfigurationSession {
             return base==this||base!=null&&localPack!=null&&base.localPack==localPack&&base.checkedVanilla==checkedVanilla
                     &&base.knownRegistryPackets==knownRegistryPackets&&base.tags==tags&&base.opening==opening;
         }
-        private List<byte[]> pendingLocalPackPackets()throws IOException{
-            if(localPack==null)return List.of();
+        private record LocalPackAdvance(Configuration configuration,List<byte[]> packets){}
+        private LocalPackAdvance advanceLocalPack()throws IOException{
+            if(localPack==null)return new LocalPackAdvance(this,List.of());
             var previous=resourcePack==null?Optional.<ConfigurationPackets.ResourcePackOffer>empty():Optional.of(ConfigurationPackets.readResourcePackOffer(resourcePack));
-            return localPack.refreshPackets(previous);
+            // Offer bytes and new baseline belong to the same atomic artifact snapshot.
+            var transition=localPack.refreshPackets(previous);
+            return new LocalPackAdvance(new Configuration(this,localPack,transition.current()),transition.packets());
         }
         private PlayIds playIds(){return dimensionIds==null&&damageIds==null?null:new PlayIds(dimensionIds,damageIds);}
         public boolean supportsSameStockReload(){return checkedVanilla!=null&&!biomeIdsBound&&!blockTagsBound&&damageIds==null
@@ -615,11 +618,19 @@ public final class LoginConfigurationSession {
         public RegistryReconfiguration bindSameStockRegistry(Configuration original){
             if(channel.secureChat||channel.stockConfiguration==null||!channel.stockConfiguration.sameBoundStock(original)||!channel.stockConfiguration.supportsSameStockReload())
                 throw new IllegalStateException("not the admitted unmodified vanilla registry");
-            return channel.bindRegistryReload(channel.stockConfiguration);
+            var machine=channel.bindRegistryReload(channel.stockConfiguration);
+            machine.allowRepeatSameStock();return machine;
         }
-        /** Compare the actual verified admission's previous offer to the current local artifact owner. */
+        /** Advance the actual verified listener's previous stock offer only
+         * on a completed owner leg. A failed egress closes this connection;
+         * it can never use a partially published baseline for a later leg. */
         public List<byte[]> pendingLocalPackPackets()throws IOException{
-            return channel.stockConfiguration==null?List.of():channel.stockConfiguration.pendingLocalPackPackets();
+            var machine=channel.reload;
+            if(machine==null)throw new IllegalStateException("no verified stock registry leg");
+            machine.requireCompletedStockOwner();
+            var advance=channel.stockConfiguration.advanceLocalPack();
+            channel.stockConfiguration=advance.configuration();
+            return advance.packets();
         }
         public byte[] receive() throws IOException { return channel.receive(); }
         public void send(byte[] body) throws IOException { channel.send(body); }

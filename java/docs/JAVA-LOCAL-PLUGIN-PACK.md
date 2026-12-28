@@ -67,7 +67,7 @@ a specific old UUID pop (not remove-all), and optional replacement push
 before difficulty/abilities. Removal emits no push. The old URL is retired.
 The player's phase, entity, and inventory remain on the old verified session.
 
-This is an in-process, one-shot stock listener replacement, not native hot
+This is an in-process stock listener replacement, not native hot
 restart/socket handoff. A cold successor still uses its explicit startup
 arguments; to make the replacement its initial artifact the operator must
 start with the new pin rather than the old one.
@@ -75,7 +75,9 @@ start with the new pin rather than the old one.
 `StockLocalPackRefreshTcpTest` exercises real encrypted play, same listener
 HTTP downloads, changed and removed artifacts, wrong SHA/stale candidate
 refusals, exact targeted pop and optional push, waiting initial admission
-with the new hash, final admission without an offer, 98 exact resent chunk
+with the new hash, a second reconfiguration on the SAME verified socket
+removing that offer, repeated brand/mod metadata accepted in both new epochs,
+final admission without an offer, 98 exact resent chunk
 bodies and three player saves.
 
 Native #1752 remains partial: no hot socket adoption, loaded/custom block

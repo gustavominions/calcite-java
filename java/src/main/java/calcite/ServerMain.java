@@ -36,6 +36,7 @@ public final class ServerMain {
         Reads local manifests only; never downloads, installs or writes update settings.
         Local resource pack: --pack-resource-folder LOCAL_FOLDER NEW_LOCAL_ZIP
         Local plugin bundle: --pack-plugin LOCAL_FOLDER NEW_LOCAL_CALCITE_BUNDLE
+        Cold managed-world snapshot: --snapshot-managed-world WORLD OWNER:PATH DIMENSION_TYPE GENERATOR SEED
         Local directory structural preflight: --inspect-plugin-upload LOCAL_CALCITE
         Creates a new bounded local ZIP, never overwrites or automatically serves it.
         Saved map: java -jar calcite-java.jar --render WORLD [--view blocks|biomes|heights]
@@ -192,6 +193,7 @@ public final class ServerMain {
             return OnlineServer.run(Arrays.copyOfRange(args,1,args.length));
         if(args.length==1&&(args[0].equals("--help")||args[0].equals("-h"))){System.out.print(HELP);return 0;}
         if(args.length>0&&args[0].equals("--check-world"))return checkWorld(args);
+        if(args.length>0&&args[0].equals("--snapshot-managed-world"))return calcite.world.ManagedRealmSnapshot.run(args);
         if(args.length>0&&args[0].equals("--release-plan"))return calcite.world.ReleasePlan.run(args);
         if(args.length>0&&args[0].equals("--pack-resource-folder"))return calcite.world.LocalResourcePackBuilder.run(args);
         if(args.length>0&&args[0].equals("--pack-plugin"))return calcite.world.LocalPluginBundleBuilder.run(args);

@@ -40,6 +40,12 @@ public final class StockLocalPackRefreshTcpTest {
         }
         check(Arrays.equals(c.read(),ConfigurationPackets.finish()),"fresh CONFIG finish");c.send(ConfigurationPackets.acceptedFinish());return c;
     }
+    static void sameDebug(SavedWorldTcpAdmissionTest.Client c)throws Exception{
+        // Identical metadata in each fresh configuration epoch is valid.
+        c.send(ConfigurationPackets.writeBrand(PacketRegistry.Direction.SERVERBOUND,"same listener brand"));
+        c.send(ConfigurationPackets.writeCustomPayload(MinecraftProtocol.State.CONFIGURATION,PacketRegistry.Direction.SERVERBOUND,"minecraft:mod_list",
+                new PacketWriter().varInt(1).string("test:mod",256).varInt(1).string("key:v",64).string("same",128).toByteArray()));
+    }
     static Frame rejoined(SavedWorldTcpAdmissionTest.Client c,Frame initial,Optional<ConfigurationPackets.ResourcePackOffer> next)throws Exception{
         c.send(ConfigurationPackets.acceptedFinish());
         var resumed=new Frame();byte[] login=c.read();eq(name(login),"login");resumed.accept(login,c);
@@ -122,20 +128,22 @@ public final class StockLocalPackRefreshTcpTest {
                     check(Arrays.equals(download(address,next.sha1(),200),Files.readAllBytes(next.archive())),"new GET");download(address,old.sha1(),404);
                     var waiting=arrivals.submit(()->{var b=joinPack(sb,listener,B,Optional.of(updated));configuredB.set(true);return b;});
                     check(joiningB.await(5,TimeUnit.SECONDS),"new verification occurred");configureAgain(a);check(!configuredB.get(),"initial configuration held");
-                    rejoined(a,initial,Optional.of(updated));var b=waiting.get(15,TimeUnit.SECONDS);var initialB=readView(b);
-                    sa.shutdownOutput();SavedWorldTcpAdmissionTest.until(()->present.get().equals(Set.of(B.id()))&&ready.contains(B.id()));
-                    want.set(2);start(b,initialB);eq(committed.get(),2);check(pack.currentOffer().isEmpty(),"removed offer");
-                    configureAgain(b);rejoined(b,initialB,Optional.empty());download(address,next.sha1(),404);
+                    sameDebug(a);
+                    var resumed=rejoined(a,initial,Optional.of(updated));var b=waiting.get(15,TimeUnit.SECONDS);readView(b);
+                    sb.shutdownOutput();SavedWorldTcpAdmissionTest.until(()->present.get().equals(Set.of(A.id())));
+                    want.set(2);start(a,resumed);eq(committed.get(),2);check(pack.currentOffer().isEmpty(),"removed offer");
+                    configureAgain(a);sameDebug(a);var second=rejoined(a,resumed,Optional.empty());eq(second.entity,initial.entity);eq(second.warp,initial.warp+2);
+                    download(address,next.sha1(),404);
                     try(var sc=new Socket()){
                         var c=joinPack(sc,listener,C,Optional.empty());readView(c);sc.shutdownOutput();
                     }
-                    sb.shutdownOutput();
+                    sa.shutdownOutput();
                 }catch(Exception|AssertionError failed){stop.set(true);throw new AssertionError("actual pack refresh failed "+drive.get(30,TimeUnit.SECONDS).exits(),failed);}
                 finally{stop.set(true);}
                 var result=drive.get(30,TimeUnit.SECONDS);
                 check(result.exits().stream().filter(x->x.player().isPresent()).count()==3&&result.exits().stream().allMatch(x->x.failure().isEmpty()&&(x.player().isEmpty()||x.saved())),"healthy saves "+result.exits());
             }
-            System.out.println("actual local pinned pack rotation and removal: same verified player + 98 exact chunk frames, specific old UUID pop then optional new SHA/URL push, old URL retired, held fresh login receives new hash, final login no offer; three healthy saves");
+            System.out.println("actual local pinned pack rotation and removal over two legs of SAME verified player + 98 exact chunk frames, specific old UUID pop then optional new SHA/URL push, old URL retired, held fresh login receives new hash, final login no offer; three healthy saves");
         }finally{try(var paths=Files.walk(temp)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

@@ -311,6 +311,7 @@ public final class LiveItemEntities {
         final int entity;
         final UUID uuid;
         final CompoundTag original;
+        final StockSelectorTags selectorTags;
         final DroppedItem data;
         CompoundTag trackedStack;
         CompoundTag actualSource,trackedSource;
@@ -330,6 +331,7 @@ public final class LiveItemEntities {
         Item(int entity, UUID uuid, CompoundTag original, DroppedItem data, Vec3 position, Vec3 velocity,
              ResidentRotation rotation, boolean noGravity, boolean ground, WorldgenRandom.Legacy bodyRandom) {
             this.entity=entity; this.uuid=uuid; this.original=original; this.data=data;
+            selectorTags=StockSelectorTags.read(original);
             this.trackedStack=data.stack();
             this.position=position; this.velocity=velocity; this.rotation=rotation; this.noGravity=noGravity; this.ground=ground;this.bodyRandom=bodyRandom;
             fallDistance=switch(original.children().get("fall_distance")){
@@ -1267,16 +1269,32 @@ public final class LiveItemEntities {
         String name=family.substring("minecraft:".length());
         return completeSelectorCut(accessible,name)?mobs.selectorLivingCount(family,accessible,tags):java.util.OptionalLong.empty();
     }
+    static boolean stockSelectorFamily(String family){
+        return LiveResidentMobs.type(family)!=null||switch(family){
+            case "minecraft:item","minecraft:experience_orb","minecraft:snowball","minecraft:firework_rocket","minecraft:arrow"->true;
+            default->false;
+        };
+    }
+    java.util.OptionalLong selectorStockCount(String family,Set<ChunkPos> accessible,List<String> tags){
+        if(family.equals("minecraft:item")&&tags.isEmpty())return selectorItemCount(accessible);
+        if(LiveResidentMobs.type(family)!=null)return selectorLivingCount(family,accessible,tags);
+        return selectorResidentArea(family,accessible,tags,null);
+    }
     java.util.OptionalLong selectorResidentArea(String family,Set<ChunkPos> accessible,List<String> tags,StockResidentSelectorArea area){
         check();
-        if(!family.equals("minecraft:item")){
-            if(LiveResidentMobs.type(family)==null||!completeSelectorCut(accessible,family.substring("minecraft:".length())))
-                return java.util.OptionalLong.empty();
-            return mobs.selectorLivingArea(family,accessible,tags,area);
+        if(!stockSelectorFamily(family)||!completeSelectorCut(accessible,family.substring("minecraft:".length())))
+            return java.util.OptionalLong.empty();
+        if(LiveResidentMobs.type(family)!=null)return area==null?mobs.selectorLivingCount(family,accessible,tags):
+                mobs.selectorLivingArea(family,accessible,tags,area);
+        var predicate=new StockSelectorTags.Tests(tags);
+        switch(family){
+            case "minecraft:experience_orb":return orbs.selectorCount(accessible,predicate,area);
+            case "minecraft:snowball":return snowballs.selectorCount(accessible,predicate,area);
+            case "minecraft:firework_rocket":return fireworks.selectorCount(accessible,predicate,area);
+            case "minecraft:arrow":return arrows.selectorCount(accessible,predicate,area);
+            default:break;
         }
-        if(!tags.isEmpty()||!completeSelectorCut(accessible,"item"))return java.util.OptionalLong.empty();
-        long count=0;
-        var bounds=area.box();
+        long count=0;var bounds=area==null?null:area.box();
         if(bounds!=null){
             var lo=ChunkPos.containing(bounds.minX()-.125,bounds.minZ()-.125);
             var hi=ChunkPos.containing(bounds.maxX()+.125,bounds.maxZ()+.125);
@@ -1284,14 +1302,22 @@ public final class LiveItemEntities {
             if(cells<=itemColumns.size()){
                 for(int x=lo.x();x<=hi.x();x++)for(int z=lo.z();z<=hi.z();z++){
                     var at=new ChunkPos(x,z);if(!accessible.contains(at))continue;
-                    for(var item:inColumn(at))if(!item.data.removed()&&area.matches(item.position,box(item.position)))count++;
+                    for(var item:inColumn(at)){
+                        int match=selectorMatch(item,predicate,area);if(match<0)return java.util.OptionalLong.empty();count+=match;
+                    }
                 }
                 return java.util.OptionalLong.of(count);
             }
         }
         for(var group:itemColumns.entrySet())if(accessible.contains(group.getKey()))
-            for(var item:group.getValue().values())if(!item.data.removed()&&area.matches(item.position,box(item.position)))count++;
+            for(var item:group.getValue().values()){
+                int match=selectorMatch(item,predicate,area);if(match<0)return java.util.OptionalLong.empty();count+=match;
+            }
         return java.util.OptionalLong.of(count);
+    }
+    private static int selectorMatch(Item item,StockSelectorTags.Tests tests,StockResidentSelectorArea area){
+        if(item.data.removed()||area!=null&&!area.matches(item.position,box(item.position)))return 0;
+        return tests.match(item.selectorTags);
     }
     private boolean completeSelectorCut(Set<ChunkPos> accessible,String family){
         if(selectorRiderUncertainty&&!accessible.isEmpty())return false;

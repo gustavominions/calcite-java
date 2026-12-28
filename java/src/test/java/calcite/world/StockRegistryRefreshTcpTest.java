@@ -81,7 +81,7 @@ public final class StockRegistryRefreshTcpTest{
     }
     static void verify(Frame initial,Frame resumed,int permission,Set<UUID> roster,byte[] currentBoard)throws Exception{
         eq(resumed.entity,initial.entity);eq(resumed.warp,initial.warp+1);eq(resumed.slot,initial.slot);eq(resumed.chunks,initial.chunks);
-        eq(initial.permission,0);eq(resumed.permission,permission);eq(Set.copyOf(resumed.roster),roster);
+        eq(resumed.permission,permission);eq(Set.copyOf(resumed.roster),roster);
         check(resumed.roster.size()==roster.size(),"unique roster");check(Arrays.equals(resumed.commands,CommandTreePacket.write(calcite.command.StockCommandTree.player(permission))),"current permission tree");
         check(!resumed.fresh&&Arrays.equals(resumed.inventory,initial.inventory)&&Arrays.equals(resumed.board,currentBoard),"current board and inventory");
     }
@@ -96,7 +96,7 @@ public final class StockRegistryRefreshTcpTest{
                     public void onLoad(PluginContext c){
                         generation=c.read(saved).map(b->Integer.parseInt(new String(b,StandardCharsets.UTF_8))).orElse(0)+1;
                         c.write(saved,Integer.toString(generation).getBytes(StandardCharsets.UTF_8));
-                        c.registerPermission("fixture.probe",generation==3?0:4);
+                        c.registerPermission("fixture.probe",generation==4?0:4);
                         c.subscribe("fixture_probe",PluginContext.Priority.NORMAL,ctx->ctx.log("probe "+generation));
                         c.log("load "+generation);
                     }
@@ -119,6 +119,7 @@ public final class StockRegistryRefreshTcpTest{
         var logs=new CopyOnWriteArrayList<String>();
         try(var host=new PluginHost(dir.resolve("plugin-data"),Set.of("fixture"),logs::add,Duration.ofSeconds(1),5,Duration.ofSeconds(10))){
             host.loadTrusted(pluginJar(dir));var old=host.localOwner("fixture");host.bindPermissions(id->0,null);
+            var generation=new AtomicReference<java.util.function.BooleanSupplier>(old);
             check(old.getAsBoolean()&&!host.hasPermission(A.id(),"fixture.probe"),"first owner and limited permission");
             StockWorldInitializer.createFlat(world,assets,42);seed(world);var registry=PinnedVanillaRegistrySnapshot.load(assets.resolve("registry-wire-779.bin"));
             var pub=new LiveBlockPublications();var rate=new TickRate();rate.setRate(40);
@@ -128,7 +129,7 @@ public final class StockRegistryRefreshTcpTest{
             var effects=new PlayerEffectPresentation.Snapshot(List.of(),List.of(),new PlayerEffectPresentation.Appearance(false,false,List.of(),null));
             var asked=new AtomicBoolean();var stop=new AtomicBoolean();var epoch=new AtomicBoolean();var seq=new ConcurrentHashMap<UUID,Long>();
             var partial=new AtomicBoolean();var partialObserved=new AtomicBoolean();var swapped=new AtomicInteger();
-            var pending=new AtomicBoolean();var ready=ConcurrentHashMap.<UUID>newKeySet();
+            var pending=new AtomicBoolean();var present=new AtomicReference<Set<UUID>>(Set.of());var ready=ConcurrentHashMap.<UUID>newKeySet();
             var secondVerified=new CountDownLatch(1);var secondConfigured=new AtomicBoolean();var auth=new AtomicInteger();var placements=new AtomicReference<RegionScheduler.Placement>();
             var status=new WireServer.Status(1,0,"stock registry fixture",List.of(),Optional.empty(),false,"");
             byte[] firstBoard=board("initial"),nextBoard=board("live");
@@ -145,11 +146,12 @@ public final class StockRegistryRefreshTcpTest{
                 public boolean requiresFullStockRegistryRoster(){return true;}
                 public boolean prepareSameStockRegistryRefresh(List<PreparedCohortService.Player> roster){
                     eq(roster.stream().map(PreparedCohortService.Player::id).collect(java.util.stream.Collectors.toSet()),Set.of(A.id(),B.id()));
-                    check(old.getAsBoolean(),"old instance exists before actual owner cut");
+                    var previous=generation.get();check(previous.getAsBoolean(),"old instance exists before actual owner cut");
                     host.dispatch(new PluginEvent("fixture_probe",PluginEvent.Scope.GLOBAL,false,false,Map.of(),Set.of()));
                     var reloaded=host.reloadTrustedLocal("fixture");
                     check(reloaded.changed()&&reloaded.replacement().isPresent()&&reloaded.failure().isEmpty(),"actual trusted ServiceLoader reload");
-                    check(!old.getAsBoolean()&&host.localOwner("fixture").getAsBoolean()&&!host.hasPermission(A.id(),"fixture.probe"),"old generation revoked; same permission");
+                    var current=host.localOwner("fixture");generation.set(current);
+                    check(!previous.getAsBoolean()&&current.getAsBoolean()&&!host.hasPermission(A.id(),"fixture.probe"),"old generation revoked; same permission");
                     host.dispatch(new PluginEvent("fixture_probe",PluginEvent.Scope.GLOBAL,false,false,Map.of(),Set.of()));
                     swapped.incrementAndGet();return true;
                 }
@@ -161,7 +163,7 @@ public final class StockRegistryRefreshTcpTest{
                     throw new AssertionError("registry-aware owner callback required");
                 }
                 public boolean continuePlaying(long t,List<PreparedCohortService.Player> players,boolean switching){
-                    placements.set(level.regionPlacement());pending.set(switching);
+                    placements.set(level.regionPlacement());pending.set(switching);present.set(players.stream().map(PreparedCohortService.Player::id).collect(java.util.stream.Collectors.toSet()));
                     if(partial.get())partialObserved.set(true);
                     if(switching){asked.set(false);check(players.stream().map(PreparedCohortService.Player::id).collect(java.util.stream.Collectors.toSet()).equals(Set.of(A.id(),B.id())),"plugin presence preserved");}
                     return !stop.get();
@@ -205,6 +207,17 @@ public final class StockRegistryRefreshTcpTest{
                     verify(initialB,resumedB,0,Set.of(A.id(),B.id()),nextBoard);
                     SavedWorldTcpAdmissionTest.until(()->!pending.get());
                     check(newcomer.get(15,TimeUnit.SECONDS)!=initial.entity,"waiting verified peer joined separately");
+                    // Same two verified peers remain alive for another actual module replacement.
+                    SavedWorldTcpAdmissionTest.until(()->present.get().equals(Set.of(A.id(),B.id())));
+                    var retired=generation.get();
+                    asked.set(true);start(c,resumed);start(b,resumedB);
+                    eq(swapped.get(),2);check(!retired.getAsBoolean()&&!old.getAsBoolean()&&generation.get().getAsBoolean(),"second old generation revoked");
+                    configureAgain(c);configureAgain(b);
+                    c.send(ConfigurationPackets.acceptedFinish());var twiceA=readView(c);verify(resumed,twiceA,2,Set.of(A.id(),B.id()),nextBoard);
+                    check(pending.get(),"second roster retains last peer");
+                    b.send(ConfigurationPackets.acceptedFinish());var twiceB=readView(b);verify(resumedB,twiceB,0,Set.of(A.id(),B.id()),nextBoard);
+                    eq(twiceA.warp,initial.warp+2);eq(twiceB.warp,initialB.warp+2);
+                    check(logs.stream().anyMatch(x->x.contains("load 3"))&&logs.stream().anyMatch(x->x.contains("probe 3")),"persisted third generation");
                     eq(seq.get(A.id()),orders.get(A.id()));eq(seq.get(B.id()),orders.get(B.id()));eq(auth.get(),3);
                     socket.shutdownOutput();peer.shutdownOutput();
                 }catch(Exception|AssertionError failure){stop.set(true);throw new AssertionError("stock registry failed "+drive.get(30,TimeUnit.SECONDS).exits(),failure);}finally{stop.set(true);}
@@ -219,7 +232,7 @@ public final class StockRegistryRefreshTcpTest{
             check(denied.changed()&&denied.replacement().isEmpty()&&denied.failure().isPresent()
                     &&!second.getAsBoolean()&&host.plugins().isEmpty()&&!host.hasPermission(A.id(),"fixture.probe"),
                     "failed reload cannot expand permission defaults");
-            System.out.println("actual ServiceLoader generation reload + encrypted two-peer stock refresh: same identities, tickets, selector, 98 exact chunks, current tab roster, permission/board and inventory; third verified login held until LAST existing peer; three healthy saves");
+            System.out.println("two actual ServiceLoader generation reloads + encrypted two-peer stock refresh: same identities, tickets, selector, 196 exact chunks, current tab roster, permission/board and inventory; third verified login held until LAST existing peer; three healthy saves");
         }finally{try(var paths=Files.walk(dir)){for(var p:paths.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

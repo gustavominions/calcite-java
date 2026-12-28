@@ -26,6 +26,8 @@ public final class CalciteV1PluginRuntime implements AutoCloseable, CalciteV1Liv
         default boolean bind() throws Exception { return true; }
         /** Trusted host backend requests diagnostic CPU samples, never a guest grant or budget change. */
         default boolean measureCallThreadCpu(){return false;}
+        /** Explicit trusted raw-wall cohort tick budget profile, never a guest feature/grant. */
+        default boolean rawTickBudget(){return false;}
         int onLoad(CalciteV1.ContextToken token, CalciteV1Core core) throws Exception;
         int onCall(CalciteV1.ContextToken token, int kind, long target, int inputLength,
                    CalciteV1Core core) throws Exception;

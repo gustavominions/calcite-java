@@ -281,7 +281,11 @@ final class StockWorldRescue implements AutoCloseable {
         // Replay owns the general large-journal path. Never allocate the heap needed by such a journal on stop.
         long budget=Math.min(32L<<20,Runtime.getRuntime().maxMemory()/32);
         var snapshot=rotation.checkpointImage(budget);
-        if(snapshot.isEmpty()||!StockRescueReplay.durableCheckpoint(world,lease,level,snapshot))return false;
+        if(snapshot.isEmpty()){
+            if(generation==Long.MAX_VALUE)return false;
+            return rotation.checkpointStreamed(world,lease,level,budget,generation+1);
+        }
+        if(!StockRescueReplay.durableCheckpoint(world,lease,level,snapshot))return false;
         // Every exact record of this writer just passed the full drained
         // physical barrier, including those of later staged generations.
         if(generation==Long.MAX_VALUE)return false;

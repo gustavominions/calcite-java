@@ -4,7 +4,7 @@ Calx `0a957126`, `src/server/network.calx`: `start_registry_configuration`,
 `registry_clients_pending`, `release_registry_joins` and `resume_registry_play`.
 The client replaces its Play listener; the server does not admit, remove, or respawn that player.
 
-The direct loopback ticketed cohort supports a one-shot refresh per verified peer,
+The direct loopback ticketed cohort supports successive refreshes on its existing verified peer,
 requested by trusted local Java between ticks. The ordinary public server does not
 enable it. Alive, loaded players in their original realm with closed scalar inventories qualify.
 The held local, existing stock server without custom packs, plugins, recording or
@@ -24,7 +24,7 @@ tracker pairing; active effects follow pairing, before post-effects and inventor
 
 `StockRegistryRefreshTcpTest` uses real encrypted TCP, a physical flat saved world
 and the production cohort and ticketed world factory. The workload reopens two Play
-listeners, compares all 98 resent chunk bodies (SHA-256 by coordinate), changes the
+listeners, compares all 196 resent chunk bodies (SHA-256 by coordinate), changes the
 board and operator level while in configuration, checks each peer’s current tab roster
 including the other configuring player, and admits a third verified connection only
 after the last old listener finishes. All three players save successfully.
@@ -53,6 +53,22 @@ rather than leaving a half-live old authority. No guest upload, native registry 
 or remote command is introduced.
 
 The integrated encrypted TCP fixture now loads and reloads a real ServiceLoader JAR,
-verifies old generation revocation and persisted generation state, rejects a partial roster,
+verifies two consecutive classloader replacements on the same authenticated connections,
+old generation revocation and persisted generation state, rejects a partial roster,
 observes no false player leave during configuration, and checks that widening a permission
 default on a subsequent local load fails closed.
+
+
+## Successive verified legs
+
+The unprojected VerifiedPlay binder alone may rearm its same-stock machine.
+On the owner thread a subsequent round must name the exact Result object
+returned by the last completed leg; old admission objects, failed or pending
+legs, projected registries and ordinary one-shot binders cannot rearm.
+The player save lease remains bound to the original verifier receipt, while
+the machine uses the current verified client options and a new empty brand/mod
+epoch, known-pack result, liveness state and packet budget. Every round
+retains the original entity and graph and consumes the next teleport ID.
+The pack baseline advances atomically with the emitted transition snapshot,
+so an unchanged pack is not offered twice and removal pops the current offer.
+No network message grants the capability to reopen a registry leg.

@@ -650,6 +650,10 @@ public final class PreparedCohortService {
         default java.util.OptionalLong selectorLivingCount(String family,List<String> tags){
             return family.equals("minecraft:pig")?selectorPigCount(tags):java.util.OptionalLong.empty();
         }
+        /** Count only complete, currently accessible positive stock types. */
+        default java.util.OptionalLong selectorStockCount(String family,List<String> tags){
+            return family.equals("minecraft:item")&&tags.isEmpty()?selectorItemCount():selectorLivingCount(family,tags);
+        }
         /** Existing positive stock family and exact current dimension only; no target IDs. */
         default java.util.OptionalLong selectorResidentArea(String dimension,String family,List<String> tags,StockResidentSelectorArea area){return java.util.OptionalLong.empty();}
         default void flushItemTransfers(String dimension)throws IOException {}

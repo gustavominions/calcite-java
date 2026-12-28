@@ -33,6 +33,10 @@ final class RescueJournalRetained implements AutoCloseable {
         int records(){return rows.size();}
     }
     @FunctionalInterface interface Output { void write(byte[] bytes,int count)throws IOException; }
+    static final class CheckpointTooLarge extends IOException{
+        private static final long serialVersionUID=1L;
+        CheckpointTooLarge(){super("individual journal record exceeds drained checkpoint budget");}
+    }
 
     private final Path path;
     private final long size;
@@ -55,6 +59,17 @@ final class RescueJournalRetained implements AutoCloseable {
 
     static RescueJournalRetained open(Path path,long size,Object ownerKey,byte[] header,
                                       Map<String,Expected> expected,byte[] exactSourceHash)throws IOException {
+        return open(path,size,ownerKey,header,expected,exactSourceHash,0);
+    }
+
+    static RescueJournalRetained openCheckpoint(Path path,long size,Object ownerKey,byte[] header,
+                                      Map<String,Expected> expected,byte[] exactSourceHash,int recordLimit)throws IOException{
+        if(recordLimit<=0||exactSourceHash==null)throw new IOException("invalid drained checkpoint bound");
+        return open(path,size,ownerKey,header,expected,exactSourceHash,recordLimit);
+    }
+
+    private static RescueJournalRetained open(Path path,long size,Object ownerKey,byte[] header,
+                                      Map<String,Expected> expected,byte[] exactSourceHash,int recordLimit)throws IOException {
         if(path==null||header==null)throw new IOException("missing active journal");
         var attrs=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
         if(!attrs.isRegularFile()||attrs.size()!=size||ownerKey!=null&&!ownerKey.equals(attrs.fileKey()))
@@ -63,7 +78,7 @@ final class RescueJournalRetained implements AutoCloseable {
         var retained=new RescueJournalRetained(path,size,attrs.fileKey(),input);
         try{
             retained.verifySource();
-            retained.index(header,expected,exactSourceHash);
+            retained.index(header,expected,exactSourceHash,recordLimit);
             retained.verifySource();
             return retained;
         }catch(IOException|RuntimeException failure){
@@ -83,7 +98,7 @@ final class RescueJournalRetained implements AutoCloseable {
             throw new IOException("active journal changed during compaction");
     }
 
-    private void index(byte[] header,Map<String,Expected> expected,byte[] exactSourceHash)throws IOException{
+    private void index(byte[] header,Map<String,Expected> expected,byte[] exactSourceHash,int recordLimit)throws IOException{
         var scan=new Cursor(input,size,exactSourceHash!=null?RescueJournalFile.sha256():null);
         var actualHeader=new byte[header.length];
         scan.take(actualHeader,actualHeader.length,null,null,null);
@@ -131,13 +146,22 @@ final class RescueJournalRetained implements AutoCloseable {
                     recordCRC.update(recordHead);recordCRC.update(keyBytes);recordCRC.update(lengthHead);
                     var rowHash=exactSourceHash!=null?RescueJournalFile.sha256():null;
                     if(rowHash!=null){rowHash.update(recordHead);rowHash.update(keyBytes);rowHash.update(lengthHead);}
-                    scan.take(null,length,crc,recordCRC,payloadCRC,rowHash);
+                    byte[] checked=null;
+                    if(recordLimit>0){
+                        if(length>recordLimit)throw new CheckpointTooLarge();
+                        checked=new byte[length];
+                    }
+                    scan.take(checked,length,crc,recordCRC,payloadCRC,rowHash);
+                    if(checked!=null)RescueJournalPlan.validateCheckpointRecord(kind,key,checked);
                     var previous=latest.get(key);
                     if(previous==null||!RescueJournalRotation.spatial(key)
                             ||Long.compareUnsigned(previous.tick(),rowTick)<=0)
                         latest.put(key,new Slice(key,kind,rowTick,offset,Math.toIntExact(scan.at()-offset),
                                 length,payloadCRC.getValue(),recordCRC.getValue(),rowHash==null?null:rowHash.digest()));
-                }else scan.take(null,length,crc,null,null);
+                }else{
+                    if(recordLimit>0)throw new IOException("unexpected history key in drained checkpoint journal");
+                    scan.take(null,length,crc,null,null);
+                }
             }
             if(scan.at()!=end||(int)crc.getValue()!=sum)throw new IOException("invalid active journal frame checksum or extent");
         }
@@ -157,6 +181,21 @@ final class RescueJournalRetained implements AutoCloseable {
         indexed=Map.copyOf(indexedKeys);
         pieces=piecesFor(expected.keySet());
         for(var p:pieces)rewrittenBytes=add(rewrittenBytes,p.bytes());
+    }
+
+    RescueJournalFrames.Record checkpointRecord(String key)throws IOException{
+        var row=indexed.get(key);
+        if(row==null||row.exactHash()==null)throw new IOException("missing exact checkpoint record");
+        byte[] payload=new byte[row.length()];
+        int head=RECORD+key.getBytes(StandardCharsets.UTF_8).length;
+        int[] offset={0};
+        copy(new Piece(List.of(row),FRAME+BATCH+row.bytes()),new CRC32C(),(bytes,count)->{
+            int skip=Math.min(count,Math.max(0,head-offset[0]));
+            if(skip<count)System.arraycopy(bytes,skip,payload,offset[0]+skip-head,count-skip);
+            offset[0]+=count;
+        });
+        if(offset[0]!=head+payload.length)throw new IOException("checkpoint record extent changed");
+        return new RescueJournalFrames.Record(row.kind(),row.tick(),key,payload);
     }
 
     /** Compare the exact encoded latest selected record from this owned

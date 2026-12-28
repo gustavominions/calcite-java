@@ -26,13 +26,16 @@ final class CalciteV1GuestMailbox {
     private final Supplier<List<String>> order;
     private final Predicate<String> live;
     private final LongSupplier clock;
+    private final Function<String,CalciteV1RawTickMeter> rawMeters;
+    private Set<String> behind=Set.of();
+    private boolean crowded;
     private final Map<String,ArrayDeque<Message>> fresh=new LinkedHashMap<>();
     private ArrayDeque<Message> late=new ArrayDeque<>(),regional=new ArrayDeque<>();
     private final Map<String,Long> spent=new HashMap<>();
     private int freshCount,freshBytes,lateBytes;
     private boolean warned;
-    CalciteV1GuestMailbox(Supplier<List<String>> order,Predicate<String> live,LongSupplier clock){
-        this.order=Objects.requireNonNull(order);this.live=Objects.requireNonNull(live);this.clock=Objects.requireNonNull(clock);
+    CalciteV1GuestMailbox(Supplier<List<String>> order,Predicate<String> live,LongSupplier clock,Function<String,CalciteV1RawTickMeter> rawMeters){
+        this.order=Objects.requireNonNull(order);this.live=Objects.requireNonNull(live);this.clock=Objects.requireNonNull(clock);this.rawMeters=Objects.requireNonNull(rawMeters);
     }
     final class Stage {
         private final String sender;
@@ -57,6 +60,9 @@ final class CalciteV1GuestMailbox {
     Stage stage(String sender){return new Stage(sender);}
     void drain(Consumer<Message> deliver){
         var current=order.get();
+        crowded=late.size()>=RETAINED/2||lateBytes>=RETAINED_BYTES/2;
+        var prior=new HashSet<String>();if(crowded)for(var message:late)prior.add(message.recipient());
+        behind=prior;
         var queued=late;late=new ArrayDeque<>();lateBytes=0;
         // Native puts retained messages ahead of newly accepted posts, then sends in owner ID order.
         for(var sender:current){var rows=fresh.get(sender);if(rows!=null)queued.addAll(rows);}
@@ -77,7 +83,9 @@ final class CalciteV1GuestMailbox {
     }
     private void deliverOne(Message message,Consumer<Message> deliver){
             if(!live.test(message.sender())||!live.test(message.recipient()))return;
-            if(spent.getOrDefault(message.recipient(),0L)>=SOFT_MAIL_NS){
+            var meter=rawMeters.apply(message.recipient());
+            if(meter==null?spent.getOrDefault(message.recipient(),0L)>=SOFT_MAIL_NS:
+                    !meter.allowMail(crowded,behind.contains(message.recipient()))){
                 if(late.size()<RETAINED&&message.payload().length<=RETAINED_BYTES-lateBytes){
                     late.addLast(message);lateBytes+=message.payload().length;
                 }else if(!warned){
@@ -85,10 +93,11 @@ final class CalciteV1GuestMailbox {
                 }
                 return;
             }
-            long began=clock.getAsLong();
-            deliver.accept(message);
-            long delta=Math.max(0,clock.getAsLong()-began);
-            spent.merge(message.recipient(),delta,Long::sum);
+            if(meter!=null){deliver.accept(message);meter.mailed();}
+            else{
+                long began=clock.getAsLong();deliver.accept(message);
+                long delta=Math.max(0,clock.getAsLong()-began);spent.merge(message.recipient(),delta,Long::sum);
+            }
     }
     void clear(){fresh.clear();late.clear();regional.clear();spent.clear();freshCount=freshBytes=lateBytes=0;warned=false;}
 }
