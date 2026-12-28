@@ -49,8 +49,12 @@ public final class SavedSceneRenderer {
         return read(folder,dimension,view,area,range,filter,false);
     }
     public static Scene read(Path folder,String dimension,View view,Area area,HeightRange range,RenderBlockFilter filter,boolean structures)throws IOException{
+        return read(folder,dimension,view,area,range,filter,structures,SavedMapRenderer.sceneLoadWorkers());
+    }
+    static Scene read(Path folder,String dimension,View view,Area area,HeightRange range,RenderBlockFilter filter,
+                      boolean structures,int workers)throws IOException{
         Objects.requireNonNull(view);
-        return new Scene(SavedMapRenderer.sceneInput(folder,dimension,area,filter,structures),view,range);
+        return new Scene(SavedMapRenderer.sceneInput(folder,dimension,area,filter,structures,view,range,workers),view,range,workers);
     }
     public static Drawn draw(Path folder,String dimension,View view,Area area,HeightRange range,Camera camera,int width,int height)throws IOException{
         return draw(folder,dimension,view,area,range,camera,width,height,null);
@@ -72,7 +76,7 @@ public final class SavedSceneRenderer {
         private final Cuboid filled;
         private final List<SceneStructureIndex.Start> structures;
         private final int chunks,unreadable,newer;
-        private Scene(SceneInput input,View view,HeightRange range){
+        private Scene(SceneInput input,View view,HeightRange range,int workers){
             this.view=view;area=input.area();chunks=input.chunks().size();unreadable=input.unreadable();newer=input.newer();
             x=area.x1()>>4;z=area.z1()>>4;wide=(area.x2()>>4)-x+1;deep=(area.z2()>>4)-z+1;
             if(chunks==0){y=tall=0;layers=new Layer[0];filled=null;structures=List.of();return;}
@@ -89,21 +93,42 @@ public final class SavedSceneRenderer {
                     if(layer!=null&&!layer.clear()&&sy*16<=high&&sy*16+15>=low)layers[index(pos.x(),sy,pos.z())]=layer;
                 }
             }
-            Cuboid seen=null;
-            for(int i=0;i<layers.length;i++){
-                var layer=layers[i];if(layer==null)continue;
-                int bx=(x+i%wide)*16,bz=(z+i/wide%deep)*16,by=(y+i/wide/deep)*16;
-                var part=new Cuboid(Math.max(bx,area.x1()),Math.max(by,low),Math.max(bz,area.z1()),
-                        Math.min(bx+15,area.x2()),Math.min(by+15,high),Math.min(bz+15,area.z2()));
-                if(part.x1>part.x2||part.y1>part.y2||part.z1>part.z2)continue;
-                if(layer.blocks().values().stream().noneMatch(Look::nothing)){seen=seen==null?part:seen.with(part);continue;}
-                for(int cy=part.y1;cy<=part.y2;cy++)for(int cz=part.z1;cz<=part.z2;cz++)for(int cx=part.x1;cx<=part.x2;cx++){
-                    if(!layer.blocks().at(cx&15,cy&15,cz&15,Look.CLEAR).nothing()){
-                        var b=new Cuboid(cx,cy,cz,cx,cy,cz);seen=seen==null?b:seen.with(b);
+            // Native fill / filled_in: independent layers. Summaries retain
+            // at most one union per 64 layer slots, not a Cuboid per block.
+            int count=(layers.length+63)/64;
+            var bounds=new Cuboid[count];
+            if(count>0)SceneBands.run(count,workers,(first,rows)->{
+                for(int group=first;group<first+rows;group++){
+                    Cuboid found=null;
+                    for(int i=group*64;i<Math.min(layers.length,(group+1)*64);i++){
+                        SceneBands.check();var part=filledIn(i,all);
+                        if(part!=null)found=found==null?part:found.with(part);
                     }
+                    bounds[group]=found;
+                }
+            });
+            Cuboid seen=null;
+            for(var part:bounds)if(part!=null)seen=seen==null?part:seen.with(part);
+            filled=seen;
+        }
+        private Cuboid filledIn(int i,Cuboid all){
+            var layer=layers[i];if(layer==null)return null;
+            int bx=(x+i%wide)*16,bz=(z+i/wide%deep)*16,by=(y+i/wide/deep)*16;
+            var part=new Cuboid(Math.max(bx,all.x1),Math.max(by,all.y1),Math.max(bz,all.z1),
+                    Math.min(bx+15,all.x2),Math.min(by+15,all.y2),Math.min(bz+15,all.z2));
+            if(part.x1>part.x2||part.y1>part.y2||part.z1>part.z2)return null;
+            boolean complete=true;
+            for(var look:layer.blocks().values())if(look.nothing()){complete=false;break;}
+            if(complete)return part;
+            int x1=Integer.MAX_VALUE,y1=Integer.MAX_VALUE,z1=Integer.MAX_VALUE;
+            int x2=Integer.MIN_VALUE,y2=Integer.MIN_VALUE,z2=Integer.MIN_VALUE;
+            for(int cy=part.y1;cy<=part.y2;cy++)for(int cz=part.z1;cz<=part.z2;cz++)for(int cx=part.x1;cx<=part.x2;cx++){
+                if(!layer.blocks().at(cx&15,cy&15,cz&15,Look.CLEAR).nothing()){
+                    x1=Math.min(x1,cx);y1=Math.min(y1,cy);z1=Math.min(z1,cz);
+                    x2=Math.max(x2,cx);y2=Math.max(y2,cy);z2=Math.max(z2,cz);
                 }
             }
-            filled=seen;
+            return x1>x2?null:new Cuboid(x1,y1,z1,x2,y2,z2);
         }
         private int index(int x,int y,int z){return ((y-this.y)*deep+z-this.z)*wide+x-this.x;}
         public Optional<Cuboid> visible(){return Optional.ofNullable(filled);}

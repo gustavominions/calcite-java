@@ -90,11 +90,15 @@ final class FixedFramePresentation {
             boolean filled=ScalarItemStacks.stockFilledMap(StockItemData.name(savedStack.item()));
             var mapId=ITEMS.effective(savedStack,ScalarItemStacks.Component.MAP_ID);
             if(filled||mapId!=null){
-                // Only an ordinary admitted saved map can enter the actual
-                // frame tick owner. No arbitrary map marks or map-like item.
-                if(!filled||!(mapId instanceof NumberValue id)||id.value()<0||
-                        savedStack.patch().size()!=1||savedStack.patch().getFirst().component()!=ScalarItemStacks.Component.MAP_ID||
-                        !mapEligible.eligible(id.value(),at))return Optional.empty();
+                // Only an ordinary admitted saved map or the exact single
+                // native explorer marker from this physical saved row may
+                // enter the actual frame tick owner. Named input requires
+                // the stronger bound physical admission, not a test callback.
+                if(!filled||!(mapId instanceof NumberValue id)||id.value()<0)return Optional.empty();
+                boolean ordinary=savedStack.patch().size()==1&&savedStack.patch().getFirst().component()==ScalarItemStacks.Component.MAP_ID;
+                boolean named=StockLockedMapDelivery.namedFrameStack(savedStack);
+                if(!(ordinary&&mapEligible.eligible(id.value(),at)||named&&mapEligible.namedEligible(id.value(),at,savedStack)))
+                    return Optional.empty();
                 framedMap=true;
             }
             stack=new Stack(savedStack.item(),1,savedStack.patch());

@@ -569,9 +569,73 @@ public final class SavedMapRenderer {
         }
     }
 
+    /** Native scene.found / trimmed / bare. Every chunk completes the same
+     * detached decode before discarding unneeded layers; an invalid palette
+     * isn't reclassified as a successful structure-only read. */
+    private record SceneCut(View view,HeightRange heights){}
+    private static final Cells BARE_SCENE_CELLS=new Cells(0,new Layer[0]);
+    static int sceneLoadWorkers(){
+        return (int)Math.max(1,Math.min(4,Math.min(Runtime.getRuntime().availableProcessors(),
+                Runtime.getRuntime().maxMemory()/(96L<<20))));
+    }
+    private static SliceTile sceneTile(SavedMapRegionReader disk,ChunkPos at,String dimension,
+                                      RenderBlockFilter filter,boolean structures,SceneCut cut){
+        var tile=readSliceTile(disk,at,dimension,filter,true,structures);
+        if(tile.cells==null)return tile;
+        if(cut==null)return new SliceTile(BARE_SCENE_CELLS,0,0,tile.structures,false);
+        // Own the just-decoded array. Keep its native vertical extent, but
+        // no block grid outside the cut or biome grid for a non-biome view.
+        var cells=tile.cells;var layers=cells.layers;
+        for(int i=0;i<layers.length;i++){
+            var layer=layers[i];if(layer==null)continue;
+            int y=(cells.bottom+i)*16;
+            if(layer.clear||cut.heights!=null&&(y>cut.heights.high||y+15<cut.heights.low)){
+                layers[i]=null;continue;
+            }
+            if(cut.view!=View.BIOMES&&layer.biomes!=null)layers[i]=new Layer(layer.blocks,null,false);
+        }
+        return tile;
+    }
+    private static List<ChunkPos> sceneWanted(Area area,Region region){
+        int x1=Math.max(area.x1>>4,region.x*32),x2=Math.min(area.x2>>4,region.x*32+31);
+        int z1=Math.max(area.z1>>4,region.z*32),z2=Math.min(area.z2>>4,region.z*32+31);
+        var out=new ArrayList<ChunkPos>();
+        for(int z=z1;z<=z2;z++)for(int x=x1;x<=x2;x++)out.add(new ChunkPos(x,z));
+        return out;
+    }
+    private static SliceTile[] sceneFound(Path folder,String dimension,Set<ChunkPos> available,
+            List<ChunkPos> wanted,RenderBlockFilter filter,boolean structures,SceneCut cut,
+            java.util.concurrent.ExecutorService pool,int workers)throws IOException{
+        var out=new SliceTile[wanted.size()];if(wanted.isEmpty())return out;
+        var first=wanted.getFirst();var region=new ChunkPos(first.regionX(),first.regionZ());
+        if(!available.contains(region)){Arrays.fill(out,SliceTile.MISSING);return out;}
+        SavedMapRegionReader opened;
+        try{opened=SavedMapRegionReader.open(folder,region.x(),region.z());}
+        catch(java.nio.file.NoSuchFileException vanished){Arrays.fill(out,SliceTile.MISSING);return out;}
+        catch(IOException|RuntimeException invalid){Arrays.fill(out,SliceTile.UNREADABLE);return out;}
+        try(var disk=opened){
+            if(pool==null||wanted.size()<2){
+                for(int i=0;i<wanted.size();i++)out[i]=sceneTile(disk,wanted.get(i),dimension,filter,structures,cut);
+            }else{
+                var next=new java.util.concurrent.atomic.AtomicInteger();
+                var jobs=new ArrayList<java.util.concurrent.Future<?>>(workers);
+                for(int lane=0;lane<Math.min(workers,wanted.size());lane++)jobs.add(pool.submit(()->{
+                    for(int i;(i=next.getAndIncrement())<wanted.size();)
+                        out[i]=sceneTile(disk,wanted.get(i),dimension,filter,structures,cut);
+                }));
+                // Same positional MCA ownership as native map workers: join
+                // every receipt before closing or reporting interruption.
+                drainMapWorkers(jobs);
+            }
+        }
+        return out;
+    }
+
     /** Shared read-only Anvil/history loader for the distinct 3D palette. */
     record SceneInput(Area area,Map<ChunkPos,Cells> chunks,int unreadable,int newer,List<SceneStructureIndex.Start> starts){}
-    static SceneInput sceneInput(Path folder,String dimension,Area requested,RenderBlockFilter filter,boolean structures)throws IOException{
+    static SceneInput sceneInput(Path folder,String dimension,Area requested,RenderBlockFilter filter,boolean structures,
+                                 View view,HeightRange heights,int workers)throws IOException{
+        if(workers<1||workers>4)throw new IllegalArgumentException("scene load workers must be 1..4");
         var regions=regions(folder);var saved=bounds(regions);var area=requested==null?saved:requested;
         long n=((long)(area.x2>>4)-(area.x1>>4)+1)*((long)(area.z2>>4)-(area.z1>>4)+1);
         if(n>4096)throw new IllegalArgumentException("3D area takes "+n+" chunks; maximum is 4096");
@@ -581,13 +645,14 @@ public final class SavedMapRenderer {
         var unfinished=new LinkedHashMap<ChunkPos,SceneStructureIndex.Index>();
         var reached=new LinkedHashSet<SceneStructureIndex.Reference>();
         var outside=new LinkedHashSet<ChunkPos>();
-        try(var disk=new SliceReader(folder,dimension,regions,filter)){
+        var available=regionPositions(regions);var cut=new SceneCut(view,heights);
+        try(var pool=workers==1?null:java.util.concurrent.Executors.newFixedThreadPool(workers)){
             for(var region:regions){
-                int x1=Math.max(area.x1>>4,region.x*32),x2=Math.min(area.x2>>4,region.x*32+31);
-                int z1=Math.max(area.z1>>4,region.z*32),z2=Math.min(area.z2>>4,region.z*32+31);
+                var wanted=sceneWanted(area,region);
+                var found=sceneFound(folder,dimension,available,wanted,filter,structures,cut,pool,workers);
                 // Native found().pop(): reverse each region's requested chunk order.
-                for(int z=z2;z>=z1;z--)for(int x=x2;x>=x1;x--){
-                    var at=new ChunkPos(x,z);var tile=disk.read(at,true,structures);
+                for(int i=found.length-1;i>=0;i--){
+                    var at=wanted.get(i);var tile=found[i];
                     unreadable+=tile.unreadable;newer+=tile.newer;
                     if(tile.cells!=null){
                         chunks.put(at,tile.cells);
@@ -599,14 +664,22 @@ public final class SavedMapRenderer {
                 }
             }
             if(structures&&!chunks.isEmpty()){
-                // Native kept.pop publishes the finished structures in
-                // reverse chunk receipt order, preserving each start list.
+                // Native kept.pop publishes finished starts in reverse order,
+                // then reached unfinished and LIFO outside-region groups.
                 for(var own:finishedStarts.reversed())starts.addAll(own);
                 for(var e:unfinished.entrySet())starts.addAll(SceneStructureIndex.reaching(e.getValue(),e.getKey(),reached));
-                for(var pos:SceneStructureIndex.outsideOrder(outside)){
-                    var tile=disk.read(pos,true,true);
-                    if(tile.cells!=null)starts.addAll(tile.structures.starts());
-                    else if(tile.unfinished)starts.addAll(SceneStructureIndex.reaching(tile.structures,pos,reached));
+                var ordered=SceneStructureIndex.outsideOrder(outside);
+                for(int from=0;from<ordered.size();){
+                    var first=ordered.get(from);int to=from+1;
+                    while(to<ordered.size()&&ordered.get(to).regionX()==first.regionX()&&ordered.get(to).regionZ()==first.regionZ())to++;
+                    var wanted=ordered.subList(from,to);
+                    var found=sceneFound(folder,dimension,available,wanted,filter,true,null,pool,workers);
+                    for(int i=0;i<found.length;i++){
+                        var tile=found[i];var pos=wanted.get(i);
+                        if(tile.cells!=null)starts.addAll(tile.structures.starts());
+                        else if(tile.unfinished)starts.addAll(SceneStructureIndex.reaching(tile.structures,pos,reached));
+                    }
+                    from=to;
                 }
             }
         }
@@ -622,12 +695,13 @@ public final class SavedMapRenderer {
         var search=new SceneStructureIndex.Search(id,area);
         var unfinished=new LinkedHashMap<ChunkPos,SceneStructureIndex.Index>();
         var reached=new HashSet<SceneStructureIndex.Reference>();
-        try(var disk=new SliceReader(folder,dimension,regions,null)){
+        int workers=sceneLoadWorkers();var available=regionPositions(regions);
+        try(var pool=workers==1?null:java.util.concurrent.Executors.newFixedThreadPool(workers)){
             for(var region:regions){
-                int x1=Math.max(area.x1>>4,region.x*32),x2=Math.min(area.x2>>4,region.x*32+31);
-                int z1=Math.max(area.z1>>4,region.z*32),z2=Math.min(area.z2>>4,region.z*32+31);
-                for(int z=z2;z>=z1;z--)for(int x=x2;x>=x1;x--){
-                    var at=new ChunkPos(x,z);var tile=disk.read(at,true,true);
+                var wanted=sceneWanted(area,region);
+                var found=sceneFound(folder,dimension,available,wanted,null,true,null,pool,workers);
+                for(int i=found.length-1;i>=0;i--){
+                    var at=wanted.get(i);var tile=found[i];
                     if(tile.cells!=null){search.look(tile.structures.starts());reached.addAll(tile.structures.refs());}
                     else if(tile.unfinished&&!tile.structures.starts().isEmpty())unfinished.put(at,tile.structures);
                 }

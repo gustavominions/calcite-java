@@ -761,7 +761,11 @@ public final class LiveItemEntities {
     private final HashSet<UUID> fixedFrameUuids=new HashSet<>();
     private final HashSet<ChunkPos> fixedMapColumns=new HashSet<>();
     @FunctionalInterface interface FixedMapTick {void tick(Stack stack)throws IOException;}
-    @FunctionalInterface interface FixedMapAdmission {boolean eligible(int id,BlockPos anchor);}
+    @FunctionalInterface interface FixedMapAdmission {
+        boolean eligible(int id,BlockPos anchor);
+        // Only the bound physical map owner can admit the saved named stack.
+        default boolean namedEligible(int id,BlockPos anchor,Stack stack){return false;}
+    }
     record FixedMapReceipt(int entity,BlockPos anchor,int rotation,Stack stack,long gameTime){}
     @FunctionalInterface interface FixedMapReceiptTick {void tick(FixedMapReceipt frame)throws IOException;}
     private static final class FixedMapRun {

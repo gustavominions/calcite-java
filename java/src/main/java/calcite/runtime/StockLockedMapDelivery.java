@@ -178,6 +178,19 @@ final class StockLockedMapDelivery {
         return list==null?List.of():list;
     }
 
+    /** Exactly MAP_ID and one canonical saved explorer '+' mark, no
+     * unrelated patches, extra keys, custom labels or fabricated coordinates. */
+    static boolean namedFrameStack(Stack stack){
+        if(stack==null||!mapItem(stack.item())||stack.patch().size()!=2)return false;
+        boolean id=false,mark=false;
+        for(var change:stack.patch()){
+            if(change.component()==Component.MAP_ID&&change.value() instanceof NumberValue n&&n.value()>=0)id=true;
+            else if(change.component()==Component.MAP_DECORATIONS&&change.value() instanceof MapMarks marks&&
+                    marks.marks().size()==1&&marks.marks().containsKey("+"))mark=true;
+            else return false;
+        }
+        return id&&mark;
+    }
     // Only targets with a saved inventory or proven physical transfer receipt
     // may add marker coordinates, never a newly manufactured client stack.
     record ExplorerTarget(int item,int id,StockItemOrnaments.Mark target){}
@@ -515,6 +528,10 @@ final class StockLockedMapDelivery {
         return fixedFrameMapEligible(id,dimension,anchor,false);
     }
     private boolean fixedFrameMapEligible(int id,String dimension,calcite.game.BlockPos anchor,boolean managed){
+        if(managed){
+            var held=state.get(id);
+            if(held!=null&&held.namedFrameOwned&&namedFramePlainState(id,dimension,read(id)))return true;
+        }
         if(fixedFrameMapEligible(id))return true;
         check();
         if(id<0||refused.contains(id)||unreadable.contains(id)||savedDecorationLocks.containsKey(id))return false;
@@ -523,6 +540,32 @@ final class StockLockedMapDelivery {
                 !frameRasterSafe(id,data,managed)||!maps.frameWritable(id,data))return false;
         var held=state.get(id);
         return held==null||held.data==data&&!held.partialSavedProjection;
+    }
+
+    private boolean namedFrameData(int id,String dimension,StockMapScaling.MapData data){
+        return id>=0&&!refused.contains(id)&&!unreadable.contains(id)&&!savedDecorationLocks.containsKey(id)&&
+                supported(data)&&data.locked()&&data.dimension().equals(dimension)&&!data.literalBoundarySource()&&
+                ("minecraft:overworld".equals(dimension)||"minecraft:the_nether".equals(dimension)||"minecraft:the_end".equals(dimension));
+    }
+    private boolean namedFramePlainState(int id,String dimension,StockMapScaling.MapData data){
+        if(!namedFrameData(id,dimension,data)||data.tracking()||data.contents().frames()!=null)return false;
+        var held=state.get(id);
+        if(held==null)return StockSavedMapDecorations.read(data.contents())!=null;
+        if(held.partialSavedProjection||held.data!=data)return false;
+        // Native add_named is independent of the saved banner order. No
+        // other live projection is admitted by this subset; '+' can only
+        // have come from an already proved stock saved inventory/frame.
+        int n=0;
+        for(var entry:held.decorations.entrySet()){
+            if(entry.getKey().equals("+"))continue;
+            if(n>=held.initialDecorations.size()||!entry.getValue().equals(held.initialDecorations.get(n++)))return false;
+        }
+        return n==held.initialDecorations.size();
+    }
+    private boolean fixedNamedFrameEligible(int id,String dimension,calcite.game.BlockPos anchor,boolean reserve){
+        var data=read(id);if(!namedFrameData(id,dimension,data))return false;
+        return data.tracking()?(fixedFrameMapEligible(id,dimension,anchor,true)||reserve&&growable(id,dimension,anchor)):
+                namedFramePlainState(id,dimension,data);
     }
 
     // A physical frame reserves one unsaved position during sidecar admission.
@@ -544,8 +587,14 @@ final class StockLockedMapDelivery {
         check();
         var active=new HashMap<Integer,FixedFramePresentation.View>();
         var reservations=new HashSet<Integer>();
-        owner.bindFixedMapReceipts((id,at)->fixedFrameMapEligible(id,dimension,at,true)||growable(id,dimension,at),
-                frame->{
+        owner.bindFixedMapReceipts(new LiveItemEntities.FixedMapAdmission(){
+            public boolean eligible(int id,calcite.game.BlockPos at){
+                return fixedFrameMapEligible(id,dimension,at,true)||growable(id,dimension,at);
+            }
+            public boolean namedEligible(int id,calcite.game.BlockPos at,Stack stack){
+                return namedFrameStack(stack)&&fixedNamedFrameEligible(id,dimension,at,true);
+            }
+        },frame->{
                     var v=active.get(frame.entity());
                     if(v!=null&&v.anchor().equals(frame.anchor())&&v.mapRotation()==frame.rotation()&&v.mapStack()==frame.stack())
                         tickFixedFrame(dimension,frame.stack(),frame,reservations.contains(v.entity()),true);
@@ -557,7 +606,8 @@ final class StockLockedMapDelivery {
             if(growable(id,dimension,v.anchor())){
                 pendingAnchors.computeIfAbsent(id,k->new HashSet<>()).add(v.anchor());
                 reservations.add(v.entity());
-            }else if(!fixedFrameMapEligible(id,dimension,v.anchor(),true)){
+            }else if(!(namedFrameStack(v.mapStack())?fixedNamedFrameEligible(id,dimension,v.anchor(),false):
+                    fixedFrameMapEligible(id,dimension,v.anchor(),true))){
                 // A physical row accepted before its ID/position
                 // reservation was lost is not a proved draw partner.
                 unmanagedFrameMaps.add(id);
@@ -580,10 +630,14 @@ final class StockLockedMapDelivery {
     private void tickFixedFrame(String dimension,Stack stack,LiveItemEntities.FixedMapReceipt frame,boolean growth,boolean managed)throws IOException{
         check();Objects.requireNonNull(dimension);
         // The physical fixed-frame admission has normalized count to one.
-        // No user/guest named coordinates ever enter through this route.
-        if(stack==null||stack.count()!=1||!mapItem(stack.item())||stack.patch().size()!=1)return;
+        // Named coordinates require the live bound physical receipt (no
+        // direct callback, client or guest stack can enter this route).
+        if(stack==null||stack.count()!=1||!mapItem(stack.item()))return;
+        boolean named=managed&&frame!=null&&namedFrameStack(stack);
+        if(stack.patch().size()!=1&&!named)return;
         var row=map(stack);
         if(row==null)return;
+        if(named&&!namedFrameData(row.id(),dimension,read(row.id())))return;
         if(growth){
             // Recheck the actual cache and save before mutating holder state.
             var data=read(row.id());var prior=state.get(row.id());
@@ -591,7 +645,8 @@ final class StockLockedMapDelivery {
                     data==null||!data.dimension().equals(dimension)||!frameRasterSafe(row.id(),data,managed)||
                     !maps.frameWritable(row.id(),data)||
                     prior!=null&&(prior.data!=data||prior.partialSavedProjection))return;
-        }else if(!(frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor(),managed)))return;
+        }else if(!(named?fixedNamedFrameEligible(row.id(),dimension,frame.anchor(),false):
+                frame==null?fixedFrameMapEligible(row.id()):fixedFrameMapEligible(row.id(),dimension,frame.anchor(),managed)))return;
         var current=new ArrayList<FrameCarrier>();
         var all=new IdentityHashMap<Carrier,FrameCarrier>();
         for(var c:carriers){
@@ -632,6 +687,15 @@ final class StockLockedMapDelivery {
                 // the durable index mutation or settled list shortcut.
                 held.decorate(frameKey,1,frame.anchor().x(),frame.anchor().z(),frame.rotation(),
                         Optional.empty(),true,frameTime);
+            }
+            // Native add_named follows the holding pass and frame marker
+            // on every recipient, and only inserts an absent key.
+            if(named){
+                var target=row.target();
+                if(target!=null&&!held.decorations.containsKey("+"))
+                    held.decorate("+",StockItemOrnaments.mapMarkTypeId(target.type()),target.x(),target.z(),target.rotation(),
+                            Optional.empty(),true,frameTime);
+                held.namedFrameOwned=true;
             }
             var h=held.find(recipient.carrier());
             if(h!=null)held.send(h,recipient.carrier().publisher);
@@ -680,7 +744,7 @@ final class StockLockedMapDelivery {
         final LinkedHashMap<String,PlayMapPackets.Decoration> decorations=new LinkedHashMap<>();
         long decorationGeneration=1;
         byte[] colors;
-        boolean rasterChanged;
+        boolean rasterChanged,namedFrameOwned;
         final List<byte[]> initialPacket;
         final List<PlayMapPackets.Decoration> initialDecorations;
         final boolean partialSavedProjection;
