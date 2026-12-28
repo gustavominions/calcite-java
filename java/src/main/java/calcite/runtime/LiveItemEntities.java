@@ -142,7 +142,7 @@ public final class LiveItemEntities {
          * not a stale body retained for save/pin or a draining full() read. */
         default boolean noSlimeReceivers(Vec3 at){return false;}
         default String stockSlimeStep(Vec3 at){return null;}
-        default boolean acceptNativeSlimeEvents(UUID source,Move move,Vec3 feet,float width,Vec3 wanted,boolean step,boolean landed){return false;}
+        default boolean acceptNativeNeutralMovementEvents(UUID source,Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed){return false;}
         /** Null means this ray cannot be resolved by the held stock cut. */
         default Boolean stockSlimeSight(Vec3 from,Vec3 to){return null;}
         default boolean stockSlimeContactListed(ChunkPos column){return false;}

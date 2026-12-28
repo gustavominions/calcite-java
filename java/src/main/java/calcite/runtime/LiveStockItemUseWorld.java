@@ -43,6 +43,15 @@ final class LiveStockItemUseWorld extends StockItemUseWorld {
         listensForDirectUse=java.util.Objects.requireNonNull(listens);
         usePlayer=java.util.Objects.requireNonNull(player);directUse=java.util.Objects.requireNonNull(callback);
     }
+    /** Stock items whose ordinary air use is deliberately a no-op, but whose
+     * pre-use event can still charge a cooldown. Never pretend an unported
+     * projectile, horn, or other gameplay action is a no-op implementation. */
+    boolean inertDirectUse(Stack stack){
+        return switch(calcite.world.StockItemData.name(stack.item())){
+            case "minecraft:feather","minecraft:stick","minecraft:paper","minecraft:clay_ball","minecraft:clock" -> true;
+            default -> false;
+        };
+    }
     @Override public boolean listensForDirectUse(){return directUse!=null&&listensForDirectUse.getAsBoolean();}
     @Override public PlayerItemUse.UseAdmission beforeDirectUse(Hand hand,Stack stack,boolean sneaking) {
         if(directUse==null)return PlayerItemUse.UseAdmission.ALLOW;

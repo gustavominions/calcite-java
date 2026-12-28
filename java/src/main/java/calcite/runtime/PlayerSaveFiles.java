@@ -451,6 +451,57 @@ public final class PlayerSaveFiles {
                 !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
             throw new IOException("coupled player pickup differs from exact ordinary insertion");
     }
+    private static int recoveredCobbleSlot(StockPlayInventoryOwner inventory)throws IOException{
+        int id=calcite.world.StockItemData.id("minecraft:cobblestone"),found=-1;
+        var snapshot=inventory.inventory().snapshot(inventory.selected());
+        for(var row:snapshot.items())if(row.stack().item()==id){
+            if(found>=0||row.slot()<0||row.slot()>8||row.stack().count()!=1||!row.stack().patch().isEmpty())
+                throw new IOException("recovered cobblestone is not one exact hotbar item");
+            found=row.slot();
+        }
+        if(found<0||snapshot.equipment().values().stream().anyMatch(stack->stack.item()==id))
+            throw new IOException("recovered cobblestone hotbar item missing or ambiguous");
+        return found;
+    }
+    /** Actual native carried-slot ingress, only the sole one-unit recovered
+     * cobblestone and the current authenticated loaded motion. No generic
+     * selection or persisted state is changed by this tentative receipt. */
+    public static int selectRecoveredCobble(CompoundTag old,byte[] packet,calcite.game.AuthoritativeMovement.Snapshot motion)throws IOException{
+        var slot=SavedPlayerPosition.number(old.children().get("SelectedItemSlot"));int selected=slot==null?0:slot.intValue();
+        if(selected<0||selected>8||!motion.loaded()||motion.awaitingTeleport())throw new IOException("recovered cobble selection lacks loaded owner");
+        var inventory=new StockPlayInventoryOwner(old,selected,()->true);int wanted=recoveredCobbleSlot(inventory);
+        if(!(calcite.wire.PlayHeldInputPackets.read(packet) instanceof calcite.wire.PlayHeldInputPackets.Carried carried)||carried.slot()!=wanted)
+            throw new IOException("recovered cobble selection may only select its exact hotbar slot");
+        inventory.select(packet,motion,(prior,requested)->requested==wanted,null,ignored->{});
+        if(inventory.selected()!=wanted)throw new IOException("recovered cobble native selection refused");
+        return wanted;
+    }
+    private CompoundTag recoveredCobblePlacement(CompoundTag old,int selected,int defaultMode)throws IOException{
+        var mode=SavedPlayerPosition.number(old.children().get("playerGameType"));
+        if((mode==null?defaultMode:mode.intValue())!=0||selected<0||selected>8)
+            throw new IOException("recovered cobble placement requires current Survival slot");
+        var inventory=new StockPlayInventoryOwner(old,selected,()->true);
+        if(recoveredCobbleSlot(inventory)!=selected||!inventory.consumeHeld(inventory.held()))
+            throw new IOException("recovered cobblestone was not consumed exactly once");
+        var changed=stockInventory.write(old,inventory.inventory(),selected);
+        var fields=new java.util.LinkedHashMap<>(changed.children());
+        fields.put("SelectedItemSlot",new IntTag(selected));
+        return new CompoundTag(fields);
+    }
+    public synchronized CoupledImages prepareRecoveredCobblePlacement(CheckpointSource source,CompoundTag old,int selected,int defaultMode)throws IOException{
+        return prepareCoupledImages(source,recoveredCobblePlacement(old,selected,defaultMode));
+    }
+    public synchronized void validateRecoveredCobblePlacement(CoupledImages images,int defaultMode)throws IOException{
+        var old=decodeNamed(images.primary());var next=decodeNamed(images.next());
+        var before=(CompoundTag)old.tag();var after=(CompoundTag)next.tag();
+        requireVersion(before);requireVersion(after);requireCheckpointUuid(images.player,before);requireCheckpointUuid(images.player,after);
+        var slot=SavedPlayerPosition.number(after.children().get("SelectedItemSlot"));
+        if(slot==null)throw new IOException("recovered cobble placement selected slot missing");
+        var expected=recoveredCobblePlacement(before,slot.intValue(),defaultMode);
+        if(!old.name().equals(next.name())||!expected.equals(after)||
+                !Arrays.equals(prepare(images.player,expected,old.name()).bytes(),images.next()))
+            throw new IOException("recovered cobble placement inventory differs from exact selection/consumption");
+    }
     /** Replay only the remaining exact player pair publication. The caller
      * owns the terrain journal and must retain it until all readbacks pass. */
     public synchronized void rollForwardCoupled(CoupledImages images)throws IOException{

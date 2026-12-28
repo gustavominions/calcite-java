@@ -204,8 +204,15 @@ public final class LiveBlockUseIngress {
         placement=Objects.requireNonNull(handler);
     }
 
+    boolean supportsAirUse(Hand hand,Stack held){
+        check();String item=StockItemData.name(held.item());
+        return item.equals("minecraft:snowball")||item.equals("minecraft:map")||hand==Hand.MAIN&&buckets.supports(held);
+    }
     /** Instant snowball use and the main-hand bucket raycast. */
     boolean bucketInAir(Hand hand,Snapshot current,Consumer<byte[]> send,Predicate<calcite.world.ChunkPos> visible){
+        return bucketInAir(hand,current,send,visible,null);
+    }
+    boolean bucketInAir(Hand hand,Snapshot current,Consumer<byte[]> send,Predicate<calcite.world.ChunkPos> visible,String chargedGroup){
         check();
         if(hand==null||!current.loaded()||current.awaitingTeleport()||!current.profile().body().alive())return false;
         var mode=current.profile().mode();
@@ -213,7 +220,7 @@ public final class LiveBlockUseIngress {
         var carried=inventory.inventory();
         int slot=hand==Hand.OFF?45:36+inventory.selected();
         var held=carried.menuSlot(slot);
-        if(held==null||inventory.cooling(held))return false;
+        if(held==null||inventory.cooling(held)&&!StockPlayInventoryOwner.cooldownGroup(held,calcite.game.StockConsumables.cooldown(held)).equals(chargedGroup))return false;
         if(StockItemData.name(held.item()).equals("minecraft:map"))return emptyMapInAir(hand,current,held,slot,send);
         if(StockItemData.name(held.item()).equals("minecraft:snowball")){
             if(items==null)return false;
@@ -226,7 +233,7 @@ public final class LiveBlockUseIngress {
                     throw new IllegalStateException("snowball changed during launch");
                 carried.setMenuSlot(slot,held.count()==1?null:new Stack(held.item(),held.count()-1,held.patch()));
             }
-            inventory.startUseCooldown(held,send);
+            inventory.startUseCooldown(held,send,chargedGroup);
             send.accept(inventory.contentPacket());
             return true;
         }
@@ -266,7 +273,7 @@ public final class LiveBlockUseIngress {
         boolean used=buckets.use(click,mode==calcite.game.AuthoritativeMovement.Mode.CREATIVE,
                 minY,maxY,allowed,true,send);
         if(used){
-            inventory.startUseCooldown(held,send);
+            inventory.startUseCooldown(held,send,chargedGroup);
             send.accept(inventory.contentPacket());
             var neighbor=face.neighbor(pos);
             if(allowed.test(pos))world.state(pos).ifPresent(s->send.accept(PlayDiggingBinding.blockUpdate(pos,s)));

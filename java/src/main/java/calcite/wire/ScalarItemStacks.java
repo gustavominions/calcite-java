@@ -676,6 +676,8 @@ public final class ScalarItemStacks {
                 throw new ProtocolException("live tooltip must belong to a stock banner");
             if (view == View.STOCK_MAP && c.component() == Component.BLOCK_STATE && !liveBlockState(defaults.key(),c.value()))
                 throw new ProtocolException("live block state must be a pinned statue or hive property");
+            if(view==View.STOCK_MAP&&c.component()==Component.USE_COOLDOWN&&!liveDirectCooldown(defaults.key(),c.value()))
+                throw new ProtocolException("live cooldown must belong to an admitted direct stock use");
             if (view == View.STOCK_MAP && c.component() == Component.SUSPICIOUS_STEW_EFFECTS
                     && (!liveStew(defaults, stack.count()) || !(c.value() instanceof StewEffects stew) || !stew.pinnedRecipe()))
                 throw new ProtocolException("live stew must have one pinned stock recipe effect");
@@ -775,6 +777,8 @@ public final class ScalarItemStacks {
                 value = readValue(field, type, view, budget, depth);
                 field.finish(); // the declared scalar value must be fully consumed
             } else value = readValue(r, type, view, budget, depth);
+            if(view==View.STOCK_MAP&&type==Component.USE_COOLDOWN&&(!liveDirectCooldown(defaults.key(),value)||changes.containsKey(type)))
+                throw new ProtocolException("invalid live direct cooldown patch");
             if(view==View.STOCK_MAP&&type==Component.MAP_DECORATIONS&&(!liveExplorerTarget(defaults.key(),value)||changes.containsKey(type)))
                 throw new ProtocolException("live map decoration must be a stock exploration target");
             if(view==View.STOCK_MAP&&type==Component.NOTE_BLOCK_SOUND&&(!liveHeadSound(defaults.key(),value)||changes.containsKey(type)))
@@ -793,6 +797,8 @@ public final class ScalarItemStacks {
         for (int n = 0; n < removing; n++) {
             Component type = knownComponent(readStackInt(r, detached), view);
             if (template && type.wireOnly()) throw new ProtocolException("wire-only component in detached template");
+            if(view==View.STOCK_MAP&&type==Component.USE_COOLDOWN)
+                throw new ProtocolException("cannot remove live direct cooldown component");
             if(view==View.STOCK_MAP&&(type==Component.BLOCK_STATE||type==Component.BEES||type==Component.NOTE_BLOCK_SOUND))
                 throw new ProtocolException("cannot remove this live stock world component");
             if(view==View.STOCK_MAP&&type==Component.MAP_DECORATIONS)
@@ -1644,7 +1650,18 @@ public final class ScalarItemStacks {
         return count == 1 && facts.key().equals("minecraft:suspicious_stew");
     }
 
+    /** Concrete already-owned stock air-use families, bounded duration, native
+     * typed descriptor. No general utility/effects component admission. */
+    public static boolean liveDirectCooldown(String item,Value value){
+        if(!(value instanceof StockItemUseData.Cooldown seconds)||seconds.seconds()>3600F)return false;
+        return switch(item){
+            case "minecraft:apple","minecraft:golden_apple","minecraft:snowball","minecraft:feather",
+                    "minecraft:stick","minecraft:paper","minecraft:clay_ball","minecraft:clock" -> true;
+            default -> false;
+        };
+    }
     private static boolean allowed(Component c, View view) {
+        if(c==Component.USE_COOLDOWN)return view==View.STOCK_MAP||view==View.STOCK_MODELS;
         if (c == Component.MAP_DECORATIONS) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c == Component.LOCK || c == Component.BLOCK_STATE || c == Component.TOOLTIP_DISPLAY || c == Component.CONTAINER_LOOT || c == Component.NOTE_BLOCK_SOUND) return view == View.STOCK_MAP || view == View.STOCK_MODELS;
         if (c.wireOnly()) return view == View.STOCK_MODELS;

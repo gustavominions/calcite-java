@@ -25,6 +25,8 @@ public final class StockLootRecipeCommands {
     private static final VanillaWorldRegistries BLOCKS=VanillaWorldRegistries.v26_4_1();
     private record Target(String kind,List<PreparedCohortService.Player> players,BlockPos block,Vec3 point,int slot,Integer count) {}
     private record Drops(List<Stack> stacks,String table) {}
+    record LootOutcome(boolean success,int result,List<byte[]> packets){}
+    record BlockLootPlan(String kind,String coords,int slot,Integer count,String table){}
 
     public static Optional<List<byte[]>> execute(String command,int permission,boolean feedback,
             PreparedCohortService.Player source,List<PreparedCohortService.Player> players,
@@ -56,6 +58,8 @@ public final class StockLootRecipeCommands {
                 return reply(true,true,target.kind.equals("give")?"argument.entity.notfound.player":"argument.entity.notfound.entity");
             Drops drops=source(in,source,players,world,access);
             if(drops==null||in.more())return reply(true,true,"command.unknown.argument");
+            if(target.kind.equals("insert")||target.kind.equals("block"))
+                return Optional.of(blockLootTarget(target,source.dimension(),drops,world,feedback).packets());
             int hits=0,last=-1;
             var ids=target.players.stream().map(PreparedCohortService.Player::id).toList();
             switch(target.kind) {
@@ -80,32 +84,6 @@ public final class StockLootRecipeCommands {
                     hits=drops.stacks.size();
                     last=hits==1?0:-1;
                 }
-                case "insert","block" -> {
-                    var hooks=world.liveHooks(source.dimension());
-                    if(hooks.isEmpty())return reply(true,true,"argument.pos.unloaded");
-                    var live=hooks.orElseThrow().world();
-                    var storage=storage(live,target.block);
-                    if(storage==null)return reply(true,true,"commands.item.target.no_container");
-                    if(target.kind.equals("insert")) {
-                        for(int i=0;i<drops.stacks.size();i++) {
-                            if(insert(storage,drops.stacks.get(i))) {hits++;last=i;}
-                        }
-                    } else {
-                        if(target.slot>=storage.size())return reply(true,true,"commands.item.target.no_such_slot",number(target.slot));
-                        int count=target.count==null?drops.stacks.size():target.count;
-                        for(int i=0;i<count;i++) {
-                            int slot=target.slot+i;
-                            if(slot>=storage.size()) {
-                                if(i<drops.stacks.size())return reply(true,true,"command.failed");
-                                break;
-                            }
-                            storage.set(slot,i<drops.stacks.size()?drops.stacks.get(i):null);
-                            hits++;last=i;
-                        }
-                    }
-                    storage.save();
-                    hooks.orElseThrow().blocks().analogChanged(target.block);
-                }
                 default -> {return Optional.empty();}
             }
             String suffix=drops.table==null?"":"_with_table";
@@ -125,6 +103,119 @@ public final class StockLootRecipeCommands {
         } catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid) {
             return reply(true,true,"commands.generic.failed");
         }
+    }
+
+    /** Typed table source for the exact block destinations. The named/inline
+     * table compiler and level RNG are the existing stock command owners. */
+    static Optional<BlockLootPlan> parseBlockLoot(String command,int permission)throws IOException{
+        // The projected generic parser still cannot consume resource-or-inline
+        // loot tables. Use the same exact bounded stock tokens and existing
+        // complete table compiler as the production loot path.
+        if(permission<2||permission>4||!command.startsWith("loot insert ")&&!command.startsWith("loot replace block "))return Optional.empty();
+        try{
+            var in=new StockCommandInput(command);in.take();String kind=in.take();
+            if(kind.equals("replace")){if(!in.take().equals("block"))return Optional.empty();kind="block";}
+            String coords=String.join(" ",in.take(),in.take(),in.take());int slot=0;Integer count=null;
+            if(kind.equals("block")){
+                slot=slot(in.take());if(in.more()&&in.peek().matches("[0-9]+"))count=Integer.valueOf(in.take());
+                if(count!=null&&count<1)return Optional.empty();
+            }
+            if(!in.take().equals("loot"))return Optional.empty();
+            String table=in.take();if(in.more())return Optional.empty();
+            return Optional.of(new BlockLootPlan(kind,coords,slot,count,table));
+        }catch(IllegalArgumentException invalid){return Optional.empty();}
+    }
+    static LootOutcome blockLoot(BlockLootPlan plan,StockCommandPose pose,PreparedCohortService.TicketedWorld world,boolean feedback)throws IOException{
+        var in=new StockCommandInput(plan.coords);var at=in.position(pose);
+        if(in.more())throw new IllegalArgumentException("loot block coordinates");
+        try{
+            var loot=world.blockLoot().orElseThrow(()->new IllegalArgumentException("stock loot unavailable"));
+            var random=world.commandLootRandom(pose.dimension()).orElseThrow(()->new IllegalArgumentException("stock level random unavailable"));
+            var drops=new Drops(loot.commandDrops(plan.table,random),null);
+            return blockLootTarget(new Target(plan.kind,List.of(),at,null,plan.slot,plan.count),pose.dimension(),drops,world,feedback);
+        }catch(IllegalArgumentException|StockBlockLoot.UnsupportedLoot invalid){
+            return lootFailure("commands.generic.failed");
+        }
+    }
+    private static LootOutcome lootFailure(String key,TranslatableText.Argument... args)throws IOException{
+        return new LootOutcome(false,0,reply(true,true,key,args).orElseThrow());
+    }
+    private static LootOutcome lootIndexFailure(int slot,int size)throws IOException{
+        var message=new java.util.LinkedHashMap<String,Tag>(new TranslatableText("command.failed").toNbt().children());
+        message.put("hover_event",new CompoundTag(Map.of("action",new StringTag("show_text"),"value",new StringTag("Index "+slot+" out of bounds for length "+size))));
+        var red=new CompoundTag(Map.of("text",new StringTag(""),"color",new StringTag("red"),"extra",new ListTag(10,List.of(new CompoundTag(message)))));
+        return new LootOutcome(false,0,List.of(new PlayChatPresentation.SystemMessage(red,false).encode()));
+    }
+    /** Native distribute_to_container: one forward slot loop, first empty
+     * takes what fits and ends; an equal full stack still counts as changed.
+     * Merge saves without setItem's changed hook, then one final touch. */
+    private static boolean distributeLoot(LiveSimulationHooks hooks,BlockPos pos,Stack stack)throws IOException{
+        var storage=commandBlockStorage(hooks,pos,false);int max=maxLootStack(stack),left=stack.count();
+        if(left<=0||max<1||calcite.world.StockItemData.encodingError(stack)!=null)return false;
+        boolean changed=false;
+        for(int i=0;i<storage.size()&&left>0;i++){
+            if(i>0)storage=commandBlockStorage(hooks,pos,false);
+            var rest=new Stack(stack.item(),left,stack.patch());
+            if(!storage.acceptsLoot(i,rest))continue;
+            var old=storage.slot(i);
+            if(old==null){
+                var put=new Stack(stack.item(),Math.min(left,Math.min(max,99)),stack.patch());
+                if(commandBlockWrite(storage,i,put)){changed=true;break;}
+            }else if(old.count()<=maxLootStack(old)&&sameLootComponents(old,rest)){
+                int n=Math.min(left,max-old.count());
+                if(n<0)continue;
+                var merged=new Stack(old.item(),old.count()+n,old.patch());
+                if(storage.mergeLoot(i,merged)){left-=n;changed=true;}
+            }
+        }
+        if(changed)storage.touchLoot();
+        return changed;
+    }
+    static boolean sameLootComponents(Stack a,Stack b)throws IOException{
+        if(a==null||b==null||a.item()!=b.item())return a==b;
+        var x=calcite.world.StockItemData.toSavedPlay(a);var y=calcite.world.StockItemData.toSavedPlay(b);
+        if(x==null||y==null)return false;
+        var first=x.children().get("components");var second=y.children().get("components");
+        var m=first instanceof CompoundTag c?c.children():Map.<String,Tag>of();
+        var n=second instanceof CompoundTag c?c.children():Map.<String,Tag>of();
+        return m.equals(n);
+    }
+    private static int maxLootStack(Stack stack){
+        return ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.MAX_STACK_SIZE) instanceof ScalarItemStacks.NumberValue n?n.value():1;
+    }
+    private static LootOutcome blockLootTarget(Target target,String dimension,Drops drops,PreparedCohortService.TicketedWorld world,boolean feedback)throws IOException{
+        try{
+            var hooks=loadedItemBlock(world,dimension,target.block);var storage=commandBlockStorage(hooks,target.block,false);
+            int hits=0,last=-1;
+            if(target.kind.equals("insert")){
+                for(int i=0;i<drops.stacks.size();i++)if(distributeLoot(hooks,target.block,drops.stacks.get(i))){hits++;last=i;}
+            }else{
+                int size=storage.size(),start=target.slot;if(start<0||start>=size)return lootFailure("commands.item.target.no_such_slot",number(start));
+                int count=target.count==null?drops.stacks.size():target.count;
+                for(int i=0;i<count;i++){
+                    Stack put=i<drops.stacks.size()?drops.stacks.get(i):null;
+                    long at=(long)start+i;
+                    if(at>=size){
+                        // Native furnace's canPlaceItem may reject an
+                        // out-of-range fuel-like slot before setItem throws.
+                        if(storage.refusesMissingLootSlot(put)){if(i>=drops.stacks.size())break;continue;}
+                        return lootIndexFailure((int)Math.min(Integer.MAX_VALUE,at),size);
+                    }
+                    if(i>0)storage=commandBlockStorage(hooks,target.block,false);
+                    if(storage.acceptsLoot((int)at,put)&&commandBlockWrite(storage,(int)at,put)){hits++;last=i;}
+                }
+            }
+            String suffix=drops.table==null?"":"_with_table";
+            if(hits==1){
+                Stack stack=last<drops.stacks.size()?drops.stacks.get(last):new Stack(0,1,List.of());
+                var args=new ArrayList<TranslatableText.Argument>();
+                args.add(number(last<drops.stacks.size()?stack.count():0));args.add(new TranslatableText.Text(shownStack(stack)));
+                if(drops.table!=null)args.add(text(drops.table));
+                return new LootOutcome(true,hits,reply(feedback,false,"commands.drop.success.single"+suffix,args.toArray(TranslatableText.Argument[]::new)).orElseThrow());
+            }
+            return new LootOutcome(true,hits,(drops.table==null?reply(feedback,false,"commands.drop.success.multiple",number(hits)):
+                    reply(feedback,false,"commands.drop.success.multiple_with_table",number(hits),text(drops.table))).orElseThrow());
+        }catch(BlockItemFailure invalid){return lootFailure(invalid.key,invalid.args);}
     }
 
     private static Optional<List<byte[]>> clear(String command,boolean feedback,PreparedCohortService.Player source,
@@ -395,6 +486,10 @@ public final class StockLootRecipeCommands {
         int size();
         Stack slot(int n);
         boolean write(int n,Stack stack)throws IOException;
+        boolean acceptsLoot(int n,Stack stack);
+        boolean mergeLoot(int n,Stack stack)throws IOException;
+        void touchLoot();
+        default boolean refusesMissingLootSlot(Stack stack){return false;}
     }
     private static CommandBlockStorage commandBlockStorage(LiveSimulationHooks hooks,BlockPos pos,boolean source)throws IOException {
         var live=hooks.world();var state=live.state(pos);
@@ -414,6 +509,19 @@ public final class StockLootRecipeCommands {
                 public int size(){return menu.size();}
                 public Stack slot(int n){return menu.slot(n);}
                 public boolean write(int n,Stack stack)throws IOException{return stations.commandSet(pos,menu,n,stack);}
+                private boolean fuel(Stack stack){
+                    if(stack==null)return false;
+                    return ScalarItemStacks.builtin().effective(stack,ScalarItemStacks.Component.COOKING_FUEL)!=null||
+                            calcite.world.StockItemData.name(stack.item()).equals("minecraft:bucket")&&
+                            (menu.slot(1)==null||!calcite.world.StockItemData.name(menu.slot(1).item()).equals("minecraft:bucket"));
+                }
+                public boolean acceptsLoot(int n,Stack stack){
+                    if(menu.kind().furnace())return n==0||n==1&&fuel(stack);
+                    return stack!=null&&menu.mayPlace(n,stack)&&(n>=3||menu.slot(n)==null);
+                }
+                public boolean refusesMissingLootSlot(Stack stack){return menu.kind().furnace()&&!fuel(stack);}
+                public boolean mergeLoot(int n,Stack stack)throws IOException{return stations.commandMerge(pos,menu,n,stack);}
+                public void touchLoot(){hooks.blocks().analogChanged(pos);}
             };
         }
         var kind=switch(block){
@@ -441,6 +549,9 @@ public final class StockLootRecipeCommands {
                     if(kind!=StockStorageMenu.Kind.HOPPER)hooks.blocks().analogChanged(pos);
                     return true;
                 }
+                public boolean acceptsLoot(int n,Stack stack){return stack==null||menu.mayPlace(stack);}
+                public boolean mergeLoot(int n,Stack stack)throws IOException{return menu.writeCommandItem(n,stack);}
+                public void touchLoot(){hooks.blocks().analogChanged(pos);}
             };
         }catch(calcite.wire.ProtocolException unsupported){throw new BlockItemFailure("commands.generic.failed");}
     }
@@ -622,40 +733,6 @@ public final class StockLootRecipeCommands {
                 Double.parseDouble(token)+(center&&!token.contains(".")?.5:0);
         if(!Double.isFinite(n))throw new IllegalArgumentException("coordinate");
         return n;
-    }
-    private static StockStorageMenu storage(LivePlayWorld live,BlockPos pos)throws IOException {
-        var state=live.state(pos);
-        if(state.isEmpty())return null;
-        String block=BLOCKS.commandText(state.getAsInt()).split("\\[",2)[0];
-        var kind=switch(block) {
-            case "minecraft:chest","minecraft:trapped_chest" -> StockStorageMenu.Kind.CHEST;
-            case "minecraft:barrel" -> StockStorageMenu.Kind.BARREL;
-            case "minecraft:hopper" -> StockStorageMenu.Kind.HOPPER;
-            case "minecraft:dispenser" -> StockStorageMenu.Kind.DISPENSER;
-            case "minecraft:dropper" -> StockStorageMenu.Kind.DROPPER;
-            default -> block.endsWith("shulker_box")?StockStorageMenu.Kind.SHULKER:null;
-        };
-        return kind==null?null:new StockStorageMenu(live,List.of(pos),kind,null,true);
-    }
-    private static boolean insert(StockStorageMenu storage,Stack stack) {
-        if(!storage.mayPlace(stack))return false;
-        var registry=ScalarItemStacks.builtin();
-        int max=registry.effective(stack,ScalarItemStacks.Component.MAX_STACK_SIZE) instanceof ScalarItemStacks.NumberValue n?n.value():1;
-        int left=stack.count();
-        for(int i=0;i<storage.size()&&left>0;i++) {
-            Stack old=storage.slot(i);
-            if(old==null||old.item()!=stack.item()||old.count()>=max)continue;
-            boolean same=true;
-            for(var component:ScalarItemStacks.Component.values())
-                if(!java.util.Objects.equals(registry.effective(old,component),registry.effective(stack,component))) {same=false;break;}
-            if(!same)continue;
-            int n=Math.min(left,max-old.count());
-            storage.set(i,new Stack(old.item(),old.count()+n,old.patch()));left-=n;
-        }
-        for(int i=0;i<storage.size()&&left>0;i++)if(storage.slot(i)==null) {
-            int n=Math.min(left,max);storage.set(i,new Stack(stack.item(),n,stack.patch()));left-=n;
-        }
-        return left==0;
     }
     private static Tag itemName(Stack stack) {
         var registry=ScalarItemStacks.builtin();

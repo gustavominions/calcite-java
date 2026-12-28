@@ -259,10 +259,14 @@ public final class StockPlayInventoryOwner {
         return stack!=null&&cooldowns.isOnCooldown(cooldownGroup(stack,StockConsumables.cooldown(stack)));
     }
     void startUseCooldown(Stack original,Consumer<byte[]> output) {
+        startUseCooldown(original,output,null);
+    }
+    void startUseCooldown(Stack original,Consumer<byte[]> output,String chargedGroup) {
         check();
         var cooldown=StockConsumables.cooldown(original);
         if(cooldown==null)return;
         String group=cooldownGroup(original,cooldown);
+        if(group.equals(chargedGroup))return;
         int ticks=ItemCooldowns.fromSeconds(cooldown.seconds());
         var packet=encode(()->PlayItemUsePackets.writeCooldown(group,ticks));
         cooldowns.add(group,ticks);

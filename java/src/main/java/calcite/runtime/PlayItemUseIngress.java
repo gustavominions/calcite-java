@@ -53,8 +53,21 @@ final class PlayItemUseIngress {
         Hand hand = packet.hand() == 1 ? Hand.OFF : Hand.MAIN;
         if (world.held(hand) == null) return;
         motion.useItemRotation(packet.yaw(), packet.pitch());
+        boolean sneaking=motion.onFootInput().map(PlayMotionBinding.OnFootInput::shift).orElse(false);
+        if(world instanceof LiveStockItemUseWorld live&&live.listensForDirectUse()){
+            var held=live.held(hand);
+            // The existing consumable owner keeps the charged group with that
+            // particular timed use. A second hand request must not overwrite it.
+            if(live.consumable(held)!=null){use.start(hand,sneaking);return;}
+            if(live.inertDirectUse(held)||blocks!=null&&blocks.supportsAirUse(hand,held)){
+                var admission=live.beforeDirectUse(hand,held,sneaking);
+                if(!admission.proceed())return;
+                if(blocks!=null)blocks.bucketInAir(hand,motion.snapshot(),send,visible,admission.chargedGroup());
+                return;
+            }
+        }
         if(blocks!=null&&blocks.bucketInAir(hand,motion.snapshot(),send,visible))return;
-        use.start(hand,motion.onFootInput().map(PlayMotionBinding.OnFootInput::shift).orElse(false));
+        use.start(hand,sneaking);
     }
 
     boolean release(int id, byte[] body) throws ProtocolException {

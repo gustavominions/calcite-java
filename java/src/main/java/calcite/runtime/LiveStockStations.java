@@ -278,6 +278,18 @@ public final class LiveStockStations {
 
     /** Native save then the kind's set_item_changed; brewing touches without changing its clocks. */
     boolean commandSet(BlockPos pos,StockStationMenu expected,int slot,Stack stack)throws IOException{
+        return commandSet(pos,expected,slot,stack,true);
+    }
+    /** Native loot insert merge saves the slot, with the one final
+     * Container.setChanged performed by the caller. Existing clocks stay. */
+    boolean commandMerge(BlockPos pos,StockStationMenu expected,int slot,Stack stack)throws IOException{
+        if(slot<0||slot>=expected.size()||stack==null)return false;
+        var old=expected.slot(slot);
+        if(old==null||old.item()!=stack.item()||old.count()>stack.count()||
+                !StockLootRecipeCommands.sameLootComponents(old,stack))return false;
+        return commandSet(pos,expected,slot,stack,false);
+    }
+    private boolean commandSet(BlockPos pos,StockStationMenu expected,int slot,Stack stack,boolean notify)throws IOException{
         var entry=active.get(pos);
         if(entry==null||entry.menu!=expected||!expected.commandAccepts(slot,stack)||!valid(pos,expected.kind()))return false;
         var current=world.blockEntity(pos);
@@ -305,7 +317,7 @@ public final class LiveStockStations {
             restore(entry,before);throw failure;
         }
         entry.saved=world.blockEntity(pos).orElseThrow(()->new IOException("station lost its block entity"));
-        if(touch)blocks.analogChanged(pos);
+        if(touch&&notify)blocks.analogChanged(pos);
         return true;
     }
 

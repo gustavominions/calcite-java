@@ -284,6 +284,9 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledPickedCobble(UUID player)throws IOException{
             checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledPickedCobble(player);
         }
+        public calcite.runtime.PlayerStatisticsFiles.CoupledMined coupledUsedCobble(UUID player)throws IOException{
+            checkOwner();return new calcite.runtime.PlayerStatisticsFiles(root).prepareCoupledUsedCobble(player);
+        }
         /** Actual held sole item removal and player/statistic publication.
          * No terrain or other entity family is writable by this operation. */
         public synchronized void publishCoupledPickup(calcite.runtime.PlayerSaveFiles.CoupledImages player,
@@ -422,10 +425,13 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         public final class OrdinaryEdit implements AutoCloseable {
             private final calcite.game.BlockPos pos;
             private final int before,after;
+            private final boolean recoveredCobble;
             private boolean committed,closed;
             private DeclaredCoupledIntent.Receipt coupled;
             private final Set<ChunkPos> coupledSaved=new HashSet<>();
-            private OrdinaryEdit(calcite.game.BlockPos pos,int before,int after){this.pos=pos;this.before=before;this.after=after;}
+            private OrdinaryEdit(calcite.game.BlockPos pos,int before,int after,boolean recoveredCobble){
+                this.pos=pos;this.before=before;this.after=after;this.recoveredCobble=recoveredCobble;
+            }
             public void complete()throws IOException{
                 checkOwner();if(edit!=this||!committed)throw new IOException("declared ordinary edit not physically committed");
                 if(coupled!=null)throw new IOException("declared coupled edit still pending");
@@ -436,10 +442,17 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             }
         }
         public synchronized OrdinaryEdit beginOrdinaryEdit(ChunkNbtDocument held,calcite.game.BlockPos pos,int target)throws IOException{
+            return beginOrdinaryEdit(held,pos,target,false);
+        }
+        public synchronized OrdinaryEdit beginRecoveredCobblePlacement(ChunkNbtDocument held,calcite.game.BlockPos pos)throws IOException{
+            int cobble=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:cobblestone"));
+            return beginOrdinaryEdit(held,pos,cobble,true);
+        }
+        private OrdinaryEdit beginOrdinaryEdit(ChunkNbtDocument held,calcite.game.BlockPos pos,int target,boolean recoveredCobble)throws IOException{
             checkOwner();DeclaredCoupledIntent.refusePending(root);if(edit!=null)throw new IOException("declared ordinary edit occupied");
             int old=typedState(held,pos.x(),pos.y(),pos.z());
             int dirt=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:dirt"));
-            if(old==target||old!=0&&old!=stone&&old!=dirt||target!=0&&target!=stone&&target!=dirt)
+            if(recoveredCobble?old!=0:old==target||old!=0&&old!=stone&&old!=dirt||target!=0&&target!=stone&&target!=dirt)
                 throw new IOException("declared ordinary edit requires an actual vanilla air/stone/dirt cell");
             for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++){
                 var adjacent=new ChunkPos(held.position().x()+dx,held.position().z()+dz);
@@ -447,7 +460,7 @@ public final class DeclaredBlockStorage implements AutoCloseable {
                 if(body==null||!lit(body.shadow))throw new IOException("declared ordinary edit requires held lit 3x3 halo");
                 current(body.shadow);
             }
-            return edit=new OrdinaryEdit(pos,old,target);
+            return edit=new OrdinaryEdit(pos,old,target,recoveredCobble);
         }
         private boolean exactOrdinaryDelta(ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
             var vanilla=VanillaWorldRegistries.v26_4_1().blockStates();
@@ -500,18 +513,23 @@ public final class DeclaredBlockStorage implements AutoCloseable {
          * an abandoned cut fences startup until proved entirely unpublished. */
         public synchronized int stageCoupledSurvival(List<LiveChunkEditor.Change> changes,
                 calcite.runtime.PlayerSaveFiles.CoupledImages player)throws IOException{
-            return stageCoupledSurvival(changes,player,null,null);
+            return stageCoupledSurvival(changes,player,null,null,false);
         }
         public synchronized int stageCoupledSurvivalBreak(List<LiveChunkEditor.Change> changes,
                 calcite.runtime.PlayerSaveFiles.CoupledImages player,ItemEntityAnvil.CoupledDrop drop,
                 calcite.runtime.PlayerStatisticsFiles.CoupledMined mined)throws IOException{
-            return stageCoupledSurvival(changes,player,Objects.requireNonNull(drop),Objects.requireNonNull(mined));
+            return stageCoupledSurvival(changes,player,Objects.requireNonNull(drop),Objects.requireNonNull(mined),false);
+        }
+        public synchronized int stageRecoveredCobblePlacement(List<LiveChunkEditor.Change> changes,
+                calcite.runtime.PlayerSaveFiles.CoupledImages player,calcite.runtime.PlayerStatisticsFiles.CoupledMined used)throws IOException{
+            return stageCoupledSurvival(changes,player,null,Objects.requireNonNull(used),true);
         }
         private int stageCoupledSurvival(List<LiveChunkEditor.Change> changes,
                 calcite.runtime.PlayerSaveFiles.CoupledImages player,ItemEntityAnvil.CoupledDrop drop,
-                calcite.runtime.PlayerStatisticsFiles.CoupledMined mined)throws IOException{
+                calcite.runtime.PlayerStatisticsFiles.CoupledMined mined,boolean cobblePlacement)throws IOException{
             checkOwner();DeclaredCoupledIntent.refusePending(root);
-            if(edit==null||edit.committed||changes.isEmpty())throw new IOException("coupled intent lacks live ordinary edit");
+            if(edit==null||edit.committed||changes.isEmpty()||edit.recoveredCobble!=cobblePlacement)
+                throw new IOException("coupled intent lacks exact live ordinary edit family");
             var rows=new ArrayList<DeclaredCoupledIntent.Row>();boolean target=false;
             int afterStamp=(int)Instant.now().getEpochSecond();
             var seen=new HashSet<ChunkPos>();
@@ -542,10 +560,19 @@ public final class DeclaredBlockStorage implements AutoCloseable {
             checkOwner();calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data")).verifyUnpublishedCoupled(player);
             var pos=new BlockPos(edit.pos.x(),edit.pos.y(),edit.pos.z());
             var readers=calcite.runtime.PlayerSaveFiles.readOnly(root.resolve("players/data"));
-            String block=drop==null?readers.validateCoupledConsumption(player,world.metadata().gameType()):readers.validateCoupledHarvest(player,world.metadata().gameType());
+            String block;
+            if(cobblePlacement){readers.validateRecoveredCobblePlacement(player,world.metadata().gameType());block="minecraft:cobblestone";}
+            else block=drop==null?readers.validateCoupledConsumption(player,world.metadata().gameType()):readers.validateCoupledHarvest(player,world.metadata().gameType());
             boolean tool=drop!=null&&block.equals("minecraft:stone");
-            var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,pos,edit.after,rows,drop,mined,null,tool);
-            if(drop==null)validateCoupledTerrain(receipt,snapshot,block);
+            var receipt=new DeclaredCoupledIntent.Receipt(epochMarker,player,pos,edit.after,rows,drop,mined,null,tool,false,cobblePlacement);
+            if(cobblePlacement){
+                validateCoupledTerrain(receipt,snapshot,block);
+                calcite.runtime.PlayerStatisticsFiles.validateCoupledUsedCobble(player.player(),mined);
+                var stats=new calcite.runtime.PlayerStatisticsFiles(root);
+                if(stats.coupledMinedPhase(player.player(),mined)!=calcite.runtime.PlayerStatisticsFiles.MinedPhase.BEFORE)
+                    throw new IOException("recovered cobble used statistic before-image changed");
+                stats.preflightCoupledMined(player.player(),mined);
+            }else if(drop==null)validateCoupledTerrain(receipt,snapshot,block);
             else{
                 validateCoupledTerrain(receipt,snapshot,block);
                 ItemEntityAnvil.validateCoupledDrop(drop,pos,block.equals("minecraft:stone")?"minecraft:cobblestone":"minecraft:dirt");
@@ -580,6 +607,8 @@ public final class DeclaredBlockStorage implements AutoCloseable {
         @Override public synchronized void save(ChunkPos wanted,ChunkNbtDocument expected,
                 ChunkNbtDocument updated,AtomicBoolean permit)throws IOException{
             var coupled=edit==null?null:edit.coupled;
+            if(edit!=null&&edit.recoveredCobble&&(coupled==null||!coupled.cobblePlacement()))
+                throw new IOException("recovered cobble publication requires exact coupled journal");
             if(coupled==null)DeclaredCoupledIntent.refusePending(root);
             else DeclaredCoupledIntent.verifyStaged(root,coupled);
             var before=current(expected);

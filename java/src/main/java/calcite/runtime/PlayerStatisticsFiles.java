@@ -133,6 +133,13 @@ public final class PlayerStatisticsFiles {
                 !java.util.Arrays.equals(picked.after(),nextBlockStatistic(player,picked.before(),"minecraft:picked_up",item)))
             throw new IOException("coupled pickup statistic is not exact supported harvest pickup");
     }
+    public synchronized CoupledMined prepareCoupledUsedCobble(UUID player)throws IOException{
+        byte[] before=currentMinedBytes(player);return new CoupledMined(before,nextBlockStatistic(player,before,"minecraft:used","minecraft:cobblestone"));
+    }
+    public static void validateCoupledUsedCobble(UUID player,CoupledMined used)throws IOException{
+        if(!java.util.Arrays.equals(used.after(),nextBlockStatistic(player,used.before(),"minecraft:used","minecraft:cobblestone")))
+            throw new IOException("coupled used statistic is not one cobblestone placement");
+    }
     public enum MinedPhase { BEFORE, AFTER }
     public synchronized MinedPhase coupledMinedPhase(UUID player,CoupledMined mined)throws IOException{
         byte[] actual=currentMinedBytes(player);

@@ -229,11 +229,13 @@ public final class StockItemData {
             boolean liveExplorerTarget=tree.savedCosmetics&&type==Component.MAP_DECORATIONS;
             boolean liveShulkerLoot=tree.savedCosmetics&&type==Component.CONTAINER_LOOT;
             boolean liveHeadSound=tree.savedCosmetics&&type==Component.NOTE_BLOCK_SOUND;
+            boolean liveCooldown=tree.savedCosmetics&&type==Component.USE_COOLDOWN;
             if (type == null || !detached && detachedOnly(type)
-                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || liveHeadSound || liveExplorerTarget || tree.savedCosmetics
+                    || !tree.extended && oracleOnly(type) && !(livePot || liveStew || liveStatue || liveBannerTooltip || liveShulkerLoot || liveHeadSound || liveExplorerTarget || liveCooldown || tree.savedCosmetics
                             && (type.savedCosmetic() || type == Component.LOCK)))
                 return Read.unsupported("stock item component is outside the scalar subset");
             if (!tree.extended && !seen.add(type)) return Read.unsupported("ambiguous duplicate stock component");
+            if(liveCooldown&&remove)return Read.unsupported("cannot remove live direct cooldown component");
             if(liveStatue&&remove)return Read.unsupported("cannot remove live statue pose");
             if(liveBannerTooltip&&remove)return Read.unsupported("cannot remove live banner tooltip");
             if(liveExplorerTarget&&remove)return Read.unsupported("cannot remove live exploration target component");
@@ -625,6 +627,8 @@ public final class StockItemData {
                     continue;
                 }
             }
+            if(liveCooldown&&!ScalarItemStacks.liveDirectCooldown(itemName,typed))
+                return Read.unsupported("live cooldown must belong to an admitted direct stock use");
             if(liveExplorerTarget&&!ScalarItemStacks.liveExplorerTarget(itemName,typed))
                 return Read.unsupported("live map decoration must be a stock exploration target");
             if(liveHeadSound&&!ScalarItemStacks.liveHeadSound(itemName,typed))

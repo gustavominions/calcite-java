@@ -194,6 +194,9 @@ final class LiveResidentMobs {
         ResidentDamageEffects.EffectView effects=ResidentDamageEffects.EffectView.NONE;
         ResidentProtection protection;
         double fallDistance;final ResidentAttributes.Fall landing;
+        // Native Living movement emission is transient; never restart a clock after an unproved move.
+        float moveEmissionDistance,nextEmissionStep=1F;
+        boolean movementEmissionLost;
         long pushAdmission;
         Vec3 pendingLid=new Vec3(0,0,0);
         boolean pendingLidMove;
@@ -1469,9 +1472,32 @@ final class LiveResidentMobs {
                     nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null,m.pendingLid.y()):nativeInside!=null?nativeInside.contact():
                     world.residentLivingEffects(m.box(),m.pos,(float)m.width(),(float)m.height(),ask,delta,
                             nativeClimbExit?0:m.fallDistance,moved.onGround()&&m.blaze==null);
-            if(nativeDryCarry)world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
+            var fall=inside.fall();
+            boolean emissionAsked=false;
+            if(!m.movementEmissionLost){
+                boolean plainEmission=nativeDryCarry&&!nativeClimbExit&&nativeInside==null&&!nativeCollision&&!unstuck&&!lid
+                        &&knownCarryPeer(m)&&ambientSounds!=null&&world.headlessFrameAudienceFree()
+                        &&(nativeFloor==null?!moved.onGround():!nativeFloor.honey()&&nativeFloor.friction()==.6F&&nativeFloor.speed()==1F);
+                if(!plainEmission)m.movementEmissionLost=true;
+                else{
+                    // Native Living.emit uses the resolved horizontal movement,
+                    // not a recomputed position difference. This witness has
+                    // no horizontal clipping; preserve the f32 accumulation.
+                    float gone=(float)(Math.sqrt(ask.x()*ask.x()+ask.z()*ask.z())*(double).6F);
+                    m.moveEmissionDistance+=gone;
+                    if(moved.onGround()&&m.moveEmissionDistance>m.nextEmissionStep){
+                        var sound=neutralAdultStep(m,next);
+                        if(sound!=null&&owner.noSlimeReceivers(next)&&world.acceptNativeNeutralMovementEvents(m.uuid,moved,m.pos,
+                                (float)m.width(),(float)m.height(),ask,true,fall.landedDistance().isPresent())){
+                            emissionAsked=true;m.nextEmissionStep=(float)((int)m.moveEmissionDistance+1L);
+                            if(!m.presentation.silent())ambientSounds.accept(sound);
+                        }else m.movementEmissionLost=true;
+                    }
+                }
+            }
+            if(nativeDryCarry&&!emissionAsked)world.acceptNativeResidentReads(moved,m.pos,(float)m.width(),(float)m.height(),ask,delta);
             else world.discardNativeResidentReads();
-            var fall=inside.fall();m.fallDistance=fall.pendingDistance();
+            m.fallDistance=fall.pendingDistance();
             if(lid){m.pendingLidMove=false;m.pendingLid=new Vec3(0,0,0);}
             if(nativeDryCarry||dryNoGravity)m.stuck=inside.stuck();
             relocate(m,next);m.ground=moved.onGround();
@@ -1504,7 +1530,7 @@ final class LiveResidentMobs {
                         ((unstuck||moved.onGround()?0:plainAsk.y())-gravity)*(double)drag,
                         unstuck?0:(plainAsk.z()*speed)*(double)across);
             }else m.velocity=unstuck?new Vec3(0,0,0):new Vec3(mv.x()*.91,m.ground?0:mv.y()*.98,mv.z()*.91);
-            finishLivingLanding(m,owner,fall,landingDelta);
+            finishLivingLanding(m,owner,fall,landingDelta,emissionAsked);
             if(m.blaze!=null)blazeWaterHurt(m,blazeWet,owner);
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
@@ -1688,7 +1714,26 @@ final class LiveResidentMobs {
     private static Vec3 corpseDisplacement(Mob m,LiveItemEntities.Move move){
         var end=move.position();return new Vec3(end.x()-m.pos.x(),end.y()-m.pos.y(),end.z()-m.pos.z());
     }
+    private static ResidentIdleAmbient.Sound neutralAdultStep(Mob m,Vec3 at){
+        // Native Mob sound sets: pig big/mini share the same adult step,
+        // cow moody has its own; mooshroom uses native cow fallback.
+        String sound=switch(m.name){
+            case "minecraft:cow" -> "minecraft:moody".equals(m.appearance.sound())?"entity.cow_moody.step":"entity.cow.step";
+            case "minecraft:mooshroom" -> "entity.cow.step";
+            case "minecraft:pig" -> "entity.pig.step";
+            case "minecraft:sheep" -> "entity.sheep.step";
+            default -> null;
+        };
+        if(sound==null)return null;
+        if(m.appearance!=null&&m.original.children().containsKey("sound_variant")&&
+                !m.appearance.sound().equals(Appearance.key(m.original.children().get("sound_variant"),"")))return null;
+        return new ResidentIdleAmbient.Sound(new ResidentIdleAmbient.Kind("minecraft:"+sound,
+                calcite.wire.PlaySoundPackets.Source.NEUTRAL,.15F,0),at,1F);
+    }
     private void finishLivingLanding(Mob m,LiveItemEntities owner,calcite.game.BodyKinematics.Fall fall,Vec3 delta)throws IOException{
+        finishLivingLanding(m,owner,fall,delta,false);
+    }
+    private void finishLivingLanding(Mob m,LiveItemEntities owner,calcite.game.BodyKinematics.Fall fall,Vec3 delta,boolean groundAlreadyAsked)throws IOException{
             if(fall.landedDistance().isPresent()){
                 double distance=fall.landedDistance().getAsDouble();
                 // Native fallOn records its damage using the original landing
@@ -1704,7 +1749,7 @@ final class LiveResidentMobs {
                                 world.landingDamage(m.box(),m.pos,delta,distance,m.landing.safe(),immune?0:m.landing.multiplier(),fell->m.impulse.limit(m.pos.y(),fell));
                     }
                 }
-                if(knownCarryPeer(m)&&simpleVerticalBody(m,owner,m.column()))
+                if(!groundAlreadyAsked&&knownCarryPeer(m)&&simpleVerticalBody(m,owner,m.column()))
                     world.askNativeHitGround(m.uuid,m.box(),m.pos,delta,(float)m.height(),false);
                 world.mobFarmlandLanded(m.box(),m.pos,delta,distance,(float)m.width(),(float)m.height());
                 if(damage>0){

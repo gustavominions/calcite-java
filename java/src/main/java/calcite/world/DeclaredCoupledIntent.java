@@ -21,7 +21,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
  */
 final class DeclaredCoupledIntent {
     static final String FILE="calcite-java-declared-survival-intent.bin";
-    private static final int MAGIC=0x44435332,BREAK_MAGIC=0x44435333,PICKUP_MAGIC=0x44435334,TOOL_MAGIC=0x44435335,COBBLE_PICKUP_MAGIC=0x44435336,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
+    private static final int MAGIC=0x44435332,BREAK_MAGIC=0x44435333,PICKUP_MAGIC=0x44435334,TOOL_MAGIC=0x44435335,COBBLE_PICKUP_MAGIC=0x44435336,COBBLE_PLACE_MAGIC=0x44435337,MAX_FILE=32<<20,MAX_PLAYER=8<<20,MAX_CHUNK=255*4096;
     record Row(ChunkPos at,int timestamp,int afterTimestamp,byte[] before,int codec,byte[] after){
         Row{
             Objects.requireNonNull(at);before=before.clone();after=after.clone();
@@ -31,22 +31,27 @@ final class DeclaredCoupledIntent {
         byte[] afterInline(){return ByteBuffer.allocate(after.length+5).putInt(after.length+1).put((byte)codec).put(after).array();}
     }
     record Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
-            ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats,boolean cobblePickup){
+            ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats,boolean cobblePickup,boolean cobblePlacement){
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain){
-            this(epoch,player,target,targetState,terrain,null,null,null,false,false);
+            this(epoch,player,target,targetState,terrain,null,null,null,false,false,false);
         }
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
-                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined){this(epoch,player,target,targetState,terrain,drop,mined,null,false,false);}
+                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined){this(epoch,player,target,targetState,terrain,drop,mined,null,false,false,false);}
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
                 ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup){
-            this(epoch,player,target,targetState,terrain,drop,mined,pickup,false,false);
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,false,false,false);
         }
         Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
                 ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,boolean nativeToolStats){
-            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,false);
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,false,false);
         }
-        Receipt{if((drop!=null||pickup!=null)!=(mined!=null)||drop!=null&&pickup!=null||pickup!=null&&!terrain.isEmpty()||
-                nativeToolStats&&drop==null||cobblePickup&&pickup==null)
+        Receipt(byte[] epoch,PlayerSaveFiles.CoupledImages player,BlockPos target,int targetState,List<Row> terrain,
+                ItemEntityAnvil.CoupledDrop drop,PlayerStatisticsFiles.CoupledMined mined,ItemEntityAnvil.CoupledPickup pickup,
+                boolean nativeToolStats,boolean cobblePickup){
+            this(epoch,player,target,targetState,terrain,drop,mined,pickup,nativeToolStats,cobblePickup,false);
+        }
+        Receipt{if((drop!=null||pickup!=null||cobblePlacement)!=(mined!=null)||drop!=null&&pickup!=null||pickup!=null&&!terrain.isEmpty()||
+                nativeToolStats&&drop==null||cobblePickup&&pickup==null||cobblePlacement&&(drop!=null||pickup!=null||terrain.isEmpty()))
                 throw new IllegalArgumentException("incomplete coupled families");epoch=epoch.clone();Objects.requireNonNull(player);Objects.requireNonNull(target);terrain=List.copyOf(terrain);}
         @Override public byte[] epoch(){return epoch.clone();}
     }
@@ -73,7 +78,7 @@ final class DeclaredCoupledIntent {
         if(receipt.terrain().isEmpty()!=(receipt.pickup()!=null)||receipt.terrain().size()>25)throw new IOException("invalid coupled terrain footprint");
         var raw=new ByteArrayOutputStream();
         try(var out=new DataOutputStream(raw)){
-            out.writeInt(receipt.cobblePickup()?COBBLE_PICKUP_MAGIC:receipt.nativeToolStats()?TOOL_MAGIC:receipt.pickup()!=null?PICKUP_MAGIC:receipt.drop()==null?MAGIC:BREAK_MAGIC);put(out,receipt.epoch(),512,false);
+            out.writeInt(receipt.cobblePlacement()?COBBLE_PLACE_MAGIC:receipt.cobblePickup()?COBBLE_PICKUP_MAGIC:receipt.nativeToolStats()?TOOL_MAGIC:receipt.pickup()!=null?PICKUP_MAGIC:receipt.drop()==null?MAGIC:BREAK_MAGIC);put(out,receipt.epoch(),512,false);
             var p=receipt.player();out.writeLong(p.player().getMostSignificantBits());out.writeLong(p.player().getLeastSignificantBits());
             put(out,p.primary(),MAX_PLAYER,false);put(out,p.previous(),MAX_PLAYER,true);put(out,p.next(),MAX_PLAYER,false);
             out.writeLong(p.modifiedSeconds());out.writeInt(p.modifiedNanos());
@@ -95,6 +100,8 @@ final class DeclaredCoupledIntent {
                 put(out,d.before(),MAX_CHUNK,false);put(out,d.live(),MAX_CHUNK,false);
                 out.writeDouble(d.x());out.writeDouble(d.y());out.writeDouble(d.z());
                 put(out,receipt.mined().before(),1<<20,false);put(out,receipt.mined().after(),1<<20,false);
+            }else if(receipt.cobblePlacement()){
+                put(out,receipt.mined().before(),1<<20,false);put(out,receipt.mined().after(),1<<20,false);
             }
         }
         byte[] payload=raw.toByteArray();if(payload.length>MAX_FILE-32)throw new IOException("coupled intent exceeds bound");
@@ -105,7 +112,7 @@ final class DeclaredCoupledIntent {
         var payload=Arrays.copyOf(raw,raw.length-32);
         if(!Arrays.equals(digest(payload),Arrays.copyOfRange(raw,raw.length-32,raw.length)))throw new IOException("coupled checksum differs");
         try(var in=new DataInputStream(new ByteArrayInputStream(payload))){
-            int magic=in.readInt();if(magic!=MAGIC&&magic!=BREAK_MAGIC&&magic!=PICKUP_MAGIC&&magic!=TOOL_MAGIC&&magic!=COBBLE_PICKUP_MAGIC)throw new IOException("coupled receipt version differs");
+            int magic=in.readInt();if(magic!=MAGIC&&magic!=BREAK_MAGIC&&magic!=PICKUP_MAGIC&&magic!=TOOL_MAGIC&&magic!=COBBLE_PICKUP_MAGIC&&magic!=COBBLE_PLACE_MAGIC)throw new IOException("coupled receipt version differs");
             var epoch=get(in,512,false);var uuid=new UUID(in.readLong(),in.readLong());
             var player=new PlayerSaveFiles.CoupledImages(uuid,get(in,MAX_PLAYER,false),get(in,MAX_PLAYER,true),get(in,MAX_PLAYER,false),in.readLong(),in.readInt());
             var target=new BlockPos(in.readInt(),in.readInt(),in.readInt());int targetState=in.readInt();
@@ -129,8 +136,9 @@ final class DeclaredCoupledIntent {
                         in.readDouble(),in.readDouble(),in.readDouble());
                 mined=new PlayerStatisticsFiles.CoupledMined(get(in,1<<20,false),get(in,1<<20,false));
             }
+            if(magic==COBBLE_PLACE_MAGIC)mined=new PlayerStatisticsFiles.CoupledMined(get(in,1<<20,false),get(in,1<<20,false));
             if(in.available()!=0)throw new IOException("trailing coupled receipt bytes");
-            return new Receipt(epoch,player,target,targetState,rows,drop,mined,pickup,magic==TOOL_MAGIC,magic==COBBLE_PICKUP_MAGIC);
+            return new Receipt(epoch,player,target,targetState,rows,drop,mined,pickup,magic==TOOL_MAGIC,magic==COBBLE_PICKUP_MAGIC,magic==COBBLE_PLACE_MAGIC);
         }
     }
     private static byte[] read(Path root)throws IOException{
@@ -178,7 +186,7 @@ final class DeclaredCoupledIntent {
         byte[] raw=read(root);var receipt=decode(raw);
         if(!Arrays.equals(epoch,receipt.epoch()))throw new IOException("coupled receipt belongs to another declared epoch");
         var readers=PlayerSaveFiles.readOnly(playerFolder);
-        boolean breaking=receipt.drop()!=null,picking=receipt.pickup()!=null,entityChange=breaking||picking;
+        boolean breaking=receipt.drop()!=null,picking=receipt.pickup()!=null,entityChange=breaking||picking,statChange=entityChange||receipt.cobblePlacement();
         ItemEntityAnvil entities=null;PlayerStatisticsFiles statistics=null;
         ItemEntityAnvil.DropPhase entityPhase=null;PlayerStatisticsFiles.MinedPhase minedPhase=null;
         if(entityChange){
@@ -206,6 +214,12 @@ final class DeclaredCoupledIntent {
             entities=new ItemEntityAnvil(entityFolder);statistics=new PlayerStatisticsFiles(root);
             entityPhase=picking?entities.pickupPhase(receipt.pickup()):entities.coupledPhase(receipt.drop());
             minedPhase=statistics.coupledMinedPhase(receipt.player().player(),receipt.mined());
+        }else if(receipt.cobblePlacement()){
+            readers.validateRecoveredCobblePlacement(receipt.player(),defaultMode);
+            DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,"minecraft:cobblestone");
+            PlayerStatisticsFiles.validateCoupledUsedCobble(receipt.player().player(),receipt.mined());
+            statistics=new PlayerStatisticsFiles(root);
+            minedPhase=statistics.coupledMinedPhase(receipt.player().player(),receipt.mined());
         }else DeclaredBlockStorage.validateCoupledTerrain(receipt,snapshot,readers.validateCoupledConsumption(receipt.player(),defaultMode));
         var phases=new LinkedHashMap<ChunkPos,TerrainPhase>();
         for(var row:receipt.terrain())try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
@@ -215,14 +229,14 @@ final class DeclaredCoupledIntent {
         if(playerPhase!=PlayerSaveFiles.CoupledPhase.BEFORE&&phases.containsValue(TerrainPhase.BEFORE))
             throw new IOException("coupled player published before terrain completed");
         if(entityChange&&(entityPhase==ItemEntityAnvil.DropPhase.AFTER&&phases.containsValue(TerrainPhase.BEFORE)||
-                playerPhase!=PlayerSaveFiles.CoupledPhase.BEFORE&&entityPhase!=ItemEntityAnvil.DropPhase.AFTER||
-                minedPhase==PlayerStatisticsFiles.MinedPhase.AFTER&&playerPhase!=PlayerSaveFiles.CoupledPhase.AFTER))
+                playerPhase!=PlayerSaveFiles.CoupledPhase.BEFORE&&entityPhase!=ItemEntityAnvil.DropPhase.AFTER)||
+                statChange&&minedPhase==PlayerStatisticsFiles.MinedPhase.AFTER&&playerPhase!=PlayerSaveFiles.CoupledPhase.AFTER)
             throw new IOException("coupled break families published out of order");
         if(!Arrays.equals(raw,read(root)))throw new IOException("coupled intent changed before recovery publication");
         if(entityChange){
             if(picking)entities.preflightCoupledPickup(receipt.pickup());else entities.preflightCoupledDrop(receipt.drop());
-            statistics.preflightCoupledMined(receipt.player().player(),receipt.mined());
         }
+        if(statChange)statistics.preflightCoupledMined(receipt.player().player(),receipt.mined());
         // Every target checked read-only above; exact same native inline
         // preflight for each actual still-before physical owned slot.
         for(var row:receipt.terrain())if(phases.get(row.at())==TerrainPhase.BEFORE)
@@ -233,7 +247,8 @@ final class DeclaredCoupledIntent {
         // Never write on an unexpected player/terrain cut discovered before
         // publication; the journal remains a durable fence thereafter.
         if(readers.coupledPhase(receipt.player())!=playerPhase||entityChange&&
-                ((picking?entities.pickupPhase(receipt.pickup()):entities.coupledPhase(receipt.drop()))!=entityPhase||statistics.coupledMinedPhase(receipt.player().player(),receipt.mined())!=minedPhase))
+                (picking?entities.pickupPhase(receipt.pickup()):entities.coupledPhase(receipt.drop()))!=entityPhase||
+                statChange&&statistics.coupledMinedPhase(receipt.player().player(),receipt.mined())!=minedPhase)
             throw new IOException("coupled player/entity/statistics phase changed");
         for(var row:receipt.terrain()){
             try(var file=AnvilRegionFile.openExistingDurable(region,row.at().regionX(),row.at().regionZ())){
@@ -252,10 +267,10 @@ final class DeclaredCoupledIntent {
         if(readers.coupledPhase(receipt.player())!=playerPhase)throw new IOException("coupled player changed before replay");
         new PlayerSaveFiles(playerFolder,java.time.Clock.systemUTC()).rollForwardCoupled(receipt.player());
         witness.observe(Cut.AFTER_PLAYER);
-        if(entityChange){
+        if(statChange){
             statistics.rollForwardCoupledMined(receipt.player().player(),receipt.mined(),minedPhase);
             witness.observe(Cut.AFTER_STATISTICS);
-            if((picking?entities.pickupPhase(receipt.pickup()):entities.coupledPhase(receipt.drop()))!=ItemEntityAnvil.DropPhase.AFTER||
+            if(entityChange&&(picking?entities.pickupPhase(receipt.pickup()):entities.coupledPhase(receipt.drop()))!=ItemEntityAnvil.DropPhase.AFTER||
                     statistics.coupledMinedPhase(receipt.player().player(),receipt.mined())!=PlayerStatisticsFiles.MinedPhase.AFTER)
                 throw new IOException("coupled break entity/statistics readback differs");
         }
@@ -276,6 +291,8 @@ final class DeclaredCoupledIntent {
                     stats.coupledMinedPhase(receipt.player().player(),receipt.mined())!=PlayerStatisticsFiles.MinedPhase.BEFORE)
                 throw new IOException("coupled break entity/statistics already published");
         }
+        if(receipt.cobblePlacement()&&new PlayerStatisticsFiles(root).coupledMinedPhase(receipt.player().player(),receipt.mined())!=PlayerStatisticsFiles.MinedPhase.BEFORE)
+            throw new IOException("coupled cobble placement statistic already published");
         for(var row:receipt.terrain())
             try(var file=AnvilRegionFile.openReadOnly(region,row.at().regionX(),row.at().regionZ())){
                 if(file.timestamp(row.at())!=row.timestamp()||

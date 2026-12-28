@@ -106,6 +106,10 @@ public final class DeclaredPreviewClient {
         void collected(UUID newborn)throws Exception;
     }
     public interface StonePickupReceipt extends StoneMiningReceipt,DirtPickupReceipt {}
+    public interface StoneCycleReceipt extends StonePickupReceipt {
+        boolean placeRequested();
+        void placed(UUID recovered)throws Exception;
+    }
     public static CompletableFuture<Integer> breakDirt(PreparedCohortListener listener,LoginPackets.Profile profile,
             UUID claimed,UUID session,DirtBreakReceipt receipt){
         return actor(listener,profile,claimed,session,false,false,false,false,null,Objects.requireNonNull(receipt));
@@ -248,7 +252,7 @@ public final class DeclaredPreviewClient {
                                         client.send(PlayMovementPackets.write(new PlayMovementPackets.PositionRotation(4.5,80,3.5,45f,10f,1)));
                                         client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
                                         Thread.sleep(900);client.send(PlayMovementPackets.write(new PlayMovementPackets.TickEnd()));
-                                        boolean take=false,inventoryAfter=false,removed=false;
+                                        boolean take=false,inventoryAfter=false,removed=false;int recoveredSlot=-1;
                                         for(int k=0;k<256&&!removed;k++){
                                             byte[] response=client.next();
                                             if(response==null){
@@ -266,6 +270,10 @@ public final class DeclaredPreviewClient {
                                                 int harvestCount=content.slots().stream().filter(Objects::nonNull)
                                                         .filter(stack->stack.item()==StockItemData.id(stoneMining?"minecraft:cobblestone":"minecraft:dirt")).mapToInt(ScalarItemStacks.Stack::count).sum();
                                                 if(harvestCount!=1||!take)throw new AssertionError("pickup menu differs or arrived before take");
+                                                if(stoneMining)for(int slot=36;slot<=44;slot++){
+                                                    var value=content.slots().get(slot);
+                                                    if(value!=null&&value.item()==StockItemData.id("minecraft:cobblestone"))recoveredSlot=slot-36;
+                                                }
                                                 inventoryAfter=true;
                                             }else if(kind.equals("remove_entities")){
                                                 var removal=(PlayEntityPackets.Remove)PlayEntityPackets.read(response);
@@ -273,6 +281,33 @@ public final class DeclaredPreviewClient {
                                             }
                                         }
                                         if(!take||!inventoryAfter||!removed||collection.faultExpected())throw new AssertionError("durable pickup native packets incomplete");
+                                        if(collection instanceof StoneCycleReceipt cycle&&cycle.placeRequested()){
+                                            if(recoveredSlot<0)throw new AssertionError("native recovered cobble hotbar slot missing");
+                                            client.send(PlayHeldInputPackets.write(new PlayHeldInputPackets.Carried((short)recoveredSlot)));
+                                            var clicked=new calcite.game.BlockPos(5,79,3);var target=clicked.offset(0,1,0);
+                                            client.send(PlayBlockUsePackets.write(new PlayBlockUsePackets.UseItemOn(0,clicked.pack(),1,.5f,1,.5f,false,false,64)));
+                                            boolean empty=false,block=false,confirmed=false;
+                                            int cobble=VanillaWorldRegistries.v26_4_1().blockStates().decode(new NbtCodec.StringTag("minecraft:cobblestone"));
+                                            for(int k=0;k<128&&!confirmed;k++){
+                                                var response=client.read();var kind=PacketRegistry.name(MinecraftProtocol.State.PLAY,PacketRegistry.Direction.CLIENTBOUND,new PacketReader(response).varInt());
+                                                if(kind.equals("container_set_slot")){
+                                                    var slot=PlayContainerPackets.readSlot(response,ScalarItemStacks.builtin().stockMapCodec());
+                                                    if(slot.container()!=0||slot.slot()!=36+recoveredSlot||slot.stack()!=null)
+                                                        throw new AssertionError("recovered cobble slot was not consumed");
+                                                    empty=true;
+                                                }else if(kind.equals("block_update")){
+                                                    var update=(PlayBlockActionPackets.Update)PlayBlockActionPackets.readResponse(response);
+                                                    if(update.packedPosition()==target.pack()&&update.stateId()==cobble)block=true;
+                                                }else if(kind.equals("block_changed_ack")){
+                                                    var ack=(PlayBlockActionPackets.Ack)PlayBlockActionPackets.readResponse(response);
+                                                    if(ack.sequence()==64){
+                                                        if(!empty||!block)throw new AssertionError("cobble placement ACK before inventory/block delta");
+                                                        cycle.placed(newborn);confirmed=true;
+                                                    }
+                                                }
+                                            }
+                                            if(!confirmed)throw new AssertionError("recovered cobble placement did not acknowledge");
+                                        }
                                     }
                                 }else if(survival!=null){
                                     var custom=new calcite.game.BlockPos(1,79,1);

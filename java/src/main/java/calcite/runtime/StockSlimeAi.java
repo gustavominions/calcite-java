@@ -130,7 +130,7 @@ final class StockSlimeAi {
                 if(!silent)stepSound=sound(block,to,.15F,1F);
                 step=(float)((int)moved+1);
             }
-            if(!dying)eventsAsked=world.acceptNativeSlimeEvents(source,move,at,.52F*size,want,stepped,landed);
+            if(!dying)eventsAsked=world.acceptNativeNeutralMovementEvents(source,move,at,.52F*size,.52F*size,want,stepped,landed);
             if(!eventsAsked&&!world.noSlimeReceivers(to))return null;
         }
         float grip=(ground?.6F:1F)*.91F;

@@ -1205,7 +1205,7 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         if(travel)plan.append(geometry);
         return fallAndSpeedReads(plan,move,feet,width,grounded,travel,alive,height,ask,actual,false,false)&&level.acceptResidentReads(plan);
     }
-    @Override public boolean acceptNativeSlimeEvents(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,Vec3 wanted,boolean step,boolean landed){
+    @Override public boolean acceptNativeNeutralMovementEvents(java.util.UUID source,LiveItemEntities.Move move,Vec3 feet,float width,float height,Vec3 wanted,boolean step,boolean landed){
         if(groundPost==null||!headlessFrameAudienceFree()||!move.onGround()||(!step&&!landed))return false;
         var end=move.position();
         if(!noSlimeReceivers(end)&&(slimeEventReceiver==null||!slimeEventReceiver.test(end)))return false;
@@ -1214,17 +1214,17 @@ public final class LiveItemPhysics implements LiveItemEntities.World, calcite.ga
         var effect=StockLanding.onBlock(level,end,support);
         var standing=StockLanding.onBlock(level,end,support,1.0e-5F);
         int state=level.block(effect).orElse(-1);
-        // The existing slime locomotion admits only a neutral full cube;
+        // The existing neutral stock locomotion admits only a neutral full cube;
         // require identical actual standing/effect before its one STEP.
         if(!inertEscapeCube(state)||step&&!effect.equals(standing))return false;
         var plan=baseResidentReads;var geometry=move==tracedResidentMove?tracedResidentReads:null;
-        if(!frozenResidentReads||plan==null||geometry==null||!readAlive||!readTravel)return false;
+        if(!(captureResidentReads||frozenResidentReads)||plan==null||geometry==null||!readAlive||!readTravel)return false;
         var actual=new Vec3(end.x()-feet.x(),end.y()-feet.y(),end.z()-feet.z());
         plan.append(geometry);
-        if(!fallAndSpeedReads(plan,move,feet,width,readEntryGround,true,true,width,wanted,actual,step,landed)||!level.acceptResidentReads(plan)){discardNativeResidentReads();return false;}
+        if(!fallAndSpeedReads(plan,move,feet,width,readEntryGround,true,true,height,wanted,actual,step,landed)||!level.acceptResidentReads(plan)){discardNativeResidentReads();return false;}
         discardNativeResidentReads();
-        if(step)bodyReceipts.addLast(new GroundLanding(source,end,state,width,"minecraft:step"));
-        if(landed)bodyReceipts.addLast(new GroundLanding(source,end,state,width));
+        if(step)bodyReceipts.addLast(new GroundLanding(source,end,state,height,"minecraft:step"));
+        if(landed)bodyReceipts.addLast(new GroundLanding(source,end,state,height));
         return true;
     }
     @Override public LiveItemEntities.Move simpleDryVertical(Vec3 feet,double width,double height,double dy){

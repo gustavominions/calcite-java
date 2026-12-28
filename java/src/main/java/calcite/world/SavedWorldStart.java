@@ -414,6 +414,14 @@ public final class SavedWorldStart implements AutoCloseable {
                 verify();presentation(false);
                 return world.players.prepareCoupledCobblePickup(before,data,world.level.gameType());
             }
+            public int selectRecoveredCobble(LoginConfigurationSession.VerifiedFinish finish,byte[] packet,
+                    calcite.game.AuthoritativeMovement.Snapshot motion)throws IOException{
+                verifyAdmitted(finish);return PlayerSaveFiles.selectRecoveredCobble(data,packet,motion);
+            }
+            public PlayerSaveFiles.CoupledImages stageRecoveredCobblePlacement(int selected)throws IOException{
+                verify();presentation(false);
+                return world.players.prepareRecoveredCobblePlacement(before,data,selected,world.level.gameType());
+            }
             /** Actual direct verifier preparation and CONFIG ACK, each used
              * once, with this exact local UUID and retained physical sources. */
             public void bindVerifiedPreparation(LoginConfigurationSession.VerifiedPreparation proof)throws IOException{
