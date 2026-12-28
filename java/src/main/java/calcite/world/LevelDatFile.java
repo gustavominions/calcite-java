@@ -87,10 +87,9 @@ public final class LevelDatFile {
                 try (Stage prior = new Stage(dir)) {
                     Files.copy(main, prior.path, StandardCopyOption.REPLACE_EXISTING, LinkOption.NOFOLLOW_LINKS);
                     force(prior.path);
-                    prior.publish(dir.resolve("level.dat_old"));
+                    MetadataPublication.replacePair(prior.path,dir.resolve("level.dat_old"),replacement.path,main,p->{});
                 }
-            }
-            replacement.publish(main);
+            }else replacement.publish(main);
         }
     }
 

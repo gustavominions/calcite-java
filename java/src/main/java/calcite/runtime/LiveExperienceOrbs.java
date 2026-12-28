@@ -25,6 +25,9 @@ import java.util.function.Supplier;
 
 /** Experience residents sharing the loose-item entity sidecar owner. */
 final class LiveExperienceOrbs {
+    private java.util.function.Consumer<java.util.UUID> destroyed=ignored->{};
+    void bindDestroyedBodies(java.util.function.Consumer<java.util.UUID> sink){destroyed=java.util.Objects.requireNonNull(sink);}
+
     record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch,boolean ground,int value,boolean noGravity,
                 long honeyLandings) {}
     record Pickup(long serial,UUID uuid,int entity,int collector) {}
@@ -82,7 +85,7 @@ final class LiveExperienceOrbs {
         var group=byColumn.get(column);if(group==null||group.remove(r.admission)!=r)throw new IllegalStateException("orb column index changed");
         if(group.isEmpty())byColumn.remove(column);
     }
-    private void remove(Resident r){leave(r,r.column());orbs.remove(r.orb.uuid(),r);}
+    private void remove(Resident r){destroyed.accept(r.orb.uuid());leave(r,r.column());orbs.remove(r.orb.uuid(),r);}
     /** The native query is spatial; preserve the existing whole-owner admission order here. */
     private Collection<Resident> candidates(Aabb area){
         int x0=((int)Math.floor(area.minX()-.25))>>4,x1=((int)Math.floor(area.maxX()+.25))>>4;
@@ -300,7 +303,7 @@ final class LiveExperienceOrbs {
         }
         // During an orb's turn, taking one in only marks it removed. Retire after iteration.
         var retired=orbs.values().iterator();
-        while(retired.hasNext()){var r=retired.next();if(r.orb.removed()){leave(r,r.column());retired.remove();}}
+        while(retired.hasNext()){var r=retired.next();if(r.orb.removed()){destroyed.accept(r.orb.uuid());leave(r,r.column());retired.remove();}}
     }
     private boolean isolatedSavedEscape(ExperienceOrb orb){
         var area=orb.box().inflate(2,2,2);

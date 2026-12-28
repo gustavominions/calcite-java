@@ -28,6 +28,9 @@ import java.util.random.RandomGenerator;
 
 /** Dimension-owned, saved free-flying firework rockets. Sidecar writes share the item owner. */
 final class LiveFireworks {
+    private java.util.function.Consumer<java.util.UUID> destroyed=ignored->{};
+    void bindDestroyedBodies(java.util.function.Consumer<java.util.UUID> sink){destroyed=java.util.Objects.requireNonNull(sink);}
+
     record View(int entity, UUID uuid, Vec3 position, Vec3 velocity, Stack stack, float yaw, float pitch, Integer attached) {}
     record Event(long serial, int entity, Vec3 position, boolean burst, int explosions,boolean honey) {
         Event(long serial,int entity,Vec3 position,boolean burst,int explosions){this(serial,entity,position,burst,explosions,false);}
@@ -214,7 +217,7 @@ final class LiveFireworks {
                 goneSources.removeIf(gone->gameTime-gone.at()>=GONE_SOURCE_TICKS);
             goneSources.add(new GoneSource(source(r),gameTime));
         }
-        rockets.remove(r.uuid);
+        destroyed.accept(r.uuid);rockets.remove(r.uuid);
     }
     /** Current stock rockets, then recently removed ones; ownership is resolved
      * against the current player roster, including players in other levels. */

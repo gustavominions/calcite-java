@@ -13,11 +13,15 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /** Cold managed-provider owner. It reads the provider's own physical store under the real save
  * lease; no fallback to Anvil, provider registration, arbitrary guest file grants or unsynced write.
- * Shared provider rescue replay is not supported by this slice: an existing empty dedicated journal
- * directory is required before a provider record may be read. */
+ * A dedicated native format-2 provider-only rescue batch admits exact whole-NBT mutations; mixed
+ * stock/section journals and live shared scheduler are refused. Ordinary reads require no pending batch. */
 public final class ManagedProviderRealm {
     private ManagedProviderRealm(){}
     public record Row(Key key,Optional<Revision> revision,Optional<CalciteV1StorageSections.Value> payload){}
+    public record Edit(Key key,Optional<Revision> base,Optional<CalciteV1StorageSections.Value> payload){
+        public Edit{Objects.requireNonNull(key);Objects.requireNonNull(base);Objects.requireNonNull(payload);}
+    }
+    public record Commit(int accepted,int alreadyDurable,int unchanged,boolean recovered){}
     public record Result(String world,int format,List<Row> rows,Map<Kind,List<Position>> regions,
                          Map<Key,List<Long>> presence){
         public Result{rows=List.copyOf(rows);regions=Map.copyOf(regions);presence=Map.copyOf(presence);}
@@ -30,12 +34,16 @@ public final class ManagedProviderRealm {
         private final StorageProviderPin.Pin pin;
         private final Path worldRoot,folder,directory,journal;
         private final Map<Path,Object> directoryKeys;
-        private final WorldTimeFiles.Image descriptor,pinImage;
+        private final WorldTimeFiles.Image descriptor,pinImage,levelImage;
+        private final boolean writing,recovering;
+        private ManagedProviderJournal pending;
         private boolean active=true;
         private Binding(Path root,Path folder,String dimension,String target,StorageProviderPin.Pin pin,Path journal,
-                        FileLock lease)throws IOException{
+                        FileLock lease,boolean writing,boolean recovering)throws IOException{
             this.worldRoot=root;this.folder=folder;this.dimension=dimension;this.target=target;this.pin=pin;
             this.directory=folder.resolve("storage").resolve(pin.provider());this.journal=journal;this.lease=lease;
+            this.writing=writing;this.recovering=recovering;this.levelImage=WorldTimeFiles.Image.capture(root.resolve("level.dat"));
+            if(levelImage.bytes()==null)throw new IOException("provider owner level.dat missing");
             this.descriptor=WorldTimeFiles.Image.capture(folder.resolve("calcite-world.dat"));
             this.pinImage=WorldTimeFiles.Image.capture(folder.resolve("storage/pin.txt"));
             var dirs=new LinkedHashMap<Path,Object>();
@@ -48,16 +56,26 @@ public final class ManagedProviderRealm {
         public String dimension(){return dimension;}
         public String target(){return target;}
         public Path directory(){return directory;}
+        public boolean writesAllowed(){return active&&writing&&Thread.currentThread()==owner;}
+        public void requireWrite(CalciteV1StorageSession.Write write)throws IOException{
+            requireCurrent();if(!writesAllowed()||pending==null)throw new IOException("provider mutation requires current synced journal");
+            pending.require(write);
+        }
         public void requireCurrent()throws IOException{
             if(!active||Thread.currentThread()!=owner||!lease.isValid()||lease.isShared())throw new IOException("managed provider owner ended");
             for(var entry:directoryKeys.entrySet())if(!Objects.equals(entry.getValue(),dirKey(entry.getKey())))
                 throw new IOException("managed provider directory identity changed");
-            descriptor.verify();pinImage.verify();
+            descriptor.verify();pinImage.verify();levelImage.verify();
             if(!StorageProviderPin.read(folder).filter(pin::equals).isPresent())throw new IOException("managed provider pin changed");
             absent(worldRoot.resolve(".calcite-world-ops"));absent(folder.resolve("storage/pin.txt.part"));
             for(Path p=folder.getParent();!p.equals(worldRoot);p=p.getParent())absent(p.resolve("calcite-world.dat"));
             for(String leaf:List.of("region","entities","poi","calcite-world-managed"))absent(folder.resolve(leaf));
-            try(var paths=Files.list(journal)){if(paths.findAny().isPresent())throw new IOException("managed provider requires rescue recovery first");}
+            if(pending!=null)pending.verifyName();
+            else try(var paths=Files.list(journal)){
+                var files=paths.toList();
+                if(recovering?!files.equals(List.of(journal.resolve("journal-1.bin"))):!files.isEmpty())
+                    throw new IOException("managed provider requires exact rescue state");
+            }
         }
     }
     private static Object dirKey(Path path)throws IOException{
@@ -69,8 +87,8 @@ public final class ManagedProviderRealm {
         try{Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);}catch(NoSuchFileException ok){return;}
         throw new IOException("managed provider refuses pending or mixed storage: "+path.getFileName());
     }
-    static Result read(Path root,Path folder,String id,CompoundTag expected,Path givenJournal,FileLock lease,
-                       PluginHost host,List<Key> requested)throws IOException{
+    private static Binding bind(Path root,Path folder,String id,CompoundTag expected,Path givenJournal,FileLock lease,
+                                boolean writing,boolean recovering)throws IOException{
         if(expected==null||!expected.children().keySet().equals(Set.of("dimension_type","generator","seed","storage"))
                 ||!(expected.children().get("dimension_type") instanceof StringTag type)
                 ||!Set.of("minecraft:overworld","minecraft:the_nether","minecraft:the_end").contains(type.value())
@@ -89,15 +107,33 @@ public final class ManagedProviderRealm {
                 throw new IOException("managed provider settings differ");
         }
         var pin=StorageProviderPin.read(folder).orElseThrow(()->new IOException("missing managed provider pin"));
+        var binding=new Binding(root,folder,id,target.value(),pin,journal,lease,writing,recovering);
+        byte[] captured=binding.descriptor.bytes();
+        if(captured==null||captured.length>65536||!expected.equals(NbtCodec.readCompressedNamed(new java.io.ByteArrayInputStream(captured),
+                new NbtCodec.Limits(16,256,65536,256)).tag()))throw new IOException("managed provider metadata changed before bind");
+        return binding;
+    }
+    static void validatePayload(Key key,Optional<CalciteV1StorageSections.Value> payload)throws IOException{
+        var pos=key.position();if(Math.abs((long)pos.x())>=1_875_000||Math.abs((long)pos.z())>=1_875_000)
+            throw new IOException("managed provider chunk outside world bounds");
+        if(payload.isEmpty()){if(key.kind()==Kind.CHUNK)throw new IOException("provider chunk tombstone unsupported");return;}
+        byte[] bytes=payload.get().bytes();if(bytes.length==0||bytes.length>16*1024*1024)throw new IOException("provider NBT payload out of bounds");
+        if(key.kind()==Kind.CHUNK){var doc=ChunkNbtDocument.read(bytes);
+            if(!doc.position().equals(new ChunkPos(pos.x(),pos.z())))throw new IOException("provider chunk position differs");
+        }else{
+            var doc=ChunkSidecarNbt.read(bytes);
+            if(key.kind()==Kind.ENTITIES){var coords=ChunkSidecarNbt.fixedInts(doc.children().get("Position"),2);
+                if(coords.error()!=null||coords.numbers()[0]!=pos.x()||coords.numbers()[1]!=pos.z())throw new IOException("provider entity position differs");}
+        }
+    }
+    static Result read(Path root,Path folder,String id,CompoundTag expected,Path givenJournal,FileLock lease,
+                       PluginHost host,List<Key> requested)throws IOException{
         List<Key> keys=List.copyOf(requested);
         if(keys.isEmpty()||keys.size()>32||new HashSet<>(keys).size()!=keys.size())throw new IOException("invalid managed provider read batch");
         for(var key:keys)if(Math.abs((long)key.position().x())>=1_875_000||Math.abs((long)key.position().z())>=1_875_000)
             throw new IOException("managed provider chunk outside world bounds");
-        var binding=new Binding(root,folder,id,target.value(),pin,journal,lease);
+        var binding=bind(root,folder,id,expected,givenJournal,lease,false,false);
         try{
-            byte[] captured=binding.descriptor.bytes();
-            if(captured==null||captured.length>65536||!expected.equals(NbtCodec.readCompressedNamed(new java.io.ByteArrayInputStream(captured),
-                    new NbtCodec.Limits(16,256,65536,256)).tag()))throw new IOException("managed provider metadata changed before bind");
             var result=host.readManagedStorage(binding,view->{
                 var regions=new EnumMap<Kind,List<Position>>(Kind.class);
                 for(var kind:Kind.values()){
@@ -134,9 +170,88 @@ public final class ManagedProviderRealm {
                     }
                     rows.add(row);
                 }
-                return new Result(pin.world(),pin.format(),rows,regions,masks);
+                return new Result(binding.world(),binding.format(),rows,regions,masks);
             });
             binding.requireCurrent();return result;
         }finally{binding.active=false;}
     }
+    private record Current(Optional<Revision> revision,Optional<CalciteV1StorageSections.Value> payload){}
+    private static Current current(PluginHost.ManagedStorageRead view,Key key)throws IOException{
+        return switch(view.read(key)){
+            case CalciteV1StorageSession.Missing ignored->new Current(Optional.empty(),Optional.empty());
+            case CalciteV1StorageSession.Record record->{validatePayload(key,record.payload());yield new Current(Optional.of(record.revision()),record.payload());}
+            case CalciteV1StorageSession.Sections ignored->throw new IOException("provider negotiated section revisions; whole-NBT batch refused");
+            case CalciteV1StorageSession.Broken broken->throw new IOException(broken.reason());
+            case CalciteV1StorageSession.ReadFailed failed->throw new IOException(failed.reason());
+        };
+    }
+    private static boolean needsWrite(Current current,ManagedProviderJournal.Mutation row)throws IOException{
+        if(current.revision().filter(row.next()::equals).isPresent()){
+            if(!current.payload().equals(row.nbt()))throw new IOException("provider revision has different contents");return false;
+        }
+        if(!current.revision().equals(row.base()))throw new IOException("stored revision is not in the journal chain");return true;
+    }
+    private record Applied(int accepted,int skipped,int unchanged,boolean refused){}
+    private static Applied apply(Binding binding,PluginHost.ManagedStorageWrite view,int unchanged,boolean recovering)throws IOException{
+        if(binding.pending==null)throw new IOException("provider journal missing");
+        var todo=new ArrayList<ManagedProviderJournal.Mutation>();int skipped=0;
+        // Fresh edits were already read once before the sync and the provider CAS checks that
+        // very same base. Recovery must inspect every current revision before lending any write.
+        if(!recovering)todo.addAll(binding.pending.rows());
+        else for(var row:binding.pending.rows())if(needsWrite(current(view,row.key()),row))todo.add(row);else skipped++;
+        binding.pending.verifyAll();int accepted=0;boolean refused=false;
+        for(var row:todo){
+            switch(view.write(row.write())){
+                case CalciteV1StorageSession.Written ignored->accepted++;
+                case CalciteV1StorageSession.WriteConflict ignored->refused=true;
+                case CalciteV1StorageSession.WriteFailed ignored->refused=true;
+            }
+            if(view.faulted())throw new IOException("provider instance fault; exact synced batch retained");
+        }
+        binding.pending.verifyAll();return new Applied(accepted,skipped,unchanged,refused);
+    }
+    static Commit write(Path root,Path folder,String id,CompoundTag expected,Path journal,FileLock lease,
+                        PluginHost host,List<Edit> edits,long tick,boolean recovering)throws IOException{
+        var binding=bind(root,folder,id,expected,journal,lease,true,recovering);
+        try{
+            List<Edit> requested=List.copyOf(edits);
+            if(recovering&&!requested.isEmpty()||!recovering&&(requested.isEmpty()||requested.size()>ManagedProviderJournal.MAX_ROWS))
+                throw new IOException("invalid provider transaction batch");
+            if(recovering)binding.pending=ManagedProviderJournal.recover(binding.journal,root.toString(),binding.levelImage.digest(),binding.world(),id);
+            else {
+                long bytes=0;var unique=new HashSet<Key>();
+                for(var edit:requested){if(!unique.add(edit.key()))throw new IOException("duplicate provider transaction key");
+                    validatePayload(edit.key(),edit.payload());bytes+=edit.payload().map(v->v.bytes().length).orElse(0);
+                    if(bytes>ManagedProviderJournal.MAX_PAYLOAD)throw new IOException("provider transaction exceeds 32 MiB");}
+            }
+            var applied=host.writeManagedStorage(binding,view->{
+                if(view.takesSections())throw new IOException("provider section writer not admitted by whole-NBT batch");
+                if(recovering)return apply(binding,view,0,true);
+                var pending=new ArrayList<ManagedProviderJournal.Mutation>();int unchanged=0;
+                var entropy=new java.security.SecureRandom();
+                for(var edit:requested){
+                    var present=current(view,edit.key());
+                    if(!edit.base().equals(present.revision()))throw new IOException("provider transaction base changed");
+                    if(edit.payload().equals(present.payload())){unchanged++;continue;}
+                    Revision next;do{byte[] revision=new byte[16];entropy.nextBytes(revision);next=new Revision(revision);}while(edit.base().isPresent()&&edit.base().get().equals(next));
+                    pending.add(new ManagedProviderJournal.Mutation(edit.key(),edit.base(),next,edit.payload()));
+                }
+                if(pending.isEmpty())return new Applied(0,0,unchanged,false);
+                binding.requireCurrent();binding.pending=ManagedProviderJournal.publish(binding.journal,root.toString(),binding.levelImage.digest(),tick,binding.world(),id,pending);
+                return apply(binding,view,unchanged,false);
+            });
+            if(applied.refused())throw new IOException("provider refused saves; entire synced batch retained for retry");
+            if(binding.pending!=null){
+                // The writer has actually flushed and closed. A new provider reader must see every
+                // exact durable revision/body (including tombstones) before journal retirement.
+                host.readManagedStorage(binding,view->{
+                    for(var row:binding.pending.rows())if(needsWrite(current(view,row.key()),row))throw new IOException("provider flush did not persist revision");
+                    return null;
+                });
+                binding.requireCurrent();binding.pending.retire();binding.pending=null;
+            }
+            return new Commit(applied.accepted(),applied.skipped(),applied.unchanged(),recovering);
+        }finally{binding.active=false;if(binding.pending!=null)binding.pending.close();}
+    }
+
 }

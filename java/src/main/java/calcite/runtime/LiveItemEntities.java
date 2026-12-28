@@ -617,7 +617,7 @@ public final class LiveItemEntities {
         if(group.isEmpty())itemColumns.remove(at);
     }
     private void remove(Item item){
-        if(items.remove(item.uuid,item))leave(item,item.column());
+        if(items.remove(item.uuid,item)){destroyedStockBody(item.uuid);leave(item,item.column());}
     }
     private Collection<Item> inColumn(ChunkPos pos){
         var group=itemColumns.get(pos);
@@ -1970,8 +1970,26 @@ public final class LiveItemEntities {
     void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){
         check();mobs.bindResidentTeams(save);
     }
+    // Only exact admitted bodies report terminal identities; unloading and
+    // unsupported owner handback never enter this queue. Qualify against
+    // the current canonical holder index at destruction, not every tick.
+    private final java.util.ArrayDeque<UUID> destroyedScoreHolders=new java.util.ArrayDeque<>();
+    void destroyedStockBody(UUID id){
+        if(mobs.hasDestroyedHolder(id))destroyedScoreHolders.addLast(id);
+    }
+    private void finishDestroyedScoreHolders()throws IOException{
+        while(!destroyedScoreHolders.isEmpty()){
+            mobs.finishDestroyedHolder(destroyedScoreHolders.getFirst());
+            destroyedScoreHolders.removeFirst();
+        }
+    }
     void bindStockMobTeamConversions(StockScoreboardCommands board,java.util.function.Consumer<List<byte[]>> publish){
         check();mobs.bindStockMobTeamConversions(board,publish);
+        orbs.bindDestroyedBodies(this::destroyedStockBody);
+        fireworks.bindDestroyedBodies(this::destroyedStockBody);
+        snowballs.bindDestroyedBodies(this::destroyedStockBody);
+        arrows.bindDestroyedBodies(this::destroyedStockBody);
+        mobs.bindDestroyedBodies(this::destroyedStockBody);
     }
     void forgetPlayer(int entity){
         check();
@@ -2198,7 +2216,7 @@ public final class LiveItemEntities {
             if(death>=20){
                 // Native ordinary death event60 has no audience in this
                 // headless residue. Do not emit a tear-down or loot.
-                col.untouched.remove(offset);it.remove();pendingTransfers=true;
+                destroyedStockBody(root.body.uuid());col.untouched.remove(offset);it.remove();pendingTransfers=true;
             }else{
                 root.current=StockSavedCreakingHome.deathTurn(root.current,death);
                 col.untouched.set(offset,root.current);
@@ -2245,6 +2263,7 @@ public final class LiveItemEntities {
                     remove.add(row);
             }
             if(!remove.isEmpty()){
+                for(var row:remove)destroyedStockBody(StockBelowWorldCushion.read(row,pos,world.minY()));
                 col.untouched.removeAll(remove);
                 dirty.add(pos);pendingTransfers=true;
             }
@@ -2352,6 +2371,7 @@ public final class LiveItemEntities {
                 }
                 if(!run.body.silent())cushionSoundSeed.getAsLong();
                 if(!col.untouched.remove(run.row))throw new IllegalStateException("lost cushion owner");
+                destroyedStockBody(run.body.uuid());
                 if(drop!=null)admit(drop);
                 it.remove();dirty.add(pos);pendingTransfers=true;
             }
@@ -2458,6 +2478,7 @@ public final class LiveItemEntities {
                 // event/neighbor owner requires no outward mutation.
                 if(!body.silent())cushionSoundSeed.getAsLong();
                 if(!col.untouched.remove(run.row))throw new IllegalStateException("lost frame owner");
+                destroyedStockBody(body.uuid());
                 if(ownDrop!=null)admit(ownDrop);
                 if(containedDrop!=null)admit(containedDrop);
                 retireHeadlessFrame(col,it,run);dirty.add(pos);pendingTransfers=true;
@@ -2537,6 +2558,7 @@ public final class LiveItemEntities {
                 // hanging_dropped posts BLOCK_CHANGE/output only for
                 // frames, and particles only for cushions, not paintings.
                 if(!col.untouched.remove(run.row))throw new IllegalStateException("lost painting owner");
+                destroyedStockBody(body.uuid());
                 if(drop!=null)admit(drop);
                 retireHeadlessPainting(col,it,run);dirty.add(pos);pendingTransfers=true;
             }
@@ -2651,6 +2673,7 @@ public final class LiveItemEntities {
         mobs.tick(ticking,relisted,listed,this::activate,difficulty,this,gameTime);
         snowballs.tick(ticking,relisted,this::activate,this,gameTime);
         arrows.tick(ticking,relisted,gameTime,this::isolatedArrowFlight,ordinaryProjectileImpact);
+        finishDestroyedScoreHolders();
         projectilePlayers.clear();
     }
     /** The bell's native living search grows the block by 48. Require the
@@ -2889,6 +2912,7 @@ public final class LiveItemEntities {
     void flushEntityRows(int timestamp,Runnable beginWrite)throws IOException{
         check();
         snowballs.finishPendingDripleaf();
+        finishDestroyedScoreHolders(); // pickups and committed late impacts before physical sidecar retirement
         if(dirty.isEmpty())return;
         var before=new LinkedHashMap<ChunkPos,ItemEntityAnvil.Snapshot>();
         var after=new LinkedHashMap<ChunkPos,List<CompoundTag>>();

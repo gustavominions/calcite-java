@@ -469,10 +469,23 @@ public final class PluginHost implements AutoCloseable {
         List<Long> presence(CalciteV1StorageWire.Key region)throws IOException;
         List<CalciteV1StorageWire.Position> regions(CalciteV1StorageWire.Kind kind)throws IOException;
     }
+    public interface ManagedStorageWrite extends ManagedStorageRead {
+        boolean takesSections()throws IOException;
+        CalciteV1StorageSession.WriteResult write(CalciteV1StorageSession.Write write)throws IOException;
+        boolean faulted()throws IOException;
+    }
     @FunctionalInterface public interface ManagedStorageAction<T>{T read(ManagedStorageRead view)throws IOException;}
+    @FunctionalInterface public interface ManagedStorageWriteAction<T>{T write(ManagedStorageWrite view)throws IOException;}
     private long nextLocalStorageHandle;
     public <T> T readManagedStorage(calcite.world.ManagedProviderRealm.Binding binding,ManagedStorageAction<T> action)throws IOException{
-        Objects.requireNonNull(binding);Objects.requireNonNull(action);binding.requireCurrent();
+        Objects.requireNonNull(action);return managedStorage(binding,false,action::read);
+    }
+    public <T> T writeManagedStorage(calcite.world.ManagedProviderRealm.Binding binding,ManagedStorageWriteAction<T> action)throws IOException{
+        Objects.requireNonNull(action);return managedStorage(binding,true,action);
+    }
+    private <T> T managedStorage(calcite.world.ManagedProviderRealm.Binding binding,boolean writing,ManagedStorageWriteAction<T> action)throws IOException{
+        Objects.requireNonNull(binding);binding.requireCurrent();
+        if(writing&&!binding.writesAllowed())throw new IOException("local storage write loan requires an explicit transaction owner");
         Loaded admitted;LocalStorageProvider provider;long handle;
         synchronized(this){
             requireOpen();admitted=plugins.get(binding.provider());
@@ -491,7 +504,7 @@ public final class PluginHost implements AutoCloseable {
             var offer=new CalciteV1StorageSession.Offer(binding.provider(),binding.target(),binding.format(),handle,
                     0,1L,admitted.localStorageAccount,()->{
                 try{
-                    var reader=Objects.requireNonNull(provider.openLocalStorageReader(binding.directory(),claim));
+                    var reader=Objects.requireNonNull(writing?provider.openLocalStorageWriter(binding.directory(),claim):provider.openLocalStorageReader(binding.directory(),claim));
                     return new CalciteV1StorageSession.Worker(){
                         public CalciteV1StorageSession.Outcome call(CalciteV1Core core,CalciteV1.ContextToken token,int kind,long target,int length){
                             try{
@@ -513,7 +526,7 @@ public final class PluginHost implements AutoCloseable {
             }
             Throwable prior=null;
             try{
-                var view=new ManagedStorageRead(){
+                var view=new ManagedStorageWrite(){
                     private void valid()throws IOException{
                         binding.requireCurrent();
                         synchronized(PluginHost.this){if(closed||plugins.get(binding.provider())!=admitted||!admitted.enabled)
@@ -528,8 +541,14 @@ public final class PluginHost implements AutoCloseable {
                     public List<CalciteV1StorageWire.Position> regions(CalciteV1StorageWire.Kind kind)throws IOException{
                         valid();var regions=session.checkedRegions(kind);valid();return regions;
                     }
+                    public boolean takesSections()throws IOException{valid();return session.takesSections();}
+                    public boolean faulted()throws IOException{valid();return session.instanceFault().isPresent();}
+                    public CalciteV1StorageSession.WriteResult write(CalciteV1StorageSession.Write write)throws IOException{
+                        valid();if(!writing)throw new IOException("read-only provider loan");binding.requireWrite(write);
+                        var result=session.write(write);valid();return result;
+                    }
                 };
-                T result=action.read(view);binding.requireCurrent();
+                T result=action.write(view);binding.requireCurrent();
                 synchronized(this){if(plugins.get(binding.provider())!=admitted||!admitted.enabled)throw new IOException("pinned local storage owner ended");}
                 var flushed=session.flush();if(flushed.isPresent())throw new IOException(flushed.get());
                 return result;

@@ -1170,6 +1170,28 @@ public final class SavedWorldStart implements AutoCloseable {
         return ManagedProviderRealm.read(root,folder,dimension,request,journal,lock,host,keys);
     }
 
+    /** Explicit cold batch of exact current provider records; the synced journal is owned until
+     * a fresh provider reader confirms the durable revision/payload of every mutation. */
+    public synchronized ManagedProviderRealm.Commit writeManagedProvider(String owner,String dimension,CompoundTag request,
+            Path journal,calcite.plugin.PluginHost host,List<ManagedProviderRealm.Edit> edits)throws IOException{
+        return managedProviderMutation(owner,dimension,request,journal,host,edits,false);
+    }
+    public synchronized ManagedProviderRealm.Commit recoverManagedProvider(String owner,String dimension,CompoundTag request,
+            Path journal,calcite.plugin.PluginHost host)throws IOException{
+        return managedProviderMutation(owner,dimension,request,journal,host,List.of(),true);
+    }
+    private ManagedProviderRealm.Commit managedProviderMutation(String owner,String dimension,CompoundTag request,
+            Path journal,calcite.plugin.PluginHost host,List<ManagedProviderRealm.Edit> edits,boolean recovering)throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
+                ||rescue!=null||stockClockSave!=null||dataPacks.hasWorldChanges()||!dataPacks.enabled().equals(List.of("vanilla")))
+            throw new IOException("managed provider requires an idle exclusive stock save");
+        ManagedAnvilRealm.checkIdentity(owner,dimension);
+        if(realms.stream().anyMatch(r->r.name().equals(dimension)))throw new IOException("managed provider collides with published dimension");
+        var folder=directory(dimensionPath(dimension),true);
+        return ManagedProviderRealm.write(root,folder,dimension,request,journal,lock,host,edits,metadata().time(),recovering);
+    }
+
     /** Select generation from the current saved settings for a later ticketed storage lease. */
     public synchronized StockWorldGeneration stockGeneration(String dimension,SurfaceAssets surfaces,
             CarverAssets carvers,Path featureFacts,StockWorldGeneration.Structures structures)throws IOException {
@@ -1195,6 +1217,7 @@ public final class SavedWorldStart implements AutoCloseable {
         ManagedAnvilRealm.checkIdentity(owner,dimension);
         if(realms.stream().anyMatch(r->r.name().equals(dimension)))
             throw new IOException("managed world collides with a published dimension");
+        ManagedRealmRollback.requireNoPending(root,dimension);
         String prefix=dimensionPath(dimension);
         var folder=directory(prefix,true);
         var metadata=ManagedAnvilRealm.verify(root,folder,request);
@@ -1254,6 +1277,7 @@ public final class SavedWorldStart implements AutoCloseable {
         ManagedAnvilRealm.checkIdentity(owner,dimension);
         if(realms.stream().anyMatch(r->r.name().equals(dimension)))
             throw new IOException("managed world collides with a published dimension");
+        ManagedRealmRollback.requireNoPending(root,dimension);
         var folder=directory(dimensionPath(dimension),true);
         ManagedAnvilRealm.verify(root,folder,request);
         if(journal==null)return ManagedRealmSnapshot.write(root,folder,dimension,request);
@@ -1263,6 +1287,25 @@ public final class SavedWorldStart implements AutoCloseable {
         ManagedRealmSnapshot.preflight(root,folder,request);
         var cut=ManagedRealmPartialChunks.flushForSnapshot(root,folder,dimension,request,journal,center,lock);
         return ManagedRealmSnapshot.write(root,folder,dimension,request,cut);
+    }
+
+    public synchronized ManagedRealmRollback.Result rollbackManagedRealm(String owner,String dimension,
+            CompoundTag request,String snapshot,boolean resume)throws IOException {
+        return rollbackManagedRealm(owner,dimension,request,snapshot,resume,null);
+    }
+    synchronized ManagedRealmRollback.Result rollbackManagedRealm(String owner,String dimension,
+            CompoundTag request,String snapshot,boolean resume,ManagedRealmRollback.Cut witness)throws IOException{
+        active();requireKnownSave();
+        if(lock.isShared()||editableContinuity||!stockStorageOpened.isEmpty()||!playerSessions.isEmpty()
+                ||stockClockSave!=null||rescue!=null||firstLevel!=null)
+            throw new IOException("managed rollback requires an idle exclusive cold save");
+        ManagedAnvilRealm.checkIdentity(owner,dimension);
+        if(realms.stream().anyMatch(r->r.name().equals(dimension)))
+            throw new IOException("managed world collides with a published dimension");
+        String prefix=dimensionPath(dimension);
+        var parent=directory(prefix.substring(0,prefix.lastIndexOf('/')),true);
+        var folder=parent.resolve(prefix.substring(prefix.lastIndexOf('/')+1));
+        return ManagedRealmRollback.run(root,folder,dimension,request,snapshot,resume,lock,witness);
     }
 
     /** Run once before any stock world, clock owner, or player is installed. */

@@ -36,6 +36,7 @@ public final class ServerMain {
         Reads local manifests only; never downloads, installs or writes update settings.
         Local resource pack: --pack-resource-folder LOCAL_FOLDER NEW_LOCAL_ZIP
         Local plugin bundle: --pack-plugin LOCAL_FOLDER NEW_LOCAL_CALCITE_BUNDLE
+        Cold managed-world rollback (unjournaled): --rollback-managed-world or --resume-managed-world-rollback WORLD OWNER:PATH TYPE GENERATOR SEED SNAPSHOT_UUID
         Cold managed-world snapshot: --snapshot-managed-world[-journaled] WORLD OWNER:PATH DIMENSION_TYPE GENERATOR SEED [X Z JOURNAL_DIR]
         Journaled managed chunk: --stage-managed-chunk-journaled or --finish-managed-chunk-journaled WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z JOURNAL_DIR
         Cold managed level-34 chunk: --stage-managed-chunk or --finish-managed-chunk WORLD OWNER:PATH TYPE GENERATOR SEED ASSETS X Z
@@ -195,6 +196,8 @@ public final class ServerMain {
             return OnlineServer.run(Arrays.copyOfRange(args,1,args.length));
         if(args.length==1&&(args[0].equals("--help")||args[0].equals("-h"))){System.out.print(HELP);return 0;}
         if(args.length>0&&args[0].equals("--check-world"))return checkWorld(args);
+        if(args.length>0&&(args[0].equals("--rollback-managed-world")||args[0].equals("--resume-managed-world-rollback")))
+            return calcite.world.ManagedRealmRollback.cli(args);
         if(args.length>0&&(args[0].equals("--snapshot-managed-world")||args[0].equals("--snapshot-managed-world-journaled")))return calcite.world.ManagedRealmSnapshot.run(args);
         if(args.length>0&&(args[0].equals("--stage-managed-chunk")||args[0].equals("--finish-managed-chunk")
                 ||args[0].equals("--stage-managed-chunk-journaled")||args[0].equals("--finish-managed-chunk-journaled")))

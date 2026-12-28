@@ -16,6 +16,9 @@ import java.util.function.Supplier;
 
 /** Saved snowballs, advanced by the same dimension turn as loose items. */
 final class LiveSnowballs {
+    private java.util.function.Consumer<java.util.UUID> destroyed=ignored->{};
+    void bindDestroyedBodies(java.util.function.Consumer<java.util.UUID> sink){destroyed=java.util.Objects.requireNonNull(sink);}
+
     record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity,int frozenTicks) {
         View(int entity,UUID uuid,Vec3 position,Vec3 velocity,Stack stack,float yaw,float pitch,boolean noGravity){
             this(entity,uuid,position,velocity,stack,yaw,pitch,noGravity,0);
@@ -231,7 +234,7 @@ final class LiveSnowballs {
                 goneSources.removeIf(gone->gameTime-gone.at()>=GONE_SOURCE_TICKS);
             goneSources.add(new GoneSource(source(ball),gameTime));
         }
-        dirty.add(from);balls.remove(ball.uuid);cachedViews=null;event(ball.id,ball.pos,true,1);
+        dirty.add(from);destroyed.accept(ball.uuid);balls.remove(ball.uuid);cachedViews=null;event(ball.id,ball.pos,true,1);
     }
     private static ResponsibleSource source(Ball ball){
         return new ResponsibleSource(ball.id,ball.uuid,ball.owner,ball.owner);

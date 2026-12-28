@@ -384,17 +384,23 @@ final class WorldTimeFiles {
             verifyStages();
             begins.run();
             verifySavedTargets(stages);
-            for(var stage:stages){
-                if(stage.target().equals(source.global.level.path())||stage.target().equals(source.global.backup.path()))
-                    stage.publishMetadata(witness);
-                else stage.publish(witness);
-            }
+            if(stages.size()<2||!stages.get(0).target().equals(source.global.backup.path())
+                    ||!stages.get(1).target().equals(source.global.level.path()))
+                throw new IOException("stock level publication pair changed");
+            publishMetadataPair(stages.get(0),stages.get(1),witness);
+            for(int i=2;i<stages.size();i++)stages.get(i).publish(witness);
             return expected;
         }
 
         @Override public void close()throws IOException{
             if(!closed){closed=true;closeStages(stages);}
         }
+    }
+
+    private static void publishMetadataPair(Stage backup,Stage level,Witness witness)throws IOException{
+        backup.verifySavedSource();
+        level.verifySavedSource();
+        MetadataPublication.replacePair(backup.temporary,backup.target,level.temporary,level.target,witness::published);
     }
 
     static void write(Sources source, LevelData data, long lastPlayed, SavedWorldClocks clocks,
@@ -432,8 +438,7 @@ final class WorldTimeFiles {
             notifyStaged(observer,stages);
             begins.run();
             verifySavedTargets(stages);
-            backup.publishMetadata(witness);
-            level.publishMetadata(witness);
+            publishMetadataPair(backup,level,witness);
             if (clock != null) clock.publish(witness);
         }
     }
@@ -503,8 +508,7 @@ final class WorldTimeFiles {
                     throw new IOException("staged first level replacement differs");
                 verifyOriginal();
                 begins.run();
-                prior.publishMetadata(ignored->{});
-                next.publishMetadata(ignored->{});
+                publishMetadataPair(prior,next,ignored->{});
                 if(!Objects.equals(level.digest(),Image.capture(backup.path()).digest())
                         ||!Objects.equals(replacement.digest(),Image.capture(level.path()).digest()))
                     throw new IOException("published first level or exact backup differs");
@@ -537,8 +541,7 @@ final class WorldTimeFiles {
             level.verify();backup.verify();
             notifyStaged(observer,List.of(prior,next));
             begins.run();
-            prior.publishMetadata(ignored->{});
-            next.publishMetadata(ignored->{});
+            publishMetadataPair(prior,next,ignored->{});
         }
     }
 

@@ -20,12 +20,16 @@ public final class ManagedProviderRealmTest {
         public Optional<Claim> localStorageClaim(String target){return TARGET.equals(target)?Optional.of(new Claim(TARGET,7)):Optional.empty();}
         public LocalStorageProvider.Reader openLocalStorageReader(Path directory,Claim claim)throws IOException{
             if(!directory.getFileName().toString().equals("local"))throw new IOException("incorrect provider root");
-            return new ManagedProviderRealmTest.Reader(directory);
+            return new ManagedProviderRealmTest.Reader(directory,false);
+        }
+        @Override public LocalStorageProvider.Reader openLocalStorageWriter(Path directory,Claim claim)throws IOException{
+            return new ManagedProviderRealmTest.Reader(directory,true);
         }
     }
     public static final class Reader implements LocalStorageProvider.Reader {
-        final Path directory;boolean open;
-        Reader(Path directory){this.directory=directory;}
+        final Path directory;final boolean writing;boolean open;long sequence;
+        final Map<Path,byte[]> pending=new LinkedHashMap<>();
+        Reader(Path directory,boolean writing){this.directory=directory;this.writing=writing;}
         static void verify(boolean yes,String why)throws IOException{if(!yes)throw new IOException(why);}
         static void trace(String line)throws IOException{Files.writeString(Path.of(System.getProperty("calcite.test.provider.trace")),line+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
         public byte[] invoke(byte[] input)throws IOException{
@@ -48,7 +52,38 @@ public final class ManagedProviderRealmTest {
                             else{byte[] data=Files.readAllBytes(row);answer=ByteBuffer.allocate(21+data.length-16).order(ByteOrder.LITTLE_ENDIAN).put((byte)0)
                                     .put(data,0,16).putInt(data.length-16).put(data,16,data.length-16).array();}
                         }
-                        case 5->{verify(request.getLong()==0,"read-only flush sequence");answer=ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN).put((byte)0).putLong(0).array();}
+                        case 3,4->{
+                            verify(writing,"read-only provider was lent write");
+                            int k=Byte.toUnsignedInt(request.get());int x=request.getInt(),z=request.getInt();long nextSequence=request.getLong();
+                            verify(nextSequence==sequence+1,"provider sequence not contiguous");int present=Byte.toUnsignedInt(request.get());
+                            byte[] base=null;if(present==1){base=new byte[16];request.get(base);}else verify(present==0,"revision flag");
+                            byte[] next=new byte[16];request.get(next);byte[] payload=new byte[0];
+                            if(op==3){payload=new byte[request.getInt()];request.get(payload);}
+                            Path path=directory.resolve(k+"."+x+"."+z+".dat");
+                            byte[] old=Files.isRegularFile(path)?Files.readAllBytes(path):null;
+                            verify(Arrays.equals(base,old==null?null:Arrays.copyOf(old,16)),"fixture physical source revision");
+                            Path journal=Path.of(System.getProperty("calcite.test.provider.journal")).resolve("journal-1.bin");
+                            verify(Files.isRegularFile(journal)&&Files.size(journal)>100,"provider received write without named complete journal");
+                            trace("write "+k+" "+nextSequence);
+                            if(Boolean.getBoolean("calcite.test.provider.refuse")&&k==1){answer=new byte[]{3,0,0,0,0,0};break;}
+                            pending.put(path,ByteBuffer.allocate(16+payload.length).put(next).put(payload).array());sequence=nextSequence;
+                            answer=ByteBuffer.allocate(17).put((byte)0).put(next).array();
+                        }
+                        case 5->{
+                            verify(request.getLong()==sequence,"provider flush sequence");
+                            if(writing){trace("flush "+sequence);
+                                for(var entry:pending.entrySet()){
+                                    Path tmp=Files.createTempFile(directory,".provider-row-",".tmp");
+                                    try(var channel=java.nio.channels.FileChannel.open(tmp,StandardOpenOption.WRITE)){
+                                        var body=ByteBuffer.wrap(entry.getValue());while(body.hasRemaining())channel.write(body);channel.force(true);
+                                    }
+                                    Files.move(tmp,entry.getKey(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                                }
+                                try(var dir=java.nio.channels.FileChannel.open(directory,StandardOpenOption.READ)){dir.force(true);}
+                                pending.clear();
+                            }
+                            answer=ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN).put((byte)0).putLong(sequence).array();
+                        }
                         case 6->{int k=Byte.toUnsignedInt(request.get());int x=request.getInt(),z=request.getInt();var out=ByteBuffer.allocate(129).order(ByteOrder.LITTLE_ENDIAN).put((byte)0);
                             for(int j=0;j<16;j++)out.putLong(x==0&&z==-1&&j==15?1L<<1:0);answer=out.array();}
                         case 7->{request.get();answer=ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN).put((byte)0).putInt(1).putInt(0).putInt(-1).array();}
@@ -109,13 +144,57 @@ public final class ManagedProviderRealmTest {
                     System.setProperty("calcite.test.provider.fault","true");refused(()->save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,keys));System.clearProperty("calcite.test.provider.fault");
                     System.setProperty("calcite.test.provider.mutate","true");refused(()->save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,keys));System.clearProperty("calcite.test.provider.mutate");Files.writeString(pin,pinText);
                 }
+                var beforeProvider=Files.readAllLines(trace);
+                check(beforeProvider.stream().filter(l->l.startsWith("open ")).count()==4&&beforeProvider.stream().filter(l->l.equals("release")).count()==4,"read-only owner releases");
+                // One durable native frame for all three actual stores. Provider refuses the middle
+                // record, takes two others, and forces them once at its one explicit batch flush.
+                System.setProperty("calcite.test.provider.journal",journal.toString());
+                var changedChunk=new LinkedHashMap<>(ChunkNbtDocument.read(payloads.get(0)).tag().children());changedChunk.put("LastUpdate",new LongTag(123));
+                byte[] terrain=NbtCodec.writeNamed(new Named("",new CompoundTag(changedChunk)));
+                byte[] poi=ChunkSidecarNbt.write(new CompoundTag(Map.of("Sections",new CompoundTag(Map.of()),"DataVersion",new IntTag(5141))));
+                var edited=List.of(Optional.of(new CalciteV1StorageSections.Value(terrain)),Optional.<CalciteV1StorageSections.Value>empty(),Optional.of(new CalciteV1StorageSections.Value(poi)));
+                var mutations=new ArrayList<ManagedProviderRealm.Edit>();
+                for(var kind:Kind.values()){byte[] rev=new byte[16];Arrays.fill(rev,(byte)(kind.ordinal()+1));mutations.add(new ManagedProviderRealm.Edit(new Key(kind,POS),Optional.of(new Revision(rev)),edited.get(kind.ordinal())));}
+                System.setProperty("calcite.test.provider.refuse","true");
+                try(var save=SavedWorldStart.open(root)){
+                    refused(()->save.writeManagedProvider("local",ID,descriptor(TARGET),journal,host,mutations));
+                    refused(()->save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,keys));
+                }
+                var journalFile=journal.resolve("journal-1.bin");byte[] frame=Files.readAllBytes(journalFile);var decoded=RescueJournalFrames.read(frame);
+                check(decoded.problem()==null&&decoded.torn()==0&&decoded.batches().size()==1&&decoded.batches().getFirst().records().size()==3,"one durable shared provider frame");
+                for(var record:decoded.batches().getFirst().records())check(record.kind()==5&&new String(record.payload(),0,32,java.nio.charset.StandardCharsets.US_ASCII).equals(WORLD),"native shared kind5 pin");
+                byte[] firstRow=Files.readAllBytes(store.resolve("0.1.-2.dat")),middle=Files.readAllBytes(store.resolve("1.1.-2.dat")),last=Files.readAllBytes(store.resolve("2.1.-2.dat"));
+                check(Arrays.equals(Arrays.copyOfRange(firstRow,16,firstRow.length),terrain)&&Arrays.equals(Arrays.copyOfRange(last,16,last.length),poi)
+                        &&Arrays.equals(Arrays.copyOfRange(middle,16,middle.length),payloads.get(1)),"two accepted durable and refusal retained");
+                var writtenTrace=Files.readAllLines(trace);check(writtenTrace.stream().filter(l->l.startsWith("write ")).count()==3&&writtenTrace.stream().filter(l->l.equals("flush 2")).count()==1,"one explicit provider flush for two accepted records");
+                System.clearProperty("calcite.test.provider.refuse");host.unload("local",false);host.loadTrusted(jar);
+                // Wrong revision with otherwise matching bytes refuses every mutation before one is lent.
+                byte[] foreign=middle.clone();foreign[0]^=17;Files.write(store.resolve("1.1.-2.dat"),foreign);
+                try(var save=SavedWorldStart.open(root)){refused(()->save.recoverManagedProvider("local",ID,descriptor(TARGET),journal,host));}
+                Files.write(store.resolve("1.1.-2.dat"),middle);
+                byte[] wrongBody=ByteBuffer.allocate(16+payloads.get(0).length).put(firstRow,0,16).put(payloads.get(0)).array();
+                Files.write(store.resolve("0.1.-2.dat"),wrongBody);
+                try(var save=SavedWorldStart.open(root)){refused(()->save.recoverManagedProvider("local",ID,descriptor(TARGET),journal,host));}
+                Files.write(store.resolve("0.1.-2.dat"),firstRow);
+                byte[] damaged=frame.clone();damaged[damaged.length-1]^=5;Files.write(journalFile,damaged);
+                try(var save=SavedWorldStart.open(root)){refused(()->save.recoverManagedProvider("local",ID,descriptor(TARGET),journal,host));}
+                Files.write(journalFile,frame);
+                check(Files.readAllLines(trace).stream().filter(l->l.startsWith("write ")).count()==3,"foreign or damaged frame lent no writes");
+                try(var save=SavedWorldStart.open(root)){
+                    var recovered=save.recoverManagedProvider("local",ID,descriptor(TARGET),journal,host);
+                    check(recovered.accepted()==1&&recovered.alreadyDurable()==2&&recovered.recovered(),"only refused record replayed");
+                    check(Files.notExists(journalFile),"journal retired after cold exact confirmation");
+                    var result=save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,keys);
+                    check(result.rows().get(0).payload().equals(edited.get(0))&&result.rows().get(1).revision().isPresent()&&result.rows().get(1).payload().isEmpty()&&result.rows().get(2).payload().equals(edited.get(2)),"cold tombstone and exact revised bodies");
+                    var noops=new ArrayList<ManagedProviderRealm.Edit>();for(int i=0;i<3;i++)noops.add(new ManagedProviderRealm.Edit(result.rows().get(i).key(),result.rows().get(i).revision(),edited.get(i)));
+                    check(save.writeManagedProvider("local",ID,descriptor(TARGET),journal,host,noops).unchanged()==3&&Files.notExists(journalFile),"unchanged batch not journaled");
+                }
+                check(Files.readAllLines(trace).stream().filter(l->l.startsWith("write ")).count()==4,"only one refused row reissued");
                 host.unload("local",false);
                 try(var save=SavedWorldStart.open(root)){refused(()->save.readManagedProvider("local",ID,descriptor(TARGET),journal,host,keys));}
             }
-            var lines=Files.readAllLines(trace);check(Files.readString(pin).equals(pinText)&&lines.stream().filter(l->l.startsWith("open ")).count()==4
-                    &&lines.stream().filter(l->l.equals("release")).count()==4,"pin and released faulted/withdrawn owners");
-            for(var kind:Kind.values())check(Arrays.equals(Arrays.copyOfRange(Files.readAllBytes(store.resolve(kind.ordinal()+".1.-2.dat")),16,16+payloads.get(kind.ordinal()).length),payloads.get(kind.ordinal())),"physical source unchanged");
-            System.out.println("managed provider: actual physical 3 record families, 2 cold opens, exact pin/target/format, pending journal/foreign/stale/fault refusal, no guest grant or write");
+            var lines=Files.readAllLines(trace);check(Files.readString(pin).equals(pinText)&&lines.stream().filter(l->l.startsWith("open ")).count()==lines.stream().filter(l->l.equals("release")).count(),"pin and released all provider owners");
+            System.out.println("managed provider: actual 3 physical record families, one native shared journal frame/3 writes, one flush/2 accept, exact foreign/torn refusal, one retry/2 skipped, cold tombstone, no-op and durable retirement");
         }finally{try(var files=Files.walk(temp)){for(var p:files.sorted(Comparator.reverseOrder()).toList())Files.deleteIfExists(p);}}
     }
 }

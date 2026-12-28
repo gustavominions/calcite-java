@@ -59,6 +59,103 @@ public final class MetadataPublication {
         throw new AssertionError("metadata rename retry loop");
     }
 
+    /** A stock level/player replacement's two staged names share one directory.
+     * If the backup rename actually completed but the directory cannot be opened
+     * for its fence, the primary can still be published under the same lease.
+     * The final directory force covers both names; it may not acknowledge one
+     * without proving the other. Nothing rolls back or rotates after a lost fence. */
+    @FunctionalInterface public interface Published {void published(Path path)throws IOException;}
+
+    public static void replacePair(Path stagedBackup,Path backup,Path stagedPrimary,Path primary,
+                                   Published observer)throws IOException{
+        replacePair(stagedBackup,backup,stagedPrimary,primary,observer,RescueFilesystem::syncDirectory);
+    }
+
+    static void replacePair(Path stagedBackup,Path backup,Path stagedPrimary,Path primary,
+                            Published observer,DirectoryFence fence)throws IOException{
+        Path directory=primary.getParent();
+        if(directory==null||!directory.equals(backup.getParent())||!directory.equals(stagedBackup.getParent())
+                ||!directory.equals(stagedPrimary.getParent())
+                ||new java.util.HashSet<>(java.util.List.of(stagedBackup,backup,stagedPrimary,primary)).size()!=4)
+            throw new IOException("metadata pair must have four distinct names in one directory");
+        var dir=realDirectory(directory);
+        var before=image(primary);
+        var old=image(stagedBackup);
+        var next=image(stagedPrimary);
+        if(before==null||old==null||next==null||before.attributes.size()!=old.attributes.size()
+                ||!before.digest.equals(old.digest))
+            throw new IOException("metadata backup is not the exact primary before-image");
+        requireDirectory(directory,dir);
+        requireImage(primary,before);
+        requireImage(stagedPrimary,next);
+        moveWithRetry(stagedBackup,backup);
+        requireImage(stagedBackup,null);
+        requireImage(backup,old);
+        AccessDeniedException deferred=null;
+        // Native MakeRoom/Keep resume after the actual backup rename. A proven
+        // refusal of this same directory's fence is the only deferred failure.
+        // Unknown I/O errors are not evidence of a retryable postmove refusal.
+        try{fence.sync(directory);}
+        catch(AccessDeniedException denied){
+            if(dir.fileKey()==null)throw denied;
+            deferred=denied;
+        }
+        requireDirectory(directory,dir);
+        requireImage(primary,before);
+        requireImage(backup,old);
+        requireImage(stagedPrimary,next);
+        if(deferred==null)observer.published(backup);
+        requireDirectory(directory,dir);
+        requireImage(primary,before);
+        requireImage(backup,old);
+        requireImage(stagedPrimary,next);
+        try{
+            moveWithRetry(stagedPrimary,primary);
+            // Never reissue the rename or delete either file after it completes.
+            // Verify both exact names before and after the same real directory force.
+            IOException failed=null;
+            for(int attempt=0;attempt<TRIES;attempt++){
+                requireDirectory(directory,dir);
+                requireImage(stagedPrimary,null);
+                requireImage(stagedBackup,null);
+                requireImage(primary,next);
+                requireImage(backup,old);
+                try{fence.sync(directory);}
+                catch(IOException e){failed=e;continue;}
+                requireDirectory(directory,dir);
+                requireImage(primary,next);
+                requireImage(backup,old);
+                if(deferred!=null){
+                    observer.published(backup);
+                    requireDirectory(directory,dir);
+                    requireImage(primary,next);
+                    requireImage(backup,old);
+                }
+                observer.published(primary);
+                requireDirectory(directory,dir);
+                requireImage(primary,next);
+                requireImage(backup,old);
+                return;
+            }
+            throw failed;
+        }catch(IOException failure){
+            if(deferred!=null&&deferred!=failure)failure.addSuppressed(deferred);
+            throw failure;
+        }
+    }
+
+    private static BasicFileAttributes realDirectory(Path path)throws IOException{
+        var found=Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);
+        if(!found.isDirectory())throw new IOException("metadata pair directory changed: "+path);
+        return found;
+    }
+
+    private static void requireDirectory(Path path,BasicFileAttributes expected)throws IOException{
+        var found=realDirectory(path);
+        if(!Objects.equals(expected.fileKey(),found.fileKey()))
+            throw new IOException("metadata pair directory identity changed: "+path);
+    }
+
     private static boolean heldRename(IOException error){
         if(error instanceof AccessDeniedException)return true;
         if(!System.getProperty("os.name","").startsWith("Windows")||

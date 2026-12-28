@@ -58,53 +58,63 @@ final class LocalDeepSleepGate implements AutoCloseable {
     synchronized void park(){backend=null;parked=true;notifyAll();}
     synchronized boolean wakeRequested(){return parked&&wake;}
     synchronized boolean closed(){return closed;}
-    private synchronized Backend awaitBackend(MinecraftProtocol.Handshake handshake,long end)throws InterruptedException{
-        while(!closed&&backend==null){
-            if(handshake.intent()==MinecraftProtocol.Intent.LOGIN&&handshake.protocolVersion()==MinecraftProtocol.PROTOCOL_VERSION){
-                wake=true;notifyAll();
-            }else if(parked)return null;
+    private record Route(Backend target,Optional<String> cachedStatus){}
+    private synchronized Route awaitRoute(MinecraftProtocol.Handshake handshake,Backend refused,long end)throws InterruptedException{
+        boolean join=handshake.intent()==MinecraftProtocol.Intent.LOGIN&&handshake.protocolVersion()==MinecraftProtocol.PROTOCOL_VERSION;
+        while(!closed){
+            if(backend!=null&&(refused==null||!backend.secret.equals(refused.secret)))return new Route(backend,null);
+            // The old target may still be listed while its atomic idle cut
+            // drains. Only the holder can retire that generation or publish a successor.
+            if(backend==null){
+                if(parked&&handshake.intent()==MinecraftProtocol.Intent.STATUS)return new Route(null,status);
+                if(parked&&!join)return null;
+                if(join){wake=true;notifyAll();}
+            }
             long remaining=end-System.nanoTime();if(remaining<=0)return null;
             TimeUnit.NANOSECONDS.timedWait(this,remaining);
         }
-        return backend;
+        return null;
     }
     private void serve(Socket client){
         try(client){
             client.setSoTimeout(5000);client.setTcpNoDelay(true);
             Backend target;
             synchronized(this){target=backend;}
-            Handshake hello=null;
+            Backend refused=null;Handshake hello=null;long deadline=System.nanoTime()+WAIT_NANOS;
             // An awake child receives the original stream, including a still
             // incomplete handshake or legacy probe, without parsing by the gate.
-            if(target==null){
-                hello=readHandshake(client.getInputStream());if(hello==null)return;
-                Optional<String> asleep=null;
-                synchronized(this){
-                    if(parked&&backend==null&&hello.packet.intent()==MinecraftProtocol.Intent.STATUS)asleep=status;
-                    else if(parked&&hello.packet.intent()!=MinecraftProtocol.Intent.LOGIN)return;
-                    else if(parked&&hello.packet.protocolVersion()!=MinecraftProtocol.PROTOCOL_VERSION)return;
+            while(!closed()){
+                if(target==null){
+                    if(hello==null){hello=readHandshake(client.getInputStream());if(hello==null)return;}
+                    var route=awaitRoute(hello.packet,refused,deadline);if(route==null)return;
+                    if(route.target==null){if(route.cachedStatus.isPresent())serveStatus(client,route.cachedStatus.orElseThrow());return;}
+                    target=route.target;
                 }
-                if(asleep!=null){if(asleep.isPresent())serveStatus(client,asleep.orElseThrow());return;}
-                long deadline=System.nanoTime()+WAIT_NANOS;
-                target=awaitBackend(hello.packet,deadline);
-            }
-            if(target==null||closed())return;
-            try(var server=new Socket()){
-                server.bind(new InetSocketAddress(loopback,0));server.connect(new InetSocketAddress(loopback,target.port),2000);
-                server.setSoTimeout(3000);server.setTcpNoDelay(true);
-                authenticateClient(server,target.secret);
-                // Never forward the original handshake until the exact local
-                // child proves possession of its existing single-use holder secret.
-                if(hello!=null){server.getOutputStream().write(hello.raw);server.getOutputStream().flush();}
-                client.setSoTimeout(0);server.setSoTimeout(0);
-                Thread downstream=Thread.ofVirtual().start(()->{
-                    try{server.getInputStream().transferTo(client.getOutputStream());client.shutdownOutput();}
+                try(var server=new Socket()){
+                    try{
+                        server.bind(new InetSocketAddress(loopback,0));server.connect(new InetSocketAddress(loopback,target.port),2000);
+                        server.setSoTimeout(3000);server.setTcpNoDelay(true);
+                        authenticateClient(server,target.secret);
+                    }catch(IOException beforeProof){
+                        // No application byte has crossed this backend. A concurrent
+                        // idle cut can refuse precisely here; retain the original client
+                        // and wait for a distinct, holder-confirmed generation. Never
+                        // retry the same proof or send its bytes to the failed target.
+                        refused=target;target=null;continue;
+                    }
+                    // After proof the real child has already admitted this transport.
+                    // Any later failure is terminal, never a reissued Login stream.
+                    if(hello!=null){server.getOutputStream().write(hello.raw);server.getOutputStream().flush();}
+                    client.setSoTimeout(0);server.setSoTimeout(0);
+                    Thread downstream=Thread.ofVirtual().start(()->{
+                        try{server.getInputStream().transferTo(client.getOutputStream());client.shutdownOutput();}
+                        catch(IOException ignored){}
+                        finally{try{client.close();}catch(IOException ignored){}}
+                    });
+                    try{client.getInputStream().transferTo(server.getOutputStream());server.shutdownOutput();}
                     catch(IOException ignored){}
-                    finally{try{client.close();}catch(IOException ignored){}}
-                });
-                try{client.getInputStream().transferTo(server.getOutputStream());server.shutdownOutput();}
-                catch(IOException ignored){}
-                downstream.join(30000); // only the owned pair of sockets
+                    downstream.join(30000);return;
+                }
             }
         }catch(IOException|InterruptedException ignored){if(ignored instanceof InterruptedException)Thread.currentThread().interrupt();}
         finally{synchronized(this){active.remove(client);notifyAll();}}

@@ -264,12 +264,11 @@ public final class PlayerSaveFiles {
             requireCheckpointDirectory(true);
             checkCheckpointSource(before,checkpointImage(primary),checkpointImage(previous));
             begins.begin();
-            if(old!=null){
-                old.publish();
-                MetadataPublication.syncMoved(previous);
+            if(old!=null)MetadataPublication.replacePair(old.temporary,previous,next.temporary,primary,p->{});
+            else{
+                next.publish();
+                MetadataPublication.syncMoved(primary);
             }
-            next.publish();
-            MetadataPublication.syncMoved(primary);
             return new CheckpointSource(folder,before.player,fingerprint(ready.save.compressed),before.primary,before.rootName);
         }
     }
@@ -370,11 +369,13 @@ public final class PlayerSaveFiles {
             // Do not misclassify a disappearing staged/backup path during
             // an attempted move as a never-existing player primary.
             if(!Files.notExists(primary,NOFOLLOW_LINKS)){
-                preserve(primary,old,true);
-                MetadataPublication.syncMoved(old);
+                try(var prior=CheckpointStage.create(old,storedBytes(primary),Files.getLastModifiedTime(primary,NOFOLLOW_LINKS))){
+                    MetadataPublication.replacePair(prior.temporary,old,replacement,primary,p->{});
+                }
+            }else{
+                MetadataPublication.moveWithRetry(replacement,primary);
+                MetadataPublication.syncMoved(primary);
             }
-            MetadataPublication.moveWithRetry(replacement,primary);
-            MetadataPublication.syncMoved(primary);
         }finally{Files.deleteIfExists(replacement);}
     }
 
@@ -429,9 +430,7 @@ public final class PlayerSaveFiles {
         try(var out=new GZIPOutputStream(sink)){out.write(raw);}
         return sink.toByteArray();
     }
-    private void preserve(Path current,Path to)throws IOException { preserve(current,to,false); }
-
-    private void preserve(Path current,Path to,boolean metadataBackup)throws IOException {
+    private void preserve(Path current,Path to)throws IOException {
         regularIfPresent(current);regularIfPresent(to);
         byte[] bytes=storedBytes(current);
         var stamp=Files.getLastModifiedTime(current,NOFOLLOW_LINKS);
@@ -439,8 +438,7 @@ public final class PlayerSaveFiles {
         try{
             putAndSync(tmp,bytes);
             Files.setLastModifiedTime(tmp,stamp);
-            if(metadataBackup)MetadataPublication.moveWithRetry(tmp,to);
-            else Files.move(tmp,to,ATOMIC_MOVE,REPLACE_EXISTING);
+            Files.move(tmp,to,ATOMIC_MOVE,REPLACE_EXISTING);
         }finally{Files.deleteIfExists(tmp);}
     }
     private static void putAndSync(Path p,byte[] bytes)throws IOException {

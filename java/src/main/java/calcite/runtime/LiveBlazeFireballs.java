@@ -13,6 +13,9 @@ import java.util.function.Supplier;
 
 /** Small fireballs fired by resident blazes, owned and saved with their current columns. */
 final class LiveBlazeFireballs {
+    private java.util.function.Consumer<java.util.UUID> destroyed=ignored->{};
+    void bindDestroyedBodies(java.util.function.Consumer<java.util.UUID> sink){destroyed=java.util.Objects.requireNonNull(sink);}
+
     record View(int entity,UUID uuid,Vec3 position,Vec3 velocity,float yaw,float pitch) {}
     record Shot(long serial,Vec3 position,byte[] sound) {}
     record ResponsibleSource(int entity,UUID uuid,UUID owner,UUID responsible) {}
@@ -129,11 +132,11 @@ final class LiveBlazeFireballs {
                             shooter==null&&attacker>=0?ball.owner:null,velocity);
                 }else if(hit!=null)owner.smallFireballHit(hit.entity(),velocity,ball.owner);
                 else if(!block.border())world.ignite(block.block(),block.face());
-                dirty.add(from);rememberImpact(ball,gameTime);balls.remove(ball.uuid);continue;
+                dirty.add(from);rememberImpact(ball,gameTime);destroyed.accept(ball.uuid);balls.remove(ball.uuid);continue;
             }
             var to=ChunkPos.containing(end.x(),end.z());
             if(!world.available(to)||end.y()<world.minY()-64){
-                dirty.add(from);balls.remove(ball.uuid);continue;
+                dirty.add(from);if(end.y()<world.minY()-64)destroyed.accept(ball.uuid);balls.remove(ball.uuid);continue;
             }
             if(!from.equals(to))activate.at(to);
             ball.pos=end;ball.velocity=velocity;

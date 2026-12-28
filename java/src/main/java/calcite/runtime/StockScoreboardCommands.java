@@ -846,6 +846,22 @@ public final class StockScoreboardCommands {
         var team=teams.membership(id.toString());
         return expected==null?team==null:team!=null&&team.mutable()&&team.name().equals(expected);
     }
+    /** Canonical nonplayer destruction receipt. Native uuid_holders includes
+     * aliases of this UUID, but entity_removed erases only Uuid.to_string().
+     * Query the already-indexed canonical holder directly: O(1), no board
+     * scan or UUID string parsing of unrelated names. Empty retained holder
+     * membership counts even after the last objective was removed. */
+    synchronized boolean hasStockDestroyedHolder(UUID id){
+        String name=id.toString();
+        return holderNames.contains(name)||teams!=null&&teams.membership(name)!=null;
+    }
+    synchronized List<byte[]> finishStockDestroyedHolder(UUID id)throws IOException{
+        if(!hasStockDestroyedHolder(id)||teams==null)return List.of();
+        var team=teams.membership(id.toString());
+        // Do not rewrite a team with policies unsupported by the Java owner.
+        if(team!=null&&!team.mutable())return List.of();
+        return finishStockMobSplit(id,team==null?null:team.name(),List.of());
+    }
     synchronized List<byte[]> finishStockMobSplit(UUID parent,String expected,List<UUID> children)throws IOException{
         if(!ordinaryMobTeam(parent,expected)||children.contains(parent)||new HashSet<>(children).size()!=children.size())
             throw new IOException("stock mob team conversion changed");
@@ -853,7 +869,7 @@ public final class StockScoreboardCommands {
         var team=teams.membership(name);
         for(var child:children)if(teams.membership(child.toString())!=null||scoresByHolder.containsKey(child.toString()))
             throw new IOException("stock mob child scoreboard identity already used");
-        boolean hadScores=scoresByHolder.containsKey(name);
+        boolean hadScores=holderNames.contains(name);
         if(team==null&&!hadScores)return List.of();
         var next=new StockTeamBoard(teams);
         var packets=new ArrayList<byte[]>();
@@ -873,14 +889,15 @@ public final class StockScoreboardCommands {
         // Native entity_removed after split conversion: clear the dead
         // entity's own scores; only broadcast if an objective is tracked.
         if(hadScores){
-            for(var key:List.copyOf(scoresByHolder.get(name)))removeScore(key);
+            var held=scoresByHolder.get(name);
+            if(held!=null)for(var key:List.copyOf(held))removeScore(key);
             if(!tracked().isEmpty())packets.add(new ResetScore(name,Optional.empty()).encode());
         }
         if(team!=null&&children.isEmpty()){
             next.removeMember(team.name(),name);
             packets.add(teamPacket(team.name(),new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(name))));
         }
-        if(hadScores||team!=null&&children.isEmpty())holderNames=holderNames.removed(name);
+        if(hadScores)holderNames=holderNames.removed(name);
         commitTeams(next,packets,ignored->{});
         return List.copyOf(packets);
     }

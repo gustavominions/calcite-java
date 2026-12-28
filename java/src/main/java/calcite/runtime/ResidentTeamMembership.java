@@ -69,6 +69,14 @@ final class ResidentTeamMembership {
         refresh();if(!packets.isEmpty())publications.accept(packets);
         return true;
     }
+    boolean hasDestroyedHolder(UUID id){
+        return conversions!=null&&conversions.hasStockDestroyedHolder(id);
+    }
+    void finishDestroyedHolder(UUID id)throws IOException{
+        if(conversions==null)return;
+        var packets=conversions.finishStockDestroyedHolder(id);
+        if(!packets.isEmpty())publications.accept(packets);
+    }
     boolean allowsCubeTouch(UUID mob,UUID target,String playerName){
         if(allows(mob,target,true,playerName))return true;
         if(mob.equals(target)||playerName==null||!known||!ordinary(mob))return false;

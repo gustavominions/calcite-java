@@ -81,6 +81,7 @@ public final class ResidentDeathLifecycleTest {
                 equal(watcher.refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true),List.of());
             }
             equal(newcomer.refresh(reopened.mobViews(),reopened.mobDeaths(),POSITION,c->true),List.of());
+            checkDestroyedScoreHolders(Files.createDirectory(directory.resolve("destroyed-scores")));
             checkNoAi(Files.createDirectory(directory.resolve("no-ai")),registry);
             checkSnowballStep(Files.createDirectory(directory.resolve("snowball")));
             checkNoGravity(Files.createDirectory(directory.resolve("no-gravity")),registry);
@@ -747,6 +748,64 @@ public final class ResidentDeathLifecycleTest {
         map.put("Motion",new ListTag(6,List.of(new DoubleTag(kind.equals("minecraft:snowball")?.2:0),
                 new DoubleTag(0),new DoubleTag(0))));
         return new CompoundTag(map);
+    }
+
+    private static void checkDestroyedScoreHolders(Path directory)throws Exception {
+        UUID expiring=new UUID(7,9),retained=new UUID(7,10),teamOnly=new UUID(7,11);
+        var world=Files.createDirectory(directory.resolve("world"));
+        calcite.world.SavedWorldStartTest.setUp(world);
+        var disk=new ItemEntityAnvil(directory.resolve("entities"));
+        var dead=new LinkedHashMap<>(row(CORPSE,false).children());
+        dead.put("DeathTime",new ShortTag((short)19));
+        var expired=new LinkedHashMap<>(floating(expiring,"minecraft:item",new Vec3(4,66,4),"minecraft:stick",1).children());
+        expired.put("Age",new ShortTag((short)5999));
+        var teamExpired=new LinkedHashMap<>(floating(teamOnly,"minecraft:item",new Vec3(8,66,8),"minecraft:dirt",1).children());
+        teamExpired.put("Age",new ShortTag((short)5999));
+        var held=floating(retained,"minecraft:item",new Vec3(12,66,12),"minecraft:stone",1);
+        disk.initializeIfAbsent(COLUMN,List.of(new CompoundTag(dead),new CompoundTag(expired),new CompoundTag(teamExpired),held),1,()->{});
+        CompoundTag committed;
+        try(var save=calcite.world.SavedWorldStart.open(world)){
+            var target=save.stockScoreboard();var raw=target.data();
+            var objective=new CompoundTag(Map.of("Name",new StringTag("show"),"CriteriaName",new StringTag("dummy"),
+                    "DisplayName",new StringTag("show"),"RenderType",new StringTag("integer")));
+            // Native parses this short alias as the same UUID but erases only
+            // the canonical .toString() holder on the actual entity's death.
+            var alias="0-0-3-0-7";
+            var names=List.of(CORPSE.toString(),expiring.toString(),retained.toString(),alias,"ally");
+            var rows=new ArrayList<Tag>();
+            for(String name:names)rows.add(new CompoundTag(Map.of("Name",new StringTag(name),"Objective",new StringTag("show"),"Score",new IntTag(9))));
+            var membership=new ListTag(8,List.of(new StringTag(CORPSE.toString()),new StringTag(teamOnly.toString()),new StringTag(retained.toString()),new StringTag("ally")));
+            var team=new CompoundTag(Map.of("Name",new StringTag("stock"),"Players",membership));
+            var fields=new LinkedHashMap<>(raw.children());fields.put("Objectives",new ListTag(10,List.of(objective)));
+            fields.put("PlayerScores",new ListTag(10,rows));fields.put("DisplaySlots",new CompoundTag(Map.of("sidebar",new StringTag("show"))));
+            fields.put("Teams",new ListTag(10,List.of(team)));target.checkpoint(raw,new CompoundTag(fields));
+            var board=StockScoreboardCommands.open(save);
+            var notices=new ArrayList<byte[]>();
+            var ids=new AtomicInteger();var active=new LiveItemEntities(new Air(),disk,ids::incrementAndGet,()->new UUID(8,ids.get()));
+            active.bindResidentTeams(target);active.bindStockMobTeamConversions(board,notices::addAll);
+            active.activate(COLUMN);equal(active.mobViews().size(),1);equal(active.views().size(),3);
+            // Ordinary chunk withdrawal is not entityRemoved, including a dead
+            // but retained body. The same real physical rows re-admit.
+            active.unload(COLUMN);equal(notices.size(),0);equal(target.data().children().get("PlayerScores"),new ListTag(10,rows));
+            active.activate(COLUMN);active.tick(List.of(COLUMN),1,2);active.flush(2,()->{});
+            equal(active.mobViews().size(),0);equal(active.views().size(),1);equal(active.views().getFirst().uuid(),retained);
+            var expected=List.of(
+                    new calcite.wire.PlayScoreboardPackets.ResetScore(expiring.toString(),Optional.empty()).encode(),
+                    new calcite.wire.PlayTeamPackets.Team("stock",new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(teamOnly.toString()))).encode(),
+                    new calcite.wire.PlayScoreboardPackets.ResetScore(CORPSE.toString(),Optional.empty()).encode(),
+                    new calcite.wire.PlayTeamPackets.Team("stock",new calcite.wire.PlayTeamPackets.RemovePlayers(List.of(CORPSE.toString()))).encode());
+            equal(notices.size(),expected.size());
+            for(int i=0;i<expected.size();i++)equal(java.util.Arrays.equals(notices.get(i),expected.get(i)),true);
+            equal(board.hasStockDestroyedHolder(CORPSE),false);equal(board.hasStockDestroyedHolder(expiring),false);
+            equal(board.hasStockDestroyedHolder(teamOnly),false);equal(board.hasStockDestroyedHolder(retained),true);
+            committed=target.data();
+            var survivors=((ListTag)committed.children().get("PlayerScores")).elements();
+            equal(survivors.size(),3);
+            for(var survivor:survivors)equal(names.subList(2,names.size()).contains(((StringTag)((CompoundTag)survivor).children().get("Name")).value()),true);
+            active.unload(COLUMN);equal(notices.size(),4);
+        }
+        try(var save=calcite.world.SavedWorldStart.open(world)){equal(save.stockScoreboard().data(),committed);}
+        equal(disk.read(COLUMN).entities().size(),1);
     }
 
     private static Tag field(ItemEntityAnvil store,UUID id,String name)throws Exception {

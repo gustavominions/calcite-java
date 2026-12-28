@@ -12,7 +12,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** Non-destructive, exclusive cold copy of a managed Anvil realm.
  * Native D2610 snapshot keeps its source intact; this bounded Java local route
  * publishes a fresh directory rather than replacing an older snapshot.
- * No guest world handle, live unload, rollback, delete or provider access. */
+ * No guest world handle, live unload, delete or provider access. */
 public final class ManagedRealmSnapshot {
     private static final long MAX_BYTES=8L*1024*1024*1024;
     private static final int MAX_ENTRIES=65536,MAX_DEPTH=24;
@@ -85,7 +85,7 @@ public final class ManagedRealmSnapshot {
             return HexFormat.of().formatHex(sha.digest());
         }catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
     }
-    private static void absent(Path path)throws IOException{
+    static void absent(Path path)throws IOException{
         try{Files.readAttributes(path,BasicFileAttributes.class,NOFOLLOW_LINKS);}
         catch(NoSuchFileException absent){return;}throw new IOException("nested world or conflicting snapshot path");
     }
@@ -97,6 +97,42 @@ public final class ManagedRealmSnapshot {
         return baseline;
     }
     static void preflight(Path root,Path source,CompoundTag request)throws IOException {validate(root,source,request);}
+    /** v2 records empty directories as well as file hashes. All paths are
+     * regenerated from the bounded whitelist, never interpreted from a manifest. */
+    static byte[] exactManifest(Path root,Path source,String dimension,CompoundTag request)throws IOException{
+        var entries=validate(root,source,request);
+        var rows=new TreeMap<String,String>();
+        for(var entry:entries.entrySet())rows.put(entry.getKey(),entry.getValue().directory?"-":
+                digest(source.resolve(entry.getKey()),null,entry.getValue()));
+        if(!entries.equals(inventory(source)))throw new IOException("managed realm changed during manifest");
+        return manifest(dimension,rows);
+    }
+    private static byte[] manifest(String dimension,Map<String,String> rows){
+        var out=new StringBuilder("calcite java managed realm snapshot v2\nworld=").append(dimension).append('\n');
+        for(var row:rows.entrySet())out.append(row.getValue()).append('\t').append(row.getKey()).append('\n');
+        return out.toString().getBytes(StandardCharsets.US_ASCII);
+    }
+    static byte[] copyExact(Path root,Path source,Path dest,String dimension,CompoundTag request)throws IOException{
+        var before=exactManifest(root,source,dimension,request);
+        var entries=validate(root,source,request);
+        Files.createDirectory(dest);
+        for(var entry:entries.entrySet()){
+            var target=dest.resolve(entry.getKey());
+            if(entry.getValue().directory)Files.createDirectory(target);
+            else{
+                digest(source.resolve(entry.getKey()),target,entry.getValue());
+                try(var ch=java.nio.channels.FileChannel.open(target,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){ch.force(true);}
+            }
+        }
+        for(var entry:entries.entrySet().stream().filter(e->e.getValue().directory)
+                .sorted(Map.Entry.<String,Entry>comparingByKey().reversed()).toList())
+            RescueFilesystem.syncDirectory(dest.resolve(entry.getKey()));
+        RescueFilesystem.syncDirectory(dest);
+        if(!Arrays.equals(before,exactManifest(root,source,dimension,request))||
+                !Arrays.equals(before,exactManifest(root,dest,dimension,request)))
+            throw new IOException("managed rollback copy differs from exact source");
+        return before;
+    }
     static Result write(Path root,Path source,String dimension,CompoundTag request)throws IOException{
         return write(root,source,dimension,request,null);
     }
@@ -131,10 +167,12 @@ public final class ManagedRealmSnapshot {
             ManagedAnvilRealm.verify(root,source,request);
             // Marker and metadata are ordinary copied bytes, validated before and after the cut.
             Path manifest=stage.resolve("manifest.tsv");
-            try(var out=Files.newBufferedWriter(manifest,StandardCharsets.US_ASCII,StandardOpenOption.CREATE_NEW)){
-                out.write("calcite java managed realm snapshot v1\nworld="+dimension+"\n");
-                for(var row:hashes.entrySet())out.write(row.getValue()+"\t"+row.getKey()+"\n");
-            }
+            var rows=new TreeMap<>(hashes);
+            for(var row:baseline.entrySet())if(row.getValue().directory)rows.put(row.getKey(),"-");
+            byte[] image=manifest(dimension,rows);
+            if(journal!=null)image=new String(image,StandardCharsets.US_ASCII)
+                    .replaceFirst("snapshot v2\n","snapshot v2 journaled\n").getBytes(StandardCharsets.US_ASCII);
+            Files.write(manifest,image,StandardOpenOption.CREATE_NEW,NOFOLLOW_LINKS);
             try(var channel=java.nio.channels.FileChannel.open(manifest,StandardOpenOption.WRITE,NOFOLLOW_LINKS)){channel.force(true);}
             for(var entry:baseline.entrySet().stream().filter(e->e.getValue().directory).sorted(Map.Entry.<String,Entry>comparingByKey().reversed()).toList())
                 RescueFilesystem.syncDirectory(copied.resolve(entry.getKey()));

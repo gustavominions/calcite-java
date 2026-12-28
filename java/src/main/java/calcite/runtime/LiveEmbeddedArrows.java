@@ -11,6 +11,9 @@ import java.util.function.IntToLongFunction;
 
 /** Retained ordinary stationary arrows and bounded one-turn contact, not general flight or pickup. */
 final class LiveEmbeddedArrows {
+    private java.util.function.Consumer<java.util.UUID> destroyed=ignored->{};
+    void bindDestroyedBodies(java.util.function.Consumer<java.util.UUID> sink){destroyed=java.util.Objects.requireNonNull(sink);}
+
     private static final int LIFE=1200;
     private static final long GONE_TICKS=100;
     private static final Set<String> FIELDS=Set.of("id","UUID","Owner","HasBeenShot","LeftOwner","Pos","Motion","Rotation",
@@ -155,7 +158,7 @@ final class LiveEmbeddedArrows {
             if(arrow.shake>0)arrow.shake--;
             arrow.life++;dirty.add(arrow.column());
             if(arrow.life>=LIFE){
-                rows.remove(arrow.uuid);
+                destroyed.accept(arrow.uuid);rows.remove(arrow.uuid);
                 if(arrow.owner!=null){
                     if(!gone.isEmpty()&&gone.getLast().time()!=time)gone.removeIf(g->time-g.time()>=GONE_TICKS);
                     gone.add(new Gone(arrow.source(),time,arrow.pos));

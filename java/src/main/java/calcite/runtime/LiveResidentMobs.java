@@ -711,6 +711,10 @@ final class LiveResidentMobs {
     }
     void bindResidentTeams(calcite.world.SavedWorldStart.StockScoreboardSave save){teams.bind(save);}
     void bindStockMobTeamConversions(StockScoreboardCommands board,java.util.function.Consumer<List<byte[]>> publish){teams.bindConversions(board,publish);}
+    boolean hasDestroyedHolder(UUID id){return teams.hasDestroyedHolder(id);}
+    void finishDestroyedHolder(UUID id)throws IOException{teams.finishDestroyedHolder(id);}
+    void bindDestroyedBodies(java.util.function.Consumer<UUID> destroyed){fireballs.bindDestroyedBodies(destroyed);}
+
     private boolean mayTarget(Mob mob,UUID target,Player player){
         return teams.allows(mob.uuid,target,player!=null,player==null?null:player.scoreboardName());
     }
@@ -1061,7 +1065,7 @@ final class LiveResidentMobs {
             m.eggSound=null;
             var from=m.column();
             if(!ticking.contains(from)){
-                if(listed.contains(from)&&despawn(m,difficulty)){remove(m);dirty.add(from);}
+                if(listed.contains(from)&&despawn(m,difficulty)){owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);}
                 continue;
             }
             // If the known dry body becomes unsupported, hand its last authoritative record
@@ -1109,6 +1113,7 @@ final class LiveResidentMobs {
                         m.death=19;owner.returnSavedSlime(from,m.save());remove(m);continue;
                     }
                     m.endTurn();m.age++;dirty.add(from);
+                    if(m.slime==null)owner.destroyedStockBody(m.uuid);
                     remove(m);deaths.addLast(new Death(m.id,m.uuid));
                     if(deaths.size()>4096)deaths.removeFirst();
                     continue;
@@ -1133,7 +1138,7 @@ final class LiveResidentMobs {
                 continue;
             }
             if(despawn(m,difficulty)){
-                remove(m);dirty.add(from);continue;
+                owner.destroyedStockBody(m.uuid);remove(m);dirty.add(from);continue;
             }
             if(m.slime!=null&&m.slime.ai!=null){
                 if(!tickActiveSlime(m,owner,false)){
@@ -1239,7 +1244,7 @@ final class LiveResidentMobs {
                 else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
                 tickAnimal(m,owner,activate);
                 m.endTurn();m.age++;dirty.add(from);
-                if(m.pos.y()<world.minY()-64)remove(m);
+                if(m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
                 continue;
             }
             if(m.look!=null)m.pitch=m.look.tick(m.pos,m.eyeHeight(),!m.path.isEmpty());
@@ -1400,7 +1405,7 @@ final class LiveResidentMobs {
             else if(sunDue)burnUndead(m,darkening,wetAtEntry,sunEntry,fallAtEntry);
             tickAnimal(m,owner,activate);
             finishResidentAttack(m,owner);finishAlert(m);m.endTurn();m.age++;dirty.add(from);dirty.add(to);
-            if(m.pos.y()<world.minY()-64)remove(m);
+            if(m.pos.y()<world.minY()-64){owner.destroyedStockBody(m.uuid);remove(m);}
         }
         fireballs.tick(ticking,relisted,activate,owner,gameTime);
         // Native updateDirtyEffects publishes flags after entityTickList, not mid-turn.
