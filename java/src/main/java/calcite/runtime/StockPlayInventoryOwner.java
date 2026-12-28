@@ -891,6 +891,53 @@ public final class StockPlayInventoryOwner {
     }
     DeathPlan prepareDeath(boolean keep)throws ProtocolException {check();return new DeathPlan(keep);}
 
+    /** An exact memory-menu cursor that is still this authenticated, live player's
+     * stock. No arbitrary Store, foreign selector, or rich/selected cursor enters
+     * the ordinary coupled departure writer. */
+    final class GuestLeave {
+        private final Storage window;private final LocalStockMenu top;private final Stack stack;
+        private final long revision;private final List<Stack> topBefore;
+        private final PlayerInventory.Saved<Stack> playerBefore;private final int selection;
+        private boolean retired,used;
+        GuestLeave(Storage window,LocalStockMenu top){
+            this.window=window;this.top=top;stack=cursor;revision=top.revision();topBefore=top.snapshot();
+            selection=selected;playerBefore=inventory.snapshot(selected);
+        }
+        Stack stack(){return stack;}
+        boolean current(){
+            check();return !used&&guestDeath==null&&table==null&&station==null&&selected==selection
+                    &&Objects.equals(cursor,stack)&&playerBefore.equals(inventory.snapshot(selected))
+                    &&(retired?storage==null&&top.isClosed():storage==window&&top.canDropTop()
+                        &&top.revision()==revision&&top.snapshot()==topBefore);
+        }
+        void gone(){
+            if(!current()||retired)throw new IllegalStateException("stale guest departure menu");
+            // Keep the cursor in the real owner until the paired durable cut
+            // accepts it. Any preflight refusal can still return it normally.
+            retired=true;storage=null;top.closed(spectatorMode(),false);
+        }
+        void transferred(){
+            if(!retired||!current())throw new IllegalStateException("guest departure source changed");
+            used=true;cursor=null;
+        }
+    }
+    /** EOF invalidates the ordinary active-play predicate before the held
+     * session's close callback. Do not return this exact cursor in the
+     * preceding broadcast; that callback either couples it or returns it. */
+    boolean ownsCleanGuestLeaveCursor(){
+        check();return guestDeath==null&&storage!=null&&storage.contents instanceof LocalStockMenu top
+                &&top.interactive()&&top.canDropTop()&&cursor!=null&&scalarRespawnStack(cursor)
+                &&scalarPhysicalInventory()&&ready.getAsBoolean()&&!spectatorMode();
+    }
+    GuestLeave prepareGuestLeave(java.util.UUID player,long entry){
+        check();
+        if(guestDeath!=null||storage==null||!(storage.contents instanceof LocalStockMenu top)||!top.interactive()
+                ||!top.canDropTop()||cursor==null||!scalarRespawnStack(cursor)||!scalarPhysicalInventory()
+                ||storage.localAdmission==null||!player.equals(storage.localAdmission.id())||entry<=0
+                ||entry!=storage.localAdmission.entry()||!ready.getAsBoolean()||spectatorMode())return null;
+        return new GuestLeave(storage,top);
+    }
+
     /** One exact dead body's pending virtual-menu removal, independent of live cursor
      * use. Only the death owner may admit its physical item; ordinary departure may
      * conservatively retain it without creating a second physical copy. */

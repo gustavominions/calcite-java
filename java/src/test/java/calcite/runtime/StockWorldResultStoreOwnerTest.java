@@ -39,7 +39,7 @@ public final class StockWorldResultStoreOwnerTest {
         try{
             StockWorldInitializer.createFlat(root,assets,42);
             var disk=new ItemEntityAnvil(root.resolve("dimensions/minecraft/overworld/entities"));disk.initializeIfAbsent(CENTER,rows,0,()->{});
-            var names=List.of("setres","fillres","cloneres","setfail","fillfail","cloneguard","tickguard","unloaded");
+            var names=List.of("setres","fillres","cloneres","setfail","fillfail","cloneguard","tickguard","unloaded","chain","bind","filtered","blocked","self");
             var boardData=new CompoundTag(Map.of("Objectives",new ListTag(10,names.stream().map(n->(Tag)objective(n)).toList()),
                     "DisplaySlots",new CompoundTag(Map.of("sidebar",new StringTag("fillres"))),
                     "PlayerScores",new ListTag(10,List.of(score(id(1),"cloneguard",7),score(id(2),"cloneguard",7),score(id(1),"tickguard",7),score(id(2),"tickguard",7)))));
@@ -95,6 +95,29 @@ public final class StockWorldResultStoreOwnerTest {
                         eq(storage.getOutcome("data get storage fixture:counts result",2,false).orElseThrow().result(),2);
                         run.apply("execute store success storage fixture:counts success int 1 run fill ~ ~ ~ ~1 ~ ~ sandstone");
                         eq(storage.getOutcome("data get storage fixture:counts success",2,false).orElseThrow().result(),0);
+                        String each="execute positioned 4 80 4 as @e[type=pig,tag=m] at @s anchored eyes positioned ~ ~ ~ rotated ~90 ~ ";
+                        eq(run.apply(each+"if block ~ ~1 ~ stone if entity @s store result score @s chain store success storage fixture:counts chain int 1 run execute positioned ~ ~5 ~ run fill ~ ~ ~ ~1 ~ ~ dirt"),List.of());
+                        check(board,"chain",2);
+                        eq(storage.getOutcome("data get storage fixture:counts chain",2,false).orElseThrow().result(),1);
+                        for(int x:List.of(8,12))for(int dx:new int[]{0,1})
+                            eq(live.state(new BlockPos(x+dx,85,8)).orElseThrow(),state("dirt"));
+                        // Callback binds the actor at its store step, not at
+                        // the terminal or a newly manufactured player source.
+                        eq(run.apply("execute as @e[type=pig,tag=m,sort=nearest,limit=1] store result score @s bind run execute as @e[type=pig,tag=m,sort=furthest,limit=1] store result score @s chain run scoreboard players add @s chain 3"),List.of());
+                        var fiveBind=board.residentSelectorFilter(new StockResidentScoreFilter(null,false,Map.of("bind",new StockResidentScoreFilter.Range(5,5))));
+                        eq(fiveBind.test(id(1)),true);eq(fiveBind.test(id(2)),false);
+                        var fiveChain=board.residentSelectorFilter(new StockResidentScoreFilter(null,false,Map.of("chain",new StockResidentScoreFilter.Range(5,5))));
+                        eq(fiveChain.test(id(1)),false);eq(fiveChain.test(id(2)),true);
+                        eq(run.apply("execute as @e[type=pig,tag=m] if score @s chain matches 5.. store result score @s filtered store result storage fixture:counts health int 1 run data get entity @s Health 2"),List.of());
+                        var health=board.residentSelectorFilter(new StockResidentScoreFilter(null,false,Map.of("filtered",new StockResidentScoreFilter.Range(20,20))));
+                        eq(health.test(id(1)),false);eq(health.test(id(2)),true);
+                        eq(storage.getOutcome("data get storage fixture:counts health",2,false).orElseThrow().result(),20);
+                        eq(run.apply(each+"store result score @s blocked if block ~ ~1 ~ air run setblock ~ ~5 ~ dirt"),List.of());
+                        var blocked=board.residentSelectorFilter(new StockResidentScoreFilter(null,false,Map.of("blocked",new StockResidentScoreFilter.Range(0,0))));
+                        eq(blocked.test(id(1)),false);eq(blocked.test(id(2)),false);
+                        eq(run.apply("execute as @e[type=pig,tag=m] store result score @s self run execute if entity @s"),List.of());
+                        check(board,"self",1);
+                        eq(StockExecuteCommand.execute(each+"store result score @s blocked run say no",2,true,source,List.of(source),owner,access,storage,board,no),Optional.empty());
                         var direct=StockWorldCommands.outcomeAt("setblock 4 85 4 dirt",2,false,StockCommandPose.player(source),owner,true).orElseThrow();
                         eq(direct.success(),true);eq(direct.result(),1);eq(direct.packets(),List.of());
                         eq(StockExecuteCommand.execute(base+"result score @s setres run setblock ~ ~1 ~ stone",1,true,source,List.of(source),owner,access,storage,board,no),Optional.empty());
@@ -117,6 +140,13 @@ public final class StockWorldResultStoreOwnerTest {
                 var storage=new StockDataCommands(root);storage.bind(save);
                 eq(storage.getOutcome("data get storage fixture:counts result",2,false).orElseThrow().result(),2);
                 eq(storage.getOutcome("data get storage fixture:counts success",2,false).orElseThrow().result(),0);
+                eq(storage.getOutcome("data get storage fixture:counts chain",2,false).orElseThrow().result(),1);
+                eq(storage.getOutcome("data get storage fixture:counts health",2,false).orElseThrow().result(),20);
+                check(board,"self",1);
+                for(var objective:Map.of("bind",5,"chain",5,"filtered",20).entrySet()){
+                    var filter=board.residentSelectorFilter(new StockResidentScoreFilter(null,false,Map.of(objective.getKey(),new StockResidentScoreFilter.Range(objective.getValue(),objective.getValue()))));
+                    eq(filter.test(id(1)),objective.getKey().equals("bind"));eq(filter.test(id(2)),!objective.getKey().equals("bind"));
+                }
                 try(var owner=LocatorStockWorldFixture.factory(assets,registry,new LiveBlockPublications(),new TickRate()).open(save)){
                     owner.bindEntityIds(new StockEntityIds(),12345L);
                     var level=owner.level(DIM);var holds=new ArrayList<AutoCloseable>();
@@ -146,6 +176,7 @@ public final class StockWorldResultStoreOwnerTest {
                 var world=SavedChunkFeed.decodeStock(doc,new SavedChunkFeed.Dimension(-64,24,true)).world();
                 for(int x:List.of(8,12)){
                     eq(world.block(x,81,8),state("stone"));eq(world.block(x,82,8),state("cobblestone"));eq(world.block(x+1,83,8),state("cobblestone"));
+                    eq(world.block(x,85,8),state("dirt"));eq(world.block(x+1,85,8),state("dirt"));
                 }
                 eq(world.block(4,80,4),state("sandstone"));eq(world.block(5,80,4),state("sandstone"));eq(world.block(4,85,4),state("dirt"));
             }

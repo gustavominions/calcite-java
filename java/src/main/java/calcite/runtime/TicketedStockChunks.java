@@ -225,6 +225,11 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
                           AtomicBoolean permitted)throws IOException {
             throw new IOException("stock chunk storage does not support edits");
         }
+        /** Actual live light-engine publication. Most storage owners use
+         * their ordinary CAS; a private readmission can restrict this route
+         * to lighting-only changes without permitting generic gameplay. */
+        default void saveLighting(ChunkPos position,ChunkNbtDocument expected,ChunkNbtDocument updated,
+                                  AtomicBoolean permitted)throws IOException {save(position,expected,updated,permitted);}
     }
     @FunctionalInterface public interface Generate {
         StockWorldGeneration.Cohort begin(ChunkPos position)throws IOException;
@@ -1532,7 +1537,7 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
             }
             if(!grouped)for(int j=i;j<end;j++){
                 var entry=writes.get(j);
-                saveOwned(entry.getKey(),entry.getValue());
+                saveLightingOwned(entry.getKey(),entry.getValue());
                 lightWrites.remove(entry.getKey());
             }
             i=end;
@@ -1787,6 +1792,10 @@ public final class TicketedStockChunks implements PlayerChunkView.Chunks,AutoClo
         acceptOwned(ready);
     }
 
+    private void saveLightingOwned(ChunkPos position,FreshStockLighting.Full updated)throws IOException{
+        finishInhabited();var ready=prepareOwned(position,updated,gameTime.getAsLong());var request=ready.request;
+        storage.saveLighting(request.position(),request.expected(),request.updated(),request.permit());acceptOwned(ready);
+    }
     private void persistInhabited(ChunkPos at,long time)throws IOException{
         if(!inhabitedDirty.contains(at))return;
         var body=work.get(at);

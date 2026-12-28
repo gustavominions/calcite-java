@@ -2,6 +2,7 @@ package calcite.runtime;
 
 import calcite.game.Vec3;
 import calcite.game.Aabb;
+import calcite.game.BlockPos;
 import calcite.game.EntityNumbers;
 import calcite.game.AuthoritativeMovement;
 import calcite.wire.NbtCodec.*;
@@ -47,7 +48,10 @@ final class LiveFireworks {
         final Legacy bodyRandom;
         final StockSelectorTags selectorTags;
         int life, lifetime;
-        double fallDistance;
+        double fallDistance,pendingLidDy;
+        boolean nativePushCandidate,pendingLidMove,ground,pushObserved;
+        long pushAdmission,pistonTime=Long.MIN_VALUE;
+        Vec3 pistonDeltas=new Vec3(0,0,0);
         Integer attached;
         Vec3 position, velocity;
         float yaw, pitch;
@@ -55,7 +59,7 @@ final class LiveFireworks {
             this.bodyRandom=bodyRandom;this.id=id;this.uuid=uuid;this.original=original;this.stack=stack;this.position=position;
             this.owner=calcite.game.EntityUuids.read(original.children().get("Owner"));
             this.velocity=velocity;this.life=life;this.lifetime=lifetime;
-            selectorTags=StockSelectorTags.read(original);
+            selectorTags=StockSelectorTags.read(original);ground=EntityNumbers.byteOr(original.children().get("OnGround"),0)!=0;
             fallDistance=switch(original.children().get("fall_distance")){
                 case DoubleTag n->n.value();case FloatTag n->n.value();case LongTag n->n.value();
                 case null,default->EntityNumbers.intOr(original.children().get("fall_distance"),0);
@@ -70,6 +74,7 @@ final class LiveFireworks {
             fields.put("Rotation",new ListTag(5,List.of(new FloatTag(yaw),new FloatTag(pitch))));
             fields.put("Life",new IntTag(life));fields.put("LifeTime",new IntTag(lifetime));
             fields.put("fall_distance",new DoubleTag(fallDistance));
+            if(pushObserved||nativePushCandidate&&original.children().containsKey("OnGround"))fields.put("OnGround",new ByteTag((byte)(ground?1:0)));
             fields.put("FireworksItem",StockItemData.toSavedPlay(stack));
             return new CompoundTag(fields);
         }
@@ -84,7 +89,28 @@ final class LiveFireworks {
     private final ResidentTurns<Rocket> turns=new ResidentTurns<>();
     private final Map<Integer,AuthoritativeMovement.Snapshot> followers=new LinkedHashMap<>();
     private final ArrayDeque<Event> events=new ArrayDeque<>();
-    private long serial;
+    private long serial,localPushAdmission;
+    private java.util.function.LongSupplier pushAdmission=()->++localPushAdmission;
+    void bindPushAdmission(java.util.function.LongSupplier source){pushAdmission=java.util.Objects.requireNonNull(source);}
+    private void relocatePush(Rocket r,Vec3 at){
+        var before=r.position;
+        if((((int)Math.floor(before.x()))>>4)!=(((int)Math.floor(at.x()))>>4)
+                ||(((int)Math.floor(before.z()))>>4)!=(((int)Math.floor(at.z()))>>4)
+                ||ResidentTurns.section(before.y())!=ResidentTurns.section(at.y()))r.pushAdmission=pushAdmission.getAsLong();
+        r.position=at;
+    }
+    private void admit(Rocket r){r.pushAdmission=pushAdmission.getAsLong();rockets.put(r.uuid,r);}
+    private static boolean ordinaryPushRoot(Rocket r){
+        var f=r.original.children();
+        if(r.attached!=null||r.owner!=null||r.life<=0||r.life>=r.lifetime||explosions(r)!=0
+                ||!Double.isFinite(r.fallDistance)||r.fallDistance<0)return false;
+        var fields=Set.of("id","UUID","Pos","Motion","Rotation","Life","LifeTime","FireworksItem","fall_distance",
+                "Fire","Air","OnGround","Invulnerable","PortalCooldown","Silent","ShotAtAngle");
+        if(!fields.containsAll(f.keySet()))return false;
+        return EntityNumbers.intOr(f.get("Fire"),0)<=0&&EntityNumbers.intOr(f.get("Air"),300)==300
+                &&EntityNumbers.intOr(f.get("Invulnerable"),0)==0&&EntityNumbers.intOr(f.get("PortalCooldown"),0)==0
+                &&LiveItemEntities.boundedDryCarry(r.velocity);
+    }
     LiveFireworks(LiveItemEntities.World world,IntSupplier ids,Supplier<UUID> uuids,Set<ChunkPos> dirty){
         this.world=world;this.ids=ids;this.uuids=uuids;this.dirty=dirty;
     }
@@ -116,7 +142,8 @@ final class LiveFireworks {
         var rocket=new Rocket(id,uuid,tag,stack,pos,velocity,life.value(),time.value(),body);
         rocket.yaw=rotation.yaw();
         rocket.pitch=rotation.pitch();
-        rockets.put(uuid,rocket);
+        rocket.nativePushCandidate=ordinaryPushRoot(rocket);
+        admit(rocket);
         return true;
     }
     boolean launch(Stack stack,Vec3 pos,RandomGenerator random)throws IOException {
@@ -141,11 +168,61 @@ final class LiveFireworks {
         var original=new CompoundTag(owner==null?Map.of():Map.of("Owner",LiveItemEntities.uuidTag(owner)));
         var rocket=new Rocket(id,uuid,original,single,pos,velocity,0,10*(1+flight)+draws.nextInt(6)+draws.nextInt(7),body);
         rocket.attached=attached;
-        rockets.put(uuid,rocket);dirty.add(column);return true;
+        admit(rocket);dirty.add(column);return true;
     }
     void follow(int entity,AuthoritativeMovement.Snapshot player){followers.put(entity,player);}
     void forgetPlayer(int entity){followers.remove(entity);}
     int attachedCount(int entity){return (int)rockets.values().stream().filter(r->r.attached!=null&&r.attached==entity).count();}
+    private static Aabb box(Rocket r){var p=r.position;return new Aabb(p.x()-.125,p.y(),p.z()-.125,p.x()+.125,p.y()+.25,p.z()+.125);}
+    record PushCandidate(int entity,long order,Vec3 feet,boolean eligible){}
+    List<PushCandidate> nativePushCandidates(Aabb area){
+        var out=new ArrayList<PushCandidate>();
+        for(var r:rockets.values())if(box(r).intersects(area))out.add(new PushCandidate(r.id,r.pushAdmission,r.position,r.nativePushCandidate&&r.attached==null));
+        return out;
+    }
+    private Rocket nativePushRocket(int entity){
+        for(var r:rockets.values())if(r.id==entity&&r.nativePushCandidate&&r.attached==null)return r;
+        return null;
+    }
+    boolean pushNativeLid(LiveItemEntities owner,BlockPos source,int entity,Vec3 wanted){
+        var r=nativePushRocket(entity);if(r==null||!owner.simpleCarryResidents(box(r),wanted))return false;
+        var old=r.position;var from=r.column();var moved=world.moveItemByLid(source,old,r.velocity,wanted);
+        if(moved==null||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        relocatePush(r,moved.position());r.velocity=moved.velocity();r.ground=moved.onGround();
+        r.pendingLidDy+=r.position.y()-old.y();r.pendingLidMove=true;r.pushObserved=true;dirty.add(from);return true;
+    }
+    boolean pushNativePiston(LiveItemEntities owner,BlockPos source,ResidentPistonShape piston,List<Aabb> faces,int entity,int axis,int sign,long now){
+        var r=nativePushRocket(entity);if(r==null)return false;
+        var body=box(r);double delta=0;
+        for(var face:faces)if(face.intersects(body))delta=Math.max(delta,sign>0?face.hi(axis)-body.lo(axis):body.hi(axis)-face.lo(axis));
+        if(delta<=0)return false;
+        double amount=sign*(Math.min(delta,.5)+.01);
+        var prior=r.pistonTime==now?r.pistonDeltas:new Vec3(0,0,0);
+        double had=axis==0?prior.x():axis==1?prior.y():prior.z();
+        double most=Math.clamp(had+amount,-.51,.51),limited=most-had;
+        var next=axis==0?new Vec3(most,prior.y(),prior.z()):axis==1?new Vec3(prior.x(),most,prior.z()):new Vec3(prior.x(),prior.y(),most);
+        var asked=axis==0?new Vec3(limited,0,0):axis==1?new Vec3(0,limited,0):new Vec3(0,0,limited);
+        if(!owner.simpleCarryResidents(body,asked))return false;
+        var old=r.position;var from=r.column();var moved=world.moveItemByPiston(source,piston,old,r.velocity,asked);
+        if(moved==null||!from.equals(ChunkPos.containing(moved.position().x(),moved.position().z())))return false;
+        r.pistonTime=now;r.pistonDeltas=next;
+        boolean noMove=Math.abs(limited)<=(double)1e-5F;
+        if(!noMove){relocatePush(r,moved.position());r.velocity=moved.velocity();r.ground=moved.onGround();r.pushObserved=true;}
+        settleFall(r,old,asked,r.position,r.ground,false);dirty.add(from);return true;
+    }
+    private void settleFall(Rocket r,Vec3 old,Vec3 asked,Vec3 feet,boolean grounded,boolean own){
+        var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
+        boolean queued=own&&r.pendingLidMove;
+        if(r.fallDistance!=0||delta.y()<0||queued){
+            var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
+            var fall=queued?world.itemFallWithLid(body,asked,delta,r.fallDistance,grounded,r.pendingLidDy,true):
+                    world.residentFall(body,asked,delta,r.fallDistance,grounded);
+            if(queued){r.pendingLidMove=false;r.pendingLidDy=0;}
+            r.fallDistance=fall.pendingDistance();
+            if(fall.landedDistance().isPresent()&&world.rocketLanded(feet,delta,EntityNumbers.intOr(r.original.children().get("Silent"),0)!=0))
+                event(r,feet,false,true);
+        }
+    }
     void tick(Collection<ChunkPos> active,List<ChunkPos> relisted,LiveExperienceOrbs.Activate activate,long gameTime)throws IOException {
         var ticking=Set.copyOf(active);
         for(var r:turns.snapshot(rockets,relisted,Rocket::column,body->ResidentTurns.section(body.position.y()))){
@@ -158,7 +235,7 @@ final class LiveFireworks {
                     var to=ChunkPos.containing(p.x(),p.z());
                     if(world.available(to)){
                         if(!from.equals(to))activate.at(to);
-                        r.position=p;r.velocity=player.physics().velocity();dirty.add(to);
+                        relocatePush(r,p);r.velocity=player.physics().velocity();dirty.add(to);
                     }
                 }
                 dirty.add(from);r.life++;
@@ -183,21 +260,10 @@ final class LiveFireworks {
             // applies block effects (including Body.land) after the actual self
             // move, then restores its requested motion. The unavailable-owner
             // fallback above is not a physical landing.
-            if(accepted){
-                var old=r.position;var feet=move.position();
-                var delta=new Vec3(feet.x()-old.x(),feet.y()-old.y(),feet.z()-old.z());
-                if(r.fallDistance!=0||delta.y()<0){
-                    var body=new Aabb(old.x()-.125,old.y(),old.z()-.125,old.x()+.125,old.y()+.25,old.z()+.125);
-                    var fall=world.residentFall(body,next,delta,r.fallDistance,move.onGround());
-                    r.fallDistance=fall.pendingDistance();
-                    if(fall.landedDistance().isPresent()&&world.rocketLanded(feet,delta,
-                            EntityNumbers.intOr(r.original.children().get("Silent"),0)!=0))
-                        // A rocket can also expire this turn: keep the landing before
-                        // its burst even when no subsequent View is left for it.
-                        event(r,feet,false,true);
-                }
-            }
-            r.position=move.position();r.velocity=next;
+            if(accepted)settleFall(r,r.position,next,move.position(),move.onGround(),true);
+            relocatePush(r,move.position());r.velocity=next;
+            if(accepted)r.ground=move.onGround();
+            else r.nativePushCandidate=false;
             double across=Math.hypot(next.x(),next.z());
             r.yaw=turn(r.yaw,(float)Math.toDegrees(Math.atan2(next.x(),next.z())));
             r.pitch=turn(r.pitch,(float)Math.toDegrees(Math.atan2(next.y(),across)));

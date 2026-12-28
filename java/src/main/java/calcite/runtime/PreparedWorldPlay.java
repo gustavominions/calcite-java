@@ -264,6 +264,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
     private PreparedCohortService.TicketedWorld ticketWorld;
     private TicketedStockLevel ticketLevel;
     private StockPlayInventoryOwner stockInventory;
+    private boolean journaledGuestDeparture;
     private StockLockedMapDelivery.Carrier mapCarrier;
     private StockLockedMapDelivery.FrameDrawGuard mapFrameDrawGuard;
     private java.util.Set<Integer> mapHiddenEquipment;
@@ -618,6 +619,30 @@ public final class PreparedWorldPlay implements AutoCloseable {
         }, 1, WAIT);
         play = new BoundedPlayTranscript(new BoundedPlayTranscript.Host() {
             @Override public BoundedPlayTranscript.Session open(Result source) throws IOException { return openPlay(source); }
+            @Override public void closing(Result source,BoundedPlayTranscript.CloseInfo close,long selector,boolean ticketHeld)throws IOException{
+                if(stockInventory==null||entry==null||ticketWorld==null||vitals.health()<=0||!ticketHeld
+                        ||!close.snapshot().loaded()||close.snapshot().awaitingTeleport()||!close.snapshot().profile().body().alive()
+                        ||!entry.motion().snapshot().equals(close.snapshot()))return;
+                var saveOwner=sameStockRegistry==null?source:finalized.get().result();
+                if(!lease.canCoupleGuestDeparture(admitted))return;
+                var leave=stockInventory.prepareGuestLeave(peerId(),selector);if(leave==null)return;
+                String dimension=currentDimension(entry.join().dimension());
+                // Native tracked_menu_gone precedes its player's save. A
+                // refused journal preflight still leaves the cursor returnable.
+                leave.gone();if(!leave.current())return;
+                var items=ticketWorld.liveItems(dimension).orElse(null);if(items==null)return;
+                ticketWorld.flushItemTransfers(dimension);
+                var motion=close.snapshot();var p=motion.position();var body=motion.profile().body();
+                var eye=new Vec3(p.x(),p.y()+body.pose().eyeHeight(body.scale()),p.z());
+                var toss=LiveItemTransfers.guestDeathCursor(eye,motion.facing().yaw(),motion.facing().pitch(),gameplayRandom());
+                var drop=items.prepareGuestDeparture(leave.stack(),toss);if(drop.isEmpty()||!leave.current())return;
+                if(lease.coupledGuestDeparture(admitted,saveOwner,close,stockInventory.inventory(),stockInventory.selected(),vitals,
+                        savedRecipeBook,entry.freshBook(),drop.orElseThrow())){
+                    // The paired durable frame is accepted. A later transport/menu
+                    // resource failure must not discard this exact pending player save.
+                    journaledGuestDeparture=true;leave.transferred();
+                }
+            }
             @Override public void closed(Result source, BoundedPlayTranscript.CloseInfo close) throws IOException {
                 try {
                     if (stockInventory != null) {
@@ -626,7 +651,7 @@ public final class PreparedWorldPlay implements AutoCloseable {
                         if(ticketWorld!=null&&entry!=null)ticketWorld.flushItemTransfers(currentDimension(entry.join().dimension()));
                         // Registry reentry changes connection settings, not the verifier receipt or player-save lease.
                         var saveOwner=sameStockRegistry==null?source:finalized.get().result();
-                        stockInventory.drained(lease, saveOwner, close, vitals, savedRecipeBook, entry==null?null:entry.freshBook());
+                        if(!journaledGuestDeparture)stockInventory.drained(lease, saveOwner, close, vitals, savedRecipeBook, entry==null?null:entry.freshBook());
                     }
                     else if (savedRecipeBook != null) lease.drainedSavedRecipeBook(source, close, savedRecipeBook);
                     else if (entry.freshBook() != null) lease.drainedFreshRecipeBook(source, close, entry.freshBook());
@@ -3252,8 +3277,8 @@ public final class PreparedWorldPlay implements AutoCloseable {
     boolean hasVerifiedOwnerShutdownSnapshot(){return verifiedOwnerShutdownSnapshot;}
 
     private boolean shouldSaveVerifiedDeparture(boolean allowed){
-        return allowed&&(verifiedTransportFailureSnapshot||verifiedPlayDrained||verifiedPeerEofSnapshot||hasVerifiedOwnerShutdownSnapshot())
-                &&lease.hasDetachedWrite();
+        return (journaledGuestDeparture||allowed&&(verifiedTransportFailureSnapshot||verifiedPlayDrained
+                ||verifiedPeerEofSnapshot||hasVerifiedOwnerShutdownSnapshot()))&&lease.hasDetachedWrite();
     }
 
     java.util.concurrent.Future<Boolean> submitVerifiedPose(java.util.concurrent.ExecutorService storage,boolean allowed){

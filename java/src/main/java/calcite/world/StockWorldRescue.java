@@ -334,6 +334,16 @@ final class StockWorldRescue implements AutoCloseable {
         append(records);
     }
 
+    /** Native save-before-drop departure cut: one forced durable checksummed
+     * frame joins the exact player primary with the already preflighted entity row. */
+    synchronized void guestDeparture(UUID id,byte[] player,String folder,ChunkPos pos,byte[] entity,long savedTick)throws IOException{
+        if(player==null||entity==null||!folder.endsWith("/entities"))throw new IOException("invalid guest departure journal family");
+        var records=List.of(new RescueJournalFrames.Record(1,savedTick,"players/data/"+id+".dat",player),
+                new RescueJournalFrames.Record(1,savedTick,spatial(folder,pos),compressed(entity)));
+        var forced=records.stream().map(r->new RescueJournalRotation.Entry(r,generation,true)).toList();
+        if(!rotation.append(savedTick,forced))throw new IOException("guest departure durable journal frame missing");
+    }
+
     private static String spatial(String folder, ChunkPos pos) {
         return folder + "/c." + pos.x() + "." + pos.z() + ".chunk";
     }

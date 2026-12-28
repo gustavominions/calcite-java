@@ -2504,6 +2504,10 @@ public final class LiveBlockUpdates implements NeighborUpdates.World {
         }
         return s;
     }
+    /** Current ordinary wire connectivity and repeater lock are required
+     * before a private circuit can lend a scheduled redstone callback. */
+    boolean managedWireShape(BlockPos pos,int state){return is(state,"redstone_wire")&&wireConnections(state,pos)==state;}
+    boolean managedRepeaterLock(BlockPos pos,int state){var face=facing(state);return face!=null&&flag(state,"locked")==signals.repeaterLocked(pos,face);}
     private void updateWire(BlockPos pos,int s) {
         int next=wireConnections(s,pos),power=wireStrength(pos);
         if(power!=wirePower(next))next=with(next,"power",Integer.toString(power));

@@ -114,8 +114,53 @@ final class ManagedTimedTerrain {
         if(!Arrays.equals(before.bytes(),expected)||!before.position().equals(after.position()))throw new IOException("managed scheduled terrain before-image differs");
         var prior=new LinkedHashMap<>(before.tag().children());var next=new LinkedHashMap<>(after.tag().children());
         for(String key:List.of("sections","Heightmaps","LastUpdate")){prior.remove(key);next.remove(key);}
+        if(!Objects.equals(prior.get("block_entities"),next.get("block_entities"))){
+            if(!comparatorOutput(prior.get("block_entities"),next.get("block_entities")))throw new IOException("private scheduled sidecar change outside active comparator output");
+            prior.remove("block_entities");next.remove("block_entities");
+        }
         if(!prior.equals(next))throw new IOException("managed scheduled callback changed unrelated saved terrain facts");
         edited.put(at,after);
+    }
+    /** Actual light-engine arrivals may reconcile a freshly reopened lit
+     * FULL footprint before any resident callback. This separate internal
+     * receipt cannot change palettes, sidecars, heightmaps or pending work. */
+    void reconcileLighting(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after)throws IOException{
+        if(published||!allowed.contains(at)||activeDue!=null&&!activeTerrain.contains(at))throw new IOException("managed lighting outside exact held terrain");
+        var current=edited.get(at);byte[] expected=current==null?original.get(at):current.bytes();
+        if(!Arrays.equals(before.bytes(),expected)||!before.position().equals(after.position())||!before.rootName().equals(after.rootName()))
+            throw new IOException("managed lighting before-image differs");
+        var prior=new LinkedHashMap<>(before.tag().children());var next=new LinkedHashMap<>(after.tag().children());
+        for(String field:List.of("sections","LastUpdate")){prior.remove(field);next.remove(field);}
+        if(!prior.equals(next)||!terrainSections(before).equals(terrainSections(after)))throw new IOException("managed light arrival changed non-light terrain");
+        edited.put(at,after);
+    }
+    private static List<CompoundTag> terrainSections(ChunkNbtDocument doc)throws IOException{
+        var result=new ArrayList<CompoundTag>();var seen=new HashSet<Integer>();
+        for(var section:doc.sections()){
+            if(!seen.add(section.y()))throw new IOException("duplicate managed light section");
+            var fields=new LinkedHashMap<>(section.tag().children());
+            for(String key:List.of("SkyLight","BlockLight")){
+                var light=fields.remove(key);if(light!=null&&(!(light instanceof ByteArrayTag bytes)||bytes.value().length!=2048))throw new IOException("invalid managed light section");
+            }
+            // Light-only boundary sections can appear/retire in the real
+            // engine. Every section carrying terrain facts stays exact.
+            if(fields.size()!=1)result.add(new CompoundTag(fields));
+        }
+        return List.copyOf(result);
+    }
+    private boolean comparatorOutput(Tag before,Tag after){
+        if(activeDue.fluid()||activeDue.row().kind()!=VanillaWorldRegistries.v26_4_1().blockStates().decode(new StringTag("minecraft:comparator"))||
+                !(before instanceof ListTag old)||!(after instanceof ListTag next)||old.elementType()!=10||next.elementType()!=10||old.elements().size()!=next.elements().size())return false;
+        var pos=activeDue.row().position();int changed=0;
+        for(int i=0;i<old.elements().size();i++){
+            var a=old.elements().get(i);var b=next.elements().get(i);if(a.equals(b))continue;
+            if(++changed!=1||!(a instanceof CompoundTag x)||!(b instanceof CompoundTag y)||
+                    !new StringTag("minecraft:comparator").equals(x.children().get("id"))||!new IntTag(pos.x()).equals(x.children().get("x"))||
+                    !new IntTag(pos.y()).equals(x.children().get("y"))||!new IntTag(pos.z()).equals(x.children().get("z"))||
+                    !(y.children().get("OutputSignal") instanceof IntTag signal)||signal.value()<0||signal.value()>15)return false;
+            var f=new LinkedHashMap<>(x.children());f.put("OutputSignal",signal);if(!f.equals(y.children()))return false;
+        }
+        return changed==1;
     }
     private SavedChunkTicks.Queues reduced(ChunkPos at,long time)throws IOException{
         var old=pending.get(at);if(old==null)throw new IOException("foreign adopted scheduled queue");

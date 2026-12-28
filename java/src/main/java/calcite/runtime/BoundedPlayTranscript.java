@@ -106,6 +106,9 @@ public final class BoundedPlayTranscript {
     @FunctionalInterface public interface Host {
         /** Consume committed login data for exactly this authenticated result. Owner thread only. */
         Session open(Result authenticated)throws IOException;
+        /** Clean leave cut while the actual player still owns its session ticket.
+         * Default does nothing; ordinary close always follows. */
+        default void closing(Result authenticated,CloseInfo info,long selector,boolean ticketHeld)throws IOException {}
         /** Owner only, exactly once for a successfully installed session; not a socket callback. */
         default void closed(Result authenticated, CloseInfo info)throws IOException {}
     }
@@ -1686,8 +1689,10 @@ public final class BoundedPlayTranscript {
             if(s.ticketPlaced)s.ticketLevel.moved(s.ticketEntity,end.snapshot());
             if(s.inventory!=null) {
                 if(s.stockOwner!=null)s.stockOwner.tickCreative();
-                if(s.stockOwner!=null&&s.stockOwner.tableOpen())s.stockOwner.broadcastTable(outputs::add);
-                else s.inventory.broadcast(outputs::add);
+                if(s.stockOwner!=null&&s.stockOwner.tableOpen()){
+                    if(!(e.eof&&e.reported.get()==null&&s.stockOwner.ownsCleanGuestLeaveCursor()))
+                        s.stockOwner.broadcastTable(outputs::add);
+                }else s.inventory.broadcast(outputs::add);
             }
             if(s.localEdit!=null)s.localEdit.broadcastStock(outputs::add);
             if(s.vitals!=null)s.vitals.tick(end.snapshot(),outputs::add);
@@ -2000,6 +2005,10 @@ public final class BoundedPlayTranscript {
             if(e.chat!=null)e.chat.close();
             if(e.session!=null){
                 if(reason==CloseReason.REJECTED_PACKET)calcite.wire.ClientDebugDiagnostics.lost(e.authenticated.profile().name(),e.reported.get());
+                if(reason==CloseReason.PEER_EOF&&e.reported.get()==null&&!e.reconfiguring)
+                    try{host.closing(e.authenticated,new CloseInfo(reason,e.latest,Optional.empty(),Optional.ofNullable(e.session.realm)),
+                            e.session.selectorEntryOrder(),e.session.ticketPlaced);}
+                    catch(IOException|RuntimeException failure){e.reported.compareAndSet(null,failure instanceof IOException io?io:new IOException("Play owner pre-detach callback failed",failure));}
                 try{e.session.close();}
                 catch(RuntimeException failure){e.reported.compareAndSet(null,new IOException("Play resource close failed",failure));}
                 try{host.closed(e.authenticated,new CloseInfo(reason,e.latest,Optional.ofNullable(e.reported.get()),Optional.ofNullable(e.session.realm)));}

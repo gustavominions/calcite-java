@@ -113,7 +113,7 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         if(!doc.position().equals(center)||!new StringTag("minecraft:full").equals(fields.get("status"))||
                 !new IntTag(calcite.wire.MinecraftProtocol.DATA_VERSION).equals(fields.get("DataVersion"))||
                 !new ByteTag((byte)1).equals(fields.get("isLightOn"))||
-                emptyFarm==null&&fields.get("block_entities")!=null&&!(fields.get("block_entities") instanceof ListTag list&&list.elements().isEmpty()))
+                emptyFarm==null&&!adopted&&fields.get("block_entities")!=null&&!(fields.get("block_entities") instanceof ListTag list&&list.elements().isEmpty()))
             throw new IOException("managed runtime requires plain current FULL");
         if(emptyFarm!=null&&fields.get("block_entities")!=null){
             if(!(fields.get("block_entities") instanceof ListTag rows)||!rows.elements().isEmpty()&&rows.elementType()!=10)
@@ -131,6 +131,21 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         if(emptyFarm==null&&!adopted&&(!queues.blocks().isEmpty()||!queues.fluids().isEmpty()))throw new IOException("managed runtime refuses nonempty gameplay queues");
         if(adopted&&(SavedPostProcessing.hasMarks(doc)||SavedPendingBlockEntity.waiting(doc)))throw new IOException("adopted terrain has unresolved block work");
         var terrain=SavedChunkFeed.decodeStock(doc,bounds);
+        if(adopted&&fields.get("block_entities")!=null){
+            if(!(fields.get("block_entities") instanceof ListTag rows)||!rows.elements().isEmpty()&&rows.elementType()!=10)
+                throw new IOException("invalid adopted comparator sidecars");
+            var seen=new HashSet<calcite.game.BlockPos>();var registry=VanillaWorldRegistries.v26_4_1();
+            for(var raw:rows.elements()){
+                if(!(raw instanceof CompoundTag row)||!row.children().keySet().equals(Set.of("id","x","y","z","OutputSignal"))||
+                        !new StringTag("minecraft:comparator").equals(row.children().get("id"))||
+                        !(row.children().get("x") instanceof IntTag x)||!(row.children().get("y") instanceof IntTag y)||!(row.children().get("z") instanceof IntTag z)||
+                        !(row.children().get("OutputSignal") instanceof IntTag signal)||signal.value()<0||signal.value()>15||
+                        x.value()>>4!=center.x()||z.value()>>4!=center.z()||y.value()<bounds.minY()||y.value()>=bounds.maxY()||
+                        !seen.add(new calcite.game.BlockPos(x.value(),y.value(),z.value()))||
+                        !registry.blockName(registry.blockType(terrain.world().block(x.value()&15,y.value(),z.value()&15))).equals("minecraft:comparator"))
+                    throw new IOException("adopted managed terrain requires canonical comparator sidecars only");
+            }
+        }
         if(emptyFarm!=null&&!emptyFarm.provesNoInitialFarm(seed,center,terrain.world()))
             throw new IOException("private Overworld FULL lacks exact native zero-initial-farm proof");
         return doc;
@@ -504,6 +519,12 @@ public final class ManagedRuntimeLease implements TicketedStockChunks.Storage,Au
         if(Arrays.equals(before.bytes(),after.bytes()))return;
         if(timedTerrain==null)throw new IOException("managed runtime does not admit mutable gameplay");
         timedTerrain.edit(at,before,after);
+    }
+    @Override public synchronized void saveLighting(ChunkPos at,ChunkNbtDocument before,ChunkNbtDocument after,AtomicBoolean permitted)throws IOException{
+        if(timedTerrain==null){save(at,before,after,permitted);return;}
+        active();if(!allowed.contains(at)||!permitted.get())throw new IOException("managed lighting outside exact held lease");
+        if(Arrays.equals(before.bytes(),after.bytes()))return;
+        timedTerrain.reconcileLighting(at,before,after);
     }
     @Override public synchronized void close()throws IOException{
         if(closed)return;

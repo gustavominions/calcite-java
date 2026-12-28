@@ -99,7 +99,7 @@ public final class StockResidentActorOwnerTest {
                         var score=run.apply(base+"run scoreboard players get @s points");eq(score.size(),2);
                         eq(numeric(args(content(score.getFirst())).get(1)),new IntTag(4));eq(numeric(args(content(score.getLast())).get(1)),new IntTag(8));
                         var check=run.apply(base+"store success score @s check run execute if score @s points matches 5..");
-                        eq(check.size(),2);eq(key(content(check.getLast())),"commands.execute.conditional.pass");
+                        eq(check.size(),1);eq(key(content(check.getLast())),"commands.execute.conditional.pass");
                         checkScore(board,id(1),"check",0);checkScore(board,id(2),"check",1);
                         checkScore(board,id(1),"points",4);checkScore(board,id(2),"points",8);
                         eq(StockExecuteCommand.execute(base+"run data get entity @s",1,true,source,List.of(source),owner,access,null,board,no),Optional.empty());

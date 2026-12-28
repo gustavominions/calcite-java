@@ -910,6 +910,7 @@ public final class LiveItemEntities {
         this.orbs=new LiveExperienceOrbs(world,this.ids,uuids,dirty);
         this.orbs.bindPushAdmission(this::nextPushAdmission);
         this.fireworks=new LiveFireworks(world,this.ids,uuids,dirty);
+        this.fireworks.bindPushAdmission(this::nextPushAdmission);
         this.mobs=new LiveResidentMobs(world,this.ids,uuids,dirty);
         this.mobs.bindPushAdmission(this::nextPushAdmission);
         this.snowballs=new LiveSnowballs(world,this.ids,uuids,dirty,mobs,projectilePlayers);
@@ -1605,6 +1606,39 @@ public final class LiveItemEntities {
         var origin=source!=null&&target!=null&&source.savedExplorerTarget(target)?new ExplorerOriginReceipt(target):null;
         return Optional.of(new PlayerMenuDrop(key,column,stack,player,saved,toss,origin));
     }
+    /** Exact held ordinary entity row cut for a rescue-coupled guest leave.
+     * The staged item has a real constructor ID/UUID but is not admitted or
+     * dirty until its paired player+entity journal/physical receipt succeeds. */
+    public final class GuestDepartureDrop {
+        private final ChunkPos pos;private final Column column;private final ItemEntityAnvil.Snapshot before;
+        private final Item item;private final Stack stack;private final List<CompoundTag> after;
+        private boolean used;
+        private GuestDepartureDrop(ChunkPos pos,Column column,Item item,Stack stack){
+            this.pos=pos;this.column=column;this.item=item;this.stack=stack;before=column.saved;
+            var next=new ArrayList<>(before.entities());next.add(item.save());after=List.copyOf(next);
+        }
+        public ChunkPos position(){return pos;}
+        public Stack stack(){return stack;}
+        public ItemEntityAnvil.Snapshot before(){return before;}
+        public List<CompoundTag> after(){return after;}
+        public boolean current(ItemEntityAnvil exact){
+            check();return !used&&storage==exact&&columns.get(pos)==column&&column.saved==before&&world.available(pos)
+                    &&dirty.isEmpty()&&!pendingTransfers&&!arrows.pendingLands()&&!items.containsKey(item.uuid);
+        }
+        public void publishSaved(ItemEntityAnvil exact,ItemEntityAnvil.Snapshot saved){
+            if(!current(exact)||!saved.position().equals(pos)||!saved.entities().equals(after))
+                throw new IllegalStateException("guest departure physical receipt changed");
+            used=true;column.saved=saved;admit(item); // already persisted, not a second pending transfer
+        }
+    }
+    Optional<GuestDepartureDrop> prepareGuestDeparture(Stack stack,LiveItemTransfers.Toss toss)throws IOException{
+        check();Objects.requireNonNull(stack);Objects.requireNonNull(toss);
+        var pos=columnOf(toss.position());var col=columns.get(pos);
+        if(col==null||!world.available(pos)||!dirty.isEmpty()||pendingTransfers||arrows.pendingLands()
+                ||!finite(toss.position())||!finite(toss.velocity()))return Optional.empty();
+        var saved=StockItemData.toSavedPlay(stack);if(saved==null)return Optional.empty();
+        return Optional.of(new GuestDepartureDrop(pos,col,createItem(null,saved,toss.position(),toss.velocity(),40),stack));
+    }
     /** Reserve every stack returned by a closing menu before changing its inventory. */
     Optional<BlockDrops> prepareMenuDrops(List<Stack> stacks,LiveItemTransfers.Toss toss)throws IOException {
         check();Objects.requireNonNull(stacks);Objects.requireNonNull(toss);
@@ -1873,7 +1907,7 @@ public final class LiveItemEntities {
     UUID residentTemptTarget(UUID uuid){check();return mobs.temptingPlayer(uuid);}
     /** Shared native found-section receipt. The current admitted one-column
      * body owner uses its signed packed Y section then actual entry order. */
-    private record PushTurn(int section,long order,Item item,int mob,int orb){}
+    private record PushTurn(int section,long order,Item item,int mob,int orb,int rocket){}
     private List<PushTurn> nativePushTurns(BlockPos source,Aabb area){
         var turns=new ArrayList<PushTurn>();
         var column=new ChunkPos(source.x()>>4,source.z()>>4);
@@ -1881,22 +1915,27 @@ public final class LiveItemEntities {
         for(var item:inRectangle(area.minX()-.125,area.minZ()-.125,area.maxX()+.125,area.maxZ()+.125,true)){
             if(item.data.removed()||!box(item.position).intersects(area))continue;
             if(!item.nativeLidCandidate||item.portalCooldown!=0||!column.equals(item.column()))return List.of();
-            turns.add(new PushTurn(ResidentTurns.section(item.position.y()),item.pushAdmission,item,-1,-1));
+            turns.add(new PushTurn(ResidentTurns.section(item.position.y()),item.pushAdmission,item,-1,-1,-1));
         }
         var residents=mobs.nativePushCandidates(area);
         if(residents.size()>1)return List.of(); // unresolved living peer effects remain outside the receipt
         var experience=orbs.nativePushCandidates(area);
-        int families=(turns.isEmpty()?0:1)+(residents.isEmpty()?0:1)+(experience.isEmpty()?0:1);
+        var rockets=fireworks.nativePushCandidates(area);
+        int families=(turns.isEmpty()?0:1)+(residents.isEmpty()?0:1)+(experience.isEmpty()?0:1)+(rockets.isEmpty()?0:1);
         if(families>1&&(!world.headlessFrameAudienceFree()
-                ||!fireworks.views().isEmpty()||!snowballs.views().isEmpty()
+                ||!snowballs.views().isEmpty()
                 ||arrows.count()!=0||!mobs.fireballViews().isEmpty()))return List.of();
         for(var orb:experience){
             if(!orb.eligible()||!column.equals(columnOf(orb.feet())))return List.of();
-            turns.add(new PushTurn(ResidentTurns.section(orb.feet().y()),orb.order(),null,-1,orb.entity()));
+            turns.add(new PushTurn(ResidentTurns.section(orb.feet().y()),orb.order(),null,-1,orb.entity(),-1));
         }
         for(var mob:residents){
             if(!column.equals(columnOf(mob.feet()))||!mobs.nativePushEligible(this,source,mob.entity()))return List.of();
-            turns.add(new PushTurn(ResidentTurns.section(mob.feet().y()),mob.order(),null,mob.entity(),-1));
+            turns.add(new PushTurn(ResidentTurns.section(mob.feet().y()),mob.order(),null,mob.entity(),-1,-1));
+        }
+        for(var rocket:rockets){
+            if(!rocket.eligible()||!column.equals(columnOf(rocket.feet())))return List.of();
+            turns.add(new PushTurn(ResidentTurns.section(rocket.feet().y()),rocket.order(),null,-1,-1,rocket.entity()));
         }
         turns.sort(java.util.Comparator.comparingInt(PushTurn::section).thenComparingLong(PushTurn::order));
         return turns;
@@ -1906,6 +1945,7 @@ public final class LiveItemEntities {
         check();
         for(var turn:nativePushTurns(source,sweep)){
             var item=turn.item();
+            if(turn.rocket()>=0){if(fireworks.pushNativeLid(this,source,turn.rocket(),wanted))pendingTransfers=true;continue;}
             if(turn.orb()>=0){if(orbs.pushNativeLid(this,source,turn.orb(),wanted))pendingTransfers=true;continue;}
             if(item==null){if(mobs.pushNativeLid(this,source,turn.mob(),wanted))pendingTransfers=true;continue;}
             if(!simpleCarryResidents(box(item.position),wanted))continue;
@@ -1938,6 +1978,7 @@ public final class LiveItemEntities {
         }
         for(var turn:nativePushTurns(source,area)){
             var item=turn.item();
+            if(turn.rocket()>=0){if(fireworks.pushNativePiston(this,source,piston,faces,turn.rocket(),axis,sign,now))pendingTransfers=true;continue;}
             if(turn.orb()>=0){if(orbs.pushNativePiston(this,source,piston,faces,turn.orb(),axis,sign,now))pendingTransfers=true;continue;}
             if(item==null){
                 if(mobs.pushNativePiston(this,source,piston,faces,turn.mob(),axis,sign,now))pendingTransfers=true;

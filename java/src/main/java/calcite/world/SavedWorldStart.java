@@ -4804,6 +4804,7 @@ public final class SavedWorldStart implements AutoCloseable {
         private byte[] advancementSnapshot;
         // Storage-lane baseline, updated only after a successful resident publication.
         private PlayerSaveFiles.CheckpointSource checkpointSource;
+        private byte[] coupledGuestPrimary;
         private boolean checkpointFailed;
 
         private PlayerSession(Result verified,boolean editing,ChunkPos orbSection){
@@ -5047,6 +5048,8 @@ public final class SavedWorldStart implements AutoCloseable {
         private void publishCheckpoint(PlayerSaveFiles writer,CompoundTag snapshot,
                 PlayerProgressFiles.PreparedSnapshot stats,PlayerProgressFiles.PreparedSnapshot progress,long savedTick)throws IOException {
             var ready=PlayerSaveFiles.prepareCheckpoint(checkpointSource,snapshot);
+            if(coupledGuestPrimary!=null&&!java.util.Arrays.equals(coupledGuestPrimary,ready.bytes()))
+                throw new IOException("paired guest departure encoded player image changed");
             boolean[] begun={false};
             try{
                 checkpointSource=writer.publishCheckpoint(ready,()->{
@@ -5063,6 +5066,80 @@ public final class SavedWorldStart implements AutoCloseable {
                 checkpointFailed=true;
                 if(begun[0])synchronized(playerSessions){failedPlayerSessions.add(verified.profile().id());}
                 throw failure;
+            }
+        }
+
+        /** Only the currently authenticated ordinary player, with a named rescue
+         * writer and no queued checkpoint, can join a held cursor item to a close
+         * snapshot. Fresh/unproven or unjournaled worlds keep the ordinary return. */
+        public boolean canCoupleGuestDeparture(Result authenticated)throws IOException{
+            if(rescue==null||editing||orbSection!=null||phase.get()!=PlayerSessionPhase.LIVE||checkpointFailed
+                    ||authenticated!=verified||prepared==null||prepared.coordinator.get()!=Thread.currentThread()
+                    ||prepared.original.isEmpty()||prepared.original.orElseThrow().from()!=PlayerSaveFiles.From.CURRENT)return false;
+            synchronized(playerSessions){
+                return playerSessions.get(verified.profile().id())==this&&!pendingPlayerSaves.containsKey(verified.profile().id())
+                        &&!failedPlayerSessions.contains(verified.profile().id());
+            }
+        }
+
+        /** Compare the exact ordinary player primary AND backup and the held
+         * entity row, append one durable rescue frame, then publish the actual
+         * entity sidecar. The same detached pose is the existing async departure
+         * family's only player target; a journal cut can recover both images.
+         * A known preflight refusal returns false. No fallback after journal attempt. */
+        public boolean coupledGuestDeparture(Result admission,Result authenticated,BoundedPlayTranscript.CloseInfo close,
+                PlayerInventory<Stack> authoritative,int selected,calcite.runtime.StockPlayVitals vitals,
+                PreparedSavedRecipeBook savedBook,calcite.runtime.PreparedFreshRecipeBook freshBook,
+                calcite.runtime.LiveItemEntities.GuestDepartureDrop drop)throws IOException{
+            synchronized(SavedWorldStart.this){
+                if(!canCoupleGuestDeparture(admission)||close.reason()!=BoundedPlayTranscript.CloseReason.PEER_EOF
+                        ||close.failure().isPresent()||selected<0||selected>=PlayerInventory.HOTBAR_SLOTS
+                        ||(savedBook!=null&&freshBook!=null)||!close.snapshot().profile().body().alive())return false;
+                String dimension=close.savedRealm().map(PlaySavedRealmTransfer.Anchor::dimension).orElse(null);
+                if(dimension==null||!stockStorageOpened.contains(dimension))return false;
+                var store=stockEntityStorage(dimension);
+                if(!drop.current(store))return false;
+                var writer=new PlayerSaveFiles(directory("players/data",true),Clock.systemUTC());
+                UUID id=verified.profile().id();
+                final PlayerSaveFiles.CheckpointSource source;
+                final PlayerPoseWrite pose;
+                final PlayerSaveFiles.CoupledImages images;
+                try{
+                    if(checkpointSource==null){
+                        var current=writer.captureCheckpoint(id);
+                        if(!prepared.original.map(PlayerSaveFiles.Loaded::data).equals(current.current()))return false;
+                        source=current.source();
+                    }else source=checkpointSource;
+                    RecipeClose book=savedBook!=null?savedBook::boundPlayerData:freshBook!=null?freshBook::boundPlayerData:null;
+                    pose=prepared.capturePose(authenticated,close,new StockClose(authoritative,null,selected,
+                            Objects.requireNonNull(vitals).snapshot()),book,true).orElseThrow();
+                    images=writer.prepareCoupledImages(source,pose.data);
+                }catch(IOException|RuntimeException refused){return false;}
+                boolean[] attempted={false};
+                try{
+                    var pos=drop.position();
+                    long now=Clock.systemUTC().instant().getEpochSecond();
+                    if(now<0||now>0xffff_ffffL)return false;
+                    var saved=store.write(Map.of(pos,drop.before()),Map.of(pos,drop.after()),(int)now,()->{},records->{
+                        if(!canCoupleGuestDeparture(admission)||!drop.current(store)||records.size()!=1||records.get(pos)==null)
+                            throw new IOException("guest departure family changed before journal");
+                        writer.verifyUnpublishedCoupled(images);
+                        attempted[0]=true;
+                        rescue.guestDeparture(id,images.next(),dimensionPath(dimension)+"/entities",pos,records.get(pos),pose.savedTick);
+                    });
+                    if(!attempted[0])throw new IOException("guest departure entity row was not journaled");
+                    // No guest callbacks or other owner turns intervene between
+                    // the accepted frozen images and this one-shot admission.
+                    checkpointSource=source;coupledGuestPrimary=images.next();prepared.detached=true;detached=Optional.of(pose);
+                    if(!phase.compareAndSet(PlayerSessionPhase.LIVE,PlayerSessionPhase.DRAINED))
+                        throw new IOException("guest departure player phase changed after journal");
+                    drop.publishSaved(store,saved.get(pos));
+                    return true;
+                }catch(IOException|RuntimeException failure){
+                    if(!attempted[0])return false;
+                    phase.set(PlayerSessionPhase.FAILED);fenceFailedSession();
+                    throw fenceStockEntityWrite(failure);
+                }
             }
         }
 
